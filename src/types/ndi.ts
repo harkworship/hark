@@ -1,5 +1,5 @@
 export type NdiResolution = "r720p" | "r1080p" | "r4k"
-export type NdiFrameRate = "fps24" | "fps30" | "fps60"
+export type NdiFrameRate = "fps24" | "fps25" | "fps2997" | "fps30" | "fps50" | "fps5994" | "fps60"
 export type NdiAlphaMode = "noneOpaque" | "straightAlpha" | "premultipliedAlpha"
 
 export interface NdiStartRequest {

@@ -8,66 +8,78 @@ export interface NdiCaptureOptions {
   fps: number
 }
 
+/** Calls `onTick` at `fps` until stopped. */
+interface FrameClock {
+  stop(): void
+}
+
 /**
- * Streams a source `<canvas>` to an NDI output. A `requestAnimationFrame` loop
- * throttled to `fps` downscales the canvas into an `OffscreenCanvas` at the NDI
- * resolution, then pushes the RGBA bytes to Rust as a raw IPC body, not base64
- * or JSON. Alpha survives, so a transparent verse canvas streams as a proper
- * key/fill source.
+ * A worker clock when workers exist, so frames keep coming while the window is
+ * hidden. Falls back to a plain timer (tests, or a worker that fails to load).
+ */
+function startClock(fps: number, onTick: () => void): FrameClock {
+  if (typeof Worker !== "undefined") {
+    try {
+      const worker = new Worker(new URL("./ndi-ticker.worker.ts", import.meta.url), { type: "module" })
+      worker.onmessage = onTick
+      worker.postMessage({ fps })
+      return { stop: () => worker.terminate() }
+    } catch {
+      /* fall through to the timer */
+    }
+  }
+  const id = setInterval(onTick, 1000 / fps)
+  return { stop: () => clearInterval(id) }
+}
+
+/**
+ * Streams a source `<canvas>` to an NDI output. A clock running at the session
+ * frame rate downscales the canvas into an `OffscreenCanvas` at the NDI size,
+ * then pushes the RGBA bytes to Rust as a raw IPC body, not base64 or JSON.
+ * Alpha survives, so a transparent verse canvas streams as a key/fill source.
  *
- * At most one push is in flight. Frames are dropped while the previous push is
- * pending, so a slow bridge lowers fps instead of blocking the UI thread. The
- * backend drops frames the same way when busy.
+ * The clock lives in a worker, not `requestAnimationFrame`, because receivers
+ * need a steady feed and the screen window is often hidden while NDI is on.
+ *
+ * At most one push is in flight. A tick that lands while the previous push is
+ * pending is skipped, so a slow bridge lowers fps instead of queueing frames.
  */
 export class NdiCanvasCapturer {
-  private rafId: number | null = null
+  private clock: FrameClock | null = null
   private scratchCtx: OffscreenCanvasRenderingContext2D | null = null
   private inFlight = false
-  private lastSent = 0
   private opts: NdiCaptureOptions | null = null
   private getSource: (() => HTMLCanvasElement | null) | null = null
 
-  /** `getSource` is read each tick so the capturer follows canvas remounts
-   *  (the verse canvas unmounts while a slide/media is live). */
+  /** `getSource` is read each tick so the capturer follows canvas remounts. */
   start(getSource: () => HTMLCanvasElement | null, opts: NdiCaptureOptions): void {
     this.stop()
     this.getSource = getSource
     this.opts = opts
     const scratch = new OffscreenCanvas(opts.width, opts.height)
     this.scratchCtx = scratch.getContext("2d", { willReadFrequently: true })
-    this.lastSent = 0
-    const loop = (now: number) => {
-      this.rafId = requestAnimationFrame(loop)
-      this.tick(now)
-    }
-    this.rafId = requestAnimationFrame(loop)
+    this.clock = startClock(opts.fps, () => this.tick())
   }
 
   stop(): void {
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId)
-      this.rafId = null
-    }
+    this.clock?.stop()
+    this.clock = null
     this.scratchCtx = null
     this.getSource = null
     this.opts = null
   }
 
   get running(): boolean {
-    return this.rafId !== null
+    return this.clock !== null
   }
 
-  private tick(now: number): void {
+  private tick(): void {
     const opts = this.opts
     const ctx = this.scratchCtx
     const source = this.getSource?.() ?? null
     if (!opts || !ctx || !source) return
-
-    // Throttle to the session fps.
-    if (now - this.lastSent < 1000 / opts.fps) return
-    // Drop this frame if the previous push hasn't resolved.
+    // Skip this frame if the previous push hasn't resolved.
     if (this.inFlight) return
-    this.lastSent = now
 
     ctx.clearRect(0, 0, opts.width, opts.height)
     try {
@@ -93,31 +105,5 @@ export class NdiCanvasCapturer {
       .finally(() => {
         this.inFlight = false
       })
-  }
-}
-
-/** Pixel dimensions for an NdiResolution. */
-export function ndiDimensions(resolution: string): { width: number; height: number } {
-  switch (resolution) {
-    case "r1080p":
-      return { width: 1920, height: 1080 }
-    case "r4k":
-      return { width: 3840, height: 2160 }
-    case "r720p":
-    default:
-      return { width: 1280, height: 720 }
-  }
-}
-
-/** Numeric fps for an NdiFrameRate. */
-export function ndiFps(frameRate: string): number {
-  switch (frameRate) {
-    case "fps24":
-      return 24
-    case "fps60":
-      return 60
-    case "fps30":
-    default:
-      return 30
   }
 }

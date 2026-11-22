@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "../sdk/ndi/linux/libndi.so": "ndi/libndi.so.6"
+    },
+    "linux": {
+      "deb": { "depends": ["libavahi-client3"] },
+      "rpm": { "depends": ["avahi-libs"] }
+    }
+  }
+}

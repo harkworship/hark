@@ -80,7 +80,7 @@ function showsOnly(root: HTMLElement | null, p: LivePayload | null): boolean {
   return mounted.length === want.length && want.every((w) => mounted.includes(w))
 }
 
-/** True when the verse canvas is live. NDI captures nothing else. */
+/** True when the verse canvas is live. NDI shows nothing else. */
 function isVerseLive(p: LivePayload | null): boolean {
   return !!p?.theme && !!p.verse && !p.slide && !p.media && !p.countdown
 }
@@ -110,8 +110,9 @@ export function LiveOutputView() {
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
 
-  // Paint the current verse into the hidden NDI canvas, or black when no verse
-  // is live. Slides and media are DOM, so NDI only gets the verse layer.
+  // Paint the current verse into the hidden NDI canvas, or clear it when no
+  // verse is live. Clear goes out black on an opaque feed and fully keyed out
+  // on an alpha feed. Slides and media are DOM, so NDI only gets the verse layer.
   const drawNdi = useCallback((p: LivePayload | null) => {
     const canvas = ndiCanvasRef.current
     if (!canvas) return
@@ -119,19 +120,12 @@ export function LiveOutputView() {
     if (!ctx) return
     canvas.width = p?.theme?.resolution.width ?? 1920
     canvas.height = p?.theme?.resolution.height ?? 1080
-    if (!isVerseLive(p) || !p?.theme) {
-      ctx.fillStyle = "#000"
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      return
-    }
+    if (!isVerseLive(p) || !p?.theme) return
     const result = renderVerse(ctx, p.theme, p.verse, {
       scale: 1,
       imageCache: imageCacheRef.current,
     })
-    if (!result) {
-      ctx.fillStyle = "#000"
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-    }
+    if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
 
   const apply = useCallback(
@@ -178,8 +172,8 @@ export function LiveOutputView() {
 
   // Stream the verse canvas to the audience NDI output while its session is
   // live. The Rust NdiRuntime decides that, so check on mount and on every
-  // ndi-config-changed. The source getter returns the hidden canvas only while
-  // a verse is live and null otherwise.
+  // ndi-config-changed. Frames keep going when nothing is live, so receivers
+  // see the clear canvas instead of holding the last verse.
   useEffect(() => {
     const capturer = new NdiCanvasCapturer()
     let cancelled = false
@@ -187,7 +181,7 @@ export function LiveOutputView() {
       const status = await getNdiStatus(NDI_OUTPUT_IDS.audience)
       if (cancelled) return
       if (status?.active) {
-        capturer.start(() => (isVerseLive(payloadRef.current) ? ndiCanvasRef.current : null), {
+        capturer.start(() => ndiCanvasRef.current, {
           outputId: NDI_OUTPUT_IDS.audience,
           width: status.width,
           height: status.height,

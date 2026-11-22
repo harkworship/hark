@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../sdk/ndi/windows/Processing.NDI.Lib.x64.dll": "ndi/Processing.NDI.Lib.x64.dll"
+    }
+  }
+}
