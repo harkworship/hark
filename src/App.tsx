@@ -3,6 +3,7 @@ import { KeyPrompts } from "@/components/key-prompts"
 import { SlidesStudio } from "@/components/lazy"
 import { BiblePicker } from "@/components/search/bible-picker"
 import { Finder } from "@/components/search/finder"
+import { LibraryWindow } from "@/components/search/library-window"
 import { ShortcutsOverlay } from "@/components/shortcuts-overlay"
 
 export function App() {
@@ -12,6 +13,7 @@ export function App() {
       <SlidesStudio />
       <Finder />
       <BiblePicker />
+      <LibraryWindow />
       <ShortcutsOverlay />
       <KeyPrompts />
     </>

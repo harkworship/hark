@@ -74,13 +74,12 @@ describe("forced colours on the panels", () => {
     expect(tiles).toHaveLength(2)
     const live = [...document.querySelectorAll("[data-live]")]
     expect(live).toEqual([rows[0], tiles[0]])
-    // The row says On air in a red tag that keeps its colours. The tile keeps a red dot.
+    // The row says On air in a red tag that keeps its colours. The tile says
+    // On screen in words, which no theme repaints away.
     const tag = rows[0].querySelector('[data-slot="on-air-tag"]')!
     expect(tag.textContent).toBe("On air")
     expect(tag.className).toContain("forced-color-adjust-none")
-    const dots = [...document.querySelectorAll('[data-slot="live-dot"]')]
-    expect(dots).toHaveLength(1)
-    expect(tiles[0].contains(dots[0])).toBe(true)
+    expect(tiles[0].textContent).toContain("On screen")
 
     expect(decl("[data-live]")).toContain("border-width: 3px")
     expect(decl("[data-live]")).toContain("border-color: Highlight")

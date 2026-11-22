@@ -11,6 +11,9 @@ export {
   previewHasSlide,
   useLiveOnAir,
   gapStepsInItem,
+  stripCursor,
+  stripCursorOf,
+  usePreviewHolds,
 } from "./schedule-store"
 export { useUiStore } from "./ui-store"
 export { useSettingsStore } from "./settings-store"

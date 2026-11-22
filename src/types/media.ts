@@ -22,6 +22,8 @@ export interface MediaItem {
   inPoint?: number
   /** Trim end (seconds, video only). Playback ends/loops here. Default = duration. */
   outPoint?: number
+  /** Zoom, position, mirror and look on the output. Absent means as fitted. */
+  frame?: MediaFrame
   /** When the item was imported (epoch ms). The library sorts by it. */
   addedAt?: number
   /** Pause playback (video only). Transient, never saved to the library. */
@@ -35,6 +37,23 @@ export interface MediaItem {
   seekToken?: number
   /** Target time (seconds) for the pending `seekToken`. Transient. */
   seekTime?: number
+}
+
+/** How the picture is framed on the output, on top of the fit. Saved with the item. */
+export interface MediaFrame {
+  /** 1 shows the picture as fitted, up to MAX_ZOOM. */
+  zoom: number
+  /**
+   * Where the picture sits, 0 to 1 on each axis, 0.5 being the middle. A
+   * zoomed picture shows this part of itself, so 0 shows the left edge.
+   */
+  x: number
+  y: number
+  /** Mirror left to right. */
+  flip: boolean
+  /** -100 to 100, 0 is as shot. */
+  brightness: number
+  contrast: number
 }
 
 /** CSS `object-fit` value for a media fit mode. */

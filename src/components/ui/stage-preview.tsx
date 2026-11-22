@@ -8,7 +8,7 @@ import {
 } from "@/components/broadcast/transition-compositor"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
-import { objectFitOf } from "@/types/media"
+import { mediaStyle } from "@/lib/media-frame"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
@@ -125,7 +125,7 @@ export function StagePreview({
             src={media.src}
             alt={media.name}
             className="h-full w-full"
-            style={{ objectFit: objectFitOf(media.fit) }}
+            style={mediaStyle(media)}
           />
         ) : program ? (
           <ProgramVideo />
@@ -199,13 +199,13 @@ function stageFrame({
   if (media) {
     return {
       background: (
-        <div className="absolute inset-0 flex items-center justify-center">
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
           {media.kind === "image" ? (
             <img
               src={media.src}
               alt={media.name}
               className="h-full w-full"
-              style={{ objectFit: objectFitOf(media.fit) }}
+              style={mediaStyle(media)}
             />
           ) : program ? (
             <ProgramVideo />
@@ -241,7 +241,7 @@ function stageFrame({
 
 /** The engine's live video, moved into this box while it is mounted. */
 function ProgramVideo() {
-  return <div className="h-full w-full" ref={mountProgramVideo} />
+  return <div className="h-full w-full overflow-hidden" ref={mountProgramVideo} />
 }
 
 /** Muted monitor video that follows the fit, pause, restart and seek settings and stops at the out-point. */
@@ -262,7 +262,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
       ref={videoRef}
       src={media.src}
       className="h-full w-full"
-      style={{ objectFit: objectFitOf(media.fit) }}
+      style={mediaStyle(media)}
       autoPlay
       loop={nativeLoop(media)}
       muted
