@@ -156,10 +156,7 @@ impl BibleDb {
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         let main = summary_select("main");
         let user = summary_select(USER_DB_SCHEMA);
@@ -199,10 +196,7 @@ impl BibleDb {
     ///
     /// If a slug ever exists in both databases, `main` wins.
     pub fn get_song(&self, hymnal: &str, id: i64) -> Result<Option<Song>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
         // Ids collide across DBs, so match the id within the hymnal. `s.id` is the
         // column and `id` is the bound value.
         Self::find_song_in_dbs(&conn, "s.id", hymnal, id)
@@ -281,10 +275,7 @@ impl BibleDb {
         hymnal: &str,
         number: i64,
     ) -> Result<Option<Song>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         // 1. Look up this hymnal's family in main, then userdb. A NULL family or a
         //    missing hymnal means no sibling.
@@ -357,10 +348,7 @@ impl BibleDb {
         if q.is_empty() {
             return Ok(vec![]);
         }
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         if q.chars().all(|c| c.is_ascii_digit()) {
             return Self::search_songs_numeric(&conn, q, hymnal, limit);
@@ -433,10 +421,7 @@ impl BibleDb {
         hymnal: &str,
         number: i64,
     ) -> Result<Option<SongSummary>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         for db in ["main", USER_DB_SCHEMA] {
             let sql = format!(
@@ -487,10 +472,7 @@ impl BibleDb {
             return Ok(vec![]);
         }
 
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         let mut results = Vec::with_capacity(songs.len());
         for (hymnal_slug, song_id) in songs {

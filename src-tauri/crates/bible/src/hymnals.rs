@@ -98,10 +98,7 @@ impl BibleDb {
     /// Slugs are unique across both databases. If that ever breaks, this returns
     /// duplicate rows because the query uses UNION ALL.
     pub fn list_hymnals(&self) -> Result<Vec<HymnalInfo>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
 
         // Count songs from the same database as the hymnal, so user songs only count
         // toward user hymnals.
@@ -167,10 +164,7 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let mut conn = self.conn();
 
         // Reject a slug that exists in either database before writing anything.
         if hymnal_exists(&conn, "main", slug)? || hymnal_exists(&conn, USER_DB_SCHEMA, slug)? {
@@ -264,10 +258,7 @@ impl BibleDb {
     /// from `userdb.hymnals` returns a not-found error. On success the hymnal's
     /// `songs_fts`, `song_sections`, `songs` and `hymnals` rows are all removed.
     pub fn delete_user_hymnal(&self, slug: &str) -> Result<(), BibleError> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let mut conn = self.conn();
 
         guard_user_hymnal(&conn, slug)?;
 
@@ -323,10 +314,7 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let mut conn = self.conn();
 
         guard_user_hymnal(&conn, slug)?;
 
@@ -490,7 +478,7 @@ mod write_tests {
 
     /// Total rows in a userdb table.
     fn count_all(db: &BibleDb, table: &str) -> i64 {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table}"),
             [],
@@ -501,7 +489,7 @@ mod write_tests {
 
     /// Rows of a userdb table matching `WHERE {col} = slug`.
     fn count_where(db: &BibleDb, table: &str, col: &str, slug: &str) -> i64 {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table} WHERE {col} = ?1"),
             rusqlite::params![slug],
@@ -690,7 +678,7 @@ mod write_tests {
         // written when the abort hits. That tests rollback of a partly built hymnal
         // instead of a pre-flight check.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.conn();
             conn.execute_batch(&format!(
                 "CREATE TRIGGER {USER_DB_SCHEMA}.boom_guard \
                  BEFORE INSERT ON songs WHEN NEW.title = '__BOOM__' \
@@ -731,7 +719,7 @@ mod write_tests {
 
         // Drop the trigger so the post-rollback usability check can write.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.conn();
             conn.execute_batch(&format!("DROP TRIGGER {USER_DB_SCHEMA}.boom_guard;"))
                 .unwrap();
         }
@@ -842,7 +830,7 @@ mod write_tests {
 
         // The denormalized songs.collection column was updated as well.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.conn();
             let stored: String = conn
                 .query_row(
                     &format!(

@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use rusqlite::Connection;
 
@@ -84,8 +84,15 @@ pub fn hymnal_schema_ddl_pub() -> String {
     user_db_ddl("")
 }
 
+/// Connections when the user database is a file. Operator search can take
+/// a few hundred milliseconds on a common word; with its own connections, live
+/// detection reads a chapter or a hymn meanwhile instead of waiting. WAL lets
+/// them read at once. Each idle connection costs well under a megabyte, and its
+/// page cache tops out at 2 MB.
+const POOL_SIZE: usize = 3;
+
 pub struct BibleDb {
-    pub(crate) conn: Mutex<Connection>,
+    conns: Box<[Mutex<Connection>]>,
 }
 
 impl std::fmt::Debug for BibleDb {
@@ -95,10 +102,25 @@ impl std::fmt::Debug for BibleDb {
 }
 
 impl BibleDb {
-    /// Hold the connection, as a long query would. Needs the `testing` feature.
+    /// A free connection, or the first one once every connection is busy.
+    ///
+    /// A panic mid-query leaves the connection usable (rusqlite rolls back an
+    /// open transaction on drop), so a poisoned lock is taken anyway.
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        for conn in &*self.conns {
+            match conn.try_lock() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(p)) => return p.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        self.conns[0].lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Hold every connection, as long queries would. Needs the `testing` feature.
     #[cfg(feature = "testing")]
     pub fn hold_connection(&self) -> impl Sized + '_ {
-        self.conn.lock().unwrap()
+        self.conns.iter().map(|c| c.lock().unwrap()).collect::<Vec<_>>()
     }
 
     /// Open the bundled, read-only database.
@@ -107,6 +129,9 @@ impl BibleDb {
     /// empty in-memory user database as [`USER_DB_SCHEMA`] and gives it the
     /// hymnal schema. Queries on Bible tables such as verses and books still
     /// resolve against `main.*`.
+    ///
+    /// It keeps one connection: each would get its own in-memory `userdb`, and
+    /// a hymnal imported through one would be missing from the others.
     pub fn open(path: &Path) -> Result<Self, BibleError> {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -117,7 +142,7 @@ impl BibleDb {
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
 
         Ok(Self {
-            conn: Mutex::new(conn),
+            conns: Box::new([Mutex::new(conn)]),
         })
     }
 
@@ -139,22 +164,27 @@ impl BibleDb {
             user_conn.execute_batch(&user_db_ddl(""))?;
         }
 
-        // Open the bundled DB and attach the user DB.
-        let conn = Connection::open(bundled)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
-
         let user_path = user.to_str().ok_or_else(|| {
             BibleError::Internal(format!("user db path is not valid UTF-8: {}", user.display()))
         })?;
-        // Bind the path as a parameter so quotes and backslashes in it, such as
-        // in Windows paths, can't break the SQL.
-        conn.execute(
-            &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
-            rusqlite::params![user_path],
-        )?;
-
+        let conns = (0..POOL_SIZE)
+            .map(|_| open_attached(bundled, user_path).map(Mutex::new))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            conn: Mutex::new(conn),
+            conns: conns.into_boxed_slice(),
         })
     }
+}
+
+/// Open the bundled DB and attach the user DB by path.
+fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleError> {
+    let conn = Connection::open(bundled)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    // Bind the path as a parameter so quotes and backslashes in it, such as
+    // in Windows paths, can't break the SQL.
+    conn.execute(
+        &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
+        rusqlite::params![user_path],
+    )?;
+    Ok(conn)
 }

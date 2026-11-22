@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::BibleDb;
 use crate::error::BibleError;
@@ -113,22 +113,63 @@ fn build_and_query(input: &str) -> String {
     tokens.join(" ")
 }
 
-/// OR query without stop words, so any significant word matches.
-/// `"It's a new creature Old things passed away"` becomes
-/// `"creature" OR "things" OR "passed" OR "away"`.
-/// Capped at 10 terms so the queries stay cheap.
-fn build_or_query(input: &str) -> String {
-    let tokens: Vec<String> = input
-        .split_whitespace()
-        .map(clean_word)
-        .filter(|w| w.len() >= 3 && !is_stop_word(w))
-        .take(10)
-        .map(|w| format!("\"{w}\""))
-        .collect();
-    if tokens.is_empty() {
-        return String::new();
+/// Most verse matches the OR tier may rank. Ranking costs about 4 ms per
+/// thousand matches on a fast server, so this keeps the tier near 30 ms there.
+/// Without it, "the Lord said unto" ranks about 80,000 matches and takes a
+/// quarter of a second on the same server.
+const OR_MATCH_BUDGET: i64 = 8_000;
+
+/// The OR tier's candidate words: no stop words, at least 3 chars, capped at
+/// 10. The tokenizer splits on apostrophes, so "It's" counts as "It".
+fn or_words(input: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for w in input.split_whitespace().map(clean_word) {
+        let w = w.split('\'').next().unwrap_or_default().to_lowercase();
+        if w.len() >= 3 && !is_stop_word(&w) && !words.contains(&w) {
+            words.push(w);
+        }
     }
-    tokens.join(" OR ")
+    words.truncate(10);
+    words
+}
+
+/// OR query from the rarest words that fit [`OR_MATCH_BUDGET`], as
+/// `"creature" OR "passed"`. The rarest word stays even over budget, so a
+/// search of common words still finds something. Words in no verse are left
+/// out, since they can't match.
+fn pick_or_terms(mut counted: Vec<(i64, String)>) -> String {
+    counted.retain(|(docs, _)| *docs > 0);
+    counted.sort_unstable();
+    let mut total = 0;
+    let mut picked: Vec<String> = Vec::new();
+    for (docs, word) in counted {
+        if !picked.is_empty() && total + docs > OR_MATCH_BUDGET {
+            break;
+        }
+        total += docs;
+        picked.push(format!("\"{word}\""));
+    }
+    picked.join(" OR ")
+}
+
+/// Build the OR query, counting each word's verses from the FTS index. Each
+/// count is one index lookup of a few milliseconds at most.
+fn build_or_query(conn: &Connection, input: &str) -> Result<String, BibleError> {
+    let words = or_words(input);
+    if words.is_empty() {
+        return Ok(String::new());
+    }
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.verses_vocab \
+         USING fts5vocab(main, verses_fts, row);",
+    )?;
+    let mut stmt = conn.prepare_cached("SELECT doc FROM temp.verses_vocab WHERE term = ?1")?;
+    let mut counted = Vec::with_capacity(words.len());
+    for word in words {
+        let docs: Option<i64> = stmt.query_row([&word], |row| row.get(0)).optional()?;
+        counted.push((docs.unwrap_or(0), word));
+    }
+    Ok(pick_or_terms(counted))
 }
 
 // ── SQL runner ──────────────────────────────────────────────────────
@@ -146,7 +187,7 @@ fn run_fts_query(
     if fts_query.is_empty() {
         return Ok(vec![]);
     }
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT bm25(verses_fts) as rank, v.book_number, v.book_name, v.chapter, v.verse \
          FROM verses_fts fts \
          JOIN verses v ON v.rowid = fts.rowid \
@@ -203,17 +244,13 @@ fn worth_ranking(fts_query: &str) -> bool {
 // ── BibleDb methods ─────────────────────────────────────────────────
 
 impl BibleDb {
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned, which happens when a thread
-    /// panicked while holding the database lock.
     pub fn search_verses(
         &self,
         query: &str,
         translation_id: i64,
         limit: usize,
     ) -> Result<Vec<Verse>, BibleError> {
-        let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
         let order = if worth_ranking(query) { "ORDER BY fts.rank " } else { "" };
         let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
@@ -250,7 +287,7 @@ impl BibleDb {
     /// It tries three tiers in order and drops stop words for speed:
     /// 1. Phrase finds the exact substring, in about 5ms.
     /// 2. AND needs every significant word, in about 5-20ms.
-    /// 3. OR takes any significant word, capped at 10 terms, in about 10-30ms.
+    /// 3. OR takes the rarest significant words within [`OR_MATCH_BUDGET`].
     ///
     /// Results are deduplicated by verse reference across translations.
     pub fn search_verses_bm25(
@@ -258,34 +295,34 @@ impl BibleDb {
         query: &str,
         limit: usize,
     ) -> Result<Vec<Bm25Result>, BibleError> {
-        let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
         let fetch_limit = limit * 4;
 
         // Tier 1, exact phrase match.
         let phrase = build_phrase_query(query);
-        log::info!("[FTS5-BM25] Phrase: {phrase:?}");
+        log::debug!("[FTS5-BM25] Phrase: {phrase:?}");
         let mut all_results = run_fts_query(&conn, &phrase, fetch_limit)?;
 
         // Tier 2, AND without stop words.
         if dedup_count(&all_results) < limit {
             let and_q = build_and_query(query);
             if !and_q.is_empty() {
-                log::info!("[FTS5-BM25] AND: {and_q:?}");
+                log::debug!("[FTS5-BM25] AND: {and_q:?}");
                 all_results.extend(run_fts_query(&conn, &and_q, fetch_limit)?);
             }
         }
 
-        // Tier 3, OR without stop words, capped at 10 terms.
+        // Tier 3, OR on the rarest significant words.
         if dedup_count(&all_results) < limit {
-            let or_q = build_or_query(query);
+            let or_q = build_or_query(&conn, query)?;
             if !or_q.is_empty() {
-                log::info!("[FTS5-BM25] OR: {or_q:?}");
+                log::debug!("[FTS5-BM25] OR: {or_q:?}");
                 all_results.extend(run_fts_query(&conn, &or_q, fetch_limit)?);
             }
         }
 
         let results = dedup_results(all_results, limit);
-        log::info!("[FTS5-BM25] Found {} unique verses", results.len());
+        log::debug!("[FTS5-BM25] Found {} unique verses", results.len());
         Ok(results)
     }
 
@@ -301,7 +338,7 @@ impl BibleDb {
         query: &str,
         limit: usize,
     ) -> Result<Vec<TieredBm25Result>, BibleError> {
-        let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
         let fetch_limit = limit * 4;
         let mut out: Vec<TieredBm25Result> = Vec::new();
         let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
@@ -343,7 +380,7 @@ impl BibleDb {
     }
 
     pub fn search_books(&self, query: &str) -> Result<Vec<Book>, BibleError> {
-        let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.conn();
         let pattern = format!("{query}%");
         let mut stmt = conn.prepare(
             "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
@@ -435,24 +472,41 @@ mod tests {
     }
 
     #[test]
-    fn or_query_filters_stop_words() {
+    fn or_words_drop_stop_words_and_split_apostrophes() {
         assert_eq!(
-            build_or_query("It's a new creature Old things are passed away"),
-            "\"It's\" OR \"new\" OR \"creature\" OR \"Old\" OR \"things\" OR \"passed\" OR \"away\""
+            or_words("It's a new creature Old things are passed away, old things"),
+            ["new", "creature", "old", "things", "passed", "away"]
         );
     }
 
     #[test]
-    fn or_query_caps_at_10_terms() {
+    fn or_words_cap_at_10() {
         let long_input = "God love peace faith hope joy spirit truth grace mercy light salvation prayer";
-        let result = build_or_query(long_input);
-        let term_count = result.matches(" OR ").count() + 1;
-        assert!(term_count <= 10);
+        assert_eq!(or_words(long_input).len(), 10);
     }
 
     #[test]
-    fn or_query_empty_on_all_stop_words() {
-        assert_eq!(build_or_query("I am a the is"), String::new());
+    fn or_words_empty_on_all_stop_words() {
+        assert_eq!(or_words("I am a the is"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn or_terms_take_the_rarest_words_within_the_budget() {
+        let counted = vec![
+            (47_242, "lord".to_string()),
+            (413, "shepherd".to_string()),
+            (0, "zzyzx".to_string()),
+            (7_391, "unto".to_string()),
+            (1_760, "faith".to_string()),
+        ];
+        assert_eq!(pick_or_terms(counted), "\"shepherd\" OR \"faith\"");
+    }
+
+    #[test]
+    fn or_terms_keep_the_rarest_word_when_all_are_common() {
+        let counted = vec![(47_242, "lord".to_string()), (23_542, "said".to_string())];
+        assert_eq!(pick_or_terms(counted), "\"said\"");
+        assert_eq!(pick_or_terms(vec![(0, "zzyzx".to_string())]), "");
     }
 
     // ── Live search integration tests. These need a real FTS5 verse fixture. ──
