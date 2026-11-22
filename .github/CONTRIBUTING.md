@@ -12,7 +12,7 @@ bun run setup:all      # Bibles, hymnals, database, models, embeddings
 bun run tauri dev
 ```
 
-If you're only touching UI, you can skip most of `setup:all`. Verse detection, Bible search and the output windows need the database and embeddings, so build those before working on anything there. NDI work needs `bun run download:ndi-sdk`.
+If you're only touching UI, you can skip most of `setup:all`. Verse detection, Bible search and the output windows need the database and embeddings, so build those before working on anything there. The NDI runtime is already in `sdk/ndi/`.
 
 Open devtools in the app window with F12, or Cmd+Option+I on a Mac. For Rust logs, set `RUST_LOG`:
 

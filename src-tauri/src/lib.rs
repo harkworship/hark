@@ -102,6 +102,7 @@ pub fn run() {
             commands::broadcast::stop_ndi,
             commands::broadcast::get_ndi_status,
             commands::broadcast::push_ndi_frame,
+            commands::broadcast::open_ndi_site,
             commands::live_output::set_live_output,
             commands::live_output::get_live_output,
             commands::live_output::show_live_output,

@@ -76,8 +76,12 @@ pub fn get_ndi_status(
 /// Push one RGBA frame to an NDI output. The pixels arrive as a raw IPC body,
 /// a `Uint8Array` from JS, instead of base64 JSON so 1080p frames don't choke
 /// the bridge. `outputId`, `width` and `height` come in request headers.
+///
+/// Async so Tauri runs it on its worker pool. NDI compresses the frame inside
+/// the send call, and on the main thread that held up the windows and capped
+/// the feed near 22 fps.
 #[tauri::command]
-pub fn push_ndi_frame(
+pub async fn push_ndi_frame(
     request: tauri::ipc::Request<'_>,
     runtime: State<'_, Mutex<NdiRuntime>>,
 ) -> Result<(), String> {
@@ -104,4 +108,11 @@ pub fn push_ndi_frame(
     runtime
         .send_frame_rgba(&output_id, width, height, bytes)
         .map_err(|e| e.to_string())
+}
+
+/// Open NDI's site in the default browser. The URL is fixed here so the
+/// webview can't open arbitrary links through this command.
+#[tauri::command]
+pub fn open_ndi_site() -> Result<(), String> {
+    open::that_detached("https://ndi.video/").map_err(|e| e.to_string())
 }

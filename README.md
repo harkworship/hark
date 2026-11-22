@@ -111,7 +111,7 @@ bun run tauri build -- --features gpu-whisper
 
 ### NDI
 
-NDI output needs the NDI 6 SDK. `bun run download:ndi-sdk` fetches it into `sdk/ndi/`. Hark loads it at runtime, so builds without it still work and simply have no NDI output.
+The NDI 6 runtime libraries for Linux, Windows and macOS live in `sdk/ndi/`, taken from NDI's official SDK, and the installers ship them with Hark, so users don't install NDI themselves. `bun run download:ndi-sdk` fetches a newer SDK from NDI's download server; it needs curl, 7z, cpio and innoextract and asks you to accept NDI's SDK license first. NDI® is a registered trademark of Vizrt NDI AB.
 
 ## Working on Hark
 

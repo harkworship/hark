@@ -132,3 +132,20 @@ describe("Start tour in Settings Help", () => {
     }
   })
 })
+
+describe("NDI notice in Settings Help", () => {
+  it("names NDI's trademark owner, opens ndi.video and shows the library notices", () => {
+    act(() => root.render(<HelpSection />))
+    expect(host.textContent).toContain("NDI® is a registered trademark of Vizrt NDI AB.")
+
+    const site = [...host.querySelectorAll("button")].find((b) => b.textContent === "ndi.video")!
+    act(() => site.click())
+    expect(calls).toContain("open_ndi_site")
+
+    const read = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Read the notices",
+    )!
+    act(() => read.click())
+    expect(host.querySelector("pre")?.textContent).toContain("Vizrt NDI AB. All rights reserved.")
+  })
+})

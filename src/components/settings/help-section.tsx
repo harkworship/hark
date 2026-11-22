@@ -5,6 +5,8 @@ import { useShortcuts } from "@/lib/hotkeys-live"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { tour, useTourBlocked } from "@/lib/tour"
 import licence from "../../../LICENSE?raw"
+import ndiNotices from "../../../sdk/ndi/libndi_licenses.txt?raw"
+import { NDI_TRADEMARK, NdiSiteLink } from "@/components/broadcast/ndi-credit"
 import { Card, CardHead, SectionHead } from "./parts"
 
 export function HelpSection() {
@@ -34,6 +36,7 @@ export function HelpSection() {
         </dl>
       </Card>
       <About />
+      <NdiNotice />
     </>
   )
 }
@@ -95,6 +98,34 @@ function About() {
       {open && (
         <pre className="max-h-56 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2">
           {licence}
+        </pre>
+      )}
+    </Card>
+  )
+}
+
+/** NDI's SDK license asks for its copyright and notices to go out with the library. */
+function NdiNotice() {
+  const [open, setOpen] = useState(false)
+  return (
+    <Card>
+      <CardHead
+        title="NDI"
+        detail={
+          <>
+            Hark sends its screens over NDI with NDI's own runtime library, copyright Vizrt NDI AB.{" "}
+            {NDI_TRADEMARK} Learn more at <NdiSiteLink />.
+          </>
+        }
+        aside={
+          <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide the notices" : "Read the notices"}
+          </Button>
+        }
+      />
+      {open && (
+        <pre className="max-h-56 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2">
+          {ndiNotices}
         </pre>
       )}
     </Card>

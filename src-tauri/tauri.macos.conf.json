@@ -1,7 +1,13 @@
 {
   "bundle": {
     "macOS": {
-      "frameworks": ["../sdk/ndi/macos/libndi.dylib"]
+      "frameworks": [
+        "../sdk/ndi/macos/libndi.dylib"
+      ]
+    },
+    "resources": {
+      "../sdk/ndi/NDI SDK License Agreement.txt": "ndi/NDI SDK License Agreement.txt",
+      "../sdk/ndi/libndi_licenses.txt": "ndi/libndi_licenses.txt"
     }
   }
 }
