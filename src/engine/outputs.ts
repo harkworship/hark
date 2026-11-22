@@ -99,8 +99,8 @@ function sayStillHidden() {
     action: {
       label: "Retry",
       run: () => void (isOpen("live") || toggle("live")),
-      // The room's Show control, or Screens when no Program panel is on the desk.
-      focus: ["[data-room-show]", '[data-tour="screens"]'],
+      // Screens: the On screen piece keeps its Show output control in a menu.
+      focus: ['[data-tour="screens"]'],
     },
   })
 }

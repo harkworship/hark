@@ -22,8 +22,8 @@ const LIBRARIES: { value: Library; label: string }[] = [
 
 /**
  * The Search piece on a desk. Its field opens the finder on every library
- * (the finder key opens it on songs), and the Bible button opens the picker. Below sit the song, media and slide
- * libraries for browsing.
+ * (the finder key opens it on songs), and the Bible button opens the picker.
+ * Below sit the song, media and slide libraries for browsing.
  */
 export function SearchPiece() {
   const [library, setLibrary] = useState<Library>("songs")
