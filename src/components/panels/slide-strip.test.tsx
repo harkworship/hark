@@ -98,9 +98,9 @@ describe("slide strip", () => {
     expect(slidesForItem(live, BIG).length).toBeGreaterThan(1)
 
     await act(async () => root.render(<SlideStrip />))
-    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip"] button')]
+    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip-row"] button')]
     expect(tiles()).toHaveLength(1)
-    expect(tiles()[0].className).toContain("border-live")
+    expect(tiles()[0].hasAttribute("data-live")).toBe(true)
 
     const onAir = useBroadcastStore.getState().program
     await act(async () => useBroadcastStore.getState().setDefaultTheme("scripture", BIG.id))
@@ -110,13 +110,13 @@ describe("slide strip", () => {
     expect(tiles().length).toBeGreaterThan(1)
     expect(tiles()[0].textContent).toContain("John 3:1")
     expect(tiles()[0].textContent).not.toContain("John 3:1-3")
-    for (const tile of tiles()) expect(tile.className).not.toContain("border-live")
+    for (const tile of tiles()) expect(tile.hasAttribute("data-live")).toBe(false)
     // The cursor stays put so the arrows still work from there.
-    expect(tiles()[0].className).toContain("border-sel-edge/50")
+    expect(tiles()[0].hasAttribute("data-cursor")).toBe(true)
 
     // Taking the page again puts it on air and the tile turns red.
     await act(async () => scheduleActions.selectSlide(0))
-    expect(tiles()[0].className).toContain("border-live")
+    expect(tiles()[0].hasAttribute("data-live")).toBe(true)
   })
 
   it("marks only the presentation slide on Program, whose tiles share their words", async () => {
@@ -128,11 +128,11 @@ describe("slide strip", () => {
     scheduleActions.cuePresentation(deck, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<SlideStrip />))
-    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip"] button')]
-    expect(tiles().map((t) => t.className.includes("border-live"))).toEqual([true, false])
+    const tiles = () => [...document.querySelectorAll('[data-slot="slide-strip-row"] button')]
+    expect(tiles().map((t) => t.hasAttribute("data-live"))).toEqual([true, false])
 
     await act(async () => scheduleActions.selectSlide(1))
-    expect(tiles().map((t) => t.className.includes("border-live"))).toEqual([false, true])
+    expect(tiles().map((t) => t.hasAttribute("data-live"))).toEqual([false, true])
   })
 })
 
@@ -309,11 +309,11 @@ describe("slide strip with a deck edited in the Studio", () => {
   })
 
   const tiles = () => [
-    ...host.querySelectorAll<HTMLButtonElement>('[data-slot="slide-strip"] button'),
+    ...host.querySelectorAll<HTMLButtonElement>('[data-slot="slide-strip-row"] button'),
   ]
   const tileText = () => tiles().map((t) => t.textContent?.match(/text (s\d)/)?.[1])
   const onAir = () => useBroadcastStore.getState().programSlide?.id
-  const redTile = () => tiles().findIndex((t) => t.className.includes("border-live"))
+  const redTile = () => tiles().findIndex((t) => t.hasAttribute("data-live"))
 
   /** Save the deck from the Studio with these slides, as autosave does. */
   function saveInStudio(slides: Slide[]) {
@@ -347,7 +347,7 @@ describe("slide strip with a deck edited in the Studio", () => {
       await act(async () => saveInStudio([s1, { ...s3, hidden: true }, s4, s2]))
 
       expect(tileText()).toEqual(["s1", "s4", "s2"])
-      expect(host.textContent).toContain("3/3")
+      expect(host.textContent).toContain("Slide 3 of 3")
       // The red mark follows s2, which is still on air.
       expect(redTile()).toBe(2)
 
@@ -681,7 +681,7 @@ describe("slide strip with a deck edited in the Studio", () => {
 
         it("keeps the Program counter and Next, and Next airs B", async () => {
           await hideLiveA()
-          expect(host.textContent).toContain("–/1")
+          expect(host.textContent).toContain("Slide – of 1")
           const next = button("Next slide")!
           expect(next.disabled).toBe(false)
           expect(button("Previous slide")!.disabled).toBe(true)
@@ -735,12 +735,12 @@ describe("slide strip with a deck edited in the Studio", () => {
         const [s1, s2, s3] = DECK.slides
         await act(async () => saveInStudio([s1, s2, s3, slide("s5")]))
         expect(onAir()).toBe("s4")
-        expect(host.textContent).toContain("–/4")
+        expect(host.textContent).toContain("Slide – of 4")
         const next = host.querySelector<HTMLButtonElement>('button[title^="Next slide"]')!
         expect(next.disabled).toBe(false)
         await act(async () => next.click())
         expect(onAir()).toBe("s5")
-        expect(host.textContent).toContain("4/4")
+        expect(host.textContent).toContain("Slide 4 of 4")
       })
 
       it("the Program counter shows no place when the live first slide is hidden", async () => {
@@ -751,8 +751,8 @@ describe("slide strip with a deck edited in the Studio", () => {
         const [s1, s2, s3, s4] = DECK.slides
         await act(async () => saveInStudio([{ ...s1, hidden: true }, s2, s3, s4]))
         expect(onAir()).toBe("s1")
-        expect(host.textContent).toContain("–/3")
-        expect(host.textContent).not.toContain("0/3")
+        expect(host.textContent).toContain("Slide – of 3")
+        expect(host.textContent).not.toContain("0 of 3")
       })
 
       it("hiding one slide before the live s3 keeps s3 live and red", async () => {

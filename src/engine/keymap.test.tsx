@@ -888,7 +888,18 @@ describe("Take after Clear preview", () => {
     act(() => scheduleActions.cueVerse(verse, "John 3:16"))
     expect(useBroadcastStore.getState().preview).not.toBeNull()
 
-    act(() => host.querySelector<HTMLButtonElement>('[title="Clear preview"]')!.click())
+    // Clear preview lives in Preview's ··· menu now. Open it from the keyboard.
+    act(() => {
+      host
+        .querySelector('[data-slot="piece-menu"]')!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+        )
+    })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === "Clear preview",
+    )!
+    act(() => item.click())
     act(() => press(document.body, key))
 
     expect(useBroadcastStore.getState().program).toBeNull()

@@ -1,16 +1,22 @@
-import { PanelHeader } from "@/components/ui/panel-header"
+import { PanelHeader, PieceMenu, PIECE_CARD } from "@/components/ui/panel-header"
 import { StagePreview, STAGE_BODY, STAGE_FIT } from "@/components/ui/stage-preview"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { EyeIcon, SendHorizonalIcon, XIcon } from "lucide-react"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, EyeIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
+import { cn } from "@/lib/utils"
+
+/** The monitor's edge: a hairline on the black slide area, 14 px radius. */
+export const MONITOR = "relative overflow-hidden rounded-chip border border-hairline bg-black"
 
 /**
  * Preview shows what the operator is lining up. Selecting a verse, stanza,
  * schedule item or detection stages it here. Nothing reaches the live output
- * until Take copies Preview to Program, from the header button or Spacebar.
- * The Spacebar binding lives in the global `useScheduleKeys` hook.
+ * until Show copies Preview to Program, from the button or Space and Enter.
+ * The key binding lives in the global `useScheduleKeys` hook.
  */
 export function PreviewPanel() {
   const themes = useBroadcastStore((s) => s.themes)
@@ -25,48 +31,27 @@ export function PreviewPanel() {
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
-    <div
-      data-slot="preview-panel"
-      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
-      {/* Measured in Chrome: the title and full controls need 210px inside
-          the header's padding. Below 16rem (256px) Take drops its key hint
-          and arrow, so a 1280px window (288px header) keeps them and a 1024px
-          one (160px) does not. The controls wrap under the title if they
-          still do not fit. */}
-      <PanelHeader title="Preview" className="flex-wrap py-1.5">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          disabled={!hasPreview}
-          onClick={() => scheduleActions.clearCue()}
-          title="Clear preview"
-          aria-label="Clear preview"
-        >
-          <XIcon className="size-3.5" />
-        </Button>
-        <Button
-          size="sm"
-          disabled={!hasPreview}
-          onClick={() => scheduleActions.commitLive()}
-          className="h-7 gap-1.5 text-xs font-medium @max-3xs/panel-header:px-2.5"
-        >
-          Take
-          <kbd className="rounded border border-white/25 bg-white/10 px-1 py-px text-2xs font-medium tracking-wide @max-3xs/panel-header:hidden">
-            Space
-          </kbd>
-          <SendHorizonalIcon className="size-3.5 @max-3xs/panel-header:hidden" />
-        </Button>
+    <div data-slot="preview-panel" className={PIECE_CARD}>
+      <PanelHeader title="Preview">
+        <PieceMenu label="Preview options">
+          <DropdownMenuItem disabled={!hasPreview} onSelect={() => scheduleActions.clearCue()}>
+            <XIcon />
+            Clear preview
+          </DropdownMenuItem>
+        </PieceMenu>
       </PanelHeader>
-      <div className={STAGE_BODY}>
+      <div data-slot="preview-monitor" className={cn(STAGE_BODY, "pt-0 pb-3")}>
         {hasPreview ? (
-          <StagePreview
-            className={STAGE_FIT}
-            theme={activeTheme}
-            verse={preview}
-            media={previewMedia}
-            slide={previewSlide}
-          />
+          <div className={cn(MONITOR, "aspect-video", STAGE_FIT)}>
+            <StagePreview
+              className="size-full rounded-none"
+              theme={activeTheme}
+              verse={preview}
+              media={previewMedia}
+              slide={previewSlide}
+            />
+            <Badge className="absolute top-3 left-3">Next</Badge>
+          </div>
         ) : (
           <EmptyState
             icon={EyeIcon}
@@ -74,6 +59,36 @@ export function PreviewPanel() {
             detail="Add something to the schedule, or search for a verse."
           />
         )}
+      </div>
+      <div data-slot="preview-controls" className="flex shrink-0 items-center gap-2 px-4 pb-4">
+        <Button
+          disabled={!hasPreview}
+          onClick={() => scheduleActions.commitLive()}
+          aria-keyshortcuts="Space Enter"
+          title="Show on screen (Space)"
+        >
+          <ArrowUpRightIcon />
+          Show
+          <kbd className="font-sans text-compact font-semibold opacity-70">↵</kbd>
+        </Button>
+        <Button
+          variant="secondary"
+          size="icon"
+          onClick={() => scheduleActions.prevItem()}
+          title="Previous item (←)"
+          aria-label="Previous item"
+        >
+          <ChevronLeftIcon />
+        </Button>
+        <Button
+          variant="secondary"
+          size="icon"
+          onClick={() => scheduleActions.nextItem()}
+          title="Next item (→)"
+          aria-label="Next item"
+        >
+          <ChevronRightIcon />
+        </Button>
       </div>
     </div>
   )

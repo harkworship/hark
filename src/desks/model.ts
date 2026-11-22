@@ -77,8 +77,8 @@ const TEMPLATES: Record<Template, Layout> = {
     transcript: { x: 0, y: 6, w: 3, h: 6 },
     preview: { x: 3, y: 0, w: 3, h: 5 },
     program: { x: 6, y: 0, w: 3, h: 5 },
-    slides: { x: 3, y: 5, w: 6, h: 2 },
-    search: { x: 3, y: 7, w: 6, h: 5 },
+    slides: { x: 3, y: 5, w: 6, h: 3 },
+    search: { x: 3, y: 8, w: 6, h: 4 },
     heard: { x: 9, y: 0, w: 3, h: 12 },
   },
   // Songs lead: the schedule runs down the side, search sits wide for the
@@ -87,8 +87,8 @@ const TEMPLATES: Record<Template, Layout> = {
     schedule: { x: 0, y: 0, w: 3, h: 12 },
     preview: { x: 3, y: 0, w: 4, h: 5 },
     program: { x: 7, y: 0, w: 5, h: 5 },
-    slides: { x: 3, y: 5, w: 9, h: 2 },
-    search: { x: 3, y: 7, w: 9, h: 5 },
+    slides: { x: 3, y: 5, w: 9, h: 3 },
+    search: { x: 3, y: 8, w: 9, h: 4 },
   },
   // The sermon leads: what Hark hears runs down the left over the timer,
   // the summary sits under the screens and the schedule runs down the right.

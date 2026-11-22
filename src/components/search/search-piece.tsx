@@ -4,6 +4,9 @@ import { MediaTab } from "@/components/panels/media-tab"
 import { PresentationsTab } from "@/components/panels/presentations-tab"
 import { SongsTab } from "@/components/panels/songs-tab"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { PanelHeader, PieceMenu, PIECE_TILE } from "@/components/ui/panel-header"
+import { cn } from "@/lib/utils"
 import { songActions } from "@/hooks/use-songs"
 import { MOD } from "@/lib/keys"
 import { search } from "@/search/store"
@@ -25,20 +28,31 @@ const LIBRARIES: { value: Library; label: string }[] = [
 export function SearchPiece() {
   const [library, setLibrary] = useState<Library>("songs")
   return (
-    <div
-      data-slot="search-piece"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-surface"
-    >
-      <div className="flex shrink-0 items-center gap-2 border-b border-hairline p-2">
+    <div data-slot="search-piece" className={cn(PIECE_TILE, "flex-1")}>
+      <PanelHeader title="Search">
+        <PieceMenu label="Search options">
+          <DropdownMenuItem onSelect={() => search.openPicker()}>
+            <BookOpenIcon />
+            Pick a verse
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => search.openFinder()}>
+            <SearchIcon />
+            Open the finder
+          </DropdownMenuItem>
+        </PieceMenu>
+      </PanelHeader>
+      <div className="flex shrink-0 items-center gap-2 px-4 pb-4">
         <button
           type="button"
           onClick={() => search.openFinder()}
-          className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-inset px-4 text-left text-sm text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
+          className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-field-edge bg-control py-0 pr-1.5 pl-4 text-left text-sm text-text-2 outline-none hover:text-text focus-visible:shadow-focus"
         >
-          <SearchIcon aria-hidden className="size-4 shrink-0" />
+          <SearchIcon aria-hidden className="size-[18px] shrink-0" />
           <span className="truncate">Search verses, hymns, media</span>
           <span className="flex-1" />
-          <kbd className="shrink-0 font-sans text-xs font-semibold text-text-3">{MOD}K</kbd>
+          <span className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5">
+            <kbd className="font-sans text-compact font-semibold text-text-2">{MOD}K</kbd>
+          </span>
         </button>
         <Button variant="secondary" onClick={() => search.openPicker()}>
           <BookOpenIcon />
@@ -55,7 +69,7 @@ export function SearchPiece() {
           if (next === "songs" && library !== "songs") void songActions.search("")
           setLibrary(next)
         }}
-        className="shrink-0 border-b border-hairline px-2 py-2"
+        className="shrink-0 px-4 pb-2"
       />
       {library === "songs" && <SongsTab />}
       {library === "media" && <MediaTab />}

@@ -69,7 +69,7 @@ describe("forced colours on the panels", () => {
     )
 
     const rows = document.querySelectorAll("[data-schedule-idx]")
-    const tiles = document.querySelectorAll('[data-slot="slide-strip"] button')
+    const tiles = document.querySelectorAll('[data-slot="slide-strip-row"] button')
     expect(rows).toHaveLength(2)
     expect(tiles).toHaveLength(2)
     const live = [...document.querySelectorAll("[data-live]")]
