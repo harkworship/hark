@@ -5,7 +5,7 @@
 //! read-only bundled database and the attached writable user database. This
 //! layer merges the two.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{BibleDb, USER_DB_SCHEMA};
@@ -165,15 +165,17 @@ impl BibleDb {
         }
 
         let mut conn = self.conn();
+        // Take the write lock first. Other pooled connections can write too, and
+        // a deferred transaction that read before one of them committed would
+        // fail to upgrade with SQLITE_BUSY_SNAPSHOT.
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         // Reject a slug that exists in either database before writing anything.
-        if hymnal_exists(&conn, "main", slug)? || hymnal_exists(&conn, USER_DB_SCHEMA, slug)? {
+        if hymnal_exists(&tx, "main", slug)? || hymnal_exists(&tx, USER_DB_SCHEMA, slug)? {
             return Err(BibleError::InvalidReference(format!(
                 "hymnal slug already exists: {slug}"
             )));
         }
-
-        let tx = conn.transaction()?;
 
         // One past the highest user-hymnal sort_order, starting at 2. Builtins use 0
         // and 1 in main and don't share this counter.
@@ -262,7 +264,7 @@ impl BibleDb {
 
         guard_user_hymnal(&conn, slug)?;
 
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         // Delete FTS rows first by song id, then children, then parents. No foreign
         // keys enforce this order.
@@ -318,7 +320,7 @@ impl BibleDb {
 
         guard_user_hymnal(&conn, slug)?;
 
-        let tx = conn.transaction()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
             rusqlite::params![slug, name],

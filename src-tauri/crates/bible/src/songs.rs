@@ -197,6 +197,9 @@ impl BibleDb {
     /// If a slug ever exists in both databases, `main` wins.
     pub fn get_song(&self, hymnal: &str, id: i64) -> Result<Option<Song>, BibleError> {
         let conn = self.conn();
+        // One snapshot for every read here, so a hymnal imported or deleted on
+        // another connection can't land between the song row and its lyrics.
+        let conn = conn.unchecked_transaction()?;
         // Ids collide across DBs, so match the id within the hymnal. `s.id` is the
         // column and `id` is the bound value.
         Self::find_song_in_dbs(&conn, "s.id", hymnal, id)
@@ -276,6 +279,9 @@ impl BibleDb {
         number: i64,
     ) -> Result<Option<Song>, BibleError> {
         let conn = self.conn();
+        // One snapshot for every read here, so a hymnal imported or deleted on
+        // another connection can't land between the song row and its lyrics.
+        let conn = conn.unchecked_transaction()?;
 
         // 1. Look up this hymnal's family in main, then userdb. A NULL family or a
         //    missing hymnal means no sibling.
@@ -349,6 +355,9 @@ impl BibleDb {
             return Ok(vec![]);
         }
         let conn = self.conn();
+        // One snapshot for every read here, so a hymnal imported or deleted on
+        // another connection can't land between the song row and its lyrics.
+        let conn = conn.unchecked_transaction()?;
 
         if q.chars().all(|c| c.is_ascii_digit()) {
             return Self::search_songs_numeric(&conn, q, hymnal, limit);
@@ -473,6 +482,9 @@ impl BibleDb {
         }
 
         let conn = self.conn();
+        // One snapshot for every read here, so a hymnal imported or deleted on
+        // another connection can't land between the song row and its lyrics.
+        let conn = conn.unchecked_transaction()?;
 
         let mut results = Vec::with_capacity(songs.len());
         for (hymnal_slug, song_id) in songs {

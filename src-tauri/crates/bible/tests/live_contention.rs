@@ -11,7 +11,11 @@ use hark_bible::BibleDb;
 
 fn open() -> Option<(Arc<BibleDb>, PathBuf)> {
     let bundled = PathBuf::from(std::env::var_os("HARK_BIBLE_DB")?);
-    let user = std::env::temp_dir().join(format!("hark-contention-user-{}.db", std::process::id()));
+    let user = std::env::temp_dir().join(format!(
+        "hark-contention-{}-{}.db",
+        std::thread::current().name().unwrap_or("test").replace("::", "-"),
+        std::process::id()
+    ));
     let db = BibleDb::open_with_user_db(&bundled, &user).expect("open the Bible database");
     Some((Arc::new(db), user))
 }
@@ -28,6 +32,9 @@ const OPERATOR_SEARCHES: &[&str] = &[
     "people come know going",
     "faith hope love",
     "shepherd want",
+    // An accent the index strips, and a word with no English verses.
+    "shépherd handout",
+    "dios lord",
 ];
 
 #[test]

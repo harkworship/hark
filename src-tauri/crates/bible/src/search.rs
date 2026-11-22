@@ -133,31 +133,44 @@ fn or_words(input: &str) -> Vec<String> {
     words
 }
 
-/// OR query from the rarest words that fit [`OR_MATCH_BUDGET`], as
-/// `"creature" OR "passed"`. The rarest word stays even over budget, so a
-/// search of common words still finds something. Words in no verse are left
-/// out, since they can't match.
-fn pick_or_terms(mut counted: Vec<(i64, String)>) -> String {
-    counted.retain(|(docs, _)| *docs > 0);
+/// OR queries from the counted words, rarest first, each matching at most
+/// [`OR_MATCH_BUDGET`] verses, as `"creature" OR "passed"`. A word over the
+/// budget gets a query of its own, so a search of common words still finds
+/// something. The search runs them in order until it has enough English
+/// verses, since the counts include every language.
+///
+/// An ASCII word in no verse can't match and is left out. A word with other
+/// letters stays: the index strips accents, so "shépherd" is counted under a
+/// spelling this lookup doesn't try.
+fn or_groups(mut counted: Vec<(i64, String)>) -> Vec<String> {
+    counted.retain(|(docs, word)| *docs > 0 || !word.is_ascii());
     counted.sort_unstable();
+    let mut groups: Vec<Vec<String>> = Vec::new();
     let mut total = 0;
-    let mut picked: Vec<String> = Vec::new();
     for (docs, word) in counted {
-        if !picked.is_empty() && total + docs > OR_MATCH_BUDGET {
-            break;
+        match groups.last_mut() {
+            Some(group) if total + docs <= OR_MATCH_BUDGET => {
+                total += docs;
+                group.push(word);
+            }
+            _ => {
+                total = docs;
+                groups.push(vec![word]);
+            }
         }
-        total += docs;
-        picked.push(format!("\"{word}\""));
     }
-    picked.join(" OR ")
+    groups
+        .into_iter()
+        .map(|g| g.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" OR "))
+        .collect()
 }
 
-/// Build the OR query, counting each word's verses from the FTS index. Each
+/// Build the OR queries, counting each word's verses from the FTS index. Each
 /// count is one index lookup of a few milliseconds at most.
-fn build_or_query(conn: &Connection, input: &str) -> Result<String, BibleError> {
+fn build_or_queries(conn: &Connection, input: &str) -> Result<Vec<String>, BibleError> {
     let words = or_words(input);
     if words.is_empty() {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
     conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS temp.verses_vocab \
@@ -169,7 +182,7 @@ fn build_or_query(conn: &Connection, input: &str) -> Result<String, BibleError> 
         let docs: Option<i64> = stmt.query_row([&word], |row| row.get(0)).optional()?;
         counted.push((docs.unwrap_or(0), word));
     }
-    Ok(pick_or_terms(counted))
+    Ok(or_groups(counted))
 }
 
 // ── SQL runner ──────────────────────────────────────────────────────
@@ -287,7 +300,7 @@ impl BibleDb {
     /// It tries three tiers in order and drops stop words for speed:
     /// 1. Phrase finds the exact substring, in about 5ms.
     /// 2. AND needs every significant word, in about 5-20ms.
-    /// 3. OR takes the rarest significant words within [`OR_MATCH_BUDGET`].
+    /// 3. OR takes the rarest significant words, [`OR_MATCH_BUDGET`] matches at a time.
     ///
     /// Results are deduplicated by verse reference across translations.
     pub fn search_verses_bm25(
@@ -312,12 +325,14 @@ impl BibleDb {
             }
         }
 
-        // Tier 3, OR on the rarest significant words.
+        // Tier 3, OR on the rarest significant words, a budget at a time.
         if dedup_count(&all_results) < limit {
-            let or_q = build_or_query(&conn, query)?;
-            if !or_q.is_empty() {
+            for or_q in build_or_queries(&conn, query)? {
                 log::debug!("[FTS5-BM25] OR: {or_q:?}");
                 all_results.extend(run_fts_query(&conn, &or_q, fetch_limit)?);
+                if dedup_count(&all_results) >= limit {
+                    break;
+                }
             }
         }
 
@@ -490,23 +505,33 @@ mod tests {
         assert_eq!(or_words("I am a the is"), Vec::<String>::new());
     }
 
-    #[test]
-    fn or_terms_take_the_rarest_words_within_the_budget() {
-        let counted = vec![
-            (47_242, "lord".to_string()),
-            (413, "shepherd".to_string()),
-            (0, "zzyzx".to_string()),
-            (7_391, "unto".to_string()),
-            (1_760, "faith".to_string()),
-        ];
-        assert_eq!(pick_or_terms(counted), "\"shepherd\" OR \"faith\"");
+    fn counted(words: &[(i64, &str)]) -> Vec<(i64, String)> {
+        words.iter().map(|(d, w)| (*d, (*w).to_string())).collect()
     }
 
     #[test]
-    fn or_terms_keep_the_rarest_word_when_all_are_common() {
-        let counted = vec![(47_242, "lord".to_string()), (23_542, "said".to_string())];
-        assert_eq!(pick_or_terms(counted), "\"said\"");
-        assert_eq!(pick_or_terms(vec![(0, "zzyzx".to_string())]), "");
+    fn or_groups_put_the_rarest_words_first_within_the_budget() {
+        let groups = or_groups(counted(&[
+            (47_242, "lord"),
+            (413, "shepherd"),
+            (0, "zzyzx"),
+            (7_391, "unto"),
+            (1_760, "faith"),
+        ]));
+        assert_eq!(groups, [r#""shepherd" OR "faith""#, r#""unto""#, r#""lord""#]);
+    }
+
+    #[test]
+    fn or_groups_give_a_common_word_its_own_query() {
+        let groups = or_groups(counted(&[(47_242, "lord"), (23_542, "said")]));
+        assert_eq!(groups, [r#""said""#, r#""lord""#]);
+        assert_eq!(or_groups(counted(&[(0, "zzyzx")])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn or_groups_keep_an_accented_word_the_index_counts_elsewhere() {
+        let groups = or_groups(counted(&[(0, "shépherd"), (872, "want")]));
+        assert_eq!(groups, [r#""shépherd" OR "want""#]);
     }
 
     // ── Live search integration tests. These need a real FTS5 verse fixture. ──

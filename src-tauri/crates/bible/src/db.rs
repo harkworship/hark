@@ -1,5 +1,6 @@
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use rusqlite::Connection;
 
@@ -87,12 +88,46 @@ pub fn hymnal_schema_ddl_pub() -> String {
 /// Connections when the user database is a file. Operator search can take
 /// a few hundred milliseconds on a common word; with its own connections, live
 /// detection reads a chapter or a hymn meanwhile instead of waiting. WAL lets
-/// them read at once. Each idle connection costs well under a megabyte, and its
-/// page cache tops out at 2 MB.
+/// them read at once. Each idle connection costs well under a megabyte. Its
+/// page cache tops out at 2 MB for the Bible and 2 MB for the user database,
+/// and the most recently used connection is handed out first, so the others
+/// stay cold unless reads overlap.
 const POOL_SIZE: usize = 3;
 
 pub struct BibleDb {
-    conns: Box<[Mutex<Connection>]>,
+    /// Connections not in use. A checked-out one comes back when its [`Conn`]
+    /// drops, even in a panic, so nothing is lost or poisoned.
+    free: Mutex<Vec<Connection>>,
+    freed: Condvar,
+    size: usize,
+}
+
+/// A connection checked out of the pool. Goes back when dropped.
+pub(crate) struct Conn<'a> {
+    db: &'a BibleDb,
+    conn: Option<Connection>,
+}
+
+impl Deref for Conn<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().expect("a checked-out connection is held until drop")
+    }
+}
+
+impl DerefMut for Conn<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.conn.as_mut().expect("a checked-out connection is held until drop")
+    }
+}
+
+impl Drop for Conn<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            self.db.free.lock().unwrap_or_else(PoisonError::into_inner).push(conn);
+            self.db.freed.notify_one();
+        }
+    }
 }
 
 impl std::fmt::Debug for BibleDb {
@@ -102,25 +137,29 @@ impl std::fmt::Debug for BibleDb {
 }
 
 impl BibleDb {
-    /// A free connection, or the first one once every connection is busy.
-    ///
-    /// A panic mid-query leaves the connection usable (rusqlite rolls back an
-    /// open transaction on drop), so a poisoned lock is taken anyway.
-    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
-        for conn in &*self.conns {
-            match conn.try_lock() {
-                Ok(guard) => return guard,
-                Err(TryLockError::Poisoned(p)) => return p.into_inner(),
-                Err(TryLockError::WouldBlock) => {}
-            }
+    fn from_connections(conns: Vec<Connection>) -> Self {
+        Self {
+            size: conns.len(),
+            free: Mutex::new(conns),
+            freed: Condvar::new(),
         }
-        self.conns[0].lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A free connection, waiting for whichever frees first when all are busy.
+    pub(crate) fn conn(&self) -> Conn<'_> {
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(conn) = free.pop() {
+                return Conn { db: self, conn: Some(conn) };
+            }
+            free = self.freed.wait(free).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// Hold every connection, as long queries would. Needs the `testing` feature.
     #[cfg(feature = "testing")]
     pub fn hold_connection(&self) -> impl Sized + '_ {
-        self.conns.iter().map(|c| c.lock().unwrap()).collect::<Vec<_>>()
+        (0..self.size).map(|_| self.conn()).collect::<Vec<_>>()
     }
 
     /// Open the bundled, read-only database.
@@ -141,9 +180,7 @@ impl BibleDb {
         conn.execute_batch(&format!("ATTACH DATABASE ':memory:' AS {USER_DB_SCHEMA};"))?;
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
 
-        Ok(Self {
-            conns: Box::new([Mutex::new(conn)]),
-        })
+        Ok(Self::from_connections(vec![conn]))
     }
 
     /// Open the bundled database with a persistent, writable user database
@@ -168,11 +205,9 @@ impl BibleDb {
             BibleError::Internal(format!("user db path is not valid UTF-8: {}", user.display()))
         })?;
         let conns = (0..POOL_SIZE)
-            .map(|_| open_attached(bundled, user_path).map(Mutex::new))
+            .map(|_| open_attached(bundled, user_path))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            conns: conns.into_boxed_slice(),
-        })
+        Ok(Self::from_connections(conns))
     }
 }
 
@@ -187,4 +222,83 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
         rusqlite::params![user_path],
     )?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::BibleDb;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A pool over throwaway files, removed on drop.
+    struct Pool {
+        db: Option<BibleDb>,
+        files: [PathBuf; 2],
+    }
+
+    impl Pool {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir();
+            let pid = std::process::id();
+            let files = [
+                dir.join(format!("hark-pool-{tag}-{pid}-bundled.db")),
+                dir.join(format!("hark-pool-{tag}-{pid}-user.db")),
+            ];
+            let db = BibleDb::open_with_user_db(&files[0], &files[1]).unwrap();
+            Self { db: Some(db), files }
+        }
+
+        fn db(&self) -> &BibleDb {
+            self.db.as_ref().unwrap()
+        }
+    }
+
+    impl Drop for Pool {
+        fn drop(&mut self) {
+            self.db.take();
+            for file in &self.files {
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{ext}", file.display()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_waiter_takes_whichever_connection_frees_first() {
+        let pool = Pool::new("waiter");
+        let db = pool.db();
+        let mut held: Vec<_> = (0..db.size).map(|_| db.conn()).collect();
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                let conn = db.conn();
+                tx.send(()).unwrap();
+                drop(conn);
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(rx.try_recv().is_err(), "every connection is busy");
+            // Free the last one taken, not the first.
+            held.pop();
+            rx.recv_timeout(Duration::from_secs(5)).expect("the waiter got the freed connection");
+        });
+        drop(held);
+        assert_eq!(db.free.lock().unwrap().len(), db.size);
+    }
+
+    #[test]
+    fn a_panic_mid_query_gives_the_connection_back() {
+        let pool = Pool::new("panic");
+        let db = pool.db();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let conn = db.conn();
+            let _tx = conn.unchecked_transaction().unwrap();
+            panic!("mid-query");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(db.free.lock().unwrap().len(), db.size);
+        let one: i64 = db.conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(one, 1);
+    }
 }
