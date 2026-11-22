@@ -16,11 +16,9 @@ import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
 
 /**
- * A monitor body that is a size container, so the frame inside can fit both
- * its width and its height. Pair it with {@link STAGE_FIT} on the frame.
+ * The widest 16:9 frame that fits a size container such as `Monitor`. A short
+ * monitor narrows it.
  */
-export const STAGE_BODY = "flex min-h-0 flex-1 items-center justify-center [container-type:size]"
-/** The widest 16:9 frame that fits the body. A short body narrows it. */
 export const STAGE_FIT = "w-[min(100cqw,100cqh*16/9)]"
 
 interface StagePreviewProps {

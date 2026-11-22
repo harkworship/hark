@@ -99,10 +99,10 @@ async function reload() {
 
 const title = () => host.querySelector('[data-slot="empty-state"] p')?.textContent
 const black = () =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Black")!
+  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Clear slide")!
 
 describe("On screen after the control window reloads", () => {
-  it("says the room still shows the old frame, and Black clears it", async () => {
+  it("says the room still shows the old frame, and Clear slide clears it", async () => {
     await reload()
     expect(useOutputStore.getState()).toMatchObject({ outputOpen: true, retainedOnAir: true })
     expect(title()).toBe("Still on the room screen")
@@ -160,13 +160,16 @@ const VERSE: Verse = {
   text: "For God so loved the world",
 }
 
-// jsdom has no container queries, so these check the classes that switch the
-// header to compact controls. Measured in Chrome, the title and full controls
-// with a 200/300 counter need 376px inside the header's padding, so they go
-// compact below 25rem (400px). The layout itself is not measured here.
-const NARROW = "@max-[25rem]/panel-header:"
+/** Open a piece's More the way a mouse does, and list its items. */
+async function openMore(label: string) {
+  const more = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+  await act(async () => {
+    more.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }))
+  })
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+}
 
-describe("program header", () => {
+describe("On screen piece", () => {
   let root: Root
 
   beforeEach(() => {
@@ -180,43 +183,71 @@ describe("program header", () => {
     document.body.innerHTML = ""
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
+    useOutputStore.setState({ outputOpen: false, retainedOnAir: false })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
   afterEach(() => act(() => root.unmount()))
 
   const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
+  const controls = () => document.querySelector<HTMLElement>('[data-slot="program-controls"]')!
+  const place = () => controls().querySelector('[data-slot="program-place"]')!.textContent
   const button = (name: string) =>
-    [...header().querySelectorAll("button")].find(
+    [...controls().querySelectorAll("button")].find(
       (b) => (b.getAttribute("aria-label") ?? b.textContent) === name,
     )
 
-  function expectCompactLabels() {
-    for (const name of ["Black", "Show output"]) {
-      const b = button(name)!
-      expect(b, name).toBeDefined()
-      expect(b.className).toContain(`${NARROW}size-6`)
-      expect(b.className).toContain(`${NARROW}px-0!`)
-      // The label leaves the layout but still names the button.
-      const label = [...b.querySelectorAll("span")].find((s) => s.textContent === name)!
-      expect(label.className).toContain(`${NARROW}sr-only`)
-    }
-    // The title stays on one line and the group may wrap under it.
-    expect(header().className).toContain("flex-wrap")
-    expect(header().firstElementChild!.className).toContain("whitespace-nowrap")
-  }
-
-  it("switches a multi-slide item's controls to compact ones in a narrow header", async () => {
+  it("keeps the header to the title and More, with Show output in More", async () => {
     scheduleActions.cueSong(SONG, 0)
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(button("Previous slide")).toBeDefined()
-    expect(button("Next slide")).toBeDefined()
-    expect(header().textContent).toContain("1/3")
-    expectCompactLabels()
-    const group = button("Black")!.parentElement!
-    expect(group.className).toContain(`${NARROW}gap-1`)
+    expect(header().textContent).toBe("On screen")
+    expect(
+      [...header().querySelectorAll("button")].map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["On screen options"])
+    const items = await openMore("On screen options")
+    expect(items.map((i) => i.textContent)).toEqual(["Show output"])
+  })
+
+  it("puts the place, Previous, Next and Clear slide in the row under the monitor", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    const content = document.querySelector('[data-slot="program-content"]')!
+    expect(content.className).toContain("justify-between")
+    expect([...content.children].map((c) => c.getAttribute("data-slot"))).toEqual([
+      "monitor",
+      "program-controls",
+    ])
+    expect(controls().className).toContain("h-10")
+    // DOM order is the order on screen, so Tab follows it.
+    expect(
+      [...controls().children].map((c) => c.getAttribute("aria-label") ?? c.textContent),
+    ).toEqual(["Slide 1 of 3", "Previous slide", "Next slide", "Clear slide"])
+    for (const name of ["Previous slide", "Next slide", "Clear slide"]) {
+      expect(button(name)!.dataset.variant, name).toBe("secondary")
+      expect(button(name)!.className, name).toContain("border-control-edge")
+    }
+    expect(button("Previous slide")!.dataset.size).toBe("icon")
+    // The place label fills the row and gives way first.
+    const label = controls().querySelector('[data-slot="program-place"]')!
+    expect(label.className).toContain("flex-1")
+    expect(label.className).toContain("truncate")
+  })
+
+  it("steps a multi-slide item with Previous and Next, as PageUp and PageDown do", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+
+    expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
+    await act(async () => button("Next slide")!.click())
+    expect(place()).toBe("Slide 2 of 3")
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+    await act(async () => button("Previous slide")!.click())
+    expect(place()).toBe("Slide 1 of 3")
   })
 
   it("counts the song theme's title slide and keeps Next on for the last stanza", async () => {
@@ -231,111 +262,71 @@ describe("program header", () => {
       await act(async () => root.render(<ProgramPanel />))
 
       // Title, stanza 1 and stanza 2: slide 2 of 3, so one more to go.
-      expect(header().textContent).toContain("2/3")
+      expect(place()).toBe("Slide 2 of 3")
       expect((button("Next slide") as HTMLButtonElement).disabled).toBe(false)
     } finally {
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
 
-  it("wraps the step and output controls as separate groups", async () => {
-    // A 300-slide item at slide 200: compact, the controls are 153px wide but
-    // a 1024px window leaves 136px, so one row would clip the left arrow.
-    const slides = Array.from({ length: 300 }, (_, i) => ({
-      position: i,
-      label: `Verse ${i + 1}`,
-      kind: "verse" as const,
-      text: `line ${i}`,
-    }))
-    scheduleActions.cueSong({ ...SONG, sections: slides }, 199)
-    scheduleActions.commitLive()
-    await act(async () => root.render(<ProgramPanel />))
-
-    expect(header().textContent).toContain("200/300")
-    const step = button("Previous slide")!.parentElement!
-    const output = button("Black")!.parentElement!
-    expect(step.contains(button("Black")!)).toBe(false)
-    expect(output.contains(button("Previous slide")!)).toBe(false)
-    expect(step.parentElement).toBe(output.parentElement)
-    expect(step.parentElement!.className).toContain("flex-wrap")
-  })
-
-  it("keeps a 160px header to two rows and fits the frame in the body", async () => {
-    // Measured in headless Chrome at a 1024x600 window (panel 162x155) with
-    // a 200/300 counter: the controls row used to wrap into two rows under the
-    // title, leaving a 40px body under a 77px frame. Now the header is 65px,
-    // the body 64px and the frame 71x40.
-    const slides = Array.from({ length: 300 }, (_, i) => ({
-      position: i,
-      label: `Verse ${i + 1}`,
-      kind: "verse" as const,
-      text: `line ${i}`,
-    }))
-    scheduleActions.cueSong({ ...SONG, sections: slides }, 199)
-    scheduleActions.commitLive()
-    await act(async () => root.render(<ProgramPanel />))
-
-    // Below 14rem the wrapper and the controls row dissolve, so the step and
-    // output groups wrap as header items: output on the title row, step on
-    // the second row.
-    const TWO_ROW = "@max-[14rem]/panel-header:"
-    expect(header().className).toContain("[&>div]:contents")
-    // The header is the container, so a container variant on it never applies.
-    expect(header().className).not.toContain("@max-")
-    expect(header().children).toHaveLength(2)
-    const step = button("Previous slide")!.parentElement!
-    const output = button("Black")!.parentElement!
-    expect(step.parentElement!.className).toContain(`${TWO_ROW}contents`)
-    expect(step.className).toContain(`${TWO_ROW}basis-full`)
-    expect(output.className).toContain(`${TWO_ROW}ml-auto`)
-
-    // The body is a size container and the frame takes the widest 16:9 box
-    // that fits both its width and its height.
-    const panel = document.querySelector('[data-slot="program-panel"]')!
-    const body = panel.lastElementChild!
-    const frame = body.firstElementChild!
-    expect(body.className).toContain("[container-type:size]")
-    expect(body.className).toContain("min-h-0")
-    expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
-    expect(frame.className).toContain("aspect-video")
-    expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
-  })
-
-  it("puts the header controls in the DOM in the order they show", async () => {
-    // Below 14rem the output buttons sit on the title row and the step group
-    // on the row under it. Wider, both share one row in the same order. No
-    // `order` utility moves a group, so Tab visits Black and the output
-    // button before the arrows at every width.
-    scheduleActions.cueSong(SONG, 1)
-    scheduleActions.commitLive()
-    await act(async () => root.render(<ProgramPanel />))
-
-    const focusable = [...header().querySelectorAll("button")].map(
-      (b) => b.getAttribute("aria-label") ?? b.title,
-    )
-    expect(focusable).toEqual([
-      "Black",
-      "Show output",
-      "On screen options",
-      "Previous slide",
-      "Next slide",
-    ])
-    for (const el of header().querySelectorAll("*")) {
-      expect(el.getAttribute("class") ?? "", el.outerHTML.slice(0, 60)).not.toMatch(
-        /(^|[\s:])order-/,
-      )
-    }
-    const output = button("Black")!.parentElement!
-    const step = button("Previous slide")!.parentElement!
-    expect(output.nextElementSibling).toBe(step)
-  })
-
-  it("switches a single-slide item's controls to compact ones in a narrow header", async () => {
+  it("names a single verse instead of counting, and keeps the arrows in place but off", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
 
-    expect(button("Previous slide")).toBeUndefined()
-    expectCompactLabels()
+    expect(place()).toBe(useBroadcastStore.getState().program!.reference)
+    expect((button("Previous slide") as HTMLButtonElement).disabled).toBe(true)
+    expect((button("Next slide") as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it("Clear slide takes the screen to black, and is off with nothing on screen", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const clear = button("Clear slide") as HTMLButtonElement
+    expect(clear.title).toBe("Clear slide")
+    expect(clear.disabled).toBe(false)
+
+    await act(async () => clear.click())
+    expect(useBroadcastStore.getState().program).toBeNull()
+    expect(clear.disabled).toBe(true)
+    expect(place()).toBe("")
+  })
+
+  it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
+    // jsdom has no container queries, so this checks the classes.
+    await act(async () => root.render(<ProgramPanel />))
+    const NARROW = "@max-[19rem]/controls:"
+    expect(controls().className).toContain("@container/controls")
+    const clear = button("Clear slide")!
+    expect(clear.className).toContain(`${NARROW}size-10`)
+    expect(clear.className).toContain(`${NARROW}px-0!`)
+    const label = [...clear.querySelectorAll("span")].find((s) => s.textContent === "Clear slide")!
+    expect(label.className).toContain(`${NARROW}sr-only`)
+  })
+
+  it("rings the monitor in live red with an On air tag only while something is on air", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const monitor = document.querySelector<HTMLElement>('[data-slot="monitor"]')!
+    const ring = () => monitor.querySelector('[data-slot="monitor-ring"]')!.getAttribute("class")
+    expect(ring()).toContain("inset-ring-3")
+    expect(ring()).toContain("inset-ring-live")
+    expect(monitor.querySelector('[data-slot="monitor-tag"]')!.textContent).toBe("On air")
+
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    expect(ring()).toContain("inset-ring-hairline")
+    expect(ring()).not.toContain("inset-ring-live")
+    expect(monitor.querySelector('[data-slot="monitor-tag"]')).toBeNull()
+
+    // The monitor is a size container and the frame takes the widest 16:9
+    // box that fits both its width and its height.
+    expect(monitor.className).toContain("[container-type:size]")
+    expect(monitor.className).toContain("min-h-0")
+    const frame = monitor.firstElementChild!
+    expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
+    expect(frame.className).toContain("aspect-video")
+    expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
   })
 })
