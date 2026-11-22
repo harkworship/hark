@@ -90,7 +90,9 @@ export function TopBar() {
     >
       <div className="flex h-13 min-w-0 items-center gap-3">
         <img src={markUrl} alt="" className="size-10 shrink-0" draggable={false} />
-        <div className="min-w-0 leading-tight">
+        {/* Below 1366 px the island leaves too little room for the name and
+            the Desk button, so only the mark stays. */}
+        <div className="min-w-0 leading-tight max-[1365px]:hidden">
           <p className="font-display text-xl leading-6 font-medium text-on-canvas">Hark</p>
           <p
             ref={bindDate}

@@ -452,7 +452,7 @@ function AirPill() {
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-3" />
         <span className="text-text-3">Screens blank</span>
         {what && (
-          <span className="flex min-w-0">
+          <span className="flex min-w-0 max-[1279px]:sr-only">
             <span className="max-w-40 truncate" title={what}>
               {what}
             </span>
@@ -466,8 +466,10 @@ function AirPill() {
     <span className="flex h-9 min-w-0 items-center gap-2 rounded-full bg-live px-3.5 text-sm font-semibold whitespace-nowrap text-on-live">
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
       On air
+      {/* Below 1280 px the island is too narrow for the name and the hearing
+          side, which would run under the pill. On screen shows the name. */}
       {what && (
-        <span className="max-w-48 truncate font-medium" title={what}>
+        <span className="max-w-48 truncate font-medium max-[1279px]:sr-only" title={what}>
           {what}
         </span>
       )}
