@@ -1,14 +1,13 @@
-import { useState, useCallback, useRef, type ReactNode } from "react"
+import { useState, useCallback, useRef, type KeyboardEvent, type ReactNode } from "react"
 import { outputs } from "@/engine"
 import { island, useIsland } from "@/engine/island"
 import { displayKey, matchDisplay, pickScreen } from "@/engine/screen-watch"
 import { availableMonitors, type Monitor } from "@tauri-apps/api/window"
 import {
-  DIALOG_BODY,
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
@@ -19,31 +18,41 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import type { Display, Screen } from "@/lib/screens"
-import { cn } from "@/lib/utils"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useStageStore } from "@/lib/stage-sync"
 import { useSettingsStore } from "@/stores/settings-store"
 import { TransitionFields } from "@/components/broadcast/transition-fields"
+import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
 import {
-  MonitorIcon,
-  EyeIcon,
-  EyeOffIcon,
-  RefreshCwIcon,
-  RadioTowerIcon,
-  PaletteIcon,
-  SparklesIcon,
-} from "lucide-react"
-import { NdiSection } from "@/components/settings/ndi-section"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+  DisplayPicker,
+  MainPreview,
+  NdiPreview,
+  ScreenColumn,
+  StagePicture,
+} from "@/components/broadcast/screens-parts"
+import { NdiNameField, NdiPictureFields, NdiStatus } from "@/components/settings/ndi-section"
+import { useNdiOutput } from "@/lib/use-ndi-output"
+import { FieldLabel, Field } from "@/components/settings/parts"
+import { CheckIcon, InfoIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import { useNdiFeeds } from "@/stores/ndi-store"
+import type { TransitionType } from "@/types/transition"
 import type { ScreensTab } from "@/stores/ui-store"
 
+/** The columns, left to right. */
+const MAIN = 0
+const STAGE = 1
+const NDI = 2
+
 /**
- * Live output settings. Pick themes and a target monitor, then open the
- * fullscreen `live-output` window, which the Rust backend drives.
+ * The Screens window: Main screen, Stage screen and NDI stream side by side.
+ * Each column has its preview, a switch, the display it is on and its
+ * settings. The fullscreen windows are driven by the Rust backend.
  * `children` is the button that opens it. Focus goes back to it on close.
  */
 export function BroadcastSettings({
@@ -56,40 +65,43 @@ export function BroadcastSettings({
   onOpenChange: (open: boolean) => void
   /** The button that opens it. Focus goes back to it on close. */
   children?: ReactNode
-  /** The tab it opens on. The content unmounts while closed, so each open reads it. */
+  /** The column it opens on. The content unmounts while closed, so each open reads it. */
   tab?: ScreensTab
 }) {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const defaultTransition = useSettingsStore((s) => s.defaultTransition)
-
   const [monitors, setMonitors] = useState<Monitor[]>([])
-  const [refreshing, setRefreshing] = useState(false)
   // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
   const monitor = useOutputStore((s) => s.monitor)
   const stageMonitor = useOutputStore((s) => s.stageMonitor)
+  const stageOpen = useOutputStore((s) => s.stageOpen)
   // A lost display shows as not found, not as the display that took its
   // place in the list, so picking any display moves the screen there.
   const lost = useIsland((s) => s.screenLost)
   const liveLost = lost?.screens.find((l) => l.screen === "live")?.name ?? null
   const stageLost = lost?.screens.find((l) => l.screen === "stage")?.name ?? null
-  const stageOpen = useOutputStore((s) => s.stageOpen)
-  const stageMessage = useStageStore((s) => s.message)
+
+  // The column with the white edge. It starts on the one the caller asked
+  // for, or on a lost screen, and the arrow keys and focus move it.
+  const [selected, setSelected] = useState(() =>
+    tab === "ndi" ? NDI : stageLost && !liveLost ? STAGE : MAIN,
+  )
+  const body = useRef<HTMLDivElement>(null)
+  const ndiOn = useNdiOutput("audience").cfg.enabled
+  const ndiSending = useNdiFeeds((s) => s.audience.on)
 
   const fetchMonitors = useCallback(async () => {
-    setRefreshing(true)
     try {
       setMonitors(await availableMonitors())
     } catch {
       setMonitors([])
-    } finally {
-      setRefreshing(false)
     }
   }, [])
+  const lookAgain = useCallback(() => {
+    void fetchMonitors()
+    outputs.refresh()
+  }, [fetchMonitors])
 
   // The content only exists while the dialog is open, so each opening reads
   // the displays again. Radix can call the ref again for the same element, so
@@ -99,10 +111,9 @@ export function BroadcastSettings({
     (el: HTMLElement | null) => {
       if (!el || el === openedFor.current) return
       openedFor.current = el
-      void fetchMonitors()
-      outputs.refresh()
+      lookAgain()
     },
-    [fetchMonitors],
+    [lookAgain],
   )
 
   /**
@@ -121,8 +132,6 @@ export function BroadcastSettings({
     (display && monitors.length > 0 && matchDisplay(monitors, display) === -1
       ? (display.name ?? "Chosen display")
       : null)
-  const liveMissing = missing(monitor, liveLost)
-  const stageMissing = missing(stageMonitor, stageLost)
 
   // The watch keeps a moved display's new place, and the list it was found in
   // is newer than this one. A lost display that comes back is in the watch's
@@ -161,251 +170,351 @@ export function BroadcastSettings({
   const pick = (screen: Screen, key: string) =>
     void pickScreen(screen, key).finally(() => void fetchMonitors())
 
-  const toggleOutput = () => void outputs.toggle("live")
-  const toggleStage = () => void outputs.toggle("stage")
+  /** Left and right move between the screens, unless they belong to a field or a list. */
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const inField = (e.target as HTMLElement).closest(
+      'input, textarea, [role="listbox"], [role="menu"], [role="slider"], [data-slot="popover-content"]',
+    )
+    if (inField) return
+    e.preventDefault()
+    const to = Math.min(NDI, Math.max(MAIN, selected + (e.key === "ArrowRight" ? 1 : -1)))
+    setSelected(to)
+    body.current?.querySelector<HTMLElement>(`[data-screen="${to}"] [role="switch"]`)?.focus()
+  }
+
+  const single = monitors.length === 1
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {children && <DialogTrigger asChild>{children}</DialogTrigger>}
       <DialogContent
         ref={onOpened}
-        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-[440px] has-[[data-tab=ndi][data-state=active]]:sm:max-w-[760px] short:max-h-[calc(100vh-1rem)] short:gap-3 tight:py-4"
-        showCloseButton={true}
+        onKeyDown={onKeyDown}
+        showCloseButton={false}
+        className="flex max-h-[calc(100vh-1rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-[1040px]"
       >
-        <DialogHeader>
-          <DialogTitle>Live output</DialogTitle>
-          <DialogDescription>Send the live verse to a fullscreen display.</DialogDescription>
-        </DialogHeader>
+        <header className="flex shrink-0 items-center gap-3 border-b border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
+          <DialogTitle className="flex-1 text-[22px]">Screens</DialogTitle>
+          <DialogClose asChild>
+            <Button variant="outline" size="icon" className="short:size-9">
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </Button>
+          </DialogClose>
+        </header>
 
-        <Tabs defaultValue={tab} className={DIALOG_BODY}>
-          <TabsList className="grid w-full grid-cols-4">
-            <TabsTrigger value="themes" className="gap-1 text-xs">
-              <PaletteIcon className="size-3.5" /> Themes
-            </TabsTrigger>
-            <TabsTrigger value="motion" className="gap-1 text-xs">
-              <SparklesIcon className="size-3.5" /> Motion
-            </TabsTrigger>
-            <TabsTrigger value="output" className="gap-1 text-xs">
-              <MonitorIcon className="size-3.5" /> Output
-            </TabsTrigger>
-            <TabsTrigger value="ndi" className="gap-1 text-xs">
-              <RadioTowerIcon className="size-3.5" /> NDI
-            </TabsTrigger>
-          </TabsList>
+        <div
+          ref={body}
+          className="flex min-h-0 flex-col gap-4 px-6 py-5 short:gap-3 short:py-3.5 tight:gap-2.5 tight:py-3"
+        >
+          <DialogDescription className="text-sm text-text-2">
+            Choose what each screen or stream is showing.
+          </DialogDescription>
 
-          <TabsContent value="themes" className="mt-4 space-y-4 short:mt-3 short:space-y-3">
-            {/* One default theme per content type. The live output picks by what's playing. */}
-            <div className="space-y-1.5">
-              <label className="text-xs text-text-3">Scripture theme</label>
-              <Select
-                value={scriptureThemeId}
-                onValueChange={(id) =>
-                  useBroadcastStore.getState().setDefaultTheme("scripture", id)
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {themes.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          <div ref={followChoice} className="flex items-stretch gap-3">
+            <ScreenColumn
+              index={MAIN}
+              selected={selected === MAIN}
+              onSelect={() => setSelected(MAIN)}
+              titleId="screens-main"
+              number={1}
+              name="Main screen"
+              preview={<MainPreview open={outputOpen} />}
+              toggle={
+                <Switch
+                  aria-labelledby="screens-main"
+                  checked={outputOpen}
+                  disabled={!outputOpen && monitors.length === 0}
+                  onCheckedChange={() => void outputs.toggle("live")}
+                />
+              }
+              sub={
+                <DisplayPicker
+                  screen="Main screen"
+                  monitors={monitors}
+                  value={keyAt(monitor, monitorIndex, liveLost)}
+                  missing={missing(monitor, liveLost)}
+                  onPick={(key) => pick("live", key)}
+                  onLookAgain={lookAgain}
+                />
+              }
+            >
+              <MainSettings />
+            </ScreenColumn>
+
+            <ScreenColumn
+              index={STAGE}
+              selected={selected === STAGE}
+              onSelect={() => setSelected(STAGE)}
+              titleId="screens-stage"
+              number={2}
+              name="Stage screen"
+              preview={<StagePicture open={stageOpen} />}
+              toggle={
+                <Switch
+                  aria-labelledby="screens-stage"
+                  checked={stageOpen}
+                  disabled={!stageOpen && monitors.length === 0}
+                  onCheckedChange={() => void outputs.toggle("stage")}
+                />
+              }
+              sub={
+                <DisplayPicker
+                  screen="Stage screen"
+                  monitors={monitors}
+                  value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
+                  missing={missing(stageMonitor, stageLost)}
+                  onPick={(key) => pick("stage", key)}
+                  onLookAgain={lookAgain}
+                />
+              }
+            >
+              <StageSettings />
+            </ScreenColumn>
+
+            <ScreenColumn
+              index={NDI}
+              selected={selected === NDI}
+              onSelect={() => setSelected(NDI)}
+              titleId="screens-ndi"
+              name="NDI stream"
+              preview={<NdiPreview sending={ndiSending} />}
+              toggle={<NdiSwitch id="audience" labelledBy="screens-ndi" />}
+              sub={<NdiStatus id="audience" compact className="gap-1.5 short:gap-1" />}
+            >
+              <NdiSettings on={ndiOn} />
+            </ScreenColumn>
+          </div>
+
+          {single ? (
+            <div className="flex items-center gap-3 rounded-md bg-inset px-4 py-3 short:py-2">
+              <InfoIcon className="size-6 shrink-0 text-text-2" aria-hidden />
+              <p className="flex-1 text-compact leading-5 text-text-2">
+                Only this computer&apos;s screen is connected. Plug in a projector or TV, then
+                choose Look again. You can still turn Main on here: it covers Hark until you press
+                Esc.
+              </p>
+              <Button variant="secondary" size="sm" className="h-10" onClick={lookAgain}>
+                Look again
+              </Button>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs text-text-3">Song theme</label>
-              <Select
-                value={songThemeId}
-                onValueChange={(id) => useBroadcastStore.getState().setDefaultTheme("song", id)}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {themes.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          ) : (
+            <div className="flex items-center gap-2">
+              <InfoIcon className="size-6 shrink-0 text-text-2" aria-hidden />
+              <p className="text-compact leading-5 text-text-2">
+                Screen missing? Check the cable, then open the list under the screen name and choose
+                Look for screens again.
+              </p>
             </div>
-          </TabsContent>
+          )}
+        </div>
 
-          <TabsContent value="motion" className="mt-4 space-y-4 short:mt-3 short:space-y-3">
-            <div className="space-y-1.5">
-              <label className="text-xs text-text-3">Default transition</label>
-              <TransitionFields
-                value={defaultTransition}
-                onChange={(patch) =>
-                  useSettingsStore.getState().setDefaultTransition({
-                    ...useSettingsStore.getState().defaultTransition,
-                    ...patch,
-                  })
-                }
-              />
+        <footer className="flex shrink-0 items-center gap-2 border-t border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1 short:gap-0.5">
+            <p className="text-sm text-text-2">Changes apply straight away.</p>
+            <p className="text-compact text-text-2">
+              <b className="font-semibold text-text">Esc</b> Close{" · "}
+              <b className="font-semibold text-text">{"←→"}</b> Choose screen
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              onOpenChange(false)
+              useBroadcastStore.getState().setDesignerOpen(true)
+            }}
+          >
+            <PaletteIcon />
+            Themes
+          </Button>
+          <DialogClose asChild>
+            <Button>
+              <CheckIcon />
+              Done
+            </Button>
+          </DialogClose>
+        </footer>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The on and off switch of an NDI output, as the old NDI tab had it. */
+function NdiSwitch({
+  id,
+  labelledBy,
+  label,
+}: {
+  id: "audience" | "stage"
+  labelledBy?: string
+  label?: string
+}) {
+  const { cfg, toggle } = useNdiOutput(id)
+  return (
+    <Switch
+      aria-labelledby={labelledBy}
+      aria-label={label}
+      checked={cfg.enabled}
+      onCheckedChange={toggle}
+    />
+  )
+}
+
+/** Main: the default theme for each kind, and the transition for media and slides. */
+function MainSettings() {
+  const themes = useBroadcastStore((s) => s.themes)
+  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
+  const songThemeId = useBroadcastStore((s) => s.songThemeId)
+  const defaultTransition = useSettingsStore((s) => s.defaultTransition)
+  const setTransition = (patch: Partial<typeof defaultTransition>) =>
+    useSettingsStore.getState().setDefaultTransition({
+      ...useSettingsStore.getState().defaultTransition,
+      ...patch,
+    })
+
+  const themePicker = (id: string, value: string, kind: "scripture" | "song") => (
+    <Select
+      value={value}
+      onValueChange={(v) => useBroadcastStore.getState().setDefaultTheme(kind, v)}
+    >
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper">
+        {themes.map((t) => (
+          <SelectItem key={t.id} value={t.id}>
+            {t.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field id="screens-scripture-theme" label="Scripture theme">
+          {themePicker("screens-scripture-theme", scriptureThemeId, "scripture")}
+        </Field>
+        <Field id="screens-song-theme" label="Song theme">
+          {themePicker("screens-song-theme", songThemeId, "song")}
+        </Field>
+      </div>
+      <div className="flex min-w-0 flex-col gap-2 short:gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor="screens-transition">Transition for media and slides</FieldLabel>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="xs" className="-my-1">
+                More
+                <span className="sr-only"> transition settings</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-80">
+              <TransitionFields hideType value={defaultTransition} onChange={setTransition} />
               <p className="text-2xs leading-relaxed text-text-3">
                 Used for media and presentations without their own. Scripture &amp; song transitions
                 live in each theme&apos;s Motion tab.
               </p>
-            </div>
-          </TabsContent>
+            </PopoverContent>
+          </Popover>
+        </div>
+        <Select
+          value={defaultTransition.type}
+          onValueChange={(v) => setTransition({ type: v as TransitionType })}
+        >
+          <SelectTrigger id="screens-transition" className="w-full">
+            <SelectValue>{transitionLabel(defaultTransition)}</SelectValue>
+          </SelectTrigger>
+          <SelectContent position="popper">
+            {TYPE_OPTIONS.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </>
+  )
+}
 
-          <TabsContent
-            value="output"
-            className="mt-4 space-y-4 short:mt-3 short:space-y-3"
-            ref={followChoice}
+/** Stage: the message the stage display shows large while it is set. */
+function StageSettings() {
+  const message = useStageStore((s) => s.message)
+  return (
+    <div className="flex flex-col gap-2 short:gap-1.5">
+      <FieldLabel htmlFor="screens-stage-message">Message to the stage</FieldLabel>
+      <div className="flex gap-2">
+        <Input
+          id="screens-stage-message"
+          value={message}
+          onChange={(e) => useStageStore.getState().setMessage(e.target.value)}
+          placeholder="Type a message, like Wrap up in 2 min"
+        />
+        {message && (
+          <Button
+            variant="secondary"
+            className="h-10"
+            onClick={() => useStageStore.getState().setMessage("")}
           >
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs text-text-3">Target Monitor</label>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={refreshing}
-                  onClick={fetchMonitors}
-                  className="h-5 gap-1 px-1.5 text-2xs text-text-3"
-                >
-                  <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
-                  Refresh
-                </Button>
-              </div>
-              <Select
-                value={keyAt(monitor, monitorIndex, liveLost)}
-                onValueChange={(key) => pick("live", key)}
-                disabled={monitors.length === 0}
-              >
-                <SelectTrigger className="w-full" disabled={monitors.length === 0}>
-                  <SelectValue
-                    placeholder={
-                      monitors.length === 0
-                        ? "No monitors detected"
-                        : liveMissing
-                          ? `${liveMissing} not found`
-                          : "Select monitor"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {monitors.map((m, i) => (
-                    <SelectItem key={i} value={displayKey(m)}>
-                      {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
-                      {m.size.height})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            Clear
+          </Button>
+        )}
+      </div>
+      <p className="text-2xs text-text-3">Shown prominently on the stage display while set.</p>
+    </div>
+  )
+}
 
-            <Button
-              variant={outputOpen ? "secondary" : "outline"}
-              size="sm"
-              className="w-full gap-1.5"
-              disabled={monitors.length === 0}
-              onClick={toggleOutput}
-            >
-              {outputOpen ? (
-                <>
-                  <EyeOffIcon className="size-3.5" />
-                  Hide output
-                </>
-              ) : (
-                <>
-                  <EyeIcon className="size-3.5" />
-                  Show output
-                </>
-              )}
+/**
+ * NDI: the main picture's source name, and the stage display as a second
+ * source. The picture size, frame rate and background of both are in More.
+ */
+function NdiSettings({ on }: { on: boolean }) {
+  const stageFeed = useNdiFeeds((s) => s.stage)
+  const stageTrouble = !!stageFeed.error || stageFeed.unknown
+  return (
+    <>
+      <NdiNameField id="audience" label="Name on the network" />
+      <p className="text-compact text-text-2">
+        {on ? "Sending verses and lyrics" : "Turn on to send verses and lyrics"} to OBS or vMix.
+        Slides and video are not sent.
+      </p>
+      <hr className="border-card-edge" />
+      <div className="flex items-center justify-between gap-3">
+        <span id="screens-ndi-stage" className="text-compact font-medium text-text-2">
+          Also send the stage display
+        </span>
+        <NdiSwitch id="stage" labelledBy="screens-ndi-stage" />
+      </div>
+      <div className="flex items-start justify-between gap-2">
+        <NdiStatus id="stage" compact className="gap-1.5 short:gap-1" />
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="xs" className="-my-0.5 shrink-0">
+              {stageTrouble && <TriangleAlertIcon className="text-warning" aria-hidden />}
+              More
+              <span className="sr-only"> NDI settings</span>
             </Button>
-
-            <p className="text-2xs leading-relaxed text-text-3">
-              Opens a fullscreen window on the selected screen. On a single screen it covers this
-              one. Press <kbd>Esc</kbd> on it to return.
-            </p>
-
-            {/* Stage display, the confidence monitor */}
-            <div className="space-y-3 border-t border-hairline pt-4">
-              <p className="text-xs font-medium text-text">Stage display</p>
-              <div className="space-y-1.5">
-                <label className="text-xs text-text-3">Stage monitor</label>
-                <Select
-                  value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
-                  onValueChange={(key) => pick("stage", key)}
-                  disabled={monitors.length === 0}
-                >
-                  <SelectTrigger className="w-full" disabled={monitors.length === 0}>
-                    <SelectValue
-                      placeholder={
-                        monitors.length === 0
-                          ? "No monitors detected"
-                          : stageMissing
-                            ? `${stageMissing} not found`
-                            : "Select monitor"
-                      }
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {monitors.map((m, i) => (
-                      <SelectItem key={i} value={displayKey(m)}>
-                        {m.name ?? `Display ${i + 1}`} ({m.size.width}&times;
-                        {m.size.height})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button
-                variant={stageOpen ? "secondary" : "outline"}
-                size="sm"
-                className="w-full gap-1.5"
-                disabled={monitors.length === 0}
-                onClick={toggleStage}
-              >
-                {stageOpen ? (
-                  <>
-                    <EyeOffIcon className="size-3.5" />
-                    Hide stage display
-                  </>
-                ) : (
-                  <>
-                    <EyeIcon className="size-3.5" />
-                    Show stage display
-                  </>
-                )}
-              </Button>
-              <div className="space-y-1.5">
-                <label className="text-xs text-text-3">Stage message</label>
-                <div className="flex gap-1.5">
-                  <Input
-                    value={stageMessage}
-                    onChange={(e) => useStageStore.getState().setMessage(e.target.value)}
-                    placeholder="e.g. Wrap up in 2 minutes"
-                    className="h-8 text-xs"
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs"
-                    disabled={!stageMessage}
-                    onClick={() => useStageStore.getState().setMessage("")}
-                  >
-                    Clear
-                  </Button>
-                </div>
-                <p className="text-2xs text-text-3">
-                  Shown prominently on the stage display while set.
-                </p>
-              </div>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="w-[420px] max-w-[90vw]">
+            <p className="text-sm font-semibold text-text">Main screen picture</p>
+            <div className="grid grid-cols-2 gap-3">
+              <NdiPictureFields id="audience" />
             </div>
-          </TabsContent>
-
-          <TabsContent value="ndi" data-tab="ndi" className="mt-4">
-            <NdiSection />
-          </TabsContent>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+            <p className="text-2xs text-text-3">Choose See-through to key it over camera video.</p>
+            <hr className="border-card-edge" />
+            <p className="text-sm font-semibold text-text">Stage display</p>
+            <div className="grid grid-cols-2 gap-3">
+              <NdiNameField id="stage" />
+              <NdiPictureFields id="stage" />
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+    </>
   )
 }

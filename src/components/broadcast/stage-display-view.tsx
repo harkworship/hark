@@ -1,52 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { followState, hideSelf } from "@/lib/screens"
-import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
-import type { MediaItem, Slide, TextElement } from "@/types"
-import { formatRemaining } from "@/lib/countdown"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import type { StageData } from "@/lib/stage-sync"
-
-interface LivePayload {
-  theme: BroadcastTheme
-  verse: VerseRenderData | null
-  media?: MediaItem | null
-  slide?: Slide | null
-  countdown?: CountdownState | null
-}
-
-interface StageCurrent {
-  label: string
-  text: string
-}
-
-/** Reduce the live payload to what the presenter needs to read. */
-function currentOf(p: LivePayload | null, now: number): StageCurrent {
-  if (!p?.theme) return { label: "", text: "" }
-  if (p.slide) {
-    const texts = p.slide.elements
-      .filter((e): e is TextElement => e.type === "text")
-      .map((e) => e.text)
-      .filter(Boolean)
-    return { label: "Slide", text: texts.join("   ") }
-  }
-  if (p.media) return { label: "Media", text: p.media.name }
-  if (p.countdown) {
-    return {
-      label: "Countdown",
-      text: `${formatRemaining(p.countdown.endsAtEpochMs - now)}  ${p.countdown.message ?? ""}`.trim(),
-    }
-  }
-  if (p.verse) {
-    return {
-      label: p.verse.reference,
-      text: p.verse.segments.map((s) => s.text).join(" "),
-    }
-  }
-  return { label: "", text: "" }
-}
+import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
 
 const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })

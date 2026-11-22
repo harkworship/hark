@@ -7,22 +7,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { TransitionPreview } from "@/components/broadcast/transition-preview"
-import { directionMatters } from "@/lib/transition"
+import { directionMatters, TYPE_OPTIONS } from "@/lib/transition"
 import type { TransitionSpec, TransitionType } from "@/types/transition"
-
-const TYPE_OPTIONS: { value: TransitionType; label: string }[] = [
-  { value: "none", label: "None (cut)" },
-  { value: "fade", label: "Fade" },
-  { value: "crossfade", label: "Crossfade" },
-  { value: "slide", label: "Slide" },
-  { value: "zoom", label: "Zoom" },
-  { value: "wipe", label: "Wipe" },
-  { value: "cover", label: "Cover" },
-  { value: "uncover", label: "Uncover" },
-  { value: "flip", label: "Flip (3D)" },
-  { value: "dissolve", label: "Dissolve" },
-  { value: "iris", label: "Iris" },
-]
 
 /**
  * Transition editor for type, duration, easing and direction. It has no store
@@ -33,30 +19,35 @@ const TYPE_OPTIONS: { value: TransitionType; label: string }[] = [
 export function TransitionFields({
   value,
   onChange,
+  hideType = false,
 }: {
   value: TransitionSpec
   onChange: (patch: Partial<TransitionSpec>) => void
+  /** Leave out the type, for a caller that has it in a picker of its own. */
+  hideType?: boolean
 }) {
   const animated = value.type !== "none"
 
   return (
     <div className="flex flex-col gap-3">
       <TransitionPreview transition={value} />
-      <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-text-3">Type</label>
-        <Select value={value.type} onValueChange={(v) => onChange({ type: v as TransitionType })}>
-          <SelectTrigger className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TYPE_OPTIONS.map((o) => (
-              <SelectItem key={o.value} value={o.value}>
-                {o.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {!hideType && (
+        <div className="flex flex-col gap-1.5">
+          <label className="text-xs font-medium text-text-3">Type</label>
+          <Select value={value.type} onValueChange={(v) => onChange({ type: v as TransitionType })}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {TYPE_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       {animated && (
         <>

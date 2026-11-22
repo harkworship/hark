@@ -3,7 +3,7 @@ import { create } from "zustand"
 /** Which missing-key prompt is open, if any. */
 export type KeyPrompt = "deepgram" | "openrouter" | null
 
-/** The tabs of the Screens dialog. */
+/** Which column the Screens window opens on: "ndi" opens the NDI stream, the rest open Main. */
 export type ScreensTab = "themes" | "motion" | "output" | "ndi"
 
 interface UiState {
