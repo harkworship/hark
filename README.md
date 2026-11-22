@@ -45,7 +45,7 @@ You need:
 - [Bun](https://bun.sh/) for packages and the setup scripts
 - [Rust](https://rustup.rs/) 1.77.2 or newer
 - the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform
-- Python 3, for the embedding model export and the licensed translations
+- Python 3, for the licensed translations
 - CMake and libclang, because the Whisper build compiles whisper.cpp
 
 Install CMake and libclang:
@@ -76,12 +76,12 @@ bun run setup:all
 
 `setup:all` builds everything Hark needs that isn't in the repo. It skips any step whose output already exists, and `--force` reruns all of them. The steps, in order:
 
-1. Create a Python virtualenv in `.venv` with the export tools.
+1. Create a Python virtualenv in `.venv` for the Bible Gateway download.
 2. Download the Bible translations, the openbible.info cross references and the hymnals.
 3. Build `data/hark.db`, the SQLite database with full-text search.
-4. Download Qwen3-Embedding-0.6B, export it to ONNX and quantise it to INT8.
+4. Download the embedding model, EmbeddingGemma-300M as 4-bit ONNX (about 200 MB), into `models/embedding`.
 5. Export the KJV verses to JSON.
-6. Compute an embedding for every verse. This uses a GPU when it finds one.
+6. Compute an embedding for every verse with the same model, through the Rust `precompute` binary.
 7. Download the Whisper model, `ggml-large-v3-turbo-q8_0.bin`, about 400 MB.
 
 The database, models and embeddings are gitignored.

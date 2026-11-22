@@ -1,4 +1,5 @@
 pub mod embedder;
+pub mod profile;
 pub mod index;
 pub mod chunker;
 pub mod cache;

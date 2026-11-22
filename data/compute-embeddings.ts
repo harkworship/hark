@@ -4,14 +4,9 @@
  * embeddings with the ONNX model.
  *
  * Usage:
- * 1. Run: bun run data/download-model.ts  (download the ONNX model first)
- * 2. Run: bun run data/compute-embeddings.ts  (export verses to JSON)
- * 3. Run: cargo run -p hark-detection --features onnx,vector-search --bin precompute -- \
- *         --model models/qwen3-embedding-0.6b/model.onnx \
- *         --tokenizer models/qwen3-embedding-0.6b/tokenizer.json \
- *         --verses data/verses-for-embedding.json \
- *         --output-embeddings embeddings/kjv-qwen3-0.6b.bin \
- *         --output-ids embeddings/kjv-qwen3-0.6b-ids.bin
+ * 1. bun run download:model         (fetch the ONNX model into models/embedding)
+ * 2. bun run export:verses          (this script)
+ * 3. bun run precompute:embeddings  (embed every verse into embeddings/verses.bin)
  */
 
 import { Database } from "bun:sqlite"
@@ -53,10 +48,7 @@ async function main() {
 
   await Bun.write(OUTPUT_PATH, JSON.stringify(output))
   console.log(`  ✓ Exported to ${OUTPUT_PATH}`)
-  console.log(`\n  Next: Run the Rust precompute binary to generate embeddings.`)
-  console.log(
-    `  This requires the ONNX model to be downloaded first (bun run data/download-model.ts)\n`,
-  )
+  console.log(`\n  Next: bun run precompute:embeddings (needs bun run download:model first)\n`)
 
   db.close()
 }

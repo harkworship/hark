@@ -2,28 +2,30 @@
 //! local model files.
 //!
 //! ```powershell
-//! $env:HARK_BENCH_MODEL = "C:\path\to\model_quantized.onnx"
-//! $env:HARK_BENCH_TOKENIZER = "C:\path\to\tokenizer.json"
+//! $env:HARK_BENCH_MODEL_DIR = "C:\path\to\models\embedding"
 //! cargo test --manifest-path src-tauri/Cargo.toml -p hark-detection `
 //!   --features directml --test embed_bench -- --ignored --nocapture
 //! ```
-//! Run it once with the INT8 model and once with FP32, then compare the
-//! latency it prints for each device.
+//! Set `HARK_BENCH_MODEL` to time a different ONNX file in that folder, such
+//! as FP32 against INT8.
 
 #![cfg(feature = "onnx")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use hark_detection::semantic::embedder::TextEmbedder;
+use hark_detection::semantic::profile::{find_model_file, EmbeddingProfile};
 use hark_detection::{Acceleration, OnnxEmbedder};
 
 const SAMPLE: &str =
     "for God so loved the world that he gave his only begotten son that \
      whosoever believeth in him should not perish but have everlasting life";
 
-fn bench(label: &str, accel: Acceleration, model: &PathBuf, tokenizer: &PathBuf) {
-    let embedder = match OnnxEmbedder::load_with_acceleration(model, tokenizer, accel) {
+fn bench(label: &str, accel: Acceleration, dir: &Path, model: &Path) {
+    let profile = EmbeddingProfile::load(dir).expect("read hark-embedding.json");
+    let tokenizer = dir.join("tokenizer.json");
+    let embedder = match OnnxEmbedder::load_with_acceleration(model, &tokenizer, profile, accel) {
         Ok(e) => e,
         Err(e) => {
             println!("{label}: load failed ({e}), skipped");
@@ -49,12 +51,13 @@ fn bench(label: &str, accel: Acceleration, model: &PathBuf, tokenizer: &PathBuf)
 #[test]
 #[ignore = "manual benchmark, needs local model files via HARK_BENCH_* env vars"]
 fn embed_bench() {
-    let model = PathBuf::from(
-        std::env::var("HARK_BENCH_MODEL").expect("set HARK_BENCH_MODEL"),
+    let dir = PathBuf::from(
+        std::env::var("HARK_BENCH_MODEL_DIR").expect("set HARK_BENCH_MODEL_DIR"),
     );
-    let tokenizer = PathBuf::from(
-        std::env::var("HARK_BENCH_TOKENIZER").expect("set HARK_BENCH_TOKENIZER"),
+    let model = std::env::var("HARK_BENCH_MODEL").map_or_else(
+        |_| find_model_file(&dir).expect("no ONNX file in HARK_BENCH_MODEL_DIR"),
+        PathBuf::from,
     );
-    bench("cpu", Acceleration::Cpu, &model, &tokenizer);
-    bench("auto(gpu)", Acceleration::Auto, &model, &tokenizer);
+    bench("cpu", Acceleration::Cpu, &dir, &model);
+    bench("auto(gpu)", Acceleration::Auto, &dir, &model);
 }

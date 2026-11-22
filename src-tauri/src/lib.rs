@@ -264,21 +264,28 @@ pub fn run() {
                     .filter(|p| p.exists())
             };
 
-            // Prefer INT8 quantized model (~571MB) over FP32 (~2.4GB)
-            let model_path = resolve_resource("models/qwen3-embedding-0.6b-int8/model_quantized.onnx")
-                .inspect(|_| log::info!("Using INT8 quantized ONNX model"))
-                .or_else(|| {
-                    resolve_resource("models/qwen3-embedding-0.6b/model.onnx")
-                        .inspect(|_| log::info!("Using FP32 ONNX model (INT8 not found)"))
-                });
-            let tokenizer_path = resolve_resource("models/qwen3-embedding-0.6b/tokenizer.json");
-            let embeddings_path = resolve_resource("embeddings/kjv-qwen3-0.6b.bin");
-            let ids_path = resolve_resource("embeddings/kjv-qwen3-0.6b-ids.bin");
+            // models/embedding holds the ONNX file (4-bit first, see
+            // MODEL_FILES), tokenizer.json and hark-embedding.json, which
+            // says how this model pools and prompts.
+            let model_dir = resolve_resource("models/embedding");
+            let model_path = model_dir
+                .as_deref()
+                .and_then(hark_detection::semantic::profile::find_model_file);
+            let tokenizer_path = model_dir
+                .as_ref()
+                .map(|d| d.join("tokenizer.json"))
+                .filter(|p| p.exists());
+            let profile = model_dir.as_deref().map(hark_detection::semantic::profile::EmbeddingProfile::load);
+            let embeddings_path = resolve_resource("embeddings/verses.bin");
+            let ids_path = resolve_resource("embeddings/verses-ids.bin");
 
-            if let (Some(model_path), Some(tokenizer_path)) = (model_path, tokenizer_path) {
+            if let (Some(model_path), Some(tokenizer_path), Some(profile)) = (model_path, tokenizer_path, profile) {
                 use hark_detection::semantic::embedder::TextEmbedder;
                 use hark_detection::semantic::index::VectorIndex;
-                match hark_detection::OnnxEmbedder::load_with_acceleration(&model_path, &tokenizer_path, accel) {
+                log::info!("Embedding model file: {}", model_path.display());
+                match profile.and_then(|profile| {
+                    hark_detection::OnnxEmbedder::load_with_acceleration(&model_path, &tokenizer_path, profile, accel)
+                }) {
                     Ok(embedder) => {
                         log::info!("ONNX embedding model loaded on {}", embedder.device_label());
                         {
@@ -292,7 +299,20 @@ pub fn run() {
                         // If pre-computed embeddings exist, load the vector index
                         if let (Some(embeddings_path), Some(ids_path)) = (embeddings_path, ids_path) {
                             let dim = embedder.dimension();
-                            match hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim) {
+                            // Vectors from another model, pooling or size
+                            // would load fine and then match the wrong verses.
+                            let checked = hark_detection::semantic::profile::IndexManifest::load(&embeddings_path)
+                                .and_then(|m| {
+                                    if m.profile.same_space(embedder.profile()) && m.dimension == dim {
+                                        Ok(())
+                                    } else {
+                                        Err(hark_detection::DetectionError::Internal(format!(
+                                            "verse vectors were built with {:?} at {} dims, the model is {:?} at {dim} dims. Run 'bun run precompute:embeddings' again",
+                                            m.profile.model, m.dimension, embedder.profile().model
+                                        )))
+                                    }
+                                });
+                            match checked.and_then(|()| hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim)) {
                                 Ok(index) => {
                                     log::info!("Verse embeddings loaded ({} vectors)", index.len());
                                     pipeline.set_semantic(
@@ -315,7 +335,7 @@ pub fn run() {
                     }
                 }
             } else {
-                log::info!("ONNX model not found in repo or resource dir. Semantic search disabled. Run 'bun run download:model' to download.");
+                log::info!("Embedding model not found in models/embedding (needs the ONNX file, tokenizer.json and hark-embedding.json). Semantic search disabled. Run 'bun run download:model' to download.");
             }
 
             Ok(())
