@@ -144,7 +144,7 @@ export function PresentationsTab() {
           <span className="text-xs font-medium text-action">Drop .pptx or .harkpres to import</span>
         </div>
       )}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2">
         <span className="text-xs text-text-3">
           {items.length} {items.length === 1 ? "presentation" : "presentations"}
         </span>

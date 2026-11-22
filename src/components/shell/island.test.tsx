@@ -1427,7 +1427,7 @@ describe("Island", () => {
     })
   })
 
-  it("moves focus to the room's Show control when Retry is pressed by keyboard", async () => {
+  it("moves focus to the Screens control when Retry is pressed by keyboard", async () => {
     globalThis.ResizeObserver ??= class {
       observe() {}
       unobserve() {}
@@ -1440,7 +1440,7 @@ describe("Island", () => {
     const panelHost = document.body.appendChild(document.createElement("div"))
     const panel = createRoot(panelHost)
     act(() => panel.render(<ProgramPanel />))
-    // Screens is on the desk too. The Program panel's control is nearer the room, so it wins.
+    // Show output now sits in the On screen menu, closed, so Retry lands on Screens.
     const screens = panelHost.appendChild(document.createElement("button"))
     screens.dataset.tour = "screens"
     useBroadcastStore.setState({ preview: verse("John 3:16") })
@@ -1461,9 +1461,7 @@ describe("Island", () => {
         retry.click()
       })
       expect(retry.isConnected).toBe(false)
-      expect(document.activeElement).toBe(
-        [...panelHost.querySelectorAll("button")].find((b) => b.title === "Show output"),
-      )
+      expect(document.activeElement).toBe(screens)
 
       // The next Space presses that control, never Take.
       act(() => {
