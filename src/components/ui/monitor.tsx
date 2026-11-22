@@ -46,7 +46,7 @@ export function Monitor({
       data-slot="monitor"
       data-live={live || undefined}
       className={cn(
-        "[container-type:size] relative flex aspect-[11/6] min-h-0 w-full shrink items-center justify-center overflow-hidden rounded-md bg-[#050508]",
+        "[container-type:size] relative flex aspect-[11/6] min-h-0 w-full shrink items-center justify-center overflow-hidden rounded-md bg-[#050508] [container-name:monitor]",
         className,
       )}
     >

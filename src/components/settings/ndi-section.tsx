@@ -81,7 +81,7 @@ function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; det
         </p>
       )}
       {unknown && <UnknownFeed id={id} />}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 gap-4 win-short:gap-x-3 win-short:gap-y-2.5">
         <Field id={`ndi-${id}-name`} label="Source name">
           <Input
             id={`ndi-${id}-name`}
@@ -157,7 +157,7 @@ function UnknownFeed({ id }: { id: NdiOutputId }) {
 
 export function NdiSection() {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 win-short:gap-3">
       <p className="text-sm text-text-2">
         Send Hark's screens onto the network as NDI sources for OBS, vMix and other video software.
       </p>

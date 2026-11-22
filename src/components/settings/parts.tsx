@@ -17,7 +17,7 @@ export function SectionHead({ title, intro }: { title: string; intro: string }) 
     <div className="flex flex-col gap-1">
       <h2
         id={SECTION_TITLE}
-        className="font-display text-[28px] leading-tight font-semibold text-text"
+        className="font-display text-[28px] leading-tight font-semibold text-text win-tight:text-2xl"
       >
         {title}
       </h2>
@@ -30,7 +30,10 @@ export function SectionHead({ title, intro }: { title: string; intro: string }) 
 export function Card({ className, ...props }: ComponentProps<"section">) {
   return (
     <section
-      className={cn("flex flex-col gap-4 rounded-card bg-control px-5 py-5", className)}
+      className={cn(
+        "flex flex-col gap-4 rounded-card bg-control px-5 py-5 win-short:gap-3 win-short:py-4 win-tight:py-3.5",
+        className,
+      )}
       {...props}
     />
   )
@@ -103,7 +106,7 @@ export function FieldLabel({ className, ...props }: ComponentProps<"label">) {
 /** A labelled control. */
 export function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2 win-short:gap-1.5">
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       {children}
     </div>

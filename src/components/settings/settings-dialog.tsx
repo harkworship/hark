@@ -85,9 +85,9 @@ export function SettingsDialog() {
           e.preventDefault()
           serviceKeys.cancel(service as KeyService)
         }}
-        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))]"
+        className="grid h-[min(680px,calc(100vh-2rem))] w-[960px] grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-0 overflow-hidden bg-ink p-0 sm:max-w-[min(960px,calc(100%-2rem))] win-short:h-[min(680px,calc(100vh-1rem))]"
       >
-        <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6">
+        <header className="flex h-16 items-center justify-between border-b border-hairline pr-3 pl-6 win-tight:h-14">
           <DialogTitle className="font-display text-2xl font-semibold text-text">
             Settings
           </DialogTitle>
@@ -106,13 +106,13 @@ export function SettingsDialog() {
           <Nav active={active} />
           <section
             aria-labelledby={SECTION_TITLE}
-            className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8"
+            className="flex min-h-0 flex-col gap-5 overflow-y-auto px-7 pt-6 pb-8 win-short:gap-3 win-short:pt-4 win-short:pb-5 win-tight:pb-4"
           >
             <Body />
           </section>
         </div>
 
-        <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-compact text-text-2">
+        <footer className="flex h-16 items-center justify-between gap-4 border-t border-hairline pr-3 pl-6 text-compact text-text-2 win-tight:h-14">
           <p>
             {active === "api-keys"
               ? "Keys save once Hark has checked them. Everything else saves as you change it."

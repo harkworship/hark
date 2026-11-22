@@ -36,6 +36,11 @@
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
+/* Short windows. 1366x768 is short, 1060x661 and 1024x640 are tight. Fixed
+   forms step down their spacing at these heights so they need no scrollbar. */
+@custom-variant win-short (@media (max-height: 800px));
+@custom-variant win-tight (@media (max-height: 700px));
+
 /* The Slides piece sizes itself by its own card, not the window. `slides` is
    the room under the piece header and `tiles` is the row the tiles sit in. */
 /* Too short for the item line. */
@@ -59,6 +64,12 @@
 /* Too short for the tile names. */
 @custom-variant tiles-short {
   @container tiles (max-height: 5rem) {
+    @slot;
+  }
+}
+/* A monitor too short for an icon and a line of detail. Only the title fits. */
+@custom-variant monitor-short {
+  @container monitor (max-height: 7rem) {
     @slot;
   }
 }
