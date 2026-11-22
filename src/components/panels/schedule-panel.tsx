@@ -1,8 +1,9 @@
 import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { PanelHeader } from "@/components/ui/panel-header"
+import { PanelHeader, PieceMenu, PIECE_CARD } from "@/components/ui/panel-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import {
   BookOpenIcon,
@@ -14,10 +15,18 @@ import {
   GripVerticalIcon,
   ListIcon,
   PlusIcon,
+  SparklesIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { search } from "@/search/store"
-import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
+import {
+  useScheduleStore,
+  useBibleStore,
+  useBroadcastStore,
+  scheduleActions,
+  programShows,
+} from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -28,6 +37,24 @@ function itemLabel(item: ScheduleItem): string {
   if (item.kind === "media") return item.media.name
   if (item.kind === "presentation") return item.title
   return item.number != null ? `${item.number}. ${item.title}` : item.title
+}
+
+/**
+ * The grey line under a row's title, as in the Figma: "Hymn · 4 verses",
+ * "Scripture · KJV", "Slides · 4". A passage that runs over several slides
+ * says so, which is what the number badge used to show.
+ */
+function subLine(item: ScheduleItem, slides: number, translation: string | undefined): string {
+  if (item.kind === "song") return `Hymn · ${plural(item.sections.length, "verse")}`
+  if (item.kind === "media") return item.media.kind === "video" ? "Video" : "Image"
+  if (item.kind === "presentation")
+    return slides === 0 ? "Slides · all hidden" : `Slides · ${slides}`
+  const base = translation ? `Scripture · ${translation}` : "Scripture"
+  return slides > 1 ? `${base} · ${plural(slides, "slide")}` : base
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`
 }
 
 /** The live and heard items each schedule box last scrolled to. Kept while it is off the desk. */
@@ -78,6 +105,7 @@ function ScheduleRow({
   index,
   isActive,
   isLive,
+  isNext,
   isHighlighted,
   onDragStart,
   onDragOver,
@@ -87,6 +115,7 @@ function ScheduleRow({
   index: number
   isActive: boolean
   isLive: boolean
+  isNext: boolean
   isHighlighted: boolean
   onDragStart: (i: number) => void
   onDragOver: (e: React.DragEvent) => void
@@ -112,17 +141,28 @@ function ScheduleRow({
   const songTheme = useBroadcastStore((s) =>
     item.kind === "song" ? s.themes.find((t) => t.id === s.songThemeId) : undefined,
   )
+  const translation = useBibleStore((s) =>
+    item.kind === "scripture"
+      ? s.translations.find((t) => t.id === item.verses[0]?.translation_id)?.abbreviation
+      : undefined,
+  )
   const slideCount =
     item.kind === "song"
       ? slidesForItem(item, undefined, songTheme).length
       : deckSlides
         ? visibleSlides(deckSlides).length
         : 1
+  const sub = subLine(item, slideCount, translation)
+  // The row on air keeps its red edge on the dark card, selected or not.
+  const white = isActive && !isLive
+  // Hark added this item from what it heard, not the operator.
+  const fromHark = item.source !== "manual"
 
   return (
     <div
       data-schedule-idx={index}
       data-live={isLive || undefined}
+      data-selected={isActive || undefined}
       draggable
       onDragStart={() => onDragStart(index)}
       onDragOver={onDragOver}
@@ -130,58 +170,71 @@ function ScheduleRow({
       onClick={() => scheduleActions.selectItem(item.id)}
       onDoubleClick={() => scheduleActions.takeItem(item.id)}
       className={cn(
-        "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors",
-        // Red stays on the row that is on air. Hearing it adds a Glacier ring.
-        // A heard row stays still so its text keeps full contrast. Only the
-        // Glacier dot pulses.
-        isLive
-          ? cn("border border-live bg-live/10", isHighlighted && "ring-2 ring-hear/50")
-          : isHighlighted
-            ? "border border-hear/50 bg-hear/15"
-            : isActive
-              ? "border border-sel-edge/50 bg-sel/10"
-              : "border border-transparent hover:bg-control-hover",
+        "group relative flex min-h-12 cursor-pointer items-center gap-3 rounded-chip border px-3 py-2 transition-colors",
+        // The selected row is white with dark text. Red stays on the row that
+        // is on air, and hearing a row adds a Glacier edge. A heard row stays
+        // still so its text keeps full contrast. Only the Glacier dot pulses.
+        white
+          ? "border-sel-edge bg-sel text-sel-text"
+          : isLive
+            ? "border-live"
+            : isHighlighted
+              ? "border-hear/50 bg-hear/15"
+              : "border-transparent hover:bg-control-hover",
+        isLive && isHighlighted && "ring-2 ring-hear/50",
       )}
     >
       <GripVerticalIcon
-        className={cn("size-3 shrink-0 cursor-grab text-text-3/30", REVEAL_IN_ROW)}
+        className={cn("absolute left-0 size-3 shrink-0 cursor-grab text-text-3/30", REVEAL_IN_ROW)}
       />
-      <Icon className="size-3.5 shrink-0 text-text-3" />
-      <span className="flex-1 truncate text-sm text-text">{itemLabel(item)}</span>
-      {isLive && (
-        <span
-          data-slot="live-dot"
-          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
-        />
-      )}
+      <Icon className={cn("size-5 shrink-0", white ? "text-sel-text" : "text-text")} />
+      <div className="min-w-0 flex-1">
+        <p className={cn("truncate text-sm font-semibold", white ? "text-sel-text" : "text-text")}>
+          {itemLabel(item)}
+        </p>
+        <p
+          className={cn(
+            "flex items-center gap-1 truncate text-sm",
+            white ? "text-sel-muted" : "text-text-2",
+          )}
+          title={
+            item.kind === "presentation" && slideCount === 0 ? "Every slide is hidden" : undefined
+          }
+        >
+          {fromHark && (
+            <>
+              <SparklesIcon className="size-3 shrink-0" aria-hidden />
+              <span className="sr-only">Added by Hark, </span>
+            </>
+          )}
+          <span className="truncate">{sub}</span>
+        </p>
+      </div>
       {isHighlighted && !isLive && (
         <span
           data-slot="heard-dot"
           className="size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
         />
       )}
-      {item.kind === "presentation" && slideCount === 0 && (
-        <Badge variant="outline" className="shrink-0 text-2xs" title="Every slide is hidden">
-          All hidden
+      {isLive && (
+        <Badge variant="live" data-slot="live-tag">
+          <span
+            data-slot="live-dot"
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-on-live"
+          />
+          On air
         </Badge>
       )}
-      {slideCount > 1 && (
-        <Badge variant="outline" className="shrink-0 text-2xs">
-          {slideCount}
-        </Badge>
-      )}
-      {item.source !== "manual" && (
-        <Badge
-          variant="default"
-          className="shrink-0 bg-ai-direct/15 text-2xs text-ai-direct hover:bg-ai-direct/15"
-        >
-          AI
-        </Badge>
-      )}
+      {isNext && !isLive && <Badge>Next</Badge>}
       <Button
         variant="ghost"
         size="icon-xs"
-        className={cn("shrink-0", REVEAL_IN_ROW)}
+        className={cn(
+          // Takes no room until the row is hovered or focused, so the tags
+          // keep the right edge.
+          "-ml-3 w-0 shrink-0 overflow-hidden group-focus-within:ml-0 group-focus-within:w-6 group-hover:ml-0 group-hover:w-6",
+          REVEAL_IN_ROW,
+        )}
         aria-label={`Remove ${itemLabel(item)}`}
         onClick={(e) => {
           e.stopPropagation()
@@ -207,6 +260,7 @@ export function SchedulePanel() {
     programShows(s, liveRow, liveSlideIndex, gapSlideId),
   )
   const highlightedId = useScheduleStore((s) => s.highlightedId)
+  const nextItemId = useScheduleStore((s) => s.cuedItem?.id ?? null)
   const [dragIndex, setDragIndex] = useState<number | null>(null)
 
   const handleDrop = (toIndex: number) => {
@@ -251,20 +305,18 @@ export function SchedulePanel() {
   }
 
   return (
-    <div
-      data-slot="schedule-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-card-edge bg-surface"
-    >
+    <div data-slot="schedule-panel" className={PIECE_CARD}>
       <PanelHeader title="Schedule">
-        <div className="flex items-center gap-2">
-          <Badge variant="outline">{items.length}</Badge>
-          <button
-            onClick={() => useScheduleStore.getState().clearSchedule()}
-            className="text-2xs text-text-3 transition-colors hover:text-text"
+        <PieceMenu label="Schedule options">
+          <DropdownMenuItem
+            disabled={items.length === 0}
+            onSelect={() => useScheduleStore.getState().clearSchedule()}
           >
+            <Trash2Icon />
             Clear all
-          </button>
-        </div>
+            <span className="ml-auto text-text-2">{items.length}</span>
+          </DropdownMenuItem>
+        </PieceMenu>
       </PanelHeader>
 
       <div
@@ -273,7 +325,7 @@ export function SchedulePanel() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}
       >
-        <div className={cn("flex flex-col gap-0.5 p-1.5", items.length === 0 && "h-full")}>
+        <div className={cn("flex flex-col gap-0.5 px-2.5 pb-3", items.length === 0 && "h-full")}>
           {items.length === 0 && (
             <EmptyState
               icon={ListIcon}
@@ -293,6 +345,7 @@ export function SchedulePanel() {
               index={idx}
               isActive={item.id === activeItemId}
               isLive={liveRowOnAir && item === liveRow}
+              isNext={item.id === nextItemId}
               isHighlighted={item.id === highlightedId}
               onDragStart={setDragIndex}
               onDragOver={(e) => e.preventDefault()}
