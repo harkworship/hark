@@ -42,8 +42,6 @@ interface MediaControlsProps {
   media: MediaItem
   /** Apply a settings patch to this stage. */
   onPatch: (patch: Partial<MediaItem>) => void
-  /** Leave out zoom, position and look, for a host that shows them elsewhere. */
-  noFraming?: boolean
 }
 
 /**
@@ -51,7 +49,7 @@ interface MediaControlsProps {
  * scrubbing for live video, loop, mute, volume, end behavior, fit and
  * framing. All but transport and trim are saved back to the library item.
  */
-export function MediaControls({ media, onPatch, noFraming }: MediaControlsProps) {
+export function MediaControls({ media, onPatch }: MediaControlsProps) {
   const apply = stickyPatch(media, onPatch)
 
   // Trim writes skip the sticky filter, which drops undefined values, so clearing
@@ -167,11 +165,9 @@ export function MediaControls({ media, onPatch, noFraming }: MediaControlsProps)
         )}
       </div>
 
-      {!noFraming && (
-        <div className="mt-1 border-t border-hairline pt-2">
-          <FrameControls media={media} apply={apply} />
-        </div>
-      )}
+      <div className="mt-1 border-t border-hairline pt-2">
+        <FrameControls media={media} apply={apply} />
+      </div>
     </div>
   )
 }

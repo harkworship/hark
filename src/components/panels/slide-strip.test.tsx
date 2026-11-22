@@ -1032,7 +1032,12 @@ describe("slide strip media controls", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () => root.render(<SlideStrip />))
 
+    // Trim lives behind the bar's button, for a clip that fills the strip too.
     const handle = () => document.querySelector<HTMLDivElement>('[title="Drag to set the start"]')!
+    const open = () =>
+      act(async () => document.querySelector<HTMLElement>('[title="All controls"]')!.click())
+    expect(handle()).toBeNull()
+    await open()
     const el = handle()
     el.setPointerCapture = vi.fn()
     el.releasePointerCapture = vi.fn()
@@ -1046,6 +1051,9 @@ describe("slide strip media controls", () => {
     fire(el, "pointermove", 50)
 
     await act(async () => useBroadcastStore.setState({ programMedia: clip("b") }))
+    // The new clip's bar starts closed.
+    expect(handle()).toBeNull()
+    await open()
     const next = handle()
     expect(next).not.toBe(el)
     fire(next, "pointerup", 50)
@@ -1097,5 +1105,213 @@ describe("slide strip with a video on air", () => {
     act(() => root.unmount())
     setProgress({ currentTime: 0, duration: 0 })
     scheduleActions.clearCue()
+  })
+})
+
+describe("slide strip layout", () => {
+  let root: Root
+  const photo = {
+    id: "p1",
+    kind: "image" as const,
+    src: "asset://p1.png",
+    path: "/p1.png",
+    name: "Harvest banner",
+    fit: "cover" as const,
+    loop: false,
+    mute: false,
+  }
+  const photoItem = { id: "ip", kind: "media", source: "manual", media: photo } as ScheduleItem
+  const lyric = (id: string, count: number) =>
+    ({
+      id,
+      kind: "song",
+      source: "manual",
+      songId: 1,
+      number: 1,
+      title: "Holy",
+      sections: Array.from({ length: count }, (_, i) => ({
+        position: i,
+        label: `Verse ${i + 1}`,
+        kind: "verse",
+        text: `Holy ${i + 1}`,
+      })),
+    }) as ScheduleItem
+  const strip = () => document.querySelector<HTMLElement>('[data-slot="slide-strip"]')!
+  const tiles = () => [...strip().querySelectorAll<HTMLElement>("button")]
+  const more = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="strip-more"]')].map((b) =>
+      b.getAttribute("aria-label"),
+    )
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    Element.prototype.scrollIntoView = () => {}
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    document.body.innerHTML = ""
+    scheduleActions.clearCue()
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
+    // The deck tests above leave the Studio open, and it takes the arrow keys.
+    usePresentationStore.setState({ isEditorOpen: false })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    scheduleActions.clearCue()
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
+  })
+
+  it("shows an image on air as one red tile under the same bar as any other state", async () => {
+    useScheduleStore.setState({ items: [photoItem] })
+    scheduleActions.takeItem(photoItem.id)
+    await act(async () => root.render(<SlideStrip />))
+
+    const bar = document.querySelector('[data-slot="live-media-bar"]')!
+    expect(bar.textContent).toContain("On screen")
+    expect(bar.textContent).toContain("Harvest banner")
+    expect(tiles().map((t) => t.dataset.state)).toEqual(["on-screen"])
+    expect(tiles()[0].querySelector("img")?.getAttribute("src")).toBe(photo.src)
+    expect(tiles()[0].textContent).toBe("ImageOn screen")
+    // Fit and framing open from the bar. Nothing is stacked beside the tile.
+    expect(document.querySelector('[data-slot="frame-controls"]')).toBeNull()
+    await act(async () => bar.querySelector<HTMLElement>('[title="All controls"]')!.click())
+    expect(document.querySelector('[data-slot="frame-controls"]')).not.toBeNull()
+  })
+
+  it("keeps the bar in place when Preview takes another item", async () => {
+    const hymn = lyric("h", 3)
+    useScheduleStore.setState({ items: [photoItem, hymn] })
+    scheduleActions.takeItem(photoItem.id)
+    await act(async () => root.render(<SlideStrip />))
+    const bar = document.querySelector('[data-slot="live-media-bar"]')
+    expect(bar).not.toBeNull()
+
+    await act(async () => scheduleActions.selectItem(hymn.id))
+    expect(document.querySelector('[data-slot="live-media-bar"]')).toBe(bar)
+    expect(tiles().map((t) => t.dataset.state)).toEqual(["in-preview", "default", "default"])
+  })
+
+  it("the tile on air follows the zoom set from the bar", async () => {
+    useScheduleStore.setState({ items: [photoItem] })
+    scheduleActions.takeItem(photoItem.id)
+    await act(async () => root.render(<SlideStrip />))
+    expect(tiles()[0].querySelector("img")!.style.transform).toBe("none")
+    await act(async () => document.querySelector<HTMLElement>('[title="Zoom in"]')!.click())
+    expect(tiles()[0].querySelector("img")!.style.transform).toBe("scale(1.25)")
+  })
+
+  it("shows an image in Preview as its picture, named by its kind", async () => {
+    useScheduleStore.setState({ items: [photoItem] })
+    scheduleActions.selectItem(photoItem.id)
+    await act(async () => root.render(<SlideStrip />))
+    const piece = document.querySelector('[data-slot="slides-piece"]')!
+    expect(piece.textContent).toContain("Harvest banner · Image")
+    expect(document.querySelector('[data-slot="live-media-bar"]')).toBeNull()
+    expect(tiles()[0].querySelector("img")).not.toBeNull()
+    expect(tiles()[0].textContent).toBe("ImageIn preview")
+  })
+
+  it("is one Tab stop, on the cursor's tile", async () => {
+    const hymn = lyric("h", 4)
+    useScheduleStore.setState({ items: [hymn] })
+    scheduleActions.selectItem(hymn.id, 2)
+    await act(async () => root.render(<SlideStrip />))
+    expect(tiles().map((t) => t.tabIndex)).toEqual([-1, -1, 0, -1])
+    await act(async () => scheduleActions.previewAdvance(-1))
+    expect(tiles().map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1])
+  })
+
+  it("moves focus with the cursor when ↓ steps from a focused tile, and Enter shows that slide", async () => {
+    const stop = startKeymap()
+    try {
+      const hymn = lyric("h", 3)
+      useScheduleStore.setState({ items: [hymn] })
+      scheduleActions.selectItem(hymn.id)
+      await act(async () => root.render(<SlideStrip />))
+      const press = (key: string) =>
+        act(async () => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }),
+          )
+        })
+      tiles()[0].focus()
+      await press("ArrowDown")
+      expect(document.activeElement).toBe(tiles()[1])
+      await press("Enter")
+      expect(useBroadcastStore.getState().program?.segments[0].text).toBe("Holy 2")
+    } finally {
+      stop()
+    }
+  })
+
+  it("leaves focus alone when the cursor moves and no tile has it", async () => {
+    const hymn = lyric("h", 3)
+    useScheduleStore.setState({ items: [hymn] })
+    scheduleActions.selectItem(hymn.id)
+    await act(async () => root.render(<SlideStrip />))
+    await act(async () => scheduleActions.previewAdvance(1))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  describe("with more tiles than fit", () => {
+    // Tiles 100 wide in a strip 250 wide, scrolled by `left`.
+    const lay = (left: number) => {
+      const el = strip()
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: 250 })
+      Object.defineProperty(el, "scrollWidth", { configurable: true, value: 800 })
+      el.getBoundingClientRect = () => ({ left: 0, right: 250, top: 0, bottom: 80 }) as DOMRect
+      tiles().forEach((t, i) => {
+        t.getBoundingClientRect = () =>
+          ({ left: i * 100 - left, right: i * 100 + 100 - left, top: 0, bottom: 80 }) as DOMRect
+      })
+      act(() => {
+        el.dispatchEvent(new Event("scroll"))
+      })
+    }
+
+    beforeEach(async () => {
+      const hymn = lyric("h", 8)
+      useScheduleStore.setState({ items: [hymn] })
+      scheduleActions.selectItem(hymn.id)
+      await act(async () => root.render(<SlideStrip />))
+    })
+
+    it("shows nothing while every tile fits", () => {
+      expect(more()).toEqual([])
+      expect(strip().dataset.moreAfter).toBeUndefined()
+    })
+
+    it("counts the tiles off each side and fades that side", () => {
+      lay(0)
+      expect(more()).toEqual(["6 more slides after"])
+      expect(strip().dataset.moreBefore).toBeUndefined()
+      expect(strip().dataset.moreAfter).toBe("true")
+
+      lay(300)
+      expect(more()).toEqual(["3 more slides before", "3 more slides after"])
+      expect(strip().dataset.moreBefore).toBe("true")
+
+      lay(550)
+      expect(more()).toEqual(["6 more slides before"])
+      expect(strip().dataset.moreAfter).toBeUndefined()
+    })
+
+    it("scrolls a page on a press of the count, and the counts take no Tab stop", async () => {
+      lay(0)
+      const scrollBy = vi.fn()
+      strip().scrollBy = scrollBy
+      const after = document.querySelector<HTMLElement>('[data-slot="strip-more"]')!
+      expect(after.tabIndex).toBe(-1)
+      await act(async () => after.click())
+      expect(scrollBy).toHaveBeenCalledWith({ left: 200, behavior: "smooth" })
+      // The counts are not tiles.
+      expect(tiles()).toHaveLength(8)
+    })
   })
 })

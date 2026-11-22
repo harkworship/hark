@@ -1,7 +1,6 @@
 import { useRef } from "react"
 import {
   ContrastIcon,
-  CropIcon,
   FlipHorizontal2Icon,
   SunIcon,
   Undo2Icon,
@@ -9,7 +8,6 @@ import {
   ZoomOutIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   frameOf,
   isFramed,
@@ -136,29 +134,6 @@ export function FrameControls({ media, apply }: FrameProps) {
           )}
         </div>
       </div>
-    </div>
-  )
-}
-
-/** Zoom buttons and a button that opens the full framing, for a row with no room for it. */
-export function FrameButton({ media, apply }: FrameProps) {
-  return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <ZoomButtons media={media} apply={apply} />
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            variant={isFramed(media) ? "secondary" : "outline"}
-            size="icon-xs"
-            title="Framing"
-          >
-            <CropIcon className="size-3.5" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-[min(26rem,90vw)]">
-          <FrameControls media={media} apply={apply} />
-        </PopoverContent>
-      </Popover>
     </div>
   )
 }
