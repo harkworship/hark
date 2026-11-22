@@ -164,10 +164,29 @@ export function SlideStrip() {
       {/* A short piece (a short window or desk row) drops the item line,
           then hides the tile names from sight, so the slides keep the room. */}
       <div className="[container-type:size] flex min-h-0 flex-1 flex-col gap-2 [container-name:slides]">
-        {item && slides.length > 0 && (
-          <p className="shrink-0 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2 [@container_slides_(max-height:8.5rem)]:hidden">
-            {itemName(item)} · {slides.length} {slides.length === 1 ? "slide" : "slides"}
-          </p>
+        {/* A video or image stays on air while Preview holds something else.
+            Its controls only live here, so they stay in reach above the tiles. */}
+        {!showsLive && liveItem?.kind === "media" && programMedia ? (
+          <div data-slot="live-media-bar" className="flex shrink-0 items-center gap-2">
+            <span className="shrink-0 text-sm leading-[1.4] font-semibold tracking-[-0.005em] text-live">
+              On screen
+            </span>
+            <span className="min-w-0 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
+              {programMedia.name}
+            </span>
+            <MediaControls
+              key={programMedia.id}
+              media={programMedia}
+              onPatch={(p) => useBroadcastStore.getState().setProgramMedia(p)}
+            />
+          </div>
+        ) : (
+          item &&
+          slides.length > 0 && (
+            <p className="shrink-0 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2 [@container_slides_(max-height:8.5rem)]:hidden">
+              {itemName(item)} · {slides.length} {slides.length === 1 ? "slide" : "slides"}
+            </p>
+          )
         )}
         <div
           ref={followCursor}

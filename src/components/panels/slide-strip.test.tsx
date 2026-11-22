@@ -1054,3 +1054,44 @@ describe("slide strip media controls", () => {
     setProgress({ currentTime: 0, duration: 0 })
   })
 })
+
+describe("slide strip with a video on air", () => {
+  it("keeps the video's controls above the tiles while Preview holds something else", async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    const clip = {
+      id: "v",
+      kind: "video" as const,
+      src: "asset://v.mp4",
+      path: "/v.mp4",
+      name: "Offering video",
+      fit: "cover" as const,
+      loop: false,
+      mute: false,
+    }
+    const item = { id: "iv", kind: "media", source: "manual", media: clip } as ScheduleItem
+    scheduleActions.clearCue()
+    useScheduleStore.setState({ items: [item], liveItem: item, liveSlideIndex: 0 })
+    useBroadcastStore.setState({ programMedia: clip })
+    setProgress({ currentTime: 0, duration: 10 })
+    const deck = blankPresentation()
+    scheduleActions.cuePresentation(deck, 0)
+    document.body.innerHTML = ""
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SlideStrip />))
+
+    const bar = document.querySelector('[data-slot="live-media-bar"]')!
+    expect(bar.textContent).toContain("Offering video")
+    expect(bar.querySelector('[title="Drag to set the start"]')).not.toBeNull()
+    expect(document.querySelectorAll('[data-slot="slide-strip"] button').length).toBe(
+      deck.slides.length,
+    )
+    act(() => root.unmount())
+    setProgress({ currentTime: 0, duration: 0 })
+    scheduleActions.clearCue()
+  })
+})
