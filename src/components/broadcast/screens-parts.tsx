@@ -253,22 +253,24 @@ export function StagePicture({ open }: { open: boolean }) {
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>
-      <div className="absolute inset-0 flex flex-col justify-between gap-1 px-[5cqw] py-[4cqw] text-left text-white">
-        <div className="flex items-baseline justify-between text-[4.2cqw] font-semibold">
+      {/* Sizes follow the width, capped by the height for the short monitor of a
+          short window, so the words never run into Next. */}
+      <div className="absolute inset-0 flex flex-col justify-between gap-1 px-[5cqw] py-[min(4cqw,7cqh)] text-left text-white">
+        <div className="flex items-baseline justify-between text-[min(4.2cqw,8cqh)] font-semibold">
           <span>Now</span>
           <span className="tabular-nums">{clock}</span>
         </div>
-        <div className="flex min-h-0 flex-col gap-[2cqw]">
-          <p className="line-clamp-3 font-display text-[6.4cqw] leading-[1.1] font-medium">
+        <div className="flex min-h-0 flex-col gap-[min(2cqw,3cqh)] overflow-hidden">
+          <p className="line-clamp-3 font-display text-[min(6.4cqw,12cqh)] leading-[1.1] font-medium">
             {current.text || <span className="text-white/50">Nothing on screen</span>}
           </p>
           {message && (
-            <p className="w-fit max-w-full truncate rounded-sm bg-white/15 px-[2.4cqw] py-[1cqw] text-[4.2cqw]">
+            <p className="w-fit max-w-full truncate rounded-sm bg-white/15 px-[2.4cqw] py-[1cqw] text-[min(4.2cqw,8cqh)]">
               {message}
             </p>
           )}
         </div>
-        <p className="truncate text-[4.2cqw] font-semibold">
+        <p className="shrink-0 truncate text-[min(4.2cqw,8cqh)] font-semibold">
           Next{"  "}
           <span className="font-normal text-white/70">{next ? next.label : "End of plan"}</span>
         </p>
