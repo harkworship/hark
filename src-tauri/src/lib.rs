@@ -264,7 +264,7 @@ pub fn run() {
                     .filter(|p| p.exists())
             };
 
-            // models/embedding holds the ONNX file (INT8 first, see
+            // models/embedding holds the ONNX file (4-bit first, see
             // MODEL_FILES), tokenizer.json and hark-embedding.json, which
             // says how this model pools and prompts.
             let model_dir = resolve_resource("models/embedding");
