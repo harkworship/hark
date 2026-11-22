@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react"
-import { EmptyState } from "@/components/ui/empty-state"
+import { EmptyObject, EmptyState } from "@/components/ui/empty-state"
 import {
   ImagePlusIcon,
   FilmIcon,
@@ -217,7 +217,7 @@ export function MediaTab() {
 
       {items.length === 0 ? (
         <EmptyState
-          icon={ImageIcon}
+          object="media"
           title="No media yet"
           detail="Add images or videos to show them during a service."
         >
@@ -228,7 +228,7 @@ export function MediaTab() {
         </EmptyState>
       ) : shown.length === 0 ? (
         <EmptyState
-          icon={filter === "video" ? FilmIcon : ImageIcon}
+          object="media"
           title={filter === "video" ? "No videos yet" : "No images yet"}
           detail="The library has media of the other kind."
         >
@@ -265,7 +265,7 @@ export function MediaTab() {
       {dragOver && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-action/70 bg-surface/80">
           <div className="flex flex-col items-center gap-2 text-sm text-text">
-            <ImagePlusIcon className="size-6 text-action" />
+            <EmptyObject name="media" className="size-18" />
             Drop images or videos to import
           </div>
         </div>

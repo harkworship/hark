@@ -308,7 +308,7 @@ export function SongsTab() {
           {results.length === 0 && !browsed ? null : results.length === 0 ? (
             query.trim() ? (
               <EmptyState
-                icon={SearchIcon}
+                object="found"
                 title={`Nothing found for “${query.trim()}”`}
                 detail="Check the spelling or try another search."
                 className="h-full"
@@ -327,7 +327,7 @@ export function SongsTab() {
             ) : (
               // Songs come from hymnals. Hark has no way to write a song by hand yet.
               <EmptyState
-                icon={MusicIcon}
+                object="song"
                 title="No songs yet"
                 detail="Import a hymnal and its songs appear here."
                 className="h-full"

@@ -4,7 +4,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Monitor, MONITOR_CONTENT, MONITOR_CONTROLS, NextTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
-import { ArrowUpRightIcon, CornerDownLeftIcon, EyeIcon, XIcon } from "lucide-react"
+import { ArrowUpRightIcon, CornerDownLeftIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
@@ -51,7 +51,7 @@ export function PreviewPanel() {
             />
           ) : (
             <EmptyState
-              icon={EyeIcon}
+              object="empty"
               title="Nothing in Preview"
               detail="Add something to the schedule, or search for a verse."
               compact

@@ -46,6 +46,13 @@
   }
 }
 
+/* A room too short to stack a 64px object over the title and detail, so they sit side by side. */
+@custom-variant room-low {
+  @container room (max-height: 11rem) {
+    @slot;
+  }
+}
+
 /*
  * Hark Mono. Values come from the "Mono · Color" variable collection in the
  * Hark Figma file (Light and Booth modes). Cards are black in both modes; only

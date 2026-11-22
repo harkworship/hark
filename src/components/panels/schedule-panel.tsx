@@ -13,7 +13,6 @@ import {
   FilmIcon,
   PresentationIcon,
   XIcon,
-  ListIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react"
@@ -339,7 +338,7 @@ export function SchedulePanel() {
         <div className={cn("flex flex-col gap-0.5", items.length === 0 && "h-full")}>
           {items.length === 0 && (
             <EmptyState
-              icon={ListIcon}
+              object="schedule"
               title="Nothing planned yet"
               detail="Add scripture, songs and slides in the order you will use them."
             >

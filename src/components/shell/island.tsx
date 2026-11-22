@@ -105,61 +105,71 @@ function IslandBody() {
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
   return (
-    <section
-      ref={pauseUnderDialogs}
-      aria-label="Status"
-      data-slot="island"
-      className={cn(
-        // Centred in the 72 px top bar, which starts 8 px down.
-        "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
-        ROW_WIDTH,
-        covered && "invisible",
-      )}
-    >
-      {/* Screen readers hear the island through these lines. They are always
+    <>
+      {/* While the island is open the workspace under the top bar dims, so the
+          card stands off the black pieces. Clicks still reach the pieces. */}
+      <div
+        aria-hidden
+        data-slot="island-dim"
+        data-open={open && !covered ? "" : undefined}
+        className="pointer-events-none fixed inset-x-0 top-20 bottom-0 z-30 bg-black/30 opacity-0 transition-opacity duration-(--duration-fast) data-open:opacity-100 booth:bg-black/40 modal-open:hidden"
+      />
+      <section
+        ref={pauseUnderDialogs}
+        aria-label="Status"
+        data-slot="island"
+        className={cn(
+          // Centred in the 72 px top bar, which starts 8 px down.
+          "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
+          ROW_WIDTH,
+          covered && "invisible",
+        )}
+      >
+        {/* Screen readers hear the island through these lines. They are always
           there, and the explicit aria-live keeps them readable while a dialog
           hides the rest of the page from screen readers. The last one is the
           standing problem's own, so a notice can't clear it. */}
-      <SaidLine />
-      <AlarmLine />
-      <ProblemLine />
-      <div
-        ref={keepFocusHome}
-        tabIndex={-1}
-        className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-2xl"
-      >
-        <StatusRow />
+        <SaidLine />
+        <AlarmLine />
+        <ProblemLine />
         <div
-          data-open={open ? "" : undefined}
-          data-heard={hasHeard && !problemOpen && !lostOpen ? "" : undefined}
-          className={cn(
-            // Under a dialog the open card hides. Its time is paused there, and
-            // the dialog shows the notices itself.
-            "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-2xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
-            // The open card stops short of the top bar's side columns. Below
-            // 1200 px each column is 208 px wide after the 16 px gutter, and the
-            // desk button can fill the left one, so the card, centred, is 100vw
-            // minus twice (16 + 208 + 8) wide, keeping 8 px clear of it. At the
-            // 1024 px minimum this is 560 px. The card also stops short of the
-            // window's foot, and what is under the status row scrolls.
-            "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-464px))] data-open:rounded-3xl",
-            "data-heard:border-hear data-heard:shadow-hear",
-          )}
+          ref={keepFocusHome}
+          tabIndex={-1}
+          className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-2xl"
         >
-          {open && (
-            <>
-              <div aria-hidden className="h-13 shrink-0" />
-              <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
-                {problemOpen && <ProblemCard />}
-                {lostOpen && <ScreenLostCard />}
-                {hasHeard && <HeardCard below={problemOpen || lostOpen} />}
-                <Notices />
-              </div>
-            </>
-          )}
+          <StatusRow />
+          <div
+            data-open={open ? "" : undefined}
+            data-heard={hasHeard && !problemOpen && !lostOpen ? "" : undefined}
+            className={cn(
+              // Under a dialog the open card hides. Its time is paused there, and
+              // the dialog shows the notices itself.
+              "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-2xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
+              // The open card stops short of the top bar's side columns. Below
+              // 1200 px each column is 208 px wide after the 16 px gutter, and the
+              // desk button can fill the left one, so the card, centred, is 100vw
+              // minus twice (16 + 208 + 8) wide, keeping 8 px clear of it. At the
+              // 1024 px minimum this is 560 px. The card also stops short of the
+              // window's foot, and what is under the status row scrolls.
+              "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-464px))] data-open:rounded-3xl data-open:bg-raised",
+              "data-heard:border-hear data-heard:shadow-hear",
+            )}
+          >
+            {open && (
+              <>
+                <div aria-hidden className="h-13 shrink-0" />
+                <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
+                  {problemOpen && <ProblemCard />}
+                  {lostOpen && <ScreenLostCard />}
+                  {hasHeard && <HeardCard below={problemOpen || lostOpen} />}
+                  <Notices />
+                </div>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   )
 }
 
@@ -235,21 +245,21 @@ function keepFocusHome(home: HTMLElement | null) {
 }
 
 /**
- * Both sides of the on-air pill take equal widths when there is room, so the
- * pill sits in the same place. When there isn't, the pill's label truncates
- * first, then the sides give way, and their text truncates while the buttons
- * stay whole. The row never grows past its slot, so nothing runs out of it
- * over the top bar's buttons.
+ * The row hugs what it holds, so the pill has no empty padding beside it, and
+ * a side with nothing in it takes no room. When space runs short the pill's
+ * label truncates, the sides give way, and their text truncates while the
+ * buttons stay whole. The row never grows past its slot, so nothing runs out
+ * of it over the top bar's buttons.
  */
 function StatusRow() {
   return (
-    <div className="grid h-13 max-w-full shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-3 px-4">
-      <span className="flex min-w-0 items-center justify-end gap-3">
+    <div className="flex h-13 max-w-full min-w-0 shrink-0 items-center gap-3 px-4">
+      <span className="flex min-w-0 items-center justify-end gap-3 empty:hidden">
         <Hearing />
         <Editing />
       </span>
       <AirOrLost />
-      <span className="flex min-w-0 items-center gap-3">
+      <span className="flex min-w-0 items-center gap-3 empty:hidden">
         <UndoEdit />
         <ServiceClock />
         <ProblemToggle />

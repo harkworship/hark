@@ -10,7 +10,6 @@ import {
   RefreshCwIcon,
   DownloadIcon,
   LayersIcon,
-  PresentationIcon,
   PlusIcon,
   FileUpIcon,
   Grid2x2Icon,
@@ -202,7 +201,7 @@ export function PresentationsTab() {
 
       {items.length === 0 ? (
         <EmptyState
-          icon={PresentationIcon}
+          object="slides"
           title="No presentations yet"
           detail="Make a presentation for announcements or song words, or import a PowerPoint file."
         >

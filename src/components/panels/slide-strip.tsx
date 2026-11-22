@@ -36,6 +36,7 @@ import { useBindings } from "@/lib/hotkeys-live"
 import { totalClickSteps } from "@/lib/element-builds"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { cn } from "@/lib/utils"
+import { EmptyObject } from "@/components/ui/empty-state"
 import type { ActionId } from "@/lib/hotkeys"
 import type { ScheduleItem, ScheduleSlide, Verse } from "@/types"
 
@@ -877,15 +878,18 @@ const PartRow = memo(function PartRow({
 /** The bar with nothing to list: a title and a line under it. */
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
-    <div data-slot="slides-alone" className="flex min-h-0 flex-1 flex-col gap-2">
-      <div className="flex h-8 shrink-0 items-center gap-2">
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-dim" />
-        <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text">
-          {title}
-        </h3>
-        <SlidesMore />
+    <div data-slot="slides-alone" className="flex min-h-0 flex-1 items-start gap-4">
+      <EmptyObject name="slides" className="size-16" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div className="flex h-8 shrink-0 items-center gap-2">
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-dim" />
+          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text">
+            {title}
+          </h3>
+          <SlidesMore />
+        </div>
+        <p className="text-sm leading-[1.4] text-text-3">{detail}</p>
       </div>
-      <p className="text-sm leading-[1.4] text-text-3">{detail}</p>
     </div>
   )
 }

@@ -1,60 +1,105 @@
-import type { ComponentType, ReactNode } from "react"
+import type { ReactNode } from "react"
+import emptyUrl from "@/assets/brand/object-empty.svg"
+import foundUrl from "@/assets/brand/object-found.svg"
+import mediaUrl from "@/assets/brand/object-media.svg"
+import scheduleUrl from "@/assets/brand/object-schedule.svg"
+import screenUrl from "@/assets/brand/object-screen.svg"
+import slidesUrl from "@/assets/brand/object-slides.svg"
+import songUrl from "@/assets/brand/object-song.svg"
+import soundUrl from "@/assets/brand/object-sound.svg"
 import { cn } from "@/lib/utils"
 
+/** The chrome objects from the Objects board in Figma. */
+const OBJECTS = {
+  empty: emptyUrl,
+  found: foundUrl,
+  media: mediaUrl,
+  schedule: scheduleUrl,
+  screen: screenUrl,
+  slides: slidesUrl,
+  song: songUrl,
+  sound: soundUrl,
+} as const
+
+export type ObjectName = keyof typeof OBJECTS
+
+/** One chrome object. It is decoration, so screen readers skip it. */
+export function EmptyObject({ name, className }: { name: ObjectName; className?: string }) {
+  return (
+    <img
+      src={OBJECTS[name]}
+      alt=""
+      aria-hidden
+      draggable={false}
+      data-object={name}
+      className={cn("pointer-events-none shrink-0 object-contain select-none", className)}
+    />
+  )
+}
+
 /**
- * What a panel shows when it has nothing yet: a line icon, what is missing
+ * What a panel shows when it has nothing yet: a chrome object, what is missing
  * and what to do next. A view gets one Glacier button at most, so any action
  * here is passed in by the panel that knows whether it already has one.
  */
 export function EmptyState({
-  icon: Icon,
+  object,
   title,
   detail,
   children,
   compact = false,
+  side = false,
   className,
 }: {
-  icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>
+  object: ObjectName
   title: string
   detail: string
   children?: ReactNode
-  /** Short panels like Transcript. */
+  /** Short panels like Preview. The object drops to 64px. */
   compact?: boolean
+  /** Panels too short to stack, like Transcript: object on the left, text beside it. */
+  side?: boolean
   className?: string
 }) {
-  const text = (
-    <>
-      <p
-        className={cn(
-          "font-display leading-tight font-semibold text-text",
-          compact ? "text-base" : "text-lg",
-        )}
-      >
-        {title}
-      </p>
-      <p className="max-w-72 text-compact leading-snug text-text-2 room-short:hidden">{detail}</p>
-    </>
-  )
+  // A short room can't stack the object over the words, so a compact state
+  // puts them side by side there, as Transcript always does.
+  const besideWhenLow = compact && !side
   return (
     <div
       data-slot="empty-state"
       className={cn(
         "flex flex-1 items-center justify-center",
-        "flex-col text-center",
-        compact ? "gap-1.5 p-3 short:gap-1 short:p-2" : "gap-2 p-4",
+        side ? "flex-row gap-4 text-left short:gap-3" : "flex-col text-center",
+        !side && (compact ? "gap-1.5 p-3 short:p-2" : "gap-2 p-4"),
+        side && "p-3 short:p-2",
+        besideWhenLow && "room-low:flex-row room-low:gap-4 room-low:text-left",
         className,
       )}
     >
-      <Icon
-        aria-hidden
-        className={cn(
-          "shrink-0 stroke-[1.25] text-text-2",
-          "size-10 room-short:hidden",
-          compact && "short:hidden",
-        )}
+      <EmptyObject
+        name={object}
+        className={cn(compact || side ? "size-16" : "size-24 tight:size-16", "room-short:hidden")}
       />
-      {text}
-      {children && <div className="mt-2 flex flex-col items-center gap-2">{children}</div>}
+      <div
+        className={cn(
+          "flex min-w-0 flex-col gap-1",
+          !side && "items-center",
+          besideWhenLow && "room-low:items-start",
+        )}
+      >
+        <p
+          className={cn(
+            "font-display leading-tight font-semibold text-text",
+            compact ? "text-base" : "text-lg",
+          )}
+        >
+          {title}
+        </p>
+        <p className="max-w-72 text-compact leading-snug text-text-2 room-short:hidden">{detail}</p>
+        {children && (
+          <div className={cn("mt-2 flex flex-col gap-2", !side && "items-center")}>{children}</div>
+        )}
+      </div>
     </div>
   )
 }
