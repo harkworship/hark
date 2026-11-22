@@ -71,7 +71,32 @@ describe("loading saved desks", () => {
     }
     const [desk] = cleanDesks([{ id: "sermon", name: "Sermon", pieces: before }])!
     expect(desk!.pieces).toEqual(before)
-    expect(missingPieces(desk!.pieces)).toEqual(["schedule", "slides", "summary", "timer"])
+    expect(missingPieces(desk!.pieces)).toEqual([
+      "schedule",
+      "slides",
+      "summary",
+      "timer",
+      "captions",
+    ])
+  })
+
+  it("moves a Main saved before the Figma grid to the new layout, and keeps a changed one", () => {
+    const oldMain = {
+      schedule: { x: 0, y: 0, w: 3, h: 6 },
+      transcript: { x: 0, y: 6, w: 3, h: 6 },
+      preview: { x: 3, y: 0, w: 3, h: 5 },
+      program: { x: 6, y: 0, w: 3, h: 5 },
+      slides: { x: 3, y: 5, w: 6, h: 2 },
+      search: { x: 3, y: 7, w: 6, h: 5 },
+      heard: { x: 9, y: 0, w: 3, h: 12 },
+    }
+    const changed = { ...oldMain, heard: { x: 9, y: 0, w: 3, h: 10 } }
+    const [untouched, mine] = cleanDesks([
+      { id: "main", name: "Main", pieces: oldMain },
+      { id: "mine", name: "Mine", pieces: changed },
+    ])!
+    expect(untouched!.pieces).toEqual(templateLayout("main"))
+    expect(mine!.pieces).toEqual(changed)
   })
 
   it("falls back to the first-run desks when nothing usable was saved", () => {
@@ -332,9 +357,9 @@ describe("desks", () => {
       expect(desks.place("search", { x: 4, y: 0, w: 4, h: 5 })).toBe(false)
       expect(desks.get().edit!.undo).toHaveLength(0)
       expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 8 })).toBe(false)
-      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 6 })).toBe(true)
-      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 6 })
-      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 6 })).toBe(true)
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 5 })).toBe(true)
+      expect(desks.get().edit!.draft.transcript).toEqual({ x: 0, y: 0, w: 3, h: 5 })
+      expect(desks.place("transcript", { x: 0, y: 0, w: 3, h: 5 })).toBe(true)
       expect(desks.get().edit!.undo).toHaveLength(1)
     })
 

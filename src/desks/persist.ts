@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { island } from "@/engine/island"
-import { cleanLayout, cleanName, type Desk } from "./model"
+import { cleanLayout, cleanName, type Desk, upgradeLayout } from "./model"
 import type { DesksState } from "./store"
 
 /** What the saving code needs from the store, which hands it over when it loads. */
@@ -377,7 +377,11 @@ export function cleanDesks(raw: unknown): Desk[] | null {
   for (const d of raw as Record<string, unknown>[]) {
     if (!d || typeof d.id !== "string" || seen.has(d.id) || typeof d.name !== "string") continue
     seen.add(d.id)
-    out.push({ id: d.id, name: cleanName(d.name) || "Desk", pieces: cleanLayout(d.pieces) })
+    out.push({
+      id: d.id,
+      name: cleanName(d.name) || "Desk",
+      pieces: upgradeLayout(cleanLayout(d.pieces)),
+    })
   }
   return out.length > 0 ? out : null
 }
