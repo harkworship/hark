@@ -153,7 +153,7 @@ function runOnEnd() {
   finished = true
   switch (media.onEnd) {
     case "next":
-      scheduleActions.liveAdvance(1)
+      scheduleActions.liveNextItem()
       break
     case "black":
       useBroadcastStore.getState().clearProgram()

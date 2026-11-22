@@ -12,14 +12,14 @@ import {
   MONITOR_CONTROLS,
   OnAirTag,
 } from "@/components/ui/monitor"
-import { useBroadcastStore, useScheduleStore, scheduleActions, gapStepsInItem } from "@/stores"
+import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { transitionDurationSeconds } from "@/lib/transition"
-import { MonitorIcon, MonitorOffIcon, ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react"
+import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
 /**
  * Program shows what is on the live output window. Only `take()` and
@@ -43,15 +43,11 @@ export function ProgramPanel() {
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
-  // Lets ◀ ▶ step through a multi-slide item such as a song.
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   // A live slide the deck no longer shows leaves a gap. The counter then names
-  // no place, since the cursor is not on air, and ◀ ▶ go where PageUp and
-  // PageDown go from the gap.
+  // no place, since the cursor is not on air.
   const inGap = useScheduleStore((s) => s.liveGap !== null)
-  const gapBack = useScheduleStore((s) => gapStepsInItem(s, -1))
-  const gapNext = useScheduleStore((s) => gapStepsInItem(s, 1))
   const liveSlideCount =
     liveItem?.kind === "song"
       ? slidesForItem(
@@ -64,13 +60,7 @@ export function ProgramPanel() {
         : liveItem
           ? 1
           : 0
-  // ◀ ▶ also step click builds, so they stay enabled on a slide with builds.
   const totalBuilds = totalClickSteps(programSlide)
-  const buildsAhead = programBuildStep < totalBuilds
-  // The on-air slide of a gap is not counted, so a gap keeps ◀ ▶ on.
-  const canStep = liveSlideCount > 1 || totalBuilds > 0 || inGap
-  const canBack = (inGap ? gapBack : liveSlideIndex > 0) || programBuildStep > 0
-  const canNext = (inGap ? gapNext : liveSlideIndex < liveSlideCount - 1) || buildsAhead
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
   // After this window reloads, Program starts empty while the room screen may
@@ -90,8 +80,8 @@ export function ProgramPanel() {
 
   return (
     <div data-slot="program-panel" className={PIECE_SHELL}>
-      {/* Clear slide and the arrows are under the monitor. More keeps the
-          room window's Show output. */}
+      {/* Clear slide is under the monitor. More keeps the room window's Show
+          output. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
         menu={
@@ -150,31 +140,6 @@ export function ProgramPanel() {
           >
             {placeLabel}
           </span>
-          {/* ◀ ▶ step a multi-slide item or a slide's click builds, as
-              PageUp and PageDown do. They stay in place, off, for a single
-              verse. */}
-          <Button
-            variant="secondary"
-            size="icon"
-            className={CIRCLE_DARK}
-            onClick={() => scheduleActions.liveAdvance(-1)}
-            disabled={!canStep || !canBack}
-            title="Previous slide (PageUp)"
-            aria-label="Previous slide"
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <Button
-            variant="secondary"
-            size="icon"
-            className={CIRCLE_DARK}
-            onClick={() => scheduleActions.liveAdvance(1)}
-            disabled={!canStep || !canNext}
-            title="Next slide (PageDown)"
-            aria-label="Next slide"
-          >
-            <ChevronRightIcon />
-          </Button>
           {/* Clear slide takes the room screen to black without closing it,
               including a frame the room kept across a reload. In a narrow
               piece it becomes a circle and keeps its name. */}

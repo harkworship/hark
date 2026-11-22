@@ -757,7 +757,7 @@ describe("removing a PowerPoint deck", () => {
     unmount()
   })
 
-  it("drops its schedule row, so PageDown from the item before reaches the next one", async () => {
+  it("drops its row so Page Down cues the next remaining deck without airing it", async () => {
     clearStage()
     const deck = seedDeck(frames("r1"))
     const plain = (id: string): Presentation => ({
@@ -776,9 +776,13 @@ describe("removing a PowerPoint deck", () => {
     const { api, unmount } = await mountApi()
 
     await act(async () => api.remove("deck"))
-    scheduleActions.liveAdvance(1)
+    scheduleActions.liveNextItem()
+    expect(useScheduleStore.getState().liveItem?.id).toBe(before.id)
 
-    expect(useScheduleStore.getState().liveItem?.id).toBe(after.id)
+    scheduleActions.selectItem(before.id)
+    scheduleActions.nextItem()
+    expect(useScheduleStore.getState().cuedItem?.id).toBe(after.id)
+    expect(useScheduleStore.getState().liveItem?.id).toBe(before.id)
     expect(useScheduleStore.getState().items.map((i) => i.id)).toEqual([before.id, after.id])
     unmount()
   })

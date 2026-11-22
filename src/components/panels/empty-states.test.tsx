@@ -154,11 +154,13 @@ describe("empty service states", () => {
     expect(empty().buttons).toEqual([])
   })
 
-  it("Slides waits for something taken live", async () => {
+  it("Slides says nothing is cued or on screen, in one line under its title", async () => {
     await show(<SlideStrip />)
-    expect(empty().title).toBe("No slides yet")
-    // The strip is wide and short, so the icon sits beside the words.
-    expect(empty().el?.getAttribute("data-layout")).toBe("inline")
+    const alone = host.querySelector('[data-slot="slides-alone"]')!
+    expect(alone.querySelector("h3")!.textContent).toBe("Nothing cued, nothing on screen")
+    expect(alone.querySelector("p")!.textContent).toBe(
+      "Pick something from the Schedule, Search or a Heard card. Enter puts it on screen.",
+    )
   })
 
   it("Transcript says whether Hark is listening, and points to setup first", async () => {

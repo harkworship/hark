@@ -10,16 +10,22 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import { PreviewPanel } from "@/components/panels/preview-panel"
+import { bibleActions } from "@/hooks/use-bible"
 import { desks } from "@/desks/store"
 import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useBibleStore } from "@/stores/bible-store"
+import { isHeld, useBroadcastStore } from "@/stores/broadcast-store"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
 import { keepFocus, startKeymap } from "./keymap"
+
+const toggleBlank = useBroadcastStore.getState().toggleBlack
 
 function press(target: Element, init: KeyboardEventInit): KeyboardEvent {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
@@ -756,29 +762,46 @@ describe("operator keys", () => {
     item.setAttribute("role", "menuitem")
     menu.appendChild(item)
     document.body.appendChild(menu)
-    press(item, { key: "ArrowDown", code: "ArrowDown" })
+    press(item, { key: "ArrowRight", code: "ArrowRight" })
     expect(next).not.toHaveBeenCalled()
-    press(document.body, { key: "ArrowDown", code: "ArrowDown" })
+    press(document.body, { key: "ArrowRight", code: "ArrowRight" })
     expect(next).toHaveBeenCalledTimes(1)
   })
 
-  it("steps Preview on the arrows and the screen on PageUp and PageDown", () => {
+  it("steps Preview on ← and →, the screen on ↑ and ↓, and the schedule on PageUp and PageDown", () => {
     const live = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
-    press(document.body, { key: "ArrowDown", code: "ArrowDown" })
-    press(document.body, { key: "ArrowUp", code: "ArrowUp" })
+    const nextItem = vi.spyOn(scheduleActions, "nextItem").mockImplementation(() => {})
+    const prevItem = vi.spyOn(scheduleActions, "prevItem").mockImplementation(() => {})
+    press(document.body, { key: "ArrowRight", code: "ArrowRight" })
+    press(document.body, { key: "ArrowLeft", code: "ArrowLeft" })
     expect(next.mock.calls).toEqual([[1], [-1]])
     expect(live).not.toHaveBeenCalled()
-    press(document.body, { key: "PageDown", code: "PageDown" })
-    press(document.body, { key: "PageUp", code: "PageUp" })
+    press(document.body, { key: "ArrowDown", code: "ArrowDown" })
+    press(document.body, { key: "ArrowUp", code: "ArrowUp" })
     expect(live.mock.calls).toEqual([[1], [-1]])
     expect(next).toHaveBeenCalledTimes(2)
+    press(document.body, { key: "PageDown", code: "PageDown" })
+    press(document.body, { key: "PageUp", code: "PageUp" })
+    expect(nextItem).toHaveBeenCalledTimes(1)
+    expect(prevItem).toHaveBeenCalledTimes(1)
+    expect(live).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps stepping while a slide row has focus", () => {
+    const list = document.createElement("ul")
+    list.setAttribute("role", "list")
+    const row = document.createElement("button")
+    list.appendChild(row)
+    document.body.appendChild(list)
+    press(row, { key: "ArrowRight", code: "ArrowRight" })
+    expect(next).toHaveBeenCalledTimes(1)
   })
 
   it("skips a key a focused widget already handled", () => {
     const trigger = document.createElement("button")
     trigger.addEventListener("keydown", (e) => e.preventDefault())
     document.body.appendChild(trigger)
-    press(trigger, { key: "ArrowDown", code: "ArrowDown" })
+    press(trigger, { key: "ArrowRight", code: "ArrowRight" })
     expect(next).not.toHaveBeenCalled()
   })
 
@@ -857,6 +880,131 @@ describe("operator keys", () => {
     expect(e.defaultPrevented).toBe(true)
     island.reset()
     vi.useRealTimers()
+  })
+})
+
+describe("show the top of Heard today", () => {
+  const heard = {
+    verse_ref: "John 3:16",
+    verse_text: "For God so loved the world",
+    book_name: "John",
+    book_number: 43,
+    chapter: 3,
+    verse: 16,
+    confidence: 0.9,
+    source: "direct" as const,
+    auto_queued: false,
+    transcript_snippet: "",
+    is_chapter_only: false,
+    translation_id: 1,
+  }
+  let stop: () => void
+  let showVerse: ReturnType<typeof vi.spyOn>
+  let take: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    document.body.innerHTML = ""
+    vi.useFakeTimers({ toFake: ["Date"] })
+    // The full verse loads before it goes on screen.
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(
+        cmd === "get_verse"
+          ? { ...heard, id: 1, book_abbreviation: "John", text: heard.verse_text }
+          : null,
+      ),
+    )
+    showVerse = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    useBroadcastStore.setState({ isDesignerOpen: false })
+    useDetectionStore.getState().clearDetections()
+    useDetectionStore.getState().addDetection(heard)
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    stop = startKeymap()
+  })
+
+  afterEach(() => {
+    stop()
+    setSavedKeys({})
+    useDetectionStore.getState().clearDetections()
+    vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  it("puts the newest heard verse on screen on Alt+Enter, without taking Preview", async () => {
+    const e = press(document.body, { code: "Enter", key: "Enter", altKey: true })
+    expect(e.defaultPrevented).toBe(true)
+    await flush()
+    expect(showVerse).toHaveBeenCalledTimes(1)
+    expect(showVerse).toHaveBeenCalledWith(expect.objectContaining({ chapter: 3, verse: 16 }))
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("replaces the item held under Blank when Alt+Enter explicitly Shows", async () => {
+    showVerse.mockRestore()
+    const { selectedVerse } = useBibleStore.getState()
+    const bs = useBroadcastStore.getState()
+    bs.setProgram({ reference: "Held item", segments: [{ text: "These words were on screen." }] })
+    bs.setPreview({ reference: "Next item", segments: [{ text: "This stays in Preview." }] })
+    toggleBlank()
+    expect(isHeld(useBroadcastStore.getState())).toBe(true)
+    expect(useBroadcastStore.getState().program).toBeNull()
+    try {
+      const result = Promise.resolve({
+        ...heard,
+        id: 1,
+        book_abbreviation: "John",
+        text: heard.verse_text,
+      })
+      vi.mocked(invoke).mockReturnValueOnce(result)
+      press(document.body, { code: "Enter", key: "Enter", altKey: true })
+      await result
+      const after = useBroadcastStore.getState()
+      expect(after.program?.segments).toEqual([{ verseNumber: 16, text: heard.verse_text }])
+      expect(after.preview?.reference).toBe("Next item")
+      expect(isHeld(after)).toBe(false)
+    } finally {
+      bs.clearProgram()
+      scheduleActions.clearCue()
+      useScheduleStore.getState().setLive(null, 0)
+      useBibleStore.getState().selectVerse(selectedVerse)
+    }
+  })
+
+  it("shows once for a held key", async () => {
+    press(document.body, { code: "Enter", key: "Enter", altKey: true })
+    press(document.body, { code: "Enter", key: "Enter", altKey: true, repeat: true })
+    await flush()
+    expect(showVerse).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves Alt+Enter alone in a text field", async () => {
+    const input = document.createElement("input")
+    document.body.appendChild(input)
+    press(input, { code: "Enter", key: "Enter", altKey: true })
+    await flush()
+    expect(showVerse).not.toHaveBeenCalled()
+  })
+
+  it("runs a Shift+Enter binding instead of taking Preview", async () => {
+    setSavedKeys({ showHeard: "KeyH", showTopHeard: "Shift+Enter" })
+    const e = press(document.body, { code: "Enter", key: "Enter", shiftKey: true })
+    expect(e.defaultPrevented).toBe(true)
+    await flush()
+    expect(showVerse).toHaveBeenCalledTimes(1)
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("follows a rebinding", async () => {
+    setSavedKeys({ showTopHeard: "Alt+KeyH" })
+    press(document.body, { code: "Enter", key: "Enter", altKey: true })
+    await flush()
+    expect(showVerse).not.toHaveBeenCalled()
+    press(document.body, { code: "KeyH", key: "˙", altKey: true })
+    await flush()
+    expect(showVerse).toHaveBeenCalledTimes(1)
   })
 })
 

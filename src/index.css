@@ -38,32 +38,6 @@
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
-/* The Slides piece sizes itself by its own card, not the window. `slides` is
-   the room under the piece header and `tiles` is the row the tiles sit in. */
-/* Too short for the item line. */
-@custom-variant slides-short {
-  @container slides (max-height: 8.5rem) {
-    @slot;
-  }
-}
-/* Tall enough for two rows of tiles, so they wrap and scroll down. */
-@custom-variant slides-tall {
-  @container slides (min-height: 19rem) {
-    @slot;
-  }
-}
-/* Too short to stack the live media bar over the tiles. They sit side by side. */
-@custom-variant slides-flat {
-  @container slides (max-height: 6rem) {
-    @slot;
-  }
-}
-/* Too short for the tile names. */
-@custom-variant tiles-short {
-  @container tiles (max-height: 5rem) {
-    @slot;
-  }
-}
 /* An empty state's room (a monitor, or the transcript before it has words)
    too short for an icon and a line of detail. Only the title fits. */
 @custom-variant room-short {
@@ -416,14 +390,18 @@
   [data-slot="tabs-trigger"][data-state="active"] * {
     color: HighlightText;
   }
-  /* The live schedule row and strip tile get a thick Highlight edge, and the
-     live dot keeps its red. */
+  /* The live schedule row and the part on screen get a thick Highlight edge,
+     and the live dot keeps its red. */
   [data-live] {
     border-width: 3px;
     border-color: Highlight;
   }
   [data-slot="live-dot"] {
     forced-color-adjust: none;
+  }
+  /* The part held in Preview loses its chalk ring, so it gets a dashed edge. */
+  [data-slot="slide-list"] [data-state="in-preview"] {
+    border: 2px dashed ButtonText;
   }
   :focus-visible {
     outline: 2px solid Highlight;
@@ -470,6 +448,31 @@
 
 @utility tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* The Slides bar splits from the list already there: the side that comes in
+   grows from its own edge, and the side that goes shrinks back into it. The
+   class names hold "animate-in" and "animate-out" so reduced motion stops them. */
+@keyframes hark-split-grow {
+  from {
+    flex-grow: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes hark-split-shrink {
+  to {
+    flex-grow: 0;
+    opacity: 0;
+  }
+}
+
+@utility split-animate-in {
+  animation: hark-split-grow 200ms var(--ease-standard) both;
+}
+
+@utility split-animate-out {
+  animation: hark-split-shrink 200ms var(--ease-standard) both;
 }
 
 @keyframes hark-countdown {

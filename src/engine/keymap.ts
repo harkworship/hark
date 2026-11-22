@@ -9,6 +9,7 @@ import { library } from "@/search/library"
 import { search } from "@/search/store"
 import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
+import { showTopHeard } from "./heard-today"
 import { island } from "./island"
 
 /**
@@ -16,12 +17,17 @@ import { island } from "./island"
  * but Take and the desk digits can be changed in Settings > Shortcuts, and
  * the keymap reads the live keys, so every rule below follows the new key.
  *
- *   ↑ / ↓          previous / next slide of the Slides strip, into Preview
- *   ← / →          previous / next schedule item, into Preview
- *   PageUp / PageDown  previous / next slide on screen
- *   Home / End     first / last slide of the live item
+ *   ← / →          previous / next part of the item in Preview
+ *   ↑ / ↓          previous / next part on screen
+ *   PageUp / PageDown  previous / next schedule item, into Preview
+ *   Home / End     first / last part of the item on screen
+ *
+ * A part is a slide, a stanza, a page of a passage, or a verse of the chapter
+ * a single verse opens into. Stepping stays inside its item and stops at
+ * the ends.
  *   Space, Enter   Take: Preview goes to Program (fixed)
  *   Shift+Enter    show the verse or song on the island's heard card
+ *   ⌥Enter / Alt+Enter  show the top row of Heard today
  *   B              blank every screen, or bring them back
  *   ⌥1 to ⌥9       go to a desk (fixed)
  *   ⌥E             edit the desk, or save the edit
@@ -37,7 +43,8 @@ import { island } from "./island"
  * a field or a menu while no modal dialog is open. While a modal card shows,
  * such as the tour or the crash card, none of these keys run, wherever focus
  * is. Space and Enter on a button reached with Tab press the button and never
- * Take, but Shift+Enter is always Show. A button that only has focus because
+ * Take, but a key bound on them with Shift, such as Shift+Enter for Show,
+ * always runs its action. A button that only has focus because
  * it was clicked does not keep the keys, so Space after a click still Takes.
  * When Space or Enter on a tabbed button takes it away and focus drops to the
  * page, the next Space or Enter does nothing. A dialog opened from the keyboard
@@ -186,8 +193,8 @@ export function tabbedAway(): boolean {
  * the page where Space is Take. If the keys were theirs where focus was, as
  * after Tab or while typing, `to` keeps Space and Enter as well.
  */
-export function keepFocus(to: HTMLElement, held = focusHoldsKeys()): void {
-  to.focus()
+export function keepFocus(to: HTMLElement, held = focusHoldsKeys(), options?: FocusOptions): void {
+  to.focus(options)
   if (!held || document.activeElement !== to) return
   tabbedTo = to
   kept = to
@@ -331,12 +338,11 @@ function onKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  // Shift+Enter always means Show, even on a button reached with Tab, which
-  // would otherwise press that button. With nothing heard it does nothing, so
-  // a stray press never takes.
-  if (action === "showHeard") {
-    e.preventDefault()
-    if (!e.repeat) island.showHeard()
+  // A key bound on Enter or Space, such as Shift+Enter for Show, runs its own
+  // action and never Takes, even on a button reached with Tab, which would
+  // otherwise press that button. Settings lets any action have such a key.
+  if (action && (e.code === "Space" || e.key === "Enter")) {
+    runPageAction(action, e)
     return
   }
 
@@ -401,6 +407,9 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   } else if (action === "showHeard") {
     e.preventDefault()
     if (!e.repeat) island.showHeard()
+  } else if (action === "showTopHeard") {
+    e.preventDefault()
+    if (!e.repeat) showTopHeard()
   } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()

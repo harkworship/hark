@@ -10,10 +10,9 @@ export {
   programHasSlide,
   previewHasSlide,
   useLiveOnAir,
-  gapStepsInItem,
-  stripCursor,
-  stripCursorOf,
   usePreviewHolds,
+  singleVerse,
+  chapterOf,
 } from "./schedule-store"
 export { useUiStore } from "./ui-store"
 export { useSettingsStore } from "./settings-store"

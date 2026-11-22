@@ -1,6 +1,6 @@
 import { startDeskSaving } from "@/desks/store"
 import { refreshRenderedDeck } from "@/hooks/use-presentations"
-import { startDeckFollow, startSongFollow } from "@/stores/schedule-store"
+import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/schedule-store"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
@@ -40,6 +40,8 @@ const parts: Record<string, () => () => void> = {
   "live deck": startDeckFollow,
   // The song theme's slide settings changed: a live or cued hymn keeps its place.
   "live hymn": startSongFollow,
+  // The scripture theme splits a cued passage differently: Preview keeps its place.
+  "cued passage": startPassageFollow,
   // PowerPoint saved an edited deck: re-render it.
   decks: () => on<string>("pptx-changed", (id) => void refreshRenderedDeck(id)),
 }

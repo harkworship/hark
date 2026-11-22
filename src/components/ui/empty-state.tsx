@@ -12,20 +12,14 @@ export function EmptyState({
   detail,
   children,
   compact = false,
-  inline = false,
   className,
 }: {
   icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>
   title: string
   detail: string
   children?: ReactNode
-  /** Short panels like Slides and Transcript. */
+  /** Short panels like Transcript. */
   compact?: boolean
-  /**
-   * Wide, short slots like the slide strip: the icon sits beside the text, so
-   * the whole state fits in a strip about 90px tall at the smallest window.
-   */
-  inline?: boolean
   className?: string
 }) {
   const text = (
@@ -33,7 +27,7 @@ export function EmptyState({
       <p
         className={cn(
           "font-display leading-tight font-semibold text-text",
-          compact || inline ? "text-base" : "text-lg",
+          compact ? "text-base" : "text-lg",
         )}
       >
         {title}
@@ -44,12 +38,10 @@ export function EmptyState({
   return (
     <div
       data-slot="empty-state"
-      data-layout={inline ? "inline" : "stacked"}
       className={cn(
         "flex flex-1 items-center justify-center",
-        inline
-          ? "gap-3 px-3 py-2 text-left"
-          : cn("flex-col text-center", compact ? "gap-1.5 p-3 short:gap-1 short:p-2" : "gap-2 p-4"),
+        "flex-col text-center",
+        compact ? "gap-1.5 p-3 short:gap-1 short:p-2" : "gap-2 p-4",
         className,
       )}
     >
@@ -57,10 +49,11 @@ export function EmptyState({
         aria-hidden
         className={cn(
           "shrink-0 stroke-[1.25] text-text-2",
-          inline ? "size-8" : cn("size-10 room-short:hidden", compact && "short:hidden"),
+          "size-10 room-short:hidden",
+          compact && "short:hidden",
         )}
       />
-      {inline ? <div className="flex min-w-0 flex-col gap-0.5">{text}</div> : text}
+      {text}
       {children && <div className="mt-2 flex flex-col items-center gap-2">{children}</div>}
     </div>
   )

@@ -62,6 +62,13 @@ export const TOUR_STEPS: TourStep[] = [
     body: "This is what the room sees right now.",
   },
   {
+    id: "slides",
+    target: '[data-piece="slides"]',
+    title: PIECE_NAME.slides,
+    body: () =>
+      `The parts of what is in Preview on the left, and of what is on screen on the right. ${keyLabel("prevSlide")} and ${keyLabel("nextSlide")} step Preview, ${keyLabel("livePrev")} and ${keyLabel("liveNext")} step the screen.`,
+  },
+  {
     id: "heard",
     target: '[data-piece="heard"]',
     title: PIECE_NAME.heard,

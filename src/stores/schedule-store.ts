@@ -23,14 +23,24 @@ import type {
   Presentation,
   Slide,
 } from "@/types"
-import { slidesForItem } from "@/lib/schedule-slides"
+import { passageSpan, slidesForItem } from "@/lib/schedule-slides"
+import { cachedChapter, fetchChapter } from "@/lib/chapters"
 import { songSlideRules } from "@/lib/song-slides"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import {
+  currentPreviewRevision,
+  currentProgramRevision,
+  isHeld,
+  screenTicket,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import type { BroadcastTheme, VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { pairSections, type HymnDisplayMode } from "@/lib/hymn-pairing"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { notify } from "@/engine/notify"
+import { SETTLE_MS } from "@/engine/island"
 import { usePresentationStore, writeBeforeLibrary } from "@/stores/presentation-store"
+import { formatBinding, resolveBindings } from "@/lib/hotkeys"
+import { useSettingsStore } from "@/stores/settings-store"
 
 /**
  * Where an on-air slide the deck no longer shows was: the id of the deck slide
@@ -136,8 +146,11 @@ export interface SongDisplayOpts {
   sibling?: Song | null
 }
 
-/** Cue only these sections of the song, by index, as one item. */
-type CueSongOpts = SongDisplayOpts & { only?: number[] }
+/**
+ * Cue only these sections of the song, by index, as one item. `source` says
+ * where it came from, such as the heard card.
+ */
+type CueSongOpts = SongDisplayOpts & { only?: number[]; source?: ScheduleSource }
 
 let flashTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -237,14 +250,19 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       return { items: [...state.items, item] }
     }),
 
-  removeItem: (id) =>
+  removeItem: (id) => {
+    // A verse stepped from the row goes with it.
+    const cued = cameFrom(get().cuedItem, id)
     set((state) => ({
       items: state.items.filter((i) => i.id !== id),
       activeItemId: state.activeItemId === id ? null : state.activeItemId,
       liveItem: state.liveItem?.id === id ? null : state.liveItem,
       liveGap: state.liveItem?.id === id ? null : state.liveGap,
-      cuedItem: state.cuedItem?.id === id ? null : state.cuedItem,
-    })),
+      cuedItem: cued ? null : state.cuedItem,
+    }))
+    // Preview empties with its cue, so Take cannot air a row that was removed.
+    if (cued) useBroadcastStore.getState().setPreview(null)
+  },
 
   reorderItems: (fromIndex, toIndex) =>
     set((state) => {
@@ -254,7 +272,14 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       return { items }
     }),
 
-  clearSchedule: () => set({ items: [], activeItemId: null, cuedItem: null, cuedIndex: 0 }),
+  clearSchedule: () => {
+    // A cued row goes with Preview. A one-off cue, such as a verse from
+    // search, was never in the schedule and stays, so the Slides bar and
+    // Preview keep agreeing.
+    const wasRow = rowOf(get().items, get().cuedItem) >= 0
+    set({ items: [], activeItemId: null, ...(wasRow ? { cuedItem: null, cuedIndex: 0 } : {}) })
+    if (wasRow) useBroadcastStore.getState().setPreview(null)
+  },
 
   flashItem: (id) => {
     if (flashTimer) clearTimeout(flashTimer)
@@ -347,13 +372,17 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
 // Ephemeral item builders, for content cued from outside the schedule.
 
-function verseItem(verse: Verse, reference: string): ScriptureScheduleItem {
+function verseItem(
+  verse: Verse,
+  reference: string,
+  source: ScheduleSource = "manual",
+): ScriptureScheduleItem {
   return {
     kind: "scripture",
     id: `v-${verse.book_number}-${verse.chapter}-${verse.verse}`,
     verses: [verse],
     reference,
-    source: "manual",
+    source,
     confidence: 1,
     addedAt: 0,
   }
@@ -411,7 +440,7 @@ function songItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
     sections: keep(song.sections),
     ...snapshot,
     ...(snapshot.pairedSections && { pairedSections: keep(snapshot.pairedSections) }),
-    source: "manual",
+    source: opts?.source ?? "manual",
     confidence: 1,
     addedAt: 0,
   }
@@ -746,6 +775,38 @@ export function startSongFollow(): () => void {
   })
 }
 
+/** The scripture default theme in a broadcast store state. */
+function scriptureThemeIn(s: ReturnType<typeof useBroadcastStore.getState>) {
+  return s.themes.find((t) => t.id === s.scriptureThemeId)
+}
+
+/**
+ * Keep a cued passage's place when the scripture theme changes how it splits,
+ * such as a new font size. While Preview shows the cued page, the cue moves
+ * to the page that now holds its first words and Preview shows it, so
+ * the monitor, the Slides bar and Take agree.
+ */
+export function startPassageFollow(): () => void {
+  return useBroadcastStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes && s.scriptureThemeId === prev.scriptureThemeId) return
+    const { cuedItem: item, cuedIndex } = useScheduleStore.getState()
+    if (item?.kind !== "scripture") return
+    const was = slidesForItem(item, scriptureThemeIn(prev))[cuedIndex]
+    if (!was || !previewShows(s.preview, was.render)) return
+    const slides = slidesForItem(item, scriptureThemeIn(s))
+    const start = passageSpan(was.render)?.start
+    const holds = slides.findIndex(({ render }) => {
+      const span = passageSpan(render)
+      return span && start !== undefined && span.start <= start && span.end > start
+    })
+    const to = holds >= 0 ? holds : clamp(cuedIndex, 0, slides.length - 1)
+    const now = slides[to]
+    if (!now || (to === cuedIndex && previewShows(s.preview, now.render))) return
+    useScheduleStore.setState({ cuedIndex: to })
+    s.setPreview(now.render, now.media ?? null, now.slide ?? null, "scripture")
+  })
+}
+
 /**
  * A deck edit changes the live item's content revision and the live slide's
  * index, so the key Program kept no longer names what is on air. Re-key it
@@ -805,20 +866,6 @@ function liveSlidesOf(item: ScheduleItem) {
 }
 
 /**
- * Whether Next (1) or Back (-1) airs another slide of the live item from the
- * open gap, the way `liveAdvance` picks it. False when no gap is open.
- */
-export function gapStepsInItem(
-  s: { liveItem: ScheduleItem | null; liveGap: LiveGap | null },
-  delta: 1 | -1,
-): boolean {
-  if (!s.liveItem || !s.liveGap) return false
-  const slides = liveSlidesOf(s.liveItem)
-  const target = gapTarget(s.liveItem, s.liveGap, slides, delta)
-  return target !== null && target >= 0 && target < slides.length
-}
-
-/**
  * The nearest schedule item after (`dir` 1) or before (`dir` -1) index `from`
  * that has a slide to show. A deck with every slide hidden is passed over.
  */
@@ -863,13 +910,16 @@ function cueItem(scheduled: ScheduleItem, index: number): void {
     )
 }
 
-/** Move the live program to a slide of an item. Take, PageUp/PageDown, Home and End use this. */
-function liveGoto(scheduled: ScheduleItem, index: number): void {
+/**
+ * Move the live program to a slide of an item. Take, stepping the screen,
+ * Home and End use this. False when the item has no such slide.
+ */
+function liveGoto(scheduled: ScheduleItem, index: number): boolean {
   const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
   const slide = slides[index]
-  if (!slide) return
+  if (!slide) return false
   useScheduleStore.getState().setLive(item, index)
   useBroadcastStore
     .getState()
@@ -880,6 +930,38 @@ function liveGoto(scheduled: ScheduleItem, index: number): void {
       themeKindOf(item),
       programSourceKey(item, index),
     )
+  return true
+}
+
+/**
+ * Take: put Preview's frame on screen as slide `index` of the cued item. The
+ * room sees what the operator checked, with any trim or end setting made in
+ * Preview, even if a theme change has split the item differently since.
+ * False when the item has no such slide any more.
+ */
+function takeCued(scheduled: ScheduleItem, index: number): boolean {
+  const item = currentItem(scheduled)
+  const slides = slidesForItem(item, scriptureTheme(), songTheme())
+  sayNothingToShow(item, slides)
+  if (!slides[index]) {
+    if (slides.length > 0) {
+      notify.warn("Preview is out of date", {
+        id: "take-stale",
+        detail: "Its item changed after it was cued. Cue it again, then Show.",
+      })
+    }
+    return false
+  }
+  const bs = useBroadcastStore.getState()
+  useScheduleStore.getState().setLive(item, index)
+  bs.setProgram(
+    bs.preview,
+    bs.previewMedia,
+    bs.previewSlide,
+    bs.previewKind,
+    programSourceKey(item, index),
+  )
+  return true
 }
 
 const revisions = new WeakMap<ScheduleItem, string>()
@@ -917,6 +999,11 @@ export function programSourceKey(item: ScheduleItem, index: number): string {
 }
 
 type ProgramState = ReturnType<typeof useBroadcastStore.getState>
+
+/** Whether the room is seeing this item, regardless of where its cursor moved. */
+export function programShowsItem(s: ProgramState, item: ScheduleItem | null): boolean {
+  return !!item && !s.programCountdown && !!s.programSource?.startsWith(`${item.id}|`)
+}
 
 /** Whether Preview holds anything to take. An empty Preview never airs black. */
 function hasPreview(s: ProgramState): boolean {
@@ -988,7 +1075,12 @@ function frameHasSlide(
   slide: ScheduleSlide | undefined,
 ): boolean {
   if (!slide || !verse) return false
+  const shown = passageSpan(verse)
+  const candidate = passageSpan(slide.render)
   return (
+    (!shown || !candidate || (shown.start === candidate.start && shown.end === candidate.end)) &&
+    verse.song?.kind === slide.render.song?.kind &&
+    verse.song?.label === slide.render.song?.label &&
     (frameSlide?.id ?? null) === (slide.slide?.id ?? null) &&
     // A PowerPoint re-render keeps slide ids and bumps the image URL's version.
     (frameSlide?.background.image?.src ?? null) === (slide.slide?.background.image?.src ?? null) &&
@@ -996,25 +1088,6 @@ function frameHasSlide(
     sameSegments(verse.segments, slide.render.segments) &&
     sameSegments(verse.secondary?.segments, slide.render.secondary?.segments)
   )
-}
-
-/**
- * The item the slide strip shows and the slide its arrows step from: the item
- * in Preview at the slide Preview holds, or the live item at its live slide
- * while Preview is empty. Null when neither has an item.
- */
-export function stripCursorOf(
-  s: Pick<ScheduleState, "cuedItem" | "cuedIndex" | "liveItem" | "liveSlideIndex">,
-  previewHolds: boolean,
-): { item: ScheduleItem; index: number; previewing: boolean } | null {
-  if (previewHolds && s.cuedItem) return { item: s.cuedItem, index: s.cuedIndex, previewing: true }
-  if (s.liveItem) return { item: s.liveItem, index: s.liveSlideIndex, previewing: false }
-  return null
-}
-
-/** The strip's cursor as the stores hold it now. */
-export function stripCursor() {
-  return stripCursorOf(useScheduleStore.getState(), hasPreview(useBroadcastStore.getState()))
 }
 
 /** Whether Preview holds anything, as a hook. */
@@ -1030,9 +1103,299 @@ export function useLiveOnAir(): boolean {
   return useBroadcastStore((s) => programShows(s, liveItem, liveSlideIndex, gapSlideId))
 }
 
+/**
+ * The verse of an item that is one verse alone, or null. The Slides piece
+ * opens such an item into its chapter, and stepping reads on through it.
+ */
+export function singleVerse(item: ScheduleItem | null): Verse | null {
+  return item?.kind === "scripture" && item.verses.length === 1 ? item.verses[0] : null
+}
+
+/** Whether two verses are the same verse with the same words. */
+function sameWords(a: Verse | null, b: Verse): boolean {
+  return (
+    !!a &&
+    a.translation_id === b.translation_id &&
+    a.book_number === b.book_number &&
+    a.chapter === b.chapter &&
+    a.verse === b.verse &&
+    a.text === b.text
+  )
+}
+
+/** The chapter a verse is in, in its translation, once it has loaded. */
+export function chapterOf(verse: Verse): Verse[] | undefined {
+  return cachedChapter(verse.translation_id, verse.book_number, verse.chapter)
+}
+
+/**
+ * Another verse of the chapter as an item of its own, named the way `item`
+ * names its book. It is not added to the schedule.
+ */
+function chapterVerseItem(item: ScheduleItem, to: Verse): ScriptureScheduleItem {
+  const scripture = item.kind === "scripture" ? item : null
+  const named = scripture?.reference.match(/^(.*\S)\s+\d+:\d+/)?.[1]
+  return {
+    ...verseItem(to, `${named ?? to.book_name} ${to.chapter}:${to.verse}`),
+    steppedFrom: scripture?.steppedFrom ?? item.id,
+  }
+}
+
+/**
+ * Where an item sits in the schedule: its own row, or the row a stepped verse
+ * came from. -1 when it is in neither.
+ */
+function rowOf(items: readonly ScheduleItem[], item: ScheduleItem | null): number {
+  if (!item) return -1
+  const own = items.findIndex((i) => i.id === item.id)
+  if (own >= 0 || item.kind !== "scripture" || !item.steppedFrom) return own
+  return items.findIndex((i) => i.id === item.steppedFrom)
+}
+
+/** Whether `item` is the row `id`, or a verse stepped from it. */
+function cameFrom(item: ScheduleItem | null, id: string): boolean {
+  return !!item && (item.id === id || (item.kind === "scripture" && item.steppedFrom === id))
+}
+
+type ChapterMove = number | "first" | "last"
+
+/**
+ * Steps asked for while a chapter loads, one queue for Preview and one for
+ * the screen. Down then Up before the chapter is in comes to no step at all,
+ * so a correction is never lost behind the first press.
+ */
+type Lane = "cued" | "live"
+interface Waiting {
+  item: ScheduleItem
+  moves: ChapterMove[]
+  /** The side's counter when the first step was asked for. */
+  rev: number
+  /** The newest step's check. */
+  still: () => boolean
+}
+const waiting: Record<Lane, Waiting | null> = { cued: null, live: null }
+const revOf = (lane: Lane) =>
+  lane === "live" ? currentProgramRevision() : currentPreviewRevision()
+
+/**
+ * Move through the pages of `item`'s one verse and its chapter. A
+ * chapter still loading is asked for, and the steps asked for meanwhile
+ * happen in order once it is in, if the newest one's `still` holds. A step
+ * after its side changed, as after Black and back, starts afresh. Past the
+ * chapter's ends a step stays put.
+ */
+function stepInChapter(lane: Lane, item: ScheduleItem, index: number, move: ChapterMove): void {
+  const verse = singleVerse(item)
+  if (!verse) return
+  const bs = useBroadcastStore.getState()
+  const frame = lane === "live" ? bs.program : bs.preview
+  const go = lane === "live" ? liveGoto : cueItem
+  // Only a step that waits takes its place in line, so one that lands at
+  // once, or does nothing, never cancels a heard Show still loading.
+  const still = () => (lane === "live" ? stillLive(item) : stillCued(item))
+  const queued = waiting[lane]
+  if (queued?.item === item && queued.rev === revOf(lane)) {
+    queued.moves.push(move)
+    queued.still = still()
+    return
+  }
+  waiting[lane] = null
+  const chapter = chapterOf(verse)
+  if (chapter) {
+    const to = chapterDestination(chapter, verse, item, index, frame, [move])
+    if (to) go(to.item, to.index)
+    return
+  }
+  if (typeof move === "number") {
+    const slides = itemSlides(item)
+    const target = repaginatedTarget(frame, slides, index, move) ?? index + move
+    if (target >= 0 && target < slides.length) {
+      go(item, target)
+      return
+    }
+  }
+  const mine: Waiting = { item, moves: [move], rev: revOf(lane), still: still() }
+  waiting[lane] = mine
+  fetchChapter(verse.translation_id, verse.book_number, verse.chapter).then(
+    (loaded) => {
+      if (waiting[lane] !== mine) return
+      waiting[lane] = null
+      if (!mine.still()) return
+      const to = chapterDestination(loaded, verse, item, index, frame, mine.moves)
+      if (to) go(to.item, to.index)
+    },
+    () => {
+      if (waiting[lane] !== mine) return
+      waiting[lane] = null
+      if (!mine.still()) return
+      notify.warn(`Couldn't load ${verse.book_name} ${verse.chapter}`, {
+        id: "chapter-load",
+        detail: `${lane === "live" ? "The screen" : "Preview"} didn't change. Try the step again.`,
+      })
+    },
+  )
+}
+
+function chapterDestination(
+  chapter: Verse[],
+  verse: Verse,
+  origin: ScheduleItem,
+  index: number,
+  frame: VerseRenderData | null,
+  moves: ChapterMove[],
+): { item: ScheduleItem; index: number } | undefined {
+  const start = chapter.findIndex((v) => v.verse === verse.verse)
+  let at = start
+  let item = origin
+  let page = index
+  let slides = itemSlides(item)
+  let changedLayout = false
+  for (const move of moves) {
+    if (typeof move === "number") {
+      const reflowed = repaginatedTarget(frame, slides, page, move)
+      const target = reflowed ?? page + move
+      if (target >= 0 && target < slides.length) {
+        changedLayout ||= reflowed !== null
+        frame = null
+        page = target
+        continue
+      }
+    }
+    const next = move === "first" ? 0 : move === "last" ? chapter.length - 1 : at + move
+    if (!chapter[next] || (typeof move === "number" && at < 0)) continue
+    frame = null
+    if (next !== at) {
+      at = next
+      item = next === start ? origin : chapterVerseItem(origin, chapter[next])
+      slides = itemSlides(item)
+    }
+    page = move === "last" || (typeof move === "number" && move < 0) ? slides.length - 1 : 0
+  }
+  return item !== origin || page !== index || changedLayout ? { item, index: page } : undefined
+}
+
+/**
+ * Whether `item` is still the live one and nothing has changed the screen
+ * since this was asked, such as Black, Clear, another Take or a newer Show. A step that
+ * waits for its chapter must not undo those.
+ */
+function stillLive(item: ScheduleItem): () => boolean {
+  const ticket = screenTicket()
+  return () => useScheduleStore.getState().liveItem === item && ticket()
+}
+/** Whether `item` is still the cued one and Preview has not changed since. */
+function stillCued(item: ScheduleItem): () => boolean {
+  const rev = currentPreviewRevision()
+  return () => useScheduleStore.getState().cuedItem === item && currentPreviewRevision() === rev
+}
+
+/**
+ * Whether a part of the live item is on screen, so stepping it only changes
+ * which part the room sees. Black, Clear and a countdown keep the live item as the
+ * cursor but take it off air, and a step then would open the screen. So it
+ * does nothing and says why.
+ */
+function liveOnAir(): boolean {
+  const { liveItem } = useScheduleStore.getState()
+  const bs = useBroadcastStore.getState()
+  if (!liveItem) return false
+  // Any part of the item counts: a theme change can move the live index
+  // while the page put up before it stays on screen.
+  if (programShowsItem(bs, liveItem)) return true
+  if (isHeld(bs)) {
+    const key = formatBinding(resolveBindings(useSettingsStore.getState().hotkeys).blank)
+    notify.info("The screen is blank", {
+      id: "step-off-air",
+      detail: `Press ${key} to bring it back, then step.`,
+    })
+  } else
+    notify.info("Nothing from the last item is on screen", {
+      id: "step-off-air",
+      detail: "Show a part to put it back on screen.",
+    })
+  return false
+}
+
+/**
+ * The page to step to when a theme change has split the passage on air
+ * differently since it went up, so its page index no longer names what the
+ * room sees. Step to the page that contains the first unread words in that
+ * direction. Null when the old page still matches its index.
+ */
+function repaginatedTarget(
+  frame: VerseRenderData | null,
+  slides: readonly ScheduleSlide[],
+  index: number,
+  delta: number,
+): number | null {
+  const shown = frame && passageSpan(frame)
+  if (!shown) return null
+  const at = slides[index] && passageSpan(slides[index].render)
+  if (at && at.start === shown.start && at.end === shown.end) return null
+  if (delta > 0) {
+    const next = slides.findIndex(({ render }) => (passageSpan(render)?.end ?? 0) > shown.end)
+    return next >= 0 ? next : slides.length
+  }
+  for (let i = slides.length - 1; i >= 0; i--) {
+    const span = passageSpan(slides[i].render)
+    if (span && span.start < shown.start) return i
+  }
+  return -1
+}
+
+/**
+ * After a Take, Preview moves on: to the first part of the next schedule item
+ * that has one, when the item taken is in the schedule. Otherwise Preview
+ * empties, so the two halves of the Slides piece never show the same thing.
+ */
+function cueAfterTake(taken: ScheduleItem | null): void {
+  const s = useScheduleStore.getState()
+  const at = rowOf(s.items, taken)
+  const next = at >= 0 ? neighborWithSlides(s.items, at, 1) : null
+  if (!next) {
+    scheduleActions.clearCue()
+    return
+  }
+  s.setActiveItem(next.item.id)
+  cueItem(next.item, 0)
+  movedOn = { at: Date.now(), rev: currentPreviewRevision() }
+}
+
+/**
+ * Put Preview on screen and move Preview on. With Preview empty this does
+ * nothing, so Take never airs what the operator cleared.
+ */
+function takePreview(): void {
+  if (!hasPreview(useBroadcastStore.getState())) return
+  const s = useScheduleStore.getState()
+  if (s.cuedItem) {
+    if (!takeCued(s.cuedItem, s.cuedIndex)) return
+  } else {
+    // Nothing was cued from the schedule. Publish whatever Preview holds as
+    // a one-off with no live item, so the strip stays empty.
+    s.setLive(null, 0)
+    useBroadcastStore.getState().take()
+  }
+  cueAfterTake(s.cuedItem)
+}
+
+/** When a Take last moved Preview on to the next row, and Preview's counter then. */
+let movedOn: { at: number; rev: number } | null = null
+
+/**
+ * Whether Preview holds a row a Take put there too recently for the operator
+ * to have looked at it. A double press of Take would otherwise air it.
+ */
+function justMovedOn(): boolean {
+  return (
+    !!movedOn && movedOn.rev === currentPreviewRevision() && Date.now() - movedOn.at < SETTLE_MS
+  )
+}
+
 export const scheduleActions = {
-  /** Cue a Bible verse into Preview. */
-  cueVerse: (verse: Verse, reference: string) => cueItem(verseItem(verse, reference), 0),
+  /** Cue a Bible verse into Preview. `source` says where it came from, such as the heard card. */
+  cueVerse: (verse: Verse, reference: string, source?: ScheduleSource) =>
+    cueItem(verseItem(verse, reference, source), 0),
   /** Cue a multi-verse passage into Preview (slide 0 of its reflow). */
   cuePassage: (verses: Verse[], reference: string) => cueItem(passageItem(verses, reference), 0),
   /**
@@ -1046,6 +1409,18 @@ export const scheduleActions = {
   /** Cue a presentation's slide into Preview. */
   cuePresentation: (presentation: Presentation, index: number) =>
     cueItem(presentationItem(presentation), index),
+
+  /**
+   * Put a verse on screen now, leaving Preview as it is. The heard card's
+   * Show and hands-off mode use it, so what the operator cued stays cued.
+   */
+  showVerse: (verse: Verse, reference: string) => {
+    liveGoto(verseItem(verse, reference), 0)
+  },
+  /** Put a song's stanza on screen now, leaving Preview as it is. */
+  showSong: (song: Song, index: number, opts?: CueSongOpts) => {
+    liveGoto(songItem(song, opts), index)
+  },
 
   /** Single-click a schedule item to cue it into Preview, at its first slide or at `index`. */
   selectItem: (id: string, index = 0) => {
@@ -1064,53 +1439,84 @@ export const scheduleActions = {
   /** Move the live program to a slide of the live item. */
   selectSlide: (index: number) => {
     const { liveItem } = useScheduleStore.getState()
-    if (liveItem) liveGoto(liveItem, index)
+    if (liveItem && liveOnAir()) liveGoto(liveItem, index)
   },
   nextSlide: () => scheduleActions.liveAdvance(1),
   prevSlide: () => scheduleActions.liveAdvance(-1),
 
-  /** Click a tile in the strip: put that slide of the strip's item in Preview. Nothing airs. */
+  /** A click on a part of the item in Preview: cue that part. Nothing airs. */
   previewSlide: (index: number) => {
-    const at = stripCursor()
-    if (at) cueItem(at.item, index)
+    const { cuedItem } = useScheduleStore.getState()
+    if (cuedItem) cueItem(cuedItem, index)
   },
-  /** Double-click or Enter on a tile in the strip: put it in Preview, then Take. */
+  /** Double-click or Enter on a part of the item in Preview: cue it, then Take. */
   showSlide: (index: number) => {
-    scheduleActions.previewSlide(index)
+    const { cuedItem, cuedIndex } = useScheduleStore.getState()
+    // Cueing the part Preview already holds would count as a new cue and let
+    // a quick second Enter air the row a Take just moved on to, unseen.
+    const held =
+      cuedItem &&
+      cuedIndex === index &&
+      previewHasSlide(useBroadcastStore.getState(), itemSlides(cuedItem)[index])
+    if (!held) scheduleActions.previewSlide(index)
     scheduleActions.commitLive()
   },
   /**
-   * Step Preview through the strip's item, from the slide Preview holds, or
-   * from the live slide while Preview is empty. Past the item's first or last
-   * slide it cues the schedule item before or after that has slides, as
-   * `liveAdvance` does for the live program. Nothing airs.
+   * A click on a verse of the cued verse's chapter: cue that verse instead.
+   * The same verse with other words, such as a heard verse that came in
+   * partial, is cued again with the chapter's words.
+   */
+  previewChapterVerse: (verse: Verse) => {
+    const { cuedItem } = useScheduleStore.getState()
+    const cued = singleVerse(cuedItem)
+    if (!cuedItem || !cued || sameWords(cued, verse)) return
+    waiting.cued = null
+    cueItem(chapterVerseItem(cuedItem, verse), 0)
+  },
+  /**
+   * Double-click or Enter on a verse of the cued verse's chapter: cue it,
+   * then Take, so the words of the row pressed are what airs.
+   */
+  showChapterVerse: (verse: Verse) => {
+    scheduleActions.previewChapterVerse(verse)
+    if (sameWords(singleVerse(useScheduleStore.getState().cuedItem), verse)) {
+      scheduleActions.commitLive()
+    }
+  },
+  /** A click on a verse of the live verse's chapter: put it on screen. */
+  liveChapterVerse: (verse: Verse) => {
+    const { liveItem } = useScheduleStore.getState()
+    const live = singleVerse(liveItem)
+    if (!liveItem || !live || sameWords(live, verse) || !liveOnAir()) return
+    waiting.live = null
+    liveGoto(chapterVerseItem(liveItem, verse), 0)
+  },
+  /**
+   * Step Preview through the cued item, or through the chapter of a cued
+   * verse. It stops at the ends, and with nothing cued it does nothing.
+   * Nothing airs.
    */
   previewAdvance: (delta: number) => {
-    const at = stripCursor()
-    if (!at) return
-    const s = useScheduleStore.getState()
-    const slides = itemSlides(at.item)
-    const gap = at.previewing ? null : gapTarget(at.item, s.liveGap, slides, delta)
-    const target = gap ?? at.index + delta
-    if (target >= 0 && target < slides.length) {
-      cueItem(at.item, target)
+    const { cuedItem, cuedIndex } = useScheduleStore.getState()
+    if (!cuedItem) return
+    if (singleVerse(cuedItem)) {
+      stepInChapter("cued", cuedItem, cuedIndex, delta)
       return
     }
-    const idx = s.items.findIndex((i) => i.id === at.item.id)
-    if (idx === -1) return
-    const dir = delta > 0 ? 1 : -1
-    const neighbor = neighborWithSlides(s.items, idx, dir)
-    if (!neighbor) return
-    s.setActiveItem(neighbor.item.id)
-    cueItem(neighbor.item, dir > 0 ? 0 : neighbor.slides.length - 1)
+    const target = cuedIndex + delta
+    if (target >= 0 && target < itemSlides(cuedItem).length) cueItem(cuedItem, target)
   },
   firstSlide: () => {
-    const { liveItem } = useScheduleStore.getState()
-    if (liveItem) liveGoto(liveItem, 0)
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    if (!liveItem || !liveOnAir()) return
+    if (singleVerse(liveItem)) stepInChapter("live", liveItem, liveSlideIndex, "first")
+    else liveGoto(liveItem, 0)
   },
   lastSlide: () => {
-    const { liveItem } = useScheduleStore.getState()
-    if (liveItem) liveGoto(liveItem, liveSlidesOf(liveItem).length - 1)
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    if (!liveItem || !liveOnAir()) return
+    if (singleVerse(liveItem)) stepInChapter("live", liveItem, liveSlideIndex, "last")
+    else liveGoto(liveItem, liveSlidesOf(liveItem).length - 1)
   },
 
   nextItem: () => {
@@ -1135,47 +1541,76 @@ export const scheduleActions = {
   },
 
   /**
-   * Send the cued item to the live program. It becomes the live item. With
-   * Preview empty this does nothing, so Take never airs what the operator
-   * cleared.
+   * Send the cued item to the live program. It becomes the live item, and
+   * Preview moves on to the next schedule item or empties. With Preview
+   * empty this does nothing, so Take never airs what the operator cleared.
    */
   commitLive: () => {
-    const bs = useBroadcastStore.getState()
-    if (!bs.preview && !bs.previewMedia && !bs.previewSlide) return
-    const s = useScheduleStore.getState()
-    if (s.cuedItem) {
-      liveGoto(s.cuedItem, s.cuedIndex)
-    } else if (hasPreview(useBroadcastStore.getState())) {
-      // Nothing was cued from the schedule. Publish whatever Preview holds as
-      // a one-off with no live item, so the strip stays empty.
-      s.setLive(null, 0)
-      useBroadcastStore.getState().take()
+    if (!justMovedOn()) {
+      takePreview()
+      return
     }
+    notify.info("Preview just moved on", {
+      id: "take-settle",
+      detail: "Check the next item in Preview, then Show it.",
+    })
   },
 
   /**
-   * Advance the live program without touching Preview. Steps within the live
-   * item. Stepping past its last or first slide moves to the next or previous
-   * schedule item that has a slide to show, but only when the live item is in
-   * the schedule.
+   * Step the live program without touching Preview. A slide's click builds
+   * go first. Then it steps through the live item, or through the chapter of
+   * a live verse, and stops at the ends.
    */
   liveAdvance: (delta: number) => {
-    // Consume the live slide's click builds before moving slides. This sits
-    // before the liveItem check so it works for ephemeral takes too.
+    // This sits before the liveItem check so it works for ephemeral takes too.
     if (useBroadcastStore.getState().stepProgramBuild(delta > 0 ? 1 : -1)) return
     const s = useScheduleStore.getState()
-    if (!s.liveItem) return
-    const slides = liveSlidesOf(s.liveItem)
-    const target = gapTarget(s.liveItem, s.liveGap, slides, delta) ?? s.liveSlideIndex + delta
-    if (target >= 0 && target < slides.length) {
-      liveGoto(s.liveItem, target)
+    if (!s.liveItem || !liveOnAir()) return
+    if (singleVerse(s.liveItem)) {
+      stepInChapter("live", s.liveItem, s.liveSlideIndex, delta)
       return
     }
-    const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
-    if (idx === -1) return // ephemeral live item, no cross-item advance
-    const dir = delta > 0 ? 1 : -1
-    const neighbor = neighborWithSlides(s.items, idx, dir)
-    if (neighbor) liveGoto(neighbor.item, dir > 0 ? 0 : neighbor.slides.length - 1)
+    const slides = liveSlidesOf(s.liveItem)
+    const { program } = useBroadcastStore.getState()
+    if (program?.song?.kind === "title" && slides[0]?.render.song?.kind !== "title") {
+      if (delta > 0) liveGoto(s.liveItem, 0)
+      return
+    }
+    const target =
+      gapTarget(s.liveItem, s.liveGap, slides, delta) ??
+      repaginatedTarget(program, slides, s.liveSlideIndex, delta) ??
+      s.liveSlideIndex + delta
+    if (target >= 0 && target < slides.length) liveGoto(s.liveItem, target)
+  },
+
+  /**
+   * Show the schedule item after the live one, when Preview holds it. A video
+   * set to go on to the next item when it ends uses this.
+   */
+  liveNextItem: () => {
+    const s = useScheduleStore.getState()
+    if (!liveOnAir()) return
+    const at = rowOf(s.items, s.liveItem)
+    const next = at >= 0 ? neighborWithSlides(s.items, at, 1) : null
+    // The next row goes on as Preview has it, as a Take would, with any trim
+    // or change made there, and Preview moves on. When the operator cleared
+    // Preview or cued something else, the last frame stays up instead, since
+    // nothing they staged is the next row.
+    if (
+      next &&
+      s.cuedItem &&
+      cameFrom(s.cuedItem, next.item.id) &&
+      previewHasSlide(useBroadcastStore.getState(), itemSlides(s.cuedItem)[s.cuedIndex])
+    ) {
+      takePreview()
+      return
+    }
+    notify.info("The video ended", {
+      id: "video-next",
+      detail: next
+        ? "The next item isn't in Preview, so the last frame stays up. Cue it and press Enter."
+        : "There's no next item in the schedule. The last frame stays up until you Show something else.",
+    })
   },
 }
 

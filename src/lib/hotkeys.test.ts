@@ -65,7 +65,7 @@ describe("matching", () => {
 
   it("lets Shift ride along with a plain key only", () => {
     expect(
-      matchBinding(b.nextSlide, key({ key: "ArrowDown", code: "ArrowDown", shiftKey: true })),
+      matchBinding(b.nextSlide, key({ key: "ArrowRight", code: "ArrowRight", shiftKey: true })),
     ).toBe("loose")
     expect(matchBinding(b.blank, key({ code: "KeyB", altKey: true }))).toBeNull()
   })
@@ -115,7 +115,7 @@ describe("keys Hark keeps", () => {
   })
 
   it("allows Shift+Enter, Ctrl+K and a plain letter", () => {
-    for (const s of ["Shift+Enter", "Mod+KeyK", "KeyH", "Alt+KeyE", "Mod+Digit1"]) {
+    for (const s of ["Shift+Enter", "Alt+Enter", "Mod+KeyK", "KeyH", "Alt+KeyE", "Mod+Digit1"]) {
       expect(reservedReason(parseBinding(s)!), s).toBeNull()
     }
   })
@@ -124,6 +124,22 @@ describe("keys Hark keeps", () => {
     const b = resolveBindings({})
     expect(conflictOf("blank", parseBinding("Mod+KeyK")!, b)).toBe("findSong")
     expect(conflictOf("findSong", parseBinding("Mod+KeyK")!, b)).toBeNull()
+  })
+})
+
+describe("default keys", () => {
+  it("steps Preview on ← →, the screen on ↑ ↓ and the schedule on Page Up and Down", () => {
+    expect(ACTIONS.prevSlide.default).toBe("ArrowLeft")
+    expect(ACTIONS.nextSlide.default).toBe("ArrowRight")
+    expect(ACTIONS.livePrev.default).toBe("ArrowUp")
+    expect(ACTIONS.liveNext.default).toBe("ArrowDown")
+    expect(ACTIONS.prevItem.default).toBe("PageUp")
+    expect(ACTIONS.nextItem.default).toBe("PageDown")
+  })
+
+  it("shows the top of Heard today on Alt+Enter, a key nothing reserves", () => {
+    expect(ACTIONS.showTopHeard.default).toBe("Alt+Enter")
+    expect(reservedReason(parseBinding("Alt+Enter")!)).toBeNull()
   })
 })
 
@@ -150,6 +166,23 @@ describe("saved overrides", () => {
   it("drops an override that lands on another action's key", () => {
     expect(sanitizeOverrides({ blank: "Mod+KeyJ" })).toEqual({})
     expect(sanitizeOverrides({ blank: "KeyH", help: "KeyH" })).toEqual({ blank: "KeyH" })
+  })
+
+  it("sends a key saved before the defaults moved back to its own default", () => {
+    // ← used to step the screen. It now steps Preview, so the old save gives way.
+    const saved = sanitizeOverrides({ livePrev: "ArrowLeft", liveNext: "ArrowRight" })
+    expect(saved).toEqual({})
+    const bindings = resolveBindings(saved)
+    expect(formatBinding(bindings.livePrev)).toBe("↑")
+    expect(formatBinding(bindings.liveNext)).toBe("↓")
+    expect(formatBinding(bindings.prevSlide)).toBe("←")
+    expect(formatBinding(bindings.nextSlide)).toBe("→")
+  })
+
+  it("gives way from the later action when two overrides share a key", () => {
+    expect(sanitizeOverrides({ nextSlide: "KeyN", liveNext: "KeyN" })).toEqual({
+      nextSlide: "KeyN",
+    })
   })
 
   it("keeps a swap, where each action takes the other's key", () => {

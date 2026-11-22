@@ -2,32 +2,19 @@ import { PanelHeader } from "@/components/ui/panel-header"
 import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
-import {
-  CIRCLE_DARK,
-  Monitor,
-  MONITOR_CONTENT,
-  MONITOR_CONTROLS,
-  NextTag,
-} from "@/components/ui/monitor"
+import { Monitor, MONITOR_CONTENT, MONITOR_CONTROLS, NextTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
-import {
-  ArrowUpRightIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CornerDownLeftIcon,
-  EyeIcon,
-  XIcon,
-} from "lucide-react"
+import { ArrowUpRightIcon, CornerDownLeftIcon, EyeIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
+import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
 
 /**
  * Preview shows what the operator is lining up. Selecting a verse, stanza,
  * schedule item or detection stages it here. Nothing reaches the live output
  * until Show (Take) copies Preview to Program, from the button under the
- * monitor or Space and Enter. ◀ ▶ cue the schedule's previous and next item,
- * as ← and → do. The keys live in the global keymap.
+ * monitor or Space and Enter. The Slides piece steps what is cued, and the
+ * keys live in the global keymap.
  */
 export function PreviewPanel() {
   const themes = useBroadcastStore((s) => s.themes)
@@ -37,12 +24,6 @@ export function PreviewPanel() {
   const preview = useBroadcastStore((s) => s.preview)
   const previewMedia = useBroadcastStore((s) => s.previewMedia)
   const previewSlide = useBroadcastStore((s) => s.previewSlide)
-
-  const itemCount = useScheduleStore((s) => s.items.length)
-  const activeIndex = useScheduleStore((s) => s.items.findIndex((i) => i.id === s.activeItemId))
-  // With no item chosen, → cues the first one and ← has nowhere to go.
-  const canPrevItem = activeIndex > 0
-  const canNextItem = itemCount > 0 && activeIndex < itemCount - 1
 
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, previewKind)
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
@@ -79,8 +60,7 @@ export function PreviewPanel() {
         </Monitor>
         <div data-slot="preview-controls" className={MONITOR_CONTROLS}>
           {/* Show is Take. Its icons and the key hint step aside in a narrow
-              piece; the word stays. The arrows follow it 16 apart, where the
-              Figma row's spacer leaves them, not at the far end. */}
+              piece; the word stays. */}
           <Button
             disabled={!hasPreview}
             onClick={() => scheduleActions.commitLive()}
@@ -97,28 +77,6 @@ export function PreviewPanel() {
           >
             or press Enter
           </span>
-          <Button
-            variant="secondary"
-            size="icon"
-            className={`ml-2 ${CIRCLE_DARK}`}
-            disabled={!canPrevItem}
-            onClick={() => scheduleActions.prevItem()}
-            title="Previous item (←)"
-            aria-label="Previous item"
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <Button
-            variant="secondary"
-            size="icon"
-            className={CIRCLE_DARK}
-            disabled={!canNextItem}
-            onClick={() => scheduleActions.nextItem()}
-            title="Next item (→)"
-            aria-label="Next item"
-          >
-            <ChevronRightIcon />
-          </Button>
         </div>
       </div>
     </div>

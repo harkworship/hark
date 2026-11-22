@@ -199,6 +199,7 @@ const PANEL_STATES = [
   '[data-slot="tabs-trigger"][data-state="active"] *',
   "[data-live]",
   '[data-slot="live-dot"]',
+  '[data-slot="slide-list"] [data-state="in-preview"]',
 ]
 
 describe("forced colours", () => {

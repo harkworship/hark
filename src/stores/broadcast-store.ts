@@ -66,6 +66,12 @@ interface BroadcastState {
    * a verse lookup, compares it to tell whether Preview changed meanwhile.
    */
   previewRev: number
+  /**
+   * Counts every screen command: Take, a slide put on screen, Clear, Black
+   * (even on an empty screen), a click build, a countdown. A lookup that goes
+   * on screen when it lands compares it, so it never undoes a newer command.
+   */
+  programRev: number
   programKind: ThemeKind | null
   preBlackKind: ThemeKind | null
   /**
@@ -381,6 +387,21 @@ export function isOnAir(
  * never replaces what the operator cued meanwhile.
  */
 export const currentPreviewRevision = (): number => useBroadcastStore.getState().previewRev
+export const currentProgramRevision = (): number => useBroadcastStore.getState().programRev
+
+let screenAsks = 0
+
+/**
+ * A ticket for a screen command that waits on a lookup, taken when the
+ * operator asks. It holds while nothing newer was asked for and nothing
+ * changed the screen meanwhile, so the last thing asked for wins, not the
+ * first lookup to come back.
+ */
+export function screenTicket(): () => boolean {
+  const mine = ++screenAsks
+  const rev = currentProgramRevision()
+  return () => screenAsks === mine && currentProgramRevision() === rev
+}
 
 /**
  * Nothing held behind Blank screen. New content on Program replaces what Black
@@ -415,6 +436,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   preBlackCountdown: null,
   previewKind: null,
   previewRev: 0,
+  programRev: 0,
   programKind: null,
   preBlackKind: null,
   programSource: null,
@@ -470,6 +492,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: null,
       programBuildStep: 0,
+      programRev: s.programRev + 1,
       ...(s.preview || s.previewMedia || s.previewSlide ? NOTHING_HELD : {}),
     }))
     get().syncProgramToOutput()
@@ -483,6 +506,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: source,
       programCountdown: null,
       programBuildStep: 0,
+      programRev: get().programRev + 1,
       ...(program || media || slide ? NOTHING_HELD : {}),
     })
     get().syncProgramToOutput()
@@ -510,6 +534,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: null,
       programBuildStep: 0,
+      programRev: get().programRev + 1,
       ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
@@ -523,13 +548,14 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       programSource: null,
       programCountdown: countdown,
       programBuildStep: 0,
+      programRev: get().programRev + 1,
       ...NOTHING_HELD,
     })
     get().syncProgramToOutput()
   },
   // Stops a held countdown too. The screens stay blank.
   stopCountdown: () => {
-    set({ programCountdown: null, preBlackCountdown: null })
+    set((s) => ({ programCountdown: null, preBlackCountdown: null, programRev: s.programRev + 1 }))
     get().syncProgramToOutput()
   },
   toggleBlack: () => {
@@ -555,6 +581,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programSource: null,
         programCountdown: null,
         programBuildStep: 0,
+        programRev: s.programRev + 1,
       })
     } else if (isHeld(s)) {
       set({
@@ -566,8 +593,12 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
         programKind: s.preBlackKind,
         programSource: s.preBlackSource,
         programBuildStep: s.preBlackBuildStep,
+        programRev: s.programRev + 1,
         ...NO_BLACK_SNAPSHOT,
       })
+    } else {
+      // Nothing to hide, but the operator still asked for a dark screen.
+      set({ programRev: s.programRev + 1 })
     }
     get().syncProgramToOutput()
   },
@@ -600,7 +631,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     if (!s.programSlide) return false
     const next = nextBuildStep(s.programSlide, s.programBuildStep, delta)
     if (next === null) return false
-    set({ programBuildStep: next })
+    set({ programBuildStep: next, programRev: s.programRev + 1 })
     get().syncProgramToOutput()
     return true
   },

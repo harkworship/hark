@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores"
 import { scheduleActions } from "@/stores/schedule-store"
-import type { Translation, Verse, CrossReference } from "@/types"
+import type { Translation, Verse, CrossReference, ScheduleSource } from "@/types"
 
 // Plain functions over getState(), so components can call them without
 // listing them as effect dependencies.
@@ -86,12 +86,20 @@ export const bibleActions = {
   loadChapter,
   fetchVerse,
   loadCrossReferences,
-  selectVerse: (verse: Verse | null) => {
+  /**
+   * Selecting a verse by click, arrow keys, detection or queue cues it into
+   * Preview. It only goes live when the operator hits Take. `source` says
+   * where it came from, such as the heard card.
+   */
+  selectVerse: (verse: Verse | null, source?: ScheduleSource) => {
     useBibleStore.getState().selectVerse(verse)
-    // Selecting a verse by click, arrow keys, detection or queue cues it into
-    // Preview. It only goes live when the operator hits Take.
     if (verse) {
-      scheduleActions.cueVerse(verse, `${verse.book_name} ${verse.chapter}:${verse.verse}`)
+      scheduleActions.cueVerse(verse, `${verse.book_name} ${verse.chapter}:${verse.verse}`, source)
     }
+  },
+  /** Select a verse and put it on screen now, leaving what is cued in Preview. */
+  showVerse: (verse: Verse) => {
+    useBibleStore.getState().selectVerse(verse)
+    scheduleActions.showVerse(verse, `${verse.book_name} ${verse.chapter}:${verse.verse}`)
   },
 }
