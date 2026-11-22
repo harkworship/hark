@@ -34,7 +34,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
 import { startScreenWatch, WATCH_MS } from "@/engine/screen-watch"
 import { useOutputStore } from "@/stores/output-store"
-import { useNdiStore } from "@/stores/ndi-store"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useStageStore } from "@/lib/stage-sync"
 import { useBroadcastStore } from "@/stores"
 import { availableMonitors } from "@tauri-apps/api/window"
@@ -333,6 +333,36 @@ describe("the Screens window", () => {
     expect(useNdiStore.getState().audience.enabled).toBe(true)
     await act(async () => sw("screens-ndi").click())
     expect(useNdiStore.getState().audience.enabled).toBe(false)
+  })
+
+  it("shows a missing NDI library in words, below the name row, with the paths kept in the title", async () => {
+    const paths =
+      "unable to locate NDI library at sdk/ndi/linux/libndi.so, sdk/ndi/linux/libndi.so.6"
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, error: paths, failed: "start" } }))
+    await openScreens()
+    const column = document.querySelector<HTMLElement>('[data-screen="2"]')!
+    expect(column.textContent).toContain("Didn't start: Hark couldn't find NDI on this computer.")
+    expect(column.textContent).not.toContain("sdk/ndi")
+    expect(column.querySelector(`[title="${paths}"]`)).toBeTruthy()
+    // The name row keeps one line, so the three dividers line up.
+    const divider = column.querySelector(":scope > hr")!
+    expect(divider.previousElementSibling!.textContent).not.toContain("Didn't start")
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, error: null, failed: undefined } }))
+  })
+
+  it("keeps the stage display's NDI switch in More", async () => {
+    await openScreens()
+    const stageSwitch = () =>
+      document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="screens-ndi-stage"]')
+    expect(stageSwitch()).toBeNull()
+    const more = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("NDI settings"),
+    )!
+    await act(async () => more.click())
+    await act(async () => stageSwitch()!.click())
+    expect(useNdiStore.getState().stage.enabled).toBe(true)
+    await act(async () => stageSwitch()!.click())
+    expect(useNdiStore.getState().stage.enabled).toBe(false)
   })
 
   it("lists the displays with their sizes and picks one", async () => {
