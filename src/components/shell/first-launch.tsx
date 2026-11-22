@@ -157,13 +157,18 @@ function Setup() {
       data-slot="first-launch"
       className="absolute inset-0 z-50 flex animate-in flex-col bg-canvas text-on-canvas duration-(--duration-fast) fade-in-0"
     >
-      <header className="flex h-28 shrink-0 items-start justify-between px-10 pt-7 short:h-16 short:pt-4">
+      <header className="flex h-28 shrink-0 items-start justify-between px-10 pt-7 low:h-16 low:pt-4 tight:h-12 tight:pt-2.5">
         {stage === "welcome" ? (
           <span />
         ) : (
           <div className="flex items-center gap-3">
-            <img src={markUrl} alt="" className="size-9 shrink-0" draggable={false} />
-            <span className="font-display text-2xl font-semibold">Hark</span>
+            <img
+              src={markUrl}
+              alt=""
+              className="size-9 shrink-0 cramped:size-7"
+              draggable={false}
+            />
+            <span className="font-display text-2xl font-semibold cramped:text-xl">Hark</span>
           </div>
         )}
         <Button
@@ -175,7 +180,7 @@ function Setup() {
           Skip setup for now
         </Button>
       </header>
-      <div className="flex min-h-0 flex-1 justify-center px-6 pb-22 short:pb-6">
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6 pb-22 low:pb-6 cramped:pb-4">
         <section
           data-slot="first-launch-card"
           className="flex h-full max-h-[700px] w-full max-w-[1120px] flex-col overflow-hidden rounded-card border border-card-edge bg-surface text-text"
@@ -196,33 +201,33 @@ const HOW = [
 
 function Welcome({ blocked }: { blocked: string | null }) {
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="flex min-h-full flex-col items-center justify-center px-8 py-10 text-center short:py-6">
+    <div className="min-h-0 flex-1 squeezed:overflow-y-auto">
+      <div className="flex min-h-full flex-col items-center justify-center px-8 py-10 text-center short:py-6 tight:py-4 cramped:py-3">
         <img
           src={markUrl}
           alt=""
           draggable={false}
-          className="mb-6 h-26 w-auto short:mb-3 short:h-16"
+          className="mb-6 h-26 w-auto short:mb-3 short:h-16 cramped:mb-2 cramped:h-12"
         />
         <h2
           id="setup-title"
           data-setup-heading
           tabIndex={-1}
-          className="font-display text-7xl leading-[0.92] font-semibold tracking-tight outline-none short:text-6xl"
+          className="font-display text-7xl leading-[0.92] font-semibold tracking-tight outline-none short:text-6xl cramped:text-5xl"
         >
           Welcome to Hark
         </h2>
-        <p className="mt-3 max-w-[560px] text-base leading-[1.45] text-text-2">
+        <p className="mt-3 max-w-[560px] text-base leading-[1.45] text-text-2 tight:max-w-[680px] cramped:mt-2">
           Hark listens to the sermon, finds each verse the preacher reads, and has it ready for you
           to show.
         </p>
-        <ol className="mt-11 flex w-full max-w-[816px] flex-wrap justify-center gap-4 short:mt-6">
+        <ol className="mt-11 flex w-full max-w-[816px] flex-wrap justify-center gap-4 short:mt-6 tight:mt-5 tight:gap-3 cramped:mt-3">
           {HOW.map((h, i) => (
             <li
               key={h.title}
-              className="flex min-w-[220px] flex-1 flex-col items-center gap-1.5 rounded-tile bg-inset px-4 pt-5 pb-5.5"
+              className="flex min-w-[220px] flex-1 flex-col items-center gap-1.5 rounded-tile bg-inset px-4 pt-5 pb-5.5 short:pt-4 short:pb-4 tight:gap-1 tight:pt-3 tight:pb-3.5 cramped:pt-2.5 cramped:pb-3"
             >
-              <span className="relative mb-2 size-18 shrink-0 short:size-14">
+              <span className="relative mb-2 size-18 shrink-0 short:size-14 tight:mb-1 tight:size-12 cramped:mb-0 cramped:size-10">
                 <img
                   src={h.art}
                   alt=""
@@ -238,7 +243,7 @@ function Welcome({ blocked }: { blocked: string | null }) {
             </li>
           ))}
         </ol>
-        <div className="mt-12 flex flex-wrap items-center justify-center gap-3 short:mt-6">
+        <div className="mt-12 flex flex-wrap items-center justify-center gap-3 short:mt-6 tight:mt-5 cramped:mt-3">
           <Button size="lg" className="pr-6" onClick={() => setup.goto("mic")}>
             Set up Hark
           </Button>
@@ -254,7 +259,7 @@ function Welcome({ blocked }: { blocked: string | null }) {
             Take the tour first
           </Button>
         </div>
-        <p className="mt-4 text-sm text-text-dim">
+        <p className="mt-4 text-sm text-text-dim tight:mt-3 cramped:mt-2">
           Takes about two minutes. You can change everything later in Settings.
         </p>
       </div>
@@ -283,13 +288,13 @@ function Rail({ stage }: { stage: SetupStage }) {
   return (
     <nav
       aria-label="Setup steps"
-      className="flex min-h-0 flex-col gap-6 overflow-y-auto bg-control p-8 short:gap-4 short:p-6"
+      className="flex min-h-0 flex-col gap-6 bg-control p-8 short:gap-4 short:p-6 tight:gap-3 tight:p-5 cramped:p-4 squeezed:overflow-y-auto"
     >
       <div className="flex flex-col gap-1">
         <p className="font-display text-2xl leading-tight font-semibold">Get Hark ready</p>
         <p className="text-sm text-text-3">Three short steps.</p>
       </div>
-      <ol className="flex flex-col gap-2">
+      <ol className="flex flex-col gap-2 tight:gap-1">
         {RAIL.map((r) => {
           const n = STAGES.indexOf(r.stage)
           const done = at > n
@@ -309,7 +314,7 @@ function Rail({ stage }: { stage: SetupStage }) {
               data-step={n}
               aria-current={current ? "step" : undefined}
               className={cn(
-                "flex items-center gap-3.5 rounded-2xl px-3.5 py-3",
+                "flex items-center gap-3.5 rounded-2xl px-3.5 py-3 short:py-2.5 tight:py-2",
                 current && "bg-control-hover",
               )}
             >
@@ -363,20 +368,20 @@ function Pane({
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-14 pt-10 pb-4 short:px-8 short:pt-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-14 pt-8 pb-4 short:px-8 short:pt-6 tight:gap-2 tight:pt-4 tight:pb-2 cramped:pt-3 squeezed:overflow-y-auto">
         <p className="text-xs font-medium text-text-2">Step {n} of 3</p>
         <h2
           id="setup-title"
           data-setup-heading
           tabIndex={-1}
-          className="font-display text-4xl leading-tight font-semibold outline-none"
+          className="font-display text-4xl leading-tight font-semibold outline-none short:text-3xl tight:text-2xl"
         >
           {title}
         </h2>
-        <p className="text-base text-text-2">{intro}</p>
-        <div className="mt-3 flex flex-col gap-3 short:mt-1">{children}</div>
+        <p className="text-base text-text-2 tight:text-sm">{intro}</p>
+        <div className="mt-2 flex min-h-0 flex-col gap-3 short:mt-1 tight:gap-2">{children}</div>
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 px-14 pt-3 pb-10 short:px-8 short:pb-5">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-14 pt-3 pb-8 short:px-8 short:pb-5 tight:pt-2 tight:pb-4 cramped:pb-3">
         {footer}
       </div>
     </div>
@@ -385,7 +390,7 @@ function Pane({
 
 function BackButton({ to }: { to: SetupStage }) {
   return (
-    <Button variant="secondary" size="lg" onClick={() => setup.goto(to)}>
+    <Button variant="secondary" size="lg" className="short:h-10" onClick={() => setup.goto(to)}>
       <ArrowLeftIcon />
       Back
     </Button>
@@ -394,7 +399,7 @@ function BackButton({ to }: { to: SetupStage }) {
 
 /** A card the operator chooses by its radio. */
 const CARD =
-  "flex flex-col rounded-tile bg-control px-5 py-4 ring-1 ring-hairline transition-shadow data-[chosen=true]:ring-2 data-[chosen=true]:ring-sel-edge"
+  "flex flex-col rounded-tile bg-control px-5 py-3 short:py-2 tight:px-4 tight:py-2 cramped:py-1.5 ring-1 ring-hairline transition-shadow data-[chosen=true]:ring-2 data-[chosen=true]:ring-sel-edge"
 
 /** What a mic is, said short: its channels and sample rate, as the backend reports them. */
 function kindOf(d: DeviceInfo): string {
@@ -417,13 +422,20 @@ function MicStep() {
       footer={
         <>
           <span />
-          <Button size="lg" onClick={() => setup.goto("speech")}>
+          <Button size="lg" className="short:h-10" onClick={() => setup.goto("speech")}>
             Use this mic
           </Button>
         </>
       }
     >
-      <RadioGroup aria-labelledby="setup-title" value={value} onValueChange={choose}>
+      {/* More mics than fit scroll here, never the pane. The padding keeps the
+          chosen ring from being cut. */}
+      <RadioGroup
+        aria-labelledby="setup-title"
+        value={value}
+        onValueChange={choose}
+        className="-m-1 min-h-0 gap-2.5 overflow-y-auto p-1 short:gap-2 tight:gap-1.5"
+      >
         {cards.map((c) => (
           <div
             key={c.id}
@@ -465,7 +477,7 @@ function MicStep() {
 
 function Chips({ items }: { items: string[] }) {
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul className="flex flex-wrap gap-2 cramped:hidden">
       {items.map((c) => (
         <li key={c} className="rounded-full bg-control-hover px-3 py-1 text-compact text-text-2">
           {c}
@@ -492,7 +504,7 @@ function Choice({
   children?: ReactNode
 }) {
   return (
-    <div data-chosen={chosen} className={cn(CARD, "gap-3")}>
+    <div data-chosen={chosen} className={cn(CARD, "gap-3 short:gap-2")}>
       <div className="flex items-start gap-3">
         <RadioGroupItem id={`speech-${value}`} value={value} className="mt-0.5" />
         <label
@@ -503,7 +515,7 @@ function Choice({
           <span className="text-compact text-text-2">{detail}</span>
         </label>
       </div>
-      <div className="ml-8 flex flex-col gap-3">
+      <div className="ml-8 flex flex-col gap-3 short:gap-2">
         <Chips items={chips} />
         {children}
       </div>
@@ -555,6 +567,7 @@ function SpeechStep() {
           {ready ? (
             <Button
               size="lg"
+              className="short:h-10"
               onClick={() => {
                 if (offline) useSettingsStore.getState().setSttProvider("whisper")
                 setup.goto("try")
@@ -564,7 +577,7 @@ function SpeechStep() {
             </Button>
           ) : (
             // Disabled, so the label says what is missing.
-            <Button size="lg" disabled>
+            <Button size="lg" className="short:h-10" disabled>
               {rejected ? "Paste a working key to continue" : "Paste a key to continue"}
             </Button>
           )}
@@ -671,15 +684,15 @@ function TryStep() {
         <>
           <BackButton to="speech" />
           {error ? (
-            <Button size="lg" onClick={() => void setup.listen()}>
+            <Button size="lg" className="short:h-10" onClick={() => void setup.listen()}>
               Try again
             </Button>
           ) : quiet ? (
-            <Button size="lg" onClick={() => closeCard(() => setup.hide())}>
+            <Button size="lg" className="short:h-10" onClick={() => closeCard(() => setup.hide())}>
               Open Hark anyway
             </Button>
           ) : (
-            <Button size="lg" disabled={!listening} onClick={openHark}>
+            <Button size="lg" className="short:h-10" disabled={!listening} onClick={openHark}>
               {starting ? "Starting…" : "Open Hark"}
             </Button>
           )}
@@ -710,10 +723,10 @@ function TryStep() {
       </div>
       {!error && (
         <>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2 tight:gap-3">
             <section
               aria-label="What Hark hears"
-              className="flex min-h-48 flex-col gap-4 rounded-tile bg-control p-5"
+              className="flex min-h-48 flex-col gap-4 rounded-tile bg-control p-5 short:min-h-40 short:p-4 tight:min-h-0 tight:gap-2 tight:p-3"
             >
               <MicMeter
                 small
@@ -725,7 +738,7 @@ function TryStep() {
               />
               <p
                 className={cn(
-                  "text-lg leading-snug font-semibold",
+                  "text-lg leading-snug font-semibold tight:text-base",
                   words ? "text-text" : "text-text-3",
                 )}
               >
@@ -736,7 +749,7 @@ function TryStep() {
               <p aria-live="polite" className="sr-only" data-heard-phrase>
                 {newest && <span key={newest.id}>{newest.text}</span>}
               </p>
-              <p className="mt-auto text-compact text-text-3">
+              <p className="mt-auto text-compact text-text-3 cramped:hidden">
                 Try another: Psalm 23, or “the Lord is my shepherd”.
               </p>
             </section>
@@ -764,7 +777,7 @@ function Found() {
     return (
       <section
         role="status"
-        className="flex min-h-48 flex-col gap-1.5 rounded-tile bg-control p-5 text-text-3"
+        className="flex min-h-48 flex-col gap-1.5 rounded-tile bg-control p-5 text-text-3 short:min-h-40 short:p-4 tight:min-h-0 tight:p-3"
       >
         <p className="flex items-center gap-2 text-compact">
           <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -778,16 +791,18 @@ function Found() {
     <section
       role="status"
       data-slot="setup-found"
-      className="flex min-h-48 flex-col gap-2 rounded-tile bg-control p-5 ring-2 ring-action"
+      className="flex min-h-48 flex-col gap-2 rounded-tile bg-control p-5 ring-2 ring-action short:min-h-40 short:p-4 tight:min-h-0 tight:gap-1 tight:p-3"
     >
       <p className="flex items-center gap-2 text-compact text-action">
         <CircleCheckIcon className="size-4" aria-hidden />
         Hark found it
       </p>
-      <p className="font-display text-3xl leading-tight font-semibold">
+      <p className="font-display text-3xl leading-tight font-semibold tight:text-2xl">
         {bareRef(found.verse_ref)}
       </p>
-      <p className="line-clamp-4 text-sm text-text-2">{found.verse_text}</p>
+      <p className="line-clamp-4 text-sm text-text-2 tight:line-clamp-3 cramped:line-clamp-2">
+        {found.verse_text}
+      </p>
       <p className="mt-auto text-compact text-text-3">
         {abbreviation ? `${abbreviation} · waiting` : "Waiting"} for you in Heard today
       </p>
@@ -804,13 +819,15 @@ function NothingHeard() {
   return (
     <section
       role="status"
-      className="flex min-h-48 flex-col items-start gap-2 rounded-tile bg-control p-5"
+      className="flex min-h-48 flex-col items-start gap-2 rounded-tile bg-control p-5 short:min-h-40 short:p-4 tight:min-h-0 tight:gap-1 tight:p-3"
     >
       <p className="flex items-center gap-2 text-compact text-warning">
         <TriangleAlertIcon className="size-4" aria-hidden />
         Nothing heard for 15 seconds
       </p>
-      <p className="font-display text-3xl leading-tight font-semibold">Hark can't hear you</p>
+      <p className="font-display text-3xl leading-tight font-semibold tight:text-2xl">
+        Hark can't hear you
+      </p>
       <p className="text-sm text-text-2">
         Check that the mic is plugged in and turned on. The bar on the left should move when you
         speak.
@@ -825,7 +842,7 @@ function NothingHeard() {
 
 function StillNothing() {
   return (
-    <section className="flex flex-col gap-1.5 rounded-tile bg-control p-5">
+    <section className="flex flex-col gap-1.5 rounded-tile bg-control p-5 short:p-4 tight:gap-1 tight:p-3">
       <h3 className="text-compact font-semibold">Still nothing?</h3>
       <p className="text-sm text-text-2">
         If the bar stays flat, go back to step 1 and pick another mic. If it moves but no words
@@ -847,11 +864,14 @@ function HeardSample() {
   )
   if (!found) return null
   return (
-    <div data-slot="setup-sample" className="flex flex-col gap-2 rounded-tile bg-control p-4">
+    <div
+      data-slot="setup-sample"
+      className="flex flex-col gap-2 rounded-tile bg-control p-4 tight:gap-1.5 tight:p-3"
+    >
       <p className="text-compact text-text-2">In Hark, it waits in Heard today</p>
       <div
         aria-hidden="true"
-        className="flex items-center gap-4 rounded-2xl bg-control-hover px-4 py-3 select-none"
+        className="flex items-center gap-4 rounded-2xl bg-control-hover px-4 py-3 select-none tight:py-2"
       >
         <span className="font-display text-xl font-semibold whitespace-nowrap">
           {bareRef(found.verse_ref)}
