@@ -12,8 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::command::RemoteCommand;
-use crate::dispatch::{CommandDispatcher, CommandSink};
+use crate::command::{CommandSink, RemoteCommand};
 use crate::error::CommandError;
 
 /// The header that carries the key on `/api/v1/status` and `/api/v1/control`.
@@ -311,7 +310,7 @@ async fn control_handler<S: CommandSink + 'static>(
     // since the key check, and then the command must not run.
     let Some(result) = state
         .gate
-        .run(|| CommandDispatcher::dispatch(&request.command, &*state.sink))
+        .run(|| state.sink.send(&request.command))
     else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -361,13 +360,8 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit_event(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
             self.commands.lock().unwrap().push(event.to_string());
-            Ok(())
-        }
-
-        fn invoke_backend(&self, action: &str, _args: &str) -> Result<(), CommandError> {
-            self.commands.lock().unwrap().push(action.to_string());
             Ok(())
         }
     }

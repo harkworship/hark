@@ -34,53 +34,25 @@ pub struct RemoteStart {
     generation: u64,
 }
 
-/// Tauri-aware implementation of `CommandSink`.
-///
-/// Sends frontend-bound commands as Tauri events with `app.emit()`, tagged
-/// with the server run they came through. Backend-bound commands run as
-/// Tauri command invocations.
+/// Emits remote commands as Tauri events, tagged with the server run they
+/// came through.
 struct TauriSink {
     app: AppHandle,
     transport: Transport,
     generation: u64,
 }
 
-impl TauriSink {
-    fn tag(&self, payload: &str) -> RemoteEvent {
-        RemoteEvent {
+impl CommandSink for TauriSink {
+    fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError> {
+        log::info!("Remote control: {event}");
+        let tagged = RemoteEvent {
             transport: self.transport,
             generation: self.generation,
             data: payload.to_string(),
-        }
-    }
-
-    fn send(&self, event: &str, payload: &str) -> Result<(), CommandError> {
+        };
         self.app
-            .emit(event, self.tag(payload))
+            .emit(event, tagged)
             .map_err(|e| CommandError::DispatchFailed(format!("Tauri emit failed: {e}")))
-    }
-}
-
-impl CommandSink for TauriSink {
-    fn emit_event(&self, event: &str, payload: &str) -> Result<(), CommandError> {
-        self.send(event, payload)
-    }
-
-    fn invoke_backend(&self, action: &str, args: &str) -> Result<(), CommandError> {
-        match action {
-            "show_broadcast" => {
-                log::info!("Remote control: show broadcast");
-                self.send("remote:show", "{}")
-            }
-            "hide_broadcast" => {
-                log::info!("Remote control: hide broadcast");
-                self.send("remote:hide", "{}")
-            }
-            "set_confidence" => self.send("remote:confidence", args),
-            _ => Err(CommandError::DispatchFailed(format!(
-                "Unknown backend action: {action}"
-            ))),
-        }
     }
 }
 
@@ -151,9 +123,10 @@ pub async fn start_osc(
 
 /// Stop the OSC listener.
 ///
-/// Stopping joins the listener thread, which can take up to 100 ms. The handle
-/// is taken out of the lock first and joined on a blocking thread, so neither
-/// the mutex nor the async runtime waits on it. This stays an async command,
+/// Stopping wakes and joins the listener thread. The handle is taken out of
+/// the lock first and joined on a blocking thread, so neither the mutex nor
+/// the async runtime waits on it, even if the wake is lost and the join takes
+/// the listener's one second fallback. This stays an async command,
 /// since a sync one would run on the main thread.
 #[tauri::command]
 pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String> {
@@ -562,10 +535,7 @@ mod osc_stop_tests {
 
     struct Quiet;
     impl CommandSink for Quiet {
-        fn emit_event(&self, _: &str, _: &str) -> Result<(), CommandError> {
-            Ok(())
-        }
-        fn invoke_backend(&self, _: &str, _: &str) -> Result<(), CommandError> {
+        fn emit(&self, _: &str, _: &str) -> Result<(), CommandError> {
             Ok(())
         }
     }
