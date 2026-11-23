@@ -88,8 +88,8 @@ export function setupShowing(): boolean {
 
 /**
  * Words heard now are practice, so hands-off mode never shows them: setup is
- * showing, a Try it start is still out, or Try it's session is still the one
- * listening and nobody has handed it over to the service.
+ * showing, a Try it start is still out, or the session listening is one Try
+ * it made. Leaving setup swaps that session for a fresh one (see `handOver`).
  */
 export function practicing(): boolean {
   return (
@@ -268,7 +268,7 @@ useAudioStore.subscribe((a, prev) => {
  */
 let inflight: Promise<void> | null = null
 
-/** The session Try it made, until Open Hark or Skip keeps it for the service. */
+/** The session Try it made last. It stays practice for as long as it listens. */
 let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
@@ -323,6 +323,8 @@ async function startTry(mine: number): Promise<void> {
   } else {
     useSetup.setState({ starting: false, error: startError(error) })
   }
+  // Skipped while this start was out: Skip left the swap to it.
+  if (useSetup.getState().hidden) swapPractice()
 }
 
 /** Stop Try it's session and listen again in a new one, for the service. */
@@ -332,15 +334,17 @@ async function freshSession(): Promise<void> {
 }
 
 /**
- * Setup is going away. Words from Try it can still be on their way through
- * detection, so in hands-off mode Try it's session is swapped for a fresh one
- * and they stay behind, since a session's results never outlive it.
- * Otherwise the service keeps the session, and what it hears from now on counts.
+ * Setup is going away from Try it. Words from Try it can still be on their
+ * way through detection, so its session is swapped for a fresh one and they
+ * stay behind, since a session's results never outlive it. A start still out
+ * does this itself once it settles.
  */
 function handOver(fromTry: boolean): void {
-  if (!fromTry || !transcription.listening()) return
-  if (useSettingsStore.getState().autoTake) void freshSession()
-  else practiceOrigin = null
+  if (fromTry && inflight === null) swapPractice()
+}
+
+function swapPractice(): void {
+  if (transcription.listening() && transcription.origin() === practiceOrigin) void freshSession()
 }
 
 export const setup = {

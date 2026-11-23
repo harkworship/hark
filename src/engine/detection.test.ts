@@ -912,6 +912,13 @@ describe("reading mode", () => {
     expect(useBibleStore.getState().selectedVerse?.verse).toBe(17)
     expect(island.get().heard).toEqual([])
   })
+  it("leaves the next verse to the operator during setup's Try it, even in hands-off mode", async () => {
+    useSettingsStore.setState({ autoTake: true, setupDone: false })
+    const take = spyShows()
+    await readOn(17)
+
+    expect(take).not.toHaveBeenCalled()
+  })
 })
 
 describe("detection events", () => {

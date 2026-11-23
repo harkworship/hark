@@ -6,7 +6,7 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { practicing, setupShowing } from "@/lib/first-launch"
+import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { island } from "./island"
 import { all } from "./tauri"
@@ -93,7 +93,7 @@ let lastAutoTake = Number.NEGATIVE_INFINITY
  * Hands-off mode is on in Settings. Setup's Try it is practice, so nothing it
  * hears goes on screen by itself, whatever Settings says.
  */
-const handsOff = () => useSettingsStore.getState().autoTake && !setupShowing()
+const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
 
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the

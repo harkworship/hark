@@ -68,6 +68,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { handleReadingAdvance } from "@/engine/detection"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
@@ -1121,11 +1122,52 @@ describe("first launch setup", () => {
       expect(practicing()).toBe(false)
     })
 
-    it("stops counting Try it's session as practice once Open Hark keeps it", async () => {
+    it("offers a reading-mode verse instead of showing it after Back then Skip while a start is out", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
       await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      act(() =>
+        handleReadingAdvance({
+          translation_id: 1,
+          book_number: 43,
+          book_name: "John",
+          chapter: 3,
+          verse: 17,
+          verse_text: "For God sent not his Son",
+          reference: "John 3:17",
+          confidence: 1,
+        }),
+      )
+      expect(useBibleStore.getState().selectedVerse).toBeNull()
+      expect(island.get().heard).toHaveLength(1)
+      await act(async () => answer())
+    })
+
+    it("swaps the session for a fresh one once a start out when Skip was pressed settles", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
       expect(practicing()).toBe(true)
-      await act(async () => button("Open Hark")!.click())
+      await act(async () => {
+        listening()
+        answer()
+      })
+      await act(async () => emit("stt_connected"))
+      await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
+      await act(async () => Promise.resolve())
       expect(practicing()).toBe(false)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
     })
 
     it("sends no start after Skip while Try again waited for the old session to stop", async () => {
@@ -1161,13 +1203,15 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
     })
 
-    it("keeps Try it's session after Open Hark when hands-off mode is off", async () => {
+    it("listens in a new session after Open Hark when hands-off mode is off too", async () => {
       await toTry()
-      const session = transcription.session()
-      invoke.mockClear()
+      const practice = transcription.session()
       await act(async () => button("Open Hark")!.click())
-      expect(stopped()).toBe(false)
-      expect(transcription.session()).toBe(session)
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
     })
 
     it("doesn't start listening after Open Hark anyway while the model downloads", async () => {
@@ -1187,11 +1231,10 @@ describe("first launch setup", () => {
 
     it("opens Hark with Hark still listening, straight into the tour", async () => {
       await toTry()
-      act(() => button("Open Hark")!.click())
+      await act(async () => button("Open Hark")!.click())
       expect(setupCard()).toBeNull()
       expect(useSetup.getState().finished).toBe(true)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
-      expect(stopped()).toBe(false)
       expect(useTour.getState().steps).not.toBeNull()
       expect(useSettingsStore.getState().tourOffered).toBe(true)
       // The tour is the offer taken, so none waits behind it.
