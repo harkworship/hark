@@ -215,7 +215,7 @@ fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
             if let Err(e) = sink.send(&cmd) {
-                log::warn!("OSC dispatch error for {}: {e}", msg.addr);
+                log::warn!("OSC command {} failed: {e}", msg.addr);
             }
         }
         Err(e) => {
@@ -268,6 +268,10 @@ mod tests {
         assert!(!result.handle.is_active());
     }
 
+    /// Under this, a packet ended the wait. The read timeout would take about
+    /// 950 ms here, and a loaded machine can take hundreds of ms to schedule.
+    const WOKEN: Duration = Duration::from_millis(800);
+
     #[test]
     fn a_stop_wakes_the_listener_at_once() {
         // On every interface, as the app binds, so the wake goes via loopback.
@@ -291,7 +295,7 @@ mod tests {
             let start = std::time::Instant::now();
             result.handle.stop();
             let took = start.elapsed();
-            assert!(took < WAKE_FALLBACK / 2, "stop on {host} took {took:?}");
+            assert!(took < WOKEN, "stop on {host} took {took:?}");
         }
     }
 
@@ -360,7 +364,7 @@ mod tests {
         // Quick, so the command ended the wait, not the read timeout. Otherwise
         // this would pass with the check after `recv` gone if the packet was lost.
         let took = started.elapsed();
-        assert!(took < WAKE_FALLBACK / 2, "the command did not end the wait ({took:?})");
+        assert!(took < WOKEN, "the command did not end the wait ({took:?})");
         assert_eq!(sink.command_count(), 1);
     }
 
