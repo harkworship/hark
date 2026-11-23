@@ -998,6 +998,30 @@ describe("first launch setup", () => {
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
 
+    it("gives a verse found without words way to the same verse with them", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
+    })
+
+    it("starts practice so a spoken Bible switch changes nothing", async () => {
+      await toTry()
+      const args = () =>
+        (invoke.mock.calls as unknown as [string, unknown][])
+          .filter(([cmd]) => cmd === "start_transcription")
+          .at(-1)![1]
+      expect(args()).toMatchObject({ practice: true })
+      await act(async () => button("Open Hark")!.click())
+      await act(async () => Promise.resolve())
+      expect(args()).toMatchObject({ practice: false })
+    })
+
     it("ignores a verse heard before Try it began", async () => {
       useDetectionStore.setState({
         detections: [detection("Romans 8:1 (KJV)")],
@@ -1446,6 +1470,26 @@ describe("first launch setup", () => {
     )
     expect(button("Try again")).toBeDefined()
     expect(offerCard()).toBeNull()
+    islandQuiet()
+  })
+
+  it.each([
+    [
+      "ends",
+      () =>
+        emit("stt_ended", { error: "The model file is damaged.", translation_id: 1, revision: 1 }),
+    ],
+    ["errors", () => emit("stt_error", "The model file is damaged.")],
+  ])("says why when speech %s before the start replies", async (_, fail) => {
+    starts.next = () => {
+      fail()
+      return Promise.resolve(null)
+    }
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    await act(async () => Promise.resolve())
+    expect(setupStatus()?.textContent).toContain("The model file is damaged.")
+    expect(useSetup.getState().listening).toBe(false)
     islandQuiet()
   })
 

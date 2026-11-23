@@ -80,6 +80,16 @@ let origin = 0
 let ownStart = 0
 
 /**
+ * Why a session started with `ownErrors` failed while nothing waited on it,
+ * kept for its caller, which may not be waiting yet when the failure lands.
+ * `ready` answers with it once.
+ */
+let ownFailure: { id: number; why: string } | null = null
+
+/** The origin of the last practice start, whose voice commands change nothing. */
+let practiceFrom: number | null = null
+
+/**
  * The operator stopped listening for the service. A drop, a restart for a new
  * mic, the boot-time stop and the end of Test mic are not their stop.
  */
@@ -144,6 +154,7 @@ let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
 /** Tell the current session's waiters it connected (null) or why it ended. */
 function answerWaiting(error: string | null): void {
   const mine = waiting.filter((w) => w.id === session)
+  if (error !== null && owned() && mine.length === 0) ownFailure = { id: session, why: error }
   waiting = waiting.filter((w) => w.id !== session)
   for (const w of mine) w.answer(error)
 }
@@ -272,6 +283,9 @@ export const transcription = {
    */
   ownStart: () => ownStart,
 
+  /** Why the session `id` that `ownStart` named failed, or null if it hasn't. */
+  failure: (id: number): string | null => (ownFailure?.id === id ? ownFailure.why : null),
+
   /** The current session's start is still waiting on the backend. */
   starting: () => pending === session,
 
@@ -311,8 +325,8 @@ export const transcription = {
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
    */
-  start: (o?: { ownErrors?: boolean }): Promise<StartResult> =>
-    begin("service", o?.ownErrors ?? false),
+  start: (o?: { ownErrors?: boolean; practice?: boolean }): Promise<StartResult> =>
+    begin("service", o?.ownErrors ?? false, o?.practice ?? false),
 
   /**
    * The caller that started with `ownErrors` can no longer say them, for
@@ -338,6 +352,11 @@ export const transcription = {
    */
   ready(): Promise<string | null> {
     if (!useTranscriptStore.getState().isTranscribing) return Promise.resolve(PROVIDER_CLOSED)
+    const failed = transcription.failure(session)
+    if (failed !== null) {
+      ownFailure = null
+      return Promise.resolve(failed)
+    }
     if (isReady()) return Promise.resolve(null)
     if (useAudioStore.getState().sourceLost) return Promise.resolve(MIC_FAILED)
     return new Promise((answer) => waiting.push({ id: session, answer }))
@@ -462,7 +481,11 @@ function confirmStop(stopped: number, unscoped: boolean): void {
 }
 
 /** Start a session, for the service or for Test mic. See `StartResult`. */
-async function begin(kind: "service" | "test" | "resume", ownErrors = false): Promise<StartResult> {
+async function begin(
+  kind: "service" | "test" | "resume",
+  ownErrors = false,
+  practice = false,
+): Promise<StartResult> {
   const test = kind === "test"
   refusal = null
   // The backend may still be listening after a failed stop. Try stopping again first.
@@ -493,7 +516,10 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   ownedFor = ownErrors ? id : null
   if (ownErrors) ownStart = id
   if (test) tests.add(id)
-  if (kind !== "resume") origin = id
+  if (kind !== "resume") {
+    origin = id
+    practiceFrom = practice ? id : null
+  }
   pending = id
   metered = id
   transcript.setStarting(true)
@@ -526,6 +552,9 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
       logTranscripts: settings.saveTranscripts && !test,
       // A test only shows words: no voice commands, detection or reading mode.
       test,
+      // Practice detects verses but never switches the Bible by voice. A
+      // new mic carries it on.
+      practice: practiceFrom === origin,
       // Every event from this session comes back tagged with it.
       session: id,
     })

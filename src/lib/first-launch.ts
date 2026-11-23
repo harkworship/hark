@@ -232,11 +232,14 @@ function firstHeard(): DetectionResult | null {
   const { detections, heardAt } = useDetectionStore.getState()
   const heard = detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since)
   if (heard.length === 0) return null
-  // The earliest batch, strongest first. Its best hit with words beats a
-  // stronger one without, which Show could only give as a reference.
-  const first = Math.min(...heard.map((d) => heardAt[d.verse_ref]))
-  const batch = heard.filter((d) => heardAt[d.verse_ref] === first)
-  return batch.find((d) => d.verse_text) ?? batch[0]
+  // The earliest batch with words, strongest first. A hit without them, which
+  // Show could only give as a reference, counts only while there's no other.
+  const batches = [...new Set(heard.map((d) => heardAt[d.verse_ref]))].sort((a, b) => a - b)
+  for (const at of batches) {
+    const hit = heard.find((d) => heardAt[d.verse_ref] === at && d.verse_text)
+    if (hit) return hit
+  }
+  return heard.find((d) => heardAt[d.verse_ref] === batches[0]) ?? null
 }
 
 const LOST = "Hark stopped listening. Try again, or go back and check the microphone."
@@ -286,10 +289,14 @@ let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
-  if (s.stage !== "try" || s.found !== null || s.since === 0) return
+  if (s.stage !== "try" || s.found?.verse_text || s.since === 0) return
   const found = firstHeard()
-  if (found) useSetup.setState({ found })
+  if (found && found !== s.found) useSetup.setState({ found })
 })
+
+/** A verse found with words stays. One without gives way to a better one. */
+const kept = (found: DetectionResult | null) =>
+  found?.verse_text ? found : (firstHeard() ?? found)
 
 /** Whether the session listening now is the one this start made. */
 const ours = (made: number) =>
@@ -313,7 +320,7 @@ async function startTry(mine: number): Promise<void> {
     from: useTranscriptStore.getState().segments.length,
   })
   const was = transcription.ownStart()
-  await transcription.start({ ownErrors: true })
+  await transcription.start({ ownErrors: true, practice: true })
   // Read from the start itself, since the operator can have stopped it and
   // started the service by the time it replies. Null: it was held.
   const made = transcription.ownStart() !== was ? transcription.ownStart() : null
@@ -329,7 +336,10 @@ async function startTry(mine: number): Promise<void> {
   let error: string | null
   if (made !== null && ours(made)) {
     error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper", made)
-  } else error = transcription.refusal() ?? "Try again."
+  } else {
+    error =
+      (made !== null && transcription.failure(made)) || transcription.refusal() || "Try again."
+  }
   // The operator went back while Hark started. Going back stopped it.
   if (mine !== attempt) return
   if (error === null) {
@@ -339,7 +349,7 @@ async function startTry(mine: number): Promise<void> {
     useSetup.setState({
       starting: false,
       listening: true,
-      found: useSetup.getState().found ?? firstHeard(),
+      found: kept(useSetup.getState().found),
     })
   } else {
     useSetup.setState({ starting: false, error: startError(error) })

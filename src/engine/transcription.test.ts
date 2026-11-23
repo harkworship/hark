@@ -73,6 +73,7 @@ describe("transcription.start", () => {
       logTranscripts: false,
       session: expect.any(Number),
       test: false,
+      practice: false,
     })
   })
 

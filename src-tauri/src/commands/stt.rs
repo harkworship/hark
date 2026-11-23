@@ -294,8 +294,10 @@ pub async fn start_transcription(
     log_transcripts: Option<bool>,
     session: u64,
     test: Option<bool>,
+    practice: Option<bool>,
 ) -> Result<ActiveTranslation, String> {
     let acts = acts_on_speech(test);
+    let commands = obeys_commands(test, practice);
     // ── 1. Refuse to start twice, or after this session was stopped ────
     let (stt_active, audio_active, use_gpu_pref, mic_gain) = {
         let mut app_state = lock_or_recover(&state);
@@ -702,7 +704,7 @@ pub async fn start_transcription(
 
                                 // Check translation commands on partials too. It's cheap string matching,
                                 // and switching feels instant instead of waiting for speech_final.
-                                if acts {
+                                if commands {
                                     check_translation_command(&event_app, &evt_live, &transcript);
                                 }
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
@@ -752,7 +754,9 @@ pub async fn start_transcription(
                                 }
 
                                 // Translation commands are cheap (<1ms), so check them inline.
-                                check_translation_command(&event_app, &evt_live, &transcript);
+                                if commands {
+                                    check_translation_command(&event_app, &evt_live, &transcript);
+                                }
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
@@ -850,6 +854,12 @@ fn emit_tagged<S: serde::Serialize + Clone>(app: &AppHandle, event: &str, sessio
 /// frontends send no flag, and their sessions are all real.
 fn acts_on_speech(test: Option<bool>) -> bool {
     !test.unwrap_or(false)
+}
+
+/// Whether "switch to NIV" and the like switch the Bible. Setup's practice
+/// session detects verses but leaves the Bible picked in setup alone.
+fn obeys_commands(test: Option<bool>, practice: Option<bool>) -> bool {
+    acts_on_speech(test) && !practice.unwrap_or(false)
 }
 
 /// Emit a detection result, tagged with its session, only while that session
@@ -1933,6 +1943,14 @@ mod tests {
         assert!(!acts_on_speech(Some(true)));
         assert!(acts_on_speech(Some(false)));
         assert!(acts_on_speech(None));
+    }
+
+    #[test]
+    fn practice_hears_verses_but_not_bible_switches() {
+        assert!(!obeys_commands(None, Some(true)));
+        assert!(!obeys_commands(Some(true), None));
+        assert!(obeys_commands(None, Some(false)));
+        assert!(obeys_commands(None, None));
     }
 
     #[test]
