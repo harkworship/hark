@@ -137,13 +137,10 @@ mod tests {
             let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
             plain.then_some(key)
         }
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/remote.ts");
-        // A test binary copied out of the checkout (say, to a Windows machine)
-        // can't see the frontend. Say so instead of failing there.
-        let Ok(source) = std::fs::read_to_string(path) else {
-            eprintln!("SKIPPED: {path} not found, so the frontend names weren't checked");
-            return;
-        };
+        // Built into the test, so it also runs when the binary is copied to
+        // another machine, and moving the file breaks the build instead of
+        // skipping. A Windows checkout may have CRLF line endings.
+        let source = include_str!("../../../../src/engine/remote.ts").replace("\r\n", "\n");
         let start = source.find("const commands").expect("a commands map in remote.ts");
         let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
         let lines: Vec<&str> = block.lines().collect();
