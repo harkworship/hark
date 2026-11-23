@@ -433,6 +433,18 @@ describe("handleDetections", () => {
     expect(heardTitles()).toEqual(["John 3:16"])
   })
 
+  it("keeps a verse heard in Try it off the screen when its lookup lands after Open Hark", async () => {
+    const take = spyShows()
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
+    const done = handleDetections([detection(16)])
+    useSettingsStore.setState({ setupDone: true })
+    pending.get(16)!(verse(16))
+    await done
+
+    expect(take).not.toHaveBeenCalled()
+    expect(heardTitles()).toEqual(["John 3:16"])
+  })
+
   it("asks about a hit hands-off mode may not take on its own", async () => {
     const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })

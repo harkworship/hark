@@ -98,10 +98,11 @@ const handsOff = () => useSettingsStore.getState().autoTake && !setupShowing()
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
- * the cooldown waits on the heard card instead.
+ * the cooldown waits on the heard card instead. `practice`: heard while setup
+ * showed, so it stays practice even when its lookup lands after Open Hark.
  */
-function autoTakes(sure: boolean): boolean {
-  if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+function autoTakes(sure: boolean, practice: boolean): boolean {
+  if (practice || !handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -172,6 +173,7 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
+  const practice = setupShowing()
   const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
@@ -184,7 +186,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (direct) {
     const { d, verse } = direct
     const sure = isSure(d.auto_queued, d.confidence)
-    if (newest && autoTakes(sure)) {
+    if (newest && autoTakes(sure, practice)) {
       bibleActions.showVerse(verse)
     } else {
       offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
@@ -260,6 +262,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (detections.length === 0) return
   const batch = ++heard
   const session = transcription.session()
+  const practice = setupShowing()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -283,7 +286,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
-    if (newest && autoTakes(sure)) {
+    if (newest && autoTakes(sure, practice)) {
       scheduleActions.showSong(topSong, 0)
     } else if (!songOnAir(top)) {
       island.hear({
@@ -387,7 +390,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
-  if (autoTakes(true)) {
+  if (autoTakes(true, false)) {
     bibleActions.showVerse(verse)
     return
   }

@@ -711,6 +711,28 @@ describe("first launch setup", () => {
       expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
     })
 
+    it("says nothing about an older pick that fails after a newer one", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      const replies: Array<{ ok: (v: unknown) => void; no: (why: string) => void }> = []
+      await answering(
+        "set_active_translation",
+        () => new Promise((ok, no) => replies.push({ ok, no })),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          await act(async () => radio("bible-1")!.click())
+          await act(async () => replies[1].ok({ translation_id: 1, revision: 5 }))
+          expect(button("Continue")!.disabled).toBe(false)
+          await act(async () => replies[0].no("disk full"))
+        },
+      )
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toBe("")
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+      expect(button("Continue")!.disabled).toBe(false)
+    })
+
     it("holds Continue while the Bible switches, and says when it couldn't", async () => {
       act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
       act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
@@ -989,6 +1011,27 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
     })
 
+    it("drops the start waiting its turn when setup is skipped", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      const startCount = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription").length
+      await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => answer())
+      expect(startCount()).toBe(1)
+      expect(useSetup.getState().starting).toBe(false)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    })
+
     it("takes Open Hark away when listening stops after Try it was listening", async () => {
       await toTry()
       expect(button("Open Hark")!.disabled).toBe(false)
@@ -999,6 +1042,19 @@ describe("first launch setup", () => {
       expect(setupStatus()?.textContent).toContain("Hark stopped listening")
       expect(button("Open Hark")).toBeUndefined()
       expect(button("Try again")).toBeDefined()
+    })
+
+    it("takes Open Hark away while the mic is unplugged, and gives it back", async () => {
+      await toTry()
+      expect(button("Open Hark")!.disabled).toBe(false)
+      await act(async () => emit("audio_source_lost", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(setupStatus()?.textContent).toContain("Hark can't hear the microphone.")
+      expect(button("Open Hark")).toBeUndefined()
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(true)
+      expect(setupStatus()?.textContent).not.toContain("microphone")
+      expect(button("Open Hark")!.disabled).toBe(false)
     })
 
     it("doesn't start listening after Open Hark anyway while the model downloads", async () => {

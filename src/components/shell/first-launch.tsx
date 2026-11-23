@@ -892,11 +892,15 @@ function LibraryStep() {
   // The Bible being switched to, and one that wouldn't switch, with why.
   const [switching, setSwitching] = useState<number | null>(null)
   const [failed, setFailed] = useState<{ id: number; why: string } | null>(null)
+  // Only the latest pick speaks: an older one that fails late is old news.
+  const latest = useRef(0)
   const choose = (id: number) => {
+    const pick = ++latest.current
     setSwitching(id)
     setFailed(null)
     void chooseTranslation(id, true).then((why) => {
-      setSwitching((now) => (now === id ? null : now))
+      if (pick !== latest.current) return
+      setSwitching(null)
       if (why) setFailed({ id, why })
     })
   }

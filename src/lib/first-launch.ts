@@ -3,6 +3,7 @@ import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { refreshDevices } from "@/lib/settings-dialog"
 import { useSpeechModel } from "@/lib/speech-model"
+import { useAudioStore } from "@/stores/audio-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -223,6 +224,19 @@ useTranscriptStore.subscribe((t) => {
   useSetup.setState({ listening: false, error: LOST })
 })
 
+const MIC_LOST = "Hark can't hear the microphone. Check its cable, or go back and pick another."
+
+// The island says a lost mic, but setup covers it, so Try it says it too, and
+// takes Open Hark away until the mic is back.
+useAudioStore.subscribe((a, prev) => {
+  if (a.sourceLost === prev.sourceLost) return
+  const s = useSetup.getState()
+  if (s.stage !== "try" || s.finished || s.hidden) return
+  if (a.sourceLost && s.listening) useSetup.setState({ listening: false, error: MIC_LOST })
+  else if (!a.sourceLost && s.error === MIC_LOST && useTranscriptStore.getState().isTranscribing)
+    useSetup.setState({ listening: true, error: null })
+})
+
 /**
  * The start Try it has out, which ends once that start has replied and, if the
  * operator left meanwhile, stopped what it made. A new try waits for it, so two
@@ -357,6 +371,11 @@ export const setup = {
     useSetup.setState({ starting: true, listening: false, error: null, found: null })
     while (inflight) await inflight
     if (mine !== attempt) return
+    // Skipped while this one waited its turn: it never started, so it doesn't.
+    if (useSetup.getState().hidden) {
+      useSetup.setState({ starting: false })
+      return
+    }
     const run = startTry(mine)
     inflight = run
     try {
