@@ -31,7 +31,7 @@ fn backoff_grows_then_stays_jittered_under_30_seconds() {
 }
 
 #[test]
-fn only_a_bad_key_or_no_credit_end_the_session() {
+fn only_a_bad_key_no_credit_or_a_refusal_end_the_session() {
     let of = |status| Trouble::of(&SttError::Http(status));
     assert_eq!(of(401), Trouble::Key);
     assert_eq!(of(403), Trouble::Key);
@@ -40,6 +40,7 @@ fn only_a_bad_key_or_no_credit_end_the_session() {
     assert_eq!(of(503), Trouble::Unwell);
     assert_eq!(of(400), Trouble::Refused);
     assert_eq!(of(404), Trouble::Refused);
+    assert_eq!(of(408), Trouble::Unwell);
     assert_eq!(
         Trouble::of(&SttError::ConnectionFailed("dns".into())),
         Trouble::Offline

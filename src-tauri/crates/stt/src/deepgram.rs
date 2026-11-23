@@ -210,6 +210,8 @@ impl Trouble {
             SttError::Http(401 | 403) => Self::Key,
             SttError::Http(402) => Self::Credit,
             SttError::Http(429) => Self::RateLimited,
+            // A request timeout can pass. Other 4xx answers won't change on a retry.
+            SttError::Http(408) => Self::Unwell,
             SttError::Http(400..=499) => Self::Refused,
             SttError::Http(_) => Self::Unwell,
             _ => Self::Offline,
