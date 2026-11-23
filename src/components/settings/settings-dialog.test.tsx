@@ -45,7 +45,13 @@ beforeEach(() => {
   invoke
     .mockReset()
     .mockImplementation((cmd: string) =>
-      Promise.resolve(cmd === "get_audio_devices" ? useAudioStore.getState().devices : undefined),
+      Promise.resolve(
+        cmd === "get_audio_devices"
+          ? useAudioStore.getState().devices
+          : cmd === "whisper_model_status"
+            ? { ready: true, removable: true, downloading: false, bytes: 874_188_075 }
+            : undefined,
+      ),
     )
   useServiceKeys.setState({
     deepgram: { status: "idle", draft: "", request: 0 },

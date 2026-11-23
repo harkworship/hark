@@ -334,39 +334,13 @@ pub async fn start_transcription(
     let stt_provider: Box<dyn SttProvider> = match provider_name {
         #[cfg(feature = "whisper")]
         "whisper" => {
-            // Bundled Whisper model path.
-            // Dev: {CARGO_MANIFEST_DIR}/../models/whisper/ggml-large-v3-turbo-q8_0.bin
-            // Prod: resource_dir()/models/whisper/ggml-large-v3-turbo-q8_0.bin
-            let model_filename = "ggml-large-v3-turbo-q8_0.bin";
-            let model_path = {
-                let base_dir =
-                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-                let dev_path = base_dir
-                    .join("models")
-                    .join("whisper")
-                    .join(model_filename);
-                if dev_path.exists() {
-                    dev_path
-                } else {
-                    app.path()
-                        .resource_dir()
-                        .map(|p| {
-                            p.join("models")
-                                .join("whisper")
-                                .join(model_filename)
-                        })
-                        .ok()
-                        .filter(|p| p.exists())
-                        .ok_or_else(|| {
-                            "Whisper model not found. Run: bun run download:whisper"
-                                .to_string()
-                        })?
-                }
-            };
-
-            let parallelism = std::thread::available_parallelism()
-                .map_or(4, usize::from);
-            let n_threads = i32::try_from(parallelism / 2).unwrap_or(2).max(1);
+            use crate::commands::whisper_model;
+            if !whisper_model::processor_supported() {
+                return Err(whisper_model::OLD_PROCESSOR.into());
+            }
+            let model_path = whisper_model::find_model(&app)
+                .ok_or_else(|| whisper_model::NO_MODEL.to_string())?;
+            let n_threads = whisper_model::whisper_threads();
 
             log::info!(
                 "Starting Whisper transcription: model={}, threads={n_threads}, device_id={device_id:?}",

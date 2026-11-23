@@ -1,7 +1,9 @@
 /**
- * Downloads the Whisper large-v3-turbo Q8_0 GGML model for local speech-to-text.
+ * Downloads the Whisper large-v3-turbo Q8_0 GGML model for local speech-to-text,
+ * for development builds. Installers don't carry it. The app downloads the same
+ * file, from the same pinned commit, when the operator asks for it.
  *
- * Model: ggml-large-v3-turbo-q8_0.bin (~394MB)
+ * Model: ggml-large-v3-turbo-q8_0.bin (874 MB)
  * Source: https://huggingface.co/ggerganov/whisper.cpp
  *
  * Run: bun run download:whisper
@@ -14,7 +16,7 @@ const PROJECT_ROOT = join(import.meta.dir, "..")
 const MODELS_DIR = join(PROJECT_ROOT, "models", "whisper")
 const MODEL_FILE = "ggml-large-v3-turbo-q8_0.bin"
 const MODEL_PATH = join(MODELS_DIR, MODEL_FILE)
-const MODEL_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${MODEL_FILE}`
+const MODEL_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/${MODEL_FILE}`
 
 async function main() {
   if (existsSync(MODEL_PATH)) {

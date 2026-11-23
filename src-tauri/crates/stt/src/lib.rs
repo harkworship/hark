@@ -31,6 +31,8 @@ pub mod rest;
 pub mod types;
 
 #[cfg(feature = "whisper")]
+pub mod speed;
+#[cfg(feature = "whisper")]
 pub mod whisper;
 
 pub use deepgram::DeepgramClient;

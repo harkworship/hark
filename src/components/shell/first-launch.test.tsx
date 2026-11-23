@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invoke, starts, handlers, emit, heard, listening, live } = vi.hoisted(() => {
+const { invoke, starts, handlers, emit, heard, listening, live, model } = vi.hoisted(() => {
   const handlers = new Map<string, (e: { payload: unknown }) => void>()
   /** The running transcription session, filled in once the engine is imported. */
   const live = { session: () => 0 }
@@ -30,10 +30,31 @@ const { invoke, starts, handlers, emit, heard, listening, live } = vi.hoisted(()
       return Promise.resolve(null)
     },
   }
+  /** What the speech model commands answer. By default it is here and fast enough. */
+  const model = {
+    status: { ready: true, removable: true, downloading: false, bytes: 874_188_075, partial: 0 },
+    check: { verdict: "good", phraseSeconds: 1.2 } as {
+      verdict: string
+      phraseSeconds: number | null
+    },
+    /** Set to make the speed check fail with this reason. */
+    checkError: null as string | null,
+    download: (): Promise<unknown> => Promise.resolve({ ...model.status, ready: true }),
+  }
   const invoke = vi.fn((cmd: string) =>
-    cmd === "start_transcription" ? starts.next() : Promise.resolve([]),
+    cmd === "start_transcription"
+      ? starts.next()
+      : cmd === "whisper_model_status"
+        ? Promise.resolve(model.status)
+        : cmd === "check_whisper_speed"
+          ? model.checkError === null
+            ? Promise.resolve(model.check)
+            : Promise.reject(model.checkError)
+          : cmd === "download_whisper_model"
+            ? model.download()
+            : Promise.resolve([]),
   )
-  return { invoke, starts, handlers, emit, heard, listening, live }
+  return { invoke, starts, handlers, emit, heard, listening, live, model }
 })
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -59,6 +80,7 @@ import {
   useSetup,
 } from "@/lib/first-launch"
 import { useServiceKeys } from "@/lib/service-keys"
+import { speechModel, useSpeechModel } from "@/lib/speech-model"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { tour, useTour } from "@/lib/tour"
 import { useAudioStore } from "@/stores/audio-store"
@@ -85,6 +107,18 @@ beforeAll(() => {
 
 beforeEach(() => {
   setup.reset()
+  speechModel.reset()
+  model.status = {
+    ready: true,
+    removable: true,
+    downloading: false,
+    bytes: 874_188_075,
+    partial: 0,
+  }
+  model.check = { verdict: "good", phraseSeconds: 1.2 }
+  model.checkError = null
+  model.download = () => Promise.resolve({ ...model.status, ready: true })
+  useSpeechModel.setState({ status: model.status })
   island.reset()
   invoke.mockClear()
   stopEvents = startTranscriptionEvents()
@@ -376,6 +410,158 @@ describe("first launch setup", () => {
       act(() => useServiceKeys.setState({ deepgram: { status: "idle", draft: "", request: 0 } }))
     })
 
+    /** The model isn't on this computer yet. */
+    function noModel() {
+      model.status = { ...model.status, ready: false }
+      useSpeechModel.setState({ status: model.status })
+    }
+    const flush = () => act(async () => Promise.resolve())
+    const progress = (received: number, stage = "download") =>
+      act(() =>
+        handlers.get("whisper_download")?.({
+          payload: { received, total: model.status.bytes, stage },
+        }),
+      )
+
+    it("checks the speed, then downloads the model before Continue", async () => {
+      noModel()
+      let finish!: (status: unknown) => void
+      model.download = () => new Promise((r) => (finish = r))
+      toSpeech()
+      await flush()
+      expect(invoke).toHaveBeenCalledWith("check_whisper_speed")
+      expect(host.textContent).toContain(
+        "This computer is fast enough. Words show up about 1.2 seconds after each phrase.",
+      )
+      expect(button("Download the speech model to continue")!.disabled).toBe(true)
+
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      progress(312_000_000)
+      expect(host.textContent).toContain("Downloading 312 MB of 874 MB")
+      expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("36")
+      progress(874_188_075, "check")
+      expect(host.textContent).toContain("Checking the download…")
+      expect(button("Cancel")!.disabled).toBe(true)
+
+      await act(async () => finish({ ...model.status, ready: true }))
+      expect(host.textContent).toContain("Speech model downloaded")
+      expect(island.get().notice?.title).toBe("Speech on this computer is ready")
+      await act(async () => button("Continue")!.click())
+      expect(useSettingsStore.getState().sttProvider).toBe("whisper")
+      expect(startCalls()).toHaveLength(1)
+    })
+
+    it("says why a download failed, and tries again from the button", async () => {
+      noModel()
+      const why =
+        "The download stopped because the internet connection dropped. Press Download to pick up where it left off."
+      model.download = () => Promise.reject(why)
+      toSpeech()
+      await flush()
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      expect(host.querySelector('[data-slot="speech-model-error"]')?.textContent).toBe(why)
+      expect(island.get().errors.map((n) => n.title)).toEqual(["The speech model didn't download"])
+      expect(button("Download the speech model to continue")!.disabled).toBe(true)
+
+      model.download = () => Promise.resolve({ ...model.status, ready: true })
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      expect(host.querySelector('[data-slot="speech-model-error"]')?.textContent).toBe("")
+      expect(button("Continue")!.disabled).toBe(false)
+      expect(island.get().errors).toEqual([])
+    })
+
+    it("says nothing when the operator cancels the download", async () => {
+      noModel()
+      let refuse!: (why: unknown) => void
+      model.download = () => new Promise((_, r) => (refuse = r))
+      toSpeech()
+      await flush()
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      act(() => button("Cancel")!.click())
+      expect(invoke).toHaveBeenCalledWith("cancel_whisper_download")
+      await act(async () => refuse("Download cancelled"))
+      expect(host.querySelector('[data-slot="speech-model-error"]')?.textContent).toBe("")
+      islandQuiet()
+      expect(button("Download speech model (874 MB)")).toBeDefined()
+    })
+
+    it("points a computer that is too slow at Deepgram", async () => {
+      noModel()
+      model.check = { verdict: "too_slow", phraseSeconds: 105 }
+      toSpeech()
+      await flush()
+      expect(host.textContent).toContain(
+        "Too slow here. Words would land about 105 seconds behind the preacher.",
+      )
+      expect(button("Download anyway (874 MB)")).toBeDefined()
+      act(() => button("Use Deepgram instead")!.click())
+      expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
+      expect(button("Paste a key to continue")!.disabled).toBe(true)
+    })
+
+    it("offers no download when the processor can't run it", async () => {
+      noModel()
+      model.check = { verdict: "old_processor", phraseSeconds: null }
+      toSpeech()
+      await flush()
+      expect(host.textContent).toContain("processor is too old")
+      expect(
+        [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
+      ).toBe(false)
+      expect(button("Choose Deepgram to continue")!.disabled).toBe(true)
+    })
+
+    it("won't continue on a processor that can't run speech, even with the model here", async () => {
+      model.check = { verdict: "old_processor", phraseSeconds: null }
+      toSpeech()
+      await flush()
+      expect(button("Continue")).toBeUndefined()
+      expect(button("Choose Deepgram to continue")!.disabled).toBe(true)
+    })
+
+    it("says to free memory when there isn't enough to check", async () => {
+      noModel()
+      model.check = { verdict: "low_memory", phraseSeconds: null }
+      toSpeech()
+      await flush()
+      expect(button("Free some memory, or choose Deepgram")!.disabled).toBe(true)
+      expect(button("Check again")).toBeDefined()
+    })
+
+    it("offers the check again, and no download, when the check fails", async () => {
+      noModel()
+      model.checkError = "The speed check stopped: no threads"
+      toSpeech()
+      await flush()
+      expect(host.querySelector('[data-slot="speech-model-error"]')?.textContent).toBe(
+        "The speed check stopped: no threads",
+      )
+      expect(button("Check again, or choose Deepgram")!.disabled).toBe(true)
+      expect(
+        [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
+      ).toBe(false)
+
+      model.checkError = null
+      await act(async () => button("Check again")!.click())
+      expect(host.textContent).toContain("This computer is fast enough.")
+      expect(button("Download speech model (874 MB)")).toBeDefined()
+    })
+
+    it("keeps a running download in view after switching to Deepgram", async () => {
+      noModel()
+      model.download = () => new Promise(() => {})
+      toSpeech()
+      await flush()
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      progress(100_000_000)
+      act(() => radio("speech-deepgram")!.click())
+      expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
+      expect(host.textContent).toContain("Downloading 100 MB of 874 MB")
+      act(() => button("Cancel")!.click())
+      expect(invoke).toHaveBeenCalledWith("cancel_whisper_download")
+      expect(button("Cancelling…")!.disabled).toBe(true)
+    })
+
     it("lets Continue through once a key is saved", async () => {
       toSpeech()
       act(() => radio("speech-deepgram")!.click())
@@ -611,14 +797,18 @@ describe("first launch setup", () => {
 
   it("says why Hark can't start listening, and offers a key instead", async () => {
     starts.next = () =>
-      Promise.reject(new Error("Whisper model not found. Run: bun run download:whisper"))
+      Promise.reject(
+        new Error(
+          "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.",
+        ),
+      )
     await toTry()
     expect(useSettingsStore.getState().setupDone).toBe(false)
     expect(useSetup.getState().finished).toBe(false)
     // A routine failure is said politely. Alerts are for crashes and lost screens.
     expect(host.querySelector('[role="alert"]')).toBeNull()
     expect(setupStatus()?.textContent).toContain(
-      "Speech on this computer isn't included in this copy of Hark.",
+      "Speech on this computer isn't downloaded yet. Go back to download it",
     )
     expect(offerCard()).toBeNull()
 

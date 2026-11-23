@@ -1,0 +1,16 @@
+# whisper.cpp compiles for the computer doing the build unless told otherwise.
+# A build server with AVX-512 then ships code that crashes laptops without it,
+# and a cross build for Windows gets no AVX at all. Build for AVX2, which every
+# x86 laptop since about 2015 has. Arm builds ignore the x86 flags.
+[env]
+GGML_NATIVE = "OFF"
+GGML_SSE42 = "ON"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "ON"
+# whisper-rs-sys doesn't rebuild when the flags above change, so a cached build
+# keeps the old ones. It does rebuild when this changes. The define does
+# nothing else. Bump the number whenever you change a flag above.
+BINDGEN_EXTRA_CLANG_ARGS = "-DHARK_GGML_FLAGS=1"

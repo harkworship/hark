@@ -6,8 +6,10 @@ import { openSettings } from "@/lib/settings-dialog"
 import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useSpeechModel } from "@/lib/speech-model"
 import { cn } from "@/lib/utils"
 import { Card, SectionHead, SwitchRow } from "./parts"
+import { SpeechModel } from "./speech-model"
 
 /** Settings marks a choice in white, as it marks the section in use. */
 const CHOSEN = "data-checked:bg-chalk data-checked:hover:bg-chalk"
@@ -16,6 +18,7 @@ export function SpeechSection() {
   const provider = useSettingsStore((s) => s.sttProvider)
   const setProvider = useSettingsStore((s) => s.setSttProvider)
   const hasKey = useSettingsStore((s) => s.deepgramApiKey !== null)
+  const downloading = useSpeechModel((s) => s.received !== null)
   const keep = useSettingsStore((s) => s.saveTranscripts)
   const setKeep = useSettingsStore((s) => s.setSaveTranscripts)
   // Hark reads both choices when it starts listening, so a change waits for the next start.
@@ -55,14 +58,16 @@ export function SpeechSection() {
         <Choice
           value="whisper"
           title="On this computer with Whisper"
-          detail="Works offline. Speed options appear when you choose it."
+          detail="Works offline after a one-time download. Needs a fast computer."
           aside="No key needed"
         />
       </RadioGroup>
       {listening && <NextTime />}
-      {provider === "whisper" && (
+      {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
+      {(provider === "whisper" || downloading) && (
         <Card>
-          <SpeedOptions />
+          <SpeechModel autoCheck={false} onUseDeepgram={() => setProvider("deepgram")} />
+          {provider === "whisper" && <SpeedOptions />}
         </Card>
       )}
       <Card>

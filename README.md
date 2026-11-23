@@ -82,7 +82,7 @@ bun run setup:all
 4. Download the embedding model, EmbeddingGemma-300M as 4-bit ONNX (about 200 MB), into `models/embedding`.
 5. Export the KJV verses to JSON.
 6. Compute an embedding for every verse with the same model, through the Rust `precompute` binary.
-7. Download the Whisper model, `ggml-large-v3-turbo-q8_0.bin`, about 400 MB.
+7. Download the Whisper model, `ggml-large-v3-turbo-q8_0.bin` (874 MB), into `models/whisper`. Development builds use it from there. Installers leave it out, and the app downloads it when the operator chooses speech on this computer.
 
 The database, models and embeddings are gitignored.
 
@@ -97,7 +97,7 @@ The first Rust build takes several minutes. Later ones are incremental.
 
 ### Speech recognition
 
-Whisper works with no account and no internet once the model is downloaded. Deepgram is faster on modest hardware and needs an API key. Enter the key in Settings, or put it in a `.env` file at the repo root:
+Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings, or put it in a `.env` file at the repo root:
 
 ```
 DEEPGRAM_API_KEY=your_key

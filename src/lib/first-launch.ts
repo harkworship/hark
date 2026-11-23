@@ -85,9 +85,17 @@ export function tourOffer(setupDone: boolean, tourOffered: boolean, finished: bo
   return setupDone && finished && !tourOffered
 }
 
-/** Step 2 is done once a Deepgram key passed its check, or speech runs on this computer. */
-export function speechReady(deepgramApiKey: string | null, offline: boolean): boolean {
-  return deepgramApiKey !== null || offline
+/**
+ * Step 2 is done once a Deepgram key passed its check, or speech on this
+ * computer is chosen, its model is downloaded and the processor can run it.
+ */
+export function speechReady(
+  deepgramApiKey: string | null,
+  offline: boolean,
+  modelReady: boolean,
+  oldProcessor: boolean,
+): boolean {
+  return offline ? modelReady && !oldProcessor : deepgramApiKey !== null
 }
 
 /**
@@ -107,8 +115,8 @@ const NO_AUDIO =
 
 /** The backend's reason for not listening, said for the operator. */
 function startError(error: string | null): string {
-  if (error?.includes("Whisper model not found")) {
-    return "Speech on this computer isn't included in this copy of Hark. Use a Deepgram key instead."
+  if (error?.includes("isn't downloaded yet")) {
+    return "Speech on this computer isn't downloaded yet. Go back to download it, or use a Deepgram key instead."
   }
   return `Hark couldn't start listening. ${error ?? "Try again."}`
 }
