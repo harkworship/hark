@@ -319,8 +319,10 @@ impl Dropped {
         );
         (self.speech_ms, self.skipped_ms) = (0, 0);
         // A later notice of a stall already told replaces the first in the island, so it gives
-        // the whole stall so far. The first notice cleared everything before the stall.
+        // all it and the first counted.
         let lost = if self.run_told { self.run_ms } else { speech + skipped };
+        // Later notices of this run add to what this one counted, loss from before it included.
+        self.run_ms = lost;
         Some(audio_behind(self.whisper && speech > skipped, lost))
     }
 }
@@ -342,11 +344,20 @@ fn forward(
     dropped.frame(skipped_ms, turned_away.as_ref(), now)
 }
 
-/// No frame read for over 2 s and none waiting. Frames waiting mean this thread was the one
-/// held up, not the mic, so they are read and the frames the capture skipped meanwhile are
-/// counted as lost speech instead.
-fn mic_went_quiet(last_frame_at: Instant, rx: &crossbeam_channel::Receiver<AudioFrame>) -> bool {
-    last_frame_at.elapsed() > Duration::from_secs(2) && rx.is_empty()
+/// With no frame read for this long and none waiting, the mic is taken as lost: some platforms
+/// stop sending frames without an error.
+const MIC_QUIET: Duration = Duration::from_secs(2);
+
+/// One capture's reading: the capture clock expected next, and when a frame was last read.
+struct Reading {
+    next_ms: u64,
+    last_frame_at: Instant,
+}
+
+impl Reading {
+    fn new() -> Self {
+        Self { next_ms: 0, last_frame_at: Instant::now() }
+    }
 }
 
 /// What one `pump` saw.
@@ -354,30 +365,39 @@ fn mic_went_quiet(last_frame_at: Instant, rx: &crossbeam_channel::Receiver<Audio
 enum Pumped {
     Frame,
     Quiet,
+    /// Nothing read for `MIC_QUIET` and nothing waiting.
+    MicQuiet,
     /// The capture's sender is gone.
     Closed,
 }
 
 /// Waits up to `wait` for one frame. `on_frame` sees it first (level, mic watch), then it is
-/// forwarded. With none, a loss that ended is still told. Notices go to `say`.
+/// forwarded. With none, a loss that ended is still told. Notices go to `say`. The mic counts
+/// as quiet only once the queue is empty: frames waiting mean this thread was held up, not the
+/// mic, so they are read and what the capture skipped meanwhile counts as lost speech.
 fn pump(
     rx: &crossbeam_channel::Receiver<AudioFrame>,
     wait: Duration,
     tx: &tokio::sync::mpsc::Sender<AudioFrame>,
-    next_ms: &mut u64,
+    reading: &mut Reading,
     dropped: &mut Dropped,
     on_frame: impl FnOnce(&AudioFrame),
     say: &dyn Fn(String),
 ) -> Pumped {
     match rx.recv_timeout(wait) {
         Ok(frame) => {
+            reading.last_frame_at = Instant::now();
             on_frame(&frame);
-            say_if(forward(tx, next_ms, dropped, frame, Instant::now()), say);
+            say_if(forward(tx, &mut reading.next_ms, dropped, frame, Instant::now()), say);
             Pumped::Frame
         }
         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
             say_if(dropped.frame(0, None, Instant::now()), say);
-            Pumped::Quiet
+            if reading.last_frame_at.elapsed() > MIC_QUIET {
+                Pumped::MicQuiet
+            } else {
+                Pumped::Quiet
+            }
         }
         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => Pumped::Closed,
     }
@@ -751,8 +771,7 @@ pub async fn start_transcription(
 
                 log::info!("Audio capture started on fanout thread");
 
-                let mut last_frame_at = Instant::now();
-                let mut next_ms = 0;
+                let mut reading = Reading::new();
 
                 // Inner loop: pump frames until the device is lost or stop is requested.
                 loop {
@@ -761,30 +780,7 @@ pub async fn start_transcription(
                         break 'outer;
                     }
 
-                    // Two loss signals: cpal's err_fn fired, or no frames for over 2s. Some
-                    // platforms stop delivering frames without calling err_fn.
-                    if device_lost.load(Ordering::SeqCst)
-                        || mic_went_quiet(last_frame_at, &audio_rx)
-                    {
-                        log::warn!(
-                            "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
-                            device_lost.load(Ordering::SeqCst),
-                            last_frame_at.elapsed()
-                        );
-                        if let Some(lost) = mic.lose() {
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
-                            emit_tagged(
-                                &fan_app,
-                                EVENT_AUDIO_LEVEL,
-                                session,
-                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
-                            );
-                        }
-                        break; // drop `capture`, outer loop rebuilds
-                    }
-
                     let on_frame = |frame: &AudioFrame| {
-                        last_frame_at = Instant::now();
                         frame_count += 1;
                         if let Some(back) = mic.frame() {
                             log::info!("[AUDIO] Source recovered, frames arriving");
@@ -802,7 +798,7 @@ pub async fn start_transcription(
                         &audio_rx,
                         wait,
                         &audio_send_tx,
-                        &mut next_ms,
+                        &mut reading,
                         &mut dropped,
                         on_frame,
                         &say,
@@ -810,6 +806,25 @@ pub async fn start_transcription(
                     if pumped == Pumped::Closed {
                         // The capture's sender was dropped. Rebuild.
                         break;
+                    }
+
+                    // Two loss signals: cpal's err_fn fired, or the mic went quiet.
+                    if device_lost.load(Ordering::SeqCst) || pumped == Pumped::MicQuiet {
+                        log::warn!(
+                            "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
+                            device_lost.load(Ordering::SeqCst),
+                            reading.last_frame_at.elapsed()
+                        );
+                        if let Some(lost) = mic.lose() {
+                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
+                            emit_tagged(
+                                &fan_app,
+                                EVENT_AUDIO_LEVEL,
+                                session,
+                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
+                            );
+                        }
+                        break; // drop `capture`, outer loop rebuilds
                     }
                 }
 
@@ -1974,14 +1989,55 @@ mod tests {
     }
 
     #[test]
-    fn the_mic_is_lost_only_when_nothing_waits_to_be_read() {
-        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
-        let long_ago = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
-        assert!(mic_went_quiet(long_ago, &rx));
-        assert!(!mic_went_quiet(Instant::now(), &rx));
-        // This thread was held up while the mic kept going: read the frames instead.
-        capture.send(frame_at(0.05)).unwrap();
-        assert!(!mic_went_quiet(long_ago, &rx));
+    fn the_mic_is_lost_once_no_frame_has_come_for_two_seconds() {
+        let (_capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
+        assert_eq!(pumped, Pumped::Quiet);
+        reading.last_frame_at = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
+        assert_eq!(pumped, Pumped::MicQuiet);
+    }
+
+    #[test]
+    fn a_held_up_thread_reads_its_queue_and_counts_what_the_capture_skipped() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(64);
+        let (tx, _speech) = tokio::sync::mpsc::channel(128);
+        let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
+        let stamped = |ms| AudioFrame { timestamp_ms: ms, ..frame_at(0.05) };
+        // Held up 2.5 s: the capture filled the 1.28 s queue, then skipped 1.22 s.
+        reading.last_frame_at = Instant::now().checked_sub(Duration::from_millis(2500)).unwrap();
+        (0..64).for_each(|n| capture.send(stamped(n * 20)).unwrap());
+        assert!(capture.try_send(stamped(1280)).is_err(), "the queue is full");
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let wait = Duration::from_millis(10);
+        let mut pump_once = || pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert!((0..64).all(|_| pump_once() == Pumped::Frame), "the queue is read, not dropped");
+        capture.send(stamped(2500)).unwrap();
+        assert_eq!(pump_once(), Pumped::Frame);
+        assert_eq!(pump_once(), Pumped::Quiet, "a frame was just read, so the mic is still here");
+        let ended = Instant::now() + Duration::from_secs(3);
+        assert_eq!(dropped.frame(0, None, ended), Some(audio_behind(false, 1220)));
+    }
+
+    #[test]
+    fn a_later_notice_of_a_stall_keeps_what_its_first_notice_counted() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        assert_eq!(dropped.frame(1500, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        // 3.5 s more waits out the minute, then a 12 s stall begins.
+        for n in 1..=5 {
+            assert_eq!(dropped.frame(700, None, start + Duration::from_secs(n * 5)), None);
+        }
+        let mut told = run(&mut dropped, start, 62_000, 12_000, true);
+        told.extend(run(&mut dropped, start, 74_000, 3000, false));
+        let seconds: Vec<u64> =
+            told.iter().map(|(_, said)| seconds(&[(0, said.clone())])).collect();
+        assert_eq!(seconds, [14, 16], "{told:?}");
     }
 
     #[test]
@@ -2214,14 +2270,14 @@ mod tests {
     fn a_loss_that_ended_is_told_while_no_frames_arrive() {
         let (_capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
         let (tx, _speech) = tokio::sync::mpsc::channel(4);
-        let (mut dropped, mut next_ms) = (ended_loss(), 0);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
         let said = std::cell::RefCell::new(Vec::new());
         let say = |text: String| said.borrow_mut().push(text);
         let wait = Duration::from_millis(10);
-        let pumped = pump(&rx, wait, &tx, &mut next_ms, &mut dropped, |_| (), &say);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
         assert_eq!(pumped, Pumped::Quiet);
         assert_eq!(*said.borrow(), [audio_behind(false, 1500)]);
-        let pumped = pump(&rx, wait, &tx, &mut next_ms, &mut dropped, |_| (), &say);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
         assert_eq!((pumped, said.borrow().len()), (Pumped::Quiet, 1), "told once");
     }
 
@@ -2229,19 +2285,19 @@ mod tests {
     fn a_frame_is_seen_then_forwarded_and_a_dropped_sender_reports_closed() {
         let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
         let (tx, mut speech) = tokio::sync::mpsc::channel(4);
-        let (mut dropped, mut next_ms) = (ended_loss(), 0);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
         let wait = Duration::from_millis(10);
         capture.send(frame_at(0.05)).unwrap();
         let seen = std::cell::Cell::new(false);
         let on_frame = |_: &AudioFrame| seen.set(true);
         let said = std::cell::RefCell::new(Vec::new());
         let say = |text: String| said.borrow_mut().push(text);
-        let pumped = pump(&rx, wait, &tx, &mut next_ms, &mut dropped, on_frame, &say);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, on_frame, &say);
         assert_eq!((pumped, seen.get()), (Pumped::Frame, true));
         assert_eq!(*said.borrow(), [audio_behind(false, 1500)], "a frame tells an ended loss");
         assert!(speech.try_recv().is_ok(), "the frame went on to the provider");
         drop(capture);
-        let pumped = pump(&rx, wait, &tx, &mut next_ms, &mut dropped, |_| (), &|_| ());
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
         assert_eq!(pumped, Pumped::Closed);
     }
 
@@ -2259,7 +2315,8 @@ mod tests {
         drop(capture);
         let said = std::cell::RefCell::new(Vec::new());
         let say = |text: String| said.borrow_mut().push(text);
-        let pumped = pump(&rx, Duration::from_millis(10), &tx, &mut 0, &mut dropped, |_| (), &say);
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut Reading::new(), &mut dropped, |_| (), &say);
         assert_eq!((pumped, said.borrow().len()), (Pumped::Closed, 0));
         tell_at_stop(&mut dropped, &say);
         assert_eq!(*said.borrow(), [audio_behind(false, 1500)]);
