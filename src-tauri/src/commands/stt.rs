@@ -211,8 +211,11 @@ fn audio_behind(whisper_fell_behind: bool, lost_ms: u64) -> String {
 /// kept, never forgotten, so small losses add up until they are worth telling.
 const LOST_WORTH_TELLING_MS: u64 = 500;
 /// A loss this long, about a spoken reference, is told within a minute of ending. Shorter
-/// ones wait for the trickle rule below, so tiny losses don't nag.
+/// ones wait for the trickle rule below, so tiny losses don't nag...
 const LOST_SOON_MS: u64 = 1000;
+/// ...unless this much has gathered since the last notice, so many short losses close together
+/// are told once a minute too. A slow trickle stays under it for five minutes.
+const GATHERED_SOON_MS: u64 = 3000;
 /// A loss has ended once nothing more is lost for this long, so one stall is one notice
 /// that gives its whole length...
 const LOSS_ENDED: Duration = Duration::from_secs(2);
@@ -287,7 +290,9 @@ impl Dropped {
         };
         let told_within = |quiet| self.last_told.is_some_and(|at| now.duration_since(at) < quiet);
         let tell = if now.duration_since(last) >= LOSS_ENDED {
-            let quiet = if self.run_ms >= LOST_SOON_MS { ONE_A_MINUTE } else { TRICKLE_QUIET };
+            let soon = self.run_ms >= LOST_SOON_MS
+                || self.speech_ms + self.skipped_ms >= GATHERED_SOON_MS;
+            let quiet = if soon { ONE_A_MINUTE } else { TRICKLE_QUIET };
             self.run_told || !told_within(quiet)
         } else {
             now.duration_since(began) >= LOSS_TOO_LONG
@@ -313,7 +318,10 @@ impl Dropped {
              the capture skipped"
         );
         (self.speech_ms, self.skipped_ms) = (0, 0);
-        Some(audio_behind(self.whisper && speech > skipped, speech + skipped))
+        // A later notice of a stall already told replaces the first in the island, so it gives
+        // the whole stall so far. The first notice cleared everything before the stall.
+        let lost = if self.run_told { self.run_ms } else { speech + skipped };
+        Some(audio_behind(self.whisper && speech > skipped, lost))
     }
 }
 
@@ -332,6 +340,13 @@ fn forward(
         _ => None,
     };
     dropped.frame(skipped_ms, turned_away.as_ref(), now)
+}
+
+/// No frame read for over 2 s and none waiting. Frames waiting mean this thread was the one
+/// held up, not the mic, so they are read and the frames the capture skipped meanwhile are
+/// counted as lost speech instead.
+fn mic_went_quiet(last_frame_at: Instant, rx: &crossbeam_channel::Receiver<AudioFrame>) -> bool {
+    last_frame_at.elapsed() > Duration::from_secs(2) && rx.is_empty()
 }
 
 /// What one `pump` saw.
@@ -749,7 +764,7 @@ pub async fn start_transcription(
                     // Two loss signals: cpal's err_fn fired, or no frames for over 2s. Some
                     // platforms stop delivering frames without calling err_fn.
                     if device_lost.load(Ordering::SeqCst)
-                        || last_frame_at.elapsed() > Duration::from_secs(2)
+                        || mic_went_quiet(last_frame_at, &audio_rx)
                     {
                         log::warn!(
                             "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
@@ -1879,13 +1894,13 @@ mod tests {
     }
 
     #[test]
-    fn a_loss_that_never_stops_is_told_after_ten_seconds_then_each_minute() {
+    fn a_loss_that_never_stops_is_told_after_ten_seconds_then_each_minute_with_its_length() {
         let start = Instant::now();
         let mut dropped = Dropped::new("whisper");
-        let told: Vec<u64> =
-            run(&mut dropped, start, 0, 180_000, true).into_iter().map(|(at, _)| at).collect();
-        assert_eq!(told, [10_000, 70_000, 130_000]);
-        assert_eq!(dropped.tell(), Some(audio_behind(true, 49_980)), "the rest at stop");
+        let told = run(&mut dropped, start, 0, 180_000, true);
+        let said = |at: u64| (at, audio_behind(true, at));
+        assert_eq!(told, [said(10_000), said(70_000), said(130_000)]);
+        assert_eq!(dropped.tell(), Some(audio_behind(true, 180_000)), "the whole stall at stop");
     }
 
     /// Skips `ms` once every `every_ms` for `count` times, with frames in between, and
@@ -1932,6 +1947,41 @@ mod tests {
         let rest = dropped.tell().into_iter().map(|said| (0, said)).collect::<Vec<_>>();
         let seconds = seconds(&told) + seconds(&rest);
         assert!((34..=43).contains(&seconds), "told {seconds} s of 43.2 s");
+    }
+
+    #[test]
+    fn short_losses_close_together_are_told_within_a_minute_once_they_add_up() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(1500, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        // Then 0.7 s every 5 s, each too short to tell soon on its own: 3 s gathers by 25 s.
+        let told: Vec<(u64, String)> = (1..=16)
+            .flat_map(|n| {
+                let at = n * 5000;
+                let skip = dropped.frame(700, None, start + Duration::from_millis(at));
+                skip.map(|said| (at, said)).into_iter().chain(run(
+                    &mut dropped,
+                    start,
+                    at + 20,
+                    4980,
+                    false,
+                ))
+            })
+            .collect();
+        assert_eq!(told.first().map(|(at, _)| *at), Some(62_000), "{told:?}");
+        assert!(seconds(&told[..1]) >= 6, "{told:?}");
+    }
+
+    #[test]
+    fn the_mic_is_lost_only_when_nothing_waits_to_be_read() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
+        assert!(mic_went_quiet(long_ago, &rx));
+        assert!(!mic_went_quiet(Instant::now(), &rx));
+        // This thread was held up while the mic kept going: read the frames instead.
+        capture.send(frame_at(0.05)).unwrap();
+        assert!(!mic_went_quiet(long_ago, &rx));
     }
 
     #[test]
@@ -2007,14 +2057,15 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_just_over_ten_seconds_is_told_at_ten_and_the_rest_as_it_ends() {
+    fn a_stall_just_over_ten_seconds_is_told_at_ten_and_in_full_as_it_ends() {
         let start = Instant::now();
         let mut dropped = Dropped::new("whisper");
         let mut told = run(&mut dropped, start, 0, 12_000, true);
         told.extend(run(&mut dropped, start, 12_000, 3000, false));
         let at: Vec<u64> = told.iter().map(|(at, _)| *at).collect();
         assert_eq!(at, [10_000, 13_980], "{told:?}");
-        assert!(told[1].1.contains("about 2 seconds"), "{}", told[1].1);
+        // The second replaces the first in the island, so it gives the whole stall.
+        assert!(told[1].1.contains("about 12 seconds"), "{}", told[1].1);
     }
 
     #[test]
