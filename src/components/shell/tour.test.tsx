@@ -109,27 +109,54 @@ describe("the tour", () => {
     const { started } = startFrom("Settings")
     expect(started).toBe(true)
     const ids = useTour.getState().steps!.map((s) => s.id)
-    expect(ids).toEqual([
-      "top-bar",
-      "island",
-      "schedule",
-      "preview",
-      "program",
-      "finder",
-      "settings",
-    ])
-    // Desks and Heard today aren't on this desk, so they are left out.
+    expect(ids).toEqual(["schedule", "preview", "finder", "keys"])
+    // Heard today and Slides aren't on this desk, so they are left out.
     expect(ids).not.toContain("heard")
-    expect(ids).not.toContain("desks")
+    expect(ids).not.toContain("slides")
     expect(TOUR_STEPS.find((s) => s.id === "finder")?.keep).toBe(true)
   })
 
-  it("shows the sermon pieces before Settings when they are on the desk", () => {
-    part('<section data-piece="summary"></section>')
-    part('<section data-piece="timer"></section>')
+  it("shows all six stops when every part is on the desk", () => {
+    desk.querySelector('[data-piece="heard"]')!.remove()
+    part('<section data-piece="heard"></section>')
+    part('<section data-piece="search"></section>')
+    part('<section data-piece="slides"></section>')
     startFrom("Settings")
-    const ids = useTour.getState().steps!.map((s) => s.id)
-    expect(ids.slice(-3)).toEqual(["summary", "timer", "settings"])
+    expect(useTour.getState().steps!.map((s) => s.id)).toEqual([
+      "schedule",
+      "preview",
+      "heard",
+      "finder",
+      "slides",
+      "keys",
+    ])
+  })
+
+  it("rings Preview and On screen as one part", () => {
+    const program = desk.querySelector<HTMLElement>('[data-piece="program"]')!
+    program.getBoundingClientRect = () =>
+      ({ left: 500, top: 120, width: 300, height: 400, right: 800, bottom: 520 }) as DOMRect
+    startFrom("Settings")
+    act(() => button("Next")!.click())
+    const ring = document.querySelector<HTMLElement>("[data-tour-ring]")!
+    // From Preview's left and top to On screen's right and bottom, padded by 6.
+    expect(ring.style.left).toBe("94px")
+    expect(ring.style.top).toBe("94px")
+    expect(ring.style.width).toBe("712px")
+    expect(ring.style.height).toBe("432px")
+  })
+
+  it("shows each stop's keys, and ends in the middle with every key", () => {
+    startFrom("Settings")
+    const caps = () => [...card()!.querySelectorAll("kbd")].map((k) => k.textContent)
+    expect(caps()).toEqual(["PgUp", "PgDn"])
+    key("ArrowRight")
+    expect(caps()).toEqual(["Space", "B"])
+    key("ArrowRight")
+    key("ArrowRight")
+    expect(title()).toBe("Every key, any time")
+    expect(caps()).toEqual(["?", "Alt", "1–9", "Alt", "E"])
+    expect(document.querySelector("[data-tour-ring]")).toBeNull()
   })
 
   it("is a labelled dialog that announces each step and takes focus", () => {
@@ -137,32 +164,32 @@ describe("the tour", () => {
     const dialog = card()!
     expect(dialog.getAttribute("aria-modal")).toBe("true")
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe(
-      "The top bar",
+      "Schedule",
     )
     expect(document.querySelector('[role="status"]')?.textContent).toBe(
-      "Tour, step 1 of 7: The top bar",
+      "Tour, step 1 of 4: Schedule",
     )
     expect(document.activeElement?.textContent).toBe("Next")
-    expect(dialog.textContent).toContain("Step 1 of 7")
+    expect(dialog.textContent).toContain("1 of 4")
   })
 
   it("steps forward and back with the buttons and the arrow keys", () => {
     startFrom("Settings")
     expect(button("Back")).toBeUndefined()
     act(() => button("Next")!.click())
-    expect(title()).toBe("The island")
+    expect(title()).toBe("Preview and On screen")
     key("ArrowRight")
-    expect(title()).toBe("Schedule")
+    expect(title()).toBe("Find anything")
     key("ArrowLeft")
-    expect(title()).toBe("The island")
+    expect(title()).toBe("Preview and On screen")
     act(() => button("Back")!.click())
-    expect(title()).toBe("The top bar")
+    expect(title()).toBe("Schedule")
   })
 
   it("ends on Done and gives focus back", () => {
     const { from } = startFrom("Settings")
-    for (let i = 0; i < 6; i++) act(() => button("Next")!.click())
-    expect(title()).toBe("Settings")
+    for (let i = 0; i < 3; i++) act(() => button("Next")!.click())
+    expect(title()).toBe("Every key, any time")
     act(() => button("Done")!.click())
     expect(card()).toBeNull()
     expect(useTour.getState().steps).toBeNull()
@@ -333,7 +360,7 @@ describe("the tour and the operator keys", () => {
     act(() => (document.activeElement as HTMLElement).blur())
     expect(document.activeElement).toBe(document.body)
     key("ArrowRight")
-    expect(title()).toBe("The island")
+    expect(title()).toBe("Preview and On screen")
     key("Enter")
     key(" ", { code: "Space" })
     key("b", { code: "KeyB" })
@@ -378,7 +405,7 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
 
     act(() => void tour.start(settings()))
-    for (let i = 0; i < 6; i++) key("ArrowRight")
+    for (let i = 0; i < 3; i++) key("ArrowRight")
     act(() => button("Done")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })))
     expect(document.activeElement).toBe(settings())
     enterAndSpace()
@@ -469,6 +496,32 @@ describe("placeCard", () => {
     expect(p.side).toBe("below")
     expect(p.left).toBe(16)
     expect(p.arrow).toBeGreaterThanOrEqual(24)
+  })
+
+  it("covers only the edge of a wide part when no side has room", () => {
+    // Preview and On screen together, on a 1366x768 screen.
+    const small = { width: 1366, height: 768 }
+    const card = { width: 370, height: 345 }
+    const p = placeCard({ left: 296, top: 170, width: 774, height: 257 }, card, small)
+    expect(p.side).toBe("below")
+    expect(p.top).toBe(768 - 16 - 345)
+    expect(p.top + card.height).toBeLessThanOrEqual(768 - 16)
+  })
+
+  it("keeps the card under the top bar, clear of the island", () => {
+    // Search on a maximized 1342x720 window, where the top bar ends at 118.
+    const small = { width: 1342, height: 720, top: 118 }
+    const card = { width: 370, height: 320 }
+    const p = placeCard({ left: 285, top: 424, width: 772, height: 121 }, card, small)
+    expect(p.side).toBe("above")
+    expect(p.top).toBe(118)
+    // Without the top bar it would have gone up under the island.
+    expect(
+      placeCard({ left: 285, top: 424, width: 772, height: 121 }, card, {
+        width: 1342,
+        height: 720,
+      }).top,
+    ).toBeLessThan(118)
   })
 
   it("sits in the middle when there is no part or no room", () => {

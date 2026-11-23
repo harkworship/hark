@@ -85,8 +85,10 @@ import { useSetupCovers } from "@/lib/setup-covers"
 import { tour, useTour } from "@/lib/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DetectionResult, VerseRenderData } from "@/types"
 import { FirstLaunch } from "./first-launch"
@@ -173,9 +175,15 @@ function toSpeech() {
   toMic()
   act(() => button("Use this mic")!.click())
 }
-/** Steps 1 and 2 with speech on this computer, then step 3 starts listening. */
-async function toTry() {
+/** On to Keys, past Bibles and songs. */
+function toKeys() {
   toSpeech()
+  act(() => button("Continue")!.click())
+  act(() => button("Continue")!.click())
+}
+/** Through the steps with speech on this computer, then Try it starts listening. */
+async function toTry() {
+  toKeys()
   await act(async () => button("Continue")!.click())
 }
 
@@ -261,8 +269,7 @@ describe("first launch setup", () => {
   it("goes from the welcome to step 1, with the mic list and level bar", () => {
     toMic()
     expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
-    expect(host.textContent).toContain("Step 1 of 3")
-    expect(host.textContent).toContain("Get Hark ready")
+    expect(host.textContent).toContain("Step 1 of 5")
     expect(host.querySelector('[role="radiogroup"]')).not.toBeNull()
     expect(radio("mic-__default__")?.getAttribute("aria-checked")).toBe("true")
     expect(host.querySelector('[role="meter"]')).not.toBeNull()
@@ -281,9 +288,10 @@ describe("first launch setup", () => {
     expect(host.textContent).toContain("Desk mic")
     act(() => radio("mic-usb-1")!.click())
     expect(useSettingsStore.getState().audioDeviceId).toBe("usb-1")
-    act(() => button("Use this mic")!.click())
-    // The rail names the mic that was chosen.
-    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("Desk mic")
+    // The card names the mic that was chosen.
+    expect(host.querySelector('[data-slot="first-launch-card"]')?.textContent).toContain(
+      "Mono · 48 kHz",
+    )
     useAudioStore.setState({ devices: [] })
   })
 
@@ -299,31 +307,45 @@ describe("first launch setup", () => {
     expect(useSetup.getState().stage).toBe("mic")
     act(() => button("Use this mic")!.click())
     expect(useSetup.getState().stage).toBe("speech")
-    expect(heading()?.textContent).toBe("Where should Hark turn speech into words?")
+    expect(heading()?.textContent).toBe("How should Hark hear the sermon?")
     expect(useSetup.getState().choosingMic).toBe(false)
+    act(() => button("Continue")!.click())
+    expect(useSetup.getState().stage).toBe("library")
+    expect(heading()?.textContent).toBe("Your Bibles and hymnals")
+    act(() => button("Continue")!.click())
+    expect(useSetup.getState().stage).toBe("keys")
+    expect(heading()?.textContent).toBe("Learn the keys")
     await act(async () => button("Continue")!.click())
     expect(useSetup.getState().stage).toBe("try")
-    expect(heading()?.textContent).toBe("Say a verse out loud")
-    act(() => button("Back")!.click())
-    expect(useSetup.getState().stage).toBe("speech")
+    expect(heading()?.textContent).toBe("Try it. Say a verse out loud.")
+    for (const back of ["keys", "library", "speech"]) {
+      act(() => button("Back")!.click())
+      expect(useSetup.getState().stage).toBe(back)
+    }
     act(() => button("Back")!.click())
     expect(useSetup.getState().stage).toBe("mic")
     expect(useSetup.getState().choosingMic).toBe(true)
   })
 
-  it("marks the steps before the current one done on the rail", async () => {
-    const done = () => host.querySelectorAll('nav [aria-label="Done"]').length
+  it("marks the steps before the current one done on the step bar", async () => {
+    const bar = () => host.querySelector('ol[aria-label="Setup steps"]')
+    const done = () =>
+      [...(bar()?.querySelectorAll("li") ?? [])].filter((li) => li.textContent?.endsWith(", done"))
+        .length
+    // The welcome has no step bar.
+    expect(bar()).toBeNull()
     toMic()
     expect(done()).toBe(0)
-    expect(host.querySelector('nav [data-step="1"]')?.getAttribute("aria-current")).toBe("step")
+    expect(bar()!.querySelector('[data-step="1"]')?.getAttribute("aria-current")).toBe("step")
+    expect(bar()!.textContent).toBe("MicrophoneHearingBibles and songsKeysTry it")
     act(() => button("Use this mic")!.click())
     expect(done()).toBe(1)
-    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("System default")
-    await act(async () => button("Continue")!.click())
-    expect(done()).toBe(2)
-    expect(host.querySelector('nav [data-step="2"]')?.textContent).toContain("On this computer")
+    act(() => button("Continue")!.click())
+    act(() => button("Continue")!.click())
+    expect(done()).toBe(3)
+    expect(bar()!.querySelector('[data-step="4"]')?.getAttribute("aria-current")).toBe("step")
     act(() => button("Back")!.click())
-    expect(done()).toBe(1)
+    expect(done()).toBe(2)
   })
 
   it("moves focus to each step's heading", async () => {
@@ -332,9 +354,13 @@ describe("first launch setup", () => {
     expect(document.activeElement).toBe(heading())
     expect(document.activeElement?.textContent).toBe("Which mic should Hark listen to?")
     act(() => button("Use this mic")!.click())
-    expect(document.activeElement?.textContent).toBe("Where should Hark turn speech into words?")
+    expect(document.activeElement?.textContent).toBe("How should Hark hear the sermon?")
+    act(() => button("Continue")!.click())
+    expect(document.activeElement?.textContent).toBe("Your Bibles and hymnals")
+    act(() => button("Continue")!.click())
+    expect(document.activeElement?.textContent).toBe("Learn the keys")
     await act(async () => button("Continue")!.click())
-    expect(document.activeElement?.textContent).toBe("Say a verse out loud")
+    expect(document.activeElement?.textContent).toBe("Try it. Say a verse out loud.")
   })
 
   it("keeps the app's shortcuts quiet while it shows", () => {
@@ -370,17 +396,6 @@ describe("first launch setup", () => {
       toSpeech()
       expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
       expect(button("Continue")!.disabled).toBe(false)
-    })
-
-    it("writes the Speed choice to the setting", () => {
-      useSettingsStore.setState({ aiAcceleration: "auto" })
-      toSpeech()
-      expect(radio("setup-speed-auto")?.getAttribute("aria-checked")).toBe("true")
-      act(() => radio("setup-speed-cpu")!.click())
-      expect(useSettingsStore.getState().aiAcceleration).toBe("cpu")
-      expect(host.textContent).toContain("Choose Processor only if the screens stutter.")
-      act(() => radio("setup-speed-auto")!.click())
-      expect(useSettingsStore.getState().aiAcceleration).toBe("auto")
     })
 
     it("asks for a key on Deepgram, and says what to do without one", () => {
@@ -446,9 +461,9 @@ describe("first launch setup", () => {
       await act(async () => finish({ ...model.status, ready: true }))
       expect(host.textContent).toContain("Speech model downloaded")
       expect(island.get().notice?.title).toBe("Speech on this computer is ready")
-      await act(async () => button("Continue")!.click())
+      act(() => button("Continue")!.click())
       expect(useSettingsStore.getState().sttProvider).toBe("whisper")
-      expect(startCalls()).toHaveLength(1)
+      expect(useSetup.getState().stage).toBe("library")
     })
 
     it("says why a download failed, and tries again from the button", async () => {
@@ -567,9 +582,160 @@ describe("first launch setup", () => {
       act(() => radio("speech-deepgram")!.click())
       // KeyField saves a key only once it passes its check.
       act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+      act(() => button("Continue")!.click())
+      act(() => button("Continue")!.click())
       await act(async () => button("Continue")!.click())
       expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
       expect(startCalls()).toHaveLength(1)
+    })
+  })
+
+  describe("Bibles and songs", () => {
+    const bibles = [
+      {
+        id: 1,
+        abbreviation: "KJV",
+        title: "King James Version",
+        language: "en",
+        is_copyrighted: false,
+        is_downloaded: true,
+      },
+      {
+        id: 2,
+        abbreviation: "NIV",
+        title: "New International Version",
+        language: "en",
+        is_copyrighted: true,
+        is_downloaded: true,
+      },
+      {
+        id: 3,
+        abbreviation: "ESV",
+        title: "English Standard Version",
+        language: "en",
+        is_copyrighted: true,
+        is_downloaded: false,
+      },
+    ]
+    const hymnal = (
+      slug: string,
+      name: string,
+      songCount: number,
+      family: string | null = null,
+    ) => ({
+      slug,
+      name,
+      language: "en",
+      family,
+      builtin: true,
+      sortOrder: 0,
+      songCount,
+    })
+
+    it("lists the installed Bibles and hymnals, and switches the Bible", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() =>
+        useSongStore.setState({
+          hymnals: [
+            hymnal("sda", "SDA Hymnal", 695, "sda"),
+            hymnal("sda-twi", "SDA Twi", 600, "sda"),
+            hymnal("popular", "Popular", 1),
+          ] as never,
+        }),
+      )
+      toSpeech()
+      act(() => button("Continue")!.click())
+      expect(heading()?.textContent).toBe("Your Bibles and hymnals")
+      const card = host.querySelector('[data-slot="first-launch-card"]')!
+      // Only the installed ones, and one hymnal per family.
+      expect(card.textContent).toContain("2 installed")
+      expect(card.textContent).not.toContain("ESV")
+      expect(card.textContent).toContain("695 hymns")
+      expect(card.textContent).toContain("1 hymn")
+      expect(card.textContent).not.toContain("SDA Twi")
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+      expect(card.textContent).toContain("Hark uses this one")
+
+      invoke.mockClear()
+      await act(async () => radio("bible-2")!.click())
+      expect(invoke).toHaveBeenCalledWith("set_active_translation", { translationId: 2 })
+    })
+
+    it("says it is still looking when nothing has loaded yet", () => {
+      act(() => useBibleStore.setState({ translations: [], activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [] }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      expect(host.textContent).toContain("Looking for the Bibles on this computer…")
+      expect(host.textContent).toContain("Looking for the hymnals on this computer…")
+    })
+  })
+
+  describe("Learn the keys", () => {
+    const tile = (t: string) => host.querySelector(`[data-tile="${t}"]`)!
+    const screen = () => host.querySelector('[data-slot="practice-screen"]')!.textContent
+    const preview = () => host.querySelector('[data-slot="practice-preview"]')!.textContent
+    const tried = () => host.querySelector('[data-slot="keys-tried"]')!.textContent
+    const key = (init: KeyboardEventInit, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
+        )
+      })
+
+    it("shows each key with its default label, and rings the next one to try", () => {
+      toKeys()
+      expect(heading()?.textContent).toBe("Learn the keys")
+      expect(host.querySelectorAll("[data-tile]")).toHaveLength(9)
+      const caps = (t: string) => [...tile(t).querySelectorAll("kbd")].map((k) => k.textContent)
+      expect(caps("take")).toEqual(["Space"])
+      expect(caps("blank")).toEqual(["B"])
+      expect(caps("findSong")).toEqual(["Ctrl", "K"])
+      expect(caps("openBible")).toEqual(["Ctrl", "J"])
+      expect(caps("openLibrary")).toEqual(["Ctrl", "L"])
+      expect(tile("take").textContent).toContain("Try it now")
+      expect(tried()).toBe("0 of 9 tried")
+    })
+
+    it("does what each key does, on the practice screen only", () => {
+      toKeys()
+      invoke.mockClear()
+      expect(preview()).toContain("Psalm 23:1")
+      expect(screen()).toContain("John 3:16")
+      key({ key: " ", code: "Space" })
+      expect(screen()).toContain("Psalm 23:1")
+      key({ key: "b", code: "KeyB" })
+      expect(screen()).toContain("Blank")
+      key({ key: "ArrowRight", code: "ArrowRight" })
+      expect(preview()).toContain("Psalm 23:2")
+      key({ key: "k", code: "KeyK", ctrlKey: true })
+      expect(host.querySelector('[data-slot="keys-said"]')?.textContent).toBe(
+        "In Hark, this opens the finder for hymns and songs.",
+      )
+      expect(tried()).toBe("4 of 9 tried")
+      expect(tile("take").getAttribute("data-tried")).toBe("true")
+      expect(tile("heard").textContent).toContain("Try it now")
+      // Nothing reached the room, and nothing was asked of the backend.
+      expect(useBroadcastStore.getState().program).toBeNull()
+      expect(invoke).not.toHaveBeenCalled()
+    })
+
+    it("ignores a held Blank, and leaves Space on a button to the button", () => {
+      toKeys()
+      key({ key: "b", code: "KeyB" })
+      key({ key: "b", code: "KeyB", repeat: true })
+      expect(screen()).toContain("Blank")
+      const back = button("Back")!
+      key({ key: " ", code: "Space" }, back)
+      expect(tried()).toBe("1 of 9 tried")
+      expect(tile("take").getAttribute("data-tried")).toBe("false")
+    })
+
+    it("stops listening for keys once it moves on", async () => {
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      key({ key: "b", code: "KeyB" })
+      expect(host.querySelector('[data-slot="practice-screen"]')).toBeNull()
     })
   })
 
@@ -583,7 +749,7 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
       // Done, but the operator hasn't opened Hark yet, so the screen stays.
       expect(setupCard()).not.toBeNull()
-      expect(heading()?.textContent).toBe("Say a verse out loud")
+      expect(heading()?.textContent).toBe("Try it. Say a verse out loud.")
       expect(offerCard()).toBeNull()
       expect(button("Open Hark")!.disabled).toBe(false)
       expect(host.textContent).toContain("Nothing goes on screen until you press Show.")
@@ -592,8 +758,7 @@ describe("first launch setup", () => {
 
     it("uses Deepgram when a key is saved", async () => {
       act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "whisper" }))
-      toSpeech()
-      await act(async () => button("Continue")!.click())
+      await toTry()
       expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     })
 
@@ -618,9 +783,10 @@ describe("first launch setup", () => {
       expect(found.textContent).toContain("Hark found it")
       expect(found.textContent).toContain("John 3:16")
       expect(found.textContent).not.toContain("(KJV)")
-      expect(found.textContent).toContain("For God so loved the world")
-      expect(found.textContent).toContain("Heard today")
-      expect(host.textContent).toContain("In Hark, it waits in Heard today")
+      expect(found.textContent).toContain("In Hark, the verse also waits in Heard today.")
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
       // A later detection doesn't replace the first.
       await act(async () =>
         useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
@@ -638,14 +804,17 @@ describe("first launch setup", () => {
       expect(host.textContent).toContain("Waiting for a verse")
     })
 
-    it("shows the sample Show as plain text, not a button", async () => {
+    it("shows a found verse on the practice screen, and nowhere else", async () => {
       await toTry()
       await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
-      const sample = host.querySelector('[data-slot="setup-sample"]')!
-      expect(sample.textContent).toContain("Show")
-      expect(sample.querySelector("button, a, [role='button'], [tabindex]")).toBeNull()
-      expect(sample.querySelector('[aria-hidden="true"]')?.textContent).toContain("Show")
-      expect(button("Show")).toBeUndefined()
+      expect(host.textContent).toContain("Only you can see this")
+      act(() => button("Show")!.click())
+      expect(button("Shown")!.disabled).toBe(true)
+      expect(host.textContent).toContain("Practice screen")
+      expect(host.textContent).toContain("Nobody else sees it")
+      // Practice only: nothing went to the real screen.
+      expect(useBroadcastStore.getState().program).toBeNull()
+      expect(invoke.mock.calls.some(([cmd]) => String(cmd).includes("live"))).toBe(false)
     })
 
     it("says nothing was heard after 15 seconds, and offers the mic step", async () => {
@@ -658,10 +827,7 @@ describe("first launch setup", () => {
       expect(host.textContent).toContain("Not hearing anything")
       expect(host.textContent).toContain("Nothing heard for 15 seconds")
       expect(host.textContent).toContain("Hark can't hear you")
-      expect(host.textContent).toContain("Still nothing?")
-      expect(host.textContent).toContain(
-        "You can open Hark now and check the microphone in Settings.",
-      )
+      expect(host.textContent).toContain("speak a little closer and read slowly")
       expect(button("Open Hark")).toBeUndefined()
 
       act(() => button("Check the microphone")!.click())
@@ -669,14 +835,29 @@ describe("first launch setup", () => {
       expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
     })
 
-    it("lets Open Hark anyway close setup like Skip", async () => {
+    it("blames slow words, not the mic, when the speed check said too slow", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      act(() => useSpeechModel.setState({ check: { verdict: "too_slow", phraseSeconds: 200 } }))
+      await act(async () => vi.advanceTimersByTimeAsync(15_000))
+      expect(host.textContent).toContain("Words are slow on this computer")
+      expect(host.textContent).toContain("about 200 seconds")
+      expect(host.textContent).not.toContain("Hark can't hear you")
+
+      act(() => button("Use Deepgram instead")!.click())
+      expect(useSetup.getState().stage).toBe("speech")
+      expect(useSetup.getState().offline).toBe(false)
+    })
+
+    it("goes into the tour from Open Hark anyway once Hark is listening", async () => {
       vi.useFakeTimers()
       await toTry()
       await act(async () => vi.advanceTimersByTimeAsync(15_000))
       act(() => button("Open Hark anyway")!.click())
       expect(setupCard()).toBeNull()
-      expect(useSetup.getState().hidden).toBe(true)
-      expect(useSetup.getState().finished).toBe(false)
+      expect(useSetup.getState().finished).toBe(true)
+      expect(useTour.getState().steps).not.toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(true)
     })
 
     it("doesn't say nothing was heard once words arrive", async () => {
@@ -708,14 +889,27 @@ describe("first launch setup", () => {
       expect(useSetup.getState().listening).toBe(false)
     })
 
-    it("opens Hark with Hark still listening, and offers the tour", async () => {
+    it("opens Hark with Hark still listening, straight into the tour", async () => {
       await toTry()
       act(() => button("Open Hark")!.click())
       expect(setupCard()).toBeNull()
       expect(useSetup.getState().finished).toBe(true)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
       expect(stopped()).toBe(false)
-      expect(offerCard()?.textContent).toContain("Hark is set up")
+      expect(useTour.getState().steps).not.toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(true)
+      // The tour is the offer taken, so none waits behind it.
+      act(() => tour.end())
+      expect(offerCard()).toBeNull()
+    })
+
+    it("offers the tour instead when something on air blocks it", async () => {
+      await toTry()
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+      act(() => button("Open Hark")!.click())
+      expect(useTour.getState().steps).toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(false)
+      expect(offerCard()?.textContent).toContain("The tour can start once nothing is on air.")
     })
   })
 
@@ -765,8 +959,7 @@ describe("first launch setup", () => {
     vi.useFakeTimers()
     starts.next = () => Promise.resolve(null)
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    toSpeech()
-    await act(async () => button("Continue")!.click())
+    await toTry()
     await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS - 1))
     expect(button("Starting…")).toBeDefined()
 
@@ -821,6 +1014,8 @@ describe("first launch setup", () => {
       return Promise.resolve(null)
     }
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    act(() => button("Continue")!.click())
+    act(() => button("Continue")!.click())
     await act(async () => button("Continue")!.click())
     expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     expect(useSettingsStore.getState().setupDone).toBe(true)
@@ -1092,7 +1287,7 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
-    it("moves focus to the tour offer from Open Hark", async () => {
+    it("hands focus to Settings when the tour from Open Hark ends", async () => {
       await toTry()
       const open = button("Open Hark")!
       tabTo(open)
@@ -1101,8 +1296,23 @@ describe("first launch setup", () => {
         open.click()
       })
       expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
+      expect(useTour.getState().steps).not.toBeNull()
+      act(() => tour.end(true))
+      expect(document.activeElement).toBe(settings())
       spaceDoesNotTake()
+    })
+
+    it("moves focus to the tour offer from Open Hark when the tour can't start", async () => {
+      await toTry()
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+      const open = button("Open Hark")!
+      tabTo(open)
+      act(() => {
+        press(open, " ", "Space")
+        open.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
     })
 
     it("moves focus to Settings from Open Hark when the tour was offered before", async () => {
@@ -1120,7 +1330,7 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
-    it("moves focus to Settings from Open Hark anyway", async () => {
+    it("hands focus to Settings when the tour from Open Hark anyway ends", async () => {
       vi.useFakeTimers()
       await toTry()
       await act(async () => vi.advanceTimersByTimeAsync(15_000))
@@ -1131,13 +1341,18 @@ describe("first launch setup", () => {
         anyway.click()
       })
       expect(setupCard()).toBeNull()
+      expect(useTour.getState().steps).not.toBeNull()
+      act(() => tour.end(true))
       expect(document.activeElement).toBe(settings())
       spaceDoesNotTake()
     })
 
     it("moves focus to Settings from the tour offer's Not now", async () => {
       await toTry()
+      // On air, so the tour waits and the offer shows instead.
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
       act(() => button("Open Hark")!.click())
+      act(() => useBroadcastStore.setState({ program: null }))
       const notNow = button("Not now")!
       act(() => (document.activeElement as HTMLElement).blur())
       tabTo(notNow)
@@ -1183,9 +1398,12 @@ describe("first launch setup", () => {
 })
 
 describe("the tour offer after setup", () => {
+  /** Finish setup while something is on air, so the offer shows in place of the tour. */
   async function finish() {
     await toTry()
+    act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
     act(() => button("Open Hark")!.click())
+    act(() => useBroadcastStore.setState({ program: null }))
   }
 
   it("is offered once, right after setup", async () => {
@@ -1209,7 +1427,7 @@ describe("the tour offer after setup", () => {
         .join(" ")
         .trim()
     await finish()
-    const offer = "Want a short walk around the live screen? About two minutes."
+    const offer = "Want a short walk around the live screen? Six stops, about a minute."
     expect(description(button("Not now")!)).toBe(offer)
     expect(description(button("Take the tour")!)).toBe(offer)
     act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))

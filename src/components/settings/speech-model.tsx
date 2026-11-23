@@ -12,9 +12,12 @@ import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/
 export function SpeechModel({
   autoCheck,
   onUseDeepgram,
+  verdict = true,
 }: {
   autoCheck: boolean
   onUseDeepgram: () => void
+  /** Say the speed check's verdict. Setup says it in a card of its own. */
+  verdict?: boolean
 }) {
   const check = useSpeechModel((s) => s.check)
   const checking = useSpeechModel((s) => s.checking)
@@ -32,7 +35,7 @@ export function SpeechModel({
   const decided = check !== null && !checking && !downloading
   return (
     <div data-slot="speech-model" className="flex flex-col gap-2 text-compact">
-      {checking ? (
+      {!verdict ? null : checking ? (
         <p className="text-text-2">Checking how fast this computer is…</p>
       ) : check ? (
         <p

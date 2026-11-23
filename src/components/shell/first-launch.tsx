@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { flushSync } from "react-dom"
 import {
-  ArrowLeftIcon,
+  BookOpenIcon,
   CheckIcon,
+  ChevronLeftIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
-  InfoIcon,
   LoaderCircleIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -17,37 +17,50 @@ import markUrl from "@/assets/brand/hark-mark.svg"
 import foundUrl from "@/assets/brand/object-found.svg"
 import screenUrl from "@/assets/brand/object-screen.svg"
 import soundUrl from "@/assets/brand/object-sound.svg"
-import { MicMeter } from "@/components/settings/microphone-section"
+import { MicMeter, MicWave } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
 import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { chooseTranslation } from "@/engine/translation"
 import {
   STAGES,
   setup,
-  speechReady,
+  speechCanContinue,
   tourOffer,
   useSetup,
   type SetupStage,
 } from "@/lib/first-launch"
+import { formatBinding, matchAction, type ActionId } from "@/lib/hotkeys"
+import { useBindings } from "@/lib/hotkeys-live"
+import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { DEFAULT, useMicChoices } from "@/lib/mic-choices"
+import {
+  START as PRACTICE,
+  TILES,
+  press,
+  previewPart,
+  screenPart,
+  type PracticeKey,
+  type Tile,
+} from "@/lib/practice"
 import { useSetupCovers } from "@/lib/setup-covers"
-import { useSpeechModel } from "@/lib/speech-model"
-import { SPEED_CHOICES } from "@/lib/speed-choices"
+import { megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
 import { refreshDevices } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
 import { useBibleStore } from "@/stores/bible-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DeviceInfo } from "@/types"
 
 /**
  * First launch: a window of its own, over the whole app, with a welcome and
- * the three things Hark needs before it can listen. It goes once the operator
- * opens Hark from step 3, and right after that the tour offers itself once.
+ * five steps. It goes once the operator opens Hark from Try it, and right
+ * after that the tour starts, once. If something blocks it, it is offered instead.
  */
 export function FirstLaunch() {
   const done = useSettingsStore((s) => s.setupDone)
@@ -72,8 +85,7 @@ function startTour(e: { detail: number }) {
 /**
  * Puts focus on the setup heading when the screens open and nothing else has
  * focus, so a screen reader starts here. When they come back after the tour,
- * the tour has already handed focus back, and they leave it there. A heading
- * is not a control, so Space and Enter still go to Take.
+ * the tour has already handed focus back, and they leave it there.
  */
 function takeFocus(heading: HTMLElement | null) {
   const active = document.activeElement
@@ -101,13 +113,19 @@ function closeCard(close: () => void) {
 }
 
 /**
- * Open Hark from step 3. The screens go, so focus moves to Not now on the tour
- * offer that takes their place, or to the top bar when there is none. Without
- * this it drops to the page, where the next Space is Take.
+ * Open Hark from Try it, straight into the tour, which counts as its one
+ * offer. When something blocks the tour, the offer takes the screens' place
+ * instead and focus moves to its Not now. Focus never drops to the page,
+ * where the next Space is Take.
  */
-function openHark() {
+function openHark(e: { detail: number }) {
   const held = focusHoldsKeys()
   flushSync(() => setup.open())
+  const settings = useSettingsStore.getState()
+  if (!settings.tourOffered && tour.start(focusHome(), e.detail === 0)) {
+    settings.setTourOffered(true)
+    return
+  }
   // The offer's first button is Not now, which is never disabled.
   const to = document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ?? focusHome()
   if (to) keepFocus(to, held)
@@ -115,8 +133,8 @@ function openHark() {
 
 /**
  * Hark started listening from somewhere else, such as the island, while an
- * early screen showed. That finishes setup as much as step 3 would, so the
- * tour is still offered. Step 3 does its own listening, and settings loading
+ * early screen showed. That finishes setup as much as Try it would, so the
+ * tour is still offered. Try it does its own listening, and settings loading
  * with setup already done, as for a copy of Hark from before setup, isn't
  * listening, so neither offers anything.
  */
@@ -131,9 +149,18 @@ function finishFromElsewhere(card: HTMLElement | null) {
   })
 }
 
+type Step = Exclude<SetupStage, "welcome">
+
+const STEP_NAMES: Record<Step, string> = {
+  mic: "Microphone",
+  speech: "Hearing",
+  library: "Bibles and songs",
+  keys: "Keys",
+  try: "Try it",
+}
+
 function Setup() {
   const stage = useSetup((s) => s.stage)
-  const blocked = useTourBlocked()
   const root = useRef<HTMLDivElement | null>(null)
   const first = useRef(true)
 
@@ -159,121 +186,275 @@ function Setup() {
       data-slot="first-launch"
       className="absolute inset-0 z-50 flex animate-in flex-col bg-canvas text-on-canvas duration-(--duration-fast) fade-in-0"
     >
-      <header className="flex h-28 shrink-0 items-start justify-between px-10 pt-7 low:h-16 low:pt-4 tight:h-12 tight:pt-2.5">
-        {stage === "welcome" ? (
-          <span />
-        ) : (
-          <div className="flex items-center gap-3">
-            <img
-              src={markUrl}
-              alt=""
-              className="size-9 shrink-0 cramped:size-7"
-              draggable={false}
-            />
-            <span className="font-display text-2xl font-semibold cramped:text-xl">Hark</span>
-          </div>
-        )}
+      <header className="grid h-24 shrink-0 grid-cols-[1fr_auto_1fr] items-start gap-6 px-10 pt-6 low:h-20 low:px-8 short:h-16 short:pt-4 tight:h-14 tight:pt-3">
+        <div className="flex items-center gap-2.5">
+          <img src={markUrl} alt="" className="size-8 shrink-0 short:size-7" draggable={false} />
+          <span className="font-display text-2xl font-semibold short:text-xl">Hark</span>
+        </div>
+        {stage === "welcome" ? <span /> : <StepBar stage={stage} />}
         <Button
           variant="ghost"
           size="sm"
-          className="text-on-canvas-muted hover:bg-on-canvas/10 hover:text-on-canvas active:bg-on-canvas/10"
+          className="justify-self-end text-on-canvas-muted hover:bg-on-canvas/10 hover:text-on-canvas active:bg-on-canvas/10"
           onClick={() => closeCard(() => setup.hide())}
         >
           Skip setup for now
         </Button>
       </header>
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6 pb-22 low:pb-6 cramped:pb-4">
-        <section
-          data-slot="first-launch-card"
-          className="flex h-full max-h-[700px] w-full max-w-[1120px] flex-col overflow-hidden rounded-card border border-card-edge bg-surface text-text"
-        >
-          {stage === "welcome" ? <Welcome blocked={blocked} /> : <Steps stage={stage} />}
-        </section>
-      </div>
+      {stage === "welcome" ? (
+        <Welcome />
+      ) : stage === "mic" ? (
+        <MicStep />
+      ) : stage === "speech" ? (
+        <HearingStep />
+      ) : stage === "library" ? (
+        <LibraryStep />
+      ) : stage === "keys" ? (
+        <KeysStep />
+      ) : (
+        <TryStep />
+      )}
     </div>
   )
 }
 
-/** The three things Hark does, as the welcome tells them. */
-const HOW = [
-  { art: soundUrl, title: "It listens", detail: "To the mic you choose" },
-  { art: foundUrl, title: "It finds the verse", detail: "Even when it is only quoted" },
-  { art: screenUrl, title: "You show it", detail: "Nothing goes on screen until you say" },
-]
-
-function Welcome({ blocked }: { blocked: string | null }) {
+/** The five steps across the top, done and current in ink, the rest pale. */
+function StepBar({ stage }: { stage: Step }) {
+  const at = STAGES.indexOf(stage)
+  const steps = STAGES.slice(1) as Step[]
   return (
-    <div className="min-h-0 flex-1 squeezed:overflow-y-auto">
-      <div className="flex min-h-full flex-col items-center justify-center px-8 py-10 text-center short:py-6 tight:py-4 cramped:py-3">
-        <img
-          src={markUrl}
-          alt=""
-          draggable={false}
-          className="mb-6 h-26 w-auto short:mb-3 short:h-16 cramped:mb-2 cramped:h-12"
-        />
-        <h2
-          id="setup-title"
-          data-setup-heading
-          tabIndex={-1}
-          className="font-display text-7xl leading-[0.92] font-semibold tracking-tight outline-none short:text-6xl cramped:text-5xl"
-        >
-          Welcome to Hark
-        </h2>
-        <p className="mt-3 max-w-[560px] text-base leading-[1.45] text-text-2 tight:max-w-[680px] cramped:mt-2">
-          Hark listens to the sermon, finds each verse the preacher reads, and has it ready for you
-          to show.
-        </p>
-        <ol className="mt-11 flex w-full max-w-[816px] flex-wrap justify-center gap-4 short:mt-6 tight:mt-5 tight:gap-3 cramped:mt-3">
-          {HOW.map((h, i) => (
-            <li
-              key={h.title}
-              className="flex min-w-[220px] flex-1 flex-col items-center gap-1.5 rounded-tile bg-inset px-4 pt-5 pb-5.5 short:pt-4 short:pb-4 tight:gap-1 tight:pt-3 tight:pb-3.5 cramped:pt-2.5 cramped:pb-3"
+    <ol aria-label="Setup steps" className="flex w-[min(740px,52vw)] gap-2.5 pt-2">
+      {steps.map((s, i) => {
+        const n = i + 1
+        const done = at > n
+        const current = at === n
+        return (
+          <li
+            key={s}
+            data-step={n}
+            aria-current={current ? "step" : undefined}
+            className="flex min-w-0 flex-1 flex-col gap-2"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "h-[3px] rounded-full",
+                done || current ? "bg-on-canvas" : "bg-on-canvas/15",
+              )}
+            />
+            <span
+              className={cn(
+                "truncate text-sm short:text-compact",
+                current
+                  ? "font-semibold text-on-canvas"
+                  : done
+                    ? "text-on-canvas"
+                    : "text-on-canvas-muted",
+              )}
             >
-              <span className="relative mb-2 size-18 shrink-0 short:size-14 tight:mb-1 tight:size-12 cramped:mb-0 cramped:size-10">
-                <img
-                  src={h.art}
-                  alt=""
-                  draggable={false}
-                  className="absolute top-0 left-0 size-full max-w-none"
-                />
-              </span>
-              <p className="flex items-center gap-2 text-sm font-semibold">
-                <span className="text-text-dim">{i + 1}</span>
-                {h.title}
-              </p>
-              <p className="text-compact text-text-2">{h.detail}</p>
-            </li>
-          ))}
-        </ol>
-        <div className="mt-12 flex flex-wrap items-center justify-center gap-3 short:mt-6 tight:mt-5 cramped:mt-3">
-          <Button size="lg" className="pr-6" onClick={() => setup.goto("mic")}>
-            Set up Hark
-          </Button>
+              {STEP_NAMES[s]}
+              {done && <span className="sr-only">, done</span>}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+/** A soft Glacier light in a black card's top edge. Painted once, it never moves. */
+function Glow() {
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(45%_60%_at_58%_0%,color-mix(in_oklab,var(--color-hear)_17%,transparent),transparent)]"
+    />
+  )
+}
+
+/** The black card on the right of each step. */
+const CARD =
+  "relative isolate flex min-h-0 flex-col overflow-hidden rounded-card bg-surface p-8 text-text short:p-6 tight:p-5"
+
+/** The words and the card side by side, the card a little wider. */
+const COLUMNS =
+  "grid h-full w-full max-w-[1248px] grid-cols-[minmax(0,400fr)_minmax(0,776fr)] items-center gap-x-[72px] low:gap-x-12"
+
+/**
+ * A step: its words on the left, its card on the right, and Back and the next
+ * action along the bottom.
+ */
+function Layout({
+  n,
+  title,
+  intro,
+  card,
+  below,
+  back,
+  hint,
+  action,
+}: {
+  n: number
+  title: string
+  intro: ReactNode
+  card: ReactNode
+  below?: ReactNode
+  back?: SetupStage
+  hint?: string | null
+  action: ReactNode
+}) {
+  return (
+    <>
+      <main className="flex min-h-0 flex-1 justify-center px-10 low:px-8">
+        <div className={COLUMNS}>
+          <div className="flex flex-col gap-4 short:gap-3 tight:gap-2">
+            <p className="text-sm font-semibold text-on-canvas-muted">Step {n} of 5</p>
+            <h2
+              id="setup-title"
+              data-setup-heading
+              tabIndex={-1}
+              className="font-display text-[64px] leading-[1.02] font-semibold tracking-tight outline-none focus-visible:shadow-none low:text-[56px] short:text-5xl tight:text-4xl"
+            >
+              {title}
+            </h2>
+            <p className="text-lg leading-relaxed text-on-canvas-muted short:text-base">{intro}</p>
+          </div>
+          <div className="flex max-h-full min-h-0 flex-col gap-4 py-3 short:gap-3">
+            {card}
+            {below}
+          </div>
+        </div>
+      </main>
+      <footer className="flex h-24 shrink-0 items-center gap-5 px-10 low:h-20 low:px-8 short:h-16 tight:h-14">
+        {back && (
           <Button
             variant="secondary"
             size="lg"
-            className="pr-6"
-            disabled={blocked !== null}
-            title={blocked ?? undefined}
-            onClick={startTour}
+            className="short:h-10"
+            onClick={() => setup.goto(back)}
           >
-            <PlayIcon />
-            Take the tour first
+            <ChevronLeftIcon />
+            Back
           </Button>
-        </div>
-        <p className="mt-4 text-sm text-text-dim tight:mt-3 cramped:mt-2">
-          Takes about two minutes. You can change everything later in Settings.
-        </p>
-      </div>
-    </div>
+        )}
+        <span className="flex-1" />
+        {hint && <p className="text-sm text-on-canvas-muted">{hint}</p>}
+        {action}
+      </footer>
+    </>
   )
 }
 
-const RAIL: Array<{ stage: SetupStage; title: string; detail: string }> = [
-  { stage: "mic", title: "Microphone", detail: "Pick what Hark listens to" },
-  { stage: "speech", title: "Speech to text", detail: "Choose where words are made" },
-  { stage: "try", title: "Try it", detail: "Say a verse out loud" },
-]
+/** A still wave for the welcome, as Hark draws one while it hears. */
+const WELCOME_WAVE = Array.from({ length: 56 }, (_, i) =>
+  Math.round(30 + 60 * Math.abs(Math.sin(i * 0.7)) * Math.abs(Math.cos(i * 0.17))),
+)
+
+function Welcome() {
+  const blocked = useTourBlocked()
+  return (
+    <main className="flex min-h-0 flex-1 justify-center px-10 pb-24 low:px-8 low:pb-20 short:pb-12 tight:pb-8">
+      <div className={COLUMNS}>
+        <div className="flex flex-col items-start">
+          <h2
+            id="setup-title"
+            data-setup-heading
+            tabIndex={-1}
+            className="font-display text-[88px] leading-[0.95] font-semibold tracking-tight outline-none focus-visible:shadow-none low:text-7xl short:text-6xl tight:text-5xl"
+          >
+            Welcome to Hark
+          </h2>
+          <p className="mt-6 text-lg leading-relaxed text-on-canvas-muted short:mt-4 short:text-base">
+            Hark listens to the sermon and has the verse ready before the preacher finishes saying
+            it.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3 short:mt-5">
+            <Button size="lg" onClick={() => setup.goto("mic")}>
+              Set up Hark
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              disabled={blocked !== null}
+              title={blocked ?? undefined}
+              onClick={startTour}
+            >
+              <PlayIcon />
+              Take the tour first
+            </Button>
+          </div>
+          <p className="mt-4 text-sm text-on-canvas-muted">
+            Takes about two minutes. You can change everything later in Settings.
+          </p>
+        </div>
+        <section
+          data-slot="first-launch-card"
+          className="relative isolate overflow-hidden rounded-card bg-surface px-8 text-text short:px-6"
+        >
+          <Glow />
+          <ol className="flex flex-col divide-y divide-hairline">
+            <HowRow n={1} art={soundUrl} title="It listens">
+              <span aria-hidden className="flex h-6 items-center gap-[3px]">
+                {WELCOME_WAVE.map((h, i) => (
+                  <span
+                    key={i}
+                    style={{ height: `${h}%` }}
+                    className="w-[3px] rounded-full bg-hear"
+                  />
+                ))}
+              </span>
+              <span className="text-sm text-text-2">“…turn with me to John chapter three…”</span>
+            </HowRow>
+            <HowRow n={2} art={foundUrl} title="It finds the verse">
+              <span className="flex items-baseline gap-3">
+                <span className="text-sm font-semibold text-hear">Hark found it</span>
+                <span className="text-base font-semibold">John 3:16</span>
+              </span>
+              <span className="text-sm text-text-2">
+                It waits in Preview, where only you can see it.
+              </span>
+            </HowRow>
+            <HowRow n={3} art={screenUrl} title="You show it">
+              <span className="text-sm text-text-2">
+                Nothing goes on screen until you press Show.
+              </span>
+            </HowRow>
+          </ol>
+        </section>
+      </div>
+    </main>
+  )
+}
+
+function HowRow({
+  n,
+  art,
+  title,
+  children,
+}: {
+  n: number
+  art: string
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <li className="flex items-center gap-7 py-8 short:py-5 tight:py-4">
+      <img
+        src={art}
+        alt=""
+        draggable={false}
+        className="size-16 shrink-0 short:size-12 tight:size-10"
+      />
+      <span className="flex min-w-0 flex-col gap-1.5">
+        <span className="font-display text-3xl leading-tight font-semibold short:text-2xl">
+          <span className="mr-3">{n}</span>
+          {title}
+        </span>
+        {children}
+      </span>
+    </li>
+  )
+}
 
 /** The chosen mic's name, or the system default's. */
 function useMicName(): string {
@@ -282,126 +463,6 @@ function useMicName(): string {
   if (id === null) return "System default"
   return devices.find((d) => d.id === id)?.name ?? id
 }
-
-function Rail({ stage }: { stage: SetupStage }) {
-  const at = STAGES.indexOf(stage)
-  const mic = useMicName()
-  const offline = useSetup((s) => s.offline)
-  return (
-    <nav
-      aria-label="Setup steps"
-      className="flex min-h-0 flex-col gap-6 bg-control p-8 short:gap-4 short:p-6 tight:gap-3 tight:p-5 cramped:p-4 squeezed:overflow-y-auto"
-    >
-      <div className="flex flex-col gap-1">
-        <p className="font-display text-2xl leading-tight font-semibold">Get Hark ready</p>
-        <p className="text-sm text-text-3">Three short steps.</p>
-      </div>
-      <ol className="flex flex-col gap-2 tight:gap-1">
-        {RAIL.map((r) => {
-          const n = STAGES.indexOf(r.stage)
-          const done = at > n
-          const current = at === n
-          const detail = !done
-            ? r.detail
-            : r.stage === "mic"
-              ? mic
-              : r.stage === "speech"
-                ? offline
-                  ? "On this computer"
-                  : "Deepgram"
-                : r.detail
-          return (
-            <li
-              key={r.stage}
-              data-step={n}
-              aria-current={current ? "step" : undefined}
-              className={cn(
-                "flex items-center gap-3.5 rounded-2xl px-3.5 py-3 short:py-2.5 tight:py-2",
-                current && "bg-control-hover",
-              )}
-            >
-              <span
-                className={cn(
-                  "flex size-7 shrink-0 items-center justify-center rounded-full text-compact font-semibold",
-                  done || current
-                    ? "bg-chalk text-ink"
-                    : "bg-surface text-text-3 ring-1 ring-control-line",
-                )}
-              >
-                {done ? <CheckIcon className="size-4" aria-label="Done" /> : n}
-              </span>
-              <span className="flex min-w-0 flex-col">
-                <span className="text-sm font-semibold">{r.title}</span>
-                <span className="text-compact text-text-2">{detail}</span>
-              </span>
-            </li>
-          )
-        })}
-      </ol>
-      <p className="mt-auto text-compact text-text-dim">
-        Everything here can be changed later in Settings.
-      </p>
-    </nav>
-  )
-}
-
-function Steps({ stage }: { stage: Exclude<SetupStage, "welcome"> }) {
-  return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(220px,30%)_minmax(0,1fr)]">
-      <Rail stage={stage} />
-      {stage === "mic" ? <MicStep /> : stage === "speech" ? <SpeechStep /> : <TryStep />}
-    </div>
-  )
-}
-
-/** A step's right side: the words, then Back and the next action pinned below. */
-function Pane({
-  n,
-  title,
-  intro,
-  footer,
-  children,
-}: {
-  n: number
-  title: string
-  intro: string
-  footer: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <div className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-14 pt-8 pb-4 short:px-8 short:pt-6 tight:gap-2 tight:pt-4 tight:pb-2 cramped:pt-3">
-        <p className="text-xs font-medium text-text-2">Step {n} of 3</p>
-        <h2
-          id="setup-title"
-          data-setup-heading
-          tabIndex={-1}
-          className="font-display text-4xl leading-tight font-semibold outline-none short:text-3xl tight:text-2xl"
-        >
-          {title}
-        </h2>
-        <p className="text-base text-text-2 tight:text-sm">{intro}</p>
-        <div className="mt-2 flex min-h-0 flex-col gap-3 short:mt-1 tight:gap-2">{children}</div>
-      </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 px-14 pt-3 pb-8 short:px-8 short:pb-5 tight:pt-2 tight:pb-4 cramped:pb-3">
-        {footer}
-      </div>
-    </div>
-  )
-}
-
-function BackButton({ to }: { to: SetupStage }) {
-  return (
-    <Button variant="secondary" size="lg" className="short:h-10" onClick={() => setup.goto(to)}>
-      <ArrowLeftIcon />
-      Back
-    </Button>
-  )
-}
-
-/** A card the operator chooses by its radio. */
-const CARD =
-  "flex flex-col rounded-tile bg-control px-5 py-3 short:py-2 tight:px-4 tight:py-2 cramped:py-1.5 ring-1 ring-hairline transition-shadow data-[chosen=true]:ring-2 data-[chosen=true]:ring-sel-edge"
 
 /** What a mic is, said short: its channels and sample rate, as the backend reports them. */
 function kindOf(d: DeviceInfo): string {
@@ -416,146 +477,236 @@ function MicStep() {
     { id: DEFAULT, name: "System default", kind: fallback ?? "This computer's default mic" },
     ...devices.map((d) => ({ id: d.id, name: d.name, kind: kindOf(d) })),
   ]
+  const lost = missing !== null && value === missing
+  const chosen = cards.find((c) => c.id === value) ?? cards[0]
   return (
-    <Pane
+    <Layout
       n={1}
       title="Which mic should Hark listen to?"
-      intro="Pick the mic nearest the pulpit, or the feed from the sound desk. Talk for a moment and the bar should move."
-      footer={
-        <>
-          <span />
-          <Button size="lg" className="short:h-10" onClick={() => setup.goto("speech")}>
-            Use this mic
-          </Button>
-        </>
-      }
-    >
-      {/* More mics than fit scroll here, never the pane. The padding keeps the
-          chosen ring from being cut. */}
-      <RadioGroup
-        aria-labelledby="setup-title"
-        value={value}
-        onValueChange={choose}
-        className="-m-1 min-h-0 gap-2.5 overflow-y-auto p-1 short:gap-2 tight:gap-1.5"
-      >
-        {cards.map((c) => (
-          <div
-            key={c.id}
-            data-chosen={value === c.id}
-            className={cn(CARD, "flex-row items-center gap-3")}
-          >
-            <RadioGroupItem id={`mic-${c.id}`} value={c.id} />
-            <label
-              htmlFor={`mic-${c.id}`}
-              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5"
-            >
-              <span className="truncate text-sm font-semibold">{c.name}</span>
-              <span className="truncate text-compact text-text-2">{c.kind}</span>
-            </label>
-            {value === c.id && <MicMeter small words={{ quietWarns: false }} />}
-          </div>
-        ))}
-        {missing !== null && (
-          <div className={cn(CARD, "flex-row items-center gap-3 opacity-70")}>
-            <RadioGroupItem id="mic-missing" value={missing} disabled />
-            <label htmlFor="mic-missing" className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-sm font-semibold">{missing}</span>
-              <span className="text-compact text-warning">Not found</span>
-            </label>
-          </div>
-        )}
-      </RadioGroup>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-compact text-text-2">
-        <InfoIcon className="size-4 shrink-0" aria-hidden />
-        <span>Mic not listed? Check it is plugged in and turned on.</span>
-        <Button variant="secondary" size="sm" onClick={() => void refreshDevices()}>
-          <RotateCcwIcon />
-          Look again
+      intro="Pick the mic nearest the pulpit, or the feed from the sound desk. Talk for a moment and watch the line move."
+      action={
+        <Button size="lg" className="short:h-10" onClick={() => setup.goto("speech")}>
+          Use this mic
         </Button>
-      </div>
-    </Pane>
+      }
+      card={
+        <section data-slot="first-launch-card" className={cn(CARD, "gap-6 short:gap-4")}>
+          <Glow />
+          <MicWave
+            quiet="Talk for a moment"
+            head={
+              <div className="flex min-w-0 items-center gap-5">
+                <img src={soundUrl} alt="" draggable={false} className="size-12 shrink-0" />
+                <div className="flex min-w-0 flex-col">
+                  <p className="truncate font-display text-3xl leading-tight font-semibold short:text-2xl">
+                    {lost ? missing : chosen.name}
+                  </p>
+                  <p className={cn("truncate text-sm", lost ? "text-warning" : "text-text-2")}>
+                    {lost ? "Not found" : chosen.kind}
+                  </p>
+                </div>
+              </div>
+            }
+          />
+          {/* More mics than fit scroll here, never the page. The padding keeps
+              the chosen ring from being cut. */}
+          <RadioGroup
+            aria-labelledby="setup-title"
+            value={value}
+            onValueChange={choose}
+            className="-m-1 min-h-0 gap-1 overflow-y-auto p-1"
+          >
+            {cards.map((c) => (
+              <MicRow key={c.id} id={c.id} name={c.name} kind={c.kind} chosen={value === c.id} />
+            ))}
+            {missing !== null && (
+              <MicRow id={missing} name={missing} kind="Not found" chosen={false} missing />
+            )}
+          </RadioGroup>
+        </section>
+      }
+      below={
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2">
+          <span className="text-sm text-on-canvas-muted">
+            Mic not listed? Check it is plugged in and turned on.
+          </span>
+          <Button variant="secondary" onClick={() => void refreshDevices()}>
+            <RotateCcwIcon />
+            Look again
+          </Button>
+        </div>
+      }
+    />
   )
 }
 
-function Chips({ items }: { items: string[] }) {
+function MicRow({
+  id,
+  name,
+  kind,
+  chosen,
+  missing = false,
+}: {
+  id: string
+  name: string
+  kind: string
+  chosen: boolean
+  missing?: boolean
+}) {
   return (
-    <ul className="flex flex-wrap gap-2 cramped:hidden">
-      {items.map((c) => (
-        <li key={c} className="rounded-full bg-control-hover px-3 py-1 text-compact text-text-2">
-          {c}
-        </li>
-      ))}
-    </ul>
+    <label
+      htmlFor={`mic-${id}`}
+      data-chosen={chosen}
+      className={cn(
+        "flex shrink-0 items-center gap-4 rounded-full px-4 py-3 short:py-2",
+        chosen ? "bg-raised ring-[1.5px] ring-sel-edge" : "cursor-pointer hover:bg-raised",
+        missing && "cursor-default opacity-70 hover:bg-transparent",
+      )}
+    >
+      <RadioGroupItem id={`mic-${id}`} value={id} disabled={missing} />
+      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</span>
+      <span className={cn("truncate text-compact", missing ? "text-warning" : "text-text-2")}>
+        {kind}
+      </span>
+    </label>
   )
 }
 
-/** One of step 2's two choices: the radio, what it means, and what opens under it. */
+/** Where the speed check puts this computer, on a three-part scale. */
+const SCALE = ["Too slow", "Just enough", "Comfortable"] as const
+
+/** The speed check's verdict, which it starts itself the first time it shows. */
+function Verdict() {
+  const check = useSpeechModel((s) => s.check)
+  const checking = useSpeechModel((s) => s.checking)
+  const failed = useSpeechModel((s) => s.check === null && !s.checking && s.error !== null)
+
+  useEffect(() => {
+    void speechModel.refresh()
+    const s = useSpeechModel.getState()
+    if (s.check === null && !s.checking && s.error === null) void speechModel.checkSpeed()
+  }, [])
+
+  const v = check?.verdict
+  const busy = checking || (!check && !failed)
+  const warn = v !== undefined && v !== "good" && v !== "slow"
+  const level = v === "good" ? 2 : v === "slow" ? 1 : v === undefined ? -1 : 0
+  const title = busy
+    ? "Timing a short clip…"
+    : failed
+      ? "Hark couldn't time this computer"
+      : v === "good"
+        ? "This computer can keep up"
+        : v === "slow"
+          ? "This computer just keeps up"
+          : v === "too_slow"
+            ? "Too slow on this computer"
+            : v === "old_processor"
+              ? "This processor is too old"
+              : "Not enough free memory"
+  return (
+    <section
+      role="status"
+      data-slot="setup-verdict"
+      data-verdict={busy ? "checking" : failed ? "failed" : v}
+      className={cn(CARD, "shrink-0 gap-4 py-6 short:gap-3 short:py-5 tight:py-4")}
+    >
+      <Glow />
+      <div className="flex items-center gap-3">
+        {busy ? (
+          <LoaderCircleIcon aria-hidden className="size-6 shrink-0 animate-spin text-text-2" />
+        ) : warn || failed ? (
+          <TriangleAlertIcon aria-hidden className="size-6 shrink-0 text-warning" />
+        ) : (
+          <CircleCheckIcon aria-hidden className="size-6 shrink-0" />
+        )}
+        <h3
+          className={cn(
+            "font-display text-3xl leading-tight font-semibold short:text-2xl",
+            (warn || failed) && "text-warning",
+          )}
+        >
+          {title}
+        </h3>
+        {failed && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="ml-auto"
+            onClick={() => void speechModel.checkSpeed()}
+          >
+            Check again
+          </Button>
+        )}
+      </div>
+      {check && !checking && <p className="text-sm text-text-2">{verdictWords(check)}</p>}
+      <div aria-hidden className="grid grid-cols-3 gap-1.5">
+        {SCALE.map((label, i) => (
+          <span key={label} className="flex flex-col gap-2">
+            <span
+              className={cn(
+                "h-1 rounded-full",
+                i !== level ? "bg-meter-off" : warn ? "bg-warning" : "bg-chalk",
+              )}
+            />
+            <span
+              className={cn(
+                "text-compact",
+                i !== level ? "text-text-3" : warn ? "font-semibold text-warning" : "font-semibold",
+              )}
+            >
+              {label}
+            </span>
+          </span>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** One of Hearing's two choices: the radio, what it means, and what opens under it. */
 function Choice({
   value,
   chosen,
   title,
   detail,
-  chips,
+  points,
   children,
 }: {
   value: string
   chosen: boolean
   title: string
   detail: string
-  chips: string[]
+  points: string[]
   children?: ReactNode
 }) {
   return (
-    <div data-chosen={chosen} className={cn(CARD, "gap-3 short:gap-2")}>
-      <div className="flex items-start gap-3">
-        <RadioGroupItem id={`speech-${value}`} value={value} className="mt-0.5" />
-        <label
-          htmlFor={`speech-${value}`}
-          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5"
-        >
-          <span className="text-sm font-semibold">{title}</span>
-          <span className="text-compact text-text-2">{detail}</span>
+    <div
+      data-chosen={chosen}
+      data-choice={value}
+      className={cn(
+        "flex min-w-0 flex-col gap-3 rounded-card bg-surface p-6 text-text short:gap-2 short:p-5 tight:p-4",
+        chosen && "ring-2 ring-sel-edge",
+      )}
+    >
+      <div className="flex items-center gap-3">
+        <RadioGroupItem id={`speech-${value}`} value={value} />
+        <label htmlFor={`speech-${value}`} className="cursor-pointer text-base font-semibold">
+          {title}
         </label>
       </div>
-      <div className="ml-8 flex flex-col gap-3 short:gap-2">
-        <Chips items={chips} />
-        {children}
-      </div>
-    </div>
-  )
-}
-
-function SpeedChoice() {
-  const mode = useSettingsStore((s) => s.aiAcceleration)
-  const setMode = useSettingsStore((s) => s.setAiAcceleration)
-  return (
-    <div className="flex flex-col gap-2">
-      <p id="setup-speed" className="text-compact font-medium text-text-2">
-        Speed
-      </p>
-      <RadioGroup
-        aria-labelledby="setup-speed"
-        value={mode}
-        onValueChange={(v) => setMode(v as typeof mode)}
-        className="flex flex-wrap gap-x-6 gap-y-2"
-      >
-        {SPEED_CHOICES.map(([value, label]) => (
-          <div key={value} className="flex items-center gap-2">
-            <RadioGroupItem id={`setup-speed-${value}`} value={value} />
-            <label htmlFor={`setup-speed-${value}`} className="cursor-pointer text-compact">
-              {label}
-            </label>
-          </div>
+      <p className="text-sm text-text-2">{detail}</p>
+      <p className="flex flex-wrap gap-x-3 text-sm font-semibold tight:hidden">
+        {points.map((p) => (
+          <span key={p}>{p}</span>
         ))}
-      </RadioGroup>
-      <p className="text-compact text-text-2 tight:hidden">
-        Choose Processor only if the screens stutter.
       </p>
+      {children}
     </div>
   )
 }
 
-function SpeechStep() {
+function HearingStep() {
   const offline = useSetup((s) => s.offline)
   const key = useSettingsStore((s) => s.deepgramApiKey)
   const rejected = useServiceKeys((s) => s.deepgram.status === "rejected")
@@ -563,98 +714,400 @@ function SpeechStep() {
   const verdict = useSpeechModel((s) => s.check?.verdict)
   const checkFailed = useSpeechModel((s) => s.check === null && !s.checking && s.error !== null)
   const downloading = useSpeechModel((s) => s.received !== null)
-  const ready = speechReady(key, offline, modelReady, verdict === "old_processor")
+  const ready = speechCanContinue(
+    key,
+    offline,
+    modelReady,
+    downloading,
+    verdict === "old_processor",
+  )
   return (
-    <Pane
+    <Layout
       n={2}
-      title="Where should Hark turn speech into words?"
-      intro="Hark writes down what the preacher says, then looks for verses in it."
-      footer={
+      title="How should Hark hear the sermon?"
+      intro="Hark writes down what the preacher says, then looks for verses in it. It times a short clip on this computer to help you choose."
+      back="mic"
+      hint={
+        offline && downloading && !modelReady
+          ? "The model keeps downloading while you carry on."
+          : null
+      }
+      action={
+        ready ? (
+          <Button
+            size="lg"
+            className="short:h-10"
+            onClick={() => {
+              if (offline) useSettingsStore.getState().setSttProvider("whisper")
+              setup.goto("library")
+            }}
+          >
+            Continue
+          </Button>
+        ) : (
+          // Disabled, so the label says what is missing.
+          <Button size="lg" className="short:h-10" disabled>
+            {offline
+              ? verdict === "old_processor"
+                ? "Choose Deepgram to continue"
+                : verdict === "low_memory"
+                  ? "Free some memory, or choose Deepgram"
+                  : checkFailed
+                    ? "Check again, or choose Deepgram"
+                    : "Download the speech model to continue"
+              : rejected
+                ? "Paste a working key to continue"
+                : "Paste a key to continue"}
+          </Button>
+        )
+      }
+      card={
         <>
-          <BackButton to="mic" />
-          {ready ? (
-            <Button
-              size="lg"
-              className="short:h-10"
-              onClick={() => {
-                if (offline) useSettingsStore.getState().setSttProvider("whisper")
-                setup.goto("try")
-              }}
+          <Verdict />
+          <RadioGroup
+            aria-labelledby="setup-title"
+            value={offline ? "whisper" : "deepgram"}
+            onValueChange={(v) => (v === "whisper" ? setup.useOffline() : setup.useKey())}
+            className="grid min-h-0 grid-cols-2 items-start gap-4 overflow-y-auto p-0.5 short:gap-3"
+          >
+            <Choice
+              value="whisper"
+              chosen={offline}
+              title="On this computer"
+              detail="Uses Whisper. Nothing leaves this computer, and it keeps working if the internet drops."
+              points={["Works offline", "No key needed"]}
             >
-              Continue
-            </Button>
-          ) : (
-            // Disabled, so the label says what is missing.
-            <Button size="lg" className="short:h-10" disabled>
-              {offline
-                ? verdict === "old_processor"
-                  ? "Choose Deepgram to continue"
-                  : verdict === "low_memory"
-                    ? "Free some memory, or choose Deepgram"
-                    : checkFailed
-                      ? "Check again, or choose Deepgram"
-                      : "Download the speech model to continue"
-                : rejected
-                  ? "Paste a working key to continue"
-                  : "Paste a key to continue"}
-            </Button>
-          )}
+              {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
+              {(offline || downloading) && (
+                <SpeechModel autoCheck verdict={false} onUseDeepgram={setup.useKey} />
+              )}
+            </Choice>
+            <Choice
+              value="deepgram"
+              chosen={!offline}
+              title="Online with Deepgram"
+              detail="The most accurate option. Needs an internet connection and a free Deepgram key."
+              points={["Most accurate", "Needs a key"]}
+            >
+              {!offline && (
+                <>
+                  <KeyField service="deepgram" />
+                  {!key && (
+                    <div className="flex flex-col items-start gap-2 text-compact text-text-2">
+                      <span>
+                        No key yet? Sign up free at console.deepgram.com, then copy one from API
+                        Keys.
+                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void invoke("open_key_page", { service: "deepgram" })}
+                      >
+                        <ExternalLinkIcon />
+                        Open Deepgram
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Choice>
+          </RadioGroup>
         </>
       }
-    >
-      <RadioGroup
-        aria-labelledby="setup-title"
-        value={offline ? "whisper" : "deepgram"}
-        onValueChange={(v) => (v === "whisper" ? setup.useOffline() : setup.useKey())}
-      >
-        <Choice
-          value="whisper"
-          chosen={offline}
-          title="On this computer"
-          detail="Uses Whisper. Nothing leaves this computer, and it keeps working if the internet drops."
-          chips={["No key needed", "Works offline", "One-time download"]}
-        >
-          {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
-          {(offline || downloading) && <SpeechModel autoCheck onUseDeepgram={setup.useKey} />}
-          {offline && <SpeedChoice />}
-        </Choice>
-        <Choice
-          value="deepgram"
-          chosen={!offline}
-          title="Online with Deepgram"
-          detail="The most accurate option. Needs an internet connection and a free Deepgram key."
-          chips={["Most accurate", "Needs a key"]}
-        >
-          {!offline && (
-            <>
-              <KeyField service="deepgram" />
-              {!key && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-compact text-text-2">
-                  <span>
-                    No key yet? Sign up free at console.deepgram.com, then copy one from API Keys.
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void invoke("open_key_page", { service: "deepgram" })}
-                  >
-                    <ExternalLinkIcon />
-                    Open Deepgram
-                  </Button>
-                </div>
-              )}
-            </>
-          )}
-        </Choice>
-      </RadioGroup>
-    </Pane>
+    />
   )
 }
 
-/** How long Hark listens with nothing heard before step 3 says so. */
+/** A small heading row inside a card, with a count at its right. */
+function CardHead({ title, count }: { title: string; count: number }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <span className="text-compact text-text-2">{count} installed</span>
+    </div>
+  )
+}
+
+function LibraryStep() {
+  const translations = useBibleStore((s) => s.translations)
+  const active = useBibleStore((s) => s.activeTranslationId)
+  const hymnals = useSongStore((s) => s.hymnals)
+  const bibles = translations.filter((t) => t.is_downloaded || t.id === active)
+  const books = visibleHymnals(hymnals)
+  return (
+    <Layout
+      n={3}
+      title="Your Bibles and hymnals"
+      intro="These came with Hark and work without internet. Pick the Bible Hark finds verses in. You can switch it any time from Search."
+      back="speech"
+      action={
+        <Button size="lg" className="short:h-10" onClick={() => setup.goto("keys")}>
+          Continue
+        </Button>
+      }
+      card={
+        <section data-slot="first-launch-card" className={cn(CARD, "p-0 short:p-0 tight:p-0")}>
+          <Glow />
+          {/* The list scrolls inside the card, held in from its edge so the
+              scrollbar and a half-scrolled tile stay clear of the round corners. */}
+          <div
+            data-library-scroll
+            className="m-3 flex min-h-0 flex-col gap-6 overflow-y-auto p-5 short:gap-4 short:p-3 tight:p-2"
+          >
+            <div className="flex flex-col gap-3">
+              <CardHead title="Bibles" count={bibles.length} />
+              {bibles.length === 0 ? (
+                <p className="text-sm text-text-2">Looking for the Bibles on this computer…</p>
+              ) : (
+                <RadioGroup
+                  aria-label="Bible Hark finds verses in"
+                  value={String(active)}
+                  onValueChange={(v) => void chooseTranslation(Number(v))}
+                  className="grid grid-cols-3 gap-2.5 p-0.5"
+                >
+                  {bibles.map((t) => (
+                    <label
+                      key={t.id}
+                      htmlFor={`bible-${t.id}`}
+                      data-chosen={t.id === active}
+                      className={cn(
+                        "flex min-w-0 cursor-pointer flex-col gap-1 rounded-tile bg-raised p-4 tight:p-3",
+                        t.id === active && "ring-[1.5px] ring-sel-edge",
+                      )}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-display text-3xl leading-none font-semibold short:text-2xl">
+                          {t.abbreviation}
+                        </span>
+                        <RadioGroupItem id={`bible-${t.id}`} value={String(t.id)} />
+                      </span>
+                      <span className="truncate text-compact text-text-2">{t.title}</span>
+                      <span className="mt-2 text-compact text-text-3 tight:mt-1">
+                        {t.id === active ? "Hark uses this one" : "Installed"}
+                      </span>
+                    </label>
+                  ))}
+                </RadioGroup>
+              )}
+            </div>
+            <div className="flex flex-col gap-3">
+              <CardHead title="Hymnals" count={books.length} />
+              {books.length === 0 ? (
+                <p className="text-sm text-text-2">Looking for the hymnals on this computer…</p>
+              ) : (
+                <ul className="grid grid-cols-2 gap-2.5">
+                  {books.map((h) => (
+                    <li
+                      key={h.slug}
+                      className="flex min-w-0 flex-col gap-1 rounded-tile bg-raised p-4 tight:p-3"
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate font-display text-2xl leading-tight font-semibold">
+                          {h.name}
+                        </span>
+                        <CheckIcon aria-hidden className="size-4 shrink-0 text-text-2" />
+                      </span>
+                      <span className="text-compact text-text-2">
+                        {h.songCount === 1 ? "1 hymn" : `${h.songCount} hymns`}
+                      </span>
+                      <span className="mt-2 text-compact text-text-3 tight:mt-1">
+                        {h.builtin ? "Built in" : "Added"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </section>
+      }
+    />
+  )
+}
+
+/** What each tile on the Keys step shows. */
+const TILE_INFO: Record<Tile, { keys: Array<ActionId | "take">; title: string; detail: string }> = {
+  take: { keys: ["take"], title: "Show", detail: "Preview goes on screen" },
+  blank: { keys: ["blank"], title: "Blank", detail: "Press again to bring it back" },
+  heard: { keys: ["showHeard"], title: "Show what Hark heard", detail: "From the card at the top" },
+  preview: {
+    keys: ["prevSlide", "nextSlide"],
+    title: "Step through Preview",
+    detail: "The parts of what's cued",
+  },
+  screen: {
+    keys: ["livePrev", "liveNext"],
+    title: "Step through On screen",
+    detail: "What the room sees",
+  },
+  schedule: {
+    keys: ["prevItem", "nextItem"],
+    title: "Schedule",
+    detail: "Cue the previous or next item",
+  },
+  findSong: { keys: ["findSong"], title: "Hymns and songs", detail: "Find one from anywhere" },
+  openBible: { keys: ["openBible"], title: "Bible", detail: "Open it from anywhere" },
+  openLibrary: { keys: ["openLibrary"], title: "Library", detail: "Songs, media and slides" },
+}
+
+/** Whether a key press lands on a control that uses it, so practice leaves it alone. */
+function controlKeeps(e: KeyboardEvent): boolean {
+  const t = e.target instanceof Element ? e.target : null
+  if (t?.closest("input, textarea, select, [contenteditable='true']")) return true
+  const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+  return plain && (e.key === " " || e.key === "Enter") && !!t?.closest("button, a, [role='radio']")
+}
+
+function KeysStep() {
+  const [p, setP] = useState(PRACTICE)
+  const bindings = useBindings()
+
+  // The app's own keys are quiet while setup shows, so the step hears them
+  // first, on the way down, and keeps them from anything else.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Tab" || e.key === "Escape" || controlKeeps(e)) return
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      const key: PracticeKey | null =
+        plain && (e.key === " " || e.key === "Enter") ? "take" : matchAction(bindings, e)
+      if (!key) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.repeat && (key === "take" || key === "blank")) return
+      setP((s) => press(s, key))
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [bindings])
+
+  const next = TILES.find((t) => !p.tried.has(t))
+  const onScreen = screenPart(p)
+  return (
+    <Layout
+      n={4}
+      title="Learn the keys"
+      intro="These keys run most of a service. Press each one and watch it work. This is practice, so nobody else sees it."
+      back="library"
+      action={
+        <Button size="lg" className="short:h-10" onClick={() => setup.goto("try")}>
+          Continue
+        </Button>
+      }
+      card={
+        <section
+          data-slot="first-launch-card"
+          className={cn(CARD, "gap-5 short:gap-3 tight:gap-2.5")}
+        >
+          <Glow />
+          <div className="flex items-start justify-between gap-6">
+            <div className="flex min-w-0 flex-col gap-1">
+              <h3 className="font-display text-3xl leading-tight font-semibold short:text-2xl">
+                Press each key
+              </h3>
+              <p className="text-sm text-text-2">The practice screen shows what each one does.</p>
+              <p data-slot="keys-tried" className="mt-2 text-sm font-semibold short:mt-1">
+                {p.tried.size} of {TILES.length} tried
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-3">
+              <Monitor slot="practice-preview" label="Preview" text={previewPart(p)} />
+              <Monitor
+                slot="practice-screen"
+                label="Practice screen"
+                text={p.blank ? "Blank" : (onScreen ?? "Nothing yet")}
+                dim={p.blank || onScreen === null}
+              />
+            </div>
+          </div>
+          <p aria-live="polite" className="sr-only" data-slot="keys-said">
+            {p.said}
+          </p>
+          <ul className="grid min-h-0 grid-cols-3 gap-2.5 tight:gap-2">
+            {TILES.map((t) => (
+              <KeyTile key={t} tile={t} tried={p.tried.has(t)} next={t === next} />
+            ))}
+          </ul>
+        </section>
+      }
+      below={
+        <p className="px-2 text-sm text-on-canvas-muted">
+          Press {formatBinding(bindings.help)} any time to see every key. You can change them in
+          Settings, under Shortcuts.
+        </p>
+      }
+    />
+  )
+}
+
+/** Preview or the practice screen, shown small. Neither is the room. */
+function Monitor({
+  slot,
+  label,
+  text,
+  dim = false,
+}: {
+  slot: string
+  label: string
+  text: string
+  dim?: boolean
+}) {
+  return (
+    <div className="flex w-36 flex-col gap-1.5 short:w-32">
+      <span className="text-compact text-text-2">{label}</span>
+      <span
+        data-slot={slot}
+        className={cn(
+          "flex h-20 items-center justify-center rounded-md border border-hairline bg-ink px-2 text-center font-display text-lg leading-tight font-semibold short:h-14 short:text-base",
+          dim && "text-text-3",
+        )}
+      >
+        {text}
+      </span>
+    </div>
+  )
+}
+
+function KeyTile({ tile, tried, next }: { tile: Tile; tried: boolean; next: boolean }) {
+  const bindings = useBindings()
+  const info = TILE_INFO[tile]
+  // Each key as its keycaps, so "Ctrl K" is two caps and ← is one.
+  const caps = info.keys.flatMap((id) =>
+    id === "take" ? ["Space"] : formatBinding(bindings[id]).split(" "),
+  )
+  return (
+    <li
+      data-tile={tile}
+      data-tried={tried}
+      className={cn(
+        "flex min-w-0 flex-col gap-3 rounded-tile bg-raised p-4 short:gap-2 short:p-3",
+        next && "ring-[1.5px] ring-sel-edge",
+      )}
+    >
+      <span className="flex items-center gap-1.5">
+        {caps.map((c, i) => (
+          <kbd
+            key={i}
+            className="flex h-8 min-w-8 items-center justify-center rounded-md bg-ink px-2 font-sans text-sm font-semibold short:h-7 short:min-w-7"
+          >
+            {c}
+          </kbd>
+        ))}
+        {tried && <CheckIcon aria-label="Tried" className="ml-auto size-4 text-text-2" />}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-semibold">{info.title}</span>
+        <span className="truncate text-compact text-text-2">
+          {next ? "Try it now" : info.detail}
+        </span>
+      </span>
+    </li>
+  )
+}
+
+/** How long Hark listens with nothing heard before Try it says so. */
 const NOTHING_HEARD_MS = 15_000
 
-/** The words Hark heard since step 3 began, newest last. */
+/** The words Hark heard since Try it began, newest last. */
 function useWordsHeard(): string {
   const from = useSetup((s) => s.from)
   return useTranscriptStore((s) =>
@@ -679,154 +1132,237 @@ function useNothingHeard(listening: boolean, heard: boolean): boolean {
   return waiting && fired === since
 }
 
+/** The most of what Hark heard that Try it shows, from the end. */
 const CLIP = 150
 
 function TryStep() {
   const starting = useSetup((s) => s.starting)
   const listening = useSetup((s) => s.listening)
+  const waiting = useSetup((s) => s.waitingForModel)
   const error = useSetup((s) => s.error)
   const found = useSetup((s) => s.found)
   const offline = useSetup((s) => s.offline)
+  const from = useSetup((s) => s.from)
+  const mic = useMicName()
   const words = useWordsHeard()
-  const nothing = useNothingHeard(listening, words !== "" || found !== null)
-  const newest = useTranscriptStore((s) => {
-    const seg = s.segments.length > useSetup.getState().from ? s.segments.at(-1) : null
-    return seg ?? null
-  })
+  const quiet = useNothingHeard(listening, words !== "" || found !== null)
+  // The speed check already said words would come late here, so no words yet
+  // is that, not a mic fault.
+  const slow = useSpeechModel((s) => (s.check?.verdict === "too_slow" ? s.check : null))
+  const newest = useTranscriptStore((s) => (s.segments.length > from ? s.segments.at(-1) : null))
 
-  const quiet = nothing && !found
   return (
-    <Pane
-      n={3}
-      title="Say a verse out loud"
-      intro="Read one aloud, the way a preacher would. Hark should find it within a few seconds."
-      footer={
-        <>
-          <BackButton to="speech" />
-          {error ? (
-            <Button size="lg" className="short:h-10" onClick={() => void setup.listen()}>
-              Try again
-            </Button>
-          ) : quiet ? (
-            <Button size="lg" className="short:h-10" onClick={() => closeCard(() => setup.hide())}>
-              Open Hark anyway
-            </Button>
-          ) : (
-            <Button size="lg" className="short:h-10" disabled={!listening} onClick={openHark}>
-              {starting ? "Starting…" : "Open Hark"}
-            </Button>
-          )}
-        </>
+    <Layout
+      n={5}
+      title="Try it. Say a verse out loud."
+      intro="Read a verse, or just say “John 3:16”. Hark finds it and puts it in Preview. Nothing goes on screen until you press Show."
+      back="keys"
+      action={
+        error ? (
+          <Button size="lg" className="short:h-10" onClick={() => void setup.listen()}>
+            Try again
+          </Button>
+        ) : quiet || waiting ? (
+          // Once Hark is listening, setup is done even with no words yet, so
+          // this leaves like Open Hark, into the tour.
+          <Button
+            size="lg"
+            className="short:h-10"
+            onClick={listening ? openHark : () => closeCard(() => setup.hide())}
+          >
+            Open Hark anyway
+          </Button>
+        ) : (
+          <Button size="lg" className="short:h-10" disabled={!listening} onClick={openHark}>
+            {starting ? "Starting…" : "Open Hark"}
+          </Button>
+        )
       }
-    >
-      {/* Polite, and always there, so the reason is read when it appears. The
-          assertive alert is kept for crashes and a lost screen. */}
-      <div role="status" data-slot="setup-error">
-        {error && (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-warning">
-            <TriangleAlertIcon className="size-4 shrink-0" aria-hidden />
-            <span>{error}</span>
-            {offline && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setup.useKey()
-                  setup.goto("speech")
-                }}
-              >
-                Use a key instead
-              </Button>
+      card={
+        <section data-slot="first-launch-card" className={cn(CARD, "gap-5 short:gap-3")}>
+          <Glow />
+          {/* Polite, and always there, so the reason is read when it appears. The
+              assertive alert is kept for crashes and a lost screen. */}
+          <div role="status" data-slot="setup-error" className="empty:hidden">
+            {error && (
+              <div className="flex flex-col items-start gap-3">
+                <p className="flex items-start gap-2 text-base text-warning">
+                  <TriangleAlertIcon className="mt-1 size-4 shrink-0" aria-hidden />
+                  <span>{error}</span>
+                </p>
+                {offline && <UseKeyInstead />}
+              </div>
             )}
-          </p>
-        )}
-      </div>
-      {!error && (
-        <>
-          <div className="grid gap-4 md:grid-cols-2 tight:gap-3">
-            <section
-              aria-label="What Hark hears"
-              className="flex min-h-48 flex-col gap-4 rounded-tile bg-control p-5 short:min-h-40 short:p-4 tight:min-h-0 tight:gap-2 tight:p-3"
-            >
-              <MicMeter
-                small
-                words={{
-                  hearing: "Hearing",
-                  quiet: quiet ? "Not hearing anything" : starting ? "Starting" : "Listening",
-                  quietWarns: quiet,
-                }}
-              />
-              <p
-                className={cn(
-                  "text-lg leading-snug font-semibold tight:text-base",
-                  words ? "text-text" : "text-text-3",
-                )}
-              >
-                {words
-                  ? `“${words.length > CLIP ? `…${words.slice(-CLIP)}` : words}”`
-                  : "Waiting for words…"}
-              </p>
-              <p aria-live="polite" className="sr-only" data-heard-phrase>
-                {newest && <span key={newest.id}>{newest.text}</span>}
-              </p>
-              <p className="mt-auto text-compact text-text-3 cramped:hidden">
-                Try another: Psalm 23, or “the Lord is my shepherd”.
-              </p>
-            </section>
-            {quiet ? <NothingHeard /> : <Found />}
           </div>
-          {quiet ? <StillNothing /> : found && <HeardSample />}
-          <p className="text-sm text-text-2">
-            {quiet
-              ? "You can open Hark now and check the microphone in Settings."
-              : "Nothing goes on screen until you press Show."}
-          </p>
-        </>
-      )}
-    </Pane>
+          {waiting && !error && <ModelWait />}
+          {!error && !waiting && (
+            <>
+              <div className="flex flex-col gap-3 border-b border-hairline pb-5 short:gap-2 short:pb-3">
+                <div className="flex items-center justify-between gap-4">
+                  <MicMeter
+                    small
+                    words={{
+                      hearing: "Hearing you",
+                      quiet: quiet ? "Not hearing anything" : starting ? "Starting" : "Listening",
+                      quietWarns: quiet,
+                    }}
+                  />
+                  <span className="truncate text-sm text-text-2">{mic}</span>
+                </div>
+                <p
+                  className={cn(
+                    "line-clamp-2 text-xl leading-snug short:text-lg",
+                    words ? "text-text" : "text-text-3",
+                  )}
+                >
+                  {words
+                    ? `“${words.length > CLIP ? `…${words.slice(-CLIP)}` : words}”`
+                    : "Waiting for words…"}
+                </p>
+                <p aria-live="polite" className="sr-only" data-heard-phrase>
+                  {newest && <span key={newest.id}>{newest.text}</span>}
+                </p>
+              </div>
+              {quiet && !found ? (
+                offline && slow ? (
+                  <SlowWords seconds={slow.phraseSeconds} />
+                ) : (
+                  <NothingHeard />
+                )
+              ) : (
+                <Found />
+              )}
+            </>
+          )}
+        </section>
+      }
+    />
   )
 }
 
-/** The verse Hark found, or what it is waiting for. */
+/** Back to Hearing with a key, for when speech on this computer can't start. */
+function UseKeyInstead() {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() => {
+        setup.useKey()
+        setup.goto("speech")
+      }}
+    >
+      Use a key instead
+    </Button>
+  )
+}
+
+/** The model is still downloading, and Try it listens as soon as it lands. */
+function ModelWait() {
+  const received = useSpeechModel((s) => s.received ?? 0)
+  const bytes = useSpeechModel((s) => s.status?.bytes ?? 0)
+  const verifying = useSpeechModel((s) => s.verifying)
+  const pct = bytes > 0 ? Math.min(100, Math.round((received / bytes) * 100)) : 0
+  return (
+    <div data-slot="setup-model-wait" className="flex flex-col items-start gap-3 py-4">
+      <h3 className="font-display text-3xl leading-tight font-semibold">Almost there</h3>
+      <p className="text-sm text-text-2">
+        The speech model is still downloading. Hark starts listening as soon as it lands.
+      </p>
+      <div className="flex w-full flex-col gap-2">
+        <span className="text-compact text-text-2">
+          {verifying ? "Checking the download…" : `${megabytes(received)} of ${megabytes(bytes)}`}
+        </span>
+        <div
+          role="progressbar"
+          aria-label="Speech model download"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          className="h-1.5 overflow-hidden rounded-full bg-control-hover"
+        >
+          <div className="h-full bg-text-2" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+      <UseKeyInstead />
+    </div>
+  )
+}
+
+/** The verse Hark found, or what it is waiting for, beside Preview. */
 function Found() {
   const found = useSetup((s) => s.found)
-  const abbreviation = useBibleStore(
-    (s) => s.translations.find((t) => t.id === found?.translation_id)?.abbreviation,
+  const title = useBibleStore(
+    (s) => s.translations.find((t) => t.id === found?.translation_id)?.title,
   )
-  if (!found) {
-    return (
+  // Practice only: Show here changes nothing but this box.
+  const [shown, setShown] = useState(false)
+  return (
+    <div className="grid min-h-0 grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-6 short:gap-4">
       <section
         role="status"
-        className="flex min-h-48 flex-col gap-1.5 rounded-tile bg-control p-5 text-text-3 short:min-h-40 short:p-4 tight:min-h-0 tight:p-3"
+        data-slot={found ? "setup-found" : undefined}
+        className="flex flex-col gap-1.5"
       >
-        <p className="flex items-center gap-2 text-compact">
-          <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-          Waiting for a verse
-        </p>
-        <p className="text-sm">When Hark finds one, it shows up here.</p>
+        {found ? (
+          <>
+            <p className="flex items-center gap-2 text-sm font-semibold text-hear">
+              <BookOpenIcon className="size-4" aria-hidden />
+              Hark found it
+            </p>
+            <p className="font-display text-4xl leading-tight font-semibold text-balance short:text-3xl">
+              {bareRef(found.verse_ref)}
+            </p>
+            {title && <p className="text-sm text-text-2">{title}</p>}
+            <Button
+              variant="secondary"
+              className="mt-auto self-start"
+              disabled={shown}
+              onClick={() => setShown(true)}
+            >
+              <PlayIcon />
+              {shown ? "Shown" : "Show"}
+            </Button>
+            <p className="text-compact text-text-3">
+              Setup uses a practice screen. In Hark, the verse also waits in Heard today.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="flex items-center gap-2 text-sm text-text-2">
+              <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+              Waiting for a verse
+            </p>
+            <p className="text-sm text-text-3">When Hark finds one, it shows up here.</p>
+            <p className="mt-auto text-compact text-text-3">
+              Try another: Psalm 23, or “the Lord is my shepherd”.
+            </p>
+          </>
+        )}
       </section>
-    )
-  }
-  return (
-    <section
-      role="status"
-      data-slot="setup-found"
-      className="flex min-h-48 flex-col gap-2 rounded-tile bg-control p-5 ring-2 ring-action short:min-h-40 short:p-4 tight:min-h-0 tight:gap-1 tight:p-3"
-    >
-      <p className="flex items-center gap-2 text-compact text-action">
-        <CircleCheckIcon className="size-4" aria-hidden />
-        Hark found it
-      </p>
-      <p className="font-display text-3xl leading-tight font-semibold tight:text-2xl">
-        {bareRef(found.verse_ref)}
-      </p>
-      <p className="line-clamp-4 text-sm text-text-2 tight:line-clamp-3 cramped:line-clamp-2">
-        {found.verse_text}
-      </p>
-      <p className="mt-auto text-compact text-text-3">
-        {abbreviation ? `${abbreviation} · waiting` : "Waiting"} for you in Heard today
-      </p>
-    </section>
+      <div className="flex min-h-0 flex-col gap-2">
+        <p className="text-sm">
+          <span className="font-semibold">{shown ? "Practice screen" : "Preview"}</span>
+          <span className="ml-2 text-text-2">
+            {shown ? "Nobody else sees it" : "Only you can see this"}
+          </span>
+        </p>
+        <div
+          data-slot="setup-preview"
+          className="flex aspect-video max-h-64 min-h-0 flex-col items-center justify-center gap-3 overflow-hidden rounded-md border border-hairline bg-ink px-8 text-center short:max-h-44"
+        >
+          {found ? (
+            <>
+              <p className="line-clamp-4 text-base leading-snug short:line-clamp-3 short:text-sm">
+                {found.verse_text}
+              </p>
+              <p className="text-compact font-semibold text-text-2">{found.verse_ref}</p>
+            </>
+          ) : (
+            <p className="text-sm text-text-3">Empty</p>
+          )}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -837,70 +1373,53 @@ function bareRef(reference: string): string {
 
 function NothingHeard() {
   return (
-    <section
-      role="status"
-      className="flex min-h-48 flex-col items-start gap-2 rounded-tile bg-control p-5 short:min-h-40 short:p-4 tight:min-h-0 tight:gap-1 tight:p-3"
-    >
+    <section role="status" className="flex flex-col items-start gap-2">
       <p className="flex items-center gap-2 text-compact text-warning">
         <TriangleAlertIcon className="size-4" aria-hidden />
         Nothing heard for 15 seconds
       </p>
-      <p className="font-display text-3xl leading-tight font-semibold tight:text-2xl">
-        Hark can't hear you
-      </p>
+      <p className="font-display text-3xl leading-tight font-semibold">Hark can't hear you</p>
       <p className="text-sm text-text-2">
-        Check that the mic is plugged in and turned on. The bar on the left should move when you
-        speak.
+        Check that the mic is plugged in and turned on, and that the bar moves when you speak. If it
+        moves but no words appear, speak a little closer and read slowly.
       </p>
-      <Button variant="secondary" size="sm" className="mt-auto" onClick={() => setup.goto("mic")}>
-        <ArrowLeftIcon />
+      <Button variant="secondary" size="sm" className="mt-2" onClick={() => setup.goto("mic")}>
+        <ChevronLeftIcon />
         Check the microphone
       </Button>
     </section>
   )
 }
 
-function StillNothing() {
+/** No words yet on a computer the speed check found too slow for Whisper. */
+function SlowWords({ seconds }: { seconds: number | null }) {
   return (
-    <section className="flex flex-col gap-1.5 rounded-tile bg-control p-5 short:p-4 tight:gap-1 tight:p-3">
-      <h3 className="text-compact font-semibold">Still nothing?</h3>
-      <p className="text-sm text-text-2">
-        If the bar stays flat, go back to step 1 and pick another mic. If it moves but no words
-        appear, speak a little closer and read slowly.
+    <section role="status" className="flex flex-col items-start gap-2">
+      <p className="flex items-center gap-2 text-compact text-warning">
+        <TriangleAlertIcon className="size-4" aria-hidden />
+        No words yet
       </p>
-    </section>
-  )
-}
-
-/**
- * How the verse looks in Heard today. A picture only: Show here must not put
- * anything on screen during setup, so it is plain text, out of the tab order
- * and hidden from screen readers.
- */
-function HeardSample() {
-  const found = useSetup((s) => s.found)
-  const abbreviation = useBibleStore(
-    (s) => s.translations.find((t) => t.id === found?.translation_id)?.abbreviation,
-  )
-  if (!found) return null
-  return (
-    <div
-      data-slot="setup-sample"
-      className="flex flex-col gap-2 rounded-tile bg-control p-4 tight:gap-1.5 tight:p-3"
-    >
-      <p className="text-compact text-text-2">In Hark, it waits in Heard today</p>
-      <div
-        aria-hidden="true"
-        className="flex items-center gap-4 rounded-2xl bg-control-hover px-4 py-3 select-none tight:py-2"
+      <p className="font-display text-3xl leading-tight font-semibold">
+        Words are slow on this computer
+      </p>
+      <p className="text-sm text-text-2">
+        {seconds === null
+          ? "Speech on this computer is too slow here, so words may take a long time to show up."
+          : `Each phrase takes about ${Math.round(seconds)} seconds to turn into words here, so they may take a long time to show up.`}{" "}
+        Deepgram is much quicker.
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="mt-2"
+        onClick={() => {
+          setup.useKey()
+          setup.goto("speech")
+        }}
       >
-        <span className="font-display text-xl font-semibold whitespace-nowrap">
-          {bareRef(found.verse_ref)}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-sm text-text-2">{found.verse_text}</span>
-        {abbreviation && <span className="text-compact text-text-3">{abbreviation}</span>}
-        <span className="rounded-full bg-surface px-4 py-1.5 text-sm font-semibold">Show</span>
-      </div>
-    </div>
+        Use Deepgram instead
+      </Button>
+    </section>
   )
 }
 
@@ -920,7 +1439,7 @@ function TourOffer() {
             Hark is set up
           </h2>
           <p id="tour-offer-ask" className="text-compact text-text-2">
-            {blocked ?? "Want a short walk around the live screen? About two minutes."}
+            {blocked ?? "Want a short walk around the live screen? Six stops, about a minute."}
           </p>
         </div>
         {/* Focus lands on Not now after setup, so the buttons carry the offer. */}

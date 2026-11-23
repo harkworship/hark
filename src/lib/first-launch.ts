@@ -2,53 +2,57 @@ import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { refreshDevices } from "@/lib/settings-dialog"
+import { useSpeechModel } from "@/lib/speech-model"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DetectionResult } from "@/types"
 
 /**
- * First launch setup: a welcome, then three steps. Choose a mic, choose where
- * speech becomes words, and try it by saying a verse. A fresh install has no
+ * First launch setup: a welcome, then five steps. Choose a mic, choose how
+ * Hark hears, see the Bibles and hymnals it has, practise the keys, and try
+ * it by saying a verse. A fresh install has no
  * mic chosen and no Deepgram key, so it starts with `setupDone` off. Settings
  * hydration turns it on for a copy of Hark that had either before setup
  * existed. Setup is done for good the first time Hark really listens, from
  * here or from anywhere else: the speech service connected and the mic sent
- * audio (see `transcription.ready`). That can happen while step 3 is still on
- * screen, so the screens stay until the operator opens Hark.
+ * audio (see `transcription.ready`). That can happen while the last step is still
+ * on screen, so the screens stay until the operator opens Hark.
  */
-export type SetupStage = "welcome" | "mic" | "speech" | "try"
+export type SetupStage = "welcome" | "mic" | "speech" | "library" | "keys" | "try"
 
-/** The screens in order. The rail marks the steps before the current one done. */
-export const STAGES: SetupStage[] = ["welcome", "mic", "speech", "try"]
+/** The screens in order. The step bar marks the steps before the current one done. */
+export const STAGES: SetupStage[] = ["welcome", "mic", "speech", "library", "keys", "try"]
 
 interface SetupState {
   stage: SetupStage
   /** Step 1 is open, with the mic list and the level bar. */
   choosingMic: boolean
-  /** Speech on this computer is chosen for step 2, instead of a key. */
+  /** Speech on this computer is chosen for Hearing, instead of a key. */
   offline: boolean
   /** Step 2 was shown, so its default is not picked again. */
   speechShown: boolean
   /** Put away until Hark next starts. */
   hidden: boolean
-  /** The operator opened Hark from step 3, so the tour can be offered. */
+  /** The operator opened Hark from Try it, so the tour can be offered. */
   finished: boolean
   /** Step 3 has started listening, so the screens stay even once setup is done. */
   running: boolean
-  /** Hark is starting to listen for step 3. */
+  /** Hark is starting to listen for Try it. */
   starting: boolean
   /** Step 3 is listening: the speech service connected and the mic sent audio. */
   listening: boolean
+  /** The last step waits for the speech model to finish downloading before it listens. */
+  waitingForModel: boolean
   /** Why Hark couldn't start listening, said for the operator. */
   error: string | null
-  /** When step 3 began listening, so only what Hark heard since counts. */
+  /** When Try it began listening, so only what Hark heard since counts. */
   since: number
-  /** How many phrases were in the transcript before step 3 began. */
+  /** How many phrases were in the transcript before Try it began. */
   from: number
-  /** The first verse Hark detected in step 3. */
+  /** The first verse Hark detected in Try it. */
   found: DetectionResult | null
-  /** The session step 3 started, so only that one is stopped on the way out. */
+  /** The session Try it started, so only that one is stopped on the way out. */
   origin: number | null
 }
 
@@ -62,6 +66,7 @@ const START: SetupState = {
   running: false,
   starting: false,
   listening: false,
+  waitingForModel: false,
   error: null,
   since: 0,
   from: 0,
@@ -73,7 +78,7 @@ export const useSetup = create<SetupState>(() => START)
 
 /**
  * Setup shows until the operator opens Hark or puts it away for now. A copy
- * of Hark that was set up before shows nothing, unless step 3 is running.
+ * of Hark that was set up before shows nothing, unless Try it is running.
  */
 export function setupShowing(): boolean {
   const s = useSetup.getState()
@@ -96,6 +101,22 @@ export function speechReady(
   oldProcessor: boolean,
 ): boolean {
   return offline ? modelReady && !oldProcessor : deepgramApiKey !== null
+}
+
+/**
+ * Whether the Hearing step can move on. Speech on this computer can while its
+ * model downloads, since the download carries on and the last step waits for
+ * it. A download that stopped part way can't, nor can an old processor.
+ */
+export function speechCanContinue(
+  deepgramApiKey: string | null,
+  offline: boolean,
+  modelReady: boolean,
+  downloading: boolean,
+  oldProcessor: boolean,
+): boolean {
+  if (!offline) return deepgramApiKey !== null
+  return !oldProcessor && (modelReady || downloading)
 }
 
 /**
@@ -154,10 +175,40 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
   return why
 }
 
-/** Numbers each try at step 3, so one the operator left is dropped when it replies. */
+/** Numbers each try at Try it, so one the operator left is dropped when it replies. */
 let attempt = 0
 
-/** Stop the session step 3 started, if it is still the one running. */
+/** Stops watching the speech model download for the last step. */
+let stopWaiting: (() => void) | null = null
+
+function unwait(): void {
+  stopWaiting?.()
+  stopWaiting = null
+}
+
+const MODEL_STOPPED =
+  "The speech model stopped downloading. Go back to Hearing to start it again, or use a Deepgram key."
+
+/**
+ * The model is still downloading. The last step says so and listens once it
+ * lands. A download that stops or fails first leaves the reason instead.
+ */
+function waitForModel(): void {
+  unwait()
+  useSetup.setState({ waitingForModel: true, starting: false, listening: false, error: null })
+  stopWaiting = useSpeechModel.subscribe((m) => {
+    if (m.status?.ready) {
+      unwait()
+      useSetup.setState({ waitingForModel: false })
+      void setup.listen()
+    } else if (m.received === null) {
+      unwait()
+      useSetup.setState({ waitingForModel: false, error: MODEL_STOPPED })
+    }
+  })
+}
+
+/** Stop the session Try it started, if it is still the one running. */
 function stopOurs(): void {
   const mine = useSetup.getState().origin
   if (mine === null) return
@@ -166,7 +217,7 @@ function stopOurs(): void {
   }
 }
 
-/** The first detection heard since step 3 began listening. */
+/** The first detection heard since Try it began listening. */
 function firstHeard(): DetectionResult | null {
   const { since } = useSetup.getState()
   const { detections, heardAt } = useDetectionStore.getState()
@@ -182,13 +233,20 @@ useDetectionStore.subscribe(() => {
 })
 
 export const setup = {
-  /** Go to a screen. Step 1 checks the mic, and step 3 listens. */
+  /** Go to a screen. The mic step checks the mic, and Try it listens. */
   goto(stage: SetupStage) {
     const s = useSetup.getState()
     if (s.stage === "try" && stage !== "try") {
       attempt++
+      unwait()
       stopOurs()
-      useSetup.setState({ starting: false, listening: false, error: null, found: null })
+      useSetup.setState({
+        starting: false,
+        listening: false,
+        waitingForModel: false,
+        error: null,
+        found: null,
+      })
     }
     const patch: Partial<SetupState> = { stage, choosingMic: stage === "mic" }
     if (stage === "speech" && !s.speechShown) {
@@ -201,13 +259,13 @@ export const setup = {
     if (stage === "try") void setup.listen()
   },
 
-  /** Whisper needs no key, so it also completes step 2. */
+  /** Whisper needs no key, so it also completes Hearing. */
   useOffline() {
     useSettingsStore.getState().setSttProvider("whisper")
     useSetup.setState({ offline: true, speechShown: true, error: null })
   },
 
-  /** Back to step 2 with a key, as when Whisper isn't in this copy of Hark. */
+  /** Back to Hearing with a key, as when Whisper isn't in this copy of Hark. */
   useKey() {
     useSetup.setState({ offline: false, speechShown: true, error: null })
   },
@@ -223,20 +281,26 @@ export const setup = {
     transcription.releaseErrors()
   },
 
-  /** Leave step 3 with Hark listening, so the verse it found waits in Heard today. */
+  /** Leave Try it with Hark listening, so the verse it found waits in Heard today. */
   open() {
     useSetup.setState({ finished: true, choosingMic: false })
   },
 
   /**
-   * Step 3: speech goes to the service set up in step 2, and Hark starts
+   * Try it: speech goes to the service chosen in Hearing, and Hark starts
    * listening. The start command returns before the speech service connects
    * and before the mic sends audio, so setup waits for both. Setup is done
    * only then. If it can't start, or the service or the mic fails or doesn't
-   * answer first, step 3 stays with the reason, said there and only there.
+   * answer first, Try it stays with the reason, said there and only there.
    */
   async listen() {
     if (useSetup.getState().starting) return
+    const model = useSpeechModel.getState()
+    if (useSetup.getState().offline && !model.status?.ready && model.received !== null) {
+      attempt++
+      waitForModel()
+      return
+    }
     const mine = ++attempt
     const settings = useSettingsStore.getState()
     if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
@@ -252,7 +316,7 @@ export const setup = {
     await transcription.start({ ownErrors: true })
     // The operator went back while Hark started. Going back had no session to
     // stop yet, so the one this start made is stopped now, unless they are
-    // back on step 3 and its new try uses it.
+    // back on Try it and its new try uses it.
     if (mine !== attempt) {
       const away = useSetup.getState().stage !== "try"
       if (away && useTranscriptStore.getState().isTranscribing) void transcription.stop()
@@ -279,6 +343,7 @@ export const setup = {
   /** Back to the start, for tests. */
   reset() {
     attempt++
+    unwait()
     useSetup.setState(START)
   },
 }

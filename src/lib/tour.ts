@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import { island, useIsland } from "@/engine/island"
 import { keepFocus } from "@/engine/keymap"
-import { PIECE_NAME } from "@/desks/model"
+import { PIECE_NAME, altKey, type PieceId } from "@/desks/model"
 import { setup } from "@/lib/first-launch"
 import { keyLabel } from "@/lib/hotkeys-live"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -15,90 +15,94 @@ import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
  */
 export interface TourStep {
   id: string
-  /** The part to point at. A step whose part isn't on screen is left out. */
-  target: string
+  /** The parts to point at, ringed as one. Null sits in the middle of the screen. */
+  target: string[] | null
   title: string
-  /** A function when the text names a key the operator can change. */
-  body: string | (() => string)
+  body: string
+  /** The keys for this part, a row each, read live so a changed key shows as changed. */
+  keys?: () => TourKeys[]
   /** Shown in the middle of the screen when its part isn't there, instead of left out. */
   keep?: boolean
 }
 
+export interface TourKeys {
+  /** Each key as it is labelled, such as "Ctrl K". */
+  keys: string[]
+  label: string
+}
+
+const piece = (id: PieceId) => `[data-piece="${id}"]`
+
 export const TOUR_STEPS: TourStep[] = [
   {
-    id: "top-bar",
-    target: '[data-slot="top-bar"]',
-    title: "The top bar",
-    body: "It stays put on every desk. Blank screen clears every screen at once, and Screens picks where things show.",
-  },
-  {
-    id: "island",
-    target: '[data-slot="island"]',
-    title: "The island",
-    body: "It says whether Hark is listening and what the room sees. When something needs you, like a lost mic or screen, it opens here.",
-  },
-  {
-    id: "desks",
-    target: "[data-desk-button]",
-    title: "Desks",
-    body: "A desk is a layout you make for part of the service. Switch between them here or with Alt+1 to Alt+9.",
-  },
-  {
     id: "schedule",
-    target: '[data-piece="schedule"]',
+    target: [piece("schedule")],
     title: PIECE_NAME.schedule,
     body: "Put scripture, songs and slides in the order you will use them.",
+    keys: () => [
+      {
+        keys: [keyLabel("prevItem"), keyLabel("nextItem")],
+        label: "Cue the previous or next item",
+      },
+    ],
   },
   {
     id: "preview",
-    target: '[data-piece="preview"]',
-    title: PIECE_NAME.preview,
-    body: "Check what comes next. Only you see it until you show it.",
-  },
-  {
-    id: "program",
-    target: '[data-piece="program"]',
-    title: PIECE_NAME.program,
-    body: "This is what the room sees right now.",
-  },
-  {
-    id: "slides",
-    target: '[data-piece="slides"]',
-    title: PIECE_NAME.slides,
-    body: () =>
-      `The parts of what is in Preview on the left, and of what is on screen on the right. ${keyLabel("prevSlide")} and ${keyLabel("nextSlide")} step Preview, ${keyLabel("livePrev")} and ${keyLabel("liveNext")} step the screen.`,
+    target: [piece("preview"), piece("program")],
+    title: `${PIECE_NAME.preview} and ${PIECE_NAME.program}`,
+    body: "Preview is yours alone. On screen is what the room sees. Nothing moves across until you show it.",
+    keys: () => [
+      { keys: ["Space"], label: "Show what's in Preview" },
+      { keys: [keyLabel("blank")], label: "Blank the screen, and again to bring it back" },
+    ],
   },
   {
     id: "heard",
-    target: '[data-piece="heard"]',
+    target: [piece("heard")],
     title: PIECE_NAME.heard,
-    body: "Verses Hark hears appear here. Press Present on a verse to put it straight on the room screen.",
+    body: "When Hark hears a verse, a hymn or a song, a card opens in the island at the top, and it lands here too.",
+    keys: () => [
+      { keys: [keyLabel("showHeard")], label: "Show what Hark just heard" },
+      { keys: [keyLabel("showTopHeard")], label: "Show the top of Heard today" },
+    ],
   },
   {
     id: "finder",
-    target: '[data-piece="search"]',
+    target: [piece("search")],
     title: "Find anything",
-    body: () =>
-      `Press ${keyLabel("findSong")} from anywhere to find a hymn or song, or ${keyLabel("openBible")} for the Bible. The search field on the desk finds media and slides too.`,
+    body: "Hymns, songs, the Bible, media and slides, each one key away.",
+    keys: () => [
+      { keys: [keyLabel("findSong")], label: "Hymns and songs" },
+      { keys: [keyLabel("openBible")], label: "The Bible" },
+      { keys: [keyLabel("openLibrary")], label: "The library" },
+    ],
     keep: true,
   },
   {
-    id: "summary",
-    target: '[data-piece="summary"]',
-    title: PIECE_NAME.summary,
-    body: "With Sermon on, Hark writes the main points as the preacher speaks. Reword or drop a point, save the summary, or send the points to Preview.",
+    id: "slides",
+    target: [piece("slides")],
+    title: PIECE_NAME.slides,
+    body: "The parts of what's in Preview on the left, and of what's on screen on the right.",
+    keys: () => [
+      { keys: [keyLabel("prevSlide"), keyLabel("nextSlide")], label: "Step through Preview" },
+      { keys: [keyLabel("livePrev"), keyLabel("liveNext")], label: "Step through On screen" },
+      {
+        keys: [keyLabel("firstSlide"), keyLabel("lastSlide")],
+        label: "First or last part on screen",
+      },
+    ],
   },
   {
-    id: "timer",
-    target: '[data-piece="timer"]',
-    title: PIECE_NAME.timer,
-    body: "It counts up from when Sermon starts listening and turns amber as the target you set comes near.",
-  },
-  {
-    id: "settings",
-    target: '[data-tour="settings"]',
-    title: "Settings",
-    body: "The mic, speech and keys live here. Help has the shortcuts and this tour again.",
+    id: "keys",
+    target: null,
+    title: "Every key, any time",
+    body: "You can change any key in Settings, under Shortcuts. This tour is in Help if you want it again.",
+    keys: () => [
+      { keys: [keyLabel("help")], label: "Show every key" },
+      { keys: [altKey("1–9").replace("+", " ")], label: "Switch desks" },
+      { keys: [keyLabel("editDesk")], label: "Edit the desk" },
+    ],
+    keep: true,
   },
 ]
 
@@ -106,6 +110,11 @@ export const TOUR_STEPS: TourStep[] = [
 function shown(selector: string): boolean {
   const el = document.querySelector(selector)
   return el !== null && el.getClientRects().length > 0
+}
+
+/** A step is on screen when any of its parts is. */
+export function stepShown(step: TourStep): boolean {
+  return step.target !== null && step.target.some(shown)
 }
 
 interface TourState {
@@ -156,7 +165,7 @@ export const tour = {
    */
   start(from?: HTMLElement | null, byKey = false): boolean {
     if (roomBusy() || urgent()) return false
-    const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
+    const steps = TOUR_STEPS.filter((s) => s.keep || stepShown(s))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
@@ -242,6 +251,13 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(n, Math.max(lo, hi)))
 }
 
+/** The window, and how far down the top bar reaches. Cards stay under it, clear of the island. */
+export interface View {
+  width: number
+  height: number
+  top?: number
+}
+
 /**
  * Where the card goes beside its part. Short parts like the top bar and its
  * buttons get it below. Tall pieces get it to the side, near their top, so
@@ -250,8 +266,9 @@ function clamp(n: number, lo: number, hi: number): number {
 export function placeCard(
   target: Box | null,
   card: { width: number; height: number },
-  view: { width: number; height: number },
+  view: View,
 ): Placement {
+  const ceiling = Math.max(MARGIN, view.top ?? 0)
   const middle = {
     left: (view.width - card.width) / 2,
     top: (view.height - card.height) / 2,
@@ -267,12 +284,12 @@ export function placeCard(
     const left = side === "left" ? target.left - GAP - card.width : right + GAP
     if (left < MARGIN || left + card.width > view.width - MARGIN) return null
     const at = target.height > card.height + 48 ? target.top + 56 : target.top + target.height / 2
-    const top = clamp(at - 40, MARGIN, view.height - card.height - MARGIN)
+    const top = clamp(at - 40, ceiling, view.height - card.height - MARGIN)
     return { left, top, side, arrow: clamp(at - top, 24, card.height - 24) }
   }
   const across = (side: "below" | "above"): Placement | null => {
     const top = side === "below" ? bottom + GAP : target.top - GAP - card.height
-    if (top < MARGIN || top + card.height > view.height - MARGIN) return null
+    if (top < ceiling || top + card.height > view.height - MARGIN) return null
     const at = target.left + target.width / 2
     const left = clamp(at - card.width / 2, MARGIN, view.width - card.width - MARGIN)
     return { left, top, side, arrow: clamp(at - left, 24, card.width - 24) }
@@ -281,5 +298,32 @@ export function placeCard(
   const order = tall
     ? [beside("left"), beside("right"), across("below"), across("above")]
     : [across("below"), across("above"), beside("left"), beside("right")]
-  return order.find((p) => p !== null) ?? middle
+  return order.find((p) => p !== null) ?? nearly(target, card, view, ceiling) ?? middle
+}
+
+/** How far a card may cover the edge of its part when no side has room. */
+const OVERLAP = 48
+
+/**
+ * No side has room, as with a wide part on a short screen. Below or above,
+ * pushed in from the window's edge, if that only covers a strip of the part's
+ * edge. The middle of the screen would cover the part itself.
+ */
+function nearly(
+  target: Box,
+  card: { width: number; height: number },
+  view: View,
+  ceiling: number,
+): Placement | null {
+  const bottom = target.top + target.height
+  const below = view.height - MARGIN - card.height
+  const above = ceiling
+  const at = target.left + target.width / 2
+  const left = clamp(at - card.width / 2, MARGIN, view.width - card.width - MARGIN)
+  const arrow = clamp(at - left, 24, card.width - 24)
+  const under = bottom - below
+  const over = above + card.height - target.top
+  if (under <= OVERLAP && under <= over) return { left, top: below, side: "below", arrow }
+  if (over <= OVERLAP) return { left, top: above, side: "above", arrow }
+  return null
 }

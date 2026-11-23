@@ -57,7 +57,7 @@ function TourCard() {
     <Card>
       <CardHead
         title="Take the tour again"
-        detail={`A short walk around the live screen. ${blocked ?? "About two minutes."}`}
+        detail={`A short walk around the live screen. ${blocked ?? "Six stops, about a minute."}`}
         aside={
           <Button
             variant="outline"
