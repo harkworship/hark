@@ -187,10 +187,9 @@ async fn wait_for_old_worker(
 /// What the operator hears when audio was lost, and how much. Whisper falls behind when the
 /// model is too slow, so it is told to pick a smaller one. Anything else means this computer
 /// was too busy: the capture was read late, or Deepgram's reader fell 10 s behind, which its
-/// socket writes, given up after 4 s, cannot cause alone. In whole seconds, so a trickle
-/// told each minute repeats the same text, which replaces the notice already up.
+/// socket writes, given up after 4 s, cannot cause alone. To the nearest second, at least one.
 fn audio_behind(whisper_fell_behind: bool, lost_ms: u64) -> String {
-    let seconds = lost_ms.div_ceil(1000);
+    let seconds = ((lost_ms + 500) / 1000).max(1);
     let (unit, was) = if seconds == 1 { ("second", "was") } else { ("seconds", "were") };
     if whisper_fell_behind {
         // Whisper reads nothing while a start waits for the last session's worker, so a
@@ -211,26 +210,33 @@ fn audio_behind(whisper_fell_behind: bool, lost_ms: u64) -> String {
 /// Less lost than this is a breath or a pause, not worth stopping the operator for. It is
 /// kept, never forgotten, so small losses add up until they are worth telling.
 const LOST_WORTH_TELLING_MS: u64 = 500;
-/// A loss is told once nothing more has been lost for this long, so one stall is one notice
+/// A loss this big is told as soon as it ends, however recent the last notice.
+const LOST_A_LOT_MS: u64 = 2000;
+/// A loss has ended once nothing more is lost for this long, so one stall is one notice
 /// that gives its whole length...
 const LOSS_ENDED: Duration = Duration::from_secs(2);
-/// ...or once it has gone on this long, so a loss that never stops is still told.
+/// ...or it is told once it has gone on this long, so a loss that never stops is still told,
+/// then once a minute while it goes on, and the rest as soon as it ends.
 const LOSS_TOO_LONG: Duration = Duration::from_secs(10);
-/// How long after one lost-audio notice the next can be told. What is lost meanwhile waits
-/// and is told with the next one, or when listening stops.
-const OVERFLOW_QUIET: Duration = Duration::from_secs(60);
+const LOSS_GOES_ON: Duration = Duration::from_secs(60);
+/// How long smaller losses wait after a notice, so a trickle is told every few minutes with
+/// what it added up to, not all service long. What waits is told when listening stops.
+const TRICKLE_QUIET: Duration = Duration::from_secs(300);
 
 /// Audio lost and not yet told: speech the full speech channel turned away, and frames the
 /// capture skipped, which are gone and so count whatever they held. Deepgram's channel
 /// fills only after a 10 s stall, so everything it turns away counts. Whisper's counts from
-/// its own gate, since quieter audio is mostly dropped there anyway.
+/// its own gate, since quieter audio is mostly dropped there anyway, but any frame turned
+/// away keeps the stall going, so a pause in the preacher's speech doesn't split it.
 struct Dropped {
     whisper: bool,
     speech_ms: u64,
     skipped_ms: u64,
-    /// When the current run of loss began, and when audio was last lost.
+    /// When the current run of loss began, when audio was last lost, and whether this run
+    /// has been told yet.
     run_began: Option<Instant>,
     last_lost: Option<Instant>,
+    run_told: bool,
     last_told: Option<Instant>,
 }
 
@@ -243,47 +249,53 @@ impl Dropped {
             skipped_ms: 0,
             run_began: None,
             last_lost: None,
+            run_told: false,
             last_told: None,
         }
     }
 
     /// Counts one frame: the ms the capture skipped before it, and the frame itself if the
-    /// full speech channel turned it away. Returns what to tell once enough is lost, the
-    /// loss has ended or gone on too long, and a minute has passed since the last notice.
+    /// full speech channel turned it away. Also called with neither while no frames arrive.
+    /// Returns what to tell, once enough is lost and the loss has ended or gone on too long.
     fn frame(
         &mut self,
         skipped_ms: u64,
         turned_away: Option<&AudioFrame>,
         now: Instant,
     ) -> Option<String> {
-        let level = |frame: &AudioFrame| hark_audio::meter::compute_level(&frame.samples).rms;
-        let voiced = turned_away
-            .is_some_and(|frame| !self.whisper || level(frame) >= hark_stt::WHISPER_VOICE_RMS);
-        let speech_ms = if voiced { hark_audio::FRAME_MS } else { 0 };
-        if speech_ms + skipped_ms > 0 {
-            self.speech_ms += speech_ms;
+        if turned_away.is_some() || skipped_ms > 0 {
+            let level = |frame: &AudioFrame| hark_audio::meter::compute_level(&frame.samples).rms;
+            let voiced = turned_away
+                .is_some_and(|frame| !self.whisper || level(frame) >= hark_stt::WHISPER_VOICE_RMS);
+            self.speech_ms += if voiced { hark_audio::FRAME_MS } else { 0 };
             self.skipped_ms += skipped_ms;
             if !self.last_lost.is_some_and(|at| now.duration_since(at) < LOSS_ENDED) {
-                self.run_began = Some(now);
+                (self.run_began, self.run_told) = (Some(now), false);
             }
             self.last_lost = Some(now);
         }
         let (Some(began), Some(last)) = (self.run_began, self.last_lost) else {
             return None;
         };
-        let settled = now.duration_since(last) >= LOSS_ENDED
-            || now.duration_since(began) >= LOSS_TOO_LONG;
-        let quiet = !matches!(self.last_told, Some(at) if now.duration_since(at) < OVERFLOW_QUIET);
-        if !(settled && quiet) {
+        let told_within = |quiet| self.last_told.is_some_and(|at| now.duration_since(at) < quiet);
+        let tell = if now.duration_since(last) >= LOSS_ENDED {
+            self.run_told
+                || self.speech_ms + self.skipped_ms >= LOST_A_LOT_MS
+                || !told_within(TRICKLE_QUIET)
+        } else {
+            now.duration_since(began) >= LOSS_TOO_LONG
+                && !(self.run_told && told_within(LOSS_GOES_ON))
+        };
+        if !tell {
             return None;
         }
         let said = self.tell()?;
-        self.last_told = Some(now);
+        (self.last_told, self.run_told) = (Some(now), true);
         Some(said)
     }
 
     /// What to tell of the loss not yet told, once it is worth telling, and clears it. Also
-    /// called when listening stops, so loss within the quiet minute is still said.
+    /// called when listening stops, so loss still waiting is said.
     fn tell(&mut self) -> Option<String> {
         let (speech, skipped) = (self.speech_ms, self.skipped_ms);
         if speech + skipped < LOST_WORTH_TELLING_MS {
@@ -694,7 +706,7 @@ pub async fn start_transcription(
                         break; // drop `capture`, outer loop rebuilds
                     }
 
-                    match audio_rx.recv_timeout(Duration::from_millis(100)) {
+                    let said = match audio_rx.recv_timeout(Duration::from_millis(100)) {
                         Ok(frame) => {
                             last_frame_at = Instant::now();
                             frame_count += 1;
@@ -718,19 +730,21 @@ pub async fn start_transcription(
                             }
 
                             let now = Instant::now();
-                            if let Some(said) =
-                                forward(&audio_send_tx, &mut next_ms, &mut dropped, frame, now)
-                            {
-                                // Lost speech, not a broken connection, so it is a
-                                // missed notice and leaves the status alone.
-                                emit_tagged(&fan_app, "stt_missed", session, said);
-                            }
+                            forward(&audio_send_tx, &mut next_ms, &mut dropped, frame, now)
                         }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                        // A loss that ended is still told while no frames arrive.
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                            dropped.frame(0, None, Instant::now())
+                        }
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
                             // The capture's sender was dropped. Fall through and rebuild.
                             break;
                         }
+                    };
+                    if let Some(said) = said {
+                        // Lost speech, not a broken connection, so it is a missed notice
+                        // and leaves the status alone.
+                        emit_tagged(&fan_app, "stt_missed", session, said);
                     }
                 }
 
@@ -1826,21 +1840,98 @@ mod tests {
         assert_eq!(dropped.tell(), Some(audio_behind(true, 49_980)), "the rest at stop");
     }
 
-    #[test]
-    fn small_losses_a_minute_or_more_apart_add_up() {
+    /// Skips `ms` once every `every_ms` for `count` times, with frames in between, and
+    /// returns each notice and its ms.
+    fn skip_every(dropped: &mut Dropped, every_ms: u64, ms: u64, count: u64) -> Vec<(u64, String)> {
         let start = Instant::now();
-        let mut dropped = Dropped::new("deepgram");
-        // The capture skips 0.48 s once a minute: never one loss worth telling, but it adds up.
-        let told: Vec<(u64, String)> = (0..4)
-            .flat_map(|minute| {
-                let at = minute * 60_000;
-                let skip = dropped.frame(480, None, start + Duration::from_millis(at));
-                let after = run(&mut dropped, start, at + 20, 3000, false);
+        (0..count)
+            .flat_map(|n| {
+                let at = n * every_ms;
+                let skip = dropped.frame(ms, None, start + Duration::from_millis(at));
+                let after = run(dropped, start, at + 20, every_ms - 20, false);
                 skip.map(|said| (at, said)).into_iter().chain(after)
             })
-            .collect();
-        let both = audio_behind(false, 960);
-        assert_eq!(told, [(62_000, both.clone()), (182_000, both)]);
+            .collect()
+    }
+
+    #[test]
+    fn small_losses_a_minute_or_more_apart_add_up() {
+        let mut dropped = Dropped::new("deepgram");
+        // The capture skips 0.48 s once a minute: never one loss worth telling, but it adds up.
+        // Once told, smaller losses wait five minutes, so 2.4 s has gathered by the next.
+        let told = skip_every(&mut dropped, 60_000, 480, 7);
+        let first = audio_behind(false, 960);
+        assert_eq!(told, [(62_000, first), (362_000, audio_behind(false, 2400))]);
+        assert_eq!(dropped.tell(), None, "nothing left over 0.5 s at stop");
+    }
+
+    #[test]
+    fn a_trickle_is_told_every_few_minutes_with_what_it_added_up_to() {
+        let mut dropped = Dropped::new("deepgram");
+        // 0.16 s skipped every 20 s for 90 minutes is 43.2 s lost.
+        let told = skip_every(&mut dropped, 20_000, 160, 270);
+        assert!(told.len() <= 21, "{} notices", told.len());
+        let seconds: u64 = told
+            .iter()
+            .map(|(_, said)| said.split_whitespace().find_map(|w| w.parse::<u64>().ok()).unwrap())
+            .sum();
+        assert!((41..=45).contains(&seconds), "told {seconds} s of 43.2 s");
+    }
+
+    #[test]
+    fn a_stall_just_over_ten_seconds_is_told_at_ten_and_the_rest_as_it_ends() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let mut told = run(&mut dropped, start, 0, 12_000, true);
+        told.extend(run(&mut dropped, start, 12_000, 3000, false));
+        let at: Vec<u64> = told.iter().map(|(at, _)| *at).collect();
+        assert_eq!(at, [10_000, 13_980], "{told:?}");
+        assert!(told[1].1.contains("about 2 seconds"), "{}", told[1].1);
+    }
+
+    #[test]
+    fn a_pause_inside_a_whisper_stall_does_not_split_it() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let room = frame_at(0.003);
+        assert_eq!(run(&mut dropped, start, 0, 2000, true), []);
+        // The preacher pauses for 3 s while the channel stays full.
+        for at in (2000..5000).step_by(20) {
+            let now = start + Duration::from_millis(at);
+            assert_eq!(dropped.frame(0, Some(&room), now), None);
+        }
+        assert_eq!(run(&mut dropped, start, 5000, 2000, true), []);
+        let told = run(&mut dropped, start, 7000, 3000, false);
+        assert_eq!(told, [(8980, audio_behind(true, 4000))]);
+    }
+
+    #[test]
+    fn a_big_loss_soon_after_a_notice_is_told_as_it_ends() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        assert_eq!(run(&mut dropped, start, 20_000, 5000, true), []);
+        let told = run(&mut dropped, start, 25_000, 3000, false);
+        assert_eq!(told, [(26_980, audio_behind(false, 5000))]);
+    }
+
+    #[test]
+    fn a_long_stall_soon_after_a_notice_is_told_at_ten_seconds() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        let told = run(&mut dropped, start, 20_000, 15_000, true);
+        assert_eq!(told.first().map(|(at, _)| *at), Some(30_000), "{told:?}");
+    }
+
+    #[test]
+    fn seconds_lost_are_rounded_to_the_nearest_and_never_zero() {
+        assert!(audio_behind(false, 300).contains("about 1 second of the sermon was lost"));
+        assert!(audio_behind(false, 1020).contains("about 1 second of the sermon was lost"));
+        assert!(audio_behind(false, 1500).contains("about 2 seconds of the sermon were lost"));
+        assert!(audio_behind(true, 1499).contains("about 1 second of the sermon wasn't"));
     }
 
     #[test]
@@ -1877,15 +1968,15 @@ mod tests {
     }
 
     #[test]
-    fn loss_inside_the_quiet_minute_is_told_when_listening_stops() {
+    fn a_small_loss_still_waiting_is_told_when_listening_stops() {
         let start = Instant::now();
         let mut dropped = Dropped::new("whisper");
         assert_eq!(run(&mut dropped, start, 0, 1000, true), []);
         assert_eq!(run(&mut dropped, start, 1000, 3000, false).len(), 1);
-        // 3 s more is lost inside the quiet minute, then the operator stops.
-        assert_eq!(run(&mut dropped, start, 10_000, 3000, true), []);
-        assert_eq!(run(&mut dropped, start, 13_000, 3000, false), []);
-        assert_eq!(dropped.tell(), Some(audio_behind(true, 3000)));
+        // 1 s more is lost soon after, which waits, then the operator stops.
+        assert_eq!(run(&mut dropped, start, 10_000, 1000, true), []);
+        assert_eq!(run(&mut dropped, start, 11_000, 3000, false), []);
+        assert_eq!(dropped.tell(), Some(audio_behind(true, 1000)));
         assert_eq!(dropped.tell(), None, "told once");
     }
 
