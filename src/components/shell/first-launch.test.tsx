@@ -122,6 +122,7 @@ beforeEach(() => {
   model.download = () => Promise.resolve({ ...model.status, ready: true })
   useSpeechModel.setState({ status: model.status })
   island.reset()
+  useSettingsStore.setState({ autoTake: false })
   invoke.mockClear()
   stopEvents = startTranscriptionEvents()
   starts.next = () => {
@@ -1055,6 +1056,57 @@ describe("first launch setup", () => {
       expect(useSetup.getState().listening).toBe(true)
       expect(setupStatus()?.textContent).not.toContain("microphone")
       expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("keeps Open Hark away when the mic comes back but speech is in error", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_error", "Connection lost"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(button("Open Hark")).toBeUndefined()
+    })
+
+    it("sends no start after Skip while Try again waited for the old session to stop", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      const usual = invoke.getMockImplementation()!
+      let stop: () => void = () => {}
+      invoke.mockImplementation((c: string) =>
+        c === "stop_transcription" ? new Promise((ok) => (stop = () => ok(null))) : usual(c),
+      )
+      try {
+        await act(async () => button("Try again")!.click())
+        await act(async () => button("Skip setup for now")!.click())
+        invoke.mockClear()
+        await act(async () => stop())
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(invoke.mock.calls.some(([c]) => c === "start_transcription")).toBe(false)
+      expect(useSetup.getState().starting).toBe(false)
+    })
+
+    it("listens in a new session after Open Hark in hands-off mode, so practice stays behind", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const practice = transcription.session()
+      invoke.mockClear()
+      await act(async () => button("Open Hark")!.click())
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(invoke.mock.calls.some(([c]) => c === "start_transcription")).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("keeps Try it's session after Open Hark when hands-off mode is off", async () => {
+      await toTry()
+      const session = transcription.session()
+      invoke.mockClear()
+      await act(async () => button("Open Hark")!.click())
+      expect(stopped()).toBe(false)
+      expect(transcription.session()).toBe(session)
     })
 
     it("doesn't start listening after Open Hark anyway while the model downloads", async () => {

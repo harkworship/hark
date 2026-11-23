@@ -217,12 +217,18 @@ const LOST = "Hark stopped listening. Try again, or go back and check the microp
 
 // Try it said Hark was listening, and then the session stopped or failed. Open
 // Hark goes with it, so the card never offers a session that is gone.
-useTranscriptStore.subscribe((t) => {
+useTranscriptStore.subscribe(() => {
   const s = useSetup.getState()
   if (s.stage !== "try" || !s.listening || s.finished || s.hidden) return
-  if (t.isTranscribing && t.connectionStatus !== "error") return
+  if (speechUp()) return
   useSetup.setState({ listening: false, error: LOST })
 })
+
+/** The speech service is running and hasn't reported an error. */
+function speechUp(): boolean {
+  const t = useTranscriptStore.getState()
+  return t.isTranscribing && t.connectionStatus !== "error"
+}
 
 const MIC_LOST = "Hark can't hear the microphone. Check its cable, or go back and pick another."
 
@@ -233,7 +239,7 @@ useAudioStore.subscribe((a, prev) => {
   const s = useSetup.getState()
   if (s.stage !== "try" || s.finished || s.hidden) return
   if (a.sourceLost && s.listening) useSetup.setState({ listening: false, error: MIC_LOST })
-  else if (!a.sourceLost && s.error === MIC_LOST && useTranscriptStore.getState().isTranscribing)
+  else if (!a.sourceLost && s.error === MIC_LOST && speechUp())
     useSetup.setState({ listening: true, error: null })
 })
 
@@ -255,6 +261,12 @@ useDetectionStore.subscribe(() => {
 async function startTry(mine: number): Promise<void> {
   // A session from an earlier try that has since failed is put away first.
   await stopOurs()
+  if (mine !== attempt) return
+  // Skipped while this one waited its turn: nothing was sent, so nothing is.
+  if (useSetup.getState().hidden) {
+    useSetup.setState({ starting: false })
+    return
+  }
   const settings = useSettingsStore.getState()
   if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
   useSetup.setState({
@@ -289,6 +301,12 @@ async function startTry(mine: number): Promise<void> {
   } else {
     useSetup.setState({ starting: false, error: startError(error) })
   }
+}
+
+/** Stop Try it's session and listen again in a new one, for the service. */
+async function freshSession(): Promise<void> {
+  await transcription.stopToRestart()
+  if (!transcription.unconfirmed()) await transcription.start()
 }
 
 export const setup = {
@@ -350,6 +368,10 @@ export const setup = {
   /** Leave Try it with Hark listening, so the verse it found waits in Heard today. */
   open() {
     useSetup.setState({ finished: true, choosingMic: false })
+    // Hands-off mode shows what Hark hears by itself, and words from Try it
+    // can still be on their way through detection. A fresh session leaves
+    // them behind, since a session's results never outlive it.
+    if (useSettingsStore.getState().autoTake && transcription.listening()) void freshSession()
   },
 
   /**
@@ -371,11 +393,6 @@ export const setup = {
     useSetup.setState({ starting: true, listening: false, error: null, found: null })
     while (inflight) await inflight
     if (mine !== attempt) return
-    // Skipped while this one waited its turn: it never started, so it doesn't.
-    if (useSetup.getState().hidden) {
-      useSetup.setState({ starting: false })
-      return
-    }
     const run = startTry(mine)
     inflight = run
     try {
