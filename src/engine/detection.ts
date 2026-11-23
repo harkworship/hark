@@ -6,7 +6,7 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { setupShowing } from "@/lib/first-launch"
+import { practicing, setupShowing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { island } from "./island"
 import { all } from "./tauri"
@@ -173,7 +173,7 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
-  const practice = setupShowing()
+  const practice = practicing()
   const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
@@ -262,7 +262,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (detections.length === 0) return
   const batch = ++heard
   const session = transcription.session()
-  const practice = setupShowing()
+  const practice = practicing()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.

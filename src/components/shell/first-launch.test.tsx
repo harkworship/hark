@@ -74,6 +74,7 @@ import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import {
   CONNECT_WAIT_MS,
   WHISPER_WAIT_MS,
+  practicing,
   setup,
   setupShowing,
   tourOffer,
@@ -1088,6 +1089,43 @@ describe("first launch setup", () => {
       expect(stopped()).toBe(true)
       expect(transcription.session()).not.toBe(practice)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("takes Open Hark away while the speech service is disconnected", async () => {
+      await toTry()
+      await act(async () => emit("stt_disconnected"))
+      expect(setupStatus()?.textContent).toContain("connecting again")
+      expect(button("Open Hark")).toBeUndefined()
+      await act(async () => emit("stt_connected"))
+      expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("keeps Open Hark away when the mic comes back before the service reconnects", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_disconnected"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(button("Open Hark")).toBeUndefined()
+    })
+
+    it("counts words as practice after Back then Skip while Try it's start is still out", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      expect(setupShowing()).toBe(false)
+      expect(practicing()).toBe(true)
+      await act(async () => answer())
+      expect(practicing()).toBe(false)
+    })
+
+    it("stops counting Try it's session as practice once Open Hark keeps it", async () => {
+      await toTry()
+      expect(practicing()).toBe(true)
+      await act(async () => button("Open Hark")!.click())
+      expect(practicing()).toBe(false)
     })
 
     it("sends no start after Skip while Try again waited for the old session to stop", async () => {

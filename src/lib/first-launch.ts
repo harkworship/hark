@@ -86,6 +86,19 @@ export function setupShowing(): boolean {
   return !s.hidden && !s.finished && (!useSettingsStore.getState().setupDone || s.running)
 }
 
+/**
+ * Words heard now are practice, so hands-off mode never shows them: setup is
+ * showing, a Try it start is still out, or Try it's session is still the one
+ * listening and nobody has handed it over to the service.
+ */
+export function practicing(): boolean {
+  return (
+    setupShowing() ||
+    inflight !== null ||
+    (practiceOrigin !== null && transcription.origin() === practiceOrigin)
+  )
+}
+
 /** The tour is offered once, right after setup is finished. */
 export function tourOffer(setupDone: boolean, tourOffered: boolean, finished: boolean): boolean {
   return setupDone && finished && !tourOffered
@@ -231,7 +244,7 @@ function recheck(): void {
   if (!s.listening && !passing) return
   const why = !t.isTranscribing
     ? LOST
-    : t.connectionStatus === "error"
+    : t.connectionStatus !== "connected"
       ? RECONNECTING
       : micLost
         ? MIC_LOST
@@ -254,6 +267,9 @@ useAudioStore.subscribe((a, prev) => {
  * starts never race and a stale one never stops the new session.
  */
 let inflight: Promise<void> | null = null
+
+/** The session Try it made, until Open Hark or Skip keeps it for the service. */
+let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
@@ -291,6 +307,7 @@ async function startTry(mine: number): Promise<void> {
     return
   }
   useSetup.setState({ origin: made })
+  practiceOrigin = made
   let error: string | null
   if (useTranscriptStore.getState().isTranscribing) {
     error = await readyInTime(
@@ -312,6 +329,18 @@ async function startTry(mine: number): Promise<void> {
 async function freshSession(): Promise<void> {
   await transcription.stopToRestart()
   if (!transcription.unconfirmed()) await transcription.start()
+}
+
+/**
+ * Setup is going away. Words from Try it can still be on their way through
+ * detection, so in hands-off mode Try it's session is swapped for a fresh one
+ * and they stay behind, since a session's results never outlive it.
+ * Otherwise the service keeps the session, and what it hears from now on counts.
+ */
+function handOver(fromTry: boolean): void {
+  if (!fromTry || !transcription.listening()) return
+  if (useSettingsStore.getState().autoTake) void freshSession()
+  else practiceOrigin = null
 }
 
 export const setup = {
@@ -365,12 +394,8 @@ export const setup = {
       attempt++
       unwait()
     }
-    const s = useSetup.getState()
     useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
-    // Words from Try it can still be on their way through detection, and
-    // with setup gone hands-off mode would show them. See `open`.
-    if (s.stage === "try" && useSettingsStore.getState().autoTake && transcription.listening())
-      void freshSession()
+    handOver(useSetup.getState().stage === "try")
     // A start still out can no longer say its failure on the card.
     transcription.releaseErrors()
   },
@@ -378,10 +403,7 @@ export const setup = {
   /** Leave Try it with Hark listening, so the verse it found waits in Heard today. */
   open() {
     useSetup.setState({ finished: true, choosingMic: false })
-    // Hands-off mode shows what Hark hears by itself, and words from Try it
-    // can still be on their way through detection. A fresh session leaves
-    // them behind, since a session's results never outlive it.
-    if (useSettingsStore.getState().autoTake && transcription.listening()) void freshSession()
+    handOver(true)
   },
 
   /**
