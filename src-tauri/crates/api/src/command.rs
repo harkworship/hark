@@ -18,10 +18,6 @@ pub enum RemoteCommand {
     OnAir(bool),
 }
 
-/// The confidence fader's event. The app logs it quietly, as a fader sends
-/// about 50 a second.
-pub const CONFIDENCE_EVENT: &str = "remote:confidence";
-
 impl RemoteCommand {
     /// The frontend event this command becomes, and its JSON payload.
     ///
@@ -41,7 +37,7 @@ impl RemoteCommand {
                 ("remote:on_air", serde_json::json!({ "active": active }).to_string())
             }
             Self::Confidence(value) if value.is_finite() => (
-                CONFIDENCE_EVENT,
+                "remote:confidence",
                 serde_json::json!({ "value": value.clamp(0.0, 1.0) }).to_string(),
             ),
             Self::Confidence(value) => {
@@ -64,6 +60,21 @@ pub trait CommandSink: Send + Sync {
     /// The command is invalid or the sink failed to emit.
     fn send(&self, command: &RemoteCommand) -> Result<(), CommandError> {
         let (event, payload) = command.event()?;
+        // Only what changes the room goes to info. A fader sends about 50
+        // a second and a song can take hundreds of next presses, and the log
+        // file is small, so those lines would rotate out the service's errors.
+        let changes_room = match command {
+            RemoteCommand::Show | RemoteCommand::Hide | RemoteCommand::OnAir(_) => true,
+            RemoteCommand::Next
+            | RemoteCommand::Prev
+            | RemoteCommand::Theme(_)
+            | RemoteCommand::Confidence(_) => false,
+        };
+        if changes_room {
+            log::info!("Remote control: {event}");
+        } else {
+            log::debug!("Remote control: {event}");
+        }
         self.emit(event, &payload)
     }
 }

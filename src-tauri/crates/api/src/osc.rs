@@ -208,7 +208,6 @@ fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
-            log::debug!("OSC command: {cmd:?}");
             if let Err(e) = sink.send(&cmd) {
                 log::warn!("OSC dispatch error for {}: {e}", msg.addr);
             }

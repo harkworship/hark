@@ -32,7 +32,6 @@ Every OSC address starts with `/hark/`.
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
 | theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
 | confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse, from 0 to 1. |
-| opacity | `/hark/opacity 0.75` | `{"command":"opacity","value":0.75}` | Accepted, but does nothing yet. |
 
 Command names are lower case. Commands that need an argument fail without one.
 
@@ -41,7 +40,7 @@ Command names are lower case. Commands that need an argument fail without one.
 Controllers disagree about types, so Hark is lenient.
 
 - `on_air` takes a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
-- `confidence` and `opacity` take a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Values outside the range are clamped.
+- `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Values outside the range are clamped.
 - `theme` takes a string. Ints and floats are turned into strings.
 
 ## HTTP API

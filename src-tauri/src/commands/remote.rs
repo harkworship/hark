@@ -44,14 +44,6 @@ struct TauriSink {
 
 impl CommandSink for TauriSink {
     fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError> {
-        // Only what changes the room goes to info. A fader sends about 50
-        // a second and a song can take hundreds of next presses, and the log
-        // file is small, so those lines would rotate out the service's errors.
-        if matches!(event, "remote:show" | "remote:hide" | "remote:on_air") {
-            log::info!("Remote control: {event}");
-        } else {
-            log::debug!("Remote control: {event}");
-        }
         let tagged = RemoteEvent {
             transport: self.transport,
             generation: self.generation,
