@@ -48,7 +48,6 @@ import {
 } from "@/lib/practice"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
-import { refreshDevices } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
@@ -483,6 +482,7 @@ function kindOf(d: DeviceInfo): string {
 
 function MicStep() {
   const { devices, fallback, missing, value, choose } = useMicChoices()
+  const failed = useSetup((s) => s.micListFailed)
   const cards = [
     { id: DEFAULT, name: "System default", kind: fallback ?? "This computer's default mic" },
     ...devices.map((d) => ({ id: d.id, name: d.name, kind: kindOf(d) })),
@@ -537,10 +537,15 @@ function MicStep() {
       }
       below={
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2">
-          <span className="text-sm text-on-canvas-muted">
-            Mic not listed? Check it is plugged in and turned on.
+          <span
+            role="status"
+            className={cn("text-sm", failed ? "text-warning" : "text-on-canvas-muted")}
+          >
+            {failed
+              ? `Hark couldn't list the mics (${failed}). Press Look again in a moment.`
+              : "Mic not listed? Check it is plugged in and turned on."}
           </span>
-          <Button variant="secondary" onClick={() => void refreshDevices()}>
+          <Button variant="secondary" onClick={() => void setup.lookAgain()}>
             <RotateCcwIcon />
             Look again
           </Button>

@@ -189,11 +189,13 @@ function isReady(): boolean {
 /**
  * Tell the waiters once the session is ready. A session for the service,
  * started from setup or anywhere else, also marks setup done, so setup stops
- * asking once Hark has really listened. Test mic never does either.
+ * asking once Hark has really listened. Test mic never does either, and
+ * practice leaves it to Try it, which the operator may have left by now.
  */
 function answerIfReady(): void {
   if (testSession === session || !isReady()) return
-  if (!useSettingsStore.getState().setupDone) useSettingsStore.getState().setSetupDone(true)
+  const settings = useSettingsStore.getState()
+  if (!settings.setupDone && practiceFrom !== origin) settings.setSetupDone(true)
   if (ownedFor === session) ownedFor = null
   answerWaiting(null)
 }
@@ -342,6 +344,11 @@ export const transcription = {
    */
   start: (o?: { ownErrors?: boolean; practice?: boolean }): Promise<StartResult> =>
     begin("service", o?.ownErrors ?? false, o?.practice ?? false),
+
+  /** Practice is over. A restart for a new mic from here on is for the service. */
+  endPractice(): void {
+    practiceFrom = null
+  },
 
   /**
    * The caller that started with `ownErrors` can no longer say them, for

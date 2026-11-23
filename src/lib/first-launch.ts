@@ -2,7 +2,7 @@ import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
-import { refreshDevices } from "@/lib/settings-dialog"
+import { refreshDevices, sayMicListFailed } from "@/lib/settings-dialog"
 import { bibleActions } from "@/hooks/use-bible"
 import { useSpeechModel } from "@/lib/speech-model"
 import { useAudioStore } from "@/stores/audio-store"
@@ -63,6 +63,8 @@ interface SetupState {
   switchingBible: number | null
   /** The Bible the library step couldn't switch to, and why. */
   bibleFailed: { id: number; why: string } | null
+  /** Why the mic step couldn't list the mics. */
+  micListFailed: string | null
 }
 
 const START: SetupState = {
@@ -84,6 +86,7 @@ const START: SetupState = {
   origin: null,
   switchingBible: null,
   bibleFailed: null,
+  micListFailed: null,
 }
 
 export const useSetup = create<SetupState>(() => START)
@@ -408,7 +411,10 @@ function handOver(fromTry: boolean): void {
  */
 function swapPractice(): void {
   if (transcription.listening() && transcription.origin() === practiceOrigin) void freshSession()
-  else practiceOrigin = null
+  else {
+    practiceOrigin = null
+    transcription.endPractice()
+  }
 }
 
 /** The latest Bible picked in setup. Only it says how it went. */
@@ -453,7 +459,7 @@ export const setup = {
       patch.offline = useSettingsStore.getState().deepgramApiKey === null
     }
     useSetup.setState(patch)
-    if (stage === "mic") void refreshDevices()
+    if (stage === "mic") void setup.lookAgain()
     if (stage === "try") void setup.listen()
   },
 
@@ -466,6 +472,17 @@ export const setup = {
   /** Back to Hearing with a key, as when Whisper isn't in this copy of Hark. */
   useKey() {
     useSetup.setState({ offline: false, speechShown: true, error: null })
+  },
+
+  /**
+   * Read the mics again for the mic step. The island is covered while setup
+   * shows, so the step says a failure itself, and the island once it's gone.
+   */
+  async lookAgain() {
+    const why = await refreshDevices(true)
+    if (why === undefined) return
+    if (setupShowing()) useSetup.setState({ micListFailed: why })
+    else if (why !== null) sayMicListFailed(why)
   },
 
   /** Close the mic list without choosing. The tour does this when it starts. */

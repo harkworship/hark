@@ -815,6 +815,37 @@ describe("a stop the backend never answers", () => {
   })
 })
 
+describe("transcription practice", () => {
+  const practiceSent = () =>
+    (mockInvoke.mock.calls as [string, { practice?: boolean }][])
+      .filter(([c]) => c === "start_transcription")
+      .map(([, a]) => a.practice)
+
+  it("carries practice through a mic restart until it ends", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.start({ practice: true })
+    await transcription.stopToRestart()
+    await transcription.resume()
+    transcription.endPractice()
+    await transcription.stopToRestart()
+    await transcription.resume()
+    expect(practiceSent()).toEqual([true, true, false])
+  })
+
+  it("leaves marking setup done to Try it for a practice session", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { settings, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ setupDone: false })
+    await transcription.start({ practice: true })
+    emit("stt_connected", null)
+    emit("audio_level", { rms: 0.2, peak: 0.4 })
+    expect(await transcription.ready()).toBeNull()
+    expect(settings.getState().setupDone).toBe(false)
+  })
+})
+
 describe("transcription.stoppedByHand", () => {
   it("is set by the operator's stop and cleared by the next service start", async () => {
     mockInvoke.mockResolvedValue(undefined)

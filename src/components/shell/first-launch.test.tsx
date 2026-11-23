@@ -298,6 +298,24 @@ describe("first launch setup", () => {
     useAudioStore.setState({ devices: [] })
   })
 
+  it("says on the mic step when the mics can't be listed", async () => {
+    toMic()
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((c: string) =>
+      c === "get_audio_devices" ? Promise.reject("the audio system is not running") : usual(c),
+    )
+    try {
+      await act(async () => button("Look again")!.click())
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    expect(host.textContent).toContain("Hark couldn't list the mics")
+    expect(host.textContent).toContain("the audio system is not running")
+    islandQuiet()
+    await act(async () => button("Look again")!.click())
+    expect(host.textContent).not.toContain("Hark couldn't list the mics")
+  })
+
   it("says the saved mic is gone when the list comes back empty", () => {
     act(() => useSettingsStore.setState({ audioDeviceId: "usb-1" }))
     act(() => useAudioStore.getState().setDevices([]))
@@ -1368,6 +1386,21 @@ describe("first launch setup", () => {
       await act(async () => Promise.resolve())
       expect(practicing()).toBe(false)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("leaves setup undone when Back comes before a start that was already listening", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        listening()
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      await toTry()
+      act(() => button("Back")!.click())
+      await act(async () => answer())
+      await act(async () => Promise.resolve())
+      expect(useSettingsStore.getState().setupDone).toBe(false)
+      expect(offerCard()).toBeNull()
+      expect(button("Continue")).not.toBeNull()
     })
 
     it("leaves the service's session alone when Try it's start replies after it", async () => {

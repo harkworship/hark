@@ -79,17 +79,29 @@ export function openSettings(section?: SettingsSection) {
 /** Counts the looks, so a slow older one can't bring back an unplugged mic. */
 let looks = 0
 
-/** Read the mics again, so one plugged in since the last look is listed. */
-export async function refreshDevices(): Promise<void> {
+/**
+ * Read the mics again, so one plugged in since the last look is listed. Gives
+ * why the list couldn't be read, null when it was, and undefined when a newer
+ * look replaced this one. Quiet leaves saying the failure to the caller.
+ */
+export async function refreshDevices(quiet = false): Promise<string | null | undefined> {
   const look = ++looks
   try {
     const devices = await invoke<DeviceInfo[]>("get_audio_devices")
-    if (look === looks) useAudioStore.getState().setDevices(devices)
+    if (look !== looks) return undefined
+    useAudioStore.getState().setDevices(devices)
+    return null
   } catch (e) {
+    if (look !== looks) return undefined
     // Hark's own commands fail with a string. Anything else is a browser dev
     // session with no backend, and the list stays as it was.
-    if (look === looks && typeof e === "string") {
-      notify.error("Hark couldn't list the mics", { id: "mic-list", detail: e })
-    }
+    if (typeof e !== "string") return null
+    if (!quiet) sayMicListFailed(e)
+    return e
   }
+}
+
+/** Say on the island that the mics couldn't be listed. */
+export function sayMicListFailed(why: string): void {
+  notify.error("Hark couldn't list the mics", { id: "mic-list", detail: why })
 }
