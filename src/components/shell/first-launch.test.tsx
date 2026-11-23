@@ -316,6 +316,24 @@ describe("first launch setup", () => {
     expect(host.textContent).not.toContain("Hark couldn't list the mics")
   })
 
+  it("says on the island a mic list failure that lands after the mic step", async () => {
+    toMic()
+    const usual = invoke.getMockImplementation()!
+    let fail!: (why: string) => void
+    invoke.mockImplementation((c: string) =>
+      c === "get_audio_devices" ? new Promise((_, reject) => (fail = reject)) : usual(c),
+    )
+    try {
+      await act(async () => button("Look again")!.click())
+      act(() => button("Use this mic")!.click())
+      await act(async () => fail("the audio system is not running"))
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    await act(async () => button("Skip setup for now")!.click())
+    expect(JSON.stringify(island.get())).toContain("Hark couldn't list the mics")
+  })
+
   it("says the saved mic is gone when the list comes back empty", () => {
     act(() => useSettingsStore.setState({ audioDeviceId: "usb-1" }))
     act(() => useAudioStore.getState().setDevices([]))
@@ -323,6 +341,7 @@ describe("first launch setup", () => {
     const card = host.querySelector('[data-slot="first-launch-card"]')!
     expect(card.textContent).toContain("usb-1")
     expect(card.textContent).toContain("Not found")
+    expect(button("Use this mic")!.disabled).toBe(true)
     act(() => useSettingsStore.setState({ audioDeviceId: null }))
   })
 

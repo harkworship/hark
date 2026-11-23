@@ -495,7 +495,12 @@ function MicStep() {
       title="Which mic should Hark listen to?"
       intro="Pick the mic nearest the pulpit, or the feed from the sound desk. Talk for a moment and watch the line move."
       action={
-        <Button size="lg" className="short:h-10" onClick={() => setup.goto("speech")}>
+        <Button
+          size="lg"
+          className="short:h-10"
+          disabled={lost}
+          onClick={() => setup.goto("speech")}
+        >
           Use this mic
         </Button>
       }
@@ -512,7 +517,7 @@ function MicStep() {
                     {lost ? missing : chosen.name}
                   </p>
                   <p className={cn("truncate text-sm", lost ? "text-warning" : "text-text-2")}>
-                    {lost ? "Not found" : chosen.kind}
+                    {lost ? "Not found. Pick another, or plug it back in." : chosen.kind}
                   </p>
                 </div>
               </div>

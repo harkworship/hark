@@ -481,8 +481,10 @@ export const setup = {
   async lookAgain() {
     const why = await refreshDevices(true)
     if (why === undefined) return
-    if (setupShowing()) useSetup.setState({ micListFailed: why })
-    else if (why !== null) sayMicListFailed(why)
+    // Only the mic step shows it. Moved on, the island says it once setup is gone.
+    if (setupShowing() && useSetup.getState().stage === "mic") {
+      useSetup.setState({ micListFailed: why })
+    } else if (why !== null) sayMicListFailed(why)
   },
 
   /** Close the mic list without choosing. The tour does this when it starts. */

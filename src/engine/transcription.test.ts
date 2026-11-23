@@ -833,6 +833,19 @@ describe("transcription practice", () => {
     expect(practiceSent()).toEqual([true, true, false])
   })
 
+  it("never saves practice words as a sermon transcript", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcription } = await load()
+    settings.setState({ saveTranscripts: true })
+    await transcription.start({ practice: true })
+    await transcription.stop()
+    await transcription.start()
+    const logged = (mockInvoke.mock.calls as [string, { logTranscripts?: boolean }][])
+      .filter(([c]) => c === "start_transcription")
+      .map(([, a]) => a.logTranscripts)
+    expect(logged).toEqual([false, true])
+  })
+
   it("leaves marking setup done to Try it for a practice session", async () => {
     mockInvoke.mockResolvedValue(kjv)
     const { settings, transcription, startEvents } = await load()

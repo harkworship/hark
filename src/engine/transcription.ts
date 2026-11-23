@@ -576,7 +576,8 @@ async function begin(
       deviceId: settings.audioDeviceId,
       gain: settings.gain,
       provider: settings.sttProvider,
-      logTranscripts: settings.saveTranscripts && !test,
+      // Practice is the operator trying Hark out, not a sermon, so it isn't saved.
+      logTranscripts: settings.saveTranscripts && !test && practiceFrom !== origin,
       // A test only shows words: no voice commands, detection or reading mode.
       test,
       // Practice detects verses but never switches the Bible by voice. A
