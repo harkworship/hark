@@ -27,6 +27,9 @@ pub enum TranscriptEvent {
     /// Speech was lost and will not be transcribed. Unlike `Error`, it says nothing
     /// about the connection, and it still reaches the operator after a stop.
     Missed(String),
+    /// The live connection is blocked, and speech goes through a slower backup. The
+    /// session works, so unlike `Error` this is not a failure of the start.
+    Late(String),
     Connected,
     Disconnected,
 }

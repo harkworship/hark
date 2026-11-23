@@ -1234,6 +1234,100 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 
+  it("does not show lost speech from a session older than the one that just stopped", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    await transcription.start()
+    const second = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "from the first session", first)
+    expect(mockWarn).not.toHaveBeenCalled()
+
+    emit("stt_missed", "from the second session", second)
+    expect(mockWarn).toHaveBeenCalledTimes(1)
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+  })
+
+  it("shows lost speech from the running session and leaves its status alone", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    emit("stt_connected", null)
+    mockWarn.mockClear()
+
+    emit("stt_missed", "Whisper fell behind")
+    expect(mockWarn).toHaveBeenCalledWith(
+      "Some speech wasn't transcribed",
+      expect.objectContaining({ detail: "Whisper fell behind" }),
+    )
+    expect(transcript.getState().connectionStatus).toBe("connected")
+  })
+
+  it("drops lost speech from a session that ended on its own once a newer one runs", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const ended = transcription.session()
+    emit("stt_connected", null)
+    emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    await transcription.start()
+    await transcription.stop()
+    await transcription.start()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "from long ago", ended)
+    expect(mockWarn).not.toHaveBeenCalled()
+  })
+
+  describe("Deepgram start", () => {
+    const deepgram = async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const loaded = await load()
+      loaded.settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-key" })
+      loaded.startEvents()
+      await loaded.transcription.start()
+      return loaded
+    }
+
+    it("is not ready from words alone, so an end then says Could not start", async () => {
+      await deepgram()
+      const { island } = await import("./island")
+      emit("transcript_final", { text: "for God so loved", is_final: true, confidence: 0.9 })
+      expect(island.get().serviceStart).toBe(0)
+      emit("stt_ended", { error: "Can't reach Deepgram.", translation_id: 1, revision: 1 })
+      expect(mockError).toHaveBeenLastCalledWith("Could not start transcription", {
+        detail: "Can't reach Deepgram.",
+      })
+    })
+
+    it("is ready once the live socket is blocked and REST carries the words", async () => {
+      const { transcript } = await deepgram()
+      const { island } = await import("./island")
+      emit("stt_late", "Words arrive a few seconds late.")
+      expect(mockWarn).toHaveBeenCalledWith(
+        "Words are arriving late",
+        expect.objectContaining({ detail: "Words arrive a few seconds late." }),
+      )
+      expect(transcript.getState().connectionStatus).toBe("connected")
+      expect(island.get().serviceStart).toBeGreaterThan(0)
+
+      emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+      expect(mockError).toHaveBeenLastCalledWith("Transcription stopped", {
+        detail: "socket closed",
+      })
+    })
+  })
+
   it("keeps a translation picked while a stop's reply was on its way", async () => {
     let reply: (active: Reply) => void = () => {}
     mockInvoke.mockImplementation((cmd: string) =>

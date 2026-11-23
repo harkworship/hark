@@ -1,6 +1,6 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -138,6 +138,56 @@ fn reserve_session(
     app_state.audio_active = Arc::new(AtomicBool::new(true));
     app_state.stt_session = session;
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
+}
+
+/// Whisper workers still running. A stop clears `stt_active` at once, but the worker
+/// then decodes its last chunk, and it holds the model (about 1 GB for turbo) until it
+/// ends. A new start waits for it so two models are never loaded together.
+static WHISPER_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+/// How long a start waits for the last Whisper worker to finish.
+#[cfg(feature = "whisper")]
+const OLD_WORKER_WAIT: Duration = Duration::from_secs(20);
+
+#[cfg(feature = "whisper")]
+const OLD_WORKER_STILL_RUNNING: &str = "Whisper is still finishing the last words. \
+     Wait a few seconds and start again.";
+
+/// Counts one running Whisper worker until it is dropped.
+struct WorkerGuard<'a>(&'a AtomicUsize);
+
+impl<'a> WorkerGuard<'a> {
+    fn enter(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
+    }
+}
+
+impl Drop for WorkerGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Wait until no Whisper worker is running. A stop while waiting wins, and a worker
+/// that outlasts `limit` refuses the start with a plain message.
+#[cfg(feature = "whisper")]
+async fn wait_for_old_worker(
+    workers: &AtomicUsize,
+    active: &AtomicBool,
+    limit: Duration,
+) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + limit;
+    while workers.load(Ordering::SeqCst) > 0 {
+        if !active.load(Ordering::SeqCst) {
+            return Err(STOPPED_WHILE_STARTING.into());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(OLD_WORKER_STILL_RUNNING.into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(())
 }
 
 /// What the operator hears when the speech channel overflowed. The advice fits the
@@ -353,6 +403,7 @@ pub async fn start_transcription(
             let model_path = whisper_model::find_model(&app)
                 .ok_or_else(|| whisper_model::NO_MODEL.to_string())?;
             let n_threads = whisper_model::whisper_threads();
+            wait_for_old_worker(&WHISPER_WORKERS, &stt_active, OLD_WORKER_WAIT).await?;
 
             log::info!(
                 "Starting Whisper transcription: model={}, threads={n_threads}, device_id={device_id:?}",
@@ -551,11 +602,13 @@ pub async fn start_transcription(
                             if full && !overflow_told {
                                 overflow_told = true;
                                 log::warn!("[AUDIO] Speech channel full, dropping frames");
+                                // Lost speech, not a broken connection, so it is a
+                                // missed notice and leaves the status alone.
                                 emit_tagged(
                                     &fan_app,
-                                    "stt_error",
+                                    "stt_missed",
                                     session,
-                                    Some(audio_behind(&fan_provider).to_string()),
+                                    audio_behind(&fan_provider).to_string(),
                                 );
                             }
                         }
@@ -586,6 +639,7 @@ pub async fn start_transcription(
     let conn_audio = audio_active.clone();
     let ended_app = app.clone();
     let provider_log_name = stt_provider.name().to_string();
+    let worker = (provider_log_name == "whisper").then(|| WorkerGuard::enter(&WHISPER_WORKERS));
 
     // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
@@ -601,6 +655,7 @@ pub async fn start_transcription(
             conn_audio.store(false, Ordering::SeqCst);
             emit_tagged(&ended_app, "stt_ended", session, SttEnded { error, translation });
         }
+        drop(worker);
         log::info!("[STT-{provider_log_name}] Provider task exited");
     });
 
@@ -776,6 +831,11 @@ pub async fn start_transcription(
                                     },
                                 );
 
+                                // A final that comes after a stop is the last words, said
+                                // before the operator pressed stop. It joins the transcript
+                                // and stops there. Detection is not run on it: the session
+                                // is over, so no card, auto-show or queue entry may follow,
+                                // and nothing from an old session reaches the room alone.
                                 // A test only shows the words. With nothing sent on, the
                                 // sentence buffer stays empty and the flush tick sends nothing.
                                 if !acts || stopped {
@@ -840,6 +900,11 @@ pub async fn start_transcription(
                         // it is not a status that changes the connection.
                         TranscriptEvent::Missed(message) => {
                             emit_tagged(&event_app, "stt_missed", session, message);
+                        }
+                        // The live connection is blocked and REST carries the words.
+                        // The session works, so this is no status change either.
+                        TranscriptEvent::Late(message) => {
+                            emit_tagged(&event_app, "stt_late", session, message);
                         }
                         TranscriptEvent::UtteranceEnd => {}
                         TranscriptEvent::SpeechStarted => {
@@ -1933,6 +1998,45 @@ mod tests {
             Some(("stt_error", serde_json::json!({ "session": 4, "data": "bad key" })))
         );
         assert_eq!(status(&TranscriptEvent::SpeechStarted), None);
+    }
+
+    #[test]
+    fn lost_speech_and_a_late_start_leave_the_status_alone() {
+        let missed = TranscriptEvent::Missed("some speech was lost".into());
+        let late = TranscriptEvent::Late("words come late".into());
+        assert_eq!(provider_status(4, &missed), None);
+        assert_eq!(provider_status(4, &late), None);
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn a_start_waits_for_the_old_whisper_worker_to_end() {
+        let workers: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let active = AtomicBool::new(true);
+        let guard = WorkerGuard::enter(workers);
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            drop(guard);
+        });
+        let started = Instant::now();
+        let waited = wait_for_old_worker(workers, &active, Duration::from_secs(5)).await;
+        assert_eq!(waited, Ok(()));
+        assert!(started.elapsed() >= Duration::from_millis(100), "it did not wait");
+        release.await.unwrap();
+        assert_eq!(workers.load(Ordering::SeqCst), 0);
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn a_start_refuses_in_plain_words_when_the_old_worker_never_ends() {
+        let workers = AtomicUsize::new(0);
+        let active = AtomicBool::new(true);
+        let _stuck = WorkerGuard::enter(&workers);
+        let waited = wait_for_old_worker(&workers, &active, Duration::from_millis(120)).await;
+        assert_eq!(waited, Err(OLD_WORKER_STILL_RUNNING.to_string()));
+        active.store(false, Ordering::SeqCst);
+        let waited = wait_for_old_worker(&workers, &active, Duration::from_secs(5)).await;
+        assert_eq!(waited, Err(STOPPED_WHILE_STARTING.to_string()));
     }
 
     #[test]

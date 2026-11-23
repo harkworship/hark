@@ -9,9 +9,11 @@ use tokio_tungstenite::accept_async;
 
 use super::*;
 
-const QUICK: Pace = Pace { waits: 100, beat: 1 };
+const QUICK: Pace = Pace { waits: 100, beat: 1, io: 1 };
 /// A heartbeat every 200 ms. Any faster and Nagle's wait for an ACK on loopback looks like silence.
-const BEATING: Pace = Pace { waits: 100, beat: 20 };
+const BEATING: Pace = Pace { waits: 100, beat: 20, io: 1 };
+/// Quick, with a handshake limit of 100 ms, for a server that never answers one.
+const IMPATIENT: Pace = Pace { waits: 100, beat: 1, io: 40 };
 
 #[test]
 fn backoff_grows_then_stays_jittered_under_30_seconds() {
@@ -32,7 +34,7 @@ fn backoff_grows_then_stays_jittered_under_30_seconds() {
 
 #[test]
 fn only_a_bad_key_no_credit_or_a_refusal_end_the_session() {
-    let of = |status| Trouble::of(&SttError::Http(status));
+    let of = |status| Trouble::of(&SttError::Http(status), false);
     assert_eq!(of(401), Trouble::Key);
     assert_eq!(of(403), Trouble::Key);
     assert_eq!(of(402), Trouble::Credit);
@@ -42,11 +44,30 @@ fn only_a_bad_key_no_credit_or_a_refusal_end_the_session() {
     assert_eq!(of(404), Trouble::Refused);
     assert_eq!(of(408), Trouble::Unwell);
     assert_eq!(
-        Trouble::of(&SttError::ConnectionFailed("dns".into())),
+        Trouble::of(&SttError::ConnectionFailed("dns".into()), false),
         Trouble::Offline
+    );
+    // An answer Hark cannot read is Deepgram being unwell, not the network being gone.
+    assert_eq!(
+        Trouble::of(&SttError::ParseError("bad json".into()), false),
+        Trouble::Unwell
     );
     assert!(Trouble::Key.fatal() && Trouble::Credit.fatal() && Trouble::Refused.fatal());
     assert!(!Trouble::RateLimited.fatal() && !Trouble::Offline.fatal());
+}
+
+#[test]
+fn a_proxy_saying_no_mid_service_is_trouble_not_the_end() {
+    let mid = |status| Trouble::of(&SttError::Http(status), true);
+    assert_eq!(mid(403), Trouble::Blocked);
+    assert_eq!(mid(407), Trouble::Blocked);
+    assert_eq!(mid(401), Trouble::Key);
+    assert_eq!(mid(402), Trouble::Credit);
+    assert!(!Trouble::Blocked.fatal());
+    // At the start a 403 is about the key, and a 407 is a refusal to fix.
+    assert_eq!(Trouble::of(&SttError::Http(403), false), Trouble::Key);
+    assert_eq!(Trouble::of(&SttError::Http(407), false), Trouble::Refused);
+    assert!(Trouble::Blocked.message().contains("network"));
 }
 
 #[test]
@@ -386,7 +407,7 @@ async fn a_start_that_never_connects_ends_with_a_message() {
     let (events, mut heard) = mpsc::channel(16);
     let result = time::timeout(
         Duration::from_secs(5),
-        run(request, &dead_rest(), capture, &events, QUICK),
+        run(request, &dead_rest(), capture, &events, IMPATIENT),
     )
     .await
     .expect("the start hung");
@@ -632,6 +653,316 @@ async fn a_socket_whose_peer_answers_pings_stays_up() {
     assert!(rest.is_empty(), "{rest:?}");
 }
 
+#[tokio::test]
+async fn a_blocked_socket_does_not_end_the_start_while_rest_carries_the_words() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest_addr = http.local_addr().unwrap();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = tries.clone();
+    // A network that lets HTTPS through and drops every WebSocket.
+    tokio::spawn(async move {
+        loop {
+            drop(websocket.accept().await.unwrap());
+            counted.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            read_http(&mut stream).await;
+            respond(&mut stream, "200 OK", rest_answer("rest speech")).await;
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(32);
+    let provider = tokio::spawn(async move {
+        let rest = rest_at(rest_addr, Duration::from_secs(5));
+        run(request, &rest, capture, &events, QUICK).await
+    });
+    // The start's REST wait is 150 ms at this pace, so a batch is ready at once.
+    feed(&audio, REST_FRAMES, 0.25).await;
+    let feeder = trickle(&audio);
+    let mut said = Vec::new();
+    time::timeout(Duration::from_secs(10), async {
+        let late = |said: &[TranscriptEvent]| {
+            said.iter().any(|event| matches!(event, TranscriptEvent::Late(_)))
+        };
+        while finals(&said).len() < 2 || !late(&said) {
+            said.push(heard.recv().await.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!provider.is_finished(), "the session ended though REST carried the words");
+    feeder.abort();
+    let _ = feeder.await;
+    let late: Vec<_> =
+        said.iter().filter(|event| matches!(event, TranscriptEvent::Late(_))).collect();
+    assert_eq!(late.len(), 1, "{said:?}");
+    assert!(matches!(late[0], TranscriptEvent::Late(message) if message == LATE));
+    assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Connected)));
+    // After the start's three tries the socket is tried slowly.
+    assert!(tries.load(Ordering::Relaxed) <= 6, "{}", tries.load(Ordering::Relaxed));
+    drop(audio);
+    provider.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn rest_failures_before_the_socket_connects_do_not_use_up_the_start_tries() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest_addr = http.local_addr().unwrap();
+    let rest_calls = Arc::new(AtomicUsize::new(0));
+    let counted = rest_calls.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::Relaxed);
+            read_http(&mut stream).await;
+            respond(&mut stream, "503 Service Unavailable", String::new()).await;
+        }
+    });
+    let seen = rest_calls.clone();
+    tokio::spawn(async move {
+        // Two tries fail. The third connects once REST has failed three times.
+        for _ in 0..2 {
+            drop(websocket.accept().await.unwrap());
+        }
+        let (stream, _) = websocket.accept().await.unwrap();
+        while seen.load(Ordering::Relaxed) < 3 {
+            time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut socket = accept_async(stream).await.unwrap();
+        while socket.next().await.is_some() {}
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(32);
+    let provider = tokio::spawn(async move {
+        let rest = rest_at(rest_addr, Duration::from_secs(5));
+        run(request, &rest, capture, &events, QUICK).await
+    });
+    let feeder = trickle(&audio);
+    time::timeout(Duration::from_secs(10), async {
+        while !matches!(heard.recv().await, Some(TranscriptEvent::Connected)) {}
+    })
+    .await
+    .expect("the start ended before the socket got its third try");
+    assert!(rest_calls.load(Ordering::Relaxed) >= 3);
+    feeder.abort();
+    let _ = feeder.await;
+    drop(audio);
+    provider.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_start_ends_once_the_socket_and_rest_have_both_failed() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest_addr = http.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            drop(websocket.accept().await.unwrap());
+        }
+    });
+    tokio::spawn(async move { answer_all(http, 503).await });
+
+    let (audio, capture) = mpsc::channel(REST_FRAMES + 64);
+    let (events, mut heard) = mpsc::channel(32);
+    let rest = rest_at(rest_addr, Duration::from_secs(5));
+    let provider = run(request, &rest, capture, &events, QUICK);
+    feed(&audio, REST_FRAMES, 0.25).await;
+    let feeder = trickle(&audio);
+    let result = time::timeout(Duration::from_secs(10), provider).await.expect("the start hung");
+    feeder.abort();
+    let Err(SttError::Refused(message)) = result else {
+        panic!("expected the start to fail, got {result:?}")
+    };
+    assert_eq!(message, Trouble::Unwell.start_message());
+    assert!(!collect(&mut heard).iter().any(|event| matches!(event, TranscriptEvent::Late(_))));
+}
+
+#[tokio::test]
+async fn a_proxy_refusing_mid_service_is_told_once_and_waited_out() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    tokio::spawn(async move {
+        let (first, _) = websocket.accept().await.unwrap();
+        accept_async(first).await.unwrap().close(None).await.unwrap();
+        for status in ["407 Proxy Authentication Required", "403 Forbidden", "403 Forbidden"] {
+            let (mut stream, _) = websocket.accept().await.unwrap();
+            read_http(&mut stream).await;
+            respond(&mut stream, status, String::new()).await;
+        }
+        let mut socket = accept_async(websocket.accept().await.unwrap().0).await.unwrap();
+        while socket.next().await.is_some() {}
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(32);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, QUICK).await
+    });
+    let said = time::timeout(Duration::from_secs(10), async {
+        let mut said = Vec::new();
+        while said.iter().filter(|event| matches!(event, TranscriptEvent::Connected)).count() < 2 {
+            said.push(heard.recv().await.unwrap());
+        }
+        said
+    })
+    .await
+    .unwrap();
+    assert_eq!(errors(&said), [Trouble::Blocked.message()]);
+    drop(audio);
+    provider.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_message_hark_cannot_read_does_not_cost_the_socket() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    tokio::spawn(async move {
+        let mut socket = accept_async(websocket.accept().await.unwrap().0).await.unwrap();
+        socket.send(Message::Text("not json".into())).await.unwrap();
+        let error = serde_json::json!({ "type": "Error", "description": "bad frame" });
+        socket.send(Message::Text(error.to_string().into())).await.unwrap();
+        socket.send(final_words("still here", 0.0, 1.0)).await.unwrap();
+        while let Some(Ok(message)) = socket.next().await {
+            if matches!(&message, Message::Text(text) if text.contains("CloseStream")) {
+                break;
+            }
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(32);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, QUICK).await
+    });
+    let said = time::timeout(Duration::from_secs(10), async {
+        let mut said = Vec::new();
+        while finals(&said).is_empty() {
+            said.push(heard.recv().await.unwrap());
+        }
+        said
+    })
+    .await
+    .expect("the words after the unreadable messages never arrived");
+    drop(audio);
+    provider.await.unwrap().unwrap();
+    let rest = collect(&mut heard);
+    for event in said.iter().chain(&rest) {
+        assert!(!matches!(event, TranscriptEvent::Disconnected), "{event:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_socket_that_drops_at_once_does_not_tell_the_operator_again() {
+    let (events, mut heard) = mpsc::channel(32);
+    let mut link = Link::new(&events);
+    link.up().await.unwrap();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    // It connects and drops at once, then the outage goes on.
+    link.up().await.unwrap();
+    link.down().await.unwrap();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    assert_eq!(errors(&collect(&mut heard)), [Trouble::Offline.message()]);
+    // A socket that stayed up and caught up ends the outage, so the next one is told.
+    link.settled();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    assert_eq!(errors(&collect(&mut heard)), [Trouble::Offline.message()]);
+}
+
+#[tokio::test]
+async fn a_new_kind_of_trouble_still_says_words_arrive_through_the_backup() {
+    let (events, mut heard) = mpsc::channel(32);
+    let mut link = Link::new(&events);
+    link.up().await.unwrap();
+    for _ in 0..2 {
+        link.failed(Trouble::Offline, true).await.unwrap();
+    }
+    link.backup_works().await.unwrap();
+    link.failed(Trouble::RateLimited, true).await.unwrap();
+    assert_eq!(
+        errors(&collect(&mut heard)),
+        [
+            Trouble::Offline.message(),
+            Trouble::Offline.message_with_backup(),
+            Trouble::RateLimited.message_with_backup(),
+        ]
+    );
+}
+
+#[test]
+fn published_speech_never_leaves_more_sent_than_held() {
+    let mut held = Held::new();
+    for _ in 0..100 {
+        held.push(frame(0.1));
+    }
+    held.restart();
+    held.take_unsent(60);
+    // REST published everything while the socket was down.
+    held.published(100);
+    assert_eq!((held.len(), held.sent, held.unsent()), (0, 0, 0));
+    held.push(frame(0.1));
+    assert_eq!(held.unsent(), 1);
+}
+
+#[tokio::test]
+async fn a_stop_retries_the_last_rest_call_once() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest_addr = http.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (first, _) = websocket.accept().await.unwrap();
+        accept_async(first).await.unwrap().close(None).await.unwrap();
+        // Later handshakes drop, so the socket cannot come back.
+        while websocket.accept().await.is_ok() {}
+    });
+    let rest_calls = Arc::new(AtomicUsize::new(0));
+    let counted = rest_calls.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            read_http(&mut stream).await;
+            if counted.fetch_add(1, Ordering::Relaxed) == 0 {
+                respond(&mut stream, "503 Service Unavailable", String::new()).await;
+            } else {
+                respond(&mut stream, "200 OK", rest_answer("the last words")).await;
+            }
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(32);
+    let provider = tokio::spawn(async move {
+        let rest = rest_at(rest_addr, Duration::from_secs(5));
+        run(request, &rest, capture, &events, QUICK).await
+    });
+    assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
+    assert!(matches!(heard.recv().await, Some(TranscriptEvent::Disconnected)));
+    // Less than a REST batch, so only the stop calls REST.
+    feed(&audio, 50, 0.25).await;
+    drop(audio);
+    time::timeout(Duration::from_secs(8), provider).await.unwrap().unwrap().unwrap();
+    let said = collect(&mut heard);
+    assert_eq!(finals(&said), ["the last words"]);
+    assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Missed(_))), "{said:?}");
+    assert_eq!(rest_calls.load(Ordering::Relaxed), 2);
+}
+
 fn frame(level: f32) -> AudioFrame {
     AudioFrame { timestamp_ms: 0, samples: [level; FRAME_SAMPLES] }
 }
@@ -640,6 +971,17 @@ async fn feed(audio: &mpsc::Sender<AudioFrame>, count: usize, level: f32) {
     for _ in 0..count {
         audio.send(frame(level)).await.unwrap();
     }
+}
+
+/// Speech at 25 times real time, until the returned task is aborted. REST only looks
+/// at the held speech when a frame arrives, as it does with a live mic.
+fn trickle(audio: &mpsc::Sender<AudioFrame>) -> tokio::task::JoinHandle<()> {
+    let audio = audio.clone();
+    tokio::spawn(async move {
+        while audio.send(frame(0.25)).await.is_ok() {
+            time::sleep(Duration::from_millis(2)).await;
+        }
+    })
 }
 
 fn ws_request(listener: &TcpListener) -> Request {

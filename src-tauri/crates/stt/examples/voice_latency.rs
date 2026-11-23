@@ -90,7 +90,7 @@ async fn main() {
                 let after = now - i128::from(speech_end_ms);
                 println!("final at {now:>6} ms ({after:>6} ms after speech): {transcript}");
             }
-            TranscriptEvent::Error(error) => {
+            TranscriptEvent::Error(error) | TranscriptEvent::Missed(error) => {
                 errors += 1;
                 println!("error at {now:>6} ms: {error}");
             }
