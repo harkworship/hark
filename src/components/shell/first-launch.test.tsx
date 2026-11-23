@@ -1010,6 +1010,27 @@ describe("first launch setup", () => {
       )
     })
 
+    it("looks up the words of a verse found without them", async () => {
+      await toTry()
+      const usual = invoke.getMockImplementation()!
+      invoke.mockImplementation((c: string) =>
+        c === "get_verse"
+          ? Promise.resolve({ text: "For God so loved the world", translation_id: 1 })
+          : usual(c),
+      )
+      try {
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        )
+        await act(async () => Promise.resolve())
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
+    })
+
     it("starts practice so a spoken Bible switch changes nothing", async () => {
       await toTry()
       const args = () =>
@@ -1491,6 +1512,25 @@ describe("first launch setup", () => {
     expect(setupStatus()?.textContent).toContain("The model file is damaged.")
     expect(useSetup.getState().listening).toBe(false)
     islandQuiet()
+    // Said on the card already, so Skip doesn't say it again.
+    await act(async () => button("Skip setup for now")!.click())
+    islandQuiet()
+  })
+
+  it("says on the island why speech failed before the start replied, after Skip", async () => {
+    let answer: () => void = () => {}
+    starts.next = () => {
+      emit("stt_ended", { error: "HTTP 401", translation_id: 1, revision: 1 })
+      return new Promise((resolve) => (answer = () => resolve(null)))
+    }
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    await act(async () => button("Skip setup for now")!.click())
+    await act(async () => answer())
+    await act(async () => Promise.resolve())
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ title: "Could not start transcription", detail: "HTTP 401" })
   })
 
   it("stops and says so when the speech service never answers", async () => {

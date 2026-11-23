@@ -3,6 +3,7 @@ import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
 import { refreshDevices } from "@/lib/settings-dialog"
+import { bibleActions } from "@/hooks/use-bible"
 import { useSpeechModel } from "@/lib/speech-model"
 import { useAudioStore } from "@/stores/audio-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -291,8 +292,28 @@ useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
   if (s.stage !== "try" || s.found?.verse_text || s.since === 0) return
   const found = firstHeard()
-  if (found && found !== s.found) useSetup.setState({ found })
+  if (found && found !== s.found) setFound(found)
 })
+
+/**
+ * Try it's verse. One heard without words, when the Bible was busy say, gets
+ * them from the Bible, as the heard card does, so Show has more than a reference.
+ */
+function setFound(found: DetectionResult | null): void {
+  useSetup.setState({ found })
+  if (found === null || found.verse_text) return
+  bibleActions.fetchVerse(found.book_number, found.chapter, found.verse).then(
+    (v) => {
+      if (v?.text && useSetup.getState().found === found) {
+        useSetup.setState({
+          found: { ...found, verse_text: v.text, translation_id: v.translation_id },
+        })
+      }
+    },
+    // The reference stays, which is still the verse heard.
+    () => {},
+  )
+}
 
 /** A verse found with words stays. One without gives way to a better one. */
 const kept = (found: DetectionResult | null) =>
@@ -338,7 +359,7 @@ async function startTry(mine: number): Promise<void> {
     error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper", made)
   } else {
     error =
-      (made !== null && transcription.failure(made)) || transcription.refusal() || "Try again."
+      (made !== null && transcription.takeFailure(made)) || transcription.refusal() || "Try again."
   }
   // The operator went back while Hark started. Going back stopped it.
   if (mine !== attempt) return
@@ -346,11 +367,8 @@ async function startTry(mine: number): Promise<void> {
     useSettingsStore.getState().setSetupDone(true)
     // Keep a verse already found while Hark got ready. Hearing it again
     // since would make another one look first.
-    useSetup.setState({
-      starting: false,
-      listening: true,
-      found: kept(useSetup.getState().found),
-    })
+    useSetup.setState({ starting: false, listening: true })
+    setFound(kept(useSetup.getState().found))
   } else {
     useSetup.setState({ starting: false, error: startError(error) })
   }

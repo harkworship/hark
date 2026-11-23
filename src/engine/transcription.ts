@@ -82,7 +82,8 @@ let ownStart = 0
 /**
  * Why a session started with `ownErrors` failed while nothing waited on it,
  * kept for its caller, which may not be waiting yet when the failure lands.
- * `ready` answers with it once.
+ * `ready` or `takeFailure` gives it once, and `releaseErrors` says it if
+ * neither did.
  */
 let ownFailure: { id: number; why: string } | null = null
 
@@ -151,10 +152,16 @@ let refusal: string | null = null
 /** Callers of `ready`, each told once the session is ready or fails first. */
 let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
 
-/** Tell the current session's waiters it connected (null) or why it ended. */
-function answerWaiting(error: string | null): void {
+/**
+ * Tell the current session's waiters it connected (null) or why it ended.
+ * A failure from the backend that nobody waited for is kept for `ownStart`'s
+ * caller. A stop from here is not a failure.
+ */
+function answerWaiting(error: string | null, fromBackend = false): void {
   const mine = waiting.filter((w) => w.id === session)
-  if (error !== null && owned() && mine.length === 0) ownFailure = { id: session, why: error }
+  if (error !== null && fromBackend && owned() && mine.length === 0) {
+    ownFailure = { id: session, why: error }
+  }
   waiting = waiting.filter((w) => w.id !== session)
   for (const w of mine) w.answer(error)
 }
@@ -283,8 +290,16 @@ export const transcription = {
    */
   ownStart: () => ownStart,
 
-  /** Why the session `id` that `ownStart` named failed, or null if it hasn't. */
-  failure: (id: number): string | null => (ownFailure?.id === id ? ownFailure.why : null),
+  /**
+   * Why the session `id` that `ownStart` named failed, or null if it hasn't.
+   * Reading it says it, so it is given once.
+   */
+  takeFailure(id: number): string | null {
+    if (ownFailure?.id !== id) return null
+    const { why } = ownFailure
+    ownFailure = null
+    return why
+  },
 
   /** The current session's start is still waiting on the backend. */
   starting: () => pending === session,
@@ -331,10 +346,15 @@ export const transcription = {
   /**
    * The caller that started with `ownErrors` can no longer say them, for
    * example because its card was hidden. A failure from here on goes to the
-   * island like any other start's.
+   * island like any other start's, and so does one it hadn't said yet.
    */
   releaseErrors(): void {
     ownedFor = null
+    // A failure that landed before its caller waited was never said.
+    if (ownFailure?.id === ownStart) {
+      notify.error("Could not start transcription", { detail: ownFailure.why })
+    }
+    ownFailure = null
   },
 
   /**
@@ -352,11 +372,8 @@ export const transcription = {
    */
   ready(): Promise<string | null> {
     if (!useTranscriptStore.getState().isTranscribing) return Promise.resolve(PROVIDER_CLOSED)
-    const failed = transcription.failure(session)
-    if (failed !== null) {
-      ownFailure = null
-      return Promise.resolve(failed)
-    }
+    const failed = transcription.takeFailure(session)
+    if (failed !== null) return Promise.resolve(failed)
     if (isReady()) return Promise.resolve(null)
     if (useAudioStore.getState().sourceLost) return Promise.resolve(MIC_FAILED)
     return new Promise((answer) => waiting.push({ id: session, answer }))
@@ -514,7 +531,10 @@ async function begin(
   if (!test) byHand = false
   testSession = test ? id : null
   ownedFor = ownErrors ? id : null
-  if (ownErrors) ownStart = id
+  if (ownErrors) {
+    ownStart = id
+    ownFailure = null
+  }
   if (test) tests.add(id)
   if (kind !== "resume") {
     origin = id
@@ -638,7 +658,7 @@ export function startTranscriptionEvents(): () => void {
       const error = ended.error
       const began = readySession === session
       const said = owned()
-      answerWaiting(error ?? PROVIDER_CLOSED)
+      answerWaiting(error ?? PROVIDER_CLOSED, true)
       ownedFor = null
       if (!transcription.testOnly()) island.stopService()
       session++
@@ -666,7 +686,7 @@ export function startTranscriptionEvents(): () => void {
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
       // An error before the session is ready means it won't be.
-      answerWaiting(msg)
+      answerWaiting(msg, true)
       if (!owned()) notify.error("Transcription error", { detail: msg })
     }),
 
@@ -675,7 +695,7 @@ export function startTranscriptionEvents(): () => void {
     // run a mic change replaced says nothing about the mic in use now.
     onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
-      if (!isReady()) answerWaiting(MIC_FAILED)
+      if (!isReady()) answerWaiting(MIC_FAILED, true)
       if (owned()) return
       island.setProblem({
         label: "Mic disconnected",
