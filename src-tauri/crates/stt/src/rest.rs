@@ -31,6 +31,9 @@ impl DeepgramRestClient {
         Ok(Self {
             client: reqwest::Client::builder()
                 .timeout(timeout)
+                // A connect that takes half the limit never reached Deepgram. Without this
+                // it ends as the whole-call timeout and looks like a slow answer.
+                .connect_timeout(timeout / 2)
                 .build()
                 .map_err(|error| {
                     SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
@@ -53,7 +56,7 @@ impl DeepgramRestClient {
             .send()
             .await
             .map_err(|error| {
-                if error.is_timeout() {
+                if error.is_timeout() && !error.is_connect() {
                     return SttError::TimedOut;
                 }
                 SttError::ConnectionFailed(format!("REST request failed: {}", error.without_url()))

@@ -556,11 +556,7 @@ impl<'a> Link<'a> {
         }
         log::warn!("[Deepgram] Stopped with {seconds} s of speech not transcribed");
         let (unit, verb) = if seconds == 1 { ("second", "wasn't") } else { ("seconds", "weren't") };
-        let why = why.unwrap_or(if !self.ever_up && !self.rest_ok {
-            "Deepgram never connected"
-        } else {
-            SLOW_STOP
-        });
+        let why = why.unwrap_or(SLOW_STOP);
         let message = format!("{seconds} {unit} of speech {verb} transcribed, because {why}.");
         let _ = self.events.send(TranscriptEvent::Missed(message)).await;
     }
@@ -782,12 +778,20 @@ impl Session<'_> {
         let mut frames = std::mem::take(&mut self.held.frames);
         // Speech lost for each reason: an error answer, no connection, no answer in time.
         let mut lost = [0; 3];
+        let floor = speech_floor(&frames);
+        // The last call could not connect. Speech the limit then cuts off is lost to that.
+        let mut unreachable = false;
         while !frames.is_empty() {
+            if Instant::now() >= deadline {
+                // The limit is spent, so another call would only be cut off.
+                lost[if unreachable { 1 } else { 2 }] += voiced(frames.iter(), floor);
+                break;
+            }
             let cut = if frames.len() > REST_FRAMES { quiet_cut(&frames) } else { frames.len() };
             // A short remainder joins this batch instead of going out as a sliver.
             let count = if frames.len() - cut < MIN_BATCH_FRAMES { frames.len() } else { cut };
             let audio = pcm(frames.iter().take(count));
-            let sound = voiced(frames.iter().take(count));
+            let sound = voiced(frames.iter().take(count), floor);
             frames.drain(..count);
             let tries = async {
                 match rest.transcribe(audio.clone()).await {
@@ -799,9 +803,13 @@ impl Session<'_> {
                 }
             };
             match time::timeout_at(deadline, tries).await {
-                Ok(Ok(event)) => self.heard_on_rest(event).await,
+                Ok(Ok(event)) => {
+                    unreachable = false;
+                    self.heard_on_rest(event).await;
+                }
                 Ok(Err(error)) => {
                     log::warn!("[Deepgram] Last REST call failed: {error}");
+                    unreachable = matches!(error, SttError::ConnectionFailed(_));
                     lost[match error {
                         SttError::Http(_) | SttError::ParseError(_) => 0,
                         SttError::TimedOut => 2,
@@ -810,7 +818,7 @@ impl Session<'_> {
                 }
                 Err(_) => {
                     log::warn!("[Deepgram] Last REST call timed out");
-                    lost[2] += sound;
+                    lost[if unreachable { 1 } else { 2 }] += sound;
                 }
             }
         }
@@ -865,15 +873,32 @@ fn quiet_cut(frames: &VecDeque<AudioFrame>) -> usize {
     best
 }
 
-/// The quietest frame counted as lost speech, about -60 dBFS. Deepgram hears the audio
+/// The lowest level ever counted as lost speech, about -60 dBFS. Deepgram hears the audio
 /// ungated, so a far or quiet voice, well under the mic gate's 0.005, is still speech to
 /// it. A muted or unplugged mic sits below this.
 const LOST_FLOOR: f32 = 0.001;
+/// Any frame this loud is counted. Room tone and mixer hum stay under 0.01.
+const LOUD: f32 = 0.015;
 
-/// How many of `frames` carry sound. What is held also has silence, and the operator does
-/// not need telling that silence was not transcribed.
-fn voiced<'a>(frames: impl Iterator<Item = &'a AudioFrame>) -> usize {
-    frames.filter(|frame| compute_level(&frame.samples).rms >= LOST_FLOOR).count()
+/// The level a quiet frame must pass to count as speech: 1.5 times the quiet level of the
+/// same hold (its 10th percentile), so room tone alone is not counted, but a voice
+/// over it is.
+fn speech_floor(frames: &VecDeque<AudioFrame>) -> f32 {
+    let mut levels: Vec<f32> =
+        frames.iter().map(|frame| compute_level(&frame.samples).rms).collect();
+    levels.sort_by(f32::total_cmp);
+    levels.get(levels.len() / 10).map_or(LOST_FLOOR, |quiet| (quiet * 1.5).max(LOST_FLOOR))
+}
+
+/// How many of `frames` carry speech. What is held also has silence and room tone, and the
+/// operator does not need telling that those were not transcribed.
+fn voiced<'a>(frames: impl Iterator<Item = &'a AudioFrame>, floor: f32) -> usize {
+    frames
+        .filter(|frame| {
+            let level = compute_level(&frame.samples).rms;
+            level >= floor || level >= LOUD
+        })
+        .count()
 }
 
 type RestResult = Result<Option<TranscriptEvent>, SttError>;
@@ -1002,7 +1027,7 @@ async fn finish(
         Err(_) => log::warn!("[Deepgram] Deepgram did not answer the stop in time"),
     }
     // Whatever no final covered is lost. The stop is no slower for saying so.
-    link.left_behind(voiced(held.frames.iter()), None).await;
+    link.left_behind(voiced(held.frames.iter(), speech_floor(&held.frames)), None).await;
     Ok(())
 }
 

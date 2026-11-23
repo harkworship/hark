@@ -6,7 +6,8 @@ pub enum SttError {
     #[error("connection failed: {0}")]
     ConnectionFailed(String),
 
-    /// A REST call got no answer inside its limit, though the connection was made.
+    /// A REST call got no answer inside its limit, though the connection was made. A connect
+    /// that never finished is `ConnectionFailed`.
     #[error("Deepgram did not answer in time")]
     TimedOut,
 

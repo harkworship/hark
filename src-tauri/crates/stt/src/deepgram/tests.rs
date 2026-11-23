@@ -1881,7 +1881,8 @@ async fn a_stop_that_loses_a_piece_in_the_middle_does_not_say_it_was_the_last() 
     // the rest are not even sent, and the notice counts them.
     let (seen, said, _) = stop_with_tail(600, Duration::ZERO, true).await;
     assert_eq!(seen.len(), 2, "a piece went out after one that never answered");
-    let lost = 600 - seen[0].2;
+    let all = speechy(600);
+    let lost = voiced(all.iter().skip(seen[0].2), speech_floor(&all.iter().cloned().collect()));
     let message = said.iter().find_map(|event| match event {
         TranscriptEvent::Missed(message) => Some(message.as_str()),
         _ => None,
@@ -2039,6 +2040,10 @@ async fn a_stop_whose_rest_calls_get_errors_says_so_not_that_it_ran_out_of_time(
 /// A stop whose REST endpoint refuses connections, after the socket had been up. The notice
 /// the operator gets for `count` frames at `level`, if any.
 async fn stop_with_rest_refusing(count: usize, level: f32) -> Option<String> {
+    stop_refused_holding((0..count).map(|_| frame(level)).collect()).await
+}
+
+async fn stop_refused_holding(frames: Vec<AudioFrame>) -> Option<String> {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2054,8 +2059,8 @@ async fn stop_with_rest_refusing(count: usize, level: f32) -> Option<String> {
         link: Link::new(&events),
     };
     session.link.ever_up = true;
-    for _ in 0..count {
-        session.held.push(frame(level));
+    for frame in frames {
+        session.held.push(frame);
     }
     let started = Instant::now();
     session.finish_on_rest(None).await;
@@ -2073,6 +2078,69 @@ async fn a_stop_that_cannot_reach_deepgram_says_so_not_that_it_ran_out_of_time()
     assert!(message.contains("couldn't reach Deepgram"), "{message}");
     assert!(message.contains("internet connection"), "{message}");
     assert!(!message.contains("in time") && !message.contains("never connected"), "{message}");
+}
+
+#[tokio::test]
+async fn a_stop_whose_connect_never_finishes_says_it_could_not_reach_deepgram() {
+    // Wi-Fi up with no internet: this address drops the packets, so the connect hangs.
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest = rest_at("10.255.255.1:81".parse().unwrap(), Duration::from_millis(800));
+    let (events, mut heard) = mpsc::channel(8);
+    let mut session = Session {
+        request: &request,
+        rest: &rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    session.link.ever_up = true;
+    for _ in 0..150 {
+        session.held.push(frame(0.25));
+    }
+    session.finish_on_rest(None).await;
+    let said = collect(&mut heard);
+    let message = said.iter().find_map(|event| match event {
+        TranscriptEvent::Missed(message) => Some(message.as_str()),
+        _ => None,
+    });
+    let message = message.expect("the lost speech went untold");
+    assert!(message.contains("couldn't reach Deepgram"), "{message}");
+    assert!(!message.contains("in time"), "{message}");
+}
+
+#[tokio::test]
+async fn a_long_hold_on_a_link_with_no_internet_blames_the_link_not_the_clock() {
+    // The first batch spends 8 s failing to connect, and the stop's 12 s limit cuts off the
+    // rest. None of it was slow answers, so the reason is the connection.
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest = rest_at("10.255.255.1:81".parse().unwrap(), REQUEST_LIMIT);
+    let (events, mut heard) = mpsc::channel(8);
+    let mut session = Session {
+        request: &request,
+        rest: &rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    session.link.ever_up = true;
+    for _ in 0..1_500 {
+        session.held.push(frame(0.25));
+    }
+    let started = Instant::now();
+    session.finish_on_rest(None).await;
+    assert!(started.elapsed() < Duration::from_secs(13), "{:?}", started.elapsed());
+    let said = collect(&mut heard);
+    let message = said.iter().find_map(|event| match event {
+        TranscriptEvent::Missed(message) => Some(message.as_str()),
+        _ => None,
+    });
+    let message = message.expect("the lost speech went untold");
+    assert!(message.starts_with("30 seconds"), "{message}");
+    assert!(message.contains("couldn't reach Deepgram"), "{message}");
 }
 
 #[tokio::test]
@@ -2115,7 +2183,8 @@ async fn a_stop_whose_calls_hear_nothing_back_says_it_ran_out_of_time() {
 async fn a_stop_waits_for_the_call_already_out_and_does_not_send_its_speech_again() {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
-    let (addr, seen) = slow_rest(Duration::from_millis(600), false).await;
+    // The server holds each reply for 1.5 s, so the first call is still out at the stop.
+    let (addr, seen) = slow_rest(Duration::from_millis(1_500), false).await;
     blocked_socket(websocket);
     let (audio, capture) = mpsc::channel(64);
     let (events, mut heard) = mpsc::channel(32);
@@ -2123,13 +2192,18 @@ async fn a_stop_waits_for_the_call_already_out_and_does_not_send_its_speech_agai
         let rest = rest_at(addr, Duration::from_secs(20));
         run(request, &rest, capture, &events, QUICK).await
     });
-    // The call for the first 5 s goes out, and the stop comes 6 s in, while it is out.
+    // The call for the first 5 s goes out, and the stop comes while it is out.
     feed(&audio, REST_FRAMES, 0.25).await;
     time::sleep(Duration::from_millis(200)).await;
     feed(&audio, 50, 0.25).await;
+    let stopped = Instant::now();
     drop(audio);
     time::timeout(Duration::from_secs(8), provider).await.unwrap().unwrap().unwrap();
-    let sizes: Vec<_> = seen.lock().unwrap().iter().map(|call| call.2).collect();
+    let calls = seen.lock().unwrap().clone();
+    let first = calls.iter().min_by_key(|call| call.0).expect("the first call never went out");
+    assert!(first.0 < stopped, "the first call must be out before the stop");
+    assert!(stopped.duration_since(first.0) < Duration::from_millis(1_000), "reply came early");
+    let sizes: Vec<_> = calls.iter().map(|call| call.2).collect();
     assert_eq!(sizes.iter().sum::<usize>(), REST_FRAMES + 50, "sent twice: {sizes:?}");
     assert_eq!(finals(&collect(&mut heard)).len(), sizes.len());
 }
@@ -2143,14 +2217,34 @@ fn a_stop_names_the_reason_that_lost_the_most_speech() {
     assert_eq!(main_reason([100, 100, 100]), Some(ERRORED_STOP));
 }
 
+/// `count` frames of `level` with every third frame a pause at `pause`.
+fn talk(count: usize, level: f32, pause: f32) -> Vec<AudioFrame> {
+    (0..count).map(|index| frame(if index % 3 == 2 { pause } else { level })).collect()
+}
+
 #[tokio::test]
 async fn a_stop_that_loses_quiet_speech_tells_it_and_one_that_loses_silence_does_not() {
     // RMS 0.004 is a far or quiet voice, under the mic gate's floor but audible to Deepgram.
-    let quiet = stop_with_rest_refusing(500, 0.004).await.expect("quiet speech went untold");
-    assert!(quiet.starts_with("10 seconds"), "{quiet}");
+    // The pauses between words are the hold's own quiet level.
+    let quiet = stop_refused_holding(talk(500, 0.004, 0.0003)).await;
+    let quiet = quiet.expect("quiet speech went untold");
+    assert!(quiet.starts_with("7 seconds"), "{quiet}");
     // A muted mic is zeros, and an unplugged one is noise far below that.
     assert!(stop_with_rest_refusing(500, 0.0).await.is_none());
     assert!(stop_with_rest_refusing(500, 0.0003).await.is_none());
+}
+
+#[tokio::test]
+async fn a_stop_that_held_only_room_tone_says_nothing_and_one_with_a_voice_over_it_does() {
+    for room in [0.003, 0.008] {
+        assert!(stop_with_rest_refusing(500, room).await.is_none(), "room tone {room}");
+    }
+    // Quiet speech over room tone: the room alone is not counted, the voice is.
+    for (room, voice) in [(0.003, 0.006), (0.008, 0.02)] {
+        let said = stop_refused_holding(talk(500, voice, room)).await;
+        let said = said.unwrap_or_else(|| panic!("a voice {voice} over {room} went untold"));
+        assert!(said.starts_with("7 seconds"), "{said}");
+    }
 }
 
 #[tokio::test]
@@ -2162,7 +2256,7 @@ async fn a_stop_that_loses_only_silence_says_nothing() {
 #[test]
 fn silence_in_the_hold_is_not_counted_as_lost_speech() {
     let frames: Vec<_> = (0..100).map(|index| frame(if index < 40 { 0.25 } else { 0.0 })).collect();
-    assert_eq!(voiced(frames.iter()), 40);
+    assert_eq!(voiced(frames.iter(), LOST_FLOOR), 40);
 }
 
 /// Prints the uplink table: seconds kept for each uplink, round trip and hold. Run by hand.

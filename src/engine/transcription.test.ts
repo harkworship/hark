@@ -1238,7 +1238,26 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 
-  it("does not show lost speech from a session older than the one that just stopped", async () => {
+  it("shows lost speech from two stops within 15 s, as two mic changes in an outage make", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const first = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    await transcription.start()
+    const second = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "from the first session", first)
+    emit("stt_missed", "from the second session", second)
+    expect(mockWarn).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not show lost speech from a session that stopped over 15 s ago", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcript, transcription, startEvents } = await load()
     startEvents()
@@ -1252,11 +1271,14 @@ describe("backend events", () => {
     await transcription.stop()
     mockWarn.mockClear()
 
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 16_000)
     emit("stt_missed", "from the first session", first)
     expect(mockWarn).not.toHaveBeenCalled()
-
+    clock.mockReturnValue(now + 5_000)
     emit("stt_missed", "from the second session", second)
     expect(mockWarn).toHaveBeenCalledTimes(1)
+    clock.mockRestore()
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 
@@ -1289,8 +1311,10 @@ describe("backend events", () => {
     await transcription.start()
     mockWarn.mockClear()
 
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000)
     emit("stt_missed", "from long ago", ended)
     expect(mockWarn).not.toHaveBeenCalled()
+    clock.mockRestore()
   })
 
   describe("Deepgram start", () => {

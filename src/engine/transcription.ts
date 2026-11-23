@@ -103,10 +103,20 @@ function settle(id: number): void {
 let readySession = -1
 
 /**
- * The session that stopped last, by hand or on its own. Speech it lost can still be
- * reported after the stop, and the operator should hear that. An older one is not.
+ * When each session stopped, by hand or on its own. Speech it lost can still be reported
+ * after the stop, up to 12 s on a slow link, and the operator should hear that, even when
+ * a mic change has since stopped another session. An older one is not.
  */
-let lastEnded = -1
+const endedAt = new Map<number, number>()
+const LOST_SPEECH_MS = 15_000
+
+function markEnded(id: number): void {
+  const now = Date.now()
+  endedAt.forEach((at, old) => {
+    if (now - at > LOST_SPEECH_MS) endedAt.delete(old)
+  })
+  if (!tests.has(id)) endedAt.set(id, now)
+}
 
 /** The one notice for a speech provider's trouble, so a recovery can take it down. */
 const STT_ERROR = "stt-error"
@@ -404,7 +414,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   ownedFor = null
   const stopping = session++
   // Test mic opening and closing after a stop must not hide that stop's Missed notice.
-  if (!tests.has(stopping)) lastEnded = stopping
+  markEnded(stopping)
   if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
@@ -638,7 +648,7 @@ export function startTranscriptionEvents(): () => void {
     onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
-      if (!tests.has(session)) lastEnded = session
+      markEnded(session)
       const said = owned()
       answerWaiting(error ?? PROVIDER_CLOSED)
       ownedFor = null
@@ -667,10 +677,11 @@ export function startTranscriptionEvents(): () => void {
     }),
     // Speech the provider could not transcribe. It says nothing about the
     // connection, so the status stays as it is. It comes after a stop too, so it
-    // counts for the current session and the one that just stopped, and for no
-    // older one. A mic test only shows words, so it says nothing.
+    // counts for the current session and any that stopped in the last 15 s. A mic
+    // test only shows words, so it says nothing.
     on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
-      if (heardIn !== session && heardIn !== lastEnded) return
+      const at = endedAt.get(heardIn)
+      if (heardIn !== session && !(at && Date.now() - at <= LOST_SPEECH_MS)) return
       if (!tests.has(heardIn)) notify.warn("Some speech wasn't transcribed", { detail: data })
     }),
     onSession<string>("stt_error", (msg) => {
