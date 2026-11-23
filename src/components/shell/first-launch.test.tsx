@@ -1031,6 +1031,16 @@ describe("first launch setup", () => {
       )
     })
 
+    it("stops looking up heard verses once setup is skipped", async () => {
+      await toTry()
+      await act(async () => button("Skip setup for now")!.click())
+      invoke.mockClear()
+      await act(async () =>
+        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+      )
+      expect(invoke.mock.calls.some(([c]) => c === "get_verse")).toBe(false)
+    })
+
     it("keeps the verse shown on the practice screen when another is heard", async () => {
       await toTry()
       const usual = invoke.getMockImplementation()!

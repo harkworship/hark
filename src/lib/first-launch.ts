@@ -295,7 +295,8 @@ let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
-  if (s.stage !== "try" || s.shown || s.found?.verse_text || s.since === 0) return
+  if (!setupShowing() || s.stage !== "try" || s.shown || s.found?.verse_text || s.since === 0)
+    return
   const found = firstHeard()
   if (found && found !== s.found) setFound(found)
 })

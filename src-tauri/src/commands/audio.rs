@@ -41,14 +41,22 @@ impl MicCheck {
 }
 
 /// List all available audio input devices. Asking the OS can take a while,
-/// so it runs off the main thread and the window keeps drawing.
+/// so it runs off the main thread and the window keeps drawing. No mic at all
+/// is an empty list, so a mic that was unplugged shows as gone.
 #[tauri::command]
 pub async fn get_audio_devices() -> Result<Vec<DeviceInfo>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        hark_audio::device::enumerate_devices().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(|| listed(hark_audio::device::enumerate_devices()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn listed(
+    found: Result<Vec<DeviceInfo>, hark_audio::error::AudioError>,
+) -> Result<Vec<DeviceInfo>, String> {
+    match found {
+        Err(hark_audio::error::AudioError::NoInputDevices) => Ok(Vec::new()),
+        other => other.map_err(|e| e.to_string()),
+    }
 }
 
 /// Change the mic boost. A running transcription or mic check picks it up on
@@ -154,8 +162,16 @@ pub fn end_mic_check() {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_level, MicCheck};
+    use super::{check_level, listed, MicCheck};
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn no_mic_at_all_lists_as_empty() {
+        let none = listed(Err(hark_audio::error::AudioError::NoInputDevices));
+        assert_eq!(none.unwrap().len(), 0);
+        let broken = listed(Err(hark_audio::error::AudioError::StreamError("busy".into())));
+        assert!(broken.is_err());
+    }
 
     #[test]
     fn a_check_level_has_a_null_session_and_the_meter_reading() {
