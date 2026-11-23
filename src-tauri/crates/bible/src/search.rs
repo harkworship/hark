@@ -1218,11 +1218,24 @@ mod tests {
             verse: i32,
             text: &str,
         ) {
+            seed_in(conn, 1, id, (book_number, book, chapter, verse), text);
+        }
+
+        /// Seed one verse row of the given translation.
+        fn seed_in(
+            conn: &Connection,
+            translation_id: i64,
+            id: i64,
+            (book_number, book, chapter, verse): (i32, &str, i32, i32),
+            text: &str,
+        ) {
             conn.execute(
                 "INSERT INTO verses (id, translation_id, book_number, book_name, \
                  book_abbreviation, chapter, verse, text) \
-                 VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![id, book_number, book, book, chapter, verse, text],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rusqlite::params![
+                    id, translation_id, book_number, book, book, chapter, verse, text
+                ],
             )
             .unwrap();
             conn.execute(
@@ -1701,6 +1714,92 @@ mod tests {
                 let first = hits.first().map(|h| (h.book_number, h.chapter, h.verse));
                 assert_eq!(first, Some(expected), "{query:?}");
             }
+        }
+
+        /// A query of common words, each in thousands of verses, splits into several
+        /// single-word groups, so the pair query runs. Each group's top rows are
+        /// short verses that hold one word, which would fill the pool and hide the
+        /// verse that holds most of them. The pair query finds that verse first.
+        /// The short verses stand in for the thousands the real Bible has.
+        #[test]
+        fn or_tier_pair_query_finds_the_verse_with_most_common_words() {
+            const COMMON: [&str; 5] = ["people", "son", "king", "man", "land"];
+            const SHORT_VERSES_PER_WORD: i32 = 2_000;
+            let tmp = TempDb::new("pairs");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'King James Version', 'KJV', 'en')",
+                [],
+            )
+            .unwrap();
+            conn.execute_batch("BEGIN").unwrap();
+            // Four of the five words, in the verse a sermon about Josiah means.
+            seed_verse(&conn, 1, 12, "II Kings", 21, 24,
+                "And the people of the land slew all them that had conspired against \
+                king Amon; and the people of the land made Josiah his son king in his \
+                stead.");
+            // Three of them, and two of them.
+            seed_verse(&conn, 2, 12, "II Kings", 11, 14,
+                "And when she looked, behold, the king stood by a pillar, as the manner \
+                was, and the princes and the trumpeters by the king, and all the people \
+                of the land rejoiced, and blew with trumpets: and Athaliah rent her \
+                clothes, and cried, Treason, Treason.");
+            seed_verse(&conn, 3, 12, "II Kings", 11, 12,
+                "And he brought forth the king’s son, and put the crown upon him, and \
+                gave him the testimony; and they made him king, and anointed him; and \
+                they clapped their hands, and said, God save the king.");
+            let mut id = 4;
+            for (w, word) in (1..).zip(COMMON) {
+                for n in 1..=SHORT_VERSES_PER_WORD {
+                    let text = format!("Hear the {word}.");
+                    seed_verse(&conn, id, 99, "Short", w, n, &text);
+                    id += 1;
+                }
+            }
+            conn.execute_batch("COMMIT").unwrap();
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let hits = db.search_verses_bm25("the people, the king's son, the man in the land", 10);
+            let first = hits.unwrap().first().map(|h| (h.book_number, h.chapter, h.verse));
+            assert_eq!(first, Some((12, 21, 24)));
+        }
+
+        /// A verse holds a word if any of its translations does, since a query may
+        /// be worded like another translation. Here no single row of Matthew 11:28
+        /// holds more than one query word, but its ESV, NIV and NLT rows hold all
+        /// three together. Genesis 49:15 in the NASB holds two in one row, and would
+        /// win if each row were counted alone.
+        #[test]
+        fn or_tier_counts_words_across_a_verses_translations() {
+            let tmp = TempDb::new("translations");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            for (id, abbreviation) in [(2, "NIV"), (3, "ESV"), (4, "NASB"), (6, "NLT")] {
+                conn.execute(
+                    "INSERT INTO translations (id, name, abbreviation, language) \
+                     VALUES (?1, ?2, ?2, 'en')",
+                    rusqlite::params![id, abbreviation],
+                )
+                .unwrap();
+            }
+            let matthew = (40, "Matthew", 11, 28);
+            seed_in(&conn, 3, 1, matthew,
+                "Come to me, all who labor and are heavy laden, and I will give you rest.");
+            seed_in(&conn, 2, 2, matthew,
+                "“Come to me, all you who are weary and burdened, and I will give you rest.");
+            seed_in(&conn, 6, 3, matthew,
+                "Then Jesus said, “Come to me, all of you who are weary and carry heavy \
+                burdens, and I will give you rest.");
+            seed_in(&conn, 4, 4, (1, "Genesis", 49, 15),
+                "When he saw that a resting place was good And that the land was pleasant, \
+                He bowed his shoulder to carry burdens, And became a slave at forced labor.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let hits = db.search_verses_bm25("labor burdened burdens", 10).unwrap();
+            let first = hits.first().map(|h| (h.book_number, h.chapter, h.verse));
+            assert_eq!(first, Some((40, 11, 28)));
         }
     }
 }
