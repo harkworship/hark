@@ -115,8 +115,7 @@ pub async fn start_osc(
     let bound_port = result.bound_port;
     runtime.handle = Some(result.handle);
     runtime.bound_port = Some(bound_port);
-
-    log::info!("OSC listener started on port {bound_port}");
+    // The listener logs its own start and stop, with the address.
     Ok(RemoteStart { port: bound_port, generation })
 }
 
@@ -144,7 +143,6 @@ async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || handle.stop())
         .await
         .map_err(|e| e.to_string())?;
-    log::info!("OSC listener stopped");
     Ok(())
 }
 

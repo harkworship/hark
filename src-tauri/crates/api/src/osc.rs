@@ -352,7 +352,12 @@ mod tests {
         // Turn off without the wake, as if the command beat it to the socket.
         result.handle.active.store(false, Ordering::SeqCst);
         sender.send_to(&encoded, to).unwrap();
+        let started = Instant::now();
         result.handle.thread.take().unwrap().join().unwrap();
+        // Quick, so the command ended the wait, not the read timeout. Otherwise
+        // this would pass with the check after `recv` gone if the packet was lost.
+        let took = started.elapsed();
+        assert!(took < WAKE_FALLBACK / 2, "the command did not end the wait ({took:?})");
         assert_eq!(sink.command_count(), 1);
     }
 
