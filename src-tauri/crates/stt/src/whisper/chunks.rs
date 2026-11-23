@@ -6,7 +6,7 @@ use hark_audio::{AudioFrame, FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
 const MIN_CUT_FRAMES: usize = (3_000 / FRAME_MS) as usize;
 const MAX_FRAMES: usize = (5_200 / FRAME_MS) as usize;
 const MIN_DECODE_SAMPLES: usize = SAMPLE_RATE as usize / 10;
-pub(super) const VOICE_RMS: f32 = 0.01;
+pub(super) const VOICE_RMS: f32 = crate::WHISPER_VOICE_RMS;
 
 pub(super) struct Chunks {
     samples: Vec<f32>,

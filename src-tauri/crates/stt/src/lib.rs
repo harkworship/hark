@@ -40,5 +40,9 @@ pub use keyterms::bible_keyterms;
 pub use provider::SttProvider;
 pub use types::{SttConfig, TranscriptEvent, Word};
 
+/// The level Whisper counts a frame as voice from. Quieter audio is mostly not transcribed,
+/// so the app does not count it as speech lost when the channel turns it away.
+pub const WHISPER_VOICE_RMS: f32 = 0.01;
+
 #[cfg(feature = "whisper")]
 pub use whisper::{SlotGuard, WhisperProvider, WorkerSlot};
