@@ -55,6 +55,7 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::LiveOutputState::default()))
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .manage(commands::detection::MeaningSearch::new())
+        .manage(commands::whisper_model::ModelJobs::default())
         .invoke_handler(route_bible_switch(tauri::generate_handler![
             commands::saved_data::check_saved_file,
             commands::saved_data::keep_saved_copy,
@@ -96,6 +97,11 @@ pub fn run() {
             commands::keys::open_key_page,
             commands::stt::start_transcription,
             commands::stt::stop_transcription,
+            commands::whisper_model::whisper_model_status,
+            commands::whisper_model::download_whisper_model,
+            commands::whisper_model::cancel_whisper_download,
+            commands::whisper_model::delete_whisper_model,
+            commands::whisper_model::check_whisper_speed,
             commands::notes::summarize_transcript,
             commands::broadcast::list_monitors,
             commands::broadcast::start_ndi,

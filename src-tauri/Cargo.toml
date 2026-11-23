@@ -66,7 +66,7 @@ hark-notes = { path = "crates/notes" }
 crossbeam-channel = "0.5"
 dotenvy = "0.15"
 base64 = "0.22"
-sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 open = "5"
@@ -76,6 +76,7 @@ fontdb = "0.16"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.36"
 uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 hark-bible = { path = "crates/bible", features = ["testing"] }
@@ -94,7 +95,7 @@ workspace = true
 [target.'cfg(windows)'.dependencies]
 hark-detection = { path = "crates/detection", features = ["directml"] }
 # Lists network adapters for the remote address when there is no default route.
-sysinfo = { version = "0.33", default-features = false, features = ["system", "network"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "network", "disk"] }
 
 [target.'cfg(unix)'.dependencies]
 # getifaddrs, for the remote address when there is no default route.

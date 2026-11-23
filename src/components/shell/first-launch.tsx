@@ -19,6 +19,7 @@ import screenUrl from "@/assets/brand/object-screen.svg"
 import soundUrl from "@/assets/brand/object-sound.svg"
 import { MicMeter } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
+import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
@@ -32,6 +33,7 @@ import {
 } from "@/lib/first-launch"
 import { DEFAULT, useMicChoices } from "@/lib/mic-choices"
 import { useSetupCovers } from "@/lib/setup-covers"
+import { useSpeechModel } from "@/lib/speech-model"
 import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { refreshDevices } from "@/lib/settings-dialog"
 import { useServiceKeys } from "@/lib/service-keys"
@@ -368,7 +370,7 @@ function Pane({
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-14 pt-8 pb-4 short:px-8 short:pt-6 tight:gap-2 tight:pt-4 tight:pb-2 cramped:pt-3 squeezed:overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-14 pt-8 pb-4 short:px-8 short:pt-6 tight:gap-2 tight:pt-4 tight:pb-2 cramped:pt-3">
         <p className="text-xs font-medium text-text-2">Step {n} of 3</p>
         <h2
           id="setup-title"
@@ -546,7 +548,9 @@ function SpeedChoice() {
           </div>
         ))}
       </RadioGroup>
-      <p className="text-compact text-text-2">Choose Processor only if the screens stutter.</p>
+      <p className="text-compact text-text-2 tight:hidden">
+        Choose Processor only if the screens stutter.
+      </p>
     </div>
   )
 }
@@ -555,7 +559,9 @@ function SpeechStep() {
   const offline = useSetup((s) => s.offline)
   const key = useSettingsStore((s) => s.deepgramApiKey)
   const rejected = useServiceKeys((s) => s.deepgram.status === "rejected")
-  const ready = speechReady(key, offline)
+  const modelReady = useSpeechModel((s) => s.status?.ready ?? false)
+  const oldProcessor = useSpeechModel((s) => s.check?.verdict === "old_processor")
+  const ready = speechReady(key, offline, modelReady)
   return (
     <Pane
       n={2}
@@ -578,7 +584,13 @@ function SpeechStep() {
           ) : (
             // Disabled, so the label says what is missing.
             <Button size="lg" className="short:h-10" disabled>
-              {rejected ? "Paste a working key to continue" : "Paste a key to continue"}
+              {offline
+                ? oldProcessor
+                  ? "Choose Deepgram to continue"
+                  : "Download the speech model to continue"
+                : rejected
+                  ? "Paste a working key to continue"
+                  : "Paste a key to continue"}
             </Button>
           )}
         </>
@@ -594,9 +606,14 @@ function SpeechStep() {
           chosen={offline}
           title="On this computer"
           detail="Uses Whisper. Nothing leaves this computer, and it keeps working if the internet drops."
-          chips={["No key needed", "Works offline"]}
+          chips={["No key needed", "Works offline", "One-time download"]}
         >
-          {offline && <SpeedChoice />}
+          {offline && (
+            <>
+              <SpeechModel autoCheck onUseDeepgram={setup.useKey} />
+              <SpeedChoice />
+            </>
+          )}
         </Choice>
         <Choice
           value="deepgram"

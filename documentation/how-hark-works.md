@@ -212,7 +212,7 @@ What the room sees:
 Settings opens over the live screen with a list of pages down the left. The selected page is solid white.
 
 - **Microphone.** Mic choice, a live meter with a target zone ("Speech should land here"), mic boost and Test mic. Fix mic on the island lands on a step-by-step version of this page.
-- **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, can be slower).
+- **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it).
 - **Service keys.** Deepgram and OpenRouter keys, plus the summary model. A rejected new key never knocks out the working one.
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
 - **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.

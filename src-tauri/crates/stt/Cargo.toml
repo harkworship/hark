@@ -23,10 +23,10 @@ async-trait = "0.1"
 hark-audio = { path = "../audio", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { version = "0.16", features = ["metal"], optional = true }
+whisper-rs = { version = "0.16", features = ["metal", "raw-api"], optional = true }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-whisper-rs = { version = "0.16", optional = true }
+whisper-rs = { version = "0.16", features = ["raw-api"], optional = true }
 
 [features]
 default = ["rest-fallback"]

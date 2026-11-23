@@ -1,0 +1,167 @@
+import { useEffect } from "react"
+import { CheckIcon, DownloadIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
+
+/**
+ * The speed check and the model download for speech on this computer. Setup
+ * checks the speed as soon as it shows. Settings waits for the button, since
+ * the check works the processor hard for a few seconds and a service may be
+ * running.
+ */
+export function SpeechModel({
+  autoCheck,
+  onUseDeepgram,
+}: {
+  autoCheck: boolean
+  onUseDeepgram: () => void
+}) {
+  const check = useSpeechModel((s) => s.check)
+  const checking = useSpeechModel((s) => s.checking)
+  const error = useSpeechModel((s) => s.error)
+  const downloading = useSpeechModel((s) => s.received !== null)
+
+  useEffect(() => {
+    void speechModel.refresh()
+    const s = useSpeechModel.getState()
+    if (autoCheck && s.check === null && !s.checking) void speechModel.checkSpeed()
+  }, [autoCheck])
+
+  const warn = check !== null && check.verdict !== "good" && check.verdict !== "slow"
+  // While the model downloads, Cancel is the one action. The Deepgram card is right below.
+  const decided = check !== null && !checking && !downloading
+  return (
+    <div data-slot="speech-model" className="flex flex-col gap-2 text-compact">
+      {checking ? (
+        <p className="text-text-2">Checking how fast this computer is…</p>
+      ) : check ? (
+        <p
+          data-verdict={check.verdict}
+          className={warn ? "flex gap-2 text-warning" : "flex gap-2 text-text-2"}
+        >
+          {warn ? (
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          ) : check.verdict === "good" ? (
+            <CheckIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          ) : null}
+          <span>{verdictWords(check)}</span>
+        </p>
+      ) : (
+        !autoCheck && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button variant="secondary" onClick={() => void speechModel.checkSpeed()}>
+              Check this computer's speed
+            </Button>
+            <span className="text-text-2">Takes a few seconds.</span>
+          </div>
+        )
+      )}
+      {/* One row for every action, so setup still fits a short screen. */}
+      {(decided || canRun(check)) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {decided && check.verdict !== "good" && (
+            <Button variant="secondary" onClick={onUseDeepgram}>
+              Use Deepgram instead
+            </Button>
+          )}
+          {decided && check.verdict === "low_memory" && (
+            <Button variant="ghost" onClick={() => void speechModel.checkSpeed()}>
+              Check again
+            </Button>
+          )}
+          {canRun(check) && (
+            <ModelRow
+              wouldLag={warn}
+              removable={!autoCheck}
+              offer={!checking && check?.verdict !== "low_memory"}
+            />
+          )}
+        </div>
+      )}
+      {/* Polite, and always there, so the reason is read when it appears. */}
+      <div role="status" data-slot="speech-model-error">
+        {error && (
+          <p className="flex gap-2 text-warning">
+            <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Whether the model is here, its download, and in Settings a way to remove it. */
+function ModelRow({
+  wouldLag,
+  removable,
+  offer,
+}: {
+  wouldLag: boolean
+  removable: boolean
+  /** The offer waits for a measured speed, which may say not to download at all. */
+  offer: boolean
+}) {
+  const status = useSpeechModel((s) => s.status)
+  const received = useSpeechModel((s) => s.received)
+  const verifying = useSpeechModel((s) => s.verifying)
+  const removing = useSpeechModel((s) => s.removing)
+  if (status === null) return null
+
+  if (received !== null) {
+    const pct = Math.min(100, Math.round((received / status.bytes) * 100))
+    return (
+      <div className="flex basis-full flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <span className="text-text-2">
+            {verifying
+              ? "Checking the download…"
+              : `Downloading ${megabytes(received)} of ${megabytes(status.bytes)}`}
+          </span>
+          <Button variant="secondary" size="sm" disabled={verifying} onClick={speechModel.cancel}>
+            Cancel
+          </Button>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Speech model download"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+          className="h-1.5 overflow-hidden rounded-full bg-control-hover"
+        >
+          <div className="h-full bg-text-2" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    )
+  }
+
+  if (status.ready) {
+    return (
+      <>
+        <span className="flex items-center gap-2 text-text-2">
+          <CheckIcon className="size-4 shrink-0" aria-hidden />
+          Speech model downloaded
+        </span>
+        {removable && status.removable && (
+          <Button variant="ghost" disabled={removing} onClick={() => void speechModel.remove()}>
+            <Trash2Icon aria-hidden />
+            {removing ? "Removing…" : "Remove"}
+          </Button>
+        )}
+      </>
+    )
+  }
+
+  if (!offer) return null
+  return (
+    <Button
+      variant={wouldLag ? "secondary" : "default"}
+      disabled={removing}
+      onClick={() => void speechModel.download()}
+    >
+      <DownloadIcon aria-hidden />
+      {wouldLag ? "Download anyway" : "Download speech model"} ({megabytes(status.bytes)})
+    </Button>
+  )
+}
