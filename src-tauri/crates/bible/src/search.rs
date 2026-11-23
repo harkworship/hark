@@ -220,26 +220,33 @@ const OR_PAIR_MAX_DOCS: i64 = 20_000;
 
 /// Most verses all the paired words may be in together. The query reads every
 /// word's list, so five words just under [`OR_PAIR_MAX_DOCS`] took over 100 ms
-/// while the usual pair search takes 15 to 30.
+/// while the usual pair search takes 15 to 30. It applies from the fourth word
+/// on: the three rarest are always paired, or a query of common words such as
+/// "people son king man land" would get no pair search at all.
 const OR_PAIR_TOTAL_DOCS: i64 = 30_000;
+
+/// Words paired whatever their total, if each is under [`OR_PAIR_MAX_DOCS`].
+/// Three words under 20,000 cost about 50 ms at worst.
+const OR_PAIR_MIN_WORDS: usize = 3;
 
 /// A query for verses that hold at least two of the rarest words, as
 /// `("a" AND "b") OR ("a" AND "c") OR ("b" AND "c")`. FTS5 ranks only what
 /// each pair matches, so it costs far less than an OR of common words, and
 /// every verse it finds holds two or more. Words are taken rarest first and
-/// the first one over [`OR_PAIR_MAX_DOCS`], or that would push the total over
-/// [`OR_PAIR_TOTAL_DOCS`], ends the list. Empty under three words, where the
-/// AND tier has already looked.
+/// the first one over [`OR_PAIR_MAX_DOCS`], or a fourth or later one that would
+/// push the total over [`OR_PAIR_TOTAL_DOCS`], ends the list. Empty under three
+/// words, where the AND tier has already looked.
 fn or_pairs(rare: &[(i64, String)]) -> String {
     let mut total = 0;
     let words: Vec<&String> = rare
         .iter()
         .take(OR_PAIR_WORDS)
-        .take_while(|(docs, _)| {
+        .enumerate()
+        .take_while(|(i, (docs, _))| {
             total += docs;
-            *docs <= OR_PAIR_MAX_DOCS && total <= OR_PAIR_TOTAL_DOCS
+            *docs <= OR_PAIR_MAX_DOCS && (*i < OR_PAIR_MIN_WORDS || total <= OR_PAIR_TOTAL_DOCS)
         })
-        .map(|(_, word)| word)
+        .map(|(_, (_, word))| word)
         .collect();
     if words.len() < 3 {
         return String::new();
@@ -752,6 +759,19 @@ mod tests {
     fn or_pairs_stop_when_the_words_together_are_too_common() {
         let pairs = or_pairs(&counted(&[(8_000, "a"), (9_000, "b"), (10_000, "c"), (11_000, "d")]));
         assert!(pairs.contains("\"c\"") && !pairs.contains("\"d\""), "{pairs}");
+    }
+
+    #[test]
+    fn or_pairs_always_pair_the_three_rarest_under_the_word_limit() {
+        // 9,000 + 12,000 + 15,000 is over the total cap, and all three still pair.
+        let pairs = or_pairs(&counted(&[(9_000, "a"), (12_000, "b"), (15_000, "c")]));
+        assert_eq!(pairs, r#"("a" AND "b") OR ("a" AND "c") OR ("b" AND "c")"#);
+        // A fourth word that pushes the total over is left out. A third over the word
+        // limit is left out, so two words remain and no pair query runs.
+        let four = [(9_000, "a"), (12_000, "b"), (15_000, "c"), (16_000, "d")];
+        let pairs = or_pairs(&counted(&four));
+        assert!(pairs.contains("\"c\"") && !pairs.contains("\"d\""), "{pairs}");
+        assert_eq!(or_pairs(&counted(&[(9_000, "a"), (12_000, "b"), (20_001, "c")])), "");
     }
 
     // ── Live search integration tests. These need a real FTS5 verse fixture. ──

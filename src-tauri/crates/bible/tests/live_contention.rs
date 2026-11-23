@@ -3,13 +3,25 @@
 //!
 //! `HARK_BIBLE_DB=/path/to/hark.db cargo test -p hark-bible --release --test live_contention -- --ignored --nocapture`
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hark_bible::BibleDb;
 
-fn open() -> Option<(Arc<BibleDb>, PathBuf)> {
+/// Removes the temp user database when the test ends, even if it panics.
+/// Declared before the database, so it drops after it.
+struct UserDb(PathBuf);
+
+impl Drop for UserDb {
+    fn drop(&mut self) {
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", self.0.display()));
+        }
+    }
+}
+
+fn open() -> Option<(UserDb, Arc<BibleDb>)> {
     let Some(bundled) = std::env::var_os("HARK_BIBLE_DB").map(PathBuf::from) else {
         println!("skipped: set HARK_BIBLE_DB to a copy of hark.db to run this test");
         return None;
@@ -19,14 +31,9 @@ fn open() -> Option<(Arc<BibleDb>, PathBuf)> {
         std::thread::current().name().unwrap_or("test").replace("::", "-"),
         std::process::id()
     ));
+    let guard = UserDb(user.clone());
     let db = BibleDb::open_with_user_db(&bundled, &user).expect("open the Bible database");
-    Some((Arc::new(db), user))
-}
-
-fn remove(user: &Path) {
-    for ext in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{}{ext}", user.display()));
-    }
+    Some((guard, Arc::new(db)))
 }
 
 /// Searches whose phrase and AND tiers find little, so the OR tier runs.
@@ -43,15 +50,13 @@ const OPERATOR_SEARCHES: &[&str] = &[
 #[test]
 #[ignore = "needs HARK_BIBLE_DB"]
 fn operator_search_times() {
-    let Some((db, user)) = open() else { return };
+    let Some((_user, db)) = open() else { return };
     for q in OPERATOR_SEARCHES {
         db.search_verses_bm25(q, 20).unwrap();
         let start = Instant::now();
         let hits = db.search_verses_bm25(q, 20).unwrap();
         println!("search {q:?}: {:?}, {} verses", start.elapsed(), hits.len());
     }
-    drop(db);
-    remove(&user);
 }
 
 /// How long live detection's chapter read waits while operator searches run
@@ -59,7 +64,7 @@ fn operator_search_times() {
 #[test]
 #[ignore = "needs HARK_BIBLE_DB"]
 fn chapter_read_during_operator_search() {
-    let Some((db, user)) = open() else { return };
+    let Some((_user, db)) = open() else { return };
     let idle = {
         let start = Instant::now();
         db.get_chapter(1, 19, 119).unwrap();
@@ -92,8 +97,6 @@ fn chapter_read_during_operator_search() {
         pct(100),
         waits.len()
     );
-    drop(db);
-    remove(&user);
     assert!(pct(95) <= Duration::from_millis(5), "chapter read p95 over 5 ms");
     assert!(pct(100) <= Duration::from_millis(50), "chapter read max over 50 ms");
 }
@@ -117,7 +120,7 @@ const FINDER_QUERIES: &[&str] = &[
 #[test]
 #[ignore = "needs HARK_BIBLE_DB"]
 fn live_reads_during_finder_searches() {
-    let Some((db, user)) = open() else { return };
+    let Some((_user, db)) = open() else { return };
     let finder = |bm25: bool| {
         let db = Arc::clone(&db);
         std::thread::spawn(move || {
@@ -172,8 +175,6 @@ fn live_reads_during_finder_searches() {
         pct(100),
         waits.len()
     );
-    drop(db);
-    remove(&user);
     assert!(pct(95) <= Duration::from_millis(5), "chapter read p95 over 5 ms");
     assert!(pct(100) <= Duration::from_millis(50), "chapter read max over 50 ms");
 }

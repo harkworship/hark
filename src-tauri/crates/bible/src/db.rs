@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -143,6 +143,9 @@ pub struct BibleDb {
     /// Held by a hymnal write for its whole transaction, so writers queue here
     /// instead of timing out on `SQLite`'s own busy wait.
     write: Mutex<()>,
+    /// The paths to open a replacement connection from. `None` for
+    /// [`Self::open`], whose in-memory user database exists on one connection only.
+    reopen: Option<(PathBuf, String)>,
     /// Pool size, only read by tests and the `testing` helpers.
     #[cfg(any(test, feature = "testing"))]
     size: usize,
@@ -182,6 +185,7 @@ impl DerefMut for Conn<'_> {
 impl Drop for Conn<'_> {
     fn drop(&mut self) {
         if let Some(conn) = self.inner.take() {
+            let conn = self.db.sound(conn);
             let mut pool = self.db.pool.lock().unwrap_or_else(PoisonError::into_inner);
             pool.free.push(conn);
             match self.lane {
@@ -203,13 +207,41 @@ impl std::fmt::Debug for BibleDb {
 }
 
 impl BibleDb {
-    fn from_connections(conns: Vec<Connection>) -> Self {
+    /// A connection fit for the pool. One left in a transaction would hold a
+    /// read snapshot or a write lock for whoever gets it next, so roll it
+    /// back, and if that fails swap in a fresh one. A failed swap, or a pool
+    /// with no paths to reopen from, keeps the old connection: a pool one
+    /// short breaks the lane limits, and the sole connection of
+    /// [`Self::open`] can't be lost.
+    fn sound(&self, conn: Connection) -> Connection {
+        if conn.is_autocommit() {
+            return conn;
+        }
+        let rolled_back = conn.execute_batch("ROLLBACK").is_ok() && conn.is_autocommit();
+        if rolled_back {
+            return conn;
+        }
+        log::warn!("[BIBLE-DB] A connection came back in a transaction and wouldn't roll back");
+        match &self.reopen {
+            Some((bundled, user)) => match open_attached(bundled, user) {
+                Ok(fresh) => fresh,
+                Err(e) => {
+                    log::warn!("[BIBLE-DB] Couldn't replace it, keeping it: {e}");
+                    conn
+                }
+            },
+            None => conn,
+        }
+    }
+
+    fn from_connections(conns: Vec<Connection>, reopen: Option<(PathBuf, String)>) -> Self {
         Self {
             #[cfg(any(test, feature = "testing"))]
             size: conns.len(),
             pool: Mutex::new(Pool { free: conns, live: 0, long: 0, next_ticket: 0, serving: 0 }),
             freed: Condvar::new(),
             write: Mutex::new(()),
+            reopen,
         }
     }
 
@@ -300,7 +332,7 @@ impl BibleDb {
         limit_memory(&conn)?;
         add_vocab(&conn);
 
-        Ok(Self::from_connections(vec![conn]))
+        Ok(Self::from_connections(vec![conn], None))
     }
 
     /// Open the bundled database with a persistent, writable user database
@@ -327,7 +359,7 @@ impl BibleDb {
         let conns = (0..POOL_SIZE)
             .map(|_| open_attached(bundled, user_path))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self::from_connections(conns))
+        Ok(Self::from_connections(conns, Some((bundled.to_path_buf(), user_path.to_owned()))))
     }
 }
 
@@ -505,5 +537,26 @@ mod pool_tests {
         assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
         let one: i64 = db.point_conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
         assert_eq!(one, 1);
+    }
+
+    #[test]
+    fn a_connection_dropped_in_a_transaction_comes_back_clean() {
+        let pool = Pool::new("open-tx");
+        let db = pool.db();
+        {
+            let conn = db.point_conn();
+            conn.execute_batch("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1);").unwrap();
+            conn.execute_batch("BEGIN; INSERT INTO t VALUES (2);").unwrap();
+            assert!(!conn.is_autocommit());
+        }
+        // Every connection is in autocommit and sees only the committed row.
+        let all: Vec<_> = (0..db.size).map(|_| db.point_conn()).collect();
+        for conn in &all {
+            assert!(conn.is_autocommit());
+            let rows: i64 = conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+            assert_eq!(rows, 1);
+        }
+        drop(all);
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
     }
 }
