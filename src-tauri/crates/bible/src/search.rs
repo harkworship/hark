@@ -582,8 +582,9 @@ fn dedup_count(results: &[Bm25Result]) -> usize {
 /// rarest words (a pair query), then for verses with any one of them, a
 /// budget of matches at a time. Each takes a deep pool of rows and stops once
 /// the pool and `earlier` results hold `limit` different verses. A verse holds
-/// a word if any of its English translations does, since the query may be
-/// worded like another translation. Verses that hold more of the query's words
+/// a word if any of its rows the queries returned does, in any English
+/// translation, since the query may be worded like another translation. Rows
+/// the queries didn't return don't count. Verses that hold more of the query's words
 /// go first. Within the same count the order is the queries' own, so pairs
 /// come before singles and BM25 breaks ties.
 fn or_tier(
@@ -1735,8 +1736,8 @@ mod tests {
             )
             .unwrap();
             conn.execute_batch("BEGIN").unwrap();
-            // Four of the five words. On the real Bible five verses hold four, and
-            // BM25 orders those; here it is the only one.
+            // Four of the five words. On the real Bible several verses in the pool
+            // hold four, and BM25 orders those; here it is the only one.
             seed_verse(&conn, 1, 12, "II Kings", 21, 24,
                 "And the people of the land slew all them that had conspired against \
                 king Amon; and the people of the land made Josiah his son king in his \
