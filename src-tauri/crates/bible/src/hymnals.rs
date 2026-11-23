@@ -167,10 +167,7 @@ impl BibleDb {
         // Writers queue on this lock, not on SQLite's 5 s busy wait.
         let _write = self.write_lock();
         let mut conn = self.long_conn();
-        // Deferred, since BEGIN IMMEDIATE also locks the attached Bible file and
-        // fails there when its folder is read-only. write_lock orders every
-        // writer to the user db, so none commits between our read and write.
-        let tx = conn.transaction()?;
+        let tx = begin_user_write(&mut conn)?;
 
         // Reject a slug that exists in either database before writing anything.
         if hymnal_exists(&tx, "main", slug)? || hymnal_exists(&tx, USER_DB_SCHEMA, slug)? {
@@ -267,7 +264,7 @@ impl BibleDb {
         let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
-        let tx = conn.transaction()?;
+        let tx = begin_user_write(&mut conn)?;
         guard_user_hymnal(&tx, slug)?;
 
         // Delete FTS rows first by song id, then children, then parents. No foreign
@@ -325,7 +322,7 @@ impl BibleDb {
         let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
-        let tx = conn.transaction()?;
+        let tx = begin_user_write(&mut conn)?;
         guard_user_hymnal(&tx, slug)?;
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
@@ -356,6 +353,19 @@ fn hymnal_exists(
         )
         .optional()?;
     Ok(found.is_some())
+}
+
+/// A transaction that holds the user db's write lock before it reads anything.
+/// BEGIN IMMEDIATE would also lock the attached Bible file and fail when its
+/// folder is read-only, so a no-op write takes the user db's lock alone. Taken
+/// first, it waits on the busy timeout while another process writes; after a
+/// read it would fail at once instead. `write_lock` orders writers in this one.
+fn begin_user_write(
+    conn: &mut rusqlite::Connection,
+) -> Result<rusqlite::Transaction<'_>, BibleError> {
+    let tx = conn.transaction()?;
+    tx.execute(&format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = name WHERE 0"), [])?;
+    Ok(tx)
 }
 
 /// Guard for changing an existing user hymnal. Rejects builtins, which live in
@@ -925,6 +935,29 @@ mod write_tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         result.unwrap();
+    }
+
+    #[test]
+    fn writes_wait_for_another_process_writing_the_user_db() {
+        for change in ["create", "rename", "delete"] {
+            let (db, _b, user) = fixture();
+            db.create_user_hymnal("user-wait", sample_meta("Name"), &sample_songs()).unwrap();
+            // Another process holds the user db's write lock and then commits.
+            let other = Connection::open(user.path()).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE; UPDATE hymnals SET name = name;").unwrap();
+            std::thread::scope(|s| {
+                let call = s.spawn(|| match change {
+                    "create" => db
+                        .create_user_hymnal("user-2", sample_meta("Two"), &sample_songs())
+                        .map(drop),
+                    "rename" => db.rename_user_hymnal("user-wait", "New name"),
+                    _ => db.delete_user_hymnal("user-wait"),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                other.execute_batch("COMMIT;").unwrap();
+                call.join().unwrap().unwrap_or_else(|e| panic!("{change}: {e}"));
+            });
+        }
     }
 
     #[test]

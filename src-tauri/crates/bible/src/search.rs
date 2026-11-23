@@ -105,18 +105,23 @@ fn build_phrase_query(input: &str) -> String {
 /// Whether a cleaned word is a spoken contraction such as "it's", "who's",
 /// "don't", "o'er" or "'tis". The index holds "it s" for it, which almost no
 /// verse does, so the AND tier can't require it. A word ending in 's is one
-/// when its stem is a stop word or "let"; any other 's word is a possessive
-/// ("God's") and stays. Otherwise a leading apostrophe, or an inner one with at
-/// most 3 letters after it, marks one. A long tail keeps "l'Éternel" and other
-/// non-English forms, whose short part comes first.
+/// when its stem is a stop word, "let", "where", "why" or a pronoun such as
+/// "nobody" or "everything"; any other 's word is a possessive ("God's") and
+/// stays. A leading apostrophe marks one only in the old elisions ('tis, 'em);
+/// otherwise it is an opening quote, as in ‘Blessed are the poor’. An inner
+/// apostrophe with at most 3 letters after it marks one. A long tail keeps
+/// "l'Éternel" and other non-English forms, whose short part comes first.
 fn is_contraction(word: &str) -> bool {
+    const ELISIONS: [&str; 6] = ["tis", "twas", "twere", "twill", "em", "neath"];
     let w = word.to_lowercase();
     if let Some(stem) = w.strip_suffix("'s") {
-        return stem == "let" || is_stop_word(stem);
+        let pronoun = ["body", "thing", "one"].iter().any(|end| {
+            stem.strip_suffix(end).is_some_and(|p| ["every", "some", "no", "any"].contains(&p))
+        });
+        return pronoun || ["let", "where", "why"].contains(&stem) || is_stop_word(stem);
     }
-    if w.starts_with('\'') {
-        // A word wrapped in single quotes, 'faith', is not one.
-        return !w.ends_with('\'');
+    if let Some(rest) = w.strip_prefix('\'') {
+        return ELISIONS.contains(&rest);
     }
     w.rsplit_once('\'').is_some_and(|(head, tail)| {
         !head.is_empty() && (1..=3).contains(&tail.chars().count())
@@ -192,6 +197,9 @@ fn fold_word(word: &str) -> String {
 fn or_words(input: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for w in input.split_whitespace().map(clean_word) {
+        // An opening quote mark is not part of the word; "'tis" and "don't" keep
+        // theirs, so they still count as "" and "don".
+        let w = if is_contraction(&w) { w.as_str() } else { w.trim_start_matches('\'') };
         let w = fold_word(w.split('\'').next().unwrap_or_default());
         if w.len() >= 3 && !is_stop_word(&w) && !words.contains(&w) {
             words.push(w);
@@ -702,14 +710,17 @@ mod tests {
 
     #[test]
     fn contractions_follow_a_rule_and_possessives_stay() {
-        let dropped =
-            ["who's", "how's", "it's", "let's", "o'er", "ne'er", "'tis", "thou'rt", "don't"];
+        let dropped = [
+            "who's", "how's", "it's", "let's", "o'er", "ne'er", "'tis", "thou'rt", "don't",
+            "where's", "why's", "nobody's", "everything's", "everybody's", "'twas",
+        ];
         for word in dropped {
             assert!(is_contraction(word), "{word} should be dropped");
         }
         // A possessive of any other word, a plain word, a trailing apostrophe and
         // a French article before a long word all stay.
-        for word in ["lord's", "god's", "everybody's", "faith", "apostles'", "l'éternel"] {
+        let kept = ["lord's", "god's", "faith", "apostles'", "l'éternel", "'blessed", "'faith'"];
+        for word in kept {
             assert!(!is_contraction(word), "{word} should stay");
         }
         assert_eq!(
@@ -725,6 +736,17 @@ mod tests {
         assert_eq!(clean_word("\u{2018}God\u{2019}s"), "'God's");
         assert_eq!(build_phrase_query("God\u{2019}s love"), "\"God's love\"");
         assert_eq!(build_and_query("God\u{2019}s word, don\u{2019}t"), "\"God's\" \"word\"");
+    }
+
+    #[test]
+    fn an_opening_quote_mark_keeps_its_word() {
+        let quoted = "\u{2018}Blessed are the poor in spirit, for theirs is the kingdom\u{2019}";
+        let plain = "Blessed are the poor in spirit, for theirs is the kingdom";
+        assert_eq!(significant_word_count(quoted), significant_word_count(plain));
+        assert_eq!(build_and_query("\u{2018}Blessed peacemakers\u{2019}"),
+            "\"'Blessed\" \"peacemakers'\"");
+        assert_eq!(or_words("\u{2018}Blessed peacemakers\u{2019}"), ["blessed", "peacemakers"]);
+        assert_eq!(or_words("'tis blessed"), ["blessed"]);
     }
 
     #[test]
