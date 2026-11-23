@@ -1257,6 +1257,21 @@ describe("backend events", () => {
     expect(mockWarn).toHaveBeenCalledTimes(2)
   })
 
+  it("keeps a stopped session's lost speech through stops that had nothing to stop", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const running = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    for (let i = 0; i < 5; i++) await transcription.stop()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "from the real session", running)
+    expect(mockWarn).toHaveBeenCalledTimes(1)
+  })
+
   it("shows lost speech from a stopped session however late, but not from Test mic", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcript, transcription, startEvents } = await load()

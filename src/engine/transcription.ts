@@ -411,9 +411,11 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // Whoever waits on this session being ready hears it was stopped.
   answerWaiting(STOPPED)
   ownedFor = null
+  const running = transcription.listening()
   const stopping = session++
-  // Test mic opening and closing after a stop must not hide that stop's Missed notice.
-  markEnded(stopping)
+  // A stray stop with nothing running must not push a real stopped session out of the kept
+  // few. Test mic opening and closing after a stop must not hide that stop's Missed notice.
+  if (running) markEnded(stopping)
   if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the

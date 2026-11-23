@@ -11,6 +11,10 @@ pub enum SttError {
     #[error("Deepgram did not answer in time")]
     TimedOut,
 
+    /// A REST call connected, then the connection broke before an answer came.
+    #[error("connection dropped: {0}")]
+    Dropped(String),
+
     #[error("WebSocket error: {0}")]
     WebSocketError(String),
 

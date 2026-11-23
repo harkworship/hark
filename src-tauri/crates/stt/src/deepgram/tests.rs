@@ -4,7 +4,9 @@ use std::sync::{
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(target_os = "linux")]
+use tokio::net::TcpSocket;
 use tokio_tungstenite::accept_async;
 
 use super::*;
@@ -1546,22 +1548,30 @@ fn rest_at(addr: std::net::SocketAddr, timeout: Duration) -> DeepgramRestClient 
         .unwrap()
 }
 
-/// A server a connect to never reaches, as on Wi-Fi with no internet: its accept queue is
-/// full, so Linux drops further SYNs and the connect hangs. Fails loudly where it can't
-/// build that, rather than passing without testing anything. Keep the guard alive.
-async fn black_hole() -> (TcpListener, Vec<TcpStream>) {
-    let socket = TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let listener = socket.listen(1).unwrap();
-    let addr = listener.local_addr().unwrap();
+/// Connects until the server's accept queue is full and the next connect hangs. Fails loudly
+/// where it can't, rather than passing without testing anything. Keep the guard alive.
+#[cfg(target_os = "linux")]
+async fn fill_accept_queue(addr: std::net::SocketAddr) -> Vec<TcpStream> {
     let mut queued = Vec::new();
     for _ in 0..16 {
         match time::timeout(Duration::from_millis(200), TcpStream::connect(addr)).await {
             Ok(connected) => queued.push(connected.unwrap()),
-            Err(_) => return (listener, queued),
+            Err(_) => return queued,
         }
     }
     panic!("the accept queue did not fill, so this test would not test a dead link");
+}
+
+/// A server a connect to never reaches, as on Wi-Fi with no internet: its accept queue is
+/// full, so Linux drops further SYNs and the connect hangs. Windows answers a full queue with
+/// a reset, so the tests that use this are Linux only.
+#[cfg(target_os = "linux")]
+async fn black_hole() -> (TcpListener, Vec<TcpStream>) {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let queued = fill_accept_queue(listener.local_addr().unwrap()).await;
+    (listener, queued)
 }
 
 /// A REST client for tests that must never need it.
@@ -2098,6 +2108,7 @@ async fn a_stop_that_cannot_reach_deepgram_says_so_not_that_it_ran_out_of_time()
     assert!(!message.contains("in time") && !message.contains("never connected"), "{message}");
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_stop_whose_connect_never_finishes_says_it_could_not_reach_deepgram() {
     // Wi-Fi up with no internet: the packets are dropped, so the connect hangs.
@@ -2129,6 +2140,7 @@ async fn a_stop_whose_connect_never_finishes_says_it_could_not_reach_deepgram() 
     assert!(!message.contains("in time"), "{message}");
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_long_hold_on_a_link_with_no_internet_blames_the_link_not_the_clock() {
     // The first batch spends 8 s failing to connect, and the stop's 12 s limit cuts off the
@@ -2164,6 +2176,7 @@ async fn a_long_hold_on_a_link_with_no_internet_blames_the_link_not_the_clock() 
     assert!(message.contains("couldn't reach Deepgram"), "{message}");
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_link_that_drops_after_rest_worked_is_blamed_on_the_link_not_the_clock() {
     // REST answered once, so its connection is pooled. Then the link dies: the pooled
@@ -2190,14 +2203,7 @@ async fn a_link_that_drops_after_rest_worked_is_blamed_on_the_link_not_the_clock
         std::future::pending::<()>().await;
     });
     rest.transcribe(vec![0; 3_200]).await.unwrap();
-    let mut queued = Vec::new();
-    for _ in 0..16 {
-        match time::timeout(Duration::from_millis(200), TcpStream::connect(addr)).await {
-            Ok(connected) => queued.push(connected.unwrap()),
-            Err(_) => break,
-        }
-    }
-    assert!(queued.len() < 16, "the accept queue did not fill");
+    let _queued = fill_accept_queue(addr).await;
     let (events, mut heard) = mpsc::channel(8);
     let mut session = Session {
         request: &request,
@@ -2263,6 +2269,88 @@ async fn a_call_that_connects_and_is_cut_off_after_a_failed_connect_is_blamed_on
     });
     let message = message.expect("the lost speech went untold");
     assert!(message.contains("did not finish in time"), "{message}");
+}
+
+/// Stops a session holding `frames` while it is on REST. The notice the operator gets.
+async fn missed_after_stop(rest: &DeepgramRestClient, frames: Vec<AudioFrame>) -> String {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let (events, mut heard) = mpsc::channel(8);
+    let mut session = Session {
+        request: &request,
+        rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    session.link.ever_up = true;
+    for frame in frames {
+        session.held.push(frame);
+    }
+    session.finish_on_rest(None).await;
+    collect(&mut heard)
+        .into_iter()
+        .find_map(|event| match event {
+            TranscriptEvent::Missed(message) => Some(message),
+            _ => None,
+        })
+        .expect("the lost speech went untold")
+}
+
+/// After `wait`, takes every connection and never answers it.
+#[cfg(target_os = "linux")]
+fn accept_and_hang_after(wait: Duration, hole: TcpListener) {
+    tokio::spawn(async move {
+        time::sleep(wait).await;
+        let mut hung = Vec::new();
+        loop {
+            hung.push(hole.accept().await.unwrap());
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_retry_that_connects_and_stalls_in_the_last_seconds_is_not_a_dead_link() {
+    // The first try never connects, which takes its 8.5 s connect limit. The queue then
+    // clears, the retry connects and hears nothing, and the stop's 12 s cuts it off less
+    // than 8.5 s in. A cut-off call cannot show it failed to connect.
+    let (hole, _queued) = black_hole().await;
+    let rest = rest_at(hole.local_addr().unwrap(), Duration::from_secs(17));
+    accept_and_hang_after(Duration::from_millis(9_000), hole);
+    let message = missed_after_stop(&rest, (0..150).map(|_| frame(0.25)).collect()).await;
+    assert!(message.contains("did not finish in time"), "{message}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_batch_that_connects_after_a_dead_one_is_not_called_unreachable() {
+    // The first batch fails to connect twice, which uses 9 s. The queue then clears and the
+    // second batch connects, but the stop's limit cuts it off 3 s in. The first batch is
+    // silence, so only the second one's speech is counted.
+    let (hole, _queued) = black_hole().await;
+    let rest = rest_at(hole.local_addr().unwrap(), Duration::from_secs(9));
+    accept_and_hang_after(Duration::from_millis(9_200), hole);
+    let frames = (0..400).map(|at| frame(if at < 250 { 0.0 } else { 0.25 })).collect();
+    let message = missed_after_stop(&rest, frames).await;
+    assert!(message.starts_with("3 seconds"), "{message}");
+    assert!(message.contains("did not finish in time"), "{message}");
+}
+
+#[tokio::test]
+async fn a_connection_reset_after_it_was_made_is_not_a_dead_link() {
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rest = rest_at(http.local_addr().unwrap(), Duration::from_secs(20));
+    tokio::spawn(async move {
+        loop {
+            // Connects, then closes without an answer.
+            drop(http.accept().await.unwrap());
+        }
+    });
+    let message = missed_after_stop(&rest, (0..150).map(|_| frame(0.25)).collect()).await;
+    assert!(message.contains("did not finish in time"), "{message}");
+    assert!(!message.contains("couldn't reach"), "{message}");
 }
 
 #[tokio::test]

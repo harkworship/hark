@@ -14,6 +14,8 @@ pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(8);
 
 pub(crate) struct DeepgramRestClient {
     client: reqwest::Client,
+    // Loading the system roots costs about 60 ms of CPU, so a new pool reuses this.
+    tls: native_tls::TlsConnector,
     timeout: Duration,
     authorization: HeaderValue,
     url: Url,
@@ -29,8 +31,12 @@ impl DeepgramRestClient {
         endpoint: &str,
         timeout: Duration,
     ) -> Result<Self, SttError> {
+        let tls = native_tls::TlsConnector::new().map_err(|error| {
+            SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
+        })?;
         Ok(Self {
-            client: build(timeout)?,
+            client: build(timeout, &tls)?,
+            tls,
             timeout,
             authorization: authorization(config)?,
             url: listen_url(endpoint, config, false)?,
@@ -42,16 +48,12 @@ impl DeepgramRestClient {
     /// so the stop sends its calls on a fresh one, at the cost of one more TLS handshake.
     pub(crate) fn fresh(&self) -> Result<Self, SttError> {
         Ok(Self {
-            client: build(self.timeout)?,
+            client: build(self.timeout, &self.tls)?,
+            tls: self.tls.clone(),
             timeout: self.timeout,
             authorization: self.authorization.clone(),
             url: self.url.clone(),
         })
-    }
-
-    /// How long a connect gets. A call that has run longer than this had connected.
-    pub(crate) fn connect_limit(&self) -> Duration {
-        self.timeout / 2
     }
 
     pub(crate) async fn transcribe(
@@ -67,10 +69,14 @@ impl DeepgramRestClient {
             .send()
             .await
             .map_err(|error| {
-                if error.is_timeout() && !error.is_connect() {
+                let error = error.without_url();
+                if error.is_connect() {
+                    return SttError::ConnectionFailed(format!("REST request failed: {error}"));
+                }
+                if error.is_timeout() {
                     return SttError::TimedOut;
                 }
-                SttError::ConnectionFailed(format!("REST request failed: {}", error.without_url()))
+                SttError::Dropped(format!("REST request failed: {error}"))
             })?;
         if !response.status().is_success() {
             return Err(SttError::Http(response.status().as_u16()));
@@ -87,8 +93,9 @@ impl DeepgramRestClient {
     }
 }
 
-fn build(timeout: Duration) -> Result<reqwest::Client, SttError> {
+fn build(timeout: Duration, tls: &native_tls::TlsConnector) -> Result<reqwest::Client, SttError> {
     reqwest::Client::builder()
+        .use_preconfigured_tls(tls.clone())
         .timeout(timeout)
         // A connect that takes half the limit never reached Deepgram. Without this
         // it ends as the whole-call timeout and looks like a slow answer.

@@ -783,7 +783,15 @@ impl Session<'_> {
         }
         let mut frames = std::mem::take(&mut self.held.frames);
         // The pooled connection may be dead, so these calls use a new one.
-        let fresh = if frames.is_empty() { None } else { self.rest.fresh().ok() };
+        let fresh = if frames.is_empty() {
+            None
+        } else {
+            let made = self.rest.fresh();
+            if let Err(error) = &made {
+                log::warn!("[Deepgram] Stop reuses the pooled REST client: {error}");
+            }
+            made.ok()
+        };
         let rest = fresh.as_ref().unwrap_or(self.rest);
         // Speech lost for each reason: an error answer, no connection, no answer in time.
         let mut lost = [0; 3];
@@ -800,14 +808,14 @@ impl Session<'_> {
             let audio = pcm(frames.iter().take(count));
             let sound = voiced(frames.iter().take(count), floor);
             frames.drain(..count);
-            let mut began = Instant::now();
-            let mut failed = unreachable;
+            // Whether a call in this batch got as far as connecting. A reset or a stall after
+            // that is not a dead link.
+            let mut connected = false;
             let tries = async {
                 match rest.transcribe(audio.clone()).await {
                     Err(error) => {
                         log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
-                        failed = matches!(error, SttError::ConnectionFailed(_));
-                        began = Instant::now();
+                        connected = !matches!(error, SttError::ConnectionFailed(_));
                         rest.transcribe(audio).await
                     }
                     done => done,
@@ -820,18 +828,20 @@ impl Session<'_> {
                 }
                 Ok(Err(error)) => {
                     log::warn!("[Deepgram] Last REST call failed: {error}");
-                    unreachable = matches!(error, SttError::ConnectionFailed(_));
+                    unreachable = !connected && matches!(error, SttError::ConnectionFailed(_));
                     lost[match error {
                         SttError::Http(_) | SttError::ParseError(_) => 0,
-                        SttError::TimedOut => 2,
-                        _ => 1,
+                        SttError::ConnectionFailed(_) if !connected => 1,
+                        _ => 2,
                     }] += sound;
                 }
                 Err(_) => {
+                    // Cut off, so it is not known whether the call connected. Say it was
+                    // slow, the milder wording. The link stays blamed only if no call in
+                    // the stop has connected.
                     log::warn!("[Deepgram] Last REST call timed out");
-                    // A call that outlived its connect limit had connected, so it was slow.
-                    unreachable = failed && began.elapsed() < rest.connect_limit();
-                    lost[if unreachable { 1 } else { 2 }] += sound;
+                    unreachable &= !connected;
+                    lost[2] += sound;
                 }
             }
         }
