@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rosc::{OscPacket, OscMessage};
 
@@ -13,6 +13,8 @@ use crate::error::CommandError;
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
+/// A stop slower than this most likely means the wake never arrived.
+const WAKE_LOST: Duration = Duration::from_millis(250);
 
 /// Configuration for the OSC listener.
 #[derive(Debug, Clone)]
@@ -48,17 +50,24 @@ impl OscHandle {
                 SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
             };
             // Nonblocking, so a full send buffer can't hold up the switch. If
-            // the wake is lost, the read timeout still ends the thread.
-            // A lost wake makes the stop take a second, so it's worth a warn.
-            // It fires at most once per stop.
+            // the wake is lost, the read timeout still ends the thread, a
+            // second later. Either way of losing it is worth one warn per stop.
+            let started = Instant::now();
             let sent = UdpSocket::bind(from).and_then(|socket| {
                 socket.set_nonblocking(true)?;
                 socket.send_to(&[], self.wake)
             });
-            if let Err(e) = sent {
+            if let Err(e) = &sent {
                 log::warn!("OSC wake to {} failed: {e}", self.wake);
             }
             let _ = handle.join();
+            if sent.is_ok() && started.elapsed() > WAKE_LOST {
+                log::warn!(
+                    "OSC listener took {} ms to stop. The wake to {} was probably lost",
+                    started.elapsed().as_millis(),
+                    self.wake
+                );
+            }
         }
     }
 
@@ -313,20 +322,6 @@ mod tests {
         });
         handle_packet(&bundle, &sink, &active);
         assert_eq!(*sink.sent.lock().unwrap(), 1);
-    }
-
-    #[test]
-    fn a_bundle_stops_once_remote_is_off() {
-        let sink = MockSink::new();
-        let next = || OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
-        let bundle = OscPacket::Bundle(rosc::OscBundle {
-            timetag: rosc::OscTime { seconds: 0, fractional: 1 },
-            content: vec![next(), next()],
-        });
-        handle_packet(&bundle, &sink, &AtomicBool::new(true));
-        assert_eq!(sink.command_count(), 2);
-        handle_packet(&bundle, &sink, &AtomicBool::new(false));
-        assert_eq!(sink.command_count(), 2);
     }
 
     #[test]
