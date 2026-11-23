@@ -103,19 +103,18 @@ function settle(id: number): void {
 let readySession = -1
 
 /**
- * When each session stopped, by hand or on its own. Speech it lost can still be reported
- * after the stop, up to 12 s on a slow link, and the operator should hear that, even when
- * a mic change has since stopped another session. An older one is not.
+ * The last few sessions that stopped, by hand or on its own. Speech one lost can still be
+ * reported well after the stop (Whisper reports once it has decoded its backlog, which on a
+ * slow laptop can take longer than any fixed wait), and it is still true when it arrives.
+ * A mic test is never listed, and a session older than these is not shown.
  */
-const endedAt = new Map<number, number>()
-const LOST_SPEECH_MS = 15_000
+const ended: number[] = []
+const KEEP_ENDED = 4
 
 function markEnded(id: number): void {
-  const now = Date.now()
-  endedAt.forEach((at, old) => {
-    if (now - at > LOST_SPEECH_MS) endedAt.delete(old)
-  })
-  if (!tests.has(id)) endedAt.set(id, now)
+  if (tests.has(id)) return
+  ended.push(id)
+  if (ended.length > KEEP_ENDED) ended.shift()
 }
 
 /** The one notice for a speech provider's trouble, so a recovery can take it down. */
@@ -677,11 +676,10 @@ export function startTranscriptionEvents(): () => void {
     }),
     // Speech the provider could not transcribe. It says nothing about the
     // connection, so the status stays as it is. It comes after a stop too, so it
-    // counts for the current session and any that stopped in the last 15 s. A mic
+    // counts for the current session and the last few that stopped, however late. A mic
     // test only shows words, so it says nothing.
     on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
-      const at = endedAt.get(heardIn)
-      if (heardIn !== session && !(at && Date.now() - at <= LOST_SPEECH_MS)) return
+      if (heardIn !== session && !ended.includes(heardIn)) return
       if (!tests.has(heardIn)) notify.warn("Some speech wasn't transcribed", { detail: data })
     }),
     onSession<string>("stt_error", (msg) => {

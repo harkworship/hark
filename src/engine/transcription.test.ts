@@ -1238,7 +1238,7 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 
-  it("shows lost speech from two stops within 15 s, as two mic changes in an outage make", async () => {
+  it("shows lost speech from two recent stops, as two mic changes in an outage make", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcription, startEvents } = await load()
     startEvents()
@@ -1257,28 +1257,30 @@ describe("backend events", () => {
     expect(mockWarn).toHaveBeenCalledTimes(2)
   })
 
-  it("does not show lost speech from a session that stopped over 15 s ago", async () => {
+  it("shows lost speech from a stopped session however late, but not from Test mic", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcript, transcription, startEvents } = await load()
     startEvents()
+    await transcription.startTest()
+    const test = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
     await transcription.start()
     const first = transcription.session()
     emit("stt_connected", null)
     await transcription.stop()
-    await transcription.start()
-    const second = transcription.session()
-    emit("stt_connected", null)
-    await transcription.stop()
     mockWarn.mockClear()
 
-    const now = Date.now()
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 16_000)
-    emit("stt_missed", "from the first session", first)
-    expect(mockWarn).not.toHaveBeenCalled()
-    clock.mockReturnValue(now + 5_000)
-    emit("stt_missed", "from the second session", second)
-    expect(mockWarn).toHaveBeenCalledTimes(1)
-    clock.mockRestore()
+    // Whisper reports after it has decoded its backlog, which can take over 15 s.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 30_000)
+    try {
+      emit("stt_missed", "from Test mic", test)
+      expect(mockWarn).not.toHaveBeenCalled()
+      emit("stt_missed", "from the first session", first)
+      expect(mockWarn).toHaveBeenCalledTimes(1)
+    } finally {
+      clock.mockRestore()
+    }
     expect(transcript.getState().connectionStatus).toBe("disconnected")
   })
 
@@ -1298,23 +1300,23 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("connected")
   })
 
-  it("drops lost speech from a session that ended on its own once a newer one runs", async () => {
+  it("drops lost speech from a session several stops back", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcription, startEvents } = await load()
     startEvents()
     await transcription.start()
-    const ended = transcription.session()
+    const old = transcription.session()
     emit("stt_connected", null)
     emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
-    await transcription.start()
-    await transcription.stop()
+    for (let i = 0; i < 5; i++) {
+      await transcription.start()
+      await transcription.stop()
+    }
     await transcription.start()
     mockWarn.mockClear()
 
-    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000)
-    emit("stt_missed", "from long ago", ended)
+    emit("stt_missed", "from long ago", old)
     expect(mockWarn).not.toHaveBeenCalled()
-    clock.mockRestore()
   })
 
   describe("Deepgram start", () => {

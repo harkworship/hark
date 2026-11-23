@@ -14,6 +14,7 @@ pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(8);
 
 pub(crate) struct DeepgramRestClient {
     client: reqwest::Client,
+    timeout: Duration,
     authorization: HeaderValue,
     url: Url,
 }
@@ -29,18 +30,28 @@ impl DeepgramRestClient {
         timeout: Duration,
     ) -> Result<Self, SttError> {
         Ok(Self {
-            client: reqwest::Client::builder()
-                .timeout(timeout)
-                // A connect that takes half the limit never reached Deepgram. Without this
-                // it ends as the whole-call timeout and looks like a slow answer.
-                .connect_timeout(timeout / 2)
-                .build()
-                .map_err(|error| {
-                    SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
-                })?,
+            client: build(timeout)?,
+            timeout,
             authorization: authorization(config)?,
             url: listen_url(endpoint, config, false)?,
         })
+    }
+
+    /// The same endpoint on a new connection pool. After REST has worked, a link that then
+    /// drops leaves a pooled connection that hangs for the whole limit instead of failing,
+    /// so the stop sends its calls on a fresh one, at the cost of one more TLS handshake.
+    pub(crate) fn fresh(&self) -> Result<Self, SttError> {
+        Ok(Self {
+            client: build(self.timeout)?,
+            timeout: self.timeout,
+            authorization: self.authorization.clone(),
+            url: self.url.clone(),
+        })
+    }
+
+    /// How long a connect gets. A call that has run longer than this had connected.
+    pub(crate) fn connect_limit(&self) -> Duration {
+        self.timeout / 2
     }
 
     pub(crate) async fn transcribe(
@@ -74,4 +85,16 @@ impl DeepgramRestClient {
             true,
         )
     }
+}
+
+fn build(timeout: Duration) -> Result<reqwest::Client, SttError> {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        // A connect that takes half the limit never reached Deepgram. Without this
+        // it ends as the whole-call timeout and looks like a slow answer.
+        .connect_timeout(timeout / 2)
+        .build()
+        .map_err(|error| {
+            SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
+        })
 }

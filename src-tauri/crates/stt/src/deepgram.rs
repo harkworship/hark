@@ -767,20 +767,27 @@ impl Session<'_> {
     /// the oldest. Tells how much did not finish.
     async fn finish_on_rest(&mut self, in_flight: Option<(BoxFuture<'_, RestResult>, usize)>) {
         let deadline = Instant::now() + STOP_REST_WAIT;
-        let rest = self.rest;
+        // Whether the latest call could not connect. Speech lost to a cut-off is blamed on
+        // the latest thing known: a dead link stays the link, a slow answer stays slow.
+        let mut unreachable = false;
         // If the call out fails, its frames are still held and go out again below.
         if let Some((call, count)) = in_flight {
-            if let Ok(Ok(event)) = time::timeout_at(deadline, call).await {
-                self.held.published(count);
-                self.heard_on_rest(event).await;
+            match time::timeout_at(deadline, call).await {
+                Ok(Ok(event)) => {
+                    self.held.published(count);
+                    self.heard_on_rest(event).await;
+                }
+                Ok(Err(error)) => unreachable = matches!(error, SttError::ConnectionFailed(_)),
+                Err(_) => {}
             }
         }
         let mut frames = std::mem::take(&mut self.held.frames);
+        // The pooled connection may be dead, so these calls use a new one.
+        let fresh = if frames.is_empty() { None } else { self.rest.fresh().ok() };
+        let rest = fresh.as_ref().unwrap_or(self.rest);
         // Speech lost for each reason: an error answer, no connection, no answer in time.
         let mut lost = [0; 3];
         let floor = speech_floor(&frames);
-        // The last call could not connect. Speech the limit then cuts off is lost to that.
-        let mut unreachable = false;
         while !frames.is_empty() {
             if Instant::now() >= deadline {
                 // The limit is spent, so another call would only be cut off.
@@ -793,10 +800,14 @@ impl Session<'_> {
             let audio = pcm(frames.iter().take(count));
             let sound = voiced(frames.iter().take(count), floor);
             frames.drain(..count);
+            let mut began = Instant::now();
+            let mut failed = unreachable;
             let tries = async {
                 match rest.transcribe(audio.clone()).await {
                     Err(error) => {
                         log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
+                        failed = matches!(error, SttError::ConnectionFailed(_));
+                        began = Instant::now();
                         rest.transcribe(audio).await
                     }
                     done => done,
@@ -818,6 +829,8 @@ impl Session<'_> {
                 }
                 Err(_) => {
                     log::warn!("[Deepgram] Last REST call timed out");
+                    // A call that outlived its connect limit had connected, so it was slow.
+                    unreachable = failed && began.elapsed() < rest.connect_limit();
                     lost[if unreachable { 1 } else { 2 }] += sound;
                 }
             }
