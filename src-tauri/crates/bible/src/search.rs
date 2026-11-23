@@ -138,11 +138,13 @@ fn terms(text: &str) -> impl Iterator<Item = Term<'_>> {
 
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
 /// Quote marks around a word go too, so ‘It’s and spirit’ read as It's and
-/// spirit; only an elision ('tis) keeps its leading apostrophe.
+/// spirit; only an elision ('tis) keeps its leading apostrophe. A quoted word
+/// (‘cause’) is the word itself, not an elision.
 fn clean_word(w: &str) -> String {
     let w: String = w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect();
     let inner = w.trim_matches('\'');
-    if w.starts_with('\'') && ELISIONS.contains(&inner.to_lowercase().as_str()) {
+    let elided = w.starts_with('\'') && !w.ends_with('\'');
+    if elided && ELISIONS.contains(&inner.to_lowercase().as_str()) {
         format!("'{inner}")
     } else {
         inner.to_string()
@@ -464,10 +466,15 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
     // A hyphenated word the index holds joined ("bethlehem") needs only that
     // form. Its parts would count as extra held words in a verse that spells
     // it "Beth-lehem", and push verses that hold other query words down.
+    // A part also said on its own ("beth Beth-lehem") stays.
     let docs_of = |w: &str| counted.iter().find(|(_, c)| c == w).map_or(0, |(d, _)| *d);
+    let alone: Vec<String> = terms(input)
+        .filter_map(|t| if let Term::Word(w) = t { Some(fold_word(&clean_word(w))) } else { None })
+        .collect();
     let drop: Vec<String> = hyphenated(input)
         .filter(|(joined, _)| docs_of(joined) > 0)
         .flat_map(|(_, parts)| parts)
+        .filter(|part| !alone.contains(part))
         .collect();
     counted.retain(|(_, w)| !drop.contains(w));
     let rare = rarest_words(counted);
@@ -885,6 +892,10 @@ mod tests {
     fn curly_apostrophes_clean_like_straight_ones() {
         assert_eq!(clean_word("don\u{2019}t"), "don't");
         assert_eq!(clean_word("\u{2018}God\u{2019}s"), "God's");
+        // A quoted elision word is the word itself; a spoken one keeps its mark.
+        assert_eq!(clean_word("\u{2018}cause\u{2019}"), "cause");
+        assert_eq!(clean_word("'til'"), "til");
+        assert_eq!(clean_word("\u{2018}cause"), "'cause");
         assert_eq!(build_phrase_query("God\u{2019}s love"), "\"God's love\"");
         assert_eq!(build_and_query("God\u{2019}s word, don\u{2019}t"), "\"God's\" \"word\"");
     }
@@ -1298,6 +1309,26 @@ mod tests {
             // "Judaea" is in no verse, so the AND tier is empty and the OR tier ranks.
             let hits = db.search_verses_bm25("born in Beth-lehem of Judaea", 3).unwrap();
             assert_eq!(hits[0].book_name, "Matthew");
+        }
+
+        #[test]
+        fn or_tier_keeps_a_part_also_said_on_its_own() {
+            let tmp = TempDb::new("hyphen-alone");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            seed_verse(&conn, 1, 40, "Matthew", 2, 1, "Jesus was born in Bethlehem.");
+            seed_verse(&conn, 2, 6, "Joshua", 15, 9, "The border went to Beth on the hill.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // "beth" said alone is still searched, though "bethlehem" is indexed joined.
+            let hits = db.search_verses_bm25("beth Beth-lehem nomatch", 3).unwrap();
+            assert!(hits.iter().any(|hit| hit.book_name == "Joshua"));
         }
 
         #[test]
