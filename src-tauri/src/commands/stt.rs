@@ -1595,6 +1595,16 @@ mod tests {
         assert!(first_failure_this_session(&last, 4));
     }
 
+    #[test]
+    fn an_apostrophe_sentence_finds_a_verse_but_stays_below_auto_queue() {
+        let (db, _file) = hark_bible::testing::bible_with_words(&[(1, "KJV")]);
+        let rows = word_hits(Some(Arc::new(db)), "It's how God so loved the world", 1);
+        assert!(!rows.is_empty(), "a contraction must not hide the verse");
+        let said = "It's how God so loved the world";
+        let out = hark_detection::hybrid::combine_semantic(said, &rows, vec![], 0);
+        assert!(out.iter().all(|d| d.confidence < 0.80), "{out:?}");
+    }
+
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
     }

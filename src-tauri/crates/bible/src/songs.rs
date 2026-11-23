@@ -43,16 +43,11 @@ pub struct Song {
     pub sections: Vec<SongSection>,
 }
 
-/// One [`BibleDb::first_lines`] result, mapping a (`hymnal_slug`, `song_id`)
-/// pair to the song's first lyric line. The key is the pair because `songs.id`
-/// collides across the bundled and user databases.
-pub type FirstLine = ((String, i64), String);
-
 /// The hits of [`BibleDb::search_songs_with_previews`] and their previews. The
 /// previews have their own `Result`, so a caller can keep the hits without them.
 pub type SongsWithPreviews = (Vec<SongSummary>, Result<Vec<SongPreview>, BibleError>);
 
-/// One [`BibleDb::song_previews`] result.
+/// One hit's preview, from [`BibleDb::search_songs_with_previews`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SongPreview {
     /// The song's (`hymnal_slug`, `song_id`) pair.
@@ -484,46 +479,11 @@ impl BibleDb {
         Ok(None)
     }
 
-    /// First lyric line for each (`hymnal_slug`, `song_id`) pair.
-    ///
-    /// The first line is the text of the song's lowest-`position` section, cut at
-    /// the first `'\n'`. Songs with no sections are left out, which isn't an
-    /// error. Result order is unspecified.
-    ///
-    /// Results are keyed by the full pair. `songs.id` collides across `main` and
-    /// `userdb`, so keying by id alone would let a caller score one hymnal's song
-    /// against another's first line.
-    ///
-    /// Each pair checks `main` first, then `userdb`, like [`BibleDb::get_song`].
-    /// It reads the song row to find which database owns the song, then reads that
-    /// database's sections.
-    ///
-    /// `songs` can mix hymnals and databases. The resolver usually passes about 5
-    /// FTS hits.
-    pub fn first_lines(&self, songs: &[(String, i64)]) -> Result<Vec<FirstLine>, BibleError> {
-        Ok(self
-            .song_previews(songs)?
-            .into_iter()
-            .map(|p| (p.key, p.first_line))
-            .collect())
-    }
-
     /// The first lyric line and section count of each song, for search results.
     ///
-    /// Works like [`BibleDb::first_lines`]: each pair checks `main` first, then
-    /// `userdb`, and a song with no sections or no row is left out.
-    pub fn song_previews(&self, songs: &[(String, i64)]) -> Result<Vec<SongPreview>, BibleError> {
-        if songs.is_empty() {
-            return Ok(vec![]);
-        }
-
-        let conn = self.live_conn();
-        // One snapshot for every read here, so a hymnal imported or deleted on
-        // another connection can't land between the song row and its lyrics.
-        let conn = conn.unchecked_transaction()?;
-        Self::song_previews_on(&conn, songs)
-    }
-
+    /// Each pair checks `main` first, then `userdb`, and a song with no sections
+    /// or no row is left out. Results are keyed by the full pair, since `songs.id`
+    /// collides across the two databases.
     fn song_previews_on(
         conn: &rusqlite::Connection,
         songs: &[(String, i64)],
@@ -1812,46 +1772,49 @@ mod integration {
         drop(db);
     }
 
-    // ── first_lines ─────────────────────────────────────────────────
+    // ── search_songs_with_previews ──────────────────────────────────
+
+    /// The previews of `query`'s hits, as `(key, first line, sections)`.
+    fn previews_of(db: &BibleDb, query: &str) -> Vec<((String, i64), String, i64)> {
+        let (_, previews) = db.search_songs_with_previews(query, None, 5).unwrap();
+        previews.unwrap().into_iter().map(|p| (p.key, p.first_line, p.sections)).collect()
+    }
 
     #[test]
-    fn first_line_returns_text_up_to_newline() {
-        // sda song id=1 has section text "Praise to the Lord the Almighty" with no
-        // newline, so the whole text is the first line. user-test song id=1 has
-        // section text "User song one\ndistinctiveuserword", so its first line is
-        // "User song one".
+    fn preview_is_the_first_line_of_the_first_section() {
+        // sda #2 has "Holy holy holy" at position 0 and a second section.
         let (db, _b, _u) = fixture();
-        let pairs = vec![("user-test".to_string(), 1i64)];
-        let lines = db.first_lines(&pairs).unwrap();
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].0, ("user-test".to_string(), 1));
-        assert_eq!(lines[0].1, "User song one");
+        assert_eq!(
+            previews_of(&db, "holy"),
+            [(("sda".to_string(), 2), "Holy holy holy".to_string(), 2)]
+        );
         drop(db);
     }
 
     #[test]
-    fn first_line_uses_lowest_position() {
-        // sda song id=2 has two sections:
-        //   position 0: "Holy holy holy"
-        //   position 1: "Lord God Almighty"
-        // lowest-position section is 0 → first line is "Holy holy holy".
+    fn preview_comes_from_the_hits_own_database() {
+        // The bundled sda song and the user song both have id 1. Each hit must get
+        // its own lyrics, cut at the first newline.
         let (db, _b, _u) = fixture();
-        let pairs = vec![("sda".to_string(), 2i64)];
-        let lines = db.first_lines(&pairs).unwrap();
-        assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].0, ("sda".to_string(), 2));
-        assert_eq!(lines[0].1, "Holy holy holy");
+        let sda = previews_of(&db, "praise");
+        assert_eq!(sda[0].0, ("sda".to_string(), 1));
+        assert_eq!(sda[0].1, "Praise to the Lord the Almighty");
+        let user = previews_of(&db, "distinctiveuserword");
+        assert_eq!(user[0].0, ("user-test".to_string(), 1));
+        assert_eq!(user[0].1, "User song one");
         drop(db);
     }
 
     #[test]
-    fn song_preview_counts_sections() {
-        // sda song id=2 has two sections, "Holy holy holy" first.
-        let (db, _b, _u) = fixture();
-        let previews = db.song_previews(&[("sda".to_string(), 2i64)]).unwrap();
-        assert_eq!(previews.len(), 1);
-        assert_eq!(previews[0].first_line, "Holy holy holy");
-        assert_eq!(previews[0].sections, 2);
+    fn hit_without_sections_has_no_preview() {
+        // The hit stays and its preview is left out. It isn't an error.
+        let (db, bundled, _u) = fixture();
+        let conn = Connection::open(bundled.path()).unwrap();
+        conn.execute_batch("DELETE FROM song_sections WHERE song_id = 1").unwrap();
+        drop(conn);
+        let (hits, previews) = db.search_songs_with_previews("praise", None, 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(previews.unwrap(), []);
         drop(db);
     }
 
@@ -1879,44 +1842,6 @@ mod integration {
         let (hits, previews) = db.search_songs_with_previews("holy", None, 5).unwrap();
         assert_ne!(hits.len(), 0);
         assert!(previews.is_err());
-        drop(db);
-    }
-
-    #[test]
-    fn first_line_absent_song_omitted() {
-        // song id=9999 doesn't exist, so it's left out of the results. It isn't an
-        // error or a None entry.
-        let (db, _b, _u) = fixture();
-        let pairs = vec![("sda".to_string(), 9999i64)];
-        let lines = db.first_lines(&pairs).unwrap();
-        assert!(lines.is_empty(), "absent song must be omitted");
-        drop(db);
-    }
-
-    #[test]
-    fn first_lines_batches_across_both_dbs() {
-        // Mix bundled (sda id=1) and user-db (user-test id=1) songs in one call. id=1
-        // collides across the two DBs, so each entry must be keyed by its full
-        // (hymnal_slug, id) pair and carry the first line from the right database.
-        let (db, _b, _u) = fixture();
-        let pairs = vec![
-            ("sda".to_string(), 1i64),
-            ("user-test".to_string(), 1i64),
-        ];
-        let lines = db.first_lines(&pairs).unwrap();
-        assert_eq!(lines.len(), 2);
-        // Both are id=1 and differ only by slug. Each gets its own key and its own
-        // section text.
-        let sda = lines
-            .iter()
-            .find(|(key, _)| key == &("sda".to_string(), 1))
-            .expect("sda id=1 entry");
-        assert_eq!(sda.1, "Praise to the Lord the Almighty");
-        let user = lines
-            .iter()
-            .find(|(key, _)| key == &("user-test".to_string(), 1))
-            .expect("user-test id=1 entry");
-        assert_eq!(user.1, "User song one");
         drop(db);
     }
 }

@@ -70,7 +70,7 @@ fn is_stop_word(word: &str) -> bool {
 pub fn significant_word_count(text: &str) -> usize {
     text.split_whitespace()
         .map(clean_word)
-        .filter(|w| w.len() >= 2 && !is_stop_word(w))
+        .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
         .count()
 }
 
@@ -97,16 +97,28 @@ fn build_phrase_query(input: &str) -> String {
     format!("\"{trimmed}\"")
 }
 
+/// Whether a cleaned word is a spoken contraction such as "it's" or "don't".
+/// The index holds "it s" for it, which almost no verse does, so the AND tier
+/// can't require it. The endings other than 's always mark a contraction. 's
+/// also marks a possessive ("God's"), so only a short list of words counts.
+fn is_contraction(word: &str) -> bool {
+    const S_WORDS: [&str; 8] =
+        ["it's", "that's", "there's", "he's", "she's", "what's", "let's", "here's"];
+    let w = word.to_lowercase();
+    ["n't", "'re", "'ve", "'ll", "'m", "'d"].iter().any(|end| w.ends_with(end))
+        || S_WORDS.contains(&w.as_str())
+}
+
 /// AND query without stop words, so every significant word must be present.
 /// `"be doers of the word"` becomes `"doers" "word"`, which finds James 1:22.
 /// Each word is quoted so FTS5 never reads user text as syntax, as it did with
-/// the apostrophe in `o'er`. Capped at 12 terms so long text doesn't produce
-/// slow queries.
+/// the apostrophe in `o'er`. Contractions are left out, since verses don't
+/// hold them. Capped at 12 terms so long text doesn't produce slow queries.
 fn build_and_query(input: &str) -> String {
     let tokens: Vec<String> = input
         .split_whitespace()
         .map(clean_word)
-        .filter(|w| w.len() >= 2 && !is_stop_word(w))
+        .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
         .take(12)
         .map(|w| format!("\"{w}\""))
         .collect();
@@ -602,6 +614,8 @@ mod tests {
     fn significant_word_count_filters_stop_words() {
         // "for", "so" and "the" are stop words, leaving God, loved, world.
         assert_eq!(significant_word_count("for God so loved the world"), 3);
+        // A contraction is never searched, so it doesn't count either.
+        assert_eq!(significant_word_count("it's the Lord's"), 1);
     }
 
     #[test]
@@ -657,6 +671,18 @@ mod tests {
         assert_eq!(build_and_query("o'er the land"), "\"o'er\" \"land\"");
         // clean_word drops the operators and quotes, and quoting covers the rest.
         assert_eq!(build_and_query("NEAR/2 AND* \"fire\""), "\"NEAR2\" \"fire\"");
+    }
+
+    #[test]
+    fn and_query_drops_contractions_and_keeps_possessives() {
+        assert_eq!(
+            build_and_query("It's more blessed, don't you're we'll I'd to give"),
+            "\"more\" \"blessed\" \"give\""
+        );
+        assert_eq!(
+            build_and_query("God's word, the Lord's day"),
+            "\"God's\" \"word\" \"Lord's\" \"day\""
+        );
     }
 
     #[test]
@@ -1009,6 +1035,36 @@ mod tests {
             assert_eq!(phrase[0].tier, FtsTier::Phrase);
             let and = db.search_verses_bm25_live("his word, don't doubt God's people", 10).unwrap();
             assert_eq!(and[0].tier, FtsTier::And);
+        }
+
+        #[test]
+        fn live_search_finds_verses_through_contractions_and_possessives() {
+            let tmp = TempDb::new("contraction");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            seed_verse(&conn, 1, 44, "Acts", 20, 35,
+                "It is more blessed to give than to receive.");
+            seed_verse(&conn, 2, 43, "John", 14, 2, "In my Father's house are many rooms.");
+            seed_verse(&conn, 3, 66, "Revelation", 1, 10, "I was in the Spirit on the Lord's day.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // The index holds "it s" for "it's", which no verse does, so the AND
+            // tier can't require it.
+            let top = |query: &str| {
+                let rows = db.search_verses_bm25_live(query, 10).unwrap();
+                (rows[0].book_name.clone(), rows[0].chapter, rows[0].verse, rows[0].tier)
+            };
+            let acts = top("It's more blessed to give than to receive");
+            assert_eq!(acts, ("Acts".to_string(), 20, 35, FtsTier::And));
+            // "Father's" and "Lord's" are possessives, which verses do hold.
+            assert_eq!(top("Our Father's house has many rooms").0, "John");
+            assert_eq!(top("the Lord's day").0, "Revelation");
         }
 
         #[test]
