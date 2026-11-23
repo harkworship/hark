@@ -13,6 +13,18 @@ const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Set once the first-lines failure has been logged at warn.
 static PREVIEWS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set once a failed title search has been logged at warn.
+static SEARCH_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Logs a failure at warn the first time and at debug after, so a broken db shows in the
+/// log without filling it.
+fn log_failure(warned: &std::sync::atomic::AtomicBool, what: &str, e: &impl std::fmt::Display) {
+    if warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::debug!("[DET-SONG] {what}: {e}");
+    } else {
+        log::warn!("[DET-SONG] {what}: {e}");
+    }
+}
 
 // ── Result type ──────────────────────────────────────────────────────────────
 
@@ -313,8 +325,12 @@ pub fn resolve_queries(
                 let cued = cand.cued;
 
                 // FTS search, at most 5 hits, across all hymnals.
-                let Ok((hits, previews)) = db.search_songs_with_previews(text, None, 5) else {
-                    continue;
+                let (hits, previews) = match db.search_songs_with_previews(text, None, 5) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        log_failure(&SEARCH_WARNED, "Title search failed, skipping titles", &e);
+                        continue;
+                    }
                 };
                 if hits.is_empty() {
                     continue;
@@ -323,11 +339,7 @@ pub fn resolve_queries(
                 // The first lines come from the same read snapshot as the hits. Without
                 // them a hit still scores on its title.
                 let previews = previews.unwrap_or_else(|e| {
-                    if PREVIEWS_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        log::debug!("[DET-SONG] First lines failed: {e}");
-                    } else {
-                        log::warn!("[DET-SONG] First lines failed, matching on titles only: {e}");
-                    }
+                    log_failure(&PREVIEWS_WARNED, "First lines failed, matching on titles", &e);
                     Vec::new()
                 });
                 // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
