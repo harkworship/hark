@@ -268,7 +268,7 @@ mod tests {
             let mut received = 0;
             for _ in 0..10_000 {
                 pcm.process(std::hint::black_box(&audio), 1.25, |frame| {
-                    send.try_send(frame).unwrap()
+                    send.try_send(frame).unwrap();
                 });
                 while let Ok(frame) = receive.try_recv() {
                     std::hint::black_box(frame);

@@ -14,7 +14,6 @@ use whisper_rs::{
 };
 
 use crate::error::SttError;
-use crate::keyterms::BIBLE_BOOKS;
 use crate::types::{TranscriptEvent, Word};
 use chunks::{Chunks, VOICE_RMS};
 
@@ -119,19 +118,15 @@ impl WhisperProvider {
     ) -> Result<(), SttError> {
         let (inference, queued) = mpsc::channel(2);
         let ready = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::new(AtomicBool::new(false));
         let worker_events = events.clone();
         let worker_ready = ready.clone();
-        let worker_stopped = stopped.clone();
         let mut worker = tokio::task::spawn_blocking(move || {
-            self.run(queued, &worker_events, &worker_ready, &worker_stopped)
+            self.run(queued, &worker_events, &worker_ready)
         });
         let joined = tokio::select! {
             result = &mut worker => result,
-            () = collect(audio, inference, &events, &ready) => {
-                stopped.store(true, Ordering::Release);
-                worker.await
-            }
+            // Audio closed and the last chunk is queued. The worker decodes what is left.
+            () = collect(audio, inference, &events, &ready) => worker.await,
         };
         joined.map_err(|error| SttError::WorkerFailed(error.to_string()))?
     }
@@ -141,7 +136,6 @@ impl WhisperProvider {
         mut queued: mpsc::Receiver<DecodeChunk>,
         events: &mpsc::Sender<TranscriptEvent>,
         ready: &AtomicBool,
-        stopped: &Arc<AtomicBool>,
     ) -> Result<(), SttError> {
         if !self.model_path.exists() {
             return Err(SttError::ModelNotFound(
@@ -165,24 +159,21 @@ impl WhisperProvider {
         )?;
         ready.store(true, Ordering::Release);
 
-        let book_names = BIBLE_BOOKS.join(", ");
         let mut decoder = Decoder {
             provider: &self,
             state: &mut state,
             eot: context.token_eot(),
             audio_ctx: context.n_audio_ctx().min(512),
-            book_names: &book_names,
-            tail: String::new(),
             events,
-            stopped,
         };
-        while !queued.is_closed() && !events.is_closed() {
-            let Some(chunk) = queued.blocking_recv() else { break };
-            if chunk.reset_prompt {
-                decoder.tail.clear();
+        // `blocking_recv` ends only once the queue is closed and empty, so chunks still
+        // queued when listening stops are decoded.
+        while let Some(chunk) = queued.blocking_recv() {
+            if events.is_closed() {
+                break;
             }
             decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
-            if chunk.speech_final && !stopped.load(Ordering::Acquire) {
+            if chunk.speech_final {
                 let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
             }
         }
@@ -195,30 +186,56 @@ struct DecodeChunk {
     samples: Vec<f32>,
     start_ms: u64,
     speech_final: bool,
-    reset_prompt: bool,
 }
 
 struct DecodeQueue<'a> {
     inference: mpsc::Sender<DecodeChunk>,
     events: &'a mpsc::Sender<TranscriptEvent>,
     ready: &'a AtomicBool,
-    reset_prompt: bool,
     overloaded: bool,
+    lost_while_loading: bool,
 }
 
 impl DecodeQueue<'_> {
+    fn new<'a>(
+        inference: mpsc::Sender<DecodeChunk>,
+        events: &'a mpsc::Sender<TranscriptEvent>,
+        ready: &'a AtomicBool,
+    ) -> DecodeQueue<'a> {
+        DecodeQueue {
+            inference,
+            events,
+            ready,
+            overloaded: false,
+            lost_while_loading: false,
+        }
+    }
+
+    /// An error before `Connected` would fail the start, so a chunk lost while the model
+    /// loads is reported once the model is up.
+    fn report_loading_gap(&mut self) {
+        if self.lost_while_loading && self.ready.load(Ordering::Acquire) {
+            self.lost_while_loading = false;
+            log::warn!("[Whisper] Dropped chunks while the model was loading");
+            let _ = self.events.try_send(TranscriptEvent::Error(
+                "Whisper was still loading and missed the first words of the sermon".into(),
+            ));
+        }
+    }
+
     fn push(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
+        self.report_loading_gap();
         if let Ok(permit) = self.inference.try_reserve() {
             permit.send(DecodeChunk {
                 samples: samples.to_vec(),
                 start_ms,
                 speech_final,
-                reset_prompt: std::mem::take(&mut self.reset_prompt),
             });
             self.overloaded = false;
         } else if !self.inference.is_closed() {
-            self.reset_prompt = true;
-            if !self.overloaded && self.ready.load(Ordering::Acquire) {
+            if !self.ready.load(Ordering::Acquire) {
+                self.lost_while_loading = true;
+            } else if !self.overloaded {
                 log::warn!("[Whisper] Inference queue full; skipped a chunk");
                 let _ = self.events.try_send(TranscriptEvent::Error(
                     "Whisper fell behind and missed part of the sermon".into(),
@@ -227,28 +244,38 @@ impl DecodeQueue<'_> {
             }
         }
     }
+
+    /// The chunk still being built when listening stops. It waits for a free slot instead
+    /// of being skipped, which costs at most the decode in progress.
+    async fn push_last(&mut self, samples: Vec<f32>, start_ms: u64) {
+        self.report_loading_gap();
+        let chunk = DecodeChunk { samples, start_ms, speech_final: true };
+        // An error means the worker has already ended and has nothing to tell.
+        let _ = self.inference.send(chunk).await;
+    }
 }
 
+/// Cuts the microphone into chunks for the worker. When the audio closes it reads the
+/// frames still buffered in the channel and queues the speech that was in progress.
 async fn collect(
     mut audio: mpsc::Receiver<AudioFrame>,
     inference: mpsc::Sender<DecodeChunk>,
     events: &mpsc::Sender<TranscriptEvent>,
     ready: &AtomicBool,
 ) {
-    let mut queue = DecodeQueue { inference, events, ready, reset_prompt: false, overloaded: false };
+    let mut queue = DecodeQueue::new(inference, events, ready);
     let mut vad = Vad::new(VadConfig { voice_rms: VOICE_RMS, ..VadConfig::default() });
     let mut chunks = Chunks::new();
     let mut next_ms = None;
-    while !audio.is_closed() {
+    loop {
         let frame = tokio::select! {
             frame = audio.recv() => frame,
-            () = events.closed() => None,
+            () = events.closed() => return,
         };
         let Some(frame) = frame else { break };
         if next_ms.is_some_and(|expected| frame.timestamp_ms != expected) {
             chunks.cut(true, |samples, ms| queue.push(samples, ms, true));
             vad.reset();
-            queue.reset_prompt = true;
         }
         next_ms = Some(frame.timestamp_ms + FRAME_MS);
         let transition = vad.process(frame, |frame, rms| chunks.push(frame, rms));
@@ -258,6 +285,11 @@ async fn collect(
         let end = transition == Some(VadTransition::SpeechEnded);
         chunks.cut(end, |samples, ms| queue.push(samples, ms, end));
     }
+    let mut last = None;
+    chunks.cut(true, |samples, ms| last = Some((samples.to_vec(), ms)));
+    if let Some((samples, ms)) = last {
+        queue.push_last(samples, ms).await;
+    }
 }
 
 struct Decoder<'a> {
@@ -265,10 +297,7 @@ struct Decoder<'a> {
     state: &'a mut WhisperState,
     eot: i32,
     audio_ctx: i32,
-    book_names: &'a str,
-    tail: String,
     events: &'a mpsc::Sender<TranscriptEvent>,
-    stopped: &'a Arc<AtomicBool>,
 }
 
 impl Decoder<'_> {
@@ -283,17 +312,13 @@ impl Decoder<'_> {
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_no_context(true);
-        params.set_initial_prompt(&format!("Bible books: {}. {}", self.book_names, self.tail));
+        // No initial prompt: a book list plus the last words cost 300 to 450 ms per chunk on
+        // tiny.en, did not change the JFK words, and the tail alone made it mishear.
         // 512 encoder steps give a 5.2 s chunk over 5 s of headroom without encoding a 30 s window.
         params.set_audio_ctx(self.audio_ctx);
-        let stopped = self.stopped.clone();
-        params.set_abort_callback_safe(Some(move || stopped.load(Ordering::Acquire)));
 
         let start = Instant::now();
         let result = self.state.full(params, samples);
-        if self.stopped.load(Ordering::Acquire) {
-            return;
-        }
         if let Err(error) = result {
             log::error!("[Whisper] Inference error: {error}");
             let _ = self.events.blocking_send(TranscriptEvent::Error(format!(
@@ -308,11 +333,6 @@ impl Decoder<'_> {
             start.elapsed()
         );
         if !text.is_empty() {
-            let tail_start = text
-                .rmatch_indices(char::is_whitespace)
-                .nth(23)
-                .map_or(0, |(index, _)| index);
-            text[tail_start..].trim_start().clone_into(&mut self.tail);
             let _ = self.events.blocking_send(TranscriptEvent::Final {
                 transcript: text,
                 words,
@@ -327,7 +347,24 @@ impl Decoder<'_> {
 mod tests {
     use std::time::Duration;
 
+    use hark_audio::FRAME_SAMPLES;
+
     use super::*;
+
+    fn frame(index: u64, sample: f32) -> AudioFrame {
+        AudioFrame { timestamp_ms: index * FRAME_MS, samples: [sample; FRAME_SAMPLES] }
+    }
+
+    /// Two seconds of speech and 400 ms of silence, all sitting in the channel when the
+    /// sender goes away.
+    fn closed_audio() -> mpsc::Receiver<AudioFrame> {
+        let (audio_tx, audio_rx) = mpsc::channel(256);
+        for index in 0..120 {
+            let sample = if index < 100 { 0.1 } else { 0.0 };
+            audio_tx.try_send(frame(index, sample)).unwrap();
+        }
+        audio_rx
+    }
 
     #[test]
     fn connected_only_after_the_model_loads() {
@@ -372,5 +409,69 @@ mod tests {
         );
         assert!(matches!(loaded, Err(SttError::ModelLoadFailed(error)) if error == "bad"));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn stopping_queues_the_speech_still_buffered() {
+        let (inference, mut queued) = mpsc::channel(2);
+        let (events, _heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        collect(closed_audio(), inference, &events, &ready).await;
+        let chunk = queued.recv().await.expect("the last chunk was dropped");
+        assert!(chunk.speech_final);
+        assert_eq!(chunk.start_ms, 0);
+        assert!(chunk.samples.len() >= 100 * FRAME_SAMPLES);
+        assert!(queued.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn stopping_waits_for_a_slot_instead_of_dropping_the_last_chunk() {
+        let (inference, mut queued) = mpsc::channel(2);
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        for _ in 0..2 {
+            inference
+                .try_send(DecodeChunk { samples: Vec::new(), start_ms: 0, speech_final: false })
+                .unwrap();
+        }
+        let collecting = collect(closed_audio(), inference, &events, &ready);
+        let draining = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let mut chunks = Vec::new();
+            while let Some(chunk) = queued.recv().await {
+                chunks.push(chunk);
+            }
+            chunks
+        };
+        let ((), chunks) = tokio::join!(collecting, draining);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks[2].speech_final && !chunks[2].samples.is_empty());
+        while let Ok(event) = heard.try_recv() {
+            assert!(!matches!(event, TranscriptEvent::Error(_)), "waiting is not an error");
+        }
+    }
+
+    #[tokio::test]
+    async fn chunks_lost_while_the_model_loads_are_reported_once_it_is_ready() {
+        let (inference, _queued) = mpsc::channel(1);
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(inference, &events, &ready);
+        queue.push(&[0.1], 0, false);
+        queue.push(&[0.1], 100, false);
+        queue.push(&[0.1], 200, false);
+        assert!(heard.try_recv().is_err(), "an error before Connected would fail the start");
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 300, false);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Error(message)) if message.contains("still loading")
+        ));
+        queue.push(&[0.1], 400, false);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Error(message)) if message.contains("fell behind")
+        ));
+        assert!(heard.try_recv().is_err());
     }
 }
