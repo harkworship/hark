@@ -287,8 +287,9 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
     let rare = rarest_words(counted);
     let words: Vec<String> = rare.iter().map(|(_, word)| word.clone()).collect();
     let groups = or_groups(&rare);
-    // One group ranks every match of every word, so its pool already holds the
-    // verses with two words, and the pair query would only repeat it.
+    // With one group, the pair query would mostly re-rank verses that group's
+    // top rows already hold. Word scores over 161 queries showed no loss
+    // without it, and it saves a query.
     let pairs = if groups.len() > 1 { or_pairs(&rare) } else { String::new() };
     Ok(OrPlan { pairs, groups, words })
 }

@@ -119,9 +119,6 @@ const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
 /// about 5 MB over, and search and chapter-read times don't change.
 const CACHE_KIB: u32 = 512;
 
-/// The most of the bundled database to map, 256 MiB. The file is a third of that.
-const MMAP_BYTES: u64 = 256 << 20;
-
 /// Who is asking for a connection. Each kind of work gets its own lane, so a
 /// slow one can't make a quick one wait.
 #[derive(Clone, Copy, PartialEq)]
@@ -399,17 +396,10 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
 /// [`CACHE_KIB`]. A sort that spills on disk got its own 2 MiB page cache per
 /// connection, which was 10 MB of peak under busy searches. Run it after the
 /// `ATTACH`, since the user schema has to exist.
-///
-/// The bundled database is also memory mapped. A read that misses the small
-/// cache then costs no copy, and every connection shares one mapping, so
-/// searches run about a quarter faster and cheap ones no longer lose to the
-/// 2 MiB cache `SQLite` defaults to. The mapped pages are file cache the system
-/// can drop, not private memory. The file is read-only and only the installer
-/// replaces it. The user database is written, so it is not mapped.
 fn limit_memory(conn: &Connection) -> Result<(), BibleError> {
     conn.execute_batch(&format!(
         "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB}; \
-         PRAGMA temp_store=MEMORY; PRAGMA main.mmap_size={MMAP_BYTES};"
+         PRAGMA temp_store=MEMORY;"
     ))?;
     Ok(())
 }
