@@ -329,10 +329,11 @@ async fn control_handler<S: CommandSink + 'static>(
             }),
         ),
         // A bad value, such as a confidence of 1e39, is the caller's mistake.
+        // Anything else is Hark's.
         Err(e) => (
             match e {
-                CommandError::DispatchFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
-                _ => StatusCode::BAD_REQUEST,
+                CommandError::OutOfRange { .. } => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
             },
             Json(ControlResponse {
                 success: false,

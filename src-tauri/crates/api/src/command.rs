@@ -126,6 +126,37 @@ mod tests {
         }
     }
 
+    /// The frontend listens for `remote:<key>` for each key of its `commands`
+    /// map, so a renamed key on either side would drop that command silently.
+    #[test]
+    fn the_frontend_listens_for_every_command() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/remote.ts");
+        let source = std::fs::read_to_string(path).expect("read src/engine/remote.ts");
+        let start = source.find("const commands").expect("a commands map in remote.ts");
+        let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        let mut keys: Vec<&str> = block
+            .lines()
+            .filter_map(|line| line.strip_prefix("  ")?.split_once(':'))
+            .map(|(key, _)| key)
+            .filter(|key| key.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            .collect();
+        keys.sort_unstable();
+        let mut events: Vec<&str> = [
+            RemoteCommand::Next,
+            RemoteCommand::Prev,
+            RemoteCommand::Show,
+            RemoteCommand::Hide,
+            RemoteCommand::Theme(String::new()),
+            RemoteCommand::OnAir(true),
+            RemoteCommand::Confidence(0.9),
+        ]
+        .iter()
+        .map(|cmd| cmd.event().unwrap().0.strip_prefix("remote:").unwrap())
+        .collect();
+        events.sort_unstable();
+        assert_eq!(keys, events);
+    }
+
     #[test]
     fn confidence_is_clamped_to_unit_range() {
         assert_eq!(RemoteCommand::Confidence(5.0).event().unwrap().1, r#"{"value":1.0}"#);

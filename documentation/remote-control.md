@@ -4,7 +4,7 @@ Hark can take commands from other devices on the network: a Stream Deck through 
 
 ## Turning it on
 
-Open Settings, then Remote Control. Each server has its own switch and port.
+Open Settings, then Remote Control. Each server has its own switch. The ports are fixed, and if one is taken Hark uses a free one and shows it there.
 
 | Server | Default port | Protocol |
 |---|---|---|

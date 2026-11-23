@@ -52,11 +52,13 @@ impl OscHandle {
             // Nonblocking, so a full send buffer can't hold up the switch. If
             // the wake is lost, the read timeout still ends the thread, a
             // second later. Either way of losing it is worth one warn per stop.
-            let started = Instant::now();
             let sent = UdpSocket::bind(from).and_then(|socket| {
                 socket.set_nonblocking(true)?;
                 socket.send_to(&[], self.wake)
             });
+            // Timed from the send. It still includes finishing the packet in
+            // hand, which takes a few ms at most.
+            let started = Instant::now();
             if let Err(e) = &sent {
                 log::warn!("OSC wake to {} failed: {e}", self.wake);
             }
