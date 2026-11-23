@@ -13,8 +13,9 @@ use crate::error::CommandError;
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
-/// A stop slower than this most likely means the wake never arrived. Half the
-/// fallback, so a busy laptop's slow but delivered wake doesn't trip it.
+/// A stop slower than this most likely means the wake never arrived, or the
+/// command in hand was slow. Half the fallback, so a busy laptop's slow but
+/// delivered wake doesn't trip it.
 const WAKE_LOST: Duration = Duration::from_millis(500);
 
 /// Configuration for the OSC listener.
@@ -58,19 +59,11 @@ impl OscHandle {
                 socket.set_nonblocking(true)?;
                 socket.send_to(&[], self.wake)
             });
-            // Timed from the send. It still includes finishing the packet in
-            // hand, which takes a few ms at most.
+            // Timed from the send. It includes finishing the command in hand.
             let started = Instant::now();
-            if let Err(e) = &sent {
-                log::warn!("OSC wake to {} failed: {e}", self.wake);
-            }
             let _ = handle.join();
-            if sent.is_ok() && started.elapsed() > WAKE_LOST {
-                log::warn!(
-                    "OSC listener took {} ms to stop. The wake to {} was probably lost",
-                    started.elapsed().as_millis(),
-                    self.wake
-                );
+            if let Some(note) = wake_note(self.wake, &sent, started.elapsed()) {
+                log::warn!("{note}");
             }
         }
     }
@@ -84,6 +77,20 @@ impl OscHandle {
 impl Drop for OscHandle {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// What a stop logs about its wake, if anything. A slow stop can also be a
+/// command the frontend was slow to take, so the note says both.
+fn wake_note(wake: SocketAddr, sent: &std::io::Result<usize>, took: Duration) -> Option<String> {
+    match sent {
+        Err(e) => Some(format!("OSC wake to {wake} failed: {e}")),
+        Ok(_) if took > WAKE_LOST => Some(format!(
+            "OSC listener took {} ms to stop. The wake to {wake} was lost, or the last \
+             command was slow",
+            took.as_millis()
+        )),
+        Ok(_) => None,
     }
 }
 
@@ -266,6 +273,19 @@ mod tests {
 
         result.handle.stop();
         assert!(!result.handle.is_active());
+    }
+
+    #[test]
+    fn a_stop_notes_a_failed_wake_and_a_slow_stop_but_not_a_quick_one() {
+        let wake: SocketAddr = "127.0.0.1:8000".parse().unwrap();
+        let refused = Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable));
+        let failed = wake_note(wake, &refused, Duration::ZERO).expect("a failed wake is noted");
+        assert!(failed.contains("wake to 127.0.0.1:8000 failed"), "{failed}");
+
+        let slow = wake_note(wake, &Ok(0), Duration::from_millis(600)).expect("slow is noted");
+        assert!(slow.contains("took 600 ms") && slow.contains("or the last command"), "{slow}");
+
+        assert_eq!(wake_note(wake, &Ok(0), Duration::from_millis(5)), None);
     }
 
     /// Under this, a packet ended the wait. The read timeout would take about
