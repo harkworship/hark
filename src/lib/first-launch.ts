@@ -229,8 +229,13 @@ async function stopOurs(): Promise<void> {
 function firstHeard(): DetectionResult | null {
   const { since } = useSetup.getState()
   const { detections, heardAt } = useDetectionStore.getState()
-  // The list is newest first, so the last match is the first one heard.
-  return detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since).at(-1) ?? null
+  const heard = detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since)
+  if (heard.length === 0) return null
+  // The earliest batch, strongest first. Its best hit with words beats a
+  // stronger one without, which Show could only give as a reference.
+  const first = Math.min(...heard.map((d) => heardAt[d.verse_ref]))
+  const batch = heard.filter((d) => heardAt[d.verse_ref] === first)
+  return batch.find((d) => d.verse_text) ?? batch[0]
 }
 
 const LOST = "Hark stopped listening. Try again, or go back and check the microphone."
@@ -285,6 +290,10 @@ useDetectionStore.subscribe(() => {
   if (found) useSetup.setState({ found })
 })
 
+/** Whether the session listening now is the one this start made. */
+const ours = (made: number) =>
+  useTranscriptStore.getState().isTranscribing && transcription.origin() === made
+
 /** One start for Try it, see `setup.listen`. */
 async function startTry(mine: number): Promise<void> {
   // A session from an earlier try that has since failed is put away first.
@@ -302,25 +311,23 @@ async function startTry(mine: number): Promise<void> {
     since: Date.now(),
     from: useTranscriptStore.getState().segments.length,
   })
+  const was = transcription.ownStart()
   await transcription.start({ ownErrors: true })
-  const made = transcription.origin()
+  // Read from the start itself, since the operator can have stopped it and
+  // started the service by the time it replies. Null: it was held.
+  const made = transcription.ownStart() !== was ? transcription.ownStart() : null
   // The operator left Try it while Hark started. Leaving had no session to
   // stop yet, so the one this start made is stopped now. A new try waits for
   // this, then starts its own.
   if (mine !== attempt) {
-    if (useTranscriptStore.getState().isTranscribing && transcription.origin() === made) {
-      await transcription.stop()
-    }
+    if (made !== null && ours(made)) await transcription.stop()
     return
   }
   useSetup.setState({ origin: made })
   practiceOrigin = made
   let error: string | null
-  if (useTranscriptStore.getState().isTranscribing) {
-    error = await readyInTime(
-      useSettingsStore.getState().sttProvider === "whisper",
-      transcription.origin(),
-    )
+  if (made !== null && ours(made)) {
+    error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper", made)
   } else error = transcription.refusal() ?? "Try again."
   // The operator went back while Hark started. Going back stopped it.
   if (mine !== attempt) return

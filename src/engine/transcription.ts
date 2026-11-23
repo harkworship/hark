@@ -76,6 +76,9 @@ let testSession: number | null = null
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
+/** The session the last start with `ownErrors` made. */
+let ownStart = 0
+
 /**
  * The operator stopped listening for the service. A drop, a restart for a new
  * mic, the boot-time stop and the end of Test mic are not their stop.
@@ -262,6 +265,12 @@ export const transcription = {
    * session for the same service, which keeps this.
    */
   origin: () => origin,
+
+  /**
+   * The session the last `start({ ownErrors: true })` made. Its caller reads
+   * it once the start replies, when `origin` can already be a newer one.
+   */
+  ownStart: () => ownStart,
 
   /** The current session's start is still waiting on the backend. */
   starting: () => pending === session,
@@ -482,6 +491,7 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   if (!test) byHand = false
   testSession = test ? id : null
   ownedFor = ownErrors ? id : null
+  if (ownErrors) ownStart = id
   if (test) tests.add(id)
   if (kind !== "resume") origin = id
   pending = id

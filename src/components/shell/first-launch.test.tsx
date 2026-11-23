@@ -959,6 +959,20 @@ describe("first launch setup", () => {
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
 
+    it("finds the strongest verse with words in the first batch heard", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore
+          .getState()
+          .addDetections([
+            { ...detection("John 3:17 (KJV)", ""), confidence: 0.95 },
+            detection("John 3:16 (KJV)"),
+            { ...detection("John 3:18 (KJV)", "He that believeth"), confidence: 0.6 },
+          ]),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
     it("ignores a verse heard before Try it began", async () => {
       useDetectionStore.setState({
         detections: [detection("Romans 8:1 (KJV)")],
@@ -1253,6 +1267,35 @@ describe("first launch setup", () => {
       await act(async () => Promise.resolve())
       expect(practicing()).toBe(false)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("leaves the service's session alone when Try it's start replies after it", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      toKeys()
+      const sent = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription").length
+      const before = sent()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      // Stopped from Transcript, then started again for the service.
+      await act(async () => transcription.stop())
+      await act(async () => {
+        await transcription.start()
+      })
+      const service = transcription.origin()
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      await act(async () => answer())
+      await act(async () => Promise.resolve())
+      expect(transcription.origin()).toBe(service)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
+      expect(sent() - before).toBe(2)
     })
 
     it("sends no start after Skip while Try again waited for the old session to stop", async () => {

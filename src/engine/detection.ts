@@ -194,7 +194,8 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   }
 
   // Add sure detections to the schedule, with their resolved text.
-  if (!addsToSchedule()) return
+  // Practice never changes the saved Schedule.
+  if (practice || !addsToSchedule()) return
   for (const { d, verse } of resolved) {
     const schedule = useScheduleStore.getState()
     if (
@@ -304,7 +305,8 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 
   // Add sure detections to the schedule, with their resolved stanzas.
-  if (!addsToSchedule()) return
+  // Practice never changes the saved Schedule.
+  if (practice || !addsToSchedule()) return
   for (const d of sorted) {
     if (!isSure(d.autoQueued, d.confidence)) continue
     const song = resolved.get(`${d.hymnalSlug}:${d.songId}`)

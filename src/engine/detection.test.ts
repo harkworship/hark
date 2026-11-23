@@ -476,6 +476,16 @@ describe("detection settings", () => {
     expect(scheduled()).toEqual([])
   })
 
+  it("keeps a verse heard in setup's Try it out of the saved schedule", async () => {
+    await hear(detection(16))
+    expect(scheduled()).toHaveLength(1)
+    useScheduleStore.setState({ items: [] })
+    useSettingsStore.setState({ setupDone: false })
+    await hear(detection(17))
+    expect(heardTitles()).toContain("John 3:17")
+    expect(scheduled()).toEqual([])
+  })
+
   it("calls a hit below the threshold Maybe and leaves it out of the schedule", async () => {
     useSettingsStore.setState({ confidenceThreshold: 0.97 })
     await hear(detection(16))
@@ -777,6 +787,13 @@ describe("handleSongDetections", () => {
       text: "Amazing Grace\nAmazing grace",
       maybe: false,
     })
+  })
+
+  it("keeps a song heard in setup's Try it out of the saved schedule", async () => {
+    useSettingsStore.setState({ setupDone: false })
+    await handleSongDetections([song({})])
+    expect(island.get().heard[0]?.title).toBe("Hymn 250")
+    expect(useScheduleStore.getState().items).toEqual([])
   })
 
   it("marks a title it is unsure of as Maybe, quoting its first lines", async () => {
