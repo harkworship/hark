@@ -72,7 +72,8 @@ describe("the practice on the Keys step", () => {
     expect(last.preview).toBeNull()
     expect(last.said).toBe(`${SCHEDULE[2].parts[0]} is on the practice screen.`)
     expect(press(last, "take", 9000).said).toBe("Preview is empty. Cue an item first.")
-    expect(press(last, "prevItem").preview).toEqual({ at: SCHEDULE.length - 1, part: 0 })
+    expect(press(last, "prevItem").preview).toEqual({ at: SCHEDULE.length - 2, part: 0 })
+    expect(press(last, "nextItem").preview).toBeNull()
   })
 
   it("holds a quick second Show while Preview settles, like the desk", () => {

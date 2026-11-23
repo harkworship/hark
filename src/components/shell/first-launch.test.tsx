@@ -744,6 +744,28 @@ describe("first launch setup", () => {
       expect(button("Continue")!.disabled).toBe(false)
     })
 
+    it("still waits for a Bible switch after Back and returning", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      let fail!: (why: string) => void
+      await answering(
+        "set_active_translation",
+        () => new Promise((_, reject) => (fail = reject)),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          act(() => button("Back")!.click())
+          act(() => button("Continue")!.click())
+          expect(host.textContent).toContain("Switching…")
+          expect(button("Continue")!.disabled).toBe(true)
+          await act(async () => fail("disk full"))
+        },
+      )
+      expect(button("Continue")!.disabled).toBe(false)
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toContain("disk full")
+    })
+
     it("says a switch that fails after Skip on the island, since the step is gone", async () => {
       act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
       act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
@@ -832,6 +854,11 @@ describe("first launch setup", () => {
       key({ key: " ", code: "Space" })
       expect(screen()).toContain("Psalm 23:1")
       expect(preview()).toContain("John 3:16")
+      key({ key: "Enter", code: "Enter" })
+      expect(screen()).toContain("Psalm 23:1")
+      expect(host.querySelector('[data-slot="keys-shown"]')?.textContent).toBe(
+        "Preview just moved on. Check it, then Show it.",
+      )
       key({ key: "b", code: "KeyB" })
       expect(screen()).toContain("Blank")
       key({ key: "ArrowRight", code: "ArrowRight" })

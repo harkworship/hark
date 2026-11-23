@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
+import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
 import { refreshDevices } from "@/lib/settings-dialog"
 import { useSpeechModel } from "@/lib/speech-model"
 import { useAudioStore } from "@/stores/audio-store"
@@ -55,6 +56,10 @@ interface SetupState {
   found: DetectionResult | null
   /** The session Try it started, so only that one is stopped on the way out. */
   origin: number | null
+  /** The Bible the library step is switching to. Continue waits for it. */
+  switchingBible: number | null
+  /** The Bible the library step couldn't switch to, and why. */
+  bibleFailed: { id: number; why: string } | null
 }
 
 const START: SetupState = {
@@ -73,6 +78,8 @@ const START: SetupState = {
   from: 0,
   found: null,
   origin: null,
+  switchingBible: null,
+  bibleFailed: null,
 }
 
 export const useSetup = create<SetupState>(() => START)
@@ -353,7 +360,25 @@ function swapPractice(): void {
   else practiceOrigin = null
 }
 
+/** The latest Bible picked in setup. Only it says how it went. */
+let biblePick = 0
+
 export const setup = {
+  /**
+   * Switch the Bible from the library step. Kept here, not in the step, so
+   * going Back and returning still waits for it. Once setup is gone, the
+   * island says a failure instead.
+   */
+  async chooseBible(id: number) {
+    const pick = ++biblePick
+    useSetup.setState({ switchingBible: id, bibleFailed: null })
+    const why = await chooseTranslation(id, true)
+    if (pick !== biblePick) return
+    useSetup.setState({ switchingBible: null, bibleFailed: why ? { id, why } : null })
+    const s = useSetup.getState()
+    if (why && (s.hidden || s.finished)) sayBibleFailed(why)
+  },
+
   /** Go to a screen. The mic step checks the mic, and Try it listens. */
   goto(stage: SetupStage) {
     const s = useSetup.getState()
@@ -447,6 +472,7 @@ export const setup = {
   /** Back to the start, for tests. */
   reset() {
     attempt++
+    biblePick++
     unwait()
     useSetup.setState(START)
   },

@@ -190,8 +190,10 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
     }
     case "prevItem":
     case "nextItem": {
-      // With Preview empty after the last item, Previous item cues it again.
-      const from = cued?.at ?? SCHEDULE.length
+      // Preview empties only after the last item, which stays the row chosen,
+      // so Previous item cues the one before it, like the desk.
+      if (!cued && key === "nextItem") return { ...next, said: "That was the last item." }
+      const from = cued?.at ?? SCHEDULE.length - 1
       const at = clamp(from + (key === "nextItem" ? 1 : -1), SCHEDULE.length - 1)
       return {
         ...next,

@@ -23,7 +23,6 @@ import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
-import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
 import { bibleActions } from "@/hooks/use-bible"
 import { songActions } from "@/hooks/use-songs"
 import {
@@ -890,32 +889,9 @@ function LibraryStep() {
   const [biblesLoad, reloadBibles] = useLoad(translations.length > 0, loadBibles)
   const [hymnalsLoad, reloadHymnals] = useLoad(hymnals.length > 0, songActions.loadHymnals)
   // The Bible being switched to, and one that wouldn't switch, with why.
-  const [switching, setSwitching] = useState<number | null>(null)
-  const [failed, setFailed] = useState<{ id: number; why: string } | null>(null)
-  // Only the latest pick speaks: an older one that fails late is old news.
-  // Once this step is gone, the island says it instead.
-  const latest = useRef(0)
-  const shown = useRef(true)
-  useEffect(() => {
-    shown.current = true
-    return () => {
-      shown.current = false
-    }
-  }, [])
-  const choose = (id: number) => {
-    const pick = ++latest.current
-    setSwitching(id)
-    setFailed(null)
-    void chooseTranslation(id, true).then((why) => {
-      if (pick !== latest.current) return
-      if (!shown.current) {
-        if (why) sayBibleFailed(why)
-        return
-      }
-      setSwitching(null)
-      if (why) setFailed({ id, why })
-    })
-  }
+  const switching = useSetup((s) => s.switchingBible)
+  const failed = useSetup((s) => s.bibleFailed)
+  const choose = (id: number) => void setup.chooseBible(id)
   const failedName = translations.find((t) => t.id === failed?.id)?.abbreviation ?? "that Bible"
   return (
     <Layout
@@ -1130,7 +1106,11 @@ function KeysStep() {
               <h3 className="font-display text-3xl leading-tight font-semibold short:text-2xl">
                 Press each key
               </h3>
-              <p className="text-sm text-text-2">The practice screen shows what each one does.</p>
+              {/* What the last key did, in place of the line it replaces, so the
+                  card keeps its height. The live region below reads it out. */}
+              <p aria-hidden className="line-clamp-2 text-sm text-text-2" data-slot="keys-shown">
+                {p.said || "The practice screen shows what each one does."}
+              </p>
               <p data-slot="keys-tried" className="mt-2 text-sm font-semibold short:mt-1">
                 {p.tried.size} of {TILES.length} tried
               </p>
