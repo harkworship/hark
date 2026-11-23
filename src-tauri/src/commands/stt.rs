@@ -87,6 +87,7 @@ fn create_transcript_log(
 
 use hark_audio::{AudioConfig, AudioFrame};
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
+use tokio::sync::mpsc::error::TrySendError;
 
 /// A session reserved by `start_transcription` but not yet running. Dropping
 /// it without [`Reservation::keep`] clears the session's flags, so a failed
@@ -184,10 +185,11 @@ async fn wait_for_old_worker(
 }
 
 /// What the operator hears when speech was dropped. The advice fits the cause: a slow
-/// internet link cannot be why Whisper fell behind, or why Hark itself read the mic late.
+/// internet link cannot be why Whisper fell behind, and neither can a smaller model help
+/// when Hark itself read the mic late.
 fn audio_behind(provider: &str, channel_full: bool) -> &'static str {
-    if !channel_full && provider != "whisper" {
-        "This computer fell behind on the audio and missed part of the sermon. If it \
+    if !channel_full {
+        "This computer was too busy to read the mic and part of the sermon was lost. If it \
          happens again, close other programs."
     } else if provider == "whisper" {
         // Whisper also reads nothing while it starts, so a start can lose speech too.
@@ -200,25 +202,53 @@ fn audio_behind(provider: &str, channel_full: bool) -> &'static str {
     }
 }
 
-/// How long after one overflow notice the next can be told. A steady overflow is a notice
-/// a minute, so speech that keeps being lost keeps being said, without a flood.
+/// How long after one lost-audio notice the next can be told. Audio that keeps being lost
+/// is said each minute, without a flood.
 const OVERFLOW_QUIET: Duration = Duration::from_secs(60);
+/// Less lost than this is a breath or a pause, not worth stopping the operator for.
+const LOST_WORTH_TELLING_MS: u64 = 500;
+/// A frame the full channel turns away counts as speech at this level, Whisper's own gate.
+/// Room tone and hum stay under it.
+const DROPPED_VOICE: f32 = 0.01;
 
-/// Whether an overflow at `now` should be told, given when the last notice was.
-fn overflow_is_news(last_told: &mut Option<Instant>, now: Instant) -> bool {
-    let news = !matches!(*last_told, Some(at) if now.duration_since(at) < OVERFLOW_QUIET);
-    if news {
-        *last_told = Some(now);
-    }
-    news
+/// Audio lost since the last notice: speech the full speech channel turned away, and frames
+/// the capture skipped, which are gone and so count whatever they held.
+#[derive(Default)]
+struct Dropped {
+    speech_ms: u64,
+    skipped_ms: u64,
+    last_told: Option<Instant>,
 }
 
-/// Whether the capture dropped frames before `at`. Its clock counts every frame it made,
-/// sent or not, so a jump means the fan-out fell behind and the capture's queue was full.
-fn capture_skipped(next_ms: &mut u64, at: u64) -> bool {
-    let skipped = at > *next_ms;
+impl Dropped {
+    /// Adds what one frame lost. Returns what to tell, the speech and skipped ms since the
+    /// last notice, once enough is lost and a minute has passed since that notice.
+    fn add(&mut self, speech_ms: u64, skipped_ms: u64, now: Instant) -> Option<(u64, u64)> {
+        self.speech_ms += speech_ms;
+        self.skipped_ms += skipped_ms;
+        let enough = self.speech_ms + self.skipped_ms >= LOST_WORTH_TELLING_MS;
+        let quiet = !matches!(self.last_told, Some(at) if now.duration_since(at) < OVERFLOW_QUIET);
+        if !(enough && quiet) {
+            return None;
+        }
+        self.last_told = Some(now);
+        Some((std::mem::take(&mut self.speech_ms), std::mem::take(&mut self.skipped_ms)))
+    }
+}
+
+/// How many ms of speech a frame turned away holds.
+fn speech_in(frame: &AudioFrame) -> u64 {
+    let voiced = hark_audio::meter::compute_level(&frame.samples).rms >= DROPPED_VOICE;
+    if voiced { hark_audio::FRAME_MS } else { 0 }
+}
+
+/// How many ms of frames the capture dropped before `at`. Its clock counts every frame it
+/// made, sent or not, so a jump means the fan-out fell behind and the capture's queue was
+/// full.
+fn capture_gap(next_ms: &mut u64, at: u64) -> u64 {
+    let gap = at.saturating_sub(*next_ms);
     *next_ms = at + hark_audio::FRAME_MS;
-    skipped
+    gap
 }
 
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
@@ -494,7 +524,7 @@ pub async fn start_transcription(
 
     // ── 3. Channels ─────────────────────────────────────────────────────
     // 10 s of audio. A socket write that stalls for its 4 s timeout stops the provider
-    // reading, and 10 s rides that out. A full channel is told to the operator once.
+    // reading, and 10 s rides that out. Speech it turns away is told, at most once a minute.
     let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(512);
 
     // ── 4. Audio capture and fan-out thread ─────────────────────────────
@@ -515,7 +545,7 @@ pub async fn start_transcription(
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
             let mut mic = MicWatch::new(session);
-            let mut last_overflow: Option<Instant> = None;
+            let mut dropped = Dropped::default();
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -614,16 +644,17 @@ pub async fn start_transcription(
                                 );
                             }
 
-                            let skipped = capture_skipped(&mut next_ms, frame.timestamp_ms);
-                            let full = matches!(
-                                audio_send_tx.try_send(frame),
-                                Err(tokio::sync::mpsc::error::TrySendError::Full(_))
-                            );
-                            let lost = full || skipped;
-                            if lost && overflow_is_news(&mut last_overflow, Instant::now()) {
+                            let skipped_ms = capture_gap(&mut next_ms, frame.timestamp_ms);
+                            let speech_ms = match audio_send_tx.try_send(frame) {
+                                Err(TrySendError::Full(frame)) => speech_in(&frame),
+                                _ => 0,
+                            };
+                            if let Some((speech, skipped)) =
+                                dropped.add(speech_ms, skipped_ms, Instant::now())
+                            {
                                 log::warn!(
-                                    "[AUDIO] Dropping frames (speech channel full: {full}, \
-                                     capture skipped: {skipped})"
+                                    "[AUDIO] Lost {speech} ms of speech to a full channel and \
+                                     {skipped} ms of audio the capture skipped"
                                 );
                                 // Lost speech, not a broken connection, so it is a
                                 // missed notice and leaves the status alone.
@@ -631,7 +662,7 @@ pub async fn start_transcription(
                                     &fan_app,
                                     "stt_missed",
                                     session,
-                                    audio_behind(&fan_provider, full).to_string(),
+                                    audio_behind(&fan_provider, speech > 0).to_string(),
                                 );
                             }
                         }
@@ -1686,24 +1717,53 @@ mod tests {
     }
 
     #[test]
-    fn an_overflow_is_told_at_most_once_a_minute() {
+    fn lost_speech_is_told_at_most_once_a_minute() {
         let start = Instant::now();
-        let mut last = None;
-        assert!(overflow_is_news(&mut last, start));
-        // An overflow every 30 s for three minutes is told every minute, not just once.
-        let told: Vec<u64> = (1..=6)
-            .map(|n| n * 30)
-            .filter(|&second| overflow_is_news(&mut last, start + Duration::from_secs(second)))
+        let mut dropped = Dropped::default();
+        // Half a second of speech turned away every 30 s for three minutes is told every
+        // minute, not just once, and each notice counts what was lost since the last.
+        let told: Vec<(u64, u64, u64)> = (0..=6)
+            .filter_map(|n| {
+                let at = start + Duration::from_secs(n * 30);
+                dropped.add(500, 0, at).map(|(s, k)| (n * 30, s, k))
+            })
             .collect();
-        assert_eq!(told, [60, 120, 180]);
+        assert_eq!(told, [(0, 500, 0), (60, 1000, 0), (120, 1000, 0), (180, 1000, 0)]);
     }
 
     #[test]
-    fn a_jump_in_the_capture_clock_is_lost_speech() {
+    fn a_dropped_breath_or_room_tone_is_not_told() {
+        let start = Instant::now();
+        let mut dropped = Dropped::default();
+        // A minute of room tone turned away, then 0.48 s of speech: under half a second.
+        for _ in 0..3000 {
+            assert_eq!(dropped.add(0, 0, start), None);
+        }
+        for _ in 0..24 {
+            assert_eq!(dropped.add(20, 0, start), None);
+        }
+        assert_eq!(dropped.add(20, 0, start), Some((500, 0)));
+    }
+
+    #[test]
+    fn only_a_voiced_frame_turned_away_counts_as_speech() {
+        let frame = |level: f32| AudioFrame {
+            samples: std::array::from_fn(|i| if i % 2 == 0 { level } else { -level }),
+            timestamp_ms: 0,
+        };
+        assert_eq!(speech_in(&frame(0.003)), 0, "room tone");
+        assert_eq!(speech_in(&frame(0.05)), hark_audio::FRAME_MS, "a voice");
+    }
+
+    #[test]
+    fn a_jump_in_the_capture_clock_is_audio_lost() {
         let mut next = 0;
-        let skipped: Vec<bool> =
-            [0, 20, 40, 100, 120].iter().map(|&at| capture_skipped(&mut next, at)).collect();
-        assert_eq!(skipped, [false, false, false, true, false]);
+        let gaps: Vec<u64> =
+            [0, 20, 40, 100, 120].iter().map(|&at| capture_gap(&mut next, at)).collect();
+        assert_eq!(gaps, [0, 0, 0, 40, 0]);
+        // Frames the capture skipped are gone whatever they held, so a long gap is told.
+        let mut dropped = Dropped::default();
+        assert_eq!(dropped.add(0, 600, Instant::now()), Some((0, 600)));
     }
 
     #[test]
@@ -2138,11 +2198,14 @@ mod tests {
 
     #[test]
     fn falling_behind_gives_advice_that_fits_the_provider() {
-        assert!(audio_behind("whisper", true).contains("close other programs"));
-        assert!(!audio_behind("whisper", false).contains("internet"));
+        assert!(audio_behind("whisper", true).contains("smaller model"));
         assert!(audio_behind("deepgram", true).contains("internet"));
-        // The mic was read late, which the internet has nothing to do with.
-        assert!(!audio_behind("deepgram", false).contains("internet"));
+        // The mic was read late, which neither the internet nor the model has to do with.
+        for provider in ["whisper", "deepgram"] {
+            let said = audio_behind(provider, false);
+            assert!(said.contains("too busy to read the mic"), "{provider}: {said}");
+            assert!(!said.contains("internet") && !said.contains("model"), "{provider}");
+        }
     }
 
     #[test]
