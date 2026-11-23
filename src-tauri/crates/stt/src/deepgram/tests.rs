@@ -1767,11 +1767,12 @@ fn speechy(count: usize) -> Vec<AudioFrame> {
         .collect()
 }
 
-/// A REST server that answers each call with the index of its first frame after `delay`.
+/// A REST server that answers each call with the index of its first frame after `delay`,
+/// except the second call to arrive when `hang_second`, which is never answered.
 /// Returns what it saw as (arrival, first frame, frames), and its address.
 async fn slow_rest(
     delay: Duration,
-    hang_first: bool,
+    hang_second: bool,
 ) -> (std::net::SocketAddr, Arc<std::sync::Mutex<Vec<(Instant, usize, usize)>>>) {
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = http.local_addr().unwrap();
@@ -1785,8 +1786,12 @@ async fn slow_rest(
                 let (_, body) = read_http(&mut stream).await;
                 let first = usize::from(u16::from_le_bytes([body[0], body[1]]));
                 let frames = body.len() / (FRAME_SAMPLES * 2);
-                seen.lock().unwrap().push((Instant::now(), first, frames));
-                if hang_first && first == 0 {
+                let calls = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push((Instant::now(), first, frames));
+                    seen.len()
+                };
+                if hang_second && calls == 2 {
                     time::sleep(Duration::from_secs(60)).await;
                 }
                 time::sleep(delay).await;
@@ -1802,11 +1807,11 @@ async fn slow_rest(
 async fn stop_with_tail(
     count: usize,
     delay: Duration,
-    hang_first: bool,
+    hang_second: bool,
 ) -> (Vec<(Instant, usize, usize)>, Vec<TranscriptEvent>, Duration) {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
-    let (addr, seen) = slow_rest(delay, hang_first).await;
+    let (addr, seen) = slow_rest(delay, hang_second).await;
     let (events, mut heard) = mpsc::channel(32);
     let rest = rest_at(addr, Duration::from_secs(20));
     let mut session = Session {
@@ -1844,7 +1849,7 @@ async fn a_stop_with_up_to_5_seconds_held_is_one_rest_call_and_one_round_trip() 
 }
 
 #[tokio::test]
-async fn a_stop_with_a_long_hold_sends_pieces_of_about_5_seconds_together_and_in_order() {
+async fn a_stop_with_a_long_hold_sends_pieces_of_about_5_seconds_one_at_a_time_in_order() {
     let delay = Duration::from_millis(400);
     for count in [600, 1_500] {
         let (seen, said, took) = stop_with_tail(count, delay, false).await;
@@ -1859,11 +1864,11 @@ async fn a_stop_with_a_long_hold_sends_pieces_of_about_5_seconds_together_and_in
         let firsts: Vec<_> = seen.iter().map(|call| call.1).collect();
         let ends: Vec<_> = seen.iter().map(|call| call.1 + call.2).collect();
         assert_eq!(firsts[1..], ends[..ends.len() - 1]);
-        // All went out together, so the stop took one round trip, not one per piece.
-        let first_in = seen.iter().map(|call| call.0).min().unwrap();
-        let last_in = seen.iter().map(|call| call.0).max().unwrap();
-        assert!(last_in - first_in < delay / 2, "{:?}", last_in - first_in);
-        assert!(took < delay * 2, "{count} frames took {took:?}");
+        // Each waited for the one before it to be answered, so a slow uplink is not shared.
+        let arrivals: Vec<_> = seen.iter().map(|call| call.0).collect();
+        let gaps = arrivals.windows(2).map(|pair| pair[1] - pair[0]);
+        assert!(gaps.into_iter().all(|gap| gap >= delay * 9 / 10), "{arrivals:?}");
+        assert!(took < STOP_REST_WAIT, "{count} frames took {took:?}");
         // Published oldest first.
         assert_eq!(finals(&said), firsts.iter().map(usize::to_string).collect::<Vec<_>>());
     }
@@ -1871,19 +1876,175 @@ async fn a_stop_with_a_long_hold_sends_pieces_of_about_5_seconds_together_and_in
 
 #[tokio::test]
 async fn a_stop_that_loses_a_piece_in_the_middle_does_not_say_it_was_the_last() {
-    // The oldest piece never answers, the others do.
+    // The oldest piece is answered and the next never is. One limit covers them all, so
+    // the rest are not even sent, and the notice counts them.
     let (seen, said, _) = stop_with_tail(600, Duration::ZERO, true).await;
-    let lost = seen[0].2;
-    assert_eq!(seen[0].1, 0);
+    assert_eq!(seen.len(), 2, "a piece went out after one that never answered");
+    let lost = 600 - seen[0].2;
     let message = said.iter().find_map(|event| match event {
         TranscriptEvent::Missed(message) => Some(message.as_str()),
         _ => None,
     });
     let message = message.expect("a lost piece went untold");
-    let seconds = format!("{} seconds", (lost as u64 * FRAME_MS + 500) / 1_000);
-    assert!(message.starts_with(&seconds), "{message}");
+    let seconds = (lost as u64 * FRAME_MS).div_ceil(1_000);
+    let told = message.split(' ').next().unwrap().parse::<u64>().unwrap();
+    assert!(told.abs_diff(seconds) <= 1, "{message}");
     assert!(!message.contains("last"), "{message}");
-    // REST answered the other pieces, so Deepgram was reachable.
+    assert!(message.contains("did not finish in time"), "{message}");
+    // REST answered the oldest piece, so Deepgram was reachable.
     assert!(!message.contains("never connected"), "{message}");
-    assert_eq!(finals(&said).len(), seen.len() - 1);
+    assert_eq!(finals(&said), ["0"]);
+}
+
+/// A REST server whose uplink is shared: every connection's body bytes come out of one
+/// budget of `rate` bytes a second, and a call is answered `rtt` after its body is in. It
+/// answers with the index of the call's first frame, and notes how many frames it held.
+async fn uplink_rest(
+    rate: f64,
+    rtt: Duration,
+) -> (std::net::SocketAddr, Arc<std::sync::Mutex<Vec<(usize, usize)>>>) {
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = http.local_addr().unwrap();
+    let next = Arc::new(tokio::sync::Mutex::new(Instant::now()));
+    let sizes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let noted = sizes.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            let (next, noted) = (next.clone(), noted.clone());
+            tokio::spawn(async move {
+                let (_, body) = read_http(&mut stream).await;
+                let first = usize::from(u16::from_le_bytes([body[0], body[1]]));
+                for slice in body.chunks(4096) {
+                    let at = {
+                        let mut next = next.lock().await;
+                        let start = (*next).max(Instant::now());
+                        let bytes = f64::from(u32::try_from(slice.len()).unwrap());
+                        *next = start + Duration::from_secs_f64(bytes / rate);
+                        *next
+                    };
+                    time::sleep_until(at).await;
+                }
+                time::sleep(rtt).await;
+                noted.lock().unwrap().push((first, body.len() / (FRAME_SAMPLES * 2)));
+                respond(&mut stream, "200 OK", rest_answer(&first.to_string())).await;
+            });
+        }
+    });
+    (addr, sizes)
+}
+
+/// Stops a session holding `hold_s` seconds of speech over a shared uplink of `kbps`.
+/// Returns the frames whose words were published, the stop's notice and how long it took.
+async fn stop_on_uplink(kbps: f64, hold_s: usize) -> (usize, Option<String>, Duration) {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let (addr, sizes) = uplink_rest(kbps * 125.0, Duration::from_millis(300)).await;
+    let (events, mut heard) = mpsc::channel(64);
+    let rest = rest_at(addr, Duration::from_secs(20));
+    let mut session = Session {
+        request: &request,
+        rest: &rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    drop(websocket);
+    for speech in speechy(hold_s * 50) {
+        session.held.push(speech);
+    }
+    let started = Instant::now();
+    session.finish_on_rest().await;
+    let took = started.elapsed();
+    let said = collect(&mut heard);
+    let sizes = sizes.lock().unwrap().clone();
+    let kept = finals(&said)
+        .iter()
+        .map(|first| sizes.iter().find(|call| call.0.to_string() == *first).map_or(0, |c| c.1))
+        .sum();
+    let missed = said.iter().find_map(|event| match event {
+        TranscriptEvent::Missed(message) => Some(message.clone()),
+        _ => None,
+    });
+    (kept, missed, took)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_on_a_slow_shared_uplink_keeps_the_oldest_batches() {
+    // 10 s is 320 KB. At 384 kbit/s that is 6.7 s of upload, so two batches sent together
+    // share the link and both land after the limit. Sent one at a time, the first lands.
+    let (kept, missed, took) = stop_on_uplink(384.0, 10).await;
+    assert!(kept >= REST_FRAMES / 2, "kept {kept} frames");
+    assert!(kept < 10 * 50, "the whole hold cannot fit in 5 s");
+    assert!(took < STOP_REST_WAIT + Duration::from_secs(1), "{took:?}");
+    let message = missed.expect("the lost part went untold");
+    assert!(message.contains("did not finish in time"), "{message}");
+    assert!(!message.contains("never connected"), "{message}");
+}
+
+/// Holds `count` frames at `level` in a session whose REST answers `status`, and stops it.
+async fn stop_with_rest_answering(status: u16, count: usize, level: f32) -> Vec<TranscriptEvent> {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest = rest_at(http.local_addr().unwrap(), Duration::from_secs(20));
+    tokio::spawn(answer_all(http, status));
+    let (events, mut heard) = mpsc::channel(8);
+    let mut session = Session {
+        request: &request,
+        rest: &rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    // The socket was up earlier in the service, so "never connected" would be wrong too.
+    session.link.ever_up = true;
+    for _ in 0..count {
+        session.held.push(frame(level));
+    }
+    session.finish_on_rest().await;
+    collect(&mut heard)
+}
+
+#[tokio::test]
+async fn a_stop_whose_rest_calls_get_errors_says_so_not_that_it_ran_out_of_time() {
+    let said = stop_with_rest_answering(503, 150, 0.25).await;
+    let message = said.iter().find_map(|event| match event {
+        TranscriptEvent::Missed(message) => Some(message.as_str()),
+        _ => None,
+    });
+    let message = message.expect("the lost speech went untold");
+    assert!(message.starts_with("3 seconds"), "{message}");
+    assert!(message.contains("answered with an error"), "{message}");
+    assert!(!message.contains("in time") && !message.contains("never connected"), "{message}");
+}
+
+#[tokio::test]
+async fn a_stop_that_loses_only_silence_says_nothing() {
+    let said = stop_with_rest_answering(503, 150, 0.0).await;
+    assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Missed(_))), "{said:?}");
+}
+
+#[test]
+fn silence_in_the_hold_is_not_counted_as_lost_speech() {
+    let frames: Vec<_> = (0..100).map(|index| frame(if index < 40 { 0.25 } else { 0.0 })).collect();
+    assert_eq!(voiced(frames.iter()), 40);
+}
+
+/// Prints the review's table: seconds kept for each uplink and hold. Run by hand.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "prints a table"]
+async fn shared_uplink_table() {
+    for kbps in [384.0, 512.0, 768.0, 1_024.0, 1_536.0, 2_048.0] {
+        for hold_s in [7, 10, 15, 30] {
+            let (kept, missed, took) = stop_on_uplink(kbps, hold_s).await;
+            println!(
+                "uplink {kbps:>5} kbit/s hold {hold_s:>2} s: kept {:.1} s in {took:.2?}, \
+                 told {missed:?}",
+                f64::from(u32::try_from(kept).unwrap()) / 50.0
+            );
+        }
+    }
 }

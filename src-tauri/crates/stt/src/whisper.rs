@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use hark_audio::meter::compute_level;
 use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition, FRAME_MS, FRAME_SAMPLES};
 use tokio::sync::mpsc;
 use whisper_rs::{
@@ -209,6 +210,11 @@ impl WhisperProvider {
         ready: &AtomicBool,
         slot: Option<&SlotGuard>,
     ) -> Result<(), SttError> {
+        // A session already waiting would only wait longer for this model to load and drop.
+        // Returning counts what is queued as lost, as a stop with a successor does.
+        if slot.is_some_and(SlotGuard::successor_waiting) {
+            return Ok(());
+        }
         if !self.model_path.exists() {
             return Err(SttError::ModelNotFound(
                 self.model_path.display().to_string(),
@@ -273,14 +279,22 @@ async fn drive(
     let mut worker = spawn_worker(slot, move |slot| {
         worker(&queued, &worker_events, &worker_ready, slot)
     });
-    let joined = tokio::select! {
-        result = &mut worker => result,
+    let (joined, lost_loading) = tokio::select! {
+        result = &mut worker => (result, false),
         // Audio closed and the last chunk is queued. The worker decodes what is left.
-        () = collect(&mut audio, &mut chunks, inference, &events, &ready) => worker.await,
+        lost = collect(&mut audio, &mut chunks, inference, &events, &ready) => {
+            (worker.await, lost)
+        }
     };
+    // A stop while the model loads waits for the load, so a load that then fails does not
+    // also claim lost words next to its own error.
+    if lost_loading && ready.load(Ordering::Acquire) {
+        let _ = events.send(loading_gap()).await;
+    }
     // A worker that stops for a waiting session leaves `collect` cut off with a chunk half
     // built and frames unread, and the queue may have filled since. That speech is lost
-    // with what the worker skipped, and told as one.
+    // with what the worker skipped, and told as one. A worker that fails ends the session
+    // with an error the operator already sees, which covers the speech it left.
     if matches!(joined, Ok(Ok(()))) {
         if let Some(notice) = skipped_notice(cut_off(&left, &chunks, &mut audio)) {
             let _ = events.send(notice).await;
@@ -310,14 +324,27 @@ fn next_chunk(queued: &WorkQueue, slot: Option<&SlotGuard>) -> Option<DecodeChun
     None
 }
 
-/// Samples nothing will decode once the worker has gone: what it skipped, what is still
-/// queued, the chunk half built and the frames unread.
+/// Samples of speech nothing will decode once the worker has gone: what it skipped and what
+/// is still queued (whole chunks, which end at pauses), and the voiced frames of the chunk
+/// half built and of those unread.
 fn cut_off(work: &WorkQueue, chunks: &Chunks, audio: &mut mpsc::Receiver<AudioFrame>) -> usize {
     let mut samples = work.skipped.load(Ordering::SeqCst) + work.drain() + chunks.voiced_samples();
-    while audio.try_recv().is_ok() {
-        samples += FRAME_SAMPLES;
+    while let Ok(frame) = audio.try_recv() {
+        if compute_level(&frame.samples).rms >= VOICE_RMS {
+            samples += FRAME_SAMPLES;
+        }
     }
     samples
+}
+
+/// What the operator hears when speech was dropped while the model loaded.
+fn loading_gap() -> TranscriptEvent {
+    log::warn!("[Whisper] Dropped chunks while the model was loading");
+    TranscriptEvent::Missed(
+        "Whisper was still loading, so some speech from just before it started wasn't \
+         transcribed."
+            .into(),
+    )
 }
 
 /// What the operator hears when a restart cut the last session's speech short.
@@ -438,8 +465,6 @@ struct DecodeQueue<'a> {
     behind_told: Option<Instant>,
     lost_while_loading: bool,
     backlog_kept: bool,
-    /// Listening has stopped, so there is no later chunk to carry the loading notice.
-    stopping: bool,
 }
 
 impl Drop for DecodeQueue<'_> {
@@ -461,24 +486,15 @@ impl DecodeQueue<'_> {
             behind_told: None,
             lost_while_loading: false,
             backlog_kept: false,
-            stopping: false,
         }
     }
 
     /// Speech lost while the model loads is told once the model is up, so a start that
-    /// then fails does not also claim lost words. A stop tells it at once.
+    /// then fails does not also claim lost words. After a stop, `drive` tells it.
     fn report_loading_gap(&mut self) {
-        if self.lost_while_loading && (self.stopping || self.ready.load(Ordering::Acquire)) {
-            log::warn!("[Whisper] Dropped chunks while the model was loading");
+        if self.lost_while_loading && self.ready.load(Ordering::Acquire) {
             // A full channel keeps the flag, so the next chunk tries again.
-            self.lost_while_loading = self
-                .events
-                .try_send(TranscriptEvent::Missed(
-                    "Whisper was still loading, so some speech from just before it \
-                     started wasn't transcribed."
-                        .into(),
-                ))
-                .is_err();
+            self.lost_while_loading = self.events.try_send(loading_gap()).is_err();
         }
     }
 
@@ -523,20 +539,21 @@ impl DecodeQueue<'_> {
 
 /// Cuts the microphone into chunks for the worker. When the audio closes it reads the
 /// frames still buffered in the channel and queues the speech that was in progress.
+/// Returns whether speech was dropped while the model loaded and is still untold.
 async fn collect(
     audio: &mut mpsc::Receiver<AudioFrame>,
     chunks: &mut Chunks,
     work: Arc<WorkQueue>,
     events: &mpsc::Sender<TranscriptEvent>,
     ready: &AtomicBool,
-) {
+) -> bool {
     let mut queue = DecodeQueue::new(work, events, ready);
     let mut vad = Vad::new(VadConfig { voice_rms: VOICE_RMS, ..VadConfig::default() });
     let mut next_ms = None;
     loop {
         let frame = tokio::select! {
             frame = audio.recv() => frame,
-            () = events.closed() => return,
+            () = events.closed() => return false,
         };
         let Some(frame) = frame else { break };
         if next_ms.is_some_and(|expected| frame.timestamp_ms != expected) {
@@ -553,11 +570,11 @@ async fn collect(
     }
     let mut last = None;
     chunks.cut(true, |samples, ms| last = Some((samples.to_vec(), ms)));
-    queue.stopping = true;
     if let Some((samples, ms)) = last {
         queue.push_last(samples, ms);
     }
     queue.report_loading_gap();
+    queue.lost_while_loading
 }
 
 struct Decoder<'a> {
@@ -982,7 +999,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn speech_lost_while_the_model_loads_is_told_when_listening_stops_first() {
+    async fn a_stop_while_the_model_loads_holds_the_loading_notice_back() {
         let work = Arc::new(WorkQueue::default());
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
@@ -992,12 +1009,93 @@ mod tests {
         }
         drop(tx);
         // 25 s of speech and the model never came up: the 20 s bound dropped the oldest.
-        collect(&mut rx, &mut Chunks::new(), work, &events, &ready).await;
-        assert!(matches!(
-            heard.try_recv(),
-            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
-        ));
-        assert!(heard.try_recv().is_err());
+        let untold = collect(&mut rx, &mut Chunks::new(), work, &events, &ready).await;
+        assert!(untold, "the loss was forgotten");
+        assert!(heard.try_recv().is_err(), "told before the load result was known");
+    }
+
+    /// A session with 25 s of speech that stops while its model loads. The worker waits for
+    /// `go`, so the stop is over before the load has a result, then loads or fails.
+    async fn stop_during_load(loads: bool) -> (Result<(), SttError>, Vec<TranscriptEvent>) {
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (events, mut heard) = mpsc::channel(8);
+        let (audio, capture) = mpsc::channel(1_300);
+        let session = tokio::spawn(drive(capture, events, None, move |queued, _, ready, slot| {
+            let _ = gone.recv();
+            if !loads {
+                return Err(SttError::ModelLoadFailed("Failed to load Whisper model".into()));
+            }
+            ready.store(true, Ordering::Release);
+            while next_chunk(queued, slot).is_some() {}
+            Ok(())
+        }));
+        for index in 0..1_250 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(audio);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        go.send(()).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(10), session).await;
+        let result = result.unwrap().unwrap();
+        (result, std::iter::from_fn(|| heard.try_recv().ok()).collect())
+    }
+
+    #[tokio::test]
+    async fn a_model_that_loads_after_the_stop_tells_the_lost_speech_once() {
+        let (result, said) = stop_during_load(true).await;
+        assert!(result.is_ok(), "{result:?}");
+        let told = said.iter().filter(|event| {
+            matches!(event, TranscriptEvent::Missed(message) if message.contains("still loading"))
+        });
+        assert_eq!(told.count(), 1, "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_fails_to_load_after_the_stop_does_not_claim_lost_speech() {
+        let (result, said) = stop_during_load(false).await;
+        assert!(matches!(result, Err(SttError::ModelLoadFailed(_))), "{result:?}");
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn an_old_worker_with_a_successor_waiting_does_not_load_its_model() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let waiting = slot.wait();
+        // No model file: a worker that went on to load would fail with ModelNotFound.
+        let path = std::env::temp_dir().join("hark-no-such-model.bin");
+        let provider = WhisperProvider::new(path, None, 1, false).in_slot(guard);
+        let (audio, capture) = mpsc::channel(256);
+        let (events, mut heard) = mpsc::channel(8);
+        for index in 0..150 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(audio);
+        let result = provider.start(capture, events).await;
+        assert!(result.is_ok(), "{result:?}");
+        // The 3 s it was holding are counted as lost, as for a worker that stops mid-queue.
+        let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {
+            panic!("the speech it never decoded went untold");
+        };
+        assert!(message.contains("3 seconds"), "{message}");
+        drop(waiting);
+    }
+
+    #[test]
+    fn a_restart_counts_the_voiced_frames_unread_and_in_the_chunk_being_built() {
+        let work = WorkQueue::default();
+        let mut chunks = Chunks::new();
+        for index in 0..10 {
+            chunks.push(&frame(index, 0.1), 0.1);
+        }
+        chunks.push(&frame(10, 0.0), 0.0);
+        let (audio, mut unread) = mpsc::channel(16);
+        for index in 0..4 {
+            audio.try_send(frame(20 + index, 0.1)).unwrap();
+        }
+        audio.try_send(frame(30, 0.0)).unwrap();
+        // 10 voiced frames built and 4 unread. The silent frame of each is left out.
+        assert_eq!(cut_off(&work, &chunks, &mut unread), 14 * FRAME_SAMPLES);
     }
 
     #[test]

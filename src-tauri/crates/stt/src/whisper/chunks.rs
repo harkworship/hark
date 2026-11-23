@@ -31,13 +31,9 @@ impl Chunks {
         self.samples.extend_from_slice(&frame.samples);
     }
 
-    /// Samples held for the next chunk, or none if no frame of them is speech.
+    /// Samples of the frames held for the next chunk that are speech, not silence.
     pub(super) fn voiced_samples(&self) -> usize {
-        if self.energy.iter().any(|&rms| rms >= VOICE_RMS) {
-            self.samples.len()
-        } else {
-            0
-        }
+        self.energy.iter().filter(|&&rms| rms >= VOICE_RMS).count() * FRAME_SAMPLES
     }
 
     /// The lower bound prevents taking a tiny cut every time one word is quiet.
