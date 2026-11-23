@@ -1,8 +1,6 @@
 # Remote control
 
-Hark can take commands from other devices on the network: a Stream Deck through Bitfocus Companion, TouchOSC on a tablet, a lighting desk, or a script. It listens for OSC over UDP and has a small HTTP API. Both accept the same eight commands.
-
-> The servers start, accept commands and log them in Settings, but the app doesn't act on them yet. The handler that moves slides was switched off during the redesign and comes back with the new engine. This page describes how it works once it's back.
+Hark can take commands from other devices on the network: a Stream Deck through Bitfocus Companion, TouchOSC on a tablet, a lighting desk, or a script. It listens for OSC over UDP and has a small HTTP API. Both accept the same seven commands.
 
 ## Turning it on
 
@@ -13,7 +11,7 @@ Open Settings, then Remote Control. Each server has its own switch and port.
 | OSC | 8000 | UDP |
 | HTTP | 8080 | TCP |
 
-Both listen on every network interface, so other machines on the network can reach them. Neither asks for a password. Turn them on only for a network you trust, and block the ports at the firewall if the network is shared. [SECURITY.md](../.github/SECURITY.md) has more on this.
+Both listen on every network interface, so other machines on the network can reach them. HTTP status and control need a key, sent in the `X-Hark-Key` header. The key is the part after `#key=` in the phone address on the Remote Control page, and it changes each time the server turns on. OSC has no key: while it's on, anything on the network can send it commands. HTTP isn't encrypted either. Turn them on only for a network you trust, and block the ports at the firewall if the network is shared. [SECURITY.md](../.github/SECURITY.md) has more on this.
 
 To reach Hark from another device, use the Hark computer's local IP address, such as `192.168.1.40`. You'll find it with `ipconfig` on Windows, or `ipconfig getifaddr en0` on a Mac. If the connection fails, allow the port through the firewall on the Hark computer.
 
@@ -57,7 +55,7 @@ Tells you the server is up.
 
 ### GET /api/v1/status
 
-What Hark is doing right now. The app refreshes this once a second.
+What Hark is doing right now. The app sends a new snapshot whenever it changes. Needs the key.
 
 ```json
 {
@@ -73,10 +71,11 @@ What Hark is doing right now. The app refreshes this once a second.
 
 ### POST /api/v1/control
 
-Runs one command. Send a JSON body with `Content-Type: application/json`.
+Runs one command. Send the key in `X-Hark-Key` and a JSON body with `Content-Type: application/json`. A missing or wrong key gets 401.
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
+  -H "X-Hark-Key: YOUR_KEY" \
   -H "Content-Type: application/json" \
   -d '{"command":"next"}'
 ```
@@ -133,17 +132,18 @@ Or over HTTP from anything that can make a request:
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
+  -H "X-Hark-Key: YOUR_KEY" \
   -H "Content-Type: application/json" \
   -d '{"command":"theme","value":"Modern Light"}'
 ```
 
 ## When it doesn't work
 
-- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark shows the error there. Pick another port or close whatever is using it (`lsof -i :8000` on a Mac or Linux).
+- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark uses a free one instead and shows that port there. To get your own port back, close whatever is using it (`lsof -i :8000` on a Mac or Linux) and turn the server off and on.
 - Try from the Hark computer first, with `curl http://127.0.0.1:8080/api/v1/health`. If that works and another device can't connect, the firewall or the network is the problem.
 - Both devices must be on the same network. Guest Wi-Fi often blocks devices from seeing each other.
-- If commands show in the log but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
+- If commands show in the Remote Control page's list but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
 
 ## How it's built
 
-The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a blocking std UDP socket on its own thread, and HTTP uses axum. Turning OSC off sends the socket an empty loopback packet to wake it at once, and a 1 second read timeout covers a wake that never arrives. Both parse into the same `RemoteCommand` type, and each one reaches the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server every second through the `update_remote_status` command.
+The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a blocking std UDP socket on its own thread, and HTTP uses axum. Turning OSC off sends the socket an empty loopback packet to wake it at once, and a 1 second read timeout covers a wake that never arrives. Both parse into the same `RemoteCommand` type, and each one reaches the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server through the `update_remote_status` command whenever it changes.

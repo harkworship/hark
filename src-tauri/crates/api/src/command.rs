@@ -60,9 +60,11 @@ pub trait CommandSink: Send + Sync {
     /// The command is invalid or the sink failed to emit.
     fn send(&self, command: &RemoteCommand) -> Result<(), CommandError> {
         let (event, payload) = command.event()?;
-        // Only what changes the room goes to info. A fader sends about 50
-        // a second and a song can take hundreds of next presses, and the log
-        // file is small, so those lines would rotate out the service's errors.
+        // Show, Hide and On air put something on screen or take it off, so
+        // they go to info. The rest go to debug for how often they arrive: a
+        // fader sends about 50 a second and a song can take hundreds of next
+        // presses, which would rotate the service's errors out of the small
+        // log file.
         let changes_room = match command {
             RemoteCommand::Show | RemoteCommand::Hide | RemoteCommand::OnAir(_) => true,
             RemoteCommand::Next
