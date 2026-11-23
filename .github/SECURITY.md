@@ -8,7 +8,7 @@ Email hijackermills07@gmail.com. Please don't open a public issue. Tell me what 
 
 Hark is a desktop app, but a few parts of it reach the network or the disk, and those are where problems are most likely.
 
-Remote control is off until someone turns it on in Settings. When it's on, the OSC listener (UDP, default port 8000) and the HTTP API (TCP, default port 8080) bind to every network interface. Neither has authentication, and the HTTP API allows any origin. Anyone on the same network can change slides or blank the room. Only turn it on for a network you trust, or block the ports at the firewall. See [remote-control.md](../documentation/remote-control.md).
+Remote control is off until someone turns it on in Settings. When it's on, the OSC listener (UDP, default port 8000) and the HTTP API (TCP, default port 8080) bind to every network interface. OSC has no authentication, so anyone on the same network can change slides or blank the room. The HTTP API needs the key from the phone address in an `X-Hark-Key` header, sends no CORS headers, and gets a new key each time the server turns on. Only turn it on for a network you trust, or block the ports at the firewall. See [remote-control.md](../documentation/remote-control.md).
 
 The Rust side makes all outbound calls: Deepgram for speech recognition and OpenRouter for sermon summaries. The webview can't reach the internet, because the content security policy limits `connect-src` to the app itself.
 

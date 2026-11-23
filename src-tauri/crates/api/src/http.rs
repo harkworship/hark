@@ -328,8 +328,12 @@ async fn control_handler<S: CommandSink + 'static>(
                 error: None,
             }),
         ),
+        // A bad value, such as a confidence of 1e39, is the caller's mistake.
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            match e {
+                CommandError::DispatchFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                _ => StatusCode::BAD_REQUEST,
+            },
             Json(ControlResponse {
                 success: false,
                 error: Some(e.to_string()),
@@ -540,6 +544,24 @@ mod tests {
         let body = r#"{"command":"opacity","value":0.5}"#;
         let resp = raw_http_request(port, "POST", "/api/v1/control", Some(body)).await;
         assert!(resp.contains("422"), "Expected 422, got: {resp}");
+        assert_eq!(sink.command_count(), 0);
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn control_refuses_a_confidence_too_large_for_a_float() {
+        let sink = Arc::new(MockSink::new());
+        let result = start_http_server(local_config(0), sink.clone(), new_shared_status())
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let body = r#"{"command":"confidence","value":1e39}"#;
+        let resp = raw_http_request(port, "POST", "/api/v1/control", Some(body)).await;
+        assert!(resp.contains("400"), "Expected 400, got: {resp}");
         assert_eq!(sink.command_count(), 0);
 
         let mut handle = result.handle;

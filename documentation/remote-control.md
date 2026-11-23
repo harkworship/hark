@@ -29,7 +29,7 @@ Every OSC address starts with `/hark/`.
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
 | theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
-| confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse, from 0 to 1. |
+| confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
 
 Command names are lower case. Commands that need an argument fail without one.
 
@@ -38,7 +38,7 @@ Command names are lower case. Commands that need an argument fail without one.
 Controllers disagree about types, so Hark is lenient.
 
 - `on_air` takes a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
-- `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Values outside the range are clamped.
+- `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Hark keeps the setting between 0.8 and 1, so anything lower sets 0.8.
 - `theme` takes a string. Ints and floats are turned into strings.
 
 ## HTTP API
@@ -86,7 +86,7 @@ A command that went through returns 200:
 { "success": true }
 ```
 
-If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, or names an unknown command, is rejected with a 4xx status before it reaches Hark.
+If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, names an unknown command, or has a value that isn't a usable number is rejected with a 4xx status before it reaches Hark. If remote control was turned off while the request was arriving, it returns 503 with the error "Remote is off".
 
 ## Setting up a controller
 
@@ -101,7 +101,7 @@ If Hark couldn't pass the command on, it returns 500 with `"success": false` and
 
 1. Under Connections, add an OSC connection with the Hark computer's IP address as the host and 8000 as the send port.
 2. Give each button an OSC message with an address from the table above.
-3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`.
+3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
 
 ### Scripts
 
@@ -139,7 +139,7 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## When it doesn't work
 
-- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark uses a free one instead and shows that port there. To get your own port back, close whatever is using it (`lsof -i :8000` on a Mac or Linux) and turn the server off and on.
+- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark uses a free one instead and shows that port there. To get your own port back, close whatever is using it (`lsof -i :8000` on a Mac or Linux, `netstat -ano | findstr :8000` on Windows) and turn the server off and on.
 - Try from the Hark computer first, with `curl http://127.0.0.1:8080/api/v1/health`. If that works and another device can't connect, the firewall or the network is the problem.
 - Both devices must be on the same network. Guest Wi-Fi often blocks devices from seeing each other.
 - If commands show in the Remote Control page's list but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
