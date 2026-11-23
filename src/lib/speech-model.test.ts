@@ -15,7 +15,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { megabytes, speechModel, useSpeechModel, verdictWords } from "./speech-model"
 
-const MISSING = { ready: false, removable: false, downloading: false, bytes: 874_188_075 }
+const MISSING = {
+  ready: false,
+  removable: false,
+  downloading: false,
+  bytes: 874_188_075,
+  partial: 0,
+}
 const READY = { ...MISSING, ready: true, removable: true }
 const state = () => useSpeechModel.getState()
 const progress = (received: number, stage = "download") =>
@@ -69,6 +75,37 @@ describe("download", () => {
       "The download stopped early. Press Download to pick up where it left off.",
     )
     expect(island.get().errors.map((n) => n.detail)).toEqual([state().error])
+  })
+
+  it("asks how much arrived after a broken download, so Settings can offer to remove it", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "download_whisper_model"
+        ? Promise.reject("The download stopped early. Press Download to pick up where it left off.")
+        : Promise.resolve({ ...MISSING, partial: 300_000_000 }),
+    )
+    await speechModel.download()
+    await Promise.resolve()
+    expect(invoke).toHaveBeenLastCalledWith("whisper_model_status")
+    expect(state().status?.partial).toBe(300_000_000)
+  })
+
+  it("shows Cancel taking hold until the download stops", async () => {
+    let refuse!: (why: unknown) => void
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "download_whisper_model"
+        ? new Promise((_, r) => (refuse = r))
+        : Promise.resolve(cmd === "whisper_model_status" ? MISSING : undefined),
+    )
+    speechModel.cancel()
+    expect(state().cancelling).toBe(false)
+    const done = speechModel.download()
+    speechModel.cancel()
+    speechModel.cancel()
+    expect(state().cancelling).toBe(true)
+    expect(invoke.mock.calls.filter(([c]) => c === "cancel_whisper_download")).toHaveLength(1)
+    refuse("Download cancelled")
+    await done
+    expect(state()).toMatchObject({ received: null, cancelling: false, error: null })
   })
 
   it("treats a cancel as the operator's choice, not a failure", async () => {

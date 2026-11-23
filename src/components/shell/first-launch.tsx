@@ -560,8 +560,10 @@ function SpeechStep() {
   const key = useSettingsStore((s) => s.deepgramApiKey)
   const rejected = useServiceKeys((s) => s.deepgram.status === "rejected")
   const modelReady = useSpeechModel((s) => s.status?.ready ?? false)
-  const oldProcessor = useSpeechModel((s) => s.check?.verdict === "old_processor")
-  const ready = speechReady(key, offline, modelReady)
+  const verdict = useSpeechModel((s) => s.check?.verdict)
+  const checkFailed = useSpeechModel((s) => s.check === null && !s.checking && s.error !== null)
+  const downloading = useSpeechModel((s) => s.received !== null)
+  const ready = speechReady(key, offline, modelReady, verdict === "old_processor")
   return (
     <Pane
       n={2}
@@ -585,9 +587,13 @@ function SpeechStep() {
             // Disabled, so the label says what is missing.
             <Button size="lg" className="short:h-10" disabled>
               {offline
-                ? oldProcessor
+                ? verdict === "old_processor"
                   ? "Choose Deepgram to continue"
-                  : "Download the speech model to continue"
+                  : verdict === "low_memory"
+                    ? "Free some memory, or choose Deepgram"
+                    : checkFailed
+                      ? "Check again, or choose Deepgram"
+                      : "Download the speech model to continue"
                 : rejected
                   ? "Paste a working key to continue"
                   : "Paste a key to continue"}
@@ -608,12 +614,9 @@ function SpeechStep() {
           detail="Uses Whisper. Nothing leaves this computer, and it keeps working if the internet drops."
           chips={["No key needed", "Works offline", "One-time download"]}
         >
-          {offline && (
-            <>
-              <SpeechModel autoCheck onUseDeepgram={setup.useKey} />
-              <SpeedChoice />
-            </>
-          )}
+          {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
+          {(offline || downloading) && <SpeechModel autoCheck onUseDeepgram={setup.useKey} />}
+          {offline && <SpeedChoice />}
         </Choice>
         <Choice
           value="deepgram"

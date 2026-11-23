@@ -6,6 +6,7 @@ import { openSettings } from "@/lib/settings-dialog"
 import { SPEED_CHOICES } from "@/lib/speed-choices"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useSpeechModel } from "@/lib/speech-model"
 import { cn } from "@/lib/utils"
 import { Card, SectionHead, SwitchRow } from "./parts"
 import { SpeechModel } from "./speech-model"
@@ -17,6 +18,7 @@ export function SpeechSection() {
   const provider = useSettingsStore((s) => s.sttProvider)
   const setProvider = useSettingsStore((s) => s.setSttProvider)
   const hasKey = useSettingsStore((s) => s.deepgramApiKey !== null)
+  const downloading = useSpeechModel((s) => s.received !== null)
   const keep = useSettingsStore((s) => s.saveTranscripts)
   const setKeep = useSettingsStore((s) => s.setSaveTranscripts)
   // Hark reads both choices when it starts listening, so a change waits for the next start.
@@ -61,10 +63,11 @@ export function SpeechSection() {
         />
       </RadioGroup>
       {listening && <NextTime />}
-      {provider === "whisper" && (
+      {/* A download keeps its progress and Cancel in view after a switch to Deepgram. */}
+      {(provider === "whisper" || downloading) && (
         <Card>
           <SpeechModel autoCheck={false} onUseDeepgram={() => setProvider("deepgram")} />
-          <SpeedOptions />
+          {provider === "whisper" && <SpeedOptions />}
         </Card>
       )}
       <Card>

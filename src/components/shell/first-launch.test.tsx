@@ -32,11 +32,13 @@ const { invoke, starts, handlers, emit, heard, listening, live, model } = vi.hoi
   }
   /** What the speech model commands answer. By default it is here and fast enough. */
   const model = {
-    status: { ready: true, removable: true, downloading: false, bytes: 874_188_075 },
+    status: { ready: true, removable: true, downloading: false, bytes: 874_188_075, partial: 0 },
     check: { verdict: "good", phraseSeconds: 1.2 } as {
       verdict: string
       phraseSeconds: number | null
     },
+    /** Set to make the speed check fail with this reason. */
+    checkError: null as string | null,
     download: (): Promise<unknown> => Promise.resolve({ ...model.status, ready: true }),
   }
   const invoke = vi.fn((cmd: string) =>
@@ -45,7 +47,9 @@ const { invoke, starts, handlers, emit, heard, listening, live, model } = vi.hoi
       : cmd === "whisper_model_status"
         ? Promise.resolve(model.status)
         : cmd === "check_whisper_speed"
-          ? Promise.resolve(model.check)
+          ? model.checkError === null
+            ? Promise.resolve(model.check)
+            : Promise.reject(model.checkError)
           : cmd === "download_whisper_model"
             ? model.download()
             : Promise.resolve([]),
@@ -104,8 +108,15 @@ beforeAll(() => {
 beforeEach(() => {
   setup.reset()
   speechModel.reset()
-  model.status = { ready: true, removable: true, downloading: false, bytes: 874_188_075 }
+  model.status = {
+    ready: true,
+    removable: true,
+    downloading: false,
+    bytes: 874_188_075,
+    partial: 0,
+  }
   model.check = { verdict: "good", phraseSeconds: 1.2 }
+  model.checkError = null
   model.download = () => Promise.resolve({ ...model.status, ready: true })
   useSpeechModel.setState({ status: model.status })
   island.reset()
@@ -498,6 +509,57 @@ describe("first launch setup", () => {
         [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
       ).toBe(false)
       expect(button("Choose Deepgram to continue")!.disabled).toBe(true)
+    })
+
+    it("won't continue on a processor that can't run speech, even with the model here", async () => {
+      model.check = { verdict: "old_processor", phraseSeconds: null }
+      toSpeech()
+      await flush()
+      expect(button("Continue")).toBeUndefined()
+      expect(button("Choose Deepgram to continue")!.disabled).toBe(true)
+    })
+
+    it("says to free memory when there isn't enough to check", async () => {
+      noModel()
+      model.check = { verdict: "low_memory", phraseSeconds: null }
+      toSpeech()
+      await flush()
+      expect(button("Free some memory, or choose Deepgram")!.disabled).toBe(true)
+      expect(button("Check again")).toBeDefined()
+    })
+
+    it("offers the check again, and no download, when the check fails", async () => {
+      noModel()
+      model.checkError = "The speed check stopped: no threads"
+      toSpeech()
+      await flush()
+      expect(host.querySelector('[data-slot="speech-model-error"]')?.textContent).toBe(
+        "The speed check stopped: no threads",
+      )
+      expect(button("Check again, or choose Deepgram")!.disabled).toBe(true)
+      expect(
+        [...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Download")),
+      ).toBe(false)
+
+      model.checkError = null
+      await act(async () => button("Check again")!.click())
+      expect(host.textContent).toContain("This computer is fast enough.")
+      expect(button("Download speech model (874 MB)")).toBeDefined()
+    })
+
+    it("keeps a running download in view after switching to Deepgram", async () => {
+      noModel()
+      model.download = () => new Promise(() => {})
+      toSpeech()
+      await flush()
+      await act(async () => button("Download speech model (874 MB)")!.click())
+      progress(100_000_000)
+      act(() => radio("speech-deepgram")!.click())
+      expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
+      expect(host.textContent).toContain("Downloading 100 MB of 874 MB")
+      act(() => button("Cancel")!.click())
+      expect(invoke).toHaveBeenCalledWith("cancel_whisper_download")
+      expect(button("Cancelling…")!.disabled).toBe(true)
     })
 
     it("lets Continue through once a key is saved", async () => {

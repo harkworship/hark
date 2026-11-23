@@ -87,14 +87,15 @@ export function tourOffer(setupDone: boolean, tourOffered: boolean, finished: bo
 
 /**
  * Step 2 is done once a Deepgram key passed its check, or speech on this
- * computer is chosen and its model is downloaded.
+ * computer is chosen, its model is downloaded and the processor can run it.
  */
 export function speechReady(
   deepgramApiKey: string | null,
   offline: boolean,
   modelReady: boolean,
+  oldProcessor: boolean,
 ): boolean {
-  return offline ? modelReady : deepgramApiKey !== null
+  return offline ? modelReady && !oldProcessor : deepgramApiKey !== null
 }
 
 /**

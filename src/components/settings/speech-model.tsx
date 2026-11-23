@@ -47,37 +47,37 @@ export function SpeechModel({
           <span>{verdictWords(check)}</span>
         </p>
       ) : (
-        !autoCheck && (
+        // Setup checks on its own, so it needs the button only after a failed check.
+        (!autoCheck || error) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Button variant="secondary" onClick={() => void speechModel.checkSpeed()}>
-              Check this computer's speed
+              {autoCheck ? "Check again" : "Check this computer's speed"}
             </Button>
             <span className="text-text-2">Takes a few seconds.</span>
           </div>
         )
       )}
       {/* One row for every action, so setup still fits a short screen. */}
-      {(decided || canRun(check)) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {decided && check.verdict !== "good" && (
-            <Button variant="secondary" onClick={onUseDeepgram}>
-              Use Deepgram instead
-            </Button>
-          )}
-          {decided && check.verdict === "low_memory" && (
-            <Button variant="ghost" onClick={() => void speechModel.checkSpeed()}>
-              Check again
-            </Button>
-          )}
-          {canRun(check) && (
-            <ModelRow
-              wouldLag={warn}
-              removable={!autoCheck}
-              offer={!checking && check?.verdict !== "low_memory"}
-            />
-          )}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 empty:hidden">
+        {decided && check.verdict !== "good" && (
+          <Button variant="secondary" onClick={onUseDeepgram}>
+            Use Deepgram instead
+          </Button>
+        )}
+        {decided && check.verdict === "low_memory" && (
+          <Button variant="ghost" onClick={() => void speechModel.checkSpeed()}>
+            Check again
+          </Button>
+        )}
+        <ModelRow
+          wouldLag={warn}
+          removable={!autoCheck}
+          // Settings may download before a check. Setup waits for one.
+          offer={
+            !checking && canRun(check) && (check ? check.verdict !== "low_memory" : !autoCheck)
+          }
+        />
+      </div>
       {/* Polite, and always there, so the reason is read when it appears. */}
       <div role="status" data-slot="speech-model-error">
         {error && (
@@ -105,6 +105,7 @@ function ModelRow({
   const status = useSpeechModel((s) => s.status)
   const received = useSpeechModel((s) => s.received)
   const verifying = useSpeechModel((s) => s.verifying)
+  const cancelling = useSpeechModel((s) => s.cancelling)
   const removing = useSpeechModel((s) => s.removing)
   if (status === null) return null
 
@@ -118,8 +119,13 @@ function ModelRow({
               ? "Checking the download…"
               : `Downloading ${megabytes(received)} of ${megabytes(status.bytes)}`}
           </span>
-          <Button variant="secondary" size="sm" disabled={verifying} onClick={speechModel.cancel}>
-            Cancel
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={verifying || cancelling}
+            onClick={speechModel.cancel}
+          >
+            {cancelling ? "Cancelling…" : "Cancel"}
           </Button>
         </div>
         <div
@@ -153,15 +159,25 @@ function ModelRow({
     )
   }
 
-  if (!offer) return null
   return (
-    <Button
-      variant={wouldLag ? "secondary" : "default"}
-      disabled={removing}
-      onClick={() => void speechModel.download()}
-    >
-      <DownloadIcon aria-hidden />
-      {wouldLag ? "Download anyway" : "Download speech model"} ({megabytes(status.bytes)})
-    </Button>
+    <>
+      {offer && (
+        <Button
+          variant={wouldLag ? "secondary" : "default"}
+          disabled={removing}
+          onClick={() => void speechModel.download()}
+        >
+          <DownloadIcon aria-hidden />
+          {wouldLag ? "Download anyway" : "Download speech model"} ({megabytes(status.bytes)})
+        </Button>
+      )}
+      {/* A download that stopped part way keeps its bytes until it finishes or goes. */}
+      {removable && status.partial > 0 && (
+        <Button variant="ghost" disabled={removing} onClick={() => void speechModel.remove()}>
+          <Trash2Icon aria-hidden />
+          {removing ? "Removing…" : `Remove partial download (${megabytes(status.partial)})`}
+        </Button>
+      )}
+    </>
   )
 }

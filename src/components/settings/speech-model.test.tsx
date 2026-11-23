@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(()
 import { speechModel } from "@/lib/speech-model"
 import { SpeechModel } from "./speech-model"
 
-const READY = { ready: true, removable: true, downloading: false, bytes: 874_188_075 }
+const READY = { ready: true, removable: true, downloading: false, bytes: 874_188_075, partial: 0 }
 let host: HTMLDivElement
 let root: Root
 let useDeepgram: ReturnType<typeof vi.fn<() => void>>
@@ -64,6 +64,23 @@ describe("SpeechModel in Settings", () => {
     await render(false)
     await act(async () => button("Remove")!.click())
     expect(invoke).toHaveBeenCalledWith("delete_whisper_model")
+    expect(button("Download speech model (874 MB)")).toBeDefined()
+  })
+
+  it("removes a download that stopped part way, in Settings only", async () => {
+    const partial = { ...READY, ready: false, removable: false, partial: 312_000_000 }
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "whisper_model_status") return Promise.resolve(partial)
+      if (cmd === "delete_whisper_model") return Promise.resolve({ ...partial, partial: 0 })
+      return Promise.resolve({ verdict: "good", phraseSeconds: 1.2 })
+    })
+    await render(true)
+    expect(host.textContent).not.toContain("Remove partial download")
+
+    await render(false)
+    await act(async () => button("Remove partial download (312 MB)")!.click())
+    expect(invoke).toHaveBeenCalledWith("delete_whisper_model")
+    expect(host.textContent).not.toContain("Remove partial download")
     expect(button("Download speech model (874 MB)")).toBeDefined()
   })
 

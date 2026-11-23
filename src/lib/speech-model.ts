@@ -25,6 +25,8 @@ interface ModelStatus {
   removable: boolean
   downloading: boolean
   bytes: number
+  /** Bytes of a download that stopped part way. The next one picks up from there. */
+  partial: number
 }
 
 interface SpeechModelState {
@@ -34,6 +36,8 @@ interface SpeechModelState {
   received: number | null
   /** The download is being compared with the original. */
   verifying: boolean
+  /** Cancel was pressed and the download hasn't stopped yet. */
+  cancelling: boolean
   removing: boolean
   checking: boolean
   check: SpeedCheck | null
@@ -45,6 +49,7 @@ const START: SpeechModelState = {
   status: null,
   received: null,
   verifying: false,
+  cancelling: false,
   removing: false,
   checking: false,
   check: null,
@@ -122,20 +127,33 @@ export const speechModel = {
   async download(): Promise<void> {
     const s = useSpeechModel.getState()
     if (s.received !== null || s.removing || s.status?.ready) return
-    useSpeechModel.setState({ received: 0, verifying: false, error: null })
+    useSpeechModel.setState({ received: 0, verifying: false, cancelling: false, error: null })
     notify.clear(NOTICE)
     const off = on<{ received: number; stage: "download" | "check" }>("whisper_download", (p) =>
       useSpeechModel.setState({ received: p.received, verifying: p.stage === "check" }),
     )
     try {
       const status = await invoke<ModelStatus>("download_whisper_model")
-      useSpeechModel.setState({ status, received: null, verifying: false })
+      useSpeechModel.setState({ status, received: null, verifying: false, cancelling: false })
       notify.success("Speech on this computer is ready", { id: NOTICE })
     } catch (e) {
       const why = reason(e)
       const cancelled = why === CANCELLED
-      useSpeechModel.setState({ received: null, verifying: false, error: cancelled ? null : why })
-      if (!cancelled) notify.error("The speech model didn't download", { id: NOTICE, detail: why })
+      useSpeechModel.setState({
+        received: null,
+        verifying: false,
+        cancelling: false,
+        error: cancelled ? null : why,
+      })
+      if (!cancelled) {
+        notify.error("The speech model didn't download", { id: NOTICE, detail: why })
+        // A broken download keeps what arrived, and Settings offers to remove it.
+        // The reason above stays, so a failed look here says nothing.
+        invoke<ModelStatus>("whisper_model_status").then(
+          (status) => useSpeechModel.setState({ status }),
+          () => {},
+        )
+      }
     } finally {
       off()
     }
@@ -143,10 +161,15 @@ export const speechModel = {
 
   /** Stop the download. What arrived is thrown away. */
   cancel(): void {
-    void invoke("cancel_whisper_download").catch(() => {})
+    const s = useSpeechModel.getState()
+    if (s.received === null || s.cancelling) return
+    useSpeechModel.setState({ cancelling: true })
+    invoke("cancel_whisper_download").catch((e: unknown) =>
+      useSpeechModel.setState({ cancelling: false, error: reason(e) }),
+    )
   },
 
-  /** Remove a downloaded model, to free the disk. */
+  /** Remove a downloaded model or a part of one, to free the disk. */
   async remove(): Promise<void> {
     const s = useSpeechModel.getState()
     if (s.removing || s.received !== null) return

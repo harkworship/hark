@@ -6,7 +6,10 @@
 //! maths Whisper does tell the operator how late the words would be, so a
 //! computer that can't keep up is pointed at Deepgram instead.
 
-#![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri command extractors require pass-by-value"
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +77,10 @@ pub const OLD_PROCESSOR: &str =
 pub const NO_MODEL: &str =
     "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.";
 
+fn part_path(dir: &Path) -> PathBuf {
+    dir.join(format!("{MODEL_FILE}.part"))
+}
+
 /// Where Hark keeps a downloaded model.
 fn download_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -94,7 +101,10 @@ fn shipped_model(app: &AppHandle) -> Option<PathBuf> {
         .resource_dir()
         .ok()
         .map(|d| d.join("models").join("whisper").join(MODEL_FILE));
-    [Some(dev), bundled].into_iter().flatten().find(|p| p.is_file())
+    [Some(dev), bundled]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
 }
 
 /// The model Whisper should load, if this computer has one.
@@ -117,6 +127,8 @@ pub struct ModelStatus {
     pub downloading: bool,
     /// The download's size, for the button.
     pub bytes: u64,
+    /// Bytes of a download that stopped part way, kept so it can pick up.
+    pub partial: u64,
 }
 
 #[tauri::command]
@@ -127,11 +139,16 @@ pub fn whisper_model_status(app: AppHandle, jobs: State<'_, ModelJobs>) -> Model
 fn status(app: &AppHandle, jobs: &ModelJobs) -> ModelStatus {
     let shipped = shipped_model(app).is_some();
     let ready = find_model(app).is_some();
+    let partial = download_dir(app)
+        .ok()
+        .and_then(|d| std::fs::metadata(part_path(&d)).ok())
+        .map_or(0, |m| m.len());
     ModelStatus {
         ready,
         removable: ready && !shipped,
         downloading: jobs.downloading.load(Ordering::SeqCst),
         bytes: MODEL_BYTES,
+        partial,
     }
 }
 
@@ -170,8 +187,9 @@ pub async fn download_whisper_model(
     jobs.cancel.store(false, Ordering::SeqCst);
 
     let dir = download_dir(&app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Hark couldn't make a folder for the speech model: {e}"))?;
-    let part = dir.join(format!("{MODEL_FILE}.part"));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Hark couldn't make a folder for the speech model: {e}"))?;
+    let part = part_path(&dir);
     let done = dir.join(MODEL_FILE);
 
     let result = fetch(&app, &jobs, &dir, &part).await;
@@ -192,13 +210,33 @@ pub async fn download_whisper_model(
         let _ = tokio::fs::remove_file(&part).await;
         return Err("The download arrived damaged. Press Download to try again.".into());
     }
-    std::fs::rename(&part, &done).map_err(|e| format!("Hark couldn't save the speech model: {e}"))?;
+    std::fs::rename(&part, &done)
+        .map_err(|e| format!("Hark couldn't save the speech model: {e}"))?;
     log::info!("[Whisper] Model downloaded to {}", done.display());
     drop(flag);
     Ok(status(&app, &jobs))
 }
 
 const CANCELLED: &str = "Download cancelled";
+/// How soon Cancel takes hold while the connection is quiet.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+
+/// Runs `work` until it ends or the operator cancels. A stalled connection
+/// would otherwise hold Cancel for the whole read timeout.
+async fn unless_cancelled<T>(
+    cancel: &AtomicBool,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    let cancelled = async {
+        while !cancel.load(Ordering::SeqCst) {
+            tokio::time::sleep(CANCEL_POLL).await;
+        }
+    };
+    tokio::select! {
+        out = work => Ok(out),
+        () = cancelled => Err(CANCELLED.into()),
+    }
+}
 
 /// Streams the model into `part`, starting from whatever it already holds.
 async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Result<(), String> {
@@ -226,7 +264,9 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
     if have > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let mut response = request.send().await.map_err(|e| broken(&e))?;
+    let mut response = unless_cancelled(&jobs.cancel, request.send())
+        .await?
+        .map_err(|e| broken(&e))?;
     let status = response.status();
     let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
     if !status.is_success() {
@@ -248,10 +288,10 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
     let mut told = Instant::now();
     emit_progress(app, received, "download");
 
-    while let Some(chunk) = response.chunk().await.map_err(|e| broken(&e))? {
-        if jobs.cancel.load(Ordering::SeqCst) {
-            return Err(CANCELLED.into());
-        }
+    while let Some(chunk) = unless_cancelled(&jobs.cancel, response.chunk())
+        .await?
+        .map_err(|e| broken(&e))?
+    {
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
@@ -266,7 +306,9 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
     emit_progress(app, received, "download");
     if received != MODEL_BYTES {
-        return Err("The download stopped early. Press Download to pick up where it left off.".into());
+        return Err(
+            "The download stopped early. Press Download to pick up where it left off.".into(),
+        );
     }
     Ok(())
 }
@@ -283,7 +325,11 @@ fn broken(e: &reqwest::Error) -> String {
 fn emit_progress(app: &AppHandle, received: u64, stage: &'static str) {
     let _ = app.emit(
         EVENT_WHISPER_DOWNLOAD,
-        DownloadProgress { received, total: MODEL_BYTES, stage },
+        DownloadProgress {
+            received,
+            total: MODEL_BYTES,
+            stage,
+        },
     );
 }
 
@@ -332,8 +378,8 @@ pub fn delete_whisper_model(
         return Err("Stop listening before removing the speech model.".into());
     }
     let dir = download_dir(&app)?;
-    for name in [MODEL_FILE.to_string(), format!("{MODEL_FILE}.part")] {
-        match std::fs::remove_file(dir.join(name)) {
+    for path in [dir.join(MODEL_FILE), part_path(&dir)] {
+        match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("Hark couldn't remove the speech model: {e}")),
@@ -393,10 +439,15 @@ pub async fn check_whisper_speed(
     state: State<'_, Mutex<AppState>>,
 ) -> Result<SpeedCheck, String> {
     if !processor_supported() {
-        return Ok(SpeedCheck { verdict: Verdict::OldProcessor, phrase_seconds: None });
+        return Ok(SpeedCheck {
+            verdict: Verdict::OldProcessor,
+            phrase_seconds: None,
+        });
     }
     if !cfg!(feature = "whisper") {
-        return Err("Speech on this computer isn't part of this copy of Hark. Use Deepgram.".into());
+        return Err(
+            "Speech on this computer isn't part of this copy of Hark. Use Deepgram.".into(),
+        );
     }
     if lock_or_recover(&state).stt_active.load(Ordering::SeqCst) {
         return Err("Stop listening first. The speed check needs the whole computer.".into());
@@ -409,11 +460,17 @@ pub async fn check_whisper_speed(
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     if system.available_memory() < MEMORY_NEEDED {
-        return Ok(SpeedCheck { verdict: Verdict::LowMemory, phrase_seconds: None });
+        return Ok(SpeedCheck {
+            verdict: Verdict::LowMemory,
+            phrase_seconds: None,
+        });
     }
 
     let seconds = measure().await?;
-    Ok(SpeedCheck { verdict: verdict_for(seconds), phrase_seconds: Some(seconds) })
+    Ok(SpeedCheck {
+        verdict: verdict_for(seconds),
+        phrase_seconds: Some(seconds),
+    })
 }
 
 /// Seconds a phrase would take on this computer.
@@ -427,7 +484,9 @@ async fn measure() -> Result<f64, String> {
     .map_err(|e| format!("The speed check stopped: {e}"))?
     .map_err(|e| format!("The speed check stopped: {e}"))?;
     let seconds = hark_stt::speed::phrase_seconds(gflops);
-    log::info!("[Whisper] Speed check: {gflops:.1} GFLOPS on {threads} threads, {seconds:.1}s a phrase");
+    log::info!(
+        "[Whisper] Speed check: {gflops:.1} GFLOPS on {threads} threads, {seconds:.1}s a phrase"
+    );
     Ok(seconds)
 }
 
@@ -466,6 +525,27 @@ mod tests {
     #[test]
     fn free_space_reads_the_disk_holding_a_folder() {
         assert!(free_space(&std::env::temp_dir()).is_some_and(|b| b > 0));
+    }
+
+    #[tokio::test]
+    async fn cancel_stops_a_stalled_wait() {
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let (out, ()) = tokio::join!(
+            unless_cancelled(&cancel, std::future::pending::<()>()),
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                cancel.store(true, Ordering::SeqCst);
+            }
+        );
+        assert_eq!(out, Err(CANCELLED.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn finished_work_is_not_cancelled() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(unless_cancelled(&cancel, async { 7 }).await, Ok(7));
     }
 
     #[test]
