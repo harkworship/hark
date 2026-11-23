@@ -110,7 +110,7 @@ pub struct OscStartResult {
 ///
 /// # Errors
 ///
-/// Returns `CommandError::DispatchFailed` if the UDP socket cannot bind.
+/// Returns `CommandError::Server` if the UDP socket cannot bind.
 #[expect(clippy::needless_pass_by_value, reason = "OscConfig is consumed to move fields into the spawned thread")]
 pub fn start_osc_listener<S>(config: OscConfig, sink: Arc<S>) -> Result<OscStartResult, CommandError>
 where
@@ -119,11 +119,11 @@ where
     let bind_addr = format!("{}:{}", config.host, config.port);
 
     let socket = UdpSocket::bind(&bind_addr).map_err(|e| {
-        CommandError::DispatchFailed(format!("Failed to bind OSC on {bind_addr}: {e}"))
+        CommandError::Server(format!("Failed to bind OSC on {bind_addr}: {e}"))
     })?;
 
     let local = socket.local_addr().map_err(|e| {
-        CommandError::DispatchFailed(format!("Failed to read the OSC address: {e}"))
+        CommandError::Server(format!("Failed to read the OSC address: {e}"))
     })?;
     let bound_port = local.port();
     // set_ip keeps a link-local IPv6 bind's scope id.
@@ -132,7 +132,7 @@ where
 
     socket
         .set_read_timeout(Some(WAKE_FALLBACK))
-        .map_err(|e| CommandError::DispatchFailed(format!("Failed to set read timeout: {e}")))?;
+        .map_err(|e| CommandError::Server(format!("Failed to set read timeout: {e}")))?;
 
     let active = Arc::new(AtomicBool::new(true));
     let thread_active = active.clone();
@@ -176,7 +176,7 @@ where
 
             log::info!("OSC listener on {bind_addr} stopped");
         })
-        .map_err(|e| CommandError::DispatchFailed(format!("Failed to spawn OSC thread: {e}")))?;
+        .map_err(|e| CommandError::Server(format!("Failed to spawn OSC thread: {e}")))?;
 
     Ok(OscStartResult {
         handle: OscHandle {

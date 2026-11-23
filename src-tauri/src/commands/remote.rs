@@ -51,7 +51,7 @@ impl CommandSink for TauriSink {
         };
         self.app
             .emit(event, tagged)
-            .map_err(|e| CommandError::DispatchFailed(format!("Tauri emit failed: {e}")))
+            .map_err(|e| CommandError::Server(format!("Tauri emit failed: {e}")))
     }
 }
 

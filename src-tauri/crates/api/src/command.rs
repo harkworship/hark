@@ -197,7 +197,7 @@ mod tests {
     struct Failing;
     impl CommandSink for Failing {
         fn emit(&self, _: &str, _: &str) -> Result<(), CommandError> {
-            Err(CommandError::DispatchFailed("test error".into()))
+            Err(CommandError::Server("test error".into()))
         }
     }
 

@@ -11,8 +11,9 @@ pub enum CommandError {
     #[error("Type coercion failed: expected {expected}, got {got}")]
     TypeCoercion { expected: String, got: String },
 
-    #[error("Dispatch failed: {0}")]
-    DispatchFailed(String),
+    /// Settings shows this text as it is, after "Hark couldn't open control pads:".
+    #[error("{0}")]
+    Server(String),
 
     #[error("Value out of range: {value} not in [{min}, {max}]")]
     OutOfRange { value: f32, min: f32, max: f32 },

@@ -135,7 +135,7 @@ pub fn new_shared_status() -> SharedStatus {
 ///
 /// # Errors
 ///
-/// Returns `CommandError::DispatchFailed` if the TCP listener cannot bind.
+/// Returns `CommandError::Server` if the TCP listener cannot bind.
 pub async fn start_http_server<S>(
     config: HttpConfig,
     sink: Arc<S>,
@@ -146,7 +146,7 @@ where
 {
     let bind_addr: SocketAddr = format!("{}:{}", config.host, config.port)
         .parse()
-        .map_err(|e| CommandError::DispatchFailed(format!("Invalid bind address: {e}")))?;
+        .map_err(|e| CommandError::Server(format!("Invalid bind address: {e}")))?;
 
     let gate = Gate::new();
     let state = Arc::new(AppState {
@@ -175,10 +175,10 @@ where
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await.map_err(|e| {
-        CommandError::DispatchFailed(format!("Failed to bind HTTP on {bind_addr}: {e}"))
+        CommandError::Server(format!("Failed to bind HTTP on {bind_addr}: {e}"))
     })?;
 
-    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(config.port);
+    let bound_port = listener.local_addr().map_or(config.port, |a| a.port());
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
@@ -417,9 +417,7 @@ mod tests {
             .await
             .expect("connect");
 
-        let key_line = key
-            .map(|k| format!("X-Hark-Key: {k}\r\n"))
-            .unwrap_or_default();
+        let key_line = key.map_or_default(|k| format!("X-Hark-Key: {k}\r\n"));
         let body_str = body.unwrap_or("");
         let request = if body.is_some() {
             format!(
@@ -562,7 +560,8 @@ mod tests {
 
         let body = r#"{"command":"confidence","value":1e39}"#;
         let resp = raw_http_request(port, "POST", "/api/v1/control", Some(body)).await;
-        assert!(resp.contains("400"), "Expected 400, got: {resp}");
+        assert!(resp.starts_with("HTTP/1.1 400 "), "Expected 400, got: {resp}");
+        assert!(resp.contains(r#""error":"Value out of range"#), "No reason: {resp}");
         assert_eq!(sink.command_count(), 0);
 
         let mut handle = result.handle;
