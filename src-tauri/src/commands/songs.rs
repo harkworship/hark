@@ -128,6 +128,7 @@ pub fn find_songs(
     let (found, previews) = db
         .search_songs_with_previews(&query, hymnal.as_deref(), limit)
         .map_err(|e| e.to_string())?;
+    let previews = previews.map_err(|e| e.to_string())?;
     let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
         previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
     Ok(found

@@ -927,6 +927,7 @@ mod write_tests {
         torn: &std::sync::atomic::AtomicUsize,
     ) -> Result<(), BibleError> {
         let (hits, previews) = db.search_songs_with_previews("uniquestressword", Some(slug), 50)?;
+        let previews = previews?;
         if hits.len() != previews.len() {
             torn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

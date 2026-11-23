@@ -48,6 +48,10 @@ pub struct Song {
 /// collides across the bundled and user databases.
 pub type FirstLine = ((String, i64), String);
 
+/// The hits of [`BibleDb::search_songs_with_previews`] and their previews. The
+/// previews have their own `Result`, so a caller can keep the hits without them.
+pub type SongsWithPreviews = (Vec<SongSummary>, Result<Vec<SongPreview>, BibleError>);
+
 /// One [`BibleDb::song_previews`] result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SongPreview {
@@ -362,21 +366,22 @@ impl BibleDb {
 
     /// [`Self::search_songs`] and the first line of each hit, on one read
     /// snapshot, so a hymnal removed between the two can't leave a hit without
-    /// its lyrics. A hit with no lyrics has no preview.
+    /// its lyrics. A hit with no lyrics has no preview. The previews come back
+    /// as their own `Result`, so a caller that can do without them keeps the hits.
     pub fn search_songs_with_previews(
         &self,
         query: &str,
         hymnal: Option<&str>,
         limit: usize,
-    ) -> Result<(Vec<SongSummary>, Vec<SongPreview>), BibleError> {
+    ) -> Result<SongsWithPreviews, BibleError> {
         if query.trim().is_empty() {
-            return Ok((vec![], vec![]));
+            return Ok((vec![], Ok(vec![])));
         }
         let conn = self.live_conn();
         let conn = conn.unchecked_transaction()?;
         let found = Self::search_songs_on(&conn, query, hymnal, limit)?;
         let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
-        let previews = Self::song_previews_on(&conn, &keys)?;
+        let previews = Self::song_previews_on(&conn, &keys);
         Ok((found, previews))
     }
 
@@ -1854,13 +1859,26 @@ mod integration {
     fn search_with_previews_gives_each_hit_its_first_line() {
         let (db, _b, _u) = fixture();
         let (hits, previews) = db.search_songs_with_previews("holy", None, 5).unwrap();
+        let previews = previews.unwrap();
         assert_ne!(hits.len(), 0);
         for hit in &hits {
             let key = (hit.hymnal_slug.clone(), hit.id);
             assert!(previews.iter().any(|p| p.key == key), "no preview for {}", hit.title);
         }
         let (none, no_previews) = db.search_songs_with_previews("  ", None, 5).unwrap();
-        assert!(none.is_empty() && no_previews.is_empty());
+        assert!(none.is_empty() && no_previews.unwrap().is_empty());
+        drop(db);
+    }
+
+    #[test]
+    fn search_with_previews_keeps_the_hits_when_the_previews_fail() {
+        let (db, bundled, _u) = fixture();
+        let conn = Connection::open(bundled.path()).unwrap();
+        conn.execute_batch("DROP TABLE song_sections").unwrap();
+        drop(conn);
+        let (hits, previews) = db.search_songs_with_previews("holy", None, 5).unwrap();
+        assert_ne!(hits.len(), 0);
+        assert!(previews.is_err());
         drop(db);
     }
 

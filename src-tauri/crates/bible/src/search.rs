@@ -990,6 +990,28 @@ mod tests {
         }
 
         #[test]
+        fn live_search_keeps_hits_when_words_have_apostrophes() {
+            let tmp = TempDb::new("apostrophe");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            seed_verse(&conn, 1, 1, "Genesis", 1, 1, "God's people don't doubt his word.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // Whisper writes these apostrophes all the time. Unquoted, the AND
+            // query was an FTS5 syntax error and the whole live search failed.
+            let phrase = db.search_verses_bm25_live("God's people don't doubt", 10).unwrap();
+            assert_eq!(phrase[0].tier, FtsTier::Phrase);
+            let and = db.search_verses_bm25_live("his word, don't doubt God's people", 10).unwrap();
+            assert_eq!(and[0].tier, FtsTier::And);
+        }
+
+        #[test]
         fn live_search_excludes_or_tier() {
             let (db, _tmp) = fixture();
             // "shepherd" and "doers" never appear in the same verse, so phrase
