@@ -82,9 +82,20 @@ fn straight(c: char) -> char {
     if c == '\u{2019}' || c == '\u{2018}' { '\'' } else { c }
 }
 
+/// Old elisions whose leading apostrophe belongs to the word.
+const ELISIONS: [&str; 6] = ["tis", "twas", "twere", "twill", "em", "neath"];
+
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
+/// Quote marks around a word go too, so ‘It’s and spirit’ read as It's and
+/// spirit; only an elision ('tis) keeps its leading apostrophe.
 fn clean_word(w: &str) -> String {
-    w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect()
+    let w: String = w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect();
+    let inner = w.trim_matches('\'');
+    if w.starts_with('\'') && ELISIONS.contains(&inner.to_lowercase().as_str()) {
+        format!("'{inner}")
+    } else {
+        inner.to_string()
+    }
 }
 
 /// Exact phrase match. Wraps the whole input in double quotes.
@@ -107,12 +118,11 @@ fn build_phrase_query(input: &str) -> String {
 /// verse does, so the AND tier can't require it. A word ending in 's is one
 /// when its stem is a stop word, "let", "where", "why" or a pronoun such as
 /// "nobody" or "everything"; any other 's word is a possessive ("God's") and
-/// stays. A leading apostrophe marks one only in the old elisions ('tis, 'em);
-/// otherwise it is an opening quote, as in ‘Blessed are the poor’. An inner
-/// apostrophe with at most 3 letters after it marks one. A long tail keeps
-/// "l'Éternel" and other non-English forms, whose short part comes first.
+/// stays. A leading apostrophe marks an old elision ('tis, 'em), the only
+/// words [`clean_word`] leaves one on. An inner apostrophe with at most 3
+/// letters after it marks one. A long tail keeps "l'Éternel" and other
+/// non-English forms, whose short part comes first.
 fn is_contraction(word: &str) -> bool {
-    const ELISIONS: [&str; 6] = ["tis", "twas", "twere", "twill", "em", "neath"];
     let w = word.to_lowercase();
     if let Some(stem) = w.strip_suffix("'s") {
         let pronoun = ["body", "thing", "one"].iter().any(|end| {
@@ -197,9 +207,6 @@ fn fold_word(word: &str) -> String {
 fn or_words(input: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for w in input.split_whitespace().map(clean_word) {
-        // An opening quote mark is not part of the word; "'tis" and "don't" keep
-        // theirs, so they still count as "" and "don".
-        let w = if is_contraction(&w) { w.as_str() } else { w.trim_start_matches('\'') };
         let w = fold_word(w.split('\'').next().unwrap_or_default());
         if w.len() >= 3 && !is_stop_word(&w) && !words.contains(&w) {
             words.push(w);
@@ -733,18 +740,33 @@ mod tests {
     #[test]
     fn curly_apostrophes_clean_like_straight_ones() {
         assert_eq!(clean_word("don\u{2019}t"), "don't");
-        assert_eq!(clean_word("\u{2018}God\u{2019}s"), "'God's");
+        assert_eq!(clean_word("\u{2018}God\u{2019}s"), "God's");
         assert_eq!(build_phrase_query("God\u{2019}s love"), "\"God's love\"");
         assert_eq!(build_and_query("God\u{2019}s word, don\u{2019}t"), "\"God's\" \"word\"");
     }
 
     #[test]
-    fn an_opening_quote_mark_keeps_its_word() {
-        let quoted = "\u{2018}Blessed are the poor in spirit, for theirs is the kingdom\u{2019}";
-        let plain = "Blessed are the poor in spirit, for theirs is the kingdom";
-        assert_eq!(significant_word_count(quoted), significant_word_count(plain));
+    fn quote_marks_read_like_the_plain_sentence() {
+        let quote = |text: &str| format!("\u{2018}{text}\u{2019}");
+        for plain in [
+            "Blessed are the poor in spirit, for theirs is the kingdom",
+            "The Lord is my shepherd",
+            "It\u{2019}s more blessed to give than to receive",
+            "I am",
+            "It is finished",
+            "I won't",
+            "In the beginning God created the heaven and the earth",
+        ] {
+            for quoted in [quote(plain), format!("'{plain}'"), format!("Jesus said, '{plain}'")] {
+                let said = format!("Jesus said, {plain}");
+                let plain = if quoted.starts_with("Jesus") { said.as_str() } else { plain };
+                assert_eq!(significant_word_count(&quoted), significant_word_count(plain));
+                assert_eq!(build_and_query(&quoted), build_and_query(plain), "{quoted}");
+            }
+        }
         assert_eq!(build_and_query("\u{2018}Blessed peacemakers\u{2019}"),
-            "\"'Blessed\" \"peacemakers'\"");
+            "\"Blessed\" \"peacemakers\"");
+        assert_eq!(build_and_query("'tis \u{2018}em blessed"), "\"blessed\"");
         assert_eq!(or_words("\u{2018}Blessed peacemakers\u{2019}"), ["blessed", "peacemakers"]);
         assert_eq!(or_words("'tis blessed"), ["blessed"]);
     }
