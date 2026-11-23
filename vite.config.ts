@@ -33,6 +33,8 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      // Radix's scroll lock kills touchpad scrolling in WebKitGTK. See the file.
+      "react-remove-scroll": path.resolve(__dirname, "./src/lib/no-scroll-lock.tsx"),
     },
   },
   test: {
