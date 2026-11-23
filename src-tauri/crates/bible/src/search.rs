@@ -1735,7 +1735,8 @@ mod tests {
             )
             .unwrap();
             conn.execute_batch("BEGIN").unwrap();
-            // Four of the five words, in the verse a sermon about Josiah means.
+            // Four of the five words. On the real Bible five verses hold four, and
+            // BM25 orders those; here it is the only one.
             seed_verse(&conn, 1, 12, "II Kings", 21, 24,
                 "And the people of the land slew all them that had conspired against \
                 king Amon; and the people of the land made Josiah his son king in his \
@@ -1766,8 +1767,9 @@ mod tests {
             assert_eq!(first, Some((12, 21, 24)));
         }
 
-        /// A verse holds a word if any of its translations does, since a query may
-        /// be worded like another translation. Here no single row of Matthew 11:28
+        /// A verse holds a word if any of its rows the word search returned does, in
+        /// any translation, since a query may be worded like another translation. A
+        /// row outside those top rows isn't counted. Here no single row of Matthew 11:28
         /// holds more than one query word, but its ESV, NIV and NLT rows hold all
         /// three together. Genesis 49:15 in the NASB holds two in one row, and would
         /// win if each row were counted alone.

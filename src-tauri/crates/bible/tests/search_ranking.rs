@@ -50,9 +50,14 @@ const CASES: &[Case] = &[
     // Modern wording of a famous verse.
     // Top 3: 1 John 4:9 says almost the same and ranks first.
     case("god loved the world so much that he gave his only son", (43, 3, 16), 3),
-    // Top 3: Judges 11:24 and Haggai 2:14 share "do" and "lord" and rank above it.
+    // Top 3: its KJV row with "unto" is not among the rows the word search returns, so it
+    // counts two of "whatever", "unto" and "lord", ties with Judges 11:24 and Haggai 2:14,
+    // and BM25 puts both above it. "do" is a stop word.
     case("whatever you do do it as unto the lord", (51, 3, 23), 3),
     case("love your enemies and pray for those who persecute you", (40, 5, 44), 1),
+    // Top 3: the same limit. Matthew 11:28's rows with "labor" are not among the rows
+    // returned, so it counts two words, ties with Genesis 49:15, and BM25 puts Genesis first.
+    case("labor burdened burdens", (40, 11, 28), 3),
     case("those who wait on the lord will renew their strength like eagles", (23, 40, 31), 1),
     // A story in the preacher's words.
     // Top 3: Jeremiah 49:23 holds "calmed", "storm" and "sea" in one Amplified row, so it
