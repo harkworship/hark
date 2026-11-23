@@ -4,7 +4,7 @@ mod chunks;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,12 +21,66 @@ use chunks::{Chunks, VOICE_RMS};
 /// Chunks that may wait for the worker. A longer line only adds delay.
 const QUEUED_CHUNKS: usize = 2;
 
-/// Chunks kept while the model loads: 20 s of speech when each runs the full 5.2 s, and
-/// at most 1.3 MB. A mic change mid-service loads the model again, so the speech said
-/// meanwhile waits and is decoded once the model is up, late rather than lost. Past it
-/// the oldest goes. Those chunks are then exempt from the two-chunk limit, which would
-/// drop them the moment the model is up.
-const LOADING_CHUNKS: usize = 4;
+/// Speech kept while the model loads, in samples: 20 s at 16 kHz, 1.3 MB. Chunks end at
+/// a pause and run 1 to 5 s, so the bound counts audio, not chunks. A mic change
+/// mid-service loads the model again, so the speech said meanwhile waits and is decoded
+/// once the model is up, late rather than lost. Past it the oldest goes. Those chunks are
+/// then exempt from the two-chunk limit, which would drop them the moment the model is up.
+const LOADING_SAMPLES: usize = 20 * 16_000;
+
+/// A new session that waits for the old worker's slot tells that worker to stop
+/// decoding, since the speech said now matters more than the tail of the last session.
+/// Less than this much dropped speech is not worth a notice.
+const SKIPPED_NOTICE_SAMPLES: usize = 16_000 / 2;
+
+/// The one Whisper worker slot. A worker holds it until its model is dropped, so a new
+/// session can wait for it and two models (turbo is about 1 GB) are never loaded at once.
+#[derive(Debug, Default)]
+pub struct WorkerSlot {
+    held: AtomicBool,
+    waiting: AtomicUsize,
+}
+
+/// The slot, held until dropped.
+#[derive(Debug)]
+pub struct SlotGuard(Arc<WorkerSlot>);
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.0.held.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A session waiting for the slot, for as long as this lives.
+pub struct Waiting(Arc<WorkerSlot>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl WorkerSlot {
+    /// Takes the slot only if no worker holds it, in one step, so two starts that both
+    /// saw it free cannot both load a model.
+    pub fn try_take(self: &Arc<Self>) -> Option<SlotGuard> {
+        let free = self.held.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst);
+        free.ok().map(|_| SlotGuard(self.clone()))
+    }
+
+    /// Say a session is waiting. The worker that holds the slot then stops decoding its
+    /// queue after the chunk it is on.
+    pub fn wait(self: &Arc<Self>) -> Waiting {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        Waiting(self.clone())
+    }
+}
+
+impl SlotGuard {
+    fn successor_waiting(&self) -> bool {
+        self.0.waiting.load(Ordering::SeqCst) > 0
+    }
+}
 
 /// The fell-behind notice stays quiet this long after it was shown, so a slow
 /// computer does not repeat it with every episode.
@@ -101,6 +155,7 @@ pub struct WhisperProvider {
     language: Option<String>,
     n_threads: i32,
     use_gpu: bool,
+    slot: Option<SlotGuard>,
 }
 
 impl WhisperProvider {
@@ -115,7 +170,16 @@ impl WhisperProvider {
             language,
             n_threads: n_threads.max(1),
             use_gpu: use_gpu && cfg!(feature = "vulkan"),
+            slot: None,
         }
+    }
+
+    /// The worker holds the slot until its model is dropped, even if the task that
+    /// started it is dropped first.
+    #[must_use]
+    pub fn in_slot(mut self, slot: SlotGuard) -> Self {
+        self.slot = Some(slot);
+        self
     }
 
     pub fn device_label(&self) -> &'static str {
@@ -127,17 +191,18 @@ impl WhisperProvider {
     }
 
     pub async fn start(
-        self,
+        mut self,
         audio: mpsc::Receiver<AudioFrame>,
         events: mpsc::Sender<TranscriptEvent>,
     ) -> Result<(), SttError> {
+        let slot = self.slot.take();
         let queued = Arc::new(WorkQueue::default());
         let inference = queued.clone();
         let ready = Arc::new(AtomicBool::new(false));
         let worker_events = events.clone();
         let worker_ready = ready.clone();
-        let mut worker = tokio::task::spawn_blocking(move || {
-            self.run(&queued, &worker_events, &worker_ready)
+        let mut worker = spawn_worker(slot, move |slot| {
+            self.run(&queued, &worker_events, &worker_ready, slot)
         });
         let joined = tokio::select! {
             result = &mut worker => result,
@@ -152,6 +217,7 @@ impl WhisperProvider {
         queued: &WorkQueue,
         events: &mpsc::Sender<TranscriptEvent>,
         ready: &AtomicBool,
+        slot: Option<&SlotGuard>,
     ) -> Result<(), SttError> {
         if !self.model_path.exists() {
             return Err(SttError::ModelNotFound(
@@ -182,9 +248,9 @@ impl WhisperProvider {
             audio_ctx: context.n_audio_ctx().min(512),
             events,
         };
-        // `next` ends only once the queue is closed and empty, so chunks still queued
-        // when listening stops are decoded.
-        while let Some(chunk) = queued.next() {
+        // `next_chunk` ends only once the queue is closed and empty, so chunks still
+        // queued when listening stops are decoded, unless a new session is waiting.
+        while let Some(chunk) = next_chunk(queued, slot, events) {
             decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
             if chunk.speech_final {
                 let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
@@ -193,6 +259,40 @@ impl WhisperProvider {
         let _ = events.blocking_send(TranscriptEvent::Disconnected);
         Ok(())
     }
+}
+
+/// Runs the worker on a blocking thread. The slot is released after `work` returns, which
+/// is after the model it loaded is dropped.
+fn spawn_worker<T: Send + 'static>(
+    slot: Option<SlotGuard>,
+    work: impl FnOnce(Option<&SlotGuard>) -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(move || work(slot.as_ref()))
+}
+
+/// The next chunk to decode. When a new session is waiting for this worker's slot, the
+/// chunk it was about to decode and the rest of the queue are dropped, and the operator
+/// hears how much, so the speech said now is not the speech that is lost.
+fn next_chunk(
+    queued: &WorkQueue,
+    slot: Option<&SlotGuard>,
+    events: &mpsc::Sender<TranscriptEvent>,
+) -> Option<DecodeChunk> {
+    let chunk = queued.next()?;
+    if !slot.is_some_and(SlotGuard::successor_waiting) {
+        return Some(chunk);
+    }
+    let samples = chunk.samples.len() + queued.drain();
+    if samples >= SKIPPED_NOTICE_SAMPLES {
+        let seconds = samples.div_ceil(16_000);
+        let unit = if seconds == 1 { "second" } else { "seconds" };
+        log::warn!("[Whisper] A new session is waiting, dropped {seconds} s of the last one");
+        let _ = events.blocking_send(TranscriptEvent::Missed(format!(
+            "A new session started before Whisper finished the last session. The last \
+             {seconds} {unit} of its speech weren't transcribed."
+        )));
+    }
+    None
 }
 
 struct DecodeChunk {
@@ -217,20 +317,49 @@ struct QueueState {
     backlog: usize,
 }
 
+/// How much a queue holds before the oldest chunk goes.
+#[derive(Clone, Copy)]
+enum Limit {
+    /// This many chunks, not counting the loading backlog.
+    Chunks(usize),
+    /// This many samples in all, but never the newest chunk.
+    Samples(usize),
+}
+
 impl WorkQueue {
-    /// Queue a chunk, dropping the oldest to stay within `limit`, not counting the
-    /// backlog. Returns whether one went.
-    fn push(&self, chunk: DecodeChunk, limit: usize) -> bool {
+    /// Queue a chunk, dropping the oldest to stay within `limit`. Returns whether one
+    /// went.
+    fn push(&self, chunk: DecodeChunk, limit: Limit) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let backlog = state.backlog;
-        let full = state.chunks.len() - backlog >= limit;
-        if full {
-            state.chunks.remove(backlog);
+        let mut dropped = false;
+        match limit {
+            Limit::Chunks(most) => {
+                dropped = state.chunks.len() - backlog >= most;
+                if dropped {
+                    state.chunks.remove(backlog);
+                }
+                state.chunks.push_back(chunk);
+            }
+            Limit::Samples(most) => {
+                state.chunks.push_back(chunk);
+                let mut total: usize = state.chunks.iter().map(|chunk| chunk.samples.len()).sum();
+                while total > most && state.chunks.len() > 1 {
+                    total -= state.chunks.pop_front().map_or(0, |chunk| chunk.samples.len());
+                    dropped = true;
+                }
+            }
         }
-        state.chunks.push_back(chunk);
         drop(state);
         self.wake.notify_one();
-        full
+        dropped
+    }
+
+    /// Drops everything queued and returns how many samples that was.
+    fn drain(&self) -> usize {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.backlog = 0;
+        state.chunks.drain(..).map(|chunk| chunk.samples.len()).sum()
     }
 
     /// The model is up. What is queued now is the loading backlog, which the worker
@@ -316,7 +445,8 @@ impl DecodeQueue<'_> {
         if ready && !std::mem::replace(&mut self.backlog_kept, true) {
             self.work.keep_backlog();
         }
-        let limit = if ready { QUEUED_CHUNKS } else { LOADING_CHUNKS };
+        let limit =
+            if ready { Limit::Chunks(QUEUED_CHUNKS) } else { Limit::Samples(LOADING_SAMPLES) };
         if !self.work.push(chunk, limit) {
             return;
         }
@@ -340,7 +470,10 @@ impl DecodeQueue<'_> {
     /// it is full, so the last words are never the ones skipped.
     fn push_last(&mut self, samples: Vec<f32>, start_ms: u64) {
         self.report_loading_gap();
-        self.work.push(DecodeChunk { samples, start_ms, speech_final: true }, usize::MAX);
+        self.work.push(
+            DecodeChunk { samples, start_ms, speech_final: true },
+            Limit::Chunks(usize::MAX),
+        );
     }
 }
 
@@ -505,6 +638,11 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 
+    /// A chunk of `seconds` of audio.
+    fn secs(seconds: usize) -> Vec<f32> {
+        vec![0.1; seconds * 16_000]
+    }
+
     fn chunk(start_ms: u64) -> DecodeChunk {
         DecodeChunk { samples: vec![0.1], start_ms, speech_final: false }
     }
@@ -532,8 +670,8 @@ mod tests {
         let work = Arc::new(WorkQueue::default());
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(true);
-        work.push(chunk(1), QUEUED_CHUNKS);
-        work.push(chunk(2), QUEUED_CHUNKS);
+        work.push(chunk(1), Limit::Chunks(QUEUED_CHUNKS));
+        work.push(chunk(2), Limit::Chunks(QUEUED_CHUNKS));
         collect(closed_audio(), work.clone(), &events, &ready).await;
         let mut starts = Vec::new();
         let mut last = None;
@@ -577,8 +715,8 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        for start in 0..=LOADING_CHUNKS as u64 {
-            queue.push(&[0.1], start * 100, false);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
         }
         ready.store(true, Ordering::Release);
         queue.push(&[0.1], 500, false);
@@ -594,8 +732,8 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        for start in 0..=LOADING_CHUNKS as u64 {
-            queue.push(&[0.1], start * 100, false);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
         }
         assert!(heard.try_recv().is_err(), "a loss before Connected should wait for the model");
         ready.store(true, Ordering::Release);
@@ -615,8 +753,8 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
-        for start in 0..LOADING_CHUNKS as u64 {
-            queue.push(&[0.1], start * 100, false);
+        for start in 0..4 {
+            queue.push(&secs(5), start * 100, false);
         }
         ready.store(true, Ordering::Release);
         queue.report_loading_gap();
@@ -631,8 +769,8 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
-        for start in 0..LOADING_CHUNKS as u64 {
-            queue.push(&[0.1], start * 100, false);
+        for start in 0..4 {
+            queue.push(&secs(5), start * 100, false);
         }
         ready.store(true, Ordering::Release);
         queue.push(&[0.1], 400, false);
@@ -694,8 +832,8 @@ mod tests {
         let (events, mut heard) = mpsc::channel(1);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        for start in 0..=LOADING_CHUNKS as u64 {
-            queue.push(&[0.1], start * 100, false);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
         }
         events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
         ready.store(true, Ordering::Release);
@@ -708,5 +846,127 @@ mod tests {
             heard.try_recv(),
             Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
         ));
+    }
+
+    #[test]
+    fn the_loading_backlog_is_bounded_by_seconds_of_speech_not_chunks() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        // Twenty chunks of 1 s are 20 s, so all stay. Four chunks would have dropped 16.
+        for start in 0..20 {
+            queue.push(&secs(1), start, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(heard.try_recv().is_err(), "20 s is kept, so nothing was lost");
+        // One more second is over, so the oldest chunk goes and the loss is told.
+        ready.store(false, Ordering::Release);
+        queue.push(&secs(1), 20, false);
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
+        ));
+        drop(queue);
+        assert_eq!(queued_starts(&work), (1..=20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_waiting_start_makes_the_old_worker_drop_its_queue_and_say_how_much() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let work = WorkQueue::default();
+        let (events, mut heard) = mpsc::channel(8);
+        for start in 0..3 {
+            work.push(
+                DecodeChunk { samples: secs(5), start_ms: start, speech_final: false },
+                Limit::Chunks(usize::MAX),
+            );
+        }
+        // The worker is on the first chunk when a new session starts waiting.
+        let first = next_chunk(&work, Some(&guard), &events).expect("nothing waits yet");
+        assert_eq!(first.start_ms, 0);
+        let waiting = slot.wait();
+        assert!(next_chunk(&work, Some(&guard), &events).is_none());
+        work.close();
+        assert!(work.next().is_none(), "the rest of the queue was kept");
+        // The second chunk it took and the third it dropped: 10 s.
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("10 seconds")
+        ));
+        drop(waiting);
+    }
+
+    #[test]
+    fn with_no_start_waiting_the_stop_decodes_everything_queued() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let work = WorkQueue::default();
+        let (events, mut heard) = mpsc::channel(8);
+        for start in 0..3 {
+            work.push(chunk(start), Limit::Chunks(usize::MAX));
+        }
+        work.close();
+        let mut seen = Vec::new();
+        while let Some(next) = next_chunk(&work, Some(&guard), &events) {
+            seen.push(next.start_ms);
+        }
+        assert_eq!(seen, [0, 1, 2]);
+        assert!(heard.try_recv().is_err());
+        // A start that gave up waiting no longer hurries anything.
+        drop(slot.wait());
+        assert!(!guard.successor_waiting());
+    }
+
+    #[test]
+    fn a_slot_has_one_holder_until_its_guard_drops() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        assert!(slot.try_take().is_none());
+        drop(guard);
+        assert!(slot.try_take().is_some());
+    }
+
+    /// The model file is a named pipe, so the worker blocks loading it for as long as the
+    /// test says. That stands in for a model that is still loaded.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_slot_stays_held_while_the_worker_runs_even_if_its_task_is_dropped() {
+        let path = std::env::temp_dir().join(format!("hark-fifo-model-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let provider = WhisperProvider::new(path.clone(), None, 1, false).in_slot(guard);
+        let (audio_tx, audio_rx) = mpsc::channel(1);
+        let (tx, _heard) = mpsc::channel(16);
+        let task = tokio::spawn(provider.start(audio_rx, tx));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let kept = slot.try_take().is_none();
+        // Let the load fail: a writer that closes at once gives an empty model.
+        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        let freed = async {
+            loop {
+                if let Some(guard) = slot.try_take() {
+                    break guard;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let freed = tokio::time::timeout(Duration::from_secs(10), freed).await;
+        drop(audio_tx);
+        std::fs::remove_file(&path).unwrap();
+        assert!(kept, "the slot was freed while the worker held the model");
+        assert!(freed.is_ok(), "the slot was never freed after the worker ended");
     }
 }

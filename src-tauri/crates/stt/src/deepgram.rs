@@ -31,11 +31,12 @@ const WS_SEND_INTERVAL: Duration = Duration::from_millis(WS_FRAMES as u64 * FRAM
 const HEARTBEAT: Duration = Duration::from_secs(4);
 const IO_TIMEOUT: Duration = Duration::from_secs(4);
 const STABLE_LINK: Duration = Duration::from_secs(20);
-const REST_RETRY: Duration = Duration::from_secs(3);
 /// REST answers in a row that end a REST outage. REST is called once per 5 s of speech,
-/// so this is about 10 s of it working, and a call that fails every other time stays
-/// one outage.
-const REST_STABLE_ANSWERS: u32 = 2;
+/// so this is the 20 s of `STABLE_LINK` that the socket must hold, counted in answers. A
+/// link that fails every few calls stays one outage, told once, until it has been steady
+/// that long.
+const REST_STABLE_ANSWERS: u32 = 4;
+const REST_RETRY: Duration = Duration::from_secs(3);
 /// How long a stop waits for Deepgram's last results before it closes anyway.
 const STOP_SOCKET_WAIT: Duration = Duration::from_millis(1_500);
 const STOP_REST_WAIT: Duration = Duration::from_secs(5);
@@ -321,6 +322,10 @@ impl Trouble {
 const LATE: &str = "Deepgram's live connection is blocked on this network, so words arrive a \
 few seconds late. Hark keeps trying to connect.";
 
+/// The handshake answered 400, so Deepgram refused the live settings, not the network.
+const LATE_REFUSED: &str = "Deepgram refused the live connection's settings, so words arrive \
+a few seconds late. Hark keeps trying to connect.";
+
 const DROPPED: &str = "Deepgram was out of reach for over 30 seconds, so some speech \
 wasn't transcribed.";
 
@@ -352,6 +357,8 @@ struct Link<'a> {
     overflowed: bool,
     /// REST answers in a row since its last failure.
     rest_good: u32,
+    /// The last socket handshake before it first connected was answered with a 400.
+    live_refused: bool,
     /// Reconnect tries since the link was last stable, which set the backoff.
     attempt: u32,
 }
@@ -373,6 +380,7 @@ impl<'a> Link<'a> {
             backup: false,
             overflowed: false,
             rest_good: 0,
+            live_refused: false,
             attempt: 0,
         }
     }
@@ -451,9 +459,10 @@ impl<'a> Link<'a> {
         Ok(())
     }
 
-    /// REST answered, with words or with nothing to say. On REST alone, a few answers in
-    /// a row end an outage: `failures` start over, and if the operator was told of an
-    /// error they hear it is back, once. One answer between failures proves nothing.
+    /// REST answered, with words or with nothing to say. On REST alone, an outage ends
+    /// once REST has answered `REST_STABLE_ANSWERS` times with no failure between:
+    /// `failures` start over, and if the operator was told of an error they hear it is
+    /// back, once. Answers between failures prove nothing, whatever the failures were.
     async fn rest_answered(&mut self, held: &Held) -> Result<(), SttError> {
         self.rest_ok = true;
         self.rest_failed = None;
@@ -463,8 +472,8 @@ impl<'a> Link<'a> {
                 self.failures = 0;
                 if !self.told.is_empty() {
                     self.told.clear();
-                    let late = TranscriptEvent::Late(LATE.into());
-                    self.events.send(late).await.map_err(send_error)?;
+                    let late = if self.live_refused { LATE_REFUSED } else { LATE };
+                    self.events.send(TranscriptEvent::Late(late.into())).await.map_err(send_error)?;
                 }
             }
         }
@@ -484,7 +493,8 @@ impl<'a> Link<'a> {
         if self.rest_ok {
             if !std::mem::replace(&mut self.late_told, true) {
                 log::warn!("[Deepgram] WebSocket blocked, carrying on over REST");
-                self.events.send(TranscriptEvent::Late(LATE.into())).await.map_err(send_error)?;
+                let late = if self.live_refused { LATE_REFUSED } else { LATE };
+                self.events.send(TranscriptEvent::Late(late.into())).await.map_err(send_error)?;
             }
             return Ok(());
         }
@@ -528,17 +538,24 @@ impl<'a> Link<'a> {
     }
 
     /// Listening stopped with speech no final covered.
-    async fn left_behind(&self, held: &Held) {
-        let seconds = (held.len() as u64 * FRAME_MS + 500) / 1_000;
+    async fn left_behind(&self, frames: usize) {
+        let seconds = (frames as u64 * FRAME_MS + 500) / 1_000;
         if seconds == 0 {
             return;
         }
         log::warn!("[Deepgram] Stopped with {seconds} s of speech not transcribed");
         let unit = if seconds == 1 { "second" } else { "seconds" };
-        let message = format!(
-            "The last {seconds} {unit} of speech weren't transcribed, because Deepgram \
-             did not finish in time when listening stopped."
-        );
+        let message = if !self.ever_up && !self.rest_ok {
+            format!(
+                "The last {seconds} {unit} of speech weren't transcribed, because Deepgram \
+                 never connected."
+            )
+        } else {
+            format!(
+                "The last {seconds} {unit} of speech weren't transcribed, because Deepgram \
+                 did not finish in time when listening stopped."
+            )
+        };
         let _ = self.events.send(TranscriptEvent::Missed(message)).await;
     }
 }
@@ -634,6 +651,9 @@ impl Session<'_> {
         // A proxy or firewall can answer the upgrade with 403. REST settles whether it is
         // the key: a 401 or 403 there is, and a 403 once REST has worked is not.
         let first_handshake = handshake && !self.link.ever_up;
+        if first_handshake {
+            self.link.live_refused = matches!(error, SttError::Http(400));
+        }
         if (first_handshake || self.link.rest_ok) && matches!(error, SttError::Http(403)) {
             trouble = Trouble::Blocked;
         }
@@ -737,38 +757,43 @@ impl Session<'_> {
         }
     }
 
-    /// Listening stopped while the socket was down. One last REST call takes
-    /// whatever is held.
+    /// Listening stopped while the socket was down. The held speech goes to REST in the
+    /// same 5 s batches as while it ran, oldest first, one retry each, all inside one
+    /// limit. A 30 s call would carry 960 KB, which a slow uplink cannot send in 5 s, so
+    /// this keeps what finishes and tells how much did not.
     async fn finish_on_rest(&mut self) {
-        if self.held.len() == 0 {
-            return;
-        }
-        let audio = pcm(self.held.frames.iter());
-        // One retry, inside the same limit, since the stop is the last chance for these words.
-        let rest = self.rest;
-        let tries = async {
-            match rest.transcribe(audio.clone()).await {
-                Err(error) => {
-                    log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
-                    rest.transcribe(audio).await
+        let deadline = Instant::now() + STOP_REST_WAIT;
+        let mut missed = 0;
+        while !self.held.frames.is_empty() {
+            let count = quiet_cut(&self.held.frames);
+            let audio = pcm(self.held.frames.iter().take(count));
+            self.held.frames.drain(..count);
+            let rest = self.rest;
+            let tries = async {
+                match rest.transcribe(audio.clone()).await {
+                    Err(error) => {
+                        log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
+                        rest.transcribe(audio).await
+                    }
+                    done => done,
                 }
-                done => done,
-            }
-        };
-        match time::timeout(STOP_REST_WAIT, tries).await {
-            Ok(Ok(Some(event))) => {
-                let _ = self.events.send(event).await;
-            }
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => {
-                log::warn!("[Deepgram] Last REST call failed: {error}");
-                self.link.left_behind(&self.held).await;
-            }
-            Err(_) => {
-                log::warn!("[Deepgram] Last REST call timed out");
-                self.link.left_behind(&self.held).await;
+            };
+            match time::timeout_at(deadline, tries).await {
+                Ok(Ok(Some(event))) => {
+                    let _ = self.events.send(event).await;
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    log::warn!("[Deepgram] Last REST call failed: {error}");
+                    missed += count;
+                }
+                Err(_) => {
+                    log::warn!("[Deepgram] Last REST call timed out");
+                    missed += count;
+                }
             }
         }
+        self.link.left_behind(missed).await;
     }
 }
 
@@ -930,7 +955,7 @@ async fn finish(
         Err(_) => log::warn!("[Deepgram] Deepgram did not answer the stop in time"),
     }
     // Whatever no final covered is lost. The stop is no slower for saying so.
-    link.left_behind(held).await;
+    link.left_behind(held.len()).await;
     Ok(())
 }
 

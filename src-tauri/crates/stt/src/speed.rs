@@ -3,9 +3,9 @@
 //! downloaded.
 //!
 //! Almost all of Whisper's time goes on one kind of work: 8-bit weights
-//! multiplied by a 30-second window of audio frames in the encoder. The probe
-//! runs that multiplication at large-v3-turbo's real size, on the threads
-//! Whisper would use, and scales the result to one spoken phrase.
+//! multiplied by a window of audio frames in the encoder. The probe runs that
+//! multiplication at large-v3-turbo's size, on the threads Whisper would use, and
+//! scales the result to one spoken phrase.
 
 use std::time::{Duration, Instant};
 
@@ -13,18 +13,22 @@ use whisper_rs::whisper_rs_sys as sys;
 
 /// Width of large-v3-turbo's encoder.
 const WIDTH: i64 = 1280;
-/// Frames in one Whisper window. Hark pads every phrase to the full window.
+/// Frames in one full Whisper window. The probe stays at full size, so the scale to a
+/// phrase (`PHRASE_IN_PROBES`) carries the cheaper 512-step encoder.
 const FRAMES: i64 = 1500;
 /// Floating-point operations in one probe multiplication.
 #[expect(clippy::cast_precision_loss, reason = "the product is exact in f64")]
 const PROBE_FLOP: f64 = (2 * WIDTH * WIDTH * FRAMES) as f64;
 
-/// How much probe work one phrase costs, end to end. Measured, not derived:
-/// large-v3-turbo `q8_0` turning an 11-second phrase into words, divided by the
-/// probe time on the same computer with the same two threads. An i3-8145U gave
-/// 633 (105 s a phrase, probe 0.166 s) and a Xeon server 612. Measure again if
-/// Hark changes the model or stops padding phrases to 30 seconds.
-pub const PHRASE_IN_PROBES: f64 = 620.0;
+/// How much probe work one phrase costs, end to end. Derived, not measured end to end on
+/// an i3 at this setting. At full context (a 30 s window per phrase) large-v3-turbo
+/// `q8_0` took 633 probes on an i3-8145U (105 s a phrase, probe 0.166 s) and 612 on a
+/// Xeon server. Hark now decodes with 512 encoder steps, and on 2 pinned cores turbo took
+/// 19 to 24 s a chunk at 512 against 76 to 83 s at full context, 3.4 to 4 times less.
+/// 620 / 3.4 = 182, rounded up to 185 so a borderline machine is still warned. A phrase
+/// is now one chunk of up to 5.2 s, so a verdict of "keeps up" means a chunk decodes
+/// within about its own length. Measure again if Hark changes the model or the context.
+pub const PHRASE_IN_PROBES: f64 = 185.0;
 
 /// How fast this computer runs Whisper's main multiplication, in billions of
 /// operations per second. Takes about `budget`.

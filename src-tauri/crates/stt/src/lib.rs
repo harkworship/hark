@@ -41,4 +41,4 @@ pub use provider::SttProvider;
 pub use types::{SttConfig, TranscriptEvent, Word};
 
 #[cfg(feature = "whisper")]
-pub use whisper::WhisperProvider;
+pub use whisper::{SlotGuard, WhisperProvider, WorkerSlot};

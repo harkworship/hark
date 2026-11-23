@@ -18,6 +18,17 @@ impl SttProvider {
         }
     }
 
+    /// Hands a Whisper worker the slot it must hold until its model is dropped. Deepgram
+    /// has no slot.
+    #[cfg(feature = "whisper")]
+    #[must_use]
+    pub fn in_slot(self, slot: crate::SlotGuard) -> Self {
+        match self {
+            Self::Whisper(provider) => Self::Whisper(provider.in_slot(slot)),
+            deepgram @ Self::Deepgram(_) => deepgram,
+        }
+    }
+
     pub async fn start(
         self,
         audio: mpsc::Receiver<AudioFrame>,

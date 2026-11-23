@@ -1,7 +1,6 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
 #[cfg(feature = "whisper")]
-use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -142,12 +141,13 @@ fn reserve_session(
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
 }
 
-/// Whisper workers still running. A stop clears `stt_active` at once, but the worker
-/// then decodes its last chunk, and it holds the model (about 1 GB for turbo) until it
-/// ends. A new session waits for it, with the mic already open, so two models are never
-/// loaded together and the speech said meanwhile is kept (the channel holds 10 s).
+/// The Whisper worker slot. A stop clears `stt_active` at once, but the worker then
+/// decodes its last chunk, and it holds the model (about 1 GB for turbo) until it ends. A
+/// new session waits for the slot, with the mic already open, so two models are never
+/// loaded together and the speech said meanwhile is kept (the channel holds 10 s). The
+/// old worker sees the wait and drops what it still has queued.
 #[cfg(feature = "whisper")]
-static WHISPER_WORKERS: AtomicUsize = AtomicUsize::new(0);
+static WHISPER_SLOT: std::sync::OnceLock<Arc<hark_stt::WorkerSlot>> = std::sync::OnceLock::new();
 
 /// How long a start waits for the last Whisper worker to finish.
 #[cfg(feature = "whisper")]
@@ -157,42 +157,24 @@ const OLD_WORKER_WAIT: Duration = Duration::from_secs(20);
 const OLD_WORKER_STILL_RUNNING: &str = "Whisper was still busy with the last words and \
      could not start. Press Start listening to try again.";
 
-/// The one Whisper worker slot, held until it is dropped.
-#[cfg(feature = "whisper")]
-struct WorkerGuard<'a>(&'a AtomicUsize);
-
-#[cfg(feature = "whisper")]
-impl<'a> WorkerGuard<'a> {
-    /// Takes the slot only if no worker holds it, in one step, so two starts that both
-    /// saw it free cannot both load a model.
-    fn try_enter(count: &'a AtomicUsize) -> Option<Self> {
-        count.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Self(count))
-    }
-}
-
-#[cfg(feature = "whisper")]
-impl Drop for WorkerGuard<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 /// Wait for the Whisper worker slot and take it. A stop wins over the wait, even when the
 /// slot is free, so a session stopped before its task ran loads nothing. A worker that
 /// outlasts `limit` refuses the start with a plain message.
 #[cfg(feature = "whisper")]
-async fn wait_for_old_worker<'a>(
-    workers: &'a AtomicUsize,
+async fn wait_for_old_worker(
+    slot: &Arc<hark_stt::WorkerSlot>,
     active: &AtomicBool,
     limit: Duration,
-) -> Result<WorkerGuard<'a>, String> {
+) -> Result<hark_stt::SlotGuard, String> {
+    // Told to the old worker for as long as this waits, and not after.
+    let _waiting = slot.wait();
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         if !active.load(Ordering::SeqCst) {
             return Err(STOPPED_WHILE_STARTING.into());
         }
-        if let Some(slot) = WorkerGuard::try_enter(workers) {
-            return Ok(slot);
+        if let Some(taken) = slot.try_take() {
+            return Ok(taken);
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(OLD_WORKER_STILL_RUNNING.into());
@@ -660,22 +642,29 @@ pub async fn start_transcription(
         // waits in the audio channel. The wait costs time to the first word, not words.
         #[cfg(feature = "whisper")]
         let waited = if is_whisper {
-            wait_for_old_worker(&WHISPER_WORKERS, &conn_active, OLD_WORKER_WAIT).await.map(Some)
+            let slot = WHISPER_SLOT.get_or_init(Arc::default);
+            wait_for_old_worker(slot, &conn_active, OLD_WORKER_WAIT).await.map(Some)
         } else {
             Ok(None)
         };
         #[cfg(not(feature = "whisper"))]
         let waited: Result<Option<()>, String> = Ok(None);
-        // The slot is held until the task ends, which is when the model is freed.
-        let (_worker, error) = match waited {
-            Ok(worker) => {
-                let error = stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
+        let error = match waited {
+            Ok(slot) => {
+                // The worker owns the slot, so it is freed only when the model is dropped.
+                #[cfg(feature = "whisper")]
+                let stt_provider = match slot {
+                    Some(slot) => stt_provider.in_slot(slot),
+                    None => stt_provider,
+                };
+                #[cfg(not(feature = "whisper"))]
+                let _ = slot;
+                stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
                     log::error!("[STT-{provider_log_name}] Provider failed: {e}");
                     e.to_string()
-                });
-                (worker, error)
+                })
             }
-            Err(message) => (None, Some(message)),
+            Err(message) => Some(message),
         };
         // The flag is still set only when the provider ended on its own. A stop
         // from the frontend clears it first and the frontend already knows.
@@ -2038,59 +2027,63 @@ mod tests {
     }
 
     #[cfg(feature = "whisper")]
+    fn new_slot() -> Arc<hark_stt::WorkerSlot> {
+        Arc::default()
+    }
+
+    #[cfg(feature = "whisper")]
     #[tokio::test]
     async fn a_start_waits_for_the_old_whisper_worker_to_end() {
-        let workers: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let slot = new_slot();
         let active = AtomicBool::new(true);
-        let guard = WorkerGuard::try_enter(workers).unwrap();
+        let guard = slot.try_take().unwrap();
         let release = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(120)).await;
             drop(guard);
         });
         let started = Instant::now();
-        let slot = wait_for_old_worker(workers, &active, Duration::from_secs(5)).await;
-        assert!(slot.is_ok());
+        let taken = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
+        assert!(taken.is_ok());
         assert!(started.elapsed() >= Duration::from_millis(100), "it did not wait");
         release.await.unwrap();
-        assert_eq!(workers.load(Ordering::SeqCst), 1, "the start holds the slot");
-        drop(slot);
-        assert_eq!(workers.load(Ordering::SeqCst), 0);
+        assert!(slot.try_take().is_none(), "the start holds the slot");
+        drop(taken);
+        assert!(slot.try_take().is_some());
     }
 
     #[cfg(feature = "whisper")]
     #[tokio::test]
     async fn a_start_refuses_in_plain_words_when_the_old_worker_never_ends() {
-        let workers = AtomicUsize::new(0);
+        let slot = new_slot();
         let active = AtomicBool::new(true);
-        let _stuck = WorkerGuard::try_enter(&workers).unwrap();
-        let waited = wait_for_old_worker(&workers, &active, Duration::from_millis(120)).await;
+        let _stuck = slot.try_take().unwrap();
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_millis(120)).await;
         assert_eq!(waited.err(), Some(OLD_WORKER_STILL_RUNNING.to_string()));
         active.store(false, Ordering::SeqCst);
-        let waited = wait_for_old_worker(&workers, &active, Duration::from_secs(5)).await;
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
         assert_eq!(waited.err(), Some(STOPPED_WHILE_STARTING.to_string()));
     }
 
     #[cfg(feature = "whisper")]
     #[tokio::test]
     async fn a_session_stopped_before_its_task_ran_takes_no_slot_and_loads_nothing() {
-        let workers = AtomicUsize::new(0);
+        let slot = new_slot();
         let active = AtomicBool::new(false);
-        let waited = wait_for_old_worker(&workers, &active, Duration::from_secs(5)).await;
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
         assert_eq!(waited.err(), Some(STOPPED_WHILE_STARTING.to_string()));
-        assert_eq!(workers.load(Ordering::SeqCst), 0);
+        assert!(slot.try_take().is_some(), "the slot was taken");
     }
 
     #[cfg(feature = "whisper")]
     #[tokio::test]
     async fn two_starts_that_both_see_a_free_slot_cannot_both_take_it() {
-        let workers: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
-        let active: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(true)));
-        let first = wait_for_old_worker(workers, active, Duration::from_millis(150));
-        let second = wait_for_old_worker(workers, active, Duration::from_millis(150));
+        let slot = new_slot();
+        let active = AtomicBool::new(true);
+        let first = wait_for_old_worker(&slot, &active, Duration::from_millis(150));
+        let second = wait_for_old_worker(&slot, &active, Duration::from_millis(150));
         let (first, second) = tokio::join!(first, second);
         // One got the slot. The other waited out its limit and was refused.
         assert_eq!(u8::from(first.is_ok()) + u8::from(second.is_ok()), 1);
-        assert_eq!(workers.load(Ordering::SeqCst), 1);
     }
 
     #[test]
