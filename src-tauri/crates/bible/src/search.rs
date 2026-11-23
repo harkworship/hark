@@ -76,11 +76,15 @@ pub fn significant_word_count(text: &str) -> usize {
 
 // ── FTS5 query builders ─────────────────────────────────────────────
 
+/// A curly apostrophe, as a phone or word processor types it, becomes the
+/// ASCII one the index and the rules below expect.
+fn straight(c: char) -> char {
+    if c == '\u{2019}' || c == '\u{2018}' { '\'' } else { c }
+}
+
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
 fn clean_word(w: &str) -> String {
-    w.chars()
-        .filter(|c| c.is_alphanumeric() || *c == '\'')
-        .collect()
+    w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect()
 }
 
 /// Exact phrase match. Wraps the whole input in double quotes.
@@ -88,6 +92,7 @@ fn clean_word(w: &str) -> String {
 fn build_phrase_query(input: &str) -> String {
     let cleaned: String = input
         .chars()
+        .map(straight)
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '\'')
         .collect();
     let trimmed = cleaned.trim();
@@ -97,23 +102,33 @@ fn build_phrase_query(input: &str) -> String {
     format!("\"{trimmed}\"")
 }
 
-/// Whether a cleaned word is a spoken contraction such as "it's" or "don't".
-/// The index holds "it s" for it, which almost no verse does, so the AND tier
-/// can't require it. The endings other than 's always mark a contraction. 's
-/// also marks a possessive ("God's"), so only a short list of words counts.
+/// Whether a cleaned word is a spoken contraction such as "it's", "who's",
+/// "don't", "o'er" or "'tis". The index holds "it s" for it, which almost no
+/// verse does, so the AND tier can't require it. A word ending in 's is one
+/// when its stem is a stop word or "let"; any other 's word is a possessive
+/// ("God's") and stays. Otherwise a leading apostrophe, or an inner one with at
+/// most 3 letters after it, marks one. A long tail keeps "l'Éternel" and other
+/// non-English forms, whose short part comes first.
 fn is_contraction(word: &str) -> bool {
-    const S_WORDS: [&str; 8] =
-        ["it's", "that's", "there's", "he's", "she's", "what's", "let's", "here's"];
     let w = word.to_lowercase();
-    ["n't", "'re", "'ve", "'ll", "'m", "'d"].iter().any(|end| w.ends_with(end))
-        || S_WORDS.contains(&w.as_str())
+    if let Some(stem) = w.strip_suffix("'s") {
+        return stem == "let" || is_stop_word(stem);
+    }
+    if w.starts_with('\'') {
+        // A word wrapped in single quotes, 'faith', is not one.
+        return !w.ends_with('\'');
+    }
+    w.rsplit_once('\'').is_some_and(|(head, tail)| {
+        !head.is_empty() && (1..=3).contains(&tail.chars().count())
+    })
 }
 
 /// AND query without stop words, so every significant word must be present.
 /// `"be doers of the word"` becomes `"doers" "word"`, which finds James 1:22.
 /// Each word is quoted so FTS5 never reads user text as syntax, as it did with
-/// the apostrophe in `o'er`. Contractions are left out, since verses don't
-/// hold them. Capped at 12 terms so long text doesn't produce slow queries.
+/// the apostrophe in `o'er`. Contractions are left out: the phrase tier still
+/// matches them, and here they are too common to narrow anything. Capped at 12
+/// terms so long text doesn't produce slow queries.
 fn build_and_query(input: &str) -> String {
     let tokens: Vec<String> = input
         .split_whitespace()
@@ -668,7 +683,7 @@ mod tests {
 
     #[test]
     fn and_query_quotes_words_so_syntax_cannot_break_it() {
-        assert_eq!(build_and_query("o'er the land"), "\"o'er\" \"land\"");
+        assert_eq!(build_and_query("and the land"), "\"land\"");
         // clean_word drops the operators and quotes, and quoting covers the rest.
         assert_eq!(build_and_query("NEAR/2 AND* \"fire\""), "\"NEAR2\" \"fire\"");
     }
@@ -683,6 +698,33 @@ mod tests {
             build_and_query("God's word, the Lord's day"),
             "\"God's\" \"word\" \"Lord's\" \"day\""
         );
+    }
+
+    #[test]
+    fn contractions_follow_a_rule_and_possessives_stay() {
+        let dropped =
+            ["who's", "how's", "it's", "let's", "o'er", "ne'er", "'tis", "thou'rt", "don't"];
+        for word in dropped {
+            assert!(is_contraction(word), "{word} should be dropped");
+        }
+        // A possessive of any other word, a plain word, a trailing apostrophe and
+        // a French article before a long word all stay.
+        for word in ["lord's", "god's", "everybody's", "faith", "apostles'", "l'éternel"] {
+            assert!(!is_contraction(word), "{word} should stay");
+        }
+        assert_eq!(
+            build_and_query("Who's o'er the Lord's land, 'tis God's"),
+            "\"Lord's\" \"land\" \"God's\""
+        );
+        assert_eq!(build_and_query("l'Éternel règne"), "\"l'Éternel\" \"règne\"");
+    }
+
+    #[test]
+    fn curly_apostrophes_clean_like_straight_ones() {
+        assert_eq!(clean_word("don\u{2019}t"), "don't");
+        assert_eq!(clean_word("\u{2018}God\u{2019}s"), "'God's");
+        assert_eq!(build_phrase_query("God\u{2019}s love"), "\"God's love\"");
+        assert_eq!(build_and_query("God\u{2019}s word, don\u{2019}t"), "\"God's\" \"word\"");
     }
 
     #[test]
@@ -1065,6 +1107,31 @@ mod tests {
             // "Father's" and "Lord's" are possessives, which verses do hold.
             assert_eq!(top("Our Father's house has many rooms").0, "John");
             assert_eq!(top("the Lord's day").0, "Revelation");
+        }
+
+        #[test]
+        fn live_search_finds_verses_through_old_contractions() {
+            let tmp = TempDb::new("old-contraction");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            seed_verse(&conn, 1, 19, "Psalms", 118, 23,
+                "This is the Lord's doing; it is marvellous in our eyes.");
+            seed_verse(&conn, 2, 43, "John", 1, 1, "Peace falls over the mountains and valleys.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let top = |query: &str| {
+                let rows = db.search_verses_bm25_live(query, 10).unwrap();
+                (rows[0].book_name.clone(), rows[0].tier)
+            };
+            let and = |book: &str| (book.to_string(), FtsTier::And);
+            assert_eq!(top("marvellous in our eyes, 'tis the Lord's doing"), and("Psalms"));
+            assert_eq!(top("mountains and valleys, peace falls o'er them"), and("John"));
         }
 
         #[test]

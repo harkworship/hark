@@ -5,7 +5,7 @@
 //! read-only bundled database and the attached writable user database. This
 //! layer merges the two.
 
-use rusqlite::{OptionalExtension, TransactionBehavior};
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{BibleDb, USER_DB_SCHEMA};
@@ -167,10 +167,10 @@ impl BibleDb {
         // Writers queue on this lock, not on SQLite's 5 s busy wait.
         let _write = self.write_lock();
         let mut conn = self.long_conn();
-        // Take the write lock first. Other pooled connections can write too, and
-        // a deferred transaction that read before one of them committed would
-        // fail to upgrade with SQLITE_BUSY_SNAPSHOT.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Deferred, since BEGIN IMMEDIATE also locks the attached Bible file and
+        // fails there when its folder is read-only. write_lock orders every
+        // writer to the user db, so none commits between our read and write.
+        let tx = conn.transaction()?;
 
         // Reject a slug that exists in either database before writing anything.
         if hymnal_exists(&tx, "main", slug)? || hymnal_exists(&tx, USER_DB_SCHEMA, slug)? {
@@ -267,7 +267,7 @@ impl BibleDb {
         let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         guard_user_hymnal(&tx, slug)?;
 
         // Delete FTS rows first by song id, then children, then parents. No foreign
@@ -325,7 +325,7 @@ impl BibleDb {
         let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = conn.transaction()?;
         guard_user_hymnal(&tx, slug)?;
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
@@ -892,6 +892,41 @@ mod write_tests {
         });
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn writes_work_when_the_bible_folder_is_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let user = TempDb::new("ro-user");
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("hark-bible-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let bible = dir.join("bible.db");
+        // Leave -wal and -shm beside the Bible, as a crash does: copy them
+        // while the connection that wrote them is still open.
+        let src = TempDb::new("ro-src");
+        seed_bundled(src.path());
+        let conn = Connection::open(src.path()).unwrap();
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
+        conn.execute_batch("UPDATE hymnals SET name = 'SDA' WHERE slug = 'sda';").unwrap();
+        for ext in ["", "-wal", "-shm"] {
+            let from = format!("{}{ext}", src.path().display());
+            let to = format!("{}{ext}", bible.display());
+            std::fs::copy(from, &to).unwrap();
+        }
+        // SQLite then opens the Bible for writing but can't write its -shm.
+        let shm = format!("{}-shm", bible.display());
+        std::fs::set_permissions(shm, std::fs::Permissions::from_mode(0o444)).unwrap();
+        drop(conn);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = BibleDb::open_with_user_db(&bible, user.path())
+            .and_then(|db| db.create_user_hymnal("user-ro", sample_meta("Mine"), &sample_songs()));
+        // Put the folder back first, so the cleanup works even if this fails.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap();
+    }
+
     #[test]
     fn rename_and_delete_check_the_hymnal_inside_the_write_lock() {
         for change in ["rename", "delete"] {
@@ -900,8 +935,11 @@ mod write_tests {
             std::thread::scope(|s| {
                 // Hold the write lock, so the call below passes any check made
                 // before the lock and then waits on it.
+                let lock = db.write_lock();
                 let mut conn = db.point_conn();
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .unwrap();
                 let call = s.spawn(|| match change {
                     "rename" => db.rename_user_hymnal("user-race", "New name"),
                     _ => db.delete_user_hymnal("user-race"),
@@ -915,6 +953,7 @@ mod write_tests {
                 .unwrap();
                 tx.commit().unwrap();
                 drop(conn);
+                drop(lock);
                 let err = call.join().unwrap().unwrap_err();
                 assert!(matches!(err, BibleError::NotFound(_)), "{change} said {err:?}");
             });
