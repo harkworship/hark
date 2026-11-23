@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use hark_bible::BibleDb;
 
 fn open() -> Option<(Arc<BibleDb>, PathBuf)> {
-    let bundled = PathBuf::from(std::env::var_os("HARK_BIBLE_DB")?);
+    let Some(bundled) = std::env::var_os("HARK_BIBLE_DB").map(PathBuf::from) else {
+        println!("skipped: set HARK_BIBLE_DB to a copy of hark.db to run this test");
+        return None;
+    };
     let user = std::env::temp_dir().join(format!(
         "hark-contention-{}-{}.db",
         std::thread::current().name().unwrap_or("test").replace("::", "-"),
@@ -91,6 +94,8 @@ fn chapter_read_during_operator_search() {
     );
     drop(db);
     remove(&user);
+    assert!(pct(95) <= Duration::from_millis(5), "chapter read p95 over 5 ms");
+    assert!(pct(100) <= Duration::from_millis(50), "chapter read max over 50 ms");
 }
 
 /// What the finder runs for one typed query: the prefix word search and the

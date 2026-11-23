@@ -218,17 +218,27 @@ const OR_PAIR_WORDS: usize = 5;
 /// words, such as "god" and "come", reads both long lists and is slow.
 const OR_PAIR_MAX_DOCS: i64 = 20_000;
 
+/// Most verses all the paired words may be in together. The query reads every
+/// word's list, so five words just under [`OR_PAIR_MAX_DOCS`] took over 100 ms
+/// while the usual pair search takes 15 to 30.
+const OR_PAIR_TOTAL_DOCS: i64 = 30_000;
+
 /// A query for verses that hold at least two of the rarest words, as
 /// `("a" AND "b") OR ("a" AND "c") OR ("b" AND "c")`. FTS5 ranks only what
 /// each pair matches, so it costs far less than an OR of common words, and
-/// every verse it finds holds two or more. A word in more than
-/// [`OR_PAIR_MAX_DOCS`] verses is left out. Empty under three words, where the
+/// every verse it finds holds two or more. Words are taken rarest first and
+/// the first one over [`OR_PAIR_MAX_DOCS`], or that would push the total over
+/// [`OR_PAIR_TOTAL_DOCS`], ends the list. Empty under three words, where the
 /// AND tier has already looked.
 fn or_pairs(rare: &[(i64, String)]) -> String {
+    let mut total = 0;
     let words: Vec<&String> = rare
         .iter()
-        .filter(|(docs, _)| *docs <= OR_PAIR_MAX_DOCS)
         .take(OR_PAIR_WORDS)
+        .take_while(|(docs, _)| {
+            total += docs;
+            *docs <= OR_PAIR_MAX_DOCS && total <= OR_PAIR_TOTAL_DOCS
+        })
         .map(|(_, word)| word)
         .collect();
     if words.len() < 3 {
@@ -736,6 +746,12 @@ mod tests {
         assert!(!pairs.contains("god"), "{pairs}");
         // Two words left, so no pair query at all.
         assert_eq!(or_pairs(&counted(&[(10, "a"), (20, "b"), (28_000, "c")])), "");
+    }
+
+    #[test]
+    fn or_pairs_stop_when_the_words_together_are_too_common() {
+        let pairs = or_pairs(&counted(&[(8_000, "a"), (9_000, "b"), (10_000, "c"), (11_000, "d")]));
+        assert!(pairs.contains("\"c\"") && !pairs.contains("\"d\""), "{pairs}");
     }
 
     // ── Live search integration tests. These need a real FTS5 verse fixture. ──

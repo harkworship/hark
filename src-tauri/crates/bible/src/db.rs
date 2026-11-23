@@ -6,7 +6,7 @@ use rusqlite::Connection;
 
 use crate::error::BibleError;
 
-/// Schema name for the writable user hymnal database, attached to the main
+/// Schema name for the writable user hymnal database, attached to every
 /// bundled connection. Song and hymnal queries can always reference
 /// `userdb.*` because [`BibleDb::open`] attaches an in-memory database under
 /// this name when there is no user DB on disk.
@@ -99,13 +99,18 @@ const POOL_SIZE: usize = 5;
 /// earlier keystrokes could otherwise take every connection.
 const LONG_MAX: usize = 2;
 
-/// Connections that live detection's own searches may hold at once: the live
-/// verse search, song search and song previews. They take 5 to 60 ms under
-/// load, so they get a lane apart from the point reads below.
+/// Connections the live lane may hold at once. It serves live detection's
+/// verse search and the song lookups: detection's song match, and the
+/// operator's song finder (list, search and previews). Detection's searches
+/// take 5 to 60 ms under load, so they get a lane apart from the point reads.
+/// The finder's song queries take about 1 ms each, so sharing the lane costs
+/// detection nothing, and it keeps the finder from waiting behind imports on
+/// the long lane.
 const LIVE_MAX: usize = 2;
 
-// The two capped lanes can never take the last connection, so a point read
-// always finds one free.
+// The two capped lanes can never hold every connection, so a point read never
+// waits behind them. It can wait, for well under a millisecond, on another
+// point read when those hold all the connections.
 const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
 
 /// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
@@ -119,9 +124,11 @@ const CACHE_KIB: u32 = 512;
 #[derive(Clone, Copy, PartialEq)]
 enum Lane {
     /// A chapter, verse, hymn or list, usually under a millisecond. Takes any
-    /// free connection and never waits behind the other two lanes.
+    /// free connection and never waits behind the other two lanes. It waits
+    /// only when other point reads hold every connection.
     Point,
-    /// Live detection's searches. At most [`LIVE_MAX`] out at once.
+    /// Live detection's searches and the song finder's queries. At most
+    /// [`LIVE_MAX`] out at once.
     Live,
     /// Operator searches, translation loads and writes. At most [`LONG_MAX`]
     /// out at once, served first come, first served.
@@ -243,14 +250,14 @@ impl BibleDb {
     }
 
     /// A free connection for a point read: a chapter, verse, hymn, list or
-    /// cross reference. The two other lanes never take the last connection,
+    /// cross reference. The two other lanes together leave a connection free,
     /// so this waits only for other point reads.
     pub(crate) fn point_conn(&self) -> Conn<'_> {
         self.checkout(Lane::Point)
     }
 
-    /// A connection for live detection's searches. Waits when [`LIVE_MAX`]
-    /// such searches are already running.
+    /// A connection for live detection's searches and the song finder. Waits
+    /// when [`LIVE_MAX`] such queries are already running.
     pub(crate) fn live_conn(&self) -> Conn<'_> {
         self.checkout(Lane::Live)
     }
@@ -290,6 +297,7 @@ impl BibleDb {
         // `open()` has an empty `userdb` corpus.
         conn.execute_batch(&format!("ATTACH DATABASE ':memory:' AS {USER_DB_SCHEMA};"))?;
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
+        limit_memory(&conn)?;
         add_vocab(&conn);
 
         Ok(Self::from_connections(vec![conn]))
@@ -345,16 +353,22 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
         &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
         rusqlite::params![user_path],
     )?;
-    // Reads shuffle across the pool, so every connection gets the cap, not
-    // just the spare ones. See [`CACHE_KIB`]. Temp data, such as a sort that
-    // spills, stays in memory. On disk it got its own 2 MiB page cache per
-    // connection, which was 10 MB of peak under busy searches.
+    limit_memory(&conn)?;
+    add_vocab(&conn);
+    Ok(conn)
+}
+
+/// Cap the page cache and keep temp data in memory. Reads shuffle across the
+/// pool, so every connection gets the cap, not just the spare ones. See
+/// [`CACHE_KIB`]. A sort that spills on disk got its own 2 MiB page cache per
+/// connection, which was 10 MB of peak under busy searches. Run it after the
+/// `ATTACH`, since the user schema has to exist.
+fn limit_memory(conn: &Connection) -> Result<(), BibleError> {
     conn.execute_batch(&format!(
         "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB}; \
          PRAGMA temp_store=MEMORY;"
     ))?;
-    add_vocab(&conn);
-    Ok(conn)
+    Ok(())
 }
 
 #[cfg(test)]

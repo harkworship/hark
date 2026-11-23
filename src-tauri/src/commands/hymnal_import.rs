@@ -21,7 +21,7 @@
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
@@ -29,8 +29,8 @@ use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::state::AppState;
-use hark_bible::{BibleDb, BibleError, HymnalInfo, NewHymnal, NewSong, NewSongSection};
+use crate::state::{bible_db, AppState};
+use hark_bible::{BibleError, HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Section kinds the write layer and frontend understand. Any other kind is
 /// normalized to "other".
@@ -1000,12 +1000,6 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
-/// The Bible handle, cloned so `AppState` is free again before any write.
-fn bible_db(state: &State<'_, Mutex<AppState>>) -> Result<Arc<BibleDb>, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    app_state.bible_db.clone().ok_or_else(|| "Bible database not loaded".to_string())
-}
-
 /// Run a hymnal write off the main thread. It can wait on other writers and
 /// takes up to a second for a big import.
 async fn run_blocking<T: Send + 'static>(
@@ -1013,7 +1007,13 @@ async fn run_blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| {
+            // A panic in the write. The operator gets a plain line, not the
+            // task error text. Import, delete and rename all come through here.
+            log::error!("[HYMNAL-IMPORT] Hymnal write failed: {e}");
+            "The hymnal change stopped unexpectedly. Check the hymnal list, then try again."
+                .to_string()
+        })?
         .map_err(|e| e.to_string())
 }
 
