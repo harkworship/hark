@@ -282,10 +282,12 @@ mod tests {
         let failed = wake_note(wake, &refused, Duration::ZERO).expect("a failed wake is noted");
         assert!(failed.contains("wake to 127.0.0.1:8000 failed"), "{failed}");
 
-        let slow = wake_note(wake, &Ok(0), Duration::from_millis(600)).expect("slow is noted");
-        assert!(slow.contains("took 600 ms") && slow.contains("or the last command"), "{slow}");
-
-        assert_eq!(wake_note(wake, &Ok(0), Duration::from_millis(5)), None);
+        // Half the fallback, so a slow but delivered wake doesn't trip it.
+        assert_eq!(WAKE_LOST, WAKE_FALLBACK / 2);
+        let over = WAKE_LOST + Duration::from_millis(1);
+        let slow = wake_note(wake, &Ok(0), over).expect("a stop over the line is noted");
+        assert!(slow.contains("took 501 ms") && slow.contains("or the last command"), "{slow}");
+        assert_eq!(wake_note(wake, &Ok(0), WAKE_LOST), None);
     }
 
     /// Under this, a packet ended the wait. The read timeout would take about
