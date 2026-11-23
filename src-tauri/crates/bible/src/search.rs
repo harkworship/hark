@@ -68,10 +68,13 @@ fn is_stop_word(word: &str) -> bool {
 /// at least 2 chars after cleaning. Live detection uses the count to decide
 /// whether a phrase match is long enough to be a real quote.
 pub fn significant_word_count(text: &str) -> usize {
-    words(text)
-        .map(clean_word)
-        .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
-        .count()
+    // A hyphenated word is one word, as on main, so a hyphen never adds to the
+    // count that gates 0.82 quotes.
+    terms(text).filter(|t| significant(&t.cleaned_joined())).count()
+}
+
+fn significant(w: &str) -> bool {
+    w.len() >= 2 && !is_stop_word(w) && !is_contraction(w)
 }
 
 // ── FTS5 query builders ─────────────────────────────────────────────
@@ -87,11 +90,50 @@ fn straight(c: char) -> char {
 const ELISIONS: [&str; 10] =
     ["tis", "twas", "twere", "twill", "em", "neath", "cause", "til", "bout", "gainst"];
 
-/// Words split on spaces and dashes, as the index's tokenizer splits them, so
-/// "bread—of" is two words and not "breadof".
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c.is_whitespace() || matches!(c, '-' | '\u{2013}' | '\u{2014}'))
+/// One spoken word. A hyphen between two letters, as in "long-suffering",
+/// keeps its parts together: the Bibles index some such words as one token
+/// ("longsuffering") and others as two ("well pleased"), so each tier tries both.
+enum Term<'a> {
+    Word(&'a str),
+    Hyphenated(Vec<&'a str>),
+}
+
+impl Term<'_> {
+    /// The cleaned parts of a hyphenated word, or the cleaned word.
+    fn cleaned_parts(&self) -> Vec<String> {
+        match self {
+            Term::Word(w) => vec![clean_word(w)],
+            Term::Hyphenated(parts) => {
+                parts.iter().map(|p| clean_word(p)).filter(|p| !p.is_empty()).collect()
+            }
+        }
+    }
+
+    /// The word as one token, which is how "longsuffering" is indexed.
+    fn cleaned_joined(&self) -> String {
+        self.cleaned_parts().concat()
+    }
+}
+
+/// Terms split on spaces and on em and en dashes, as the index's tokenizer
+/// splits them, so "bread—of" is two words and not "breadof". A hyphen splits
+/// too, unless it joins two letters inside a word. A dash set apart by spaces,
+/// or at the edge of a word, is punctuation.
+fn terms(text: &str) -> impl Iterator<Item = Term<'_>> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '\u{2013}' | '\u{2014}'))
         .filter(|w| !w.is_empty())
+        .flat_map(|token| {
+            let parts: Vec<&str> = token.split('-').collect();
+            let joins_letters = parts.windows(2).all(|p| {
+                p[0].chars().last().is_some_and(char::is_alphabetic)
+                    && p[1].chars().next().is_some_and(char::is_alphabetic)
+            });
+            if parts.len() > 1 && joins_letters {
+                vec![Term::Hyphenated(parts)]
+            } else {
+                parts.into_iter().filter(|p| !p.is_empty()).map(Term::Word).collect()
+            }
+        })
 }
 
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
@@ -107,21 +149,66 @@ fn clean_word(w: &str) -> String {
     }
 }
 
+/// Most phrases a hyphenated input expands to. Each hyphenated word doubles
+/// them, and past this the later ones keep only their split form.
+const PHRASE_VARIANTS: usize = 8;
+
 /// Exact phrase match. Wraps the whole input in double quotes.
 /// `"Follow peace with all men"` matches only verses containing that exact sequence.
+/// FTS5 can't put an OR inside a phrase, so a hyphenated word makes two phrases,
+/// one with its parts apart and one with them joined, as `"a long suffering"
+/// OR "a longsuffering"`. A spoken elision ('Cause) at the start is left out, as
+/// in the other tiers; one inside the phrase stays, since "for this 'cause" is
+/// the real word.
 fn build_phrase_query(input: &str) -> String {
-    let cleaned: String = words(input)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .map(straight)
-        .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '\'')
-        .collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
+    let text = |w: &str| -> String {
+        w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect()
+    };
+    let add = |v: &mut String, word: &str| {
+        if !v.is_empty() {
+            v.push(' ');
+        }
+        v.push_str(word);
+    };
+    let mut phrases = vec![String::new()];
+    let mut started = false;
+    for term in terms(input) {
+        match term {
+            Term::Word(w) => {
+                let word = text(w);
+                if word.is_empty() || (!started && clean_word(w).starts_with('\'')) {
+                    continue;
+                }
+                for v in &mut phrases {
+                    add(v, &word);
+                }
+            }
+            Term::Hyphenated(parts) => {
+                let parts: Vec<String> = parts.into_iter().map(text).collect();
+                let (apart, joined) = (parts.join(" "), parts.concat());
+                if phrases.len() * 2 <= PHRASE_VARIANTS {
+                    phrases = phrases
+                        .iter()
+                        .flat_map(|v| [(v, &apart), (v, &joined)])
+                        .map(|(v, w)| {
+                            let mut v = v.clone();
+                            add(&mut v, w);
+                            v
+                        })
+                        .collect();
+                } else {
+                    for v in &mut phrases {
+                        add(v, &apart);
+                    }
+                }
+            }
+        }
+        started = true;
+    }
+    if !started {
         return String::new();
     }
-    format!("\"{trimmed}\"")
+    phrases.iter().map(|v| format!("\"{v}\"")).collect::<Vec<_>>().join(" OR ")
 }
 
 /// Whether a cleaned word is a spoken contraction such as "it's", "who's",
@@ -156,13 +243,26 @@ fn is_contraction(word: &str) -> bool {
 /// matches them, and here they are too common to narrow anything. Capped at 12
 /// terms so long text doesn't produce slow queries.
 fn build_and_query(input: &str) -> String {
-    let tokens: Vec<String> = words(input)
-        .map(clean_word)
-        .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
+    let tokens: Vec<String> = terms(input)
+        .filter(|t| significant(&t.cleaned_joined()))
         .take(12)
-        .map(|w| format!("\"{w}\""))
+        .filter_map(|t| match t {
+            Term::Word(w) => Some(format!("\"{}\"", clean_word(w))),
+            // The parts, as the index holds "well pleased", or the joined form,
+            // as it holds "longsuffering". In parentheses for FTS5.
+            Term::Hyphenated(_) => {
+                let parts: Vec<String> = (t.cleaned_parts().into_iter())
+                    .filter(|p| significant(p))
+                    .map(|p| format!("\"{p}\""))
+                    .collect();
+                (!parts.is_empty())
+                    .then(|| format!("(({}) OR \"{}\")", parts.join(" AND "), t.cleaned_joined()))
+            }
+        })
         .collect();
-    tokens.join(" ")
+    // FTS5 reads a space before or after a parenthesis as a syntax error, so
+    // a query with a group joins its terms with an explicit AND.
+    tokens.join(if tokens.iter().any(|t| t.starts_with('(')) { " AND " } else { " " })
 }
 
 /// Most verse matches the OR tier may rank. Ranking costs about 4 ms per
@@ -218,7 +318,16 @@ fn fold_word(word: &str) -> String {
 /// "God's" is "god" and "l'Éternel" is "eternel".
 fn or_words(input: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for w in words(input).map(clean_word).filter(|w| !w.to_lowercase().ends_with("n't")) {
+    // A hyphenated word searches its parts and the joined form, since either
+    // may be what the index holds.
+    let forms = terms(input).flat_map(|t| {
+        let mut forms = t.cleaned_parts();
+        if matches!(t, Term::Hyphenated(_)) {
+            forms.push(t.cleaned_joined());
+        }
+        forms
+    });
+    for w in forms.filter(|w| !w.to_lowercase().ends_with("n't")) {
         let part = if is_contraction(&w) {
             w.split('\'').next()
         } else {
@@ -231,6 +340,15 @@ fn or_words(input: &str) -> Vec<String> {
     }
     found.truncate(OR_WORDS_COUNTED);
     found
+}
+
+/// Each hyphenated word of the input as its joined form and its parts, in the
+/// shape [`or_words`] searches them.
+fn hyphenated(input: &str) -> impl Iterator<Item = (String, Vec<String>)> + '_ {
+    terms(input).filter(|t| matches!(t, Term::Hyphenated(_))).map(|t| {
+        let parts = t.cleaned_parts().iter().map(|p| fold_word(p)).collect();
+        (fold_word(&t.cleaned_joined()), parts)
+    })
 }
 
 /// The words worth searching, rarest first and at most [`OR_WORDS_USED`].
@@ -343,6 +461,15 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
         let docs: Option<i64> = stmt.query_row([&word], |row| row.get(0)).optional()?;
         counted.push((docs.unwrap_or(0), word));
     }
+    // A hyphenated word the index holds joined ("bethlehem") needs only that
+    // form. Its parts would count as extra held words in a verse that spells
+    // it "Beth-lehem", and push verses that hold other query words down.
+    let docs_of = |w: &str| counted.iter().find(|(_, c)| c == w).map_or(0, |(d, _)| *d);
+    let drop: Vec<String> = hyphenated(input)
+        .filter(|(joined, _)| docs_of(joined) > 0)
+        .flat_map(|(_, parts)| parts)
+        .collect();
+    counted.retain(|(_, w)| !drop.contains(w));
     let rare = rarest_words(counted);
     let words: Vec<String> = rare.iter().map(|(_, word)| word.clone()).collect();
     let groups = or_groups(&rare);
@@ -829,10 +956,66 @@ mod tests {
     #[test]
     fn dashes_split_words_as_the_index_does() {
         assert_eq!(build_and_query("Peres—your kingdom"), build_and_query("Peres your kingdom"));
-        assert_eq!(build_and_query("well-pleased"), "\"well\" \"pleased\"");
         assert_eq!(or_words("bread–of life"), ["bread", "life"]);
         assert_eq!(significant_word_count("Peres—your kingdom"), 2);
         assert_eq!(build_phrase_query("bread—of life"), "\"bread of life\"");
+    }
+
+    #[test]
+    fn a_hyphen_inside_a_word_matches_the_split_and_joined_forms() {
+        assert_eq!(
+            build_and_query("long-suffering"),
+            "((\"long\" AND \"suffering\") OR \"longsuffering\")"
+        );
+        assert_eq!(
+            build_and_query("well-pleased Beth-lehem"),
+            "((\"well\" AND \"pleased\") OR \"wellpleased\") AND \
+             ((\"Beth\" AND \"lehem\") OR \"Bethlehem\")"
+        );
+        // Stop words in the parts are dropped, so an invented "out-give" still searches.
+        assert_eq!(build_and_query("you can't out-give God"),
+            "((\"give\") OR \"outgive\") AND \"God\"");
+        assert_eq!(build_phrase_query("Esau sold his birth-right"),
+            "\"Esau sold his birth right\" OR \"Esau sold his birthright\"");
+        assert_eq!(build_phrase_query("I am thy fellow-servant."),
+            "\"I am thy fellow servant\" OR \"I am thy fellowservant\"");
+        assert_eq!(or_words("first-born of every creature"),
+            ["first", "born", "firstborn", "every", "creature"]);
+    }
+
+    #[test]
+    fn a_dash_used_as_punctuation_still_splits() {
+        assert_eq!(build_and_query("God - and only God"), build_and_query("God and only God"));
+        assert_eq!(build_phrase_query("God - and only God"), "\"God and only God\"");
+        assert_eq!(build_phrase_query("still—and know"), "\"still and know\"");
+        assert_eq!(build_phrase_query("-still -and- know-"), "\"still and know\"");
+    }
+
+    #[test]
+    fn a_hyphenated_word_counts_once_toward_the_quote_gate() {
+        assert_eq!(significant_word_count("long-suffering"), 1);
+        let fruit = "the fruit of the Spirit is love joy peace long-suffering";
+        assert_eq!(significant_word_count(fruit), 6);
+        assert_eq!(significant_word_count("mother-in-law"), 1);
+        // Six words only with the hyphen split, so it must not reach the 0.82 gate.
+        assert_eq!(significant_word_count("grace peace mercy love well-pleased"), 5);
+    }
+
+    #[test]
+    fn a_long_hyphenated_input_keeps_the_phrase_query_small() {
+        let q = build_phrase_query("a-b c-d e-f g-h i-j k-l");
+        assert!(q.matches(" OR ").count() < PHRASE_VARIANTS, "{q}");
+    }
+
+    #[test]
+    fn a_leading_elision_is_left_out_of_the_phrase() {
+        assert_eq!(
+            build_phrase_query("'Cause God so loved the world"),
+            "\"God so loved the world\""
+        );
+        assert_eq!(build_phrase_query("\u{2018}til we all come"), "\"we all come\"");
+        // Inside the phrase it is the real word and stays.
+        assert_eq!(build_phrase_query("for this 'cause I bow"), "\"for this 'cause I bow\"");
     }
 
     #[test]
@@ -1095,6 +1278,29 @@ mod tests {
         }
 
         #[test]
+        fn or_tier_counts_a_hyphenated_word_once() {
+            let tmp = TempDb::new("hyphen-or");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            // The second verse spells the town "Beth-lehem", which would hold two of
+            // the query's words if its parts were searched as well as "bethlehem".
+            seed_verse(&conn, 1, 40, "Matthew", 2, 1, "Jesus was born in Bethlehem of Judea.");
+            seed_verse(&conn, 2, 13, "1 Chronicles", 2, 51, "The father of Beth-lehem.");
+            seed_verse(&conn, 3, 8, "Ruth", 1, 19, "They came to Bethlehem.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // "Judaea" is in no verse, so the AND tier is empty and the OR tier ranks.
+            let hits = db.search_verses_bm25("born in Beth-lehem of Judaea", 3).unwrap();
+            assert_eq!(hits[0].book_name, "Matthew");
+        }
+
+        #[test]
         fn search_verses_skips_ranking_a_lone_short_word() {
             assert!(!worth_ranking("\"the\"*"));
             assert!(!worth_ranking("\"sin\""));
@@ -1224,6 +1430,51 @@ mod tests {
             let and = |book: &str| (book.to_string(), FtsTier::And);
             assert_eq!(top("marvellous in our eyes, 'tis the Lord's doing"), and("Psalms"));
             assert_eq!(top("mountains and valleys, peace falls o'er them"), and("John"));
+        }
+
+        #[test]
+        fn live_search_finds_hyphenated_words_in_either_form() {
+            let tmp = TempDb::new("hyphen");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'Test Version', 'TV', 'en')",
+                [],
+            )
+            .unwrap();
+            seed_verse(&conn, 1, 48, "Galatians", 5, 22,
+                "But the fruit of the Spirit is love, joy, peace, longsuffering, gentleness.");
+            seed_verse(&conn, 2, 40, "Matthew", 3, 17,
+                "This is my beloved Son, in whom I am well pleased.");
+            seed_verse(&conn, 3, 43, "John", 3, 16,
+                "For God so loved the world, that he gave his only begotten Son.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            let top = |query: &str| {
+                let rows = db.search_verses_bm25_live(query, 10).unwrap();
+                (rows[0].book_name.clone(), rows[0].tier)
+            };
+            let phrase = |book: &str| (book.to_string(), FtsTier::Phrase);
+            assert_eq!(top("the fruit of the Spirit is love joy peace long-suffering"),
+                phrase("Galatians"));
+            let and = ("Galatians".to_string(), FtsTier::And);
+            assert_eq!(top("long-suffering, peace, love, joy"), and);
+            assert_eq!(top("love, joy, peace, long-suffering, gentleness"), phrase("Galatians"));
+            assert_eq!(top("This is my beloved Son, in whom I am well-pleased"), phrase("Matthew"));
+            let finder = db.search_verses_bm25("long-suffering", 5).unwrap();
+            assert_eq!(finder[0].book_name, "Galatians");
+        }
+
+        #[test]
+        fn live_search_phrase_hit_for_a_leading_elision() {
+            let (db, _tmp) = fixture();
+            let rows = db
+                .search_verses_bm25_live(
+                    "'Cause God so loved the world, that he gave his only begotten Son", 10)
+                .unwrap();
+            assert_eq!((rows[0].chapter, rows[0].verse), (3, 16));
+            assert_eq!(rows[0].tier, FtsTier::Phrase);
         }
 
         #[test]
