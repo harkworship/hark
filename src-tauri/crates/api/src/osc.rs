@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn osc_listener_receives_and_dispatches() {
+    fn osc_listener_receives_and_sends() {
         let sink = Arc::new(MockSink::new());
         let config = OscConfig {
             port: 0,
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn handle_message_dispatches_next() {
+    fn handle_message_sends_next() {
         let sink = MockSink::new();
         let msg = OscMessage {
             addr: "/hark/next".into(),

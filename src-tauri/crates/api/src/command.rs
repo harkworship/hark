@@ -51,6 +51,11 @@ impl RemoteCommand {
 /// `hark-api` free of a `tauri` dependency, the same way `hark-stt` and
 /// `hark-detection` avoid it.
 pub trait CommandSink: Send + Sync {
+    /// Send one frontend event, with its payload as JSON.
+    ///
+    /// # Errors
+    ///
+    /// The sink couldn't deliver the event.
     fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError>;
 
     /// Emit `command` as its frontend event.

@@ -51,7 +51,7 @@ impl Gate {
     }
 
     /// Refuse every request from now on. Waits for a command being
-    /// dispatched right now, so none runs after this returns.
+    /// sent right now, so none runs after this returns.
     fn close(&self) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = false;
     }
@@ -508,7 +508,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn control_endpoint_dispatches_command() {
+    async fn control_endpoint_sends_command() {
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
         let config = local_config(0);
@@ -525,7 +525,7 @@ mod tests {
         assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
         assert!(resp.contains("\"success\":true"));
 
-        // Give dispatch a moment
+        // Give the sink a moment
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(sink.command_count() > 0, "Sink should have received command");
 
