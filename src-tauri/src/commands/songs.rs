@@ -125,19 +125,11 @@ pub fn find_songs(
     limit: usize,
 ) -> Result<Vec<SongHit>, String> {
     let db = bible_db(&state)?;
-    let found = db
-        .search_songs(&query, hymnal.as_deref(), limit)
+    let (found, previews) = db
+        .search_songs_with_previews(&query, hymnal.as_deref(), limit)
         .map_err(|e| e.to_string())?;
-    let keys: Vec<(String, i64)> = found
-        .iter()
-        .map(|s| (s.hymnal_slug.clone(), s.id))
-        .collect();
-    let mut previews: std::collections::HashMap<(String, i64), (String, i64)> = db
-        .song_previews(&keys)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|p| (p.key, (p.first_line, p.sections)))
-        .collect();
+    let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
+        previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
     Ok(found
         .into_iter()
         .map(|summary| {

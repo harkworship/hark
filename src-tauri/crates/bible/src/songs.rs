@@ -350,24 +350,55 @@ impl BibleDb {
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
-        let q = query.trim();
-        if q.is_empty() {
+        if query.trim().is_empty() {
             return Ok(vec![]);
         }
         let conn = self.live_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
+        Self::search_songs_on(&conn, query, hymnal, limit)
+    }
 
+    /// [`Self::search_songs`] and the first line of each hit, on one read
+    /// snapshot, so a hymnal removed between the two can't leave a hit without
+    /// its lyrics. A hit with no lyrics has no preview.
+    pub fn search_songs_with_previews(
+        &self,
+        query: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<(Vec<SongSummary>, Vec<SongPreview>), BibleError> {
+        if query.trim().is_empty() {
+            return Ok((vec![], vec![]));
+        }
+        let conn = self.live_conn();
+        let conn = conn.unchecked_transaction()?;
+        let found = Self::search_songs_on(&conn, query, hymnal, limit)?;
+        let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
+        let previews = Self::song_previews_on(&conn, &keys)?;
+        Ok((found, previews))
+    }
+
+    fn search_songs_on(
+        conn: &rusqlite::Connection,
+        query: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SongSummary>, BibleError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(vec![]);
+        }
         if q.chars().all(|c| c.is_ascii_digit()) {
-            return Self::search_songs_numeric(&conn, q, hymnal, limit);
+            return Self::search_songs_numeric(conn, q, hymnal, limit);
         }
 
         let fts = build_song_fts_query(q);
         if fts.is_empty() {
             return Ok(vec![]);
         }
-        Self::search_songs_fts(&conn, &fts, hymnal, limit)
+        Self::search_songs_fts(conn, &fts, hymnal, limit)
     }
 
     /// Numeric search. Matches by hymn-number prefix, so "7" finds 7, 70 to 79,
@@ -485,7 +516,13 @@ impl BibleDb {
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
+        Self::song_previews_on(&conn, songs)
+    }
 
+    fn song_previews_on(
+        conn: &rusqlite::Connection,
+        songs: &[(String, i64)],
+    ) -> Result<Vec<SongPreview>, BibleError> {
         let mut results = Vec::with_capacity(songs.len());
         for (hymnal_slug, song_id) in songs {
             for db in ["main", USER_DB_SCHEMA] {
@@ -1810,6 +1847,20 @@ mod integration {
         assert_eq!(previews.len(), 1);
         assert_eq!(previews[0].first_line, "Holy holy holy");
         assert_eq!(previews[0].sections, 2);
+        drop(db);
+    }
+
+    #[test]
+    fn search_with_previews_gives_each_hit_its_first_line() {
+        let (db, _b, _u) = fixture();
+        let (hits, previews) = db.search_songs_with_previews("holy", None, 5).unwrap();
+        assert_ne!(hits.len(), 0);
+        for hit in &hits {
+            let key = (hit.hymnal_slug.clone(), hit.id);
+            assert!(previews.iter().any(|p| p.key == key), "no preview for {}", hit.title);
+        }
+        let (none, no_previews) = db.search_songs_with_previews("  ", None, 5).unwrap();
+        assert!(none.is_empty() && no_previews.is_empty());
         drop(db);
     }
 

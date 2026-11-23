@@ -310,25 +310,20 @@ pub fn resolve_queries(
                 let cued = cand.cued;
 
                 // FTS search, at most 5 hits, across all hymnals.
-                let Ok(hits) = db.search_songs(text, None, 5) else {
+                let Ok((hits, previews)) = db.search_songs_with_previews(text, None, 5) else {
                     continue;
                 };
                 if hits.is_empty() {
                     continue;
                 }
 
-                // Fetch first lines for all hits in one call.
-                let pairs: Vec<(String, i64)> = hits
-                    .iter()
-                    .map(|s| (s.hymnal_slug.clone(), s.id))
-                    .collect();
-                let first_lines = db.first_lines(&pairs).unwrap_or_default();
+                // The first lines come from the same read snapshot as the hits.
                 // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
                 // DBs, so a map keyed by id alone could score one hymnal's song against
                 // another hymnal's first line.
-                let first_line_map: std::collections::HashMap<(&str, i64), &str> = first_lines
+                let first_line_map: std::collections::HashMap<(&str, i64), &str> = previews
                     .iter()
-                    .map(|((slug, id), line)| ((slug.as_str(), *id), line.as_str()))
+                    .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
                     .collect();
 
                 // Score each hit and keep the best.

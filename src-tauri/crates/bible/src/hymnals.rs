@@ -921,6 +921,18 @@ mod write_tests {
         }
     }
 
+    fn check_previews(
+        db: &BibleDb,
+        slug: &str,
+        torn: &std::sync::atomic::AtomicUsize,
+    ) -> Result<(), BibleError> {
+        let (hits, previews) = db.search_songs_with_previews("uniquestressword", Some(slug), 50)?;
+        if hits.len() != previews.len() {
+            torn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
     /// Writers import, rename and delete hymnals while readers list, search and
     /// open songs. Every call must succeed, and a song must never come back
     /// half there. It runs for about a second and a half.
@@ -999,6 +1011,8 @@ mod write_tests {
                                     continue;
                                 }
                             };
+                            // Hits and first lines share a snapshot, even as a delete runs.
+                            let _ = check_previews(db, &h.slug, torn).map_err(|e| fail("previews", &e));
                             for hit in found.iter().take(3) {
                                 match db.get_song(&hit.hymnal_slug, hit.id) {
                                     // Gone since the search is fine, a delete ran.

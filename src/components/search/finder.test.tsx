@@ -292,7 +292,10 @@ describe("Finder", () => {
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
       if (cmd === "semantic_search") {
         await gate
-        return [{ ...verse(1, 1, 1), verse_ref: "", verse_text: "meaning", similarity: 0.9 }]
+        return {
+          hits: [{ ...verse(1, 1, 1), verse_ref: "", verse_text: "meaning", similarity: 0.9 }],
+          words_failed: false,
+        }
       }
       return answer(cmd, args)
     })
@@ -752,12 +755,15 @@ describe("Finder", () => {
     beforeEach(() => {
       invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
         cmd === "semantic_search"
-          ? [2, 3].map((n) => ({
-              ...verse(1, 1, n),
-              verse_ref: "",
-              verse_text: `weak ${n}`,
-              similarity: 0.6,
-            }))
+          ? {
+              hits: [2, 3].map((n) => ({
+                ...verse(1, 1, n),
+                verse_ref: "",
+                verse_text: `weak ${n}`,
+                similarity: 0.6,
+              })),
+              words_failed: false,
+            }
           : answer(cmd, args),
       )
       const gate = new Promise<void>((r) => (release = r))
@@ -838,7 +844,7 @@ describe("Finder", () => {
       beforeEach(() => {
         const base = invoke.getMockImplementation()!
         invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) =>
-          cmd === "semantic_search" ? [] : base(cmd, args),
+          cmd === "semantic_search" ? { hits: [], words_failed: false } : base(cmd, args),
         )
       })
 

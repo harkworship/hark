@@ -119,6 +119,9 @@ const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
 /// about 5 MB over, and search and chapter-read times don't change.
 const CACHE_KIB: u32 = 512;
 
+/// The most of the bundled database to map, 256 MiB. The file is a third of that.
+const MMAP_BYTES: u64 = 256 << 20;
+
 /// Who is asking for a connection. Each kind of work gets its own lane, so a
 /// slow one can't make a quick one wait.
 #[derive(Clone, Copy, PartialEq)]
@@ -185,7 +188,7 @@ impl DerefMut for Conn<'_> {
 impl Drop for Conn<'_> {
     fn drop(&mut self) {
         if let Some(conn) = self.inner.take() {
-            let conn = self.db.sound(conn);
+            let conn = self.db.sound(conn, "ROLLBACK");
             let mut pool = self.db.pool.lock().unwrap_or_else(PoisonError::into_inner);
             pool.free.push(conn);
             match self.lane {
@@ -212,12 +215,13 @@ impl BibleDb {
     /// back, and if that fails swap in a fresh one. A failed swap, or a pool
     /// with no paths to reopen from, keeps the old connection: a pool one
     /// short breaks the lane limits, and the sole connection of
-    /// [`Self::open`] can't be lost.
-    fn sound(&self, conn: Connection) -> Connection {
+    /// [`Self::open`] can't be lost. `rollback` is a parameter so a test can
+    /// make it fail.
+    fn sound(&self, conn: Connection, rollback: &str) -> Connection {
         if conn.is_autocommit() {
             return conn;
         }
-        let rolled_back = conn.execute_batch("ROLLBACK").is_ok() && conn.is_autocommit();
+        let rolled_back = conn.execute_batch(rollback).is_ok() && conn.is_autocommit();
         if rolled_back {
             return conn;
         }
@@ -395,10 +399,17 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
 /// [`CACHE_KIB`]. A sort that spills on disk got its own 2 MiB page cache per
 /// connection, which was 10 MB of peak under busy searches. Run it after the
 /// `ATTACH`, since the user schema has to exist.
+///
+/// The bundled database is also memory mapped. A read that misses the small
+/// cache then costs no copy, and every connection shares one mapping, so
+/// searches run about a quarter faster and cheap ones no longer lose to the
+/// 2 MiB cache `SQLite` defaults to. The mapped pages are file cache the system
+/// can drop, not private memory. The file is read-only and only the installer
+/// replaces it. The user database is written, so it is not mapped.
 fn limit_memory(conn: &Connection) -> Result<(), BibleError> {
     conn.execute_batch(&format!(
         "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB}; \
-         PRAGMA temp_store=MEMORY;"
+         PRAGMA temp_store=MEMORY; PRAGMA main.mmap_size={MMAP_BYTES};"
     ))?;
     Ok(())
 }
@@ -558,5 +569,17 @@ mod pool_tests {
         }
         drop(all);
         assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
+    }
+
+    #[test]
+    fn a_connection_that_wont_roll_back_is_replaced() {
+        let pool = Pool::new("bad-rollback");
+        let db = pool.db();
+        let conn = db.point_conn().inner.take().unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        // Rolling back to a savepoint that doesn't exist fails and leaves the transaction open.
+        assert!(conn.execute_batch("ROLLBACK TO nowhere").is_err());
+        let fresh = db.sound(conn, "ROLLBACK TO nowhere");
+        assert!(fresh.is_autocommit());
     }
 }

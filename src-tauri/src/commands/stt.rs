@@ -13,6 +13,15 @@ use crate::events::{
 };
 use crate::state::{lock_or_recover, number_switch, ActiveTranslation, AppState};
 
+/// Session that last logged a word search failure. There is no path from
+/// detection errors to the island, so this is a warn log, once per session.
+static LAST_WORD_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// True the first time `session` fails, false for the repeats.
+fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
+    last.swap(session, Ordering::Relaxed) != session
+}
+
 /// [DIAG] Running counts of `AppState` lock contention on the direct-detection
 /// path. Direct detection runs inside `spawn_blocking` on every Final
 /// fragment, so a high contended count means workers are stalling.
@@ -1049,6 +1058,26 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
 }
 
+/// The live word search's rows. A failure is logged, at warn once per session.
+fn word_hits(
+    db: Option<Arc<hark_bible::BibleDb>>,
+    transcript: &str,
+    session: u64,
+) -> Vec<hark_bible::TieredBm25Result> {
+    match db.map(|db| db.search_verses_bm25_live(transcript, 10)) {
+        Some(Ok(rows)) => rows,
+        Some(Err(e)) if first_failure_this_session(&LAST_WORD_FAIL_SESSION, session) => {
+            log::warn!("[DET-SEMANTIC] Word search failed, using vectors only: {e}");
+            Vec::new()
+        }
+        Some(Err(e)) => {
+            log::debug!("[DET-SEMANTIC] Word search failed: {e}");
+            Vec::new()
+        }
+        None => Vec::new(),
+    }
+}
+
 /// Hybrid semantic detection, run once per complete sentence.
 ///
 /// 1. FTS5 phrase and AND tiers only. The OR tier matches almost any sentence,
@@ -1083,7 +1112,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
         let db = lock_or_recover(&managed).bible_db.clone();
-        db.and_then(|db| db.search_verses_bm25_live(transcript, 10).ok()).unwrap_or_default()
+        word_hits(db, transcript, live.session)
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
@@ -1557,6 +1586,14 @@ pub fn stop_transcription(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_search_failure_is_reported_once_per_session() {
+        let last = AtomicU64::new(u64::MAX);
+        assert!(first_failure_this_session(&last, 3));
+        assert!(!first_failure_this_session(&last, 3));
+        assert!(first_failure_this_session(&last, 4));
+    }
 
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))

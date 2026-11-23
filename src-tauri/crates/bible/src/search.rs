@@ -132,7 +132,9 @@ const OR_ROWS_PER_VERSE: usize = 8;
 
 /// Lowercase a word and drop the accents English Bible users type, so "Jésus"
 /// is looked up as "jesus", the way the FTS index (its `unicode61` tokenizer)
-/// stores it. Other letters stay as they are, which only costs a missed count.
+/// stores it. The table holds every accented letter in the shipped Bibles and
+/// hymnals (checked against their text). A letter outside it, such as "ř" in a
+/// user's hymnal, stays as it is, which only costs the planner a missed count.
 fn fold_word(word: &str) -> String {
     const ACCENTED: [(char, &str); 8] = [
         ('a', "àáâãäå"),
@@ -284,7 +286,11 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
     }
     let rare = rarest_words(counted);
     let words: Vec<String> = rare.iter().map(|(_, word)| word.clone()).collect();
-    Ok(OrPlan { pairs: or_pairs(&rare), groups: or_groups(&rare), words })
+    let groups = or_groups(&rare);
+    // One group ranks every match of every word, so its pool already holds the
+    // verses with two words, and the pair query would only repeat it.
+    let pairs = if groups.len() > 1 { or_pairs(&rare) } else { String::new() };
+    Ok(OrPlan { pairs, groups, words })
 }
 
 /// Which of `words` the verse text holds, one bit each. It splits and folds
@@ -302,8 +308,9 @@ fn word_mask(text: &str, words: &[String]) -> u16 {
 
 // ── SQL runner ──────────────────────────────────────────────────────
 
-/// Run a BM25-ranked FTS5 query across all English translations. Each row
-/// comes with the verse row's id, so the OR tier can fetch its text.
+/// Run a BM25-ranked FTS5 query across all English translations. With
+/// `with_text`, each row carries the verse text for the OR tier to score. Without
+/// it the text is left out, which lets an index answer the query on its own.
 #[expect(
     clippy::cast_possible_wrap,
     reason = "limit is a small page-size value that fits in i64"
@@ -312,19 +319,21 @@ fn run_fts_rows(
     conn: &Connection,
     fts_query: &str,
     limit: usize,
-) -> Result<Vec<(i64, Bm25Result)>, BibleError> {
+    with_text: bool,
+) -> Result<Vec<(String, Bm25Result)>, BibleError> {
     if fts_query.is_empty() {
         return Ok(vec![]);
     }
-    let mut stmt = conn.prepare_cached(
-        "SELECT bm25(verses_fts) as rank, v.book_number, v.book_name, v.chapter, v.verse, v.id \
+    let text = if with_text { "v.text" } else { "''" };
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT bm25(verses_fts) as rank, v.book_number, v.book_name, v.chapter, v.verse, {text} \
          FROM verses_fts fts \
          JOIN verses v ON v.rowid = fts.rowid \
          JOIN translations t ON v.translation_id = t.id \
          WHERE fts.text MATCH ?1 AND t.language = 'en' \
          ORDER BY rank \
-         LIMIT ?2",
-    )?;
+         LIMIT ?2"
+    ))?;
     let rows = stmt.query_map(
         rusqlite::params![fts_query, limit as i64],
         |row: &rusqlite::Row| {
@@ -348,7 +357,7 @@ fn run_fts_query(
     fts_query: &str,
     limit: usize,
 ) -> Result<Vec<Bm25Result>, BibleError> {
-    Ok(run_fts_rows(conn, fts_query, limit)?.into_iter().map(|(_, r)| r).collect())
+    Ok(run_fts_rows(conn, fts_query, limit, false)?.into_iter().map(|(_, r)| r).collect())
 }
 
 /// Deduplicate results by (`book_number`, chapter, verse) and keep the first one.
@@ -389,17 +398,12 @@ fn or_tier(
     // Pooled verses in first-found order, with the words they hold so far.
     let mut pool: Vec<(Bm25Result, u16)> = Vec::new();
     let mut at: HashMap<(i32, i32, i32), usize> = HashMap::new();
-    let mut text = conn.prepare_cached("SELECT text FROM verses WHERE id = ?1")?;
     let queries = Some(&plan.pairs).filter(|p| !p.is_empty()).into_iter().chain(&plan.groups);
     for or_q in queries {
         log::debug!("[FTS5-BM25] OR: {or_q:?}");
-        for (id, r) in run_fts_rows(conn, or_q, limit * OR_ROWS_PER_VERSE)? {
+        for (text, r) in run_fts_rows(conn, or_q, limit * OR_ROWS_PER_VERSE, true)? {
             let key = (r.book_number, r.chapter, r.verse);
-            let held = if plan.words.len() > 1 {
-                word_mask(&text.query_row([id], |row| row.get::<_, String>(0))?, &plan.words)
-            } else {
-                0
-            };
+            let held = if plan.words.len() > 1 { word_mask(&text, &plan.words) } else { 0 };
             if let Some(&i) = at.get(&key) {
                 pool[i].1 |= held;
             } else if seen.insert(key) {

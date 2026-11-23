@@ -208,6 +208,15 @@ pub struct SemanticSearchResult {
     pub similarity: f64,
 }
 
+/// What a search by meaning sends back. `words_failed` is set when the word
+/// search errored and only the vector hits are here, so the finder can say the
+/// list may be missing verses instead of passing it off as complete.
+#[derive(Serialize)]
+pub struct MeaningReply {
+    pub hits: Vec<SemanticSearchResult>,
+    pub words_failed: bool,
+}
+
 /// The worker that runs search by meaning. Embedding the query, the vector
 /// scan and BM25 can take a while, so they run off the main thread, and a
 /// newer query replaces one still waiting.
@@ -230,7 +239,7 @@ pub async fn semantic_search(
     query: String,
     limit: Option<usize>,
     translation_id: Option<i64>,
-) -> Result<Vec<SemanticSearchResult>, String> {
+) -> Result<MeaningReply, String> {
     let k = limit.unwrap_or(10);
     worker
         .0
@@ -247,7 +256,7 @@ fn search_by_meaning(
     query: &str,
     k: usize,
     translation_id: Option<i64>,
-) -> Result<Vec<SemanticSearchResult>, String> {
+) -> Result<MeaningReply, String> {
     // Lock the pipeline for vector search. This can be slow when ONNX runs.
     let vector_results = {
         let mut pipeline = lock_or_recover(pipeline_state);
@@ -268,7 +277,7 @@ fn meaning_hits(
     query: &str,
     k: usize,
     translation_id: Option<i64>,
-) -> Result<Vec<SemanticSearchResult>, String> {
+) -> Result<MeaningReply, String> {
     let (db, translation_id) = reach_bible(state, translation_id)?;
     rank_meaning_hits(&db, vector_results, query, k, translation_id)
 }
@@ -287,16 +296,16 @@ fn reach_bible(
 }
 
 /// Read the vector hits in the translation asked for and add the BM25 word hits.
-/// If the word search fails, the vector hits still go back. With none of those,
-/// the failure is the answer, so the finder says the search failed and not
-/// "Nothing found".
+/// If the word search fails, the vector hits still go back with `words_failed`
+/// set. With none of those, the failure is the answer, so the finder says the
+/// search failed and not "Nothing found".
 fn rank_meaning_hits(
     db: &BibleDb,
     vector_results: Vec<(i64, f64)>,
     query: &str,
     k: usize,
     translation_id: i64,
-) -> Result<Vec<SemanticSearchResult>, String> {
+) -> Result<MeaningReply, String> {
     // The embeddings cover one translation. Each hit is read again in the
     // translation asked for, and a verse that translation lacks is dropped.
     let mut results: Vec<SemanticSearchResult> = vector_results
@@ -317,6 +326,7 @@ fn rank_meaning_hits(
 
     // FTS5 BM25 searches every English translation. Hits are shown in the
     // translation asked for.
+    let mut words_failed = false;
     let fts_results = match db.search_verses_bm25(query, k) {
         Ok(found) => found,
         Err(e) => {
@@ -324,6 +334,7 @@ fn rank_meaning_hits(
             if results.is_empty() {
                 return Err(format!("Word search failed: {e}"));
             }
+            words_failed = true;
             Vec::new()
         }
     };
@@ -358,7 +369,7 @@ fn rank_meaning_hits(
     // Highest similarity first.
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
-    Ok(results)
+    Ok(MeaningReply { hits: results, words_failed })
 }
 
 /// Get reading mode status
@@ -480,12 +491,28 @@ mod tests {
         // A Bible switch heard now gets AppState at once.
         state.try_lock().expect("AppState is free while the search reads").active_translation_id = 2;
         drop(scan);
-        let hits = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let hits = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap().hits;
         assert_eq!(hits[0].verse_ref, "John 3:16");
         assert_eq!(hits[0].verse_text, "For God so loved the world (NIV)");
 
         // With no id given, the active translation is used.
-        let hits = meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, None).unwrap();
+        let hits = meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, None).unwrap().hits;
         assert_eq!(hits[0].verse_text, "For God so loved the world (NIV)");
+    }
+
+    #[test]
+    fn a_failed_word_search_is_flagged_when_vector_hits_still_come_back() {
+        // The fixture has no word index, so the word search errors.
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let kjv = db.get_verse(1, 43, 3, 16).unwrap().unwrap();
+        let reply = rank_meaning_hits(&db, vec![(kjv.id, 0.9)], "loved", 5, 1).unwrap();
+        assert_eq!(reply.hits.len(), 1);
+        assert!(reply.words_failed);
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["words_failed"], true);
+
+        // With nothing else to show, the failure is the answer.
+        let err = rank_meaning_hits(&db, vec![], "loved", 5, 1).err().expect("an error");
+        assert!(err.starts_with("Word search failed"), "{err}");
     }
 }

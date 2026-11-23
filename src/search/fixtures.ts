@@ -108,6 +108,7 @@ export async function answer(cmd: string, args: Record<string, unknown> = {}): P
     case "set_active_translation":
       return rustBible.apply(rustBible.number(), args.translationId as number)
     case "semantic_search":
+      return { hits: [], words_failed: false }
     case "list_hymnals":
       return []
     default:

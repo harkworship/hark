@@ -104,10 +104,13 @@ describe("search store", () => {
   it("adds verses found by meaning after the word hits in the Bible scope", async () => {
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
       cmd === "semantic_search"
-        ? [
-            { ...verse(43, 3, 16), verse_ref: "", verse_text: "dup", similarity: 1 },
-            { ...verse(43, 3, 17), verse_ref: "", verse_text: "meaning", similarity: 0.9 },
-          ]
+        ? {
+            hits: [
+              { ...verse(43, 3, 16), verse_ref: "", verse_text: "dup", similarity: 1 },
+              { ...verse(43, 3, 17), verse_ref: "", verse_text: "meaning", similarity: 0.9 },
+            ],
+            words_failed: false,
+          }
         : answer(cmd, args),
     )
     search.openFinder({ scope: "bible", query: "god so love" })
@@ -116,10 +119,28 @@ describe("search store", () => {
     expect(search.get().verses[1]!.text).toBe("meaning")
   })
 
+  it("flags a failed word search even when meaning hits came back", async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      cmd === "semantic_search"
+        ? {
+            hits: [{ ...verse(43, 3, 17), verse_ref: "", verse_text: "close", similarity: 0.8 }],
+            words_failed: true,
+          }
+        : answer(cmd, args),
+    )
+    search.openFinder({ scope: "bible", query: "lord is my shepard" })
+    await search.settle()
+    expect(search.get().verses.map((v) => v.text)).toEqual(["close"])
+    expect(search.get().failed).toBe(true)
+  })
+
   it("trusts meaning hits above the floor and skips the fuzzy match", async () => {
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
       cmd === "semantic_search"
-        ? [{ ...verse(43, 3, 17), verse_ref: "", verse_text: "close", similarity: 0.8 }]
+        ? {
+            hits: [{ ...verse(43, 3, 17), verse_ref: "", verse_text: "close", similarity: 0.8 }],
+            words_failed: false,
+          }
         : answer(cmd, args),
     )
     search.openFinder({ scope: "bible", query: "lord is my shepard" })
@@ -131,7 +152,12 @@ describe("search store", () => {
   it("runs the fuzzy match when meaning hits are weak, and puts its hits first", async () => {
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
       cmd === "semantic_search"
-        ? [{ ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: MEANING_FLOOR }]
+        ? {
+            hits: [
+              { ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: MEANING_FLOOR },
+            ],
+            words_failed: false,
+          }
         : answer(cmd, args),
     )
     fuzzy.mockResolvedValue([
@@ -146,7 +172,10 @@ describe("search store", () => {
   it("shows the weak meaning hits while the fuzzy match runs", async () => {
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
       cmd === "semantic_search"
-        ? [{ ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: 0.6 }]
+        ? {
+            hits: [{ ...verse(1, 1, 2), verse_ref: "", verse_text: "weak", similarity: 0.6 }],
+            words_failed: false,
+          }
         : answer(cmd, args),
     )
     let release!: () => void
