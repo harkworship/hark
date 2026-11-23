@@ -1257,6 +1257,23 @@ describe("backend events", () => {
     expect(mockWarn).toHaveBeenCalledTimes(2)
   })
 
+  it("replaces a repeated lost-speech notice and keeps a different one", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const running = transcription.session()
+    emit("stt_connected", null)
+    mockWarn.mockClear()
+
+    emit("stt_missed", "Hark fell behind on the audio.", running)
+    emit("stt_missed", "Hark fell behind on the audio.", running)
+    emit("stt_missed", "The last 4 seconds of speech weren't transcribed.", running)
+    const ids = mockWarn.mock.calls.map(([, options]) => options.id)
+    expect(ids[0]).toBe(ids[1])
+    expect(ids[2]).not.toBe(ids[0])
+  })
+
   it("keeps a stopped session's lost speech through stops that had nothing to stop", async () => {
     mockInvoke.mockResolvedValue(undefined)
     const { transcription, startEvents } = await load()

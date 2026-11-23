@@ -679,10 +679,15 @@ export function startTranscriptionEvents(): () => void {
     // Speech the provider could not transcribe. It says nothing about the
     // connection, so the status stays as it is. It comes after a stop too, so it
     // counts for the current session and the last few that stopped, however late. A mic
-    // test only shows words, so it says nothing.
+    // test only shows words, so it says nothing. A repeat of the same message from the same
+    // session replaces the one up, so an overflow told each minute doesn't stack.
     on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
       if (heardIn !== session && !ended.includes(heardIn)) return
-      if (!tests.has(heardIn)) notify.warn("Some speech wasn't transcribed", { detail: data })
+      if (tests.has(heardIn)) return
+      notify.warn("Some speech wasn't transcribed", {
+        detail: data,
+        id: `stt-missed-${heardIn}-${data}`,
+      })
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")

@@ -78,6 +78,8 @@ impl DeepgramRestClient {
         &self,
         pcm: Vec<u8>,
     ) -> Result<Option<TranscriptEvent>, SttError> {
+        // A call dropped while connecting leaves the flag set, so each call starts clear.
+        self.connecting.store(false, Ordering::Relaxed);
         let response = self
             .client
             .post(self.url.clone())
@@ -144,4 +146,35 @@ fn build(
         .map_err(|error| {
             SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn a_call_cut_off_on_a_pooled_connection_was_not_connecting() {
+        // One connection: the first call is answered and kept alive, the second never is.
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/listen", http.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = http.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf).await;
+            let body = r#"{"results":{"channels":[{"alternatives":[{"transcript":"hi"}]}]}}"#;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            stream.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+            let _ = stream.read(&mut buf).await;
+            std::future::pending::<()>().await;
+        });
+        let rest = DeepgramRestClient::with(&SttConfig::default(), &url, REQUEST_LIMIT).unwrap();
+        rest.transcribe(vec![0; 4]).await.unwrap();
+        // As a call dropped mid-connect earlier in the service leaves it.
+        rest.connecting.store(true, Ordering::Relaxed);
+        let cut = tokio::time::timeout(Duration::from_millis(300), rest.transcribe(vec![0; 4]));
+        assert!(cut.await.is_err(), "the second call should hang");
+        assert!(!rest.connecting(), "a cut-off pooled call reads as unreachable");
+    }
 }

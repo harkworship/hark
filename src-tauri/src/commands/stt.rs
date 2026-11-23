@@ -183,10 +183,13 @@ async fn wait_for_old_worker(
     }
 }
 
-/// What the operator hears when the speech channel overflowed. The advice fits the
-/// provider, since a slow internet link cannot be why Whisper fell behind.
-fn audio_behind(provider: &str) -> &'static str {
-    if provider == "whisper" {
+/// What the operator hears when speech was dropped. The advice fits the cause: a slow
+/// internet link cannot be why Whisper fell behind, or why Hark itself read the mic late.
+fn audio_behind(provider: &str, channel_full: bool) -> &'static str {
+    if !channel_full && provider != "whisper" {
+        "This computer fell behind on the audio and missed part of the sermon. If it \
+         happens again, close other programs."
+    } else if provider == "whisper" {
         // Whisper also reads nothing while it starts, so a start can lose speech too.
         "Whisper could not keep up with the audio and missed part of the sermon. It was \
          still starting, or this computer is too slow for this model. If it happens \
@@ -197,15 +200,25 @@ fn audio_behind(provider: &str) -> &'static str {
     }
 }
 
-/// How long the speech channel must go without an overflow before the next one is told
-/// again. A steady overflow is one notice, and a fresh one an hour on is not hidden.
+/// How long after one overflow notice the next can be told. A steady overflow is a notice
+/// a minute, so speech that keeps being lost keeps being said, without a flood.
 const OVERFLOW_QUIET: Duration = Duration::from_secs(60);
 
-/// Whether an overflow at `now` is news, given when the last one happened.
-fn overflow_is_news(last: &mut Option<Instant>, now: Instant) -> bool {
-    let news = last.is_none_or(|at| now.duration_since(at) >= OVERFLOW_QUIET);
-    *last = Some(now);
+/// Whether an overflow at `now` should be told, given when the last notice was.
+fn overflow_is_news(last_told: &mut Option<Instant>, now: Instant) -> bool {
+    let news = !matches!(*last_told, Some(at) if now.duration_since(at) < OVERFLOW_QUIET);
+    if news {
+        *last_told = Some(now);
+    }
     news
+}
+
+/// Whether the capture dropped frames before `at`. Its clock counts every frame it made,
+/// sent or not, so a jump means the fan-out fell behind and the capture's queue was full.
+fn capture_skipped(next_ms: &mut u64, at: u64) -> bool {
+    let skipped = at > *next_ms;
+    *next_ms = at + hark_audio::FRAME_MS;
+    skipped
 }
 
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
@@ -547,6 +560,7 @@ pub async fn start_transcription(
                 log::info!("Audio capture started on fanout thread");
 
                 let mut last_frame_at = Instant::now();
+                let mut next_ms = 0;
 
                 // Inner loop: pump frames until the device is lost or stop is requested.
                 loop {
@@ -600,19 +614,24 @@ pub async fn start_transcription(
                                 );
                             }
 
+                            let skipped = capture_skipped(&mut next_ms, frame.timestamp_ms);
                             let full = matches!(
                                 audio_send_tx.try_send(frame),
                                 Err(tokio::sync::mpsc::error::TrySendError::Full(_))
                             );
-                            if full && overflow_is_news(&mut last_overflow, Instant::now()) {
-                                log::warn!("[AUDIO] Speech channel full, dropping frames");
+                            let lost = full || skipped;
+                            if lost && overflow_is_news(&mut last_overflow, Instant::now()) {
+                                log::warn!(
+                                    "[AUDIO] Dropping frames (speech channel full: {full}, \
+                                     capture skipped: {skipped})"
+                                );
                                 // Lost speech, not a broken connection, so it is a
                                 // missed notice and leaves the status alone.
                                 emit_tagged(
                                     &fan_app,
                                     "stt_missed",
                                     session,
-                                    audio_behind(&fan_provider).to_string(),
+                                    audio_behind(&fan_provider, full).to_string(),
                                 );
                             }
                         }
@@ -1667,17 +1686,24 @@ mod tests {
     }
 
     #[test]
-    fn an_overflow_is_told_again_after_a_quiet_minute() {
+    fn an_overflow_is_told_at_most_once_a_minute() {
         let start = Instant::now();
         let mut last = None;
         assert!(overflow_is_news(&mut last, start));
-        // A steady overflow stays one notice, however long it lasts.
-        for second in 1..=180 {
-            let at = start + Duration::from_secs(second);
-            assert!(!overflow_is_news(&mut last, at), "told again at {second} s");
-        }
-        let later = start + Duration::from_secs(180 + 60);
-        assert!(overflow_is_news(&mut last, later), "a minute after the last is news");
+        // An overflow every 30 s for three minutes is told every minute, not just once.
+        let told: Vec<u64> = (1..=6)
+            .map(|n| n * 30)
+            .filter(|&second| overflow_is_news(&mut last, start + Duration::from_secs(second)))
+            .collect();
+        assert_eq!(told, [60, 120, 180]);
+    }
+
+    #[test]
+    fn a_jump_in_the_capture_clock_is_lost_speech() {
+        let mut next = 0;
+        let skipped: Vec<bool> =
+            [0, 20, 40, 100, 120].iter().map(|&at| capture_skipped(&mut next, at)).collect();
+        assert_eq!(skipped, [false, false, false, true, false]);
     }
 
     #[test]
@@ -2112,9 +2138,11 @@ mod tests {
 
     #[test]
     fn falling_behind_gives_advice_that_fits_the_provider() {
-        assert!(audio_behind("whisper").contains("close other programs"));
-        assert!(!audio_behind("whisper").contains("internet"));
-        assert!(audio_behind("deepgram").contains("internet"));
+        assert!(audio_behind("whisper", true).contains("close other programs"));
+        assert!(!audio_behind("whisper", false).contains("internet"));
+        assert!(audio_behind("deepgram", true).contains("internet"));
+        // The mic was read late, which the internet has nothing to do with.
+        assert!(!audio_behind("deepgram", false).contains("internet"));
     }
 
     #[test]
