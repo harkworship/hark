@@ -68,7 +68,7 @@ fn is_stop_word(word: &str) -> bool {
 /// at least 2 chars after cleaning. Live detection uses the count to decide
 /// whether a phrase match is long enough to be a real quote.
 pub fn significant_word_count(text: &str) -> usize {
-    text.split_whitespace()
+    words(text)
         .map(clean_word)
         .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
         .count()
@@ -82,8 +82,17 @@ fn straight(c: char) -> char {
     if c == '\u{2019}' || c == '\u{2018}' { '\'' } else { c }
 }
 
-/// Old elisions whose leading apostrophe belongs to the word.
-const ELISIONS: [&str; 6] = ["tis", "twas", "twere", "twill", "em", "neath"];
+/// Elisions whose leading apostrophe belongs to the word. Each is dropped
+/// like a contraction, since "'cause" required as "cause" misses the verse.
+const ELISIONS: [&str; 10] =
+    ["tis", "twas", "twere", "twill", "em", "neath", "cause", "til", "bout", "gainst"];
+
+/// Words split on spaces and dashes, as the index's tokenizer splits them, so
+/// "bread—of" is two words and not "breadof".
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '-' | '\u{2013}' | '\u{2014}'))
+        .filter(|w| !w.is_empty())
+}
 
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
 /// Quote marks around a word go too, so ‘It’s and spirit’ read as It's and
@@ -101,7 +110,9 @@ fn clean_word(w: &str) -> String {
 /// Exact phrase match. Wraps the whole input in double quotes.
 /// `"Follow peace with all men"` matches only verses containing that exact sequence.
 fn build_phrase_query(input: &str) -> String {
-    let cleaned: String = input
+    let cleaned: String = words(input)
+        .collect::<Vec<_>>()
+        .join(" ")
         .chars()
         .map(straight)
         .filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '\'')
@@ -145,8 +156,7 @@ fn is_contraction(word: &str) -> bool {
 /// matches them, and here they are too common to narrow anything. Capped at 12
 /// terms so long text doesn't produce slow queries.
 fn build_and_query(input: &str) -> String {
-    let tokens: Vec<String> = input
-        .split_whitespace()
+    let tokens: Vec<String> = words(input)
         .map(clean_word)
         .filter(|w| w.len() >= 2 && !is_stop_word(w) && !is_contraction(w))
         .take(12)
@@ -202,18 +212,25 @@ fn fold_word(word: &str) -> String {
 }
 
 /// The OR tier's candidate words: no stop words, at least 3 chars, accents
-/// folded, at most [`OR_WORDS_COUNTED`]. The tokenizer splits on apostrophes,
-/// so "It's" counts as "It".
+/// folded, at most [`OR_WORDS_COUNTED`]. The tokenizer splits on apostrophes.
+/// A contraction keeps its first part ("where's" is "where"), except a negation,
+/// whose "don" or "isn" no verse means. Any other word keeps its longest part:
+/// "God's" is "god" and "l'Éternel" is "eternel".
 fn or_words(input: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    for w in input.split_whitespace().map(clean_word) {
-        let w = fold_word(w.split('\'').next().unwrap_or_default());
-        if w.len() >= 3 && !is_stop_word(&w) && !words.contains(&w) {
-            words.push(w);
+    let mut found: Vec<String> = Vec::new();
+    for w in words(input).map(clean_word).filter(|w| !w.to_lowercase().ends_with("n't")) {
+        let part = if is_contraction(&w) {
+            w.split('\'').next()
+        } else {
+            w.split('\'').max_by_key(|part| part.chars().count())
+        };
+        let w = fold_word(part.unwrap_or_default());
+        if w.len() >= 3 && !is_stop_word(&w) && !found.contains(&w) {
+            found.push(w);
         }
     }
-    words.truncate(OR_WORDS_COUNTED);
-    words
+    found.truncate(OR_WORDS_COUNTED);
+    found
 }
 
 /// The words worth searching, rarest first and at most [`OR_WORDS_USED`].
@@ -785,6 +802,37 @@ mod tests {
             or_words("It's a new creature Old things are passed away, old things"),
             ["new", "creature", "old", "things", "passed", "away"]
         );
+    }
+
+    #[test]
+    fn or_words_leave_out_negations_and_keep_the_word_part() {
+        assert_eq!(
+            or_words("don't didn't where's let's God's l'Éternel dell'anima o'er"),
+            ["where", "let", "god", "eternel", "anima"]
+        );
+    }
+
+    #[test]
+    fn spoken_elisions_read_like_the_sentence_without_them() {
+        for (spoken, plain) in [
+            ("'cause the Lord is my shepherd and my guide", "the Lord is my shepherd and my guide"),
+            ("'Til we all come in the unity of the faith", "we all come in the unity of the faith"),
+            ("‘bout the love of God", "the love of God"),
+            ("'gainst the wiles of the devil", "the wiles of the devil"),
+        ] {
+            assert_eq!(build_and_query(spoken), build_and_query(plain), "{spoken}");
+            assert_eq!(or_words(spoken), or_words(plain), "{spoken}");
+            assert_eq!(significant_word_count(spoken), significant_word_count(plain), "{spoken}");
+        }
+    }
+
+    #[test]
+    fn dashes_split_words_as_the_index_does() {
+        assert_eq!(build_and_query("Peres—your kingdom"), build_and_query("Peres your kingdom"));
+        assert_eq!(build_and_query("well-pleased"), "\"well\" \"pleased\"");
+        assert_eq!(or_words("bread–of life"), ["bread", "life"]);
+        assert_eq!(significant_word_count("Peres—your kingdom"), 2);
+        assert_eq!(build_phrase_query("bread—of life"), "\"bread of life\"");
     }
 
     #[test]
