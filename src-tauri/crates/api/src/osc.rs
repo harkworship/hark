@@ -140,7 +140,7 @@ where
     let thread = std::thread::Builder::new()
         .name("osc-listener".into())
         .spawn(move || {
-            log::info!("OSC listener started on {bind_addr} (port {bound_port})");
+            log::info!("OSC listener started on {local}");
 
             let mut buf = [0u8; 4096];
 
@@ -174,7 +174,7 @@ where
                 handle_packet(&packet, &*sink, &thread_active);
             }
 
-            log::info!("OSC listener on {bind_addr} stopped");
+            log::info!("OSC listener on {local} stopped");
         })
         .map_err(|e| CommandError::Server(format!("Failed to spawn OSC thread: {e}")))?;
 
