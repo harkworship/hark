@@ -32,8 +32,6 @@ pub enum TranscriptEvent {
 pub struct SttConfig {
     pub api_key: String,
     pub model: String,
-    pub sample_rate: u32,
-    pub encoding: String,
     pub language: Option<String>,
 }
 
@@ -42,8 +40,6 @@ impl Default for SttConfig {
         Self {
             api_key: String::new(),
             model: "nova-3".to_string(),
-            sample_rate: 16000,
-            encoding: "linear16".to_string(),
             language: None,
         }
     }

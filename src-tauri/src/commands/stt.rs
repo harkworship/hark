@@ -331,7 +331,7 @@ pub async fn start_transcription(
     let provider_name = provider.as_deref().unwrap_or("deepgram");
 
     // ── 2. Build the STT provider ───────────────────────────────────────
-    let stt_provider: Box<dyn SttProvider> = match provider_name {
+    let stt_provider = match provider_name {
         #[cfg(feature = "whisper")]
         "whisper" => {
             use crate::commands::whisper_model;
@@ -361,7 +361,7 @@ pub async fn start_transcription(
                 app_state.whisper_device = provider.device_label().to_string();
             }
             log::info!("Whisper device: {}", provider.device_label());
-            Box::new(provider)
+            SttProvider::Whisper(provider)
         }
         #[cfg(not(feature = "whisper"))]
         "whisper" => {
@@ -386,8 +386,7 @@ pub async fn start_transcription(
             }
 
             log::info!(
-                "Starting Deepgram transcription: api_key={}..., device_id={device_id:?}, gain={gain:?}",
-                truncate_safe(&resolved_api_key, 8)
+                "Starting Deepgram transcription: device_id={device_id:?}, gain={gain:?}"
             );
 
             {
@@ -398,12 +397,10 @@ pub async fn start_transcription(
             let stt_config = SttConfig {
                 api_key: resolved_api_key,
                 model: "nova-3".to_string(),
-                sample_rate: 16_000,
-                encoding: "linear16".to_string(),
                 language: None,
             };
 
-            Box::new(DeepgramClient::new(stt_config))
+            SttProvider::Deepgram(DeepgramClient::new(stt_config))
         }
     };
 
@@ -415,7 +412,7 @@ pub async fn start_transcription(
     }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
-    let (audio_send_tx, audio_send_rx) = crossbeam_channel::bounded::<Vec<i16>>(64);
+    let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(128);
 
     // ── 4. Audio capture and fan-out thread ─────────────────────────────
     // cpal's `Stream` inside `AudioCapture` is !Send, so it has to be created
@@ -444,7 +441,6 @@ pub async fn start_transcription(
 
                 let config = AudioConfig {
                     device_id: device_id.clone(),
-                    sample_rate: 16_000,
                     gain: mic_gain.clone(),
                 };
 
@@ -532,7 +528,7 @@ pub async fn start_transcription(
                                 );
                             }
 
-                            let _ = audio_send_tx.try_send(frame.samples);
+                            let _ = audio_send_tx.try_send(frame);
                         }
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
@@ -779,8 +775,8 @@ pub async fn start_transcription(
 
                                 // Semantic path: collect fragments into full sentences. A sentence flushes
                                 // on end punctuation, on the provider's speech_final, or on the 1s interval
-                                // tick below. Whisper sets speech_final on every Final, so each of its
-                                // utterances flushes at once.
+                                // tick below. A mid-utterance Whisper cut lets direct detection run
+                                // without forcing a sentence boundary for semantic detection.
                                 if let Some(sentence) = sentence_buffer.append(&transcript) {
                                     send_sentence(
                                         &semantic_tx,

@@ -23,4 +23,7 @@ pub enum SttError {
 
     #[error("{0}")]
     ModelLoadFailed(String),
+
+    #[error("Whisper worker failed: {0}")]
+    WorkerFailed(String),
 }

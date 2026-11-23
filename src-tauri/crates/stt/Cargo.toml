@@ -12,15 +12,14 @@ serde_json.workspace = true
 log.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
-reqwest = { version = "0.12", features = ["json", "stream"], optional = true }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 url = "2"
 futures-util = "0.3"
-crossbeam-channel = "0.5"
-async-trait = "0.1"
+fastrand = "2"
 
 # Whisper local STT (optional)
-hark-audio = { path = "../audio", optional = true }
+hark-audio = { path = "../audio" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal", "raw-api"], optional = true }
@@ -29,7 +28,5 @@ whisper-rs = { version = "0.16", features = ["metal", "raw-api"], optional = tru
 whisper-rs = { version = "0.16", features = ["raw-api"], optional = true }
 
 [features]
-default = ["rest-fallback"]
-rest-fallback = ["reqwest"]
-whisper = ["dep:whisper-rs", "hark-audio"]
+whisper = ["dep:whisper-rs"]
 vulkan = ["whisper", "whisper-rs/vulkan"]
