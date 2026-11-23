@@ -3,6 +3,8 @@ import type { DeviceInfo, AudioLevel } from "@/types"
 
 interface AudioState {
   devices: DeviceInfo[]
+  /** The mic list has been read at least once, so an empty one means no mics. */
+  listed: boolean
   selectedDeviceId: string | null
   isCapturing: boolean
   gain: number
@@ -19,13 +21,14 @@ interface AudioState {
 
 export const useAudioStore = create<AudioState>((set) => ({
   devices: [],
+  listed: false,
   selectedDeviceId: null,
   isCapturing: false,
   gain: 1.0,
   level: { rms: 0, peak: 0 },
   sourceLost: false,
 
-  setDevices: (devices) => set({ devices }),
+  setDevices: (devices) => set({ devices, listed: true }),
   selectDevice: (selectedDeviceId) => set({ selectedDeviceId }),
   setCapturing: (isCapturing) => set({ isCapturing }),
   setGain: (gain) => set({ gain }),

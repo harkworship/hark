@@ -167,7 +167,8 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
       return {
         ...next,
         preview: { at: cued.at, part },
-        movedAt: null,
+        // Like the desk, a quick Show still waits unless Preview really changed.
+        movedAt: part === cued.part ? p.movedAt : null,
         said: `${item.parts[part]} in Preview.`,
       }
     }
@@ -191,8 +192,8 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
     case "prevItem":
     case "nextItem": {
       // Preview empties only after the last item, which stays the row chosen,
-      // so Previous item cues the one before it, like the desk.
-      if (!cued && key === "nextItem") return { ...next, said: "That was the last item." }
+      // so Previous item cues the one before it and Next item cues it again,
+      // like the desk.
       const from = cued?.at ?? SCHEDULE.length - 1
       const at = clamp(from + (key === "nextItem" ? 1 : -1), SCHEDULE.length - 1)
       return {

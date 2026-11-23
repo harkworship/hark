@@ -19,10 +19,13 @@ export function systemDefault(devices: DeviceInfo[]): string | undefined {
 export function useMicChoices() {
   const devices = useAudioStore((s) => s.devices)
   const lost = useAudioStore((s) => s.sourceLost)
+  const listed = useAudioStore((s) => s.listed)
   const deviceId = useSettingsStore((s) => s.audioDeviceId)
   const setDeviceId = useSettingsStore((s) => s.setAudioDeviceId)
   const missing =
-    deviceId !== null && (devices.length > 0 || lost) && !devices.some((d) => d.id === deviceId)
+    deviceId !== null &&
+    (devices.length > 0 || listed || lost) &&
+    !devices.some((d) => d.id === deviceId)
   return {
     devices,
     lost,

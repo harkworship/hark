@@ -132,7 +132,7 @@ beforeEach(() => {
     return Promise.resolve(null)
   }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
-  useAudioStore.setState({ sourceLost: false })
+  useAudioStore.setState({ sourceLost: false, listed: false })
   useSettingsStore.setState({
     setupDone: false,
     tourOffered: false,
@@ -296,6 +296,16 @@ describe("first launch setup", () => {
       "Mono · 48 kHz",
     )
     useAudioStore.setState({ devices: [] })
+  })
+
+  it("says the saved mic is gone when the list comes back empty", () => {
+    act(() => useSettingsStore.setState({ audioDeviceId: "usb-1" }))
+    act(() => useAudioStore.getState().setDevices([]))
+    toMic()
+    const card = host.querySelector('[data-slot="first-launch-card"]')!
+    expect(card.textContent).toContain("usb-1")
+    expect(card.textContent).toContain("Not found")
+    act(() => useSettingsStore.setState({ audioDeviceId: null }))
   })
 
   it("looks for mics again", () => {

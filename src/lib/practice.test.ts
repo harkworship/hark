@@ -73,7 +73,7 @@ describe("the practice on the Keys step", () => {
     expect(last.said).toBe(`${SCHEDULE[2].parts[0]} is on the practice screen.`)
     expect(press(last, "take", 9000).said).toBe("Preview is empty. Cue an item first.")
     expect(press(last, "prevItem").preview).toEqual({ at: SCHEDULE.length - 2, part: 0 })
-    expect(press(last, "nextItem").preview).toBeNull()
+    expect(press(last, "nextItem").preview).toEqual({ at: SCHEDULE.length - 1, part: 0 })
   })
 
   it("holds a quick second Show while Preview settles, like the desk", () => {
@@ -82,6 +82,9 @@ describe("the practice on the Keys step", () => {
     expect(screenPart(quick)).toBe("Psalm 23:1")
     expect(quick.said).toBe("Preview just moved on. Check it, then Show it.")
     expect(screenPart(press(once, "take", 2000))).toBe("John 3:16")
+    // A step that can't move Preview doesn't count as a new look.
+    const still = press(once, "prevSlide", 1050)
+    expect(press(still, "take", 1100).said).toBe("Preview just moved on. Check it, then Show it.")
   })
 
   it("cues the next and previous item from the start of it", () => {
