@@ -12,13 +12,14 @@
 //! Every command here runs off the main thread (`async`) and takes the
 //! database out of `AppState` before it reads, as the Bible commands do. A
 //! read that waits behind a slow Bible search then blocks neither the window
-//! nor anything else that needs `AppState`.
+//! nor anything else that needs `AppState`. The finder's queries, which can
+//! wait behind detection's searches, run on a blocking thread too.
 
 use std::sync::Mutex;
 
 use tauri::State;
 
-use crate::state::{bible_db, AppState};
+use crate::state::{bible_db, off_workers, AppState};
 use serde::Serialize;
 
 use hark_bible::{HymnalInfo, Song, SongSummary};
@@ -35,15 +36,14 @@ pub fn list_hymnals(
 ///
 /// `hymnal = Some(slug)` limits the list to that hymnal. `hymnal = None`
 /// covers every hymnal, ordered by hymnal and then number.
-#[tauri::command(async)]
-pub fn list_songs(
+#[tauri::command]
+pub async fn list_songs(
     state: State<'_, Mutex<AppState>>,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    bible_db(&state)?
-        .list_songs(hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    off_workers(move || db.list_songs(hymnal.as_deref(), limit)).await
 }
 
 /// Fetch one song with all of its sections.
@@ -117,17 +117,18 @@ pub struct SongHit {
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
 /// Runs off the main thread, so a Take pressed while the finder types never
 /// waits behind a query.
-#[tauri::command(async)]
-pub fn find_songs(
+#[tauri::command]
+pub async fn find_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongHit>, String> {
     let db = bible_db(&state)?;
-    let (found, previews) = db
-        .search_songs_with_previews(&query, hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())?;
+    let (found, previews) = off_workers(move || {
+        db.search_songs_with_previews(&query, hymnal.as_deref(), limit)
+    })
+    .await?;
     let previews = previews.map_err(|e| e.to_string())?;
     let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
         previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();

@@ -13,6 +13,21 @@ pub fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Run a database query on a blocking thread. A search can wait for a
+/// connection while an import holds the long lane, and that wait on an async
+/// worker would stall everything else async: an i3 has only four of them.
+pub async fn off_workers<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| {
+            log::error!("[DB] A query stopped unexpectedly ({e})");
+            "The search stopped unexpectedly. Try again.".to_string()
+        })?
+        .map_err(|e| e.to_string())
+}
+
 /// The Bible database, taken out so the caller reads it after the lock is
 /// released. A slow query then holds only the database, not `AppState`.
 pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
@@ -121,6 +136,41 @@ impl AppState {
 mod tests {
     use super::{lock_or_recover, AppState};
     use std::sync::Mutex;
+
+    #[test]
+    fn a_query_waiting_for_a_connection_leaves_the_async_worker_free() {
+        use std::time::{Duration, Instant};
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let db = std::sync::Arc::new(db);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        std::thread::scope(|s| {
+                // Every connection is out, as during an import and two searches.
+            let (held_tx, held_rx) = std::sync::mpsc::channel();
+            let holder = &db;
+            s.spawn(move || {
+                let held = holder.hold_connection();
+                held_tx.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(600));
+                drop(held);
+            });
+            held_rx.recv().unwrap();
+            let query_db = std::sync::Arc::clone(&db);
+            runtime.block_on(async {
+                let search = tokio::spawn(super::off_workers(move || {
+                    query_db.load_translation_verses_for_search(1)
+                }));
+                // The only async worker runs other work while the search waits.
+                let started = Instant::now();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                assert!(started.elapsed() < Duration::from_millis(300));
+                assert!(!search.is_finished(), "The search can't run until a connection frees");
+                assert_eq!(search.await.unwrap().unwrap().len(), 1);
+            });
+        });
+    }
 
     #[test]
     fn app_state_number_hymnal_default_is_sda() {
