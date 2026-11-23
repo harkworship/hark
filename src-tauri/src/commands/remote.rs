@@ -46,7 +46,7 @@ impl CommandSink for TauriSink {
     fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError> {
         // A confidence fader sends about 50 a second, and info lines would
         // rotate the service's earlier errors out of the log file.
-        if event == "remote:confidence" {
+        if event == hark_api::command::CONFIDENCE_EVENT {
             log::debug!("Remote control: {event}");
         } else {
             log::info!("Remote control: {event}");

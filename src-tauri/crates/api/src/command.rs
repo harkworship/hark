@@ -18,6 +18,10 @@ pub enum RemoteCommand {
     OnAir(bool),
 }
 
+/// The confidence fader's event. The app logs it quietly, as a fader sends
+/// about 50 a second.
+pub const CONFIDENCE_EVENT: &str = "remote:confidence";
+
 impl RemoteCommand {
     /// The frontend event this command becomes, and its JSON payload.
     ///
@@ -37,7 +41,7 @@ impl RemoteCommand {
                 ("remote:on_air", serde_json::json!({ "active": active }).to_string())
             }
             Self::Confidence(value) if value.is_finite() => (
-                "remote:confidence",
+                CONFIDENCE_EVENT,
                 serde_json::json!({ "value": value.clamp(0.0, 1.0) }).to_string(),
             ),
             Self::Confidence(value) => {

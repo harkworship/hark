@@ -49,12 +49,14 @@ impl OscHandle {
             };
             // Nonblocking, so a full send buffer can't hold up the switch. If
             // the wake is lost, the read timeout still ends the thread.
-            if let Ok(socket) = UdpSocket::bind(from) {
-                if socket.set_nonblocking(true).is_ok() {
-                    if let Err(e) = socket.send_to(&[], self.wake) {
-                        log::debug!("OSC wake to {} failed: {e}", self.wake);
-                    }
-                }
+            // A lost wake makes the stop take a second, so it's worth a warn.
+            // It fires at most once per stop.
+            let sent = UdpSocket::bind(from).and_then(|socket| {
+                socket.set_nonblocking(true)?;
+                socket.send_to(&[], self.wake)
+            });
+            if let Err(e) = sent {
+                log::warn!("OSC wake to {} failed: {e}", self.wake);
             }
             let _ = handle.join();
         }
@@ -257,11 +259,14 @@ mod tests {
         // On every interface, as the app binds, so the wake goes via loopback.
         let hosts =
             ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"];
+        let ipv6 = UdpSocket::bind("[::1]:0").is_ok();
         for host in hosts {
             let config = OscConfig { port: 0, host: host.into() };
             let Ok(mut result) = start_osc_listener(config, Arc::new(MockSink::new())) else {
-                // No IPv6 on this machine.
-                assert!(host.starts_with('['), "bind {host}");
+                // Skip only with no IPv6 at all, or a mapped address on Windows,
+                // where a v6 socket is v6-only so it can't bind one.
+                let mapped = host.starts_with("[::ffff:");
+                assert!(!ipv6 || (mapped && cfg!(windows)), "bind {host}");
                 continue;
             };
             // Let the thread reach its blocking recv.
