@@ -55,6 +55,8 @@ interface SetupState {
   from: number
   /** The first verse Hark detected in Try it. */
   found: DetectionResult | null
+  /** The found verse is on the practice screen. A later one doesn't replace it. */
+  shown: boolean
   /** The session Try it started, so only that one is stopped on the way out. */
   origin: number | null
   /** The Bible the library step is switching to. Continue waits for it. */
@@ -78,6 +80,7 @@ const START: SetupState = {
   since: 0,
   from: 0,
   found: null,
+  shown: false,
   origin: null,
   switchingBible: null,
   bibleFailed: null,
@@ -172,14 +175,16 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
         : whisper
           ? NO_MODEL
           : NO_ANSWER
+  // Hidden before the answer, the card had let go of the engine's failures,
+  // so the engine said this one. A timeout the engine never says.
+  const said = answer !== "late" && useSetup.getState().hidden
   // Only the session Setup started. One the operator started since, from the
   // island say, is theirs.
   if (useTranscriptStore.getState().isTranscribing && transcription.origin() === origin) {
     await transcription.stop()
   }
-  // The card is hidden, so nobody reads the reason there. The engine says the
-  // other failures itself once the card lets go of them (see `hide`).
-  if (answer === "late" && useSetup.getState().hidden) {
+  // The card is hidden, so nobody reads the reason there.
+  if (!said && useSetup.getState().hidden) {
     notify.error("Hark did not start listening", { detail: why })
   }
   return why
@@ -290,7 +295,7 @@ let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
-  if (s.stage !== "try" || s.found?.verse_text || s.since === 0) return
+  if (s.stage !== "try" || s.shown || s.found?.verse_text || s.since === 0) return
   const found = firstHeard()
   if (found && found !== s.found) setFound(found)
 })
@@ -315,9 +320,12 @@ function setFound(found: DetectionResult | null): void {
   )
 }
 
-/** A verse found with words stays. One without gives way to a better one. */
+/**
+ * A verse found with words stays, and so does one already shown. One without
+ * words gives way to a better one.
+ */
 const kept = (found: DetectionResult | null) =>
-  found?.verse_text ? found : (firstHeard() ?? found)
+  found?.verse_text || useSetup.getState().shown ? found : (firstHeard() ?? found)
 
 /** Whether the session listening now is the one this start made. */
 const ours = (made: number) =>
@@ -434,6 +442,7 @@ export const setup = {
         waitingForModel: false,
         error: null,
         found: null,
+        shown: false,
       })
     }
     const patch: Partial<SetupState> = { stage, choosingMic: stage === "mic" }
@@ -499,7 +508,7 @@ export const setup = {
       return
     }
     const mine = ++attempt
-    useSetup.setState({ starting: true, listening: false, error: null, found: null })
+    useSetup.setState({ starting: true, listening: false, error: null, found: null, shown: false })
     while (inflight) await inflight
     if (mine !== attempt) return
     const run = startTry(mine)

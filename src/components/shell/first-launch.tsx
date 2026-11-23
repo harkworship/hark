@@ -1406,7 +1406,7 @@ function Found() {
     (s) => s.translations.find((t) => t.id === found?.translation_id)?.title,
   )
   // Practice only: Show here changes nothing but this box.
-  const [shown, setShown] = useState(false)
+  const shown = useSetup((s) => s.shown)
   return (
     <div className="grid min-h-0 grid-cols-[minmax(0,220px)_minmax(0,1fr)] gap-6 short:gap-4">
       <section
@@ -1428,7 +1428,7 @@ function Found() {
               variant="secondary"
               className="mt-auto self-start"
               disabled={shown}
-              onClick={() => setShown(true)}
+              onClick={() => useSetup.setState({ shown: true })}
             >
               <PlayIcon />
               {shown ? "Shown" : "Show"}

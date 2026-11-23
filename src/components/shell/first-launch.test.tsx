@@ -1031,6 +1031,27 @@ describe("first launch setup", () => {
       )
     })
 
+    it("keeps the verse shown on the practice screen when another is heard", async () => {
+      await toTry()
+      const usual = invoke.getMockImplementation()!
+      invoke.mockImplementation((c: string) =>
+        c === "get_verse" ? new Promise(() => {}) : usual(c),
+      )
+      try {
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        )
+        act(() => button("Show")!.click())
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+        )
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain("John 3:16")
+      expect(button("Shown")!.disabled).toBe(true)
+    })
+
     it("starts practice so a spoken Bible switch changes nothing", async () => {
       await toTry()
       const args = () =>
@@ -1531,6 +1552,28 @@ describe("first launch setup", () => {
     const errors = island.get().errors
     expect(errors).toHaveLength(1)
     expect(errors[0]).toMatchObject({ title: "Could not start transcription", detail: "HTTP 401" })
+  })
+
+  it("says on the island why Try it failed when Skip comes while it stops", async () => {
+    starts.next = () => Promise.resolve(null)
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    const usual = invoke.getMockImplementation()!
+    let stop: () => void = () => {}
+    invoke.mockImplementation((c: string) =>
+      c === "stop_transcription" ? new Promise((ok) => (stop = () => ok(null))) : usual(c),
+    )
+    try {
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => stop())
+      await act(async () => Promise.resolve())
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0].detail).toContain("microphone")
   })
 
   it("stops and says so when the speech service never answers", async () => {
