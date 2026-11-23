@@ -23,7 +23,7 @@ import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
-import { chooseTranslation } from "@/engine/translation"
+import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
 import { bibleActions } from "@/hooks/use-bible"
 import { songActions } from "@/hooks/use-songs"
 import {
@@ -893,13 +893,25 @@ function LibraryStep() {
   const [switching, setSwitching] = useState<number | null>(null)
   const [failed, setFailed] = useState<{ id: number; why: string } | null>(null)
   // Only the latest pick speaks: an older one that fails late is old news.
+  // Once this step is gone, the island says it instead.
   const latest = useRef(0)
+  const shown = useRef(true)
+  useEffect(() => {
+    shown.current = true
+    return () => {
+      shown.current = false
+    }
+  }, [])
   const choose = (id: number) => {
     const pick = ++latest.current
     setSwitching(id)
     setFailed(null)
     void chooseTranslation(id, true).then((why) => {
       if (pick !== latest.current) return
+      if (!shown.current) {
+        if (why) sayBibleFailed(why)
+        return
+      }
       setSwitching(null)
       if (why) setFailed({ id, why })
     })
@@ -1094,6 +1106,7 @@ function KeysStep() {
 
   const next = TILES.find((t) => !p.tried.has(t))
   const onScreen = screenPart(p)
+  const cuedName = previewPart(p)
   return (
     <Layout
       n={4}
@@ -1123,7 +1136,12 @@ function KeysStep() {
               </p>
             </div>
             <div className="flex shrink-0 gap-3">
-              <Monitor slot="practice-preview" label="Preview" text={previewPart(p)} />
+              <Monitor
+                slot="practice-preview"
+                label="Preview"
+                text={cuedName ?? "Nothing cued"}
+                dim={cuedName === null}
+              />
               <Monitor
                 slot="practice-screen"
                 label="Practice screen"

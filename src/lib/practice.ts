@@ -1,3 +1,4 @@
+import { SETTLE_MS } from "@/engine/island"
 import type { ActionId } from "@/lib/hotkeys"
 
 /**
@@ -54,8 +55,10 @@ interface Showing {
 }
 
 export interface Practice {
-  /** In Preview, from the pretend schedule. */
-  preview: { at: number; part: number }
+  /** In Preview, from the pretend schedule, or null once the last item was shown. */
+  preview: { at: number; part: number } | null
+  /** When Show last moved Preview on, so a quick second press waits, like the desk. */
+  movedAt: number | null
   /** On the practice screen, or null when nothing has been shown. */
   screen: Showing | null
   blank: boolean
@@ -66,6 +69,7 @@ export interface Practice {
 
 export const START: Practice = {
   preview: { at: 0, part: 0 },
+  movedAt: null,
   screen: { item: SCHEDULE[1], part: 0 },
   blank: false,
   tried: new Set(),
@@ -93,9 +97,9 @@ const TILE_OF: Partial<Record<PracticeKey, Tile>> = {
   openLibrary: "openLibrary",
 }
 
-/** The part in Preview, by name. */
-export function previewPart(p: Practice): string {
-  return SCHEDULE[p.preview.at].parts[p.preview.part]
+/** The part in Preview, by name, or null when Preview is empty. */
+export function previewPart(p: Practice): string | null {
+  return p.preview ? SCHEDULE[p.preview.at].parts[p.preview.part] : null
 }
 
 /** The part on the practice screen, by name, or null when there is none. */
@@ -108,7 +112,7 @@ function clamp(n: number, hi: number): number {
 }
 
 /** What a key does on the Keys step. Keys it doesn't use change nothing. */
-export function press(p: Practice, key: PracticeKey): Practice {
+export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice {
   const tile = TILE_OF[key]
   if (!tile) {
     if (key === "help") return { ...p, said: "In Hark, ? shows every key." }
@@ -116,15 +120,26 @@ export function press(p: Practice, key: PracticeKey): Practice {
   }
   const tried = p.tried.has(tile) ? p.tried : new Set(p.tried).add(tile)
   const next = { ...p, tried }
-  const item = SCHEDULE[p.preview.at]
+  const cued = p.preview
   switch (key) {
     case "take": {
+      if (!cued) return { ...next, said: "Preview is empty. Cue an item first." }
+      if (p.movedAt !== null && now - p.movedAt < SETTLE_MS) {
+        return { ...next, said: "Preview just moved on. Check it, then Show it." }
+      }
       // Like the real desk, Preview moves on to the next item once its part
-      // is shown. After the last item it stays.
+      // is shown, and empties after the last one.
       const name = previewPart(p)
-      const at = p.preview.at + 1
-      const shown = { ...next, screen: { item, part: p.preview.part }, blank: false }
-      if (at >= SCHEDULE.length) return { ...shown, said: `${name} is on the practice screen.` }
+      const at = cued.at + 1
+      const shown = {
+        ...next,
+        screen: { item: SCHEDULE[cued.at], part: cued.part },
+        blank: false,
+        movedAt: now,
+      }
+      if (at >= SCHEDULE.length) {
+        return { ...shown, preview: null, said: `${name} is on the practice screen.` }
+      }
       return {
         ...shown,
         preview: { at, part: 0 },
@@ -146,10 +161,13 @@ export function press(p: Practice, key: PracticeKey): Practice {
       }
     case "prevSlide":
     case "nextSlide": {
-      const part = clamp(p.preview.part + (key === "nextSlide" ? 1 : -1), item.parts.length - 1)
+      if (!cued) return { ...next, said: "Preview is empty." }
+      const item = SCHEDULE[cued.at]
+      const part = clamp(cued.part + (key === "nextSlide" ? 1 : -1), item.parts.length - 1)
       return {
         ...next,
-        preview: { at: p.preview.at, part },
+        preview: { at: cued.at, part },
+        movedAt: null,
         said: `${item.parts[part]} in Preview.`,
       }
     }
@@ -172,10 +190,13 @@ export function press(p: Practice, key: PracticeKey): Practice {
     }
     case "prevItem":
     case "nextItem": {
-      const at = clamp(p.preview.at + (key === "nextItem" ? 1 : -1), SCHEDULE.length - 1)
+      // With Preview empty after the last item, Previous item cues it again.
+      const from = cued?.at ?? SCHEDULE.length
+      const at = clamp(from + (key === "nextItem" ? 1 : -1), SCHEDULE.length - 1)
       return {
         ...next,
         preview: { at, part: 0 },
+        movedAt: null,
         said: `${SCHEDULE[at].title} is cued in Preview.`,
       }
     }

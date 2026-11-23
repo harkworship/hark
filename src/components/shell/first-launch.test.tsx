@@ -744,6 +744,25 @@ describe("first launch setup", () => {
       expect(button("Continue")!.disabled).toBe(false)
     })
 
+    it("says a switch that fails after Skip on the island, since the step is gone", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      let fail!: (why: string) => void
+      await answering(
+        "set_active_translation",
+        () => new Promise((_, reject) => (fail = reject)),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          await act(async () => button("Skip setup for now")!.click())
+          await act(async () => fail("database locked"))
+        },
+      )
+      expect(JSON.stringify(island.get())).toContain("Couldn't switch the Bible")
+      expect(JSON.stringify(island.get())).toContain("database locked")
+    })
+
     it("holds Continue while the Bible switches, and says when it couldn't", async () => {
       act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
       act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))

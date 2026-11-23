@@ -18,7 +18,8 @@ import {
   type PracticeKey,
 } from "./practice"
 
-const run = (...keys: PracticeKey[]) => keys.reduce(press, START)
+/** Keys pressed a second apart, slower than the settle after Show. */
+const run = (...keys: PracticeKey[]) => keys.reduce((p, k, i) => press(p, k, i * 1000), START)
 
 describe("the practice on the Keys step", () => {
   it("starts with Psalm 23 cued and John 3:16 on the practice screen", () => {
@@ -68,16 +69,26 @@ describe("the practice on the Keys step", () => {
     expect(screenPart(twice)).toBe("John 3:16")
     expect(previewPart(twice)).toBe(SCHEDULE[2].parts[0])
     const last = run("nextItem", "nextItem", "take")
-    expect(last.preview).toEqual({ at: SCHEDULE.length - 1, part: 0 })
+    expect(last.preview).toBeNull()
     expect(last.said).toBe(`${SCHEDULE[2].parts[0]} is on the practice screen.`)
+    expect(press(last, "take", 9000).said).toBe("Preview is empty. Cue an item first.")
+    expect(press(last, "prevItem").preview).toEqual({ at: SCHEDULE.length - 1, part: 0 })
+  })
+
+  it("holds a quick second Show while Preview settles, like the desk", () => {
+    const once = press(START, "take", 1000)
+    const quick = press(once, "take", 1100)
+    expect(screenPart(quick)).toBe("Psalm 23:1")
+    expect(quick.said).toBe("Preview just moved on. Check it, then Show it.")
+    expect(screenPart(press(once, "take", 2000))).toBe("John 3:16")
   })
 
   it("cues the next and previous item from the start of it", () => {
     const p = run("nextSlide", "nextItem")
     expect(p.preview).toEqual({ at: 1, part: 0 })
     expect(p.said).toBe(`${SCHEDULE[1].title} is cued in Preview.`)
-    expect(run("nextItem", "nextItem", "nextItem").preview.at).toBe(SCHEDULE.length - 1)
-    expect(run("prevItem").preview.at).toBe(0)
+    expect(run("nextItem", "nextItem", "nextItem").preview?.at).toBe(SCHEDULE.length - 1)
+    expect(run("prevItem").preview?.at).toBe(0)
   })
 
   it("shows what Hark heard from either heard key", () => {

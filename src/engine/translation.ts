@@ -14,9 +14,12 @@ export async function chooseTranslation(id: number, quiet = false): Promise<stri
     return null
   } catch (err) {
     console.error(err)
-    if (!quiet) {
-      island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: String(err) })
-    }
+    if (!quiet) sayBibleFailed(String(err))
     return String(err)
   }
+}
+
+/** Tell the operator on the island that the Bible didn't switch, and why. */
+export function sayBibleFailed(why: string): void {
+  island.notify({ tone: "error", title: "Couldn't switch the Bible", detail: why })
 }
