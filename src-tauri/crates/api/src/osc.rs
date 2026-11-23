@@ -46,14 +46,11 @@ impl OscHandle {
     pub fn stop(&mut self) {
         self.active.store(false, Ordering::SeqCst);
         if let Some(handle) = self.thread.take() {
-            // Bind the sender to loopback when the wake goes there, so it
-            // never listens on the network, even briefly.
-            let from: SocketAddr = match self.wake {
-                SocketAddr::V4(a) if a.ip().is_loopback() => (Ipv4Addr::LOCALHOST, 0).into(),
-                SocketAddr::V6(a) if a.ip().is_loopback() => (Ipv6Addr::LOCALHOST, 0).into(),
-                SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
-                SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
-            };
+            // Send from the wake address itself, so the packet never leaves
+            // this computer. If that address is gone (the laptop changed
+            // networks), the bind fails and the fallback below ends the thread.
+            let mut from = self.wake;
+            from.set_port(0);
             // Nonblocking, so a full send buffer can't hold up the switch. If
             // the wake is lost, the read timeout still ends the thread, a
             // second later. Either way of losing it is worth one warn per stop.
@@ -122,7 +119,9 @@ where
         CommandError::DispatchFailed(format!("Failed to read the OSC address: {e}"))
     })?;
     let bound_port = local.port();
-    let wake = SocketAddr::new(wake_ip(local.ip()), bound_port);
+    // set_ip keeps a link-local IPv6 bind's scope id.
+    let mut wake = local;
+    wake.set_ip(wake_ip(local.ip()));
 
     socket
         .set_read_timeout(Some(WAKE_FALLBACK))
