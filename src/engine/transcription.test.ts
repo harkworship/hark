@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
+const mockWarn = vi.fn()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -16,7 +17,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 vi.mock("./notify", () => ({
-  notify: { error: (...args: unknown[]) => mockError(...args), warn: vi.fn(), success: vi.fn() },
+  notify: {
+    error: (...args: unknown[]) => mockError(...args),
+    warn: (...args: unknown[]) => mockWarn(...args),
+    success: vi.fn(),
+  },
 }))
 
 async function load() {
@@ -49,6 +54,7 @@ let current = () => 0
 beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
+  mockWarn.mockReset()
   handlers.clear()
 })
 
@@ -1172,11 +1178,13 @@ describe("backend events", () => {
   })
 
   it.each(["transcript_partial", "transcript_final"])(
-    "%s clears Reconnecting, since words only come from a working provider",
+    "%s clears Reconnecting for Whisper, whose next words follow a failed chunk",
     async (event) => {
-      const { transcript, startEvents } = await load()
+      mockInvoke.mockResolvedValue(undefined)
+      const { settings, transcript, transcription, startEvents } = await load()
+      settings.setState({ sttProvider: "whisper" })
       startEvents()
-      transcript.getState().setTranscribing(true)
+      await transcription.start()
       emit("stt_error", "Whisper chunk failed")
       expect(transcript.getState().connectionStatus).toBe("error")
 
@@ -1184,6 +1192,47 @@ describe("backend events", () => {
       expect(transcript.getState().connectionStatus).toBe("connected")
     },
   )
+
+  it.each(["transcript_partial", "transcript_final"])(
+    "%s from Deepgram's backup keeps Reconnecting until the socket is up",
+    async (event) => {
+      mockInvoke.mockResolvedValue(undefined)
+      const { settings, transcript, transcription, startEvents } = await load()
+      settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-key" })
+      startEvents()
+      await transcription.start()
+      emit("stt_disconnected", null)
+      emit("stt_error", "Deepgram is having trouble on its side.")
+      expect(transcript.getState().connectionStatus).toBe("error")
+
+      emit(event, { text: "and we know", is_final: true, confidence: 0.9 })
+      expect(transcript.getState().connectionStatus).toBe("error")
+      expect(transcript.getState().segments.map((s) => s.text)).toEqual(
+        event === "transcript_final" ? ["and we know"] : [],
+      )
+
+      emit("stt_connected", null)
+      expect(transcript.getState().connectionStatus).toBe("connected")
+    },
+  )
+
+  it("tells the operator about lost speech without touching the connection, even after a stop", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const running = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "The last 7 seconds of speech weren't transcribed.", running)
+    expect(mockWarn).toHaveBeenCalledWith(
+      "Some speech wasn't transcribed",
+      expect.objectContaining({ detail: "The last 7 seconds of speech weren't transcribed." }),
+    )
+    expect(transcript.getState().connectionStatus).toBe("disconnected")
+  })
 
   it("keeps a translation picked while a stop's reply was on its way", async () => {
     let reply: (active: Reply) => void = () => {}

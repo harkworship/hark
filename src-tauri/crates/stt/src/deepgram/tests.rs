@@ -9,7 +9,9 @@ use tokio_tungstenite::accept_async;
 
 use super::*;
 
-const QUICK: Pace = Pace(100);
+const QUICK: Pace = Pace { waits: 100, beat: 1 };
+/// A heartbeat every 200 ms. Any faster and Nagle's wait for an ACK on loopback looks like silence.
+const BEATING: Pace = Pace { waits: 100, beat: 20 };
 
 #[test]
 fn backoff_grows_then_stays_jittered_under_30_seconds() {
@@ -36,11 +38,13 @@ fn only_a_bad_key_or_no_credit_end_the_session() {
     assert_eq!(of(402), Trouble::Credit);
     assert_eq!(of(429), Trouble::RateLimited);
     assert_eq!(of(503), Trouble::Unwell);
+    assert_eq!(of(400), Trouble::Refused);
+    assert_eq!(of(404), Trouble::Refused);
     assert_eq!(
         Trouble::of(&SttError::ConnectionFailed("dns".into())),
         Trouble::Offline
     );
-    assert!(Trouble::Key.fatal() && Trouble::Credit.fatal());
+    assert!(Trouble::Key.fatal() && Trouble::Credit.fatal() && Trouble::Refused.fatal());
     assert!(!Trouble::RateLimited.fatal() && !Trouble::Offline.fatal());
 }
 
@@ -106,7 +110,7 @@ async fn stop_sends_the_tail_and_passes_on_the_last_words() {
             match message {
                 Message::Binary(bytes) => audio += bytes.len(),
                 Message::Text(text) if text.contains("CloseStream") => {
-                    socket.send(final_words("the last words", 0.0, 0.2)).await.unwrap();
+                    socket.send(final_words("the last words", 0.0, 2.0)).await.unwrap();
                     socket.close(None).await.unwrap();
                     break;
                 }
@@ -122,7 +126,8 @@ async fn stop_sends_the_tail_and_passes_on_the_last_words() {
         run(request, &dead_rest(), capture, &events, QUICK).await
     });
     assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
-    feed(&audio, 10, 0.25).await;
+    // 2 s, long enough that speech left out would be told.
+    feed(&audio, 100, 0.25).await;
     drop(audio);
 
     let started = Instant::now();
@@ -130,7 +135,9 @@ async fn stop_sends_the_tail_and_passes_on_the_last_words() {
     assert!(started.elapsed() < Duration::from_secs(1));
     let said = collect(&mut heard);
     assert_eq!(finals(&said), ["the last words"]);
-    assert_eq!(server.await.unwrap(), 10 * FRAME_SAMPLES * 2);
+    // The final covered all of it, so nothing is said to be lost.
+    assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Missed(_))), "{said:?}");
+    assert_eq!(server.await.unwrap(), 100 * FRAME_SAMPLES * 2);
 }
 
 #[tokio::test]
@@ -360,6 +367,268 @@ async fn a_rest_failure_reaches_the_operator_without_a_second_notice() {
     assert_eq!(errors(&said).len(), 2);
     assert!(rest_calls.load(Ordering::Relaxed) >= 2);
     assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Connected)));
+}
+
+#[tokio::test]
+async fn a_start_that_never_connects_ends_with_a_message() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    // Takes every connection and never answers the handshake.
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(websocket.accept().await.unwrap().0);
+        }
+    });
+
+    let (_audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(16);
+    let result = time::timeout(
+        Duration::from_secs(5),
+        run(request, &dead_rest(), capture, &events, QUICK),
+    )
+    .await
+    .expect("the start hung");
+    let Err(SttError::Refused(message)) = result else {
+        panic!("expected the start to fail, got {result:?}")
+    };
+    assert_eq!(message, Trouble::Offline.start_message());
+    // The message comes with the end of the session, not as a status.
+    assert_eq!(errors(&collect(&mut heard)), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn three_failed_tries_end_the_start_with_the_last_message() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = tries.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = websocket.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::Relaxed);
+            read_http(&mut stream).await;
+            respond(&mut stream, "503 Service Unavailable", String::new()).await;
+        }
+    });
+
+    let (_audio, capture) = mpsc::channel(64);
+    let (events, _heard) = mpsc::channel(16);
+    let result = run(request, &dead_rest(), capture, &events, QUICK).await;
+    let Err(SttError::Refused(message)) = result else {
+        panic!("expected the start to fail, got {result:?}")
+    };
+    assert_eq!(message, Trouble::Unwell.start_message());
+    assert_eq!(tries.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn a_refused_handshake_ends_the_session_even_after_it_was_up() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = tries.clone();
+    tokio::spawn(async move {
+        let (first, _) = websocket.accept().await.unwrap();
+        accept_async(first).await.unwrap().close(None).await.unwrap();
+        loop {
+            let (mut stream, _) = websocket.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::Relaxed);
+            read_http(&mut stream).await;
+            respond(&mut stream, "400 Bad Request", String::new()).await;
+        }
+    });
+
+    let (_audio, capture) = mpsc::channel(64);
+    let (events, _heard) = mpsc::channel(16);
+    let result = run(request, &dead_rest(), capture, &events, QUICK).await;
+    let Err(SttError::Refused(message)) = result else {
+        panic!("expected the session to end, got {result:?}")
+    };
+    assert_eq!(message, "Deepgram refused the request. Check the Deepgram settings.");
+    assert_eq!(tries.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_400_before_the_first_connection_ends_the_start_at_once() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = tries.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = websocket.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::Relaxed);
+            read_http(&mut stream).await;
+            respond(&mut stream, "400 Bad Request", String::new()).await;
+        }
+    });
+
+    let (_audio, capture) = mpsc::channel(64);
+    let (events, _heard) = mpsc::channel(16);
+    let result = run(request, &dead_rest(), capture, &events, QUICK).await;
+    assert!(matches!(result, Err(SttError::Refused(message)) if message.contains("refused")));
+    time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(tries.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn overflowing_held_speech_is_told_once_per_outage_and_a_stop_says_what_is_left() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    tokio::spawn(async move {
+        let (first, _) = websocket.accept().await.unwrap();
+        accept_async(first).await.unwrap().close(None).await.unwrap();
+        // Later handshakes drop, so the socket cannot come back.
+        while websocket.accept().await.is_ok() {}
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(64);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, QUICK).await
+    });
+    time::timeout(Duration::from_secs(10), async {
+        assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
+        feed(&audio, HELD_FRAMES + 200, 0.25).await;
+        drop(audio);
+        provider.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+    let said = collect(&mut heard);
+    let missed: Vec<&str> = said
+        .iter()
+        .filter_map(|event| match event {
+            TranscriptEvent::Missed(message) => Some(message.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(missed.iter().filter(|message| **message == DROPPED).count(), 1);
+    // REST was down too, so a full 30 s was still held at the stop.
+    assert!(missed.iter().any(|message| message.contains("last 30 seconds")), "{missed:?}");
+    assert_eq!(missed.len(), 2);
+}
+
+#[tokio::test]
+async fn a_stop_in_the_middle_of_catch_up_says_how_much_was_not_transcribed() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let ready = Arc::new(AtomicBool::new(false));
+    let accept_recovery = ready.clone();
+    let server = tokio::spawn(async move {
+        let (first, _) = websocket.accept().await.unwrap();
+        accept_async(first).await.unwrap().close(None).await.unwrap();
+        loop {
+            let (stream, _) = websocket.accept().await.unwrap();
+            if !accept_recovery.load(Ordering::Relaxed) {
+                continue;
+            }
+            let mut socket = accept_async(stream).await.unwrap();
+            while let Some(Ok(message)) = socket.next().await {
+                if matches!(&message, Message::Text(text) if text.contains("CloseStream")) {
+                    // It only got through the first 5 s of the 12 s.
+                    socket.send(final_words("five seconds", 0.0, 5.0)).await.unwrap();
+                    socket.close(None).await.unwrap();
+                    break;
+                }
+            }
+            return;
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(64);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, QUICK).await
+    });
+    let started = time::timeout(Duration::from_secs(10), async {
+        assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
+        feed(&audio, 600, 0.25).await;
+        ready.store(true, Ordering::Relaxed);
+        let mut said = Vec::new();
+        while !matches!(said.last(), Some(TranscriptEvent::Connected)) {
+            said.push(heard.recv().await.unwrap());
+        }
+        // The backlog is still going out. Stop now.
+        drop(audio);
+        let stopped = Instant::now();
+        provider.await.unwrap().unwrap();
+        server.await.unwrap();
+        stopped
+    })
+    .await
+    .unwrap();
+    assert!(started.elapsed() < STOP_SOCKET_WAIT);
+    let said = collect(&mut heard);
+    assert_eq!(finals(&said), ["five seconds"]);
+    let missed: Vec<&String> = said
+        .iter()
+        .filter_map(|event| match event {
+            TranscriptEvent::Missed(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(missed.len(), 1, "{said:?}");
+    assert!(missed[0].contains("last 7 seconds"), "{}", missed[0]);
+}
+
+#[tokio::test]
+async fn a_socket_whose_peer_never_answers_pings_is_replaced() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    tokio::spawn(async move {
+        // Takes the first socket and never reads it, so no ping is ever answered.
+        let (first, _) = websocket.accept().await.unwrap();
+        let _silent = accept_async(first).await.unwrap();
+        let mut socket = accept_async(websocket.accept().await.unwrap().0).await.unwrap();
+        while socket.next().await.is_some() {}
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(16);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, BEATING).await
+    });
+    let said = time::timeout(Duration::from_secs(10), async {
+        let mut said = Vec::new();
+        while said.iter().filter(|event| matches!(event, TranscriptEvent::Connected)).count() < 2 {
+            said.push(heard.recv().await.unwrap());
+        }
+        said
+    })
+    .await
+    .unwrap();
+    assert!(matches!(said[1], TranscriptEvent::Disconnected));
+    drop(audio);
+    provider.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_socket_whose_peer_answers_pings_stays_up() {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    tokio::spawn(async move {
+        let mut socket = accept_async(websocket.accept().await.unwrap().0).await.unwrap();
+        while let Some(Ok(message)) = socket.next().await {
+            if matches!(&message, Message::Text(text) if text.contains("CloseStream")) {
+                break;
+            }
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(16);
+    let provider = tokio::spawn(async move {
+        run(request, &dead_rest(), capture, &events, BEATING).await
+    });
+    assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
+    // Six heartbeats go by.
+    time::sleep(Duration::from_millis(1_200)).await;
+    drop(audio);
+    provider.await.unwrap().unwrap();
+    let rest = collect(&mut heard);
+    assert!(rest.is_empty(), "{rest:?}");
 }
 
 fn frame(level: f32) -> AudioFrame {

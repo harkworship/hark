@@ -180,6 +180,9 @@ function answerIfReady(): void {
 /** The current session's caller says its startup errors itself. */
 const owned = () => ownedFor === session
 
+/** The provider the current session was started with. */
+let runningProvider: string | null = null
+
 /**
  * Rust replies to a start or a stop with its active translation, and sends it
  * with stt_ended and voice commands. A voice command's event that arrives
@@ -507,6 +510,7 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
 
   const settings = useSettingsStore.getState()
   device = settings.audioDeviceId
+  runningProvider = settings.sttProvider
   try {
     const active = await invoke<ActiveTranslation>("start_transcription", {
       apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
@@ -568,14 +572,16 @@ function clock(): string {
 }
 
 /**
- * Words arriving prove the provider is back. Whisper reports a failed chunk
- * and carries on, and Deepgram falls back to REST once its reconnects run
- * out, and neither sends stt_connected again.
+ * Whisper reports a failed chunk and carries on without sending stt_connected
+ * again, so its next words prove it is working. Deepgram's words do not: REST
+ * carries them while the socket is down. Connected there means the live socket
+ * is up, and only stt_connected says so.
  */
 function heardWords(): void {
   providerReady()
   const t = useTranscriptStore.getState()
   if (
+    runningProvider === "whisper" &&
     t.isTranscribing &&
     (t.connectionStatus === "error" || t.connectionStatus === "disconnected")
   ) {
@@ -623,6 +629,12 @@ export function startTranscriptionEvents(): () => void {
           detail: error ?? "The speech provider stopped before it was ready.",
         })
       }
+    }),
+    // Speech the provider could not transcribe. It says nothing about the
+    // connection, and it comes after a stop too, so it is not tied to the
+    // current session. A mic test only shows words, so it says nothing.
+    on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
+      if (!tests.has(heardIn)) notify.warn("Some speech wasn't transcribed", { detail: data })
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")

@@ -140,8 +140,17 @@ fn reserve_session(
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
 }
 
-const AUDIO_BEHIND: &str = "Hark fell behind on the audio and missed part of the sermon. \
-Check the internet connection, or switch to Whisper in Settings.";
+/// What the operator hears when the speech channel overflowed. The advice fits the
+/// provider, since a slow internet link cannot be why Whisper fell behind.
+fn audio_behind(provider: &str) -> &'static str {
+    if provider == "whisper" {
+        "Hark fell behind on the audio and missed part of the sermon. This computer is \
+         too slow for this Whisper model. Close other programs and try again."
+    } else {
+        "Hark fell behind on the audio and missed part of the sermon. \
+         Check the internet connection, or switch to Whisper in Settings."
+    }
+}
 
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
 
@@ -426,6 +435,7 @@ pub async fn start_transcription(
     // provider over crossbeam.
     let fan_active = stt_active.clone();
     let fan_app = app.clone();
+    let fan_provider = provider_name.to_owned();
 
     std::thread::Builder::new()
         .name("audio-fanout".into())
@@ -545,7 +555,7 @@ pub async fn start_transcription(
                                     &fan_app,
                                     "stt_error",
                                     session,
-                                    Some(AUDIO_BEHIND.to_string()),
+                                    Some(audio_behind(&fan_provider).to_string()),
                                 );
                             }
                         }
@@ -698,9 +708,12 @@ pub async fn start_transcription(
                 maybe_event = event_rx.recv() => {
                     let Some(event) = maybe_event else { break };
                     // After a stop the provider still hands over the last words. They
-                    // reach the transcript, and nothing else acts on them.
+                    // reach the transcript, and nothing else acts on them. A notice that
+                    // speech was lost reaches the operator too.
                     let stopped = !evt_active.load(Ordering::SeqCst);
-                    if stopped && !matches!(event, TranscriptEvent::Final { .. }) {
+                    let lasting =
+                        matches!(event, TranscriptEvent::Final { .. } | TranscriptEvent::Missed(_));
+                    if stopped && !lasting {
                         continue;
                     }
                     match event {
@@ -823,6 +836,11 @@ pub async fn start_transcription(
                         }
                         // Do nothing. speech_final already flushes the sentence buffer at the end of
                         // speech, and flushing here too would send the same sentence twice.
+                        // Speech was lost. The operator hears it even after a stop, so
+                        // it is not a status that changes the connection.
+                        TranscriptEvent::Missed(message) => {
+                            emit_tagged(&event_app, "stt_missed", session, message);
+                        }
                         TranscriptEvent::UtteranceEnd => {}
                         TranscriptEvent::SpeechStarted => {
                             emit_tagged(&event_app, "stt_speech_started", session, ());
@@ -1915,6 +1933,13 @@ mod tests {
             Some(("stt_error", serde_json::json!({ "session": 4, "data": "bad key" })))
         );
         assert_eq!(status(&TranscriptEvent::SpeechStarted), None);
+    }
+
+    #[test]
+    fn falling_behind_gives_advice_that_fits_the_provider() {
+        assert!(audio_behind("whisper").contains("Close other programs"));
+        assert!(!audio_behind("whisper").contains("internet"));
+        assert!(audio_behind("deepgram").contains("internet"));
     }
 
     #[test]

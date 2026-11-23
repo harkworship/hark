@@ -24,6 +24,9 @@ pub enum TranscriptEvent {
     UtteranceEnd,
     SpeechStarted,
     Error(String),
+    /// Speech was lost and will not be transcribed. Unlike `Error`, it says nothing
+    /// about the connection, and it still reaches the operator after a stop.
+    Missed(String),
     Connected,
     Disconnected,
 }

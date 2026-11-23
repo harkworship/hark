@@ -5,7 +5,7 @@ mod chunks;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition, FRAME_MS};
 use tokio::sync::mpsc;
@@ -16,6 +16,10 @@ use whisper_rs::{
 use crate::error::SttError;
 use crate::types::{TranscriptEvent, Word};
 use chunks::{Chunks, VOICE_RMS};
+
+/// The fell-behind notice stays quiet this long after it was shown, so a slow
+/// computer does not repeat it with every episode.
+const BEHIND_HOLD_OFF: Duration = Duration::from_secs(60);
 
 fn load_then_connect<T>(
     load: impl FnOnce() -> Result<T, SttError>,
@@ -169,9 +173,6 @@ impl WhisperProvider {
         // `blocking_recv` ends only once the queue is closed and empty, so chunks still
         // queued when listening stops are decoded.
         while let Some(chunk) = queued.blocking_recv() {
-            if events.is_closed() {
-                break;
-            }
             decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
             if chunk.speech_final {
                 let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
@@ -192,7 +193,7 @@ struct DecodeQueue<'a> {
     inference: mpsc::Sender<DecodeChunk>,
     events: &'a mpsc::Sender<TranscriptEvent>,
     ready: &'a AtomicBool,
-    overloaded: bool,
+    behind_told: Option<Instant>,
     lost_while_loading: bool,
 }
 
@@ -206,7 +207,7 @@ impl DecodeQueue<'_> {
             inference,
             events,
             ready,
-            overloaded: false,
+            behind_told: None,
             lost_while_loading: false,
         }
     }
@@ -231,16 +232,15 @@ impl DecodeQueue<'_> {
                 start_ms,
                 speech_final,
             });
-            self.overloaded = false;
         } else if !self.inference.is_closed() {
             if !self.ready.load(Ordering::Acquire) {
                 self.lost_while_loading = true;
-            } else if !self.overloaded {
+            } else if self.behind_told.is_none_or(|at| at.elapsed() >= BEHIND_HOLD_OFF) {
                 log::warn!("[Whisper] Inference queue full; skipped a chunk");
                 let _ = self.events.try_send(TranscriptEvent::Error(
                     "Whisper fell behind and missed part of the sermon".into(),
                 ));
-                self.overloaded = true;
+                self.behind_told = Some(Instant::now());
             }
         }
     }
@@ -315,6 +315,7 @@ impl Decoder<'_> {
         // No initial prompt: a book list plus the last words cost 300 to 450 ms per chunk on
         // tiny.en, did not change the JFK words, and the tail alone made it mishear.
         // 512 encoder steps give a 5.2 s chunk over 5 s of headroom without encoding a 30 s window.
+        // On turbo q8 it read the same words as full context and ran about 3.5x faster.
         params.set_audio_ctx(self.audio_ctx);
 
         let start = Instant::now();
@@ -452,6 +453,22 @@ mod tests {
         while let Ok(event) = heard.try_recv() {
             assert!(!matches!(event, TranscriptEvent::Error(_)), "waiting is not an error");
         }
+    }
+
+    #[test]
+    fn falling_behind_again_within_a_minute_is_not_told_again() {
+        let (inference, mut queued) = mpsc::channel(1);
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        let mut queue = DecodeQueue::new(inference, &events, &ready);
+        queue.push(&[0.1], 0, false);
+        queue.push(&[0.1], 100, false);
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::Error(_))));
+        // The worker catches up, then falls behind again.
+        queued.try_recv().unwrap();
+        queue.push(&[0.1], 200, false);
+        queue.push(&[0.1], 300, false);
+        assert!(heard.try_recv().is_err());
     }
 
     #[tokio::test]

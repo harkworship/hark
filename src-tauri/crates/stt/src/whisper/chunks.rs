@@ -1,6 +1,9 @@
 use hark_audio::{AudioFrame, FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
 
-const MIN_CUT_FRAMES: usize = (4_000 / FRAME_MS) as usize;
+/// A forced cut looks for a pause from here to `MAX_FRAMES`. On the JFK clip a 4 s floor had
+/// no pause to use and split "ask not", where a 3 s floor finds one. The longest chunk, and so
+/// the wait for its words, stays 5.2 s.
+const MIN_CUT_FRAMES: usize = (3_000 / FRAME_MS) as usize;
 const MAX_FRAMES: usize = (5_200 / FRAME_MS) as usize;
 const MIN_DECODE_SAMPLES: usize = SAMPLE_RATE as usize / 10;
 pub(super) const VOICE_RMS: f32 = 0.01;
@@ -104,6 +107,18 @@ mod tests {
         });
         assert!(read_tail);
         chunks.cut(true, |_, _| panic!("tail was already decoded"));
+    }
+
+    #[test]
+    fn a_pause_early_in_the_window_is_used_instead_of_a_word_late_in_it() {
+        let mut chunks = Chunks::new();
+        let mut cut_at = None;
+        for ms in (0..5_200).step_by(20) {
+            let rms = if ms == 3_100 { 0.001 } else { 0.1 };
+            chunks.push(&frame(ms, rms), rms);
+            chunks.cut(false, |samples, _| cut_at = Some(samples.len()));
+        }
+        assert_eq!(cut_at, Some(3_120 * 16));
     }
 
     #[test]
