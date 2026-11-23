@@ -90,16 +90,15 @@ fn family_sibling(
 ///
 /// `hymnal = Some(slug)` limits the search to that hymnal. `hymnal = None`
 /// searches every hymnal.
-#[tauri::command(async)]
-pub fn search_songs(
+#[tauri::command]
+pub async fn search_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    bible_db(&state)?
-        .search_songs(&query, hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    off_workers(move || db.search_songs(&query, hymnal.as_deref(), limit)).await
 }
 
 /// A song search result with what the finder shows under the title.
@@ -129,7 +128,11 @@ pub async fn find_songs(
         db.search_songs_with_previews(&query, hymnal.as_deref(), limit)
     })
     .await?;
-    let previews = previews.map_err(|e| e.to_string())?;
+    // The hits are still right without their first lines, so keep them.
+    let previews = previews.unwrap_or_else(|e| {
+        log::warn!("[DB] Song previews failed ({e}); showing the hits without them");
+        Vec::new()
+    });
     let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
         previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
     Ok(found

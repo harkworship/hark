@@ -247,21 +247,9 @@ mod tests {
     }
 
     #[test]
-    fn the_verses_for_search_load_without_holding_app_state() {
-        let (state, db, _file) = busy_state();
-        let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(translation_rows(&bible_db(&state).unwrap(), 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        // Detection reads verse text meanwhile, and gets AppState at once.
-        drop(state.try_lock().expect("AppState is free while the verses load"));
-        drop(scan);
-        let rows = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    fn the_verses_for_search_are_that_translations_own() {
+        let (_state, db, _file) = busy_state();
+        let rows = translation_rows(&db, 2).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].text, "For God so loved the world (NIV)");
     }

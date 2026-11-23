@@ -23,7 +23,7 @@ pub async fn off_workers<T: Send + 'static, E: std::fmt::Display + Send + 'stati
         .await
         .map_err(|e| {
             log::error!("[DB] A query stopped unexpectedly ({e})");
-            "The search stopped unexpectedly. Try again.".to_string()
+            "Hark couldn't finish that lookup. Try again.".to_string()
         })?
         .map_err(|e| e.to_string())
 }
@@ -147,7 +147,7 @@ mod tests {
             .build()
             .unwrap();
         std::thread::scope(|s| {
-                // Every connection is out, as during an import and two searches.
+            // Every connection is out, as during an import and two searches.
             let (held_tx, held_rx) = std::sync::mpsc::channel();
             let holder = &db;
             s.spawn(move || {
