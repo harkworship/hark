@@ -2473,7 +2473,7 @@ fn talk(count: usize, level: f32, pause: f32) -> Vec<AudioFrame> {
 
 #[tokio::test]
 async fn a_stop_that_loses_quiet_speech_tells_it_and_one_that_loses_silence_does_not() {
-    // RMS 0.004 is a far or quiet voice, under the mic gate's floor but audible to Deepgram.
+    // RMS 0.004 is a far or quiet voice, under Whisper's gate but audible to Deepgram.
     // The pauses between words are the hold's own quiet level.
     let quiet = stop_refused_holding(talk(500, 0.004, 0.0003)).await;
     let quiet = quiet.expect("quiet speech went untold");

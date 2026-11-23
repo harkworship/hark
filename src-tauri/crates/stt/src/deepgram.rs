@@ -901,7 +901,7 @@ fn quiet_cut(frames: &VecDeque<AudioFrame>) -> usize {
 }
 
 /// The lowest level ever counted as lost speech, about -60 dBFS. Deepgram hears the audio
-/// ungated, so a far or quiet voice, well under the mic gate's 0.005, is still speech to
+/// ungated, so a far or quiet voice, well under Whisper's 0.01 gate, is still speech to
 /// it. A muted or unplugged mic sits below this.
 const LOST_FLOOR: f32 = 0.001;
 /// Any frame this loud is counted. Room tone and mixer hum stay under 0.01.
