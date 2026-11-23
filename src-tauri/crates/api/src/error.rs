@@ -11,7 +11,8 @@ pub enum CommandError {
     #[error("Type coercion failed: expected {expected}, got {got}")]
     TypeCoercion { expected: String, got: String },
 
-    /// Settings shows this text as it is, after "Hark couldn't open control pads:".
+    /// Hark's own failure, such as a port it can't bind. Settings shows the
+    /// text as it is, after "Hark couldn't open control pads:" or "remote control:".
     #[error("{0}")]
     Server(String),
 

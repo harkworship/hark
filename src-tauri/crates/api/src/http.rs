@@ -417,7 +417,9 @@ mod tests {
             .await
             .expect("connect");
 
-        let key_line = key.map_or_default(|k| format!("X-Hark-Key: {k}\r\n"));
+        let key_line = key
+            .map(|k| format!("X-Hark-Key: {k}\r\n"))
+            .unwrap_or_default();
         let body_str = body.unwrap_or("");
         let request = if body.is_some() {
             format!(
