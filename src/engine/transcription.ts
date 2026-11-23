@@ -627,7 +627,9 @@ export function startTranscriptionEvents(): () => void {
       // The status says words come late until the live socket connects.
       transcript().setLate(true)
       notify.clear(STT_ERROR)
-      if (!owned()) notify.warn("Words are arriving late", { detail: message })
+      // First launch shows no late state of its own, so its start hears this too. A mic
+      // test only shows words and leaves the service's notices alone.
+      if (!transcription.testOnly()) notify.warn("Words are arriving late", { detail: message })
       answerIfReady()
     }),
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),

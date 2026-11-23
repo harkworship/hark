@@ -21,6 +21,13 @@ use chunks::{Chunks, VOICE_RMS};
 /// Chunks that may wait for the worker. A longer line only adds delay.
 const QUEUED_CHUNKS: usize = 2;
 
+/// Chunks kept while the model loads: 20 s of speech when each runs the full 5.2 s, and
+/// at most 1.3 MB. A mic change mid-service loads the model again, so the speech said
+/// meanwhile waits and is decoded once the model is up, late rather than lost. Past it
+/// the oldest goes. Those chunks are then exempt from the two-chunk limit, which would
+/// drop them the moment the model is up.
+const LOADING_CHUNKS: usize = 4;
+
 /// The fell-behind notice stays quiet this long after it was shown, so a slow
 /// computer does not repeat it with every episode.
 const BEHIND_HOLD_OFF: Duration = Duration::from_secs(60);
@@ -206,20 +213,31 @@ struct WorkQueue {
 struct QueueState {
     chunks: VecDeque<DecodeChunk>,
     closed: bool,
+    /// How many of the oldest chunks were queued while the model loaded.
+    backlog: usize,
 }
 
 impl WorkQueue {
-    /// Queue a chunk, dropping the oldest to stay within `limit`. Returns whether one went.
+    /// Queue a chunk, dropping the oldest to stay within `limit`, not counting the
+    /// backlog. Returns whether one went.
     fn push(&self, chunk: DecodeChunk, limit: usize) -> bool {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = state.chunks.len() >= limit;
+        let backlog = state.backlog;
+        let full = state.chunks.len() - backlog >= limit;
         if full {
-            state.chunks.pop_front();
+            state.chunks.remove(backlog);
         }
         state.chunks.push_back(chunk);
         drop(state);
         self.wake.notify_one();
         full
+    }
+
+    /// The model is up. What is queued now is the loading backlog, which the worker
+    /// decodes first and the limit leaves alone.
+    fn keep_backlog(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.backlog = state.chunks.len();
     }
 
     fn close(&self) {
@@ -232,6 +250,7 @@ impl WorkQueue {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(chunk) = state.chunks.pop_front() {
+                state.backlog = state.backlog.saturating_sub(1);
                 return Some(chunk);
             }
             if state.closed {
@@ -248,6 +267,7 @@ struct DecodeQueue<'a> {
     ready: &'a AtomicBool,
     behind_told: Option<Instant>,
     lost_while_loading: bool,
+    backlog_kept: bool,
 }
 
 impl Drop for DecodeQueue<'_> {
@@ -268,6 +288,7 @@ impl DecodeQueue<'_> {
             ready,
             behind_told: None,
             lost_while_loading: false,
+            backlog_kept: false,
         }
     }
 
@@ -280,7 +301,9 @@ impl DecodeQueue<'_> {
             self.lost_while_loading = self
                 .events
                 .try_send(TranscriptEvent::Missed(
-                    "Whisper was still loading and missed the first words of the sermon".into(),
+                    "Whisper was still loading, so some speech from just before it \
+                     started wasn't transcribed."
+                        .into(),
                 ))
                 .is_err();
         }
@@ -289,10 +312,15 @@ impl DecodeQueue<'_> {
     fn push(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
         self.report_loading_gap();
         let chunk = DecodeChunk { samples: samples.to_vec(), start_ms, speech_final };
-        if !self.work.push(chunk, QUEUED_CHUNKS) {
+        let ready = self.ready.load(Ordering::Acquire);
+        if ready && !std::mem::replace(&mut self.backlog_kept, true) {
+            self.work.keep_backlog();
+        }
+        let limit = if ready { QUEUED_CHUNKS } else { LOADING_CHUNKS };
+        if !self.work.push(chunk, limit) {
             return;
         }
-        if !self.ready.load(Ordering::Acquire) {
+        if !ready {
             self.lost_while_loading = true;
         } else if self.behind_told.is_none_or(|at| at.elapsed() >= BEHIND_HOLD_OFF) {
             log::warn!("[Whisper] Inference queue full; dropped the oldest chunk");
@@ -549,12 +577,12 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        for start in 0..4 {
+        for start in 0..=LOADING_CHUNKS as u64 {
             queue.push(&[0.1], start * 100, false);
         }
         ready.store(true, Ordering::Release);
-        queue.push(&[0.1], 400, false);
         queue.push(&[0.1], 500, false);
+        queue.push(&[0.1], 600, false);
         while let Ok(event) = heard.try_recv() {
             assert!(matches!(event, TranscriptEvent::Missed(_)), "{event:?}");
         }
@@ -566,23 +594,77 @@ mod tests {
         let (events, mut heard) = mpsc::channel(8);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        queue.push(&[0.1], 0, false);
-        queue.push(&[0.1], 100, false);
-        queue.push(&[0.1], 200, false);
+        for start in 0..=LOADING_CHUNKS as u64 {
+            queue.push(&[0.1], start * 100, false);
+        }
         assert!(heard.try_recv().is_err(), "a loss before Connected should wait for the model");
         ready.store(true, Ordering::Release);
-        queue.push(&[0.1], 300, false);
+        queue.push(&[0.1], 500, false);
         assert!(matches!(
             heard.try_recv(),
             Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
         ));
-        // The same push also overflows the queue, which is told separately.
+        // The backlog that is left is not over the limit, so nothing else is told.
+        queue.push(&[0.1], 600, false);
+        assert!(heard.try_recv().is_err());
+    }
+
+    #[test]
+    fn speech_said_while_the_model_loads_is_kept_for_when_it_is_up() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        for start in 0..LOADING_CHUNKS as u64 {
+            queue.push(&[0.1], start * 100, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(heard.try_recv().is_err(), "kept speech is no loss");
+        drop(queue);
+        assert_eq!(queued_starts(&work), [0, 100, 200, 300]);
+    }
+
+    #[test]
+    fn the_loading_backlog_is_decoded_whole_and_the_two_chunk_limit_starts_after_it() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        for start in 0..LOADING_CHUNKS as u64 {
+            queue.push(&[0.1], start * 100, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 400, false);
+        queue.push(&[0.1], 500, false);
+        assert!(heard.try_recv().is_err(), "nothing was lost yet");
+        // A third new chunk is over the limit. The oldest new one goes, not the backlog.
+        queue.push(&[0.1], 600, false);
         assert!(matches!(
             heard.try_recv(),
             Ok(TranscriptEvent::Missed(message)) if message.contains("fell behind")
         ));
+        drop(queue);
+        assert_eq!(queued_starts(&work), [0, 100, 200, 300, 500, 600]);
+    }
+
+    #[test]
+    fn a_backlog_the_worker_has_decoded_no_longer_counts() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        queue.push(&[0.1], 0, false);
+        queue.push(&[0.1], 100, false);
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 200, false);
+        assert_eq!(work.next().map(|chunk| chunk.start_ms), Some(0));
+        assert_eq!(work.next().map(|chunk| chunk.start_ms), Some(100));
+        queue.push(&[0.1], 300, false);
         queue.push(&[0.1], 400, false);
-        assert!(heard.try_recv().is_err());
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::Missed(_))));
+        drop(queue);
+        assert_eq!(queued_starts(&work), [300, 400]);
     }
 
     #[test]
@@ -612,7 +694,7 @@ mod tests {
         let (events, mut heard) = mpsc::channel(1);
         let ready = AtomicBool::new(false);
         let mut queue = DecodeQueue::new(work, &events, &ready);
-        for start in 0..3 {
+        for start in 0..=LOADING_CHUNKS as u64 {
             queue.push(&[0.1], start * 100, false);
         }
         events.try_send(TranscriptEvent::UtteranceEnd).unwrap();

@@ -1365,6 +1365,29 @@ describe("backend events", () => {
       expect(transcript.getState().late).toBe(true)
     })
 
+    it("tells the first late start even when its caller owns the start's errors", async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const loaded = await load()
+      loaded.settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-key" })
+      loaded.startEvents()
+      await loaded.transcription.start({ ownErrors: true })
+      emit("stt_late", "Words arrive a few seconds late.")
+      expect(mockWarn).toHaveBeenCalledWith(
+        "Words are arriving late",
+        expect.objectContaining({ detail: "Words arrive a few seconds late." }),
+      )
+    })
+
+    it("keeps Test mic free of the late notice", async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const loaded = await load()
+      loaded.settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-key" })
+      loaded.startEvents()
+      await loaded.transcription.startTest()
+      emit("stt_late", "Words arrive a few seconds late.")
+      expect(mockWarn).not.toHaveBeenCalled()
+    })
+
     it("takes the outage notice down when the socket comes back", async () => {
       await listening()
       emit("stt_error", "Can't reach Deepgram.")

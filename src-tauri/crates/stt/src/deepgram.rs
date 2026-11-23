@@ -32,6 +32,10 @@ const HEARTBEAT: Duration = Duration::from_secs(4);
 const IO_TIMEOUT: Duration = Duration::from_secs(4);
 const STABLE_LINK: Duration = Duration::from_secs(20);
 const REST_RETRY: Duration = Duration::from_secs(3);
+/// REST answers in a row that end a REST outage. REST is called once per 5 s of speech,
+/// so this is about 10 s of it working, and a call that fails every other time stays
+/// one outage.
+const REST_STABLE_ANSWERS: u32 = 2;
 /// How long a stop waits for Deepgram's last results before it closes anyway.
 const STOP_SOCKET_WAIT: Duration = Duration::from_millis(1_500);
 const STOP_REST_WAIT: Duration = Duration::from_secs(5);
@@ -252,7 +256,11 @@ impl Trouble {
                 "Can't reach Deepgram. Check the internet connection and try again, \
                  or switch to Whisper in Settings."
             }
-            Self::Blocked | Self::Key | Self::Credit | Self::Refused => self.message(),
+            Self::Blocked => {
+                "A proxy or the network is blocking Deepgram. Check the network and try again, \
+                 or switch to Whisper in Settings."
+            }
+            Self::Key | Self::Credit | Self::Refused => self.message(),
         }
     }
 
@@ -333,6 +341,8 @@ struct Link<'a> {
     rest_failed: Option<Trouble>,
     /// When the socket's start tries ran out.
     exhausted: Option<Instant>,
+    /// A REST call is out, so the start is not judged until it answers or times out.
+    rest_busy: bool,
     /// The operator was told the live connection is blocked.
     late_told: bool,
     /// REST has carried words since the socket went down.
@@ -340,8 +350,8 @@ struct Link<'a> {
     /// Held speech overflowed and the operator was told. Ends once the socket or REST
     /// catches up.
     overflowed: bool,
-    /// A REST call failed since one last worked.
-    rest_down: bool,
+    /// REST answers in a row since its last failure.
+    rest_good: u32,
     /// Reconnect tries since the link was last stable, which set the backoff.
     attempt: u32,
 }
@@ -358,10 +368,11 @@ impl<'a> Link<'a> {
             rest_ok: false,
             rest_failed: None,
             exhausted: None,
+            rest_busy: false,
             late_told: false,
             backup: false,
             overflowed: false,
-            rest_down: false,
+            rest_good: 0,
             attempt: 0,
         }
     }
@@ -417,7 +428,7 @@ impl<'a> Link<'a> {
         }
         if !handshake {
             // REST is what failed, so it is no backup for now.
-            self.rest_down = true;
+            self.rest_good = 0;
             self.backup = false;
         }
         if !self.ever_up && !self.late_told {
@@ -425,7 +436,10 @@ impl<'a> Link<'a> {
             return Ok(());
         }
         self.failures += 1;
-        if self.failures >= 2 && !self.told.contains(&trouble) {
+        // On REST alone a call that got no answer at all is a dead link, and waiting for
+        // a second one would leave the operator on "late" for most of a minute.
+        let dead = !handshake && !self.ever_up && trouble == Trouble::Offline;
+        if (self.failures >= 2 || dead) && !self.told.contains(&trouble) {
             self.told.push(trouble);
             let message = if self.backup {
                 trouble.message_with_backup()
@@ -437,18 +451,22 @@ impl<'a> Link<'a> {
         Ok(())
     }
 
-    /// REST answered, with words or with nothing to say. On REST alone this ends a
-    /// REST outage: the operator hears it is back, and the next outage is told again.
+    /// REST answered, with words or with nothing to say. On REST alone, a few answers in
+    /// a row end an outage: `failures` start over, and if the operator was told of an
+    /// error they hear it is back, once. One answer between failures proves nothing.
     async fn rest_answered(&mut self, held: &Held) -> Result<(), SttError> {
         self.rest_ok = true;
         self.rest_failed = None;
-        let was_down = std::mem::take(&mut self.rest_down);
         if self.late_told && !self.ever_up {
-            if was_down {
-                self.told.clear();
-                self.events.send(TranscriptEvent::Late(LATE.into())).await.map_err(send_error)?;
+            self.rest_good += 1;
+            if self.rest_good >= REST_STABLE_ANSWERS {
+                self.failures = 0;
+                if !self.told.is_empty() {
+                    self.told.clear();
+                    let late = TranscriptEvent::Late(LATE.into());
+                    self.events.send(late).await.map_err(send_error)?;
+                }
             }
-            self.failures = 0;
         }
         if held.len() < HELD_FRAMES / 2 {
             self.overflowed = false;
@@ -470,8 +488,9 @@ impl<'a> Link<'a> {
             }
             return Ok(());
         }
-        // REST is retried until the window is over, since one failure can pass.
-        if Instant::now() >= since + wait {
+        // REST is retried until the window is over, since one failure can pass. A call
+        // still out at the end gets to finish, so both really failed.
+        if Instant::now() >= since + wait && !self.rest_busy {
             // REST's own trouble says more than a socket that never opened.
             let trouble = self.rest_failed.or(self.last).unwrap_or(Trouble::Offline);
             return Err(SttError::Refused(trouble.start_message().into()));
@@ -618,9 +637,16 @@ impl Session<'_> {
         if (first_handshake || self.link.rest_ok) && matches!(error, SttError::Http(403)) {
             trouble = Trouble::Blocked;
         }
-        // Only the handshake refusing us is final. A REST call may fail for its own reasons.
-        if trouble == Trouble::Refused && !handshake {
+        // Only the handshake refusing us is final. A REST call may fail for its own reasons,
+        // unless REST has never worked, when its refusal is the answer to the start.
+        if trouble == Trouble::Refused && !handshake && (self.link.rest_ok || self.link.ever_up) {
             trouble = Trouble::Unwell;
+        }
+        // A filtering firewall can refuse the upgrade with any other 4xx while HTTPS works.
+        // Only REST's answer settles it, so the first handshake does not end the start on
+        // its own. 401 and 402 are about the account and stay final.
+        if first_handshake && trouble == Trouble::Refused {
+            trouble = Trouble::Blocked;
         }
         if trouble.fatal() {
             return Err(SttError::Refused(trouble.message().into()));
@@ -649,9 +675,11 @@ impl Session<'_> {
         loop {
             // With the socket's tries spent, REST has until then to show it works.
             let give_up = self.link.exhausted.map(|at| at + verdict);
+            self.link.rest_busy = on_rest.is_some();
+            let judging = give_up.is_some() && !self.link.ever_up && !self.link.rest_ok;
             tokio::select! {
                 () = time::sleep_until(give_up.unwrap_or_else(Instant::now)),
-                    if give_up.is_some() && !self.link.ever_up && !self.link.rest_ok => {
+                    if judging && !self.link.rest_busy => {
                     self.link.start_check(verdict).await?;
                 }
                 result = &mut connecting => match result {
@@ -683,6 +711,7 @@ impl Session<'_> {
                     }
                 } => {
                     let count = on_rest.take().map_or(0, |(_, count)| count);
+                    self.link.rest_busy = false;
                     match result {
                         Ok(event) => {
                             self.held.published(count);
@@ -745,24 +774,34 @@ impl Session<'_> {
 
 /// How far before the 5 s mark a REST batch may end, to land in a pause.
 const CUT_SLACK_FRAMES: usize = (1_000 / FRAME_MS) as usize;
+/// A pause is judged over this many frames (80 ms), since one quiet frame can be the gap
+/// inside a word, like the stop in "doctor".
+const CUT_WINDOW_FRAMES: usize = 4;
 
-/// How many of the held frames the next REST batch takes: up to 5 s, ending at the
-/// quietest frame of the last second, so a word on the boundary is not split. On ties
-/// the latest wins, so steady audio still gives whole 5 s batches.
+/// How many of the held frames the next REST batch takes: up to 5 s, ending in the middle
+/// of the quietest 80 ms of the last second, so a word on the boundary is not split. On
+/// ties the latest wins, so steady audio still gives whole 5 s batches.
 fn quiet_cut(frames: &VecDeque<AudioFrame>) -> usize {
-    let energy =
-        |frame: &AudioFrame| frame.samples.iter().map(|sample| sample * sample).sum::<f32>();
-    let mut best = REST_FRAMES - 1;
+    let half = CUT_WINDOW_FRAMES / 2;
+    let energy: Vec<f32> = frames
+        .iter()
+        .take(REST_FRAMES + half)
+        .map(|frame| frame.samples.iter().map(|sample| sample * sample).sum())
+        .collect();
+    let last = REST_FRAMES.min(energy.len());
+    let mut best = last;
     let mut quietest = f32::MAX;
-    let window = frames.iter().take(REST_FRAMES).enumerate().skip(REST_FRAMES - CUT_SLACK_FRAMES);
-    for (index, frame) in window {
-        let level = energy(frame);
+    for cut in (last.saturating_sub(CUT_SLACK_FRAMES) + 1).max(1)..=last {
+        // Near the end of what is held, the window is what exists.
+        let window = &energy[cut.saturating_sub(half)..(cut + half).min(energy.len())];
+        #[expect(clippy::cast_precision_loss, reason = "a window is a few frames")]
+        let level = window.iter().sum::<f32>() / window.len() as f32;
         if level <= quietest {
             quietest = level;
-            best = index;
+            best = cut;
         }
     }
-    best + 1
+    best
 }
 
 type RestResult = Result<Option<TranscriptEvent>, SttError>;

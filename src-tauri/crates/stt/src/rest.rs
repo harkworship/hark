@@ -7,6 +7,11 @@ use url::Url;
 use crate::deepgram::{alternative_event, authorization, listen_url};
 use crate::{SttConfig, SttError, TranscriptEvent};
 
+/// A call carries 5 s of speech (160 KB) and Deepgram answers it in a second or two. Past
+/// 8 s the link is dead, and on REST alone the operator is waiting to be told. The stop's
+/// last call has its own 5 s limit around it.
+pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(8);
+
 pub(crate) struct DeepgramRestClient {
     client: reqwest::Client,
     authorization: HeaderValue,
@@ -15,11 +20,7 @@ pub(crate) struct DeepgramRestClient {
 
 impl DeepgramRestClient {
     pub(crate) fn new(config: &SttConfig) -> Result<Self, SttError> {
-        Self::with(
-            config,
-            "https://api.deepgram.com/v1/listen",
-            Duration::from_secs(20),
-        )
+        Self::with(config, "https://api.deepgram.com/v1/listen", REQUEST_LIMIT)
     }
 
     pub(crate) fn with(
