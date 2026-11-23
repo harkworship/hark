@@ -14,6 +14,11 @@ interface TranscriptState {
   isStarting: boolean
   connectionStatus: ConnectionStatus
   /**
+   * Deepgram's live socket is down and REST carries the words, a few seconds late.
+   * Any status change ends it, so only stt_late sets it, after the status.
+   */
+  late: boolean
+  /**
    * Why the last stop failed. The backend may still be listening, so nothing
    * can start until a stop is confirmed.
    */
@@ -24,6 +29,7 @@ interface TranscriptState {
   setTranscribing: (transcribing: boolean) => void
   setStarting: (starting: boolean) => void
   setConnectionStatus: (status: ConnectionStatus) => void
+  setLate: (late: boolean) => void
   clearTranscript: () => void
 }
 
@@ -33,6 +39,7 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
   isTranscribing: false,
   isStarting: false,
   connectionStatus: "disconnected",
+  late: false,
   stopError: null,
 
   addSegment: (segment) =>
@@ -43,6 +50,7 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
   setPartial: (currentPartial) => set({ currentPartial }),
   setTranscribing: (isTranscribing) => set({ isTranscribing }),
   setStarting: (isStarting) => set({ isStarting }),
-  setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
+  setConnectionStatus: (connectionStatus) => set({ connectionStatus, late: false }),
+  setLate: (late) => set({ late }),
   clearTranscript: () => set({ segments: [], currentPartial: "" }),
 }))

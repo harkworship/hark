@@ -142,7 +142,8 @@ fn reserve_session(
 
 /// Whisper workers still running. A stop clears `stt_active` at once, but the worker
 /// then decodes its last chunk, and it holds the model (about 1 GB for turbo) until it
-/// ends. A new start waits for it so two models are never loaded together.
+/// ends. A new session waits for it, with the mic already open, so two models are never
+/// loaded together and the speech said meanwhile is kept (the channel holds 10 s).
 static WHISPER_WORKERS: AtomicUsize = AtomicUsize::new(0);
 
 /// How long a start waits for the last Whisper worker to finish.
@@ -150,8 +151,8 @@ static WHISPER_WORKERS: AtomicUsize = AtomicUsize::new(0);
 const OLD_WORKER_WAIT: Duration = Duration::from_secs(20);
 
 #[cfg(feature = "whisper")]
-const OLD_WORKER_STILL_RUNNING: &str = "Whisper is still finishing the last words. \
-     Wait a few seconds and start again.";
+const OLD_WORKER_STILL_RUNNING: &str = "Whisper was still busy with the last words and \
+     could not start. Press Start listening to try again.";
 
 /// Counts one running Whisper worker until it is dropped.
 struct WorkerGuard<'a>(&'a AtomicUsize);
@@ -403,7 +404,6 @@ pub async fn start_transcription(
             let model_path = whisper_model::find_model(&app)
                 .ok_or_else(|| whisper_model::NO_MODEL.to_string())?;
             let n_threads = whisper_model::whisper_threads();
-            wait_for_old_worker(&WHISPER_WORKERS, &stt_active, OLD_WORKER_WAIT).await?;
 
             log::info!(
                 "Starting Whisper transcription: model={}, threads={n_threads}, device_id={device_id:?}",
@@ -639,14 +639,28 @@ pub async fn start_transcription(
     let conn_audio = audio_active.clone();
     let ended_app = app.clone();
     let provider_log_name = stt_provider.name().to_string();
-    let worker = (provider_log_name == "whisper").then(|| WorkerGuard::enter(&WHISPER_WORKERS));
+    let is_whisper = provider_log_name == "whisper";
 
     // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
-        let error = stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
-            log::error!("[STT-{provider_log_name}] Provider failed: {e}");
-            e.to_string()
-        });
+        // The mic is already open, so speech said while the last worker finishes
+        // waits in the audio channel. The wait costs time to the first word, not words.
+        #[cfg(feature = "whisper")]
+        let waited = if is_whisper {
+            wait_for_old_worker(&WHISPER_WORKERS, &conn_active, OLD_WORKER_WAIT).await
+        } else {
+            Ok(())
+        };
+        #[cfg(not(feature = "whisper"))]
+        let waited: Result<(), String> = Ok(());
+        let worker = (is_whisper && waited.is_ok()).then(|| WorkerGuard::enter(&WHISPER_WORKERS));
+        let error = match waited {
+            Ok(()) => stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
+                log::error!("[STT-{provider_log_name}] Provider failed: {e}");
+                e.to_string()
+            }),
+            Err(message) => Some(message),
+        };
         // The flag is still set only when the provider ended on its own. A stop
         // from the frontend clears it first and the frontend already knows.
         let managed: State<'_, Mutex<AppState>> = ended_app.state();

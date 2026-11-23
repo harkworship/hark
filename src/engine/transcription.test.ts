@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
 const mockWarn = vi.fn()
+const mockClear = vi.fn()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -20,6 +21,7 @@ vi.mock("./notify", () => ({
   notify: {
     error: (...args: unknown[]) => mockError(...args),
     warn: (...args: unknown[]) => mockWarn(...args),
+    clear: (...args: unknown[]) => mockClear(...args),
     success: vi.fn(),
   },
 }))
@@ -55,6 +57,7 @@ beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
   mockWarn.mockReset()
+  mockClear.mockReset()
   handlers.clear()
 })
 
@@ -929,6 +932,7 @@ describe("backend events", () => {
     expect(transcript.getState().connectionStatus).toBe("error")
     expect(mockError).toHaveBeenCalledWith("Transcription error", {
       detail: "WebSocket closed unexpectedly",
+      id: "stt-error",
     })
   })
 
@@ -1326,6 +1330,64 @@ describe("backend events", () => {
         detail: "socket closed",
       })
     })
+  })
+
+  describe("Deepgram on its backup", () => {
+    const listening = async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const loaded = await load()
+      loaded.settings.setState({ sttProvider: "deepgram", deepgramApiKey: "dg-key" })
+      loaded.startEvents()
+      await loaded.transcription.start()
+      return loaded
+    }
+
+    it("says words come late until the socket connects", async () => {
+      const { transcript } = await listening()
+      emit("stt_late", "Words arrive a few seconds late.")
+      expect(transcript.getState().late).toBe(true)
+      emit("stt_connected", null)
+      expect(transcript.getState().late).toBe(false)
+      expect(transcript.getState().connectionStatus).toBe("connected")
+    })
+
+    it("takes the outage notice down when the backup answers again", async () => {
+      const { transcript } = await listening()
+      emit("stt_late", "Words arrive a few seconds late.")
+      emit("stt_error", "Can't reach Deepgram.")
+      expect(transcript.getState().connectionStatus).toBe("error")
+      expect(transcript.getState().late).toBe(false)
+      mockClear.mockClear()
+
+      emit("stt_late", "Words arrive a few seconds late.")
+      expect(mockClear).toHaveBeenCalledWith("stt-error")
+      expect(transcript.getState().connectionStatus).toBe("connected")
+      expect(transcript.getState().late).toBe(true)
+    })
+
+    it("takes the outage notice down when the socket comes back", async () => {
+      await listening()
+      emit("stt_error", "Can't reach Deepgram.")
+      mockClear.mockClear()
+      emit("stt_connected", null)
+      expect(mockClear).toHaveBeenCalledWith("stt-error")
+    })
+  })
+
+  it("still shows a stop's lost speech after Test mic opens and closes behind it", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start()
+    const service = transcription.session()
+    emit("stt_connected", null)
+    await transcription.stop()
+    await transcription.startTest()
+    await transcription.stop()
+    mockWarn.mockClear()
+
+    emit("stt_missed", "The last 4 seconds of speech weren't transcribed.", service)
+    expect(mockWarn).toHaveBeenCalledTimes(1)
   })
 
   it("keeps a translation picked while a stop's reply was on its way", async () => {

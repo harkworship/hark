@@ -108,6 +108,9 @@ let readySession = -1
  */
 let lastEnded = -1
 
+/** The one notice for a speech provider's trouble, so a recovery can take it down. */
+const STT_ERROR = "stt-error"
+
 /**
  * The session whose mic levels the meter shows. The capture can send a level
  * after a stop, and the meter would stay lit as if the mic were open, so a
@@ -400,7 +403,8 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   answerWaiting(STOPPED)
   ownedFor = null
   const stopping = session++
-  lastEnded = stopping
+  // Test mic opening and closing after a stop must not hide that stop's Missed notice.
+  if (!tests.has(stopping)) lastEnded = stopping
   if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
@@ -600,6 +604,7 @@ function heardWords(): void {
     (t.connectionStatus === "error" || t.connectionStatus === "disconnected")
   ) {
     t.setConnectionStatus("connected")
+    notify.clear(STT_ERROR)
   }
 }
 
@@ -610,6 +615,7 @@ export function startTranscriptionEvents(): () => void {
     onSession("stt_connected", () => {
       providerReady()
       transcript().setConnectionStatus("connected")
+      notify.clear(STT_ERROR)
       answerIfReady()
     }),
     // The live socket never opened but REST carries the words, a few seconds late.
@@ -618,6 +624,9 @@ export function startTranscriptionEvents(): () => void {
     onSession<string>("stt_late", (message) => {
       providerReady()
       transcript().setConnectionStatus("connected")
+      // The status says words come late until the live socket connects.
+      transcript().setLate(true)
+      notify.clear(STT_ERROR)
       if (!owned()) notify.warn("Words are arriving late", { detail: message })
       answerIfReady()
     }),
@@ -627,7 +636,7 @@ export function startTranscriptionEvents(): () => void {
     onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
-      lastEnded = session
+      if (!tests.has(session)) lastEnded = session
       const said = owned()
       answerWaiting(error ?? PROVIDER_CLOSED)
       ownedFor = null
@@ -666,7 +675,7 @@ export function startTranscriptionEvents(): () => void {
       transcript().setConnectionStatus("error")
       // An error before the session is ready means it won't be.
       answerWaiting(msg)
-      if (!owned()) notify.error("Transcription error", { detail: msg })
+      if (!owned()) notify.error("Transcription error", { detail: msg, id: STT_ERROR })
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes

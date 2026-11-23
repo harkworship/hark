@@ -38,16 +38,32 @@ pub fn start(
     device_lost: Arc<AtomicBool>,
 ) -> Result<AudioCapture, AudioError> {
     let host = cpal::default_host();
+    log::info!("[AUDIO] Requested device_id: {:?}", config.device_id);
     let device = if let Some(id) = config.device_id.filter(|id| !id.is_empty()) {
-        host.input_devices()
+        let found = host
+            .input_devices()
             .map_err(|error| {
                 AudioError::StreamError(format!("Failed to enumerate devices: {error}"))
             })?
-            .find(|device| device.name().is_ok_and(|name| name == id))
-            .ok_or(AudioError::DeviceNotFound(id))?
+            .find(|device| {
+                let name = device.name().ok();
+                if let Some(name) = &name {
+                    log::info!("[AUDIO]   Available device: '{name}'");
+                }
+                name.is_some_and(|name| name == id)
+            });
+        let Some(device) = found else {
+            log::warn!("[AUDIO] Device '{id}' is not available right now");
+            return Err(AudioError::DeviceNotFound(id));
+        };
+        log::info!("[AUDIO] Using requested device: '{id}'");
+        device
     } else {
-        host.default_input_device()
-            .ok_or(AudioError::NoInputDevices)?
+        let device = host
+            .default_input_device()
+            .ok_or(AudioError::NoInputDevices)?;
+        log::info!("[AUDIO] Using default device: '{}'", device.name().unwrap_or_default());
+        device
     };
 
     let supported = device.default_input_config().map_err(|error| {

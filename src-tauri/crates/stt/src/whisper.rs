@@ -275,11 +275,14 @@ impl DecodeQueue<'_> {
     /// then fails does not also claim lost words.
     fn report_loading_gap(&mut self) {
         if self.lost_while_loading && self.ready.load(Ordering::Acquire) {
-            self.lost_while_loading = false;
             log::warn!("[Whisper] Dropped chunks while the model was loading");
-            let _ = self.events.try_send(TranscriptEvent::Missed(
-                "Whisper was still loading and missed the first words of the sermon".into(),
-            ));
+            // A full channel keeps the flag, so the next chunk tries again.
+            self.lost_while_loading = self
+                .events
+                .try_send(TranscriptEvent::Missed(
+                    "Whisper was still loading and missed the first words of the sermon".into(),
+                ))
+                .is_err();
         }
     }
 
@@ -293,12 +296,15 @@ impl DecodeQueue<'_> {
             self.lost_while_loading = true;
         } else if self.behind_told.is_none_or(|at| at.elapsed() >= BEHIND_HOLD_OFF) {
             log::warn!("[Whisper] Inference queue full; dropped the oldest chunk");
-            let _ = self.events.try_send(TranscriptEvent::Missed(
+            // Only a notice that went out holds the next one off.
+            let sent = self.events.try_send(TranscriptEvent::Missed(
                 "Whisper fell behind and skipped older speech to keep up with the preacher. \
                  Part of the sermon wasn't transcribed."
                     .into(),
             ));
-            self.behind_told = Some(Instant::now());
+            if sent.is_ok() {
+                self.behind_told = Some(Instant::now());
+            }
         }
     }
 
@@ -383,9 +389,10 @@ impl Decoder<'_> {
             return;
         }
         let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
-        log::debug!(
-            "[Whisper] Decoded {} samples in {:?}",
-            samples.len(),
+        #[expect(clippy::cast_precision_loss, reason = "sample count fits in f64")]
+        let seconds = samples.len() as f64 / 16_000.0;
+        log::info!(
+            "[Whisper] Transcribed {seconds:.1}s audio in {:.1?}: \"{text}\"",
             start.elapsed()
         );
         if !text.is_empty() {
@@ -576,5 +583,48 @@ mod tests {
         ));
         queue.push(&[0.1], 400, false);
         assert!(heard.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_notice_that_did_not_fit_the_channel_is_sent_again() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(1);
+        events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
+        let ready = AtomicBool::new(true);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..3 {
+            queue.push(&[0.1], start * 100, false);
+        }
+        // The channel was full, so the notice was lost and must not hold the next back.
+        assert!(queue.behind_told.is_none());
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::UtteranceEnd)));
+        queue.push(&[0.1], 300, false);
+        assert!(queue.behind_told.is_some());
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("fell behind")
+        ));
+    }
+
+    #[test]
+    fn a_loading_notice_that_did_not_fit_the_channel_is_sent_again() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(1);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..3 {
+            queue.push(&[0.1], start * 100, false);
+        }
+        events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(queue.lost_while_loading, "the lost notice was forgotten");
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::UtteranceEnd)));
+        queue.report_loading_gap();
+        assert!(!queue.lost_while_loading);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
+        ));
     }
 }

@@ -337,8 +337,13 @@ struct Link<'a> {
     late_told: bool,
     /// REST has carried words since the socket went down.
     backup: bool,
-    /// Held speech overflowed and the operator was told. Ends once the socket catches up.
+    /// Held speech overflowed and the operator was told. Ends once the socket or REST
+    /// catches up.
     overflowed: bool,
+    /// A REST call failed since one last worked.
+    rest_down: bool,
+    /// Reconnect tries since the link was last stable, which set the backoff.
+    attempt: u32,
 }
 
 impl<'a> Link<'a> {
@@ -356,10 +361,18 @@ impl<'a> Link<'a> {
             late_told: false,
             backup: false,
             overflowed: false,
+            rest_down: false,
+            attempt: 0,
         }
     }
 
     async fn up(&mut self) -> Result<(), SttError> {
+        if !self.ever_up {
+            // Tries before the first connection were the start's, not an outage's, and
+            // the slow retries while blocked must not leave the next backoff at its cap.
+            self.failures = 0;
+            self.attempt = 0;
+        }
         self.ever_up = true;
         if self.shown.replace(true) != Some(true) {
             self.events.send(TranscriptEvent::Connected).await.map_err(send_error)?;
@@ -375,6 +388,10 @@ impl<'a> Link<'a> {
         self.backup = false;
     }
 
+    fn next_attempt(&mut self) {
+        self.attempt = self.attempt.saturating_add(1);
+    }
+
     async fn down(&mut self) -> Result<(), SttError> {
         if self.shown.replace(false) != Some(false) {
             self.events.send(TranscriptEvent::Disconnected).await.map_err(send_error)?;
@@ -388,11 +405,20 @@ impl<'a> Link<'a> {
     async fn failed(&mut self, trouble: Trouble, handshake: bool) -> Result<(), SttError> {
         self.last = Some(trouble);
         if !self.ever_up && handshake {
-            self.failures += 1;
-            if self.failures >= START_TRIES {
-                self.exhausted.get_or_insert_with(Instant::now);
+            // Once the start's tries are spent the socket is tried slowly in the
+            // background, and those tries say nothing about the outage.
+            if self.exhausted.is_none() {
+                self.failures += 1;
+                if self.failures >= START_TRIES {
+                    self.exhausted = Some(Instant::now());
+                }
             }
             return Ok(());
+        }
+        if !handshake {
+            // REST is what failed, so it is no backup for now.
+            self.rest_down = true;
+            self.backup = false;
         }
         if !self.ever_up && !self.late_told {
             self.rest_failed = Some(trouble);
@@ -411,15 +437,28 @@ impl<'a> Link<'a> {
         Ok(())
     }
 
-    /// REST answered, with words or with nothing to say.
-    fn rest_answered(&mut self) {
+    /// REST answered, with words or with nothing to say. On REST alone this ends a
+    /// REST outage: the operator hears it is back, and the next outage is told again.
+    async fn rest_answered(&mut self, held: &Held) -> Result<(), SttError> {
         self.rest_ok = true;
         self.rest_failed = None;
+        let was_down = std::mem::take(&mut self.rest_down);
+        if self.late_told && !self.ever_up {
+            if was_down {
+                self.told.clear();
+                self.events.send(TranscriptEvent::Late(LATE.into())).await.map_err(send_error)?;
+            }
+            self.failures = 0;
+        }
+        if held.len() < HELD_FRAMES / 2 {
+            self.overflowed = false;
+        }
+        Ok(())
     }
 
     /// Once the socket's tries have run out before it ever connected: carry on over REST
-    /// if it works, and say so once. End the start only when REST has failed too, or has
-    /// not shown it works within `wait`.
+    /// if it works, and say so once. End the start only when REST has not shown it works
+    /// within `wait`.
     async fn start_check(&mut self, wait: Duration) -> Result<(), SttError> {
         let Some(since) = self.exhausted.filter(|_| !self.ever_up) else {
             return Ok(());
@@ -431,7 +470,8 @@ impl<'a> Link<'a> {
             }
             return Ok(());
         }
-        if self.rest_failed.is_some() || Instant::now() >= since + wait {
+        // REST is retried until the window is over, since one failure can pass.
+        if Instant::now() >= since + wait {
             // REST's own trouble says more than a socket that never opened.
             let trouble = self.rest_failed.or(self.last).unwrap_or(Trouble::Offline);
             return Err(SttError::Refused(trouble.start_message().into()));
@@ -442,7 +482,7 @@ impl<'a> Link<'a> {
     /// REST carried words. If the outage notice already went out without saying so,
     /// say it now, once.
     async fn backup_works(&mut self) -> Result<(), SttError> {
-        if std::mem::replace(&mut self.backup, true) {
+        if std::mem::replace(&mut self.backup, true) || (self.late_told && !self.ever_up) {
             return Ok(());
         }
         if let Some(trouble) = self.told.last() {
@@ -515,7 +555,6 @@ struct Session<'a> {
     pace: Pace,
     held: Held,
     link: Link<'a>,
-    attempt: u32,
 }
 
 async fn run(
@@ -532,7 +571,6 @@ async fn run(
         pace,
         held: Held::new(),
         link: Link::new(events),
-        attempt: 0,
     };
     let mut first = true;
     loop {
@@ -549,7 +587,7 @@ async fn run(
             Err(error) => log::warn!("[Deepgram] WebSocket lost: {error}"),
         }
         if opened.elapsed() >= STABLE_LINK {
-            session.attempt = 0;
+            session.link.attempt = 0;
         }
         session.link.down().await?;
         log::info!("[Deepgram] Using REST while WebSocket reconnects");
@@ -561,8 +599,8 @@ impl Session<'_> {
         if first {
             return Duration::ZERO;
         }
-        let mut delay = reconnect_delay(self.attempt, fastrand::u32(75..=125));
-        self.attempt = self.attempt.saturating_add(1);
+        let mut delay = reconnect_delay(self.link.attempt, fastrand::u32(75..=125));
+        self.link.next_attempt();
         // With the start's tries spent, REST is the way in. The socket is tried slowly.
         if self.link.exhausted.is_some() && !self.link.ever_up {
             delay = delay.max(BLOCKED_RETRY);
@@ -574,6 +612,12 @@ impl Session<'_> {
     async fn trouble(&mut self, error: &SttError, handshake: bool) -> Result<(), SttError> {
         log::warn!("[Deepgram] {error}");
         let mut trouble = Trouble::of(error, self.link.ever_up);
+        // A proxy or firewall can answer the upgrade with 403. REST settles whether it is
+        // the key: a 401 or 403 there is, and a 403 once REST has worked is not.
+        let first_handshake = handshake && !self.link.ever_up;
+        if (first_handshake || self.link.rest_ok) && matches!(error, SttError::Http(403)) {
+            trouble = Trouble::Blocked;
+        }
         // Only the handshake refusing us is final. A REST call may fail for its own reasons.
         if trouble == Trouble::Refused && !handshake {
             trouble = Trouble::Unwell;
@@ -642,7 +686,7 @@ impl Session<'_> {
                     match result {
                         Ok(event) => {
                             self.held.published(count);
-                            self.link.rest_answered();
+                            self.link.rest_answered(&self.held).await?;
                             if let Some(event) = event {
                                 events.send(event).await.map_err(send_error)?;
                                 self.link.backup_works().await?;
@@ -657,8 +701,9 @@ impl Session<'_> {
                 }
             }
             if on_rest.is_none() && self.held.len() >= REST_FRAMES && Instant::now() >= rest_after {
-                let batch = pcm(self.held.frames.iter().take(REST_FRAMES));
-                on_rest = Some((Box::pin(rest.transcribe(batch)), REST_FRAMES));
+                let count = quiet_cut(&self.held.frames);
+                let batch = pcm(self.held.frames.iter().take(count));
+                on_rest = Some((Box::pin(rest.transcribe(batch)), count));
             }
         }
     }
@@ -696,6 +741,28 @@ impl Session<'_> {
             }
         }
     }
+}
+
+/// How far before the 5 s mark a REST batch may end, to land in a pause.
+const CUT_SLACK_FRAMES: usize = (1_000 / FRAME_MS) as usize;
+
+/// How many of the held frames the next REST batch takes: up to 5 s, ending at the
+/// quietest frame of the last second, so a word on the boundary is not split. On ties
+/// the latest wins, so steady audio still gives whole 5 s batches.
+fn quiet_cut(frames: &VecDeque<AudioFrame>) -> usize {
+    let energy =
+        |frame: &AudioFrame| frame.samples.iter().map(|sample| sample * sample).sum::<f32>();
+    let mut best = REST_FRAMES - 1;
+    let mut quietest = f32::MAX;
+    let window = frames.iter().take(REST_FRAMES).enumerate().skip(REST_FRAMES - CUT_SLACK_FRAMES);
+    for (index, frame) in window {
+        let level = energy(frame);
+        if level <= quietest {
+            quietest = level;
+            best = index;
+        }
+    }
+    best + 1
 }
 
 type RestResult = Result<Option<TranscriptEvent>, SttError>;
