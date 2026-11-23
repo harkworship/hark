@@ -591,6 +591,14 @@ describe("first launch setup", () => {
       expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
       expect(startCalls()).toHaveLength(1)
     })
+
+    it("saves Deepgram as the service once Continue leaves Hearing", () => {
+      toSpeech()
+      act(() => radio("speech-deepgram")!.click())
+      act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "whisper" }))
+      act(() => button("Continue")!.click())
+      expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
+    })
   })
 
   describe("Bibles and songs", () => {
@@ -804,10 +812,11 @@ describe("first launch setup", () => {
       expect(screen()).toContain("John 3:16")
       key({ key: " ", code: "Space" })
       expect(screen()).toContain("Psalm 23:1")
+      expect(preview()).toContain("John 3:16")
       key({ key: "b", code: "KeyB" })
       expect(screen()).toContain("Blank")
       key({ key: "ArrowRight", code: "ArrowRight" })
-      expect(preview()).toContain("Psalm 23:2")
+      expect(preview()).toContain("John 3:17")
       key({ key: "k", code: "KeyK", ctrlKey: true })
       expect(host.querySelector('[data-slot="keys-said"]')?.textContent).toBe(
         "In Hark, this opens the finder for hymns and songs.",
@@ -1144,6 +1153,26 @@ describe("first launch setup", () => {
       expect(useBibleStore.getState().selectedVerse).toBeNull()
       expect(island.get().heard).toHaveLength(1)
       await act(async () => answer())
+    })
+
+    it("lets go of Try it's session as practice when a mic change stopped it before Skip's swap", async () => {
+      starts.next = () => Promise.resolve(null)
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      // A new mic in Settings: listening stops, then resumes with the same origin.
+      const origin = transcription.origin()
+      await act(async () => transcription.stopToRestart())
+      starts.next = () => {
+        listening()
+        return Promise.resolve(null)
+      }
+      await act(async () => {
+        await transcription.resume()
+      })
+      expect(transcription.origin()).toBe(origin)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
     })
 
     it("swaps the session for a fresh one once a start out when Skip was pressed settles", async () => {

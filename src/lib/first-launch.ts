@@ -343,8 +343,14 @@ function handOver(fromTry: boolean): void {
   if (fromTry && inflight === null) swapPractice()
 }
 
+/**
+ * With nothing listening, Try it's session has stopped, and its words with it.
+ * A restart for a new mic keeps the origin but not the session, so what it
+ * hears is the service's.
+ */
 function swapPractice(): void {
   if (transcription.listening() && transcription.origin() === practiceOrigin) void freshSession()
+  else practiceOrigin = null
 }
 
 export const setup = {

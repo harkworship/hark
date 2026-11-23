@@ -749,7 +749,7 @@ function HearingStep() {
             size="lg"
             className="short:h-10"
             onClick={() => {
-              if (offline) useSettingsStore.getState().setSttProvider("whisper")
+              useSettingsStore.getState().setSttProvider(offline ? "whisper" : "deepgram")
               setup.goto("library")
             }}
           >

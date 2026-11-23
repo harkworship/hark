@@ -119,12 +119,16 @@ export function press(p: Practice, key: PracticeKey): Practice {
   const item = SCHEDULE[p.preview.at]
   switch (key) {
     case "take": {
+      // Like the real desk, Preview moves on to the next item once its part
+      // is shown. After the last item it stays.
       const name = previewPart(p)
+      const at = p.preview.at + 1
+      const shown = { ...next, screen: { item, part: p.preview.part }, blank: false }
+      if (at >= SCHEDULE.length) return { ...shown, said: `${name} is on the practice screen.` }
       return {
-        ...next,
-        screen: { item, part: p.preview.part },
-        blank: false,
-        said: `${name} is on the practice screen.`,
+        ...shown,
+        preview: { at, part: 0 },
+        said: `${name} is on the practice screen. ${SCHEDULE[at].title} is cued in Preview.`,
       }
     }
     case "blank":

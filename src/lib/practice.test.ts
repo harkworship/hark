@@ -30,7 +30,9 @@ describe("the practice on the Keys step", () => {
   it("shows what's in Preview, and Blank hides it and brings it back", () => {
     const shown = run("take")
     expect(screenPart(shown)).toBe("Psalm 23:1")
-    expect(shown.said).toBe("Psalm 23:1 is on the practice screen.")
+    expect(shown.said).toBe(
+      `Psalm 23:1 is on the practice screen. ${SCHEDULE[1].title} is cued in Preview.`,
+    )
     const blank = press(shown, "blank")
     expect(blank.blank).toBe(true)
     expect(screenPart(blank)).toBe("Psalm 23:1")
@@ -59,6 +61,15 @@ describe("the practice on the Keys step", () => {
     expect(previewPart(s)).toBe("Psalm 23:1")
     expect(screenPart(press(s, "firstSlide"))).toBe("John 3:16")
     expect(screenPart(run("take", "lastSlide"))).toBe("Psalm 23:3")
+  })
+
+  it("cues the next item once Show puts this one on screen, like the desk", () => {
+    const twice = run("take", "take")
+    expect(screenPart(twice)).toBe("John 3:16")
+    expect(previewPart(twice)).toBe(SCHEDULE[2].parts[0])
+    const last = run("nextItem", "nextItem", "take")
+    expect(last.preview).toEqual({ at: SCHEDULE.length - 1, part: 0 })
+    expect(last.said).toBe(`${SCHEDULE[2].parts[0]} is on the practice screen.`)
   })
 
   it("cues the next and previous item from the start of it", () => {
