@@ -116,7 +116,9 @@ const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
 /// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
 /// is 2 MiB, and three connections with two databases each pushed a busy
 /// search peak about 15 MB over one connection. At 512 KiB the peak is 7 to
-/// 9.5 MB over, and search and chapter-read times don't change.
+/// 9.5 MB over with three searches, and about 14 MB over with every
+/// connection busy (four finders plus live reads, 24.8 against 11.3 MB), and
+/// search and chapter-read times don't change.
 const CACHE_KIB: u32 = 512;
 
 /// Who is asking for a connection. Each kind of work gets its own lane, so a
