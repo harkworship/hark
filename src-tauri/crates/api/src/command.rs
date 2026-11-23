@@ -127,21 +127,29 @@ mod tests {
     }
 
     /// The frontend listens for `remote:<key>` for each key of its `commands`
-    /// map, so a renamed key on either side would drop that command silently.
+    /// map and reads the payload fields as `p.<field>`, so a renamed key or
+    /// field on either side would drop that command silently.
     #[test]
     fn the_frontend_listens_for_every_command() {
+        /// The key a line of the `commands` map starts, if it starts one.
+        fn key_of(line: &str) -> Option<&str> {
+            let (key, _) = line.strip_prefix("  ")?.split_once(':')?;
+            let plain = !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            plain.then_some(key)
+        }
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/engine/remote.ts");
-        let source = std::fs::read_to_string(path).expect("read src/engine/remote.ts");
+        // A test binary copied out of the checkout (say, to a Windows machine)
+        // can't see the frontend. Say so instead of failing there.
+        let Ok(source) = std::fs::read_to_string(path) else {
+            eprintln!("SKIPPED: {path} not found, so the frontend names weren't checked");
+            return;
+        };
         let start = source.find("const commands").expect("a commands map in remote.ts");
         let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
-        let mut keys: Vec<&str> = block
-            .lines()
-            .filter_map(|line| line.strip_prefix("  ")?.split_once(':'))
-            .map(|(key, _)| key)
-            .filter(|key| key.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-            .collect();
+        let lines: Vec<&str> = block.lines().collect();
+        let mut keys: Vec<&str> = lines.iter().filter_map(|line| key_of(line)).collect();
         keys.sort_unstable();
-        let mut events: Vec<&str> = [
+        let all = [
             RemoteCommand::Next,
             RemoteCommand::Prev,
             RemoteCommand::Show,
@@ -149,12 +157,32 @@ mod tests {
             RemoteCommand::Theme(String::new()),
             RemoteCommand::OnAir(true),
             RemoteCommand::Confidence(0.9),
-        ]
-        .iter()
-        .map(|cmd| cmd.event().unwrap().0.strip_prefix("remote:").unwrap())
-        .collect();
+        ];
+        let mut events: Vec<&str> = all
+            .iter()
+            .map(|cmd| cmd.event().unwrap().0.strip_prefix("remote:").unwrap())
+            .collect();
         events.sort_unstable();
         assert_eq!(keys, events);
+
+        for cmd in &all {
+            let (event, payload) = cmd.event().unwrap();
+            let key = event.strip_prefix("remote:").unwrap();
+            // A handler runs from its key's line up to the next key's line.
+            let first = lines.iter().position(|line| key_of(line) == Some(key)).unwrap();
+            let handler: Vec<&str> = lines[first..]
+                .iter()
+                .enumerate()
+                .take_while(|(i, line)| *i == 0 || key_of(line).is_none())
+                .map(|(_, line)| *line)
+                .collect();
+            let handler = handler.join("\n");
+            let fields: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&payload).unwrap();
+            for field in fields.keys() {
+                assert!(handler.contains(&format!("p.{field}")), "{key} never reads p.{field}");
+            }
+        }
     }
 
     #[test]

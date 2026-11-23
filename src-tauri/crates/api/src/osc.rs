@@ -13,8 +13,9 @@ use crate::error::CommandError;
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
-/// A stop slower than this most likely means the wake never arrived.
-const WAKE_LOST: Duration = Duration::from_millis(250);
+/// A stop slower than this most likely means the wake never arrived. Half the
+/// fallback, so a busy laptop's slow but delivered wake doesn't trip it.
+const WAKE_LOST: Duration = Duration::from_millis(500);
 
 /// Configuration for the OSC listener.
 #[derive(Debug, Clone)]
@@ -45,7 +46,11 @@ impl OscHandle {
     pub fn stop(&mut self) {
         self.active.store(false, Ordering::SeqCst);
         if let Some(handle) = self.thread.take() {
+            // Bind the sender to loopback when the wake goes there, so it
+            // never listens on the network, even briefly.
             let from: SocketAddr = match self.wake {
+                SocketAddr::V4(a) if a.ip().is_loopback() => (Ipv4Addr::LOCALHOST, 0).into(),
+                SocketAddr::V6(a) if a.ip().is_loopback() => (Ipv6Addr::LOCALHOST, 0).into(),
                 SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
                 SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
             };
@@ -323,6 +328,33 @@ mod tests {
         });
         handle_packet(&bundle, &sink, &active);
         assert_eq!(*sink.sent.lock().unwrap(), 1);
+    }
+
+    /// A command that lands after remote is turned off must not run, even when
+    /// it, not the wake, is what ends the wait in `recv`.
+    #[test]
+    fn a_message_received_after_stop_does_not_run() {
+        let sink = Arc::new(MockSink::new());
+        let config = OscConfig { port: 0, host: "127.0.0.1".into() };
+        let mut result = start_osc_listener(config, sink.clone()).expect("should bind");
+        let next = OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let encoded = rosc::encoder::encode(&next).unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = ("127.0.0.1", result.bound_port);
+        // One command that runs shows the listener is up. The pause lets it get
+        // back to waiting in `recv`.
+        sender.send_to(&encoded, to).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while sink.command_count() == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sink.command_count(), 1);
+        std::thread::sleep(Duration::from_millis(50));
+        // Turn off without the wake, as if the command beat it to the socket.
+        result.handle.active.store(false, Ordering::SeqCst);
+        sender.send_to(&encoded, to).unwrap();
+        result.handle.thread.take().unwrap().join().unwrap();
+        assert_eq!(sink.command_count(), 1);
     }
 
     #[test]
