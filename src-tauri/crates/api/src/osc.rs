@@ -167,7 +167,7 @@ where
                 handle_packet(&packet, &*sink, &thread_active);
             }
 
-            log::info!("OSC listener stopped");
+            log::info!("OSC listener on {bind_addr} stopped");
         })
         .map_err(|e| CommandError::DispatchFailed(format!("Failed to spawn OSC thread: {e}")))?;
 

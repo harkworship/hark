@@ -72,9 +72,9 @@ pub trait CommandSink: Send + Sync {
             | RemoteCommand::Theme(_) => false,
         };
         if frequent {
-            log::debug!("Remote control: {event}");
+            log::debug!("Remote control: {command:?}");
         } else {
-            log::info!("Remote control: {event}");
+            log::info!("Remote control: {command:?}");
         }
         self.emit(event, &payload)
     }
