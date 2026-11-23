@@ -97,7 +97,7 @@ pub struct OscStartResult {
 ///
 /// The listener binds to `config.host:config.port`, reads incoming UDP packets,
 /// decodes OSC messages, parses them into `RemoteCommand` via `parse_osc`,
-/// and dispatches through the provided `CommandSink`.
+/// and sends each one to the provided `CommandSink`.
 ///
 /// Returns a handle that can be used to stop the listener, plus the actual bound port.
 ///
@@ -210,7 +210,7 @@ fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool
     }
 }
 
-/// Parse a single OSC message and dispatch the resulting command.
+/// Parse a single OSC message and send the resulting command to the sink.
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
@@ -283,6 +283,9 @@ mod tests {
                 assert!(!ipv6 || (mapped && cfg!(windows)), "bind {host}");
                 continue;
             };
+            // Linux delivers to 0.0.0.0 and ::, so check the address itself too.
+            let wake = result.handle.wake.ip();
+            assert!(wake.is_loopback(), "wake for {host} goes to {wake}");
             // Let the thread reach its blocking recv.
             std::thread::sleep(Duration::from_millis(50));
             let start = std::time::Instant::now();
