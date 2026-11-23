@@ -6,6 +6,7 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
+import { setupShowing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { island } from "./island"
 import { all } from "./tauri"
@@ -89,13 +90,18 @@ export const COOLDOWN_MS = 2500
 let lastAutoTake = Number.NEGATIVE_INFINITY
 
 /**
+ * Hands-off mode is on in Settings. Setup's Try it is practice, so nothing it
+ * hears goes on screen by itself, whatever Settings says.
+ */
+const handsOff = () => useSettingsStore.getState().autoTake && !setupShowing()
+
+/**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
  * the cooldown waits on the heard card instead.
  */
 function autoTakes(sure: boolean): boolean {
-  const { autoTake } = useSettingsStore.getState()
-  if (!autoTake || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+  if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -377,7 +383,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  if (!useSettingsStore.getState().autoTake) {
+  if (!handsOff()) {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
@@ -386,15 +392,14 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     return
   }
   bibleActions.selectVerse(verse, "ai-direct")
-  const { autoTake } = useSettingsStore.getState()
-  if (!autoTake) return
+  if (!handsOff()) return
   const session = transcription.session()
   holdTake(Math.max(0, lastAutoTake + COOLDOWN_MS - Date.now()), () => {
     const unchanged =
       seq === heard &&
       session === transcription.session() &&
       useBibleStore.getState().selectedVerse === verse
-    if (!unchanged || !useSettingsStore.getState().autoTake) return
+    if (!unchanged || !handsOff()) return
     lastAutoTake = Date.now()
     scheduleActions.commitLive()
   })

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { island, useIsland } from "@/engine/island"
+import { island, useIsland, type IslandState } from "@/engine/island"
 import { keepFocus } from "@/engine/keymap"
 import { PIECE_NAME, altKey, type PieceId } from "@/desks/model"
 import { setup } from "@/lib/first-launch"
@@ -134,17 +134,23 @@ function roomBusy(): boolean {
   return isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
 }
 
-/** The island shows a lost mic or screen, which the operator must see to. */
-function urgent(): boolean {
-  const s = island.get()
-  return s.problem !== null || s.screenLost !== null
+/**
+ * The island has something the operator must see to: a lost mic or screen, an
+ * error, or a warning. The offer, the start and a running tour all ask this.
+ */
+function warns(s: IslandState): boolean {
+  return (
+    s.problem !== null || s.screenLost !== null || s.errors.length > 0 || s.notice?.tone === "warn"
+  )
 }
+
+const urgent = () => warns(island.get())
 
 /** Why the tour can't start now, or null when it can. */
 export function useTourBlocked(): string | null {
   const onAir = useBroadcastStore(isOnAir)
   const retained = useOutputStore(roomShowsRetained)
-  const busy = useIsland((s) => s.problem !== null || s.screenLost !== null)
+  const busy = useIsland(warns)
   if (onAir || retained) return "The tour can start once nothing is on air."
   if (busy) return "The tour can start once the warning on the island is dealt with."
   return null
@@ -233,6 +239,22 @@ export interface Box {
   top: number
   width: number
   height: number
+}
+
+/**
+ * The one box a step's ring goes round. Parts side by side, as on the
+ * standard desk, are ringed together. On a desk that puts them far apart one
+ * ring would take in half the window, so it goes round the first part alone.
+ */
+export function ringBox(parts: Box[]): Box | null {
+  if (parts.length === 0) return null
+  const left = Math.min(...parts.map((r) => r.left))
+  const top = Math.min(...parts.map((r) => r.top))
+  const right = Math.max(...parts.map((r) => r.left + r.width))
+  const bottom = Math.max(...parts.map((r) => r.top + r.height))
+  const union = { left, top, width: right - left, height: bottom - top }
+  const covered = parts.reduce((sum, r) => sum + r.width * r.height, 0)
+  return union.width * union.height > covered * 1.25 ? parts[0] : union
 }
 
 export interface Placement {

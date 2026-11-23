@@ -154,6 +154,8 @@ export function press(p: Practice, key: PracticeKey): Practice {
     case "firstSlide":
     case "lastSlide": {
       if (!p.screen) return { ...next, said: "Nothing on the practice screen yet." }
+      // Like the real screen: a blanked screen doesn't move under the operator.
+      if (p.blank) return { ...next, said: "The screen is blanked. Press Blank to bring it back." }
       const last = p.screen.item.parts.length - 1
       const part =
         key === "firstSlide"

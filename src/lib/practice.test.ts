@@ -41,6 +41,14 @@ describe("the practice on the Keys step", () => {
     expect(run("blank", "take").blank).toBe(false)
   })
 
+  it("keeps the same part while blanked, like the real screen", () => {
+    const p = run("blank", "liveNext", "lastSlide")
+    expect(p.blank).toBe(true)
+    expect(screenPart(p)).toBe("John 3:16")
+    expect(p.said).toBe("The screen is blanked. Press Blank to bring it back.")
+    expect(screenPart(press(p, "blank"))).toBe("John 3:16")
+  })
+
   it("steps Preview and On screen apart, and stops at the ends", () => {
     const p = run("nextSlide", "nextSlide", "nextSlide")
     expect(previewPart(p)).toBe("Psalm 23:3")

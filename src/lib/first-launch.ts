@@ -30,17 +30,17 @@ interface SetupState {
   choosingMic: boolean
   /** Speech on this computer is chosen for Hearing, instead of a key. */
   offline: boolean
-  /** Step 2 was shown, so its default is not picked again. */
+  /** The Hearing step was shown, so its default is not picked again. */
   speechShown: boolean
   /** Put away until Hark next starts. */
   hidden: boolean
   /** The operator opened Hark from Try it, so the tour can be offered. */
   finished: boolean
-  /** Step 3 has started listening, so the screens stay even once setup is done. */
+  /** Try it has started listening, so the screens stay even once setup is done. */
   running: boolean
   /** Hark is starting to listen for Try it. */
   starting: boolean
-  /** Step 3 is listening: the speech service connected and the mic sent audio. */
+  /** Try it is listening: the speech service connected and the mic sent audio. */
   listening: boolean
   /** The last step waits for the speech model to finish downloading before it listens. */
   waitingForModel: boolean
@@ -88,19 +88,6 @@ export function setupShowing(): boolean {
 /** The tour is offered once, right after setup is finished. */
 export function tourOffer(setupDone: boolean, tourOffered: boolean, finished: boolean): boolean {
   return setupDone && finished && !tourOffered
-}
-
-/**
- * Step 2 is done once a Deepgram key passed its check, or speech on this
- * computer is chosen, its model is downloaded and the processor can run it.
- */
-export function speechReady(
-  deepgramApiKey: string | null,
-  offline: boolean,
-  modelReady: boolean,
-  oldProcessor: boolean,
-): boolean {
-  return offline ? modelReady && !oldProcessor : deepgramApiKey !== null
 }
 
 /**
@@ -209,11 +196,11 @@ function waitForModel(): void {
 }
 
 /** Stop the session Try it started, if it is still the one running. */
-function stopOurs(): void {
+async function stopOurs(): Promise<void> {
   const mine = useSetup.getState().origin
   if (mine === null) return
   if (useTranscriptStore.getState().isTranscribing && transcription.origin() === mine) {
-    void transcription.stop()
+    await transcription.stop()
   }
 }
 
@@ -225,12 +212,70 @@ function firstHeard(): DetectionResult | null {
   return detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since).at(-1) ?? null
 }
 
+const LOST = "Hark stopped listening. Try again, or go back and check the microphone."
+
+// Try it said Hark was listening, and then the session stopped or failed. Open
+// Hark goes with it, so the card never offers a session that is gone.
+useTranscriptStore.subscribe((t) => {
+  const s = useSetup.getState()
+  if (s.stage !== "try" || !s.listening || s.finished || s.hidden) return
+  if (t.isTranscribing && t.connectionStatus !== "error") return
+  useSetup.setState({ listening: false, error: LOST })
+})
+
+/**
+ * The start Try it has out, which ends once that start has replied and, if the
+ * operator left meanwhile, stopped what it made. A new try waits for it, so two
+ * starts never race and a stale one never stops the new session.
+ */
+let inflight: Promise<void> | null = null
+
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
   if (s.stage !== "try" || s.found !== null || s.since === 0) return
   const found = firstHeard()
   if (found) useSetup.setState({ found })
 })
+
+/** One start for Try it, see `setup.listen`. */
+async function startTry(mine: number): Promise<void> {
+  // A session from an earlier try that has since failed is put away first.
+  await stopOurs()
+  const settings = useSettingsStore.getState()
+  if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
+  useSetup.setState({
+    running: true,
+    since: Date.now(),
+    from: useTranscriptStore.getState().segments.length,
+  })
+  await transcription.start({ ownErrors: true })
+  const made = transcription.origin()
+  // The operator left Try it while Hark started. Leaving had no session to
+  // stop yet, so the one this start made is stopped now. A new try waits for
+  // this, then starts its own.
+  if (mine !== attempt) {
+    if (useTranscriptStore.getState().isTranscribing && transcription.origin() === made) {
+      await transcription.stop()
+    }
+    return
+  }
+  useSetup.setState({ origin: made })
+  let error: string | null
+  if (useTranscriptStore.getState().isTranscribing) {
+    error = await readyInTime(
+      useSettingsStore.getState().sttProvider === "whisper",
+      transcription.origin(),
+    )
+  } else error = transcription.refusal() ?? "Try again."
+  // The operator went back while Hark started. Going back stopped it.
+  if (mine !== attempt) return
+  if (error === null) {
+    useSettingsStore.getState().setSetupDone(true)
+    useSetup.setState({ starting: false, listening: true, found: firstHeard() })
+  } else {
+    useSetup.setState({ starting: false, error: startError(error) })
+  }
+}
 
 export const setup = {
   /** Go to a screen. The mic step checks the mic, and Try it listens. */
@@ -239,7 +284,7 @@ export const setup = {
     if (s.stage === "try" && stage !== "try") {
       attempt++
       unwait()
-      stopOurs()
+      void stopOurs()
       useSetup.setState({
         starting: false,
         listening: false,
@@ -276,7 +321,14 @@ export const setup = {
   },
 
   hide() {
-    useSetup.setState({ hidden: true, choosingMic: false })
+    // A start waiting for the model download is called off. The download
+    // carries on, but Hark doesn't start listening behind the operator's back.
+    // A start already out carries on, and the engine says how it went.
+    if (useSetup.getState().waitingForModel) {
+      attempt++
+      unwait()
+    }
+    useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
     // A start still out can no longer say its failure on the card.
     transcription.releaseErrors()
   },
@@ -302,41 +354,15 @@ export const setup = {
       return
     }
     const mine = ++attempt
-    const settings = useSettingsStore.getState()
-    if (!useSetup.getState().offline && settings.deepgramApiKey) settings.setSttProvider("deepgram")
-    useSetup.setState({
-      starting: true,
-      listening: false,
-      error: null,
-      found: null,
-      running: true,
-      since: Date.now(),
-      from: useTranscriptStore.getState().segments.length,
-    })
-    await transcription.start({ ownErrors: true })
-    // The operator went back while Hark started. Going back had no session to
-    // stop yet, so the one this start made is stopped now, unless they are
-    // back on Try it and its new try uses it.
-    if (mine !== attempt) {
-      const away = useSetup.getState().stage !== "try"
-      if (away && useTranscriptStore.getState().isTranscribing) void transcription.stop()
-      return
-    }
-    useSetup.setState({ origin: transcription.origin() })
-    let error: string | null
-    if (useTranscriptStore.getState().isTranscribing) {
-      error = await readyInTime(
-        useSettingsStore.getState().sttProvider === "whisper",
-        transcription.origin(),
-      )
-    } else error = transcription.refusal() ?? "Try again."
-    // The operator went back while Hark started. Going back stopped it.
+    useSetup.setState({ starting: true, listening: false, error: null, found: null })
+    while (inflight) await inflight
     if (mine !== attempt) return
-    if (error === null) {
-      useSettingsStore.getState().setSetupDone(true)
-      useSetup.setState({ starting: false, listening: true, found: firstHeard() })
-    } else {
-      useSetup.setState({ starting: false, error: startError(error) })
+    const run = startTry(mine)
+    inflight = run
+    try {
+      await run
+    } finally {
+      if (inflight === run) inflight = null
     }
   },
 

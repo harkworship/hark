@@ -3,6 +3,7 @@ import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   placeCard,
+  ringBox,
   tour,
   useTour,
   type Box,
@@ -44,24 +45,17 @@ function measure(root: HTMLElement, step: TourStep): Measured {
   const card = root.querySelector<HTMLElement>("[data-tour-card]")!
   const bar = document.querySelector('[data-slot="top-bar"]')?.getBoundingClientRect()
   const view = { width: window.innerWidth, height: window.innerHeight, top: bar?.bottom }
-  // Every part of the step that is on screen, ringed as one box.
+  // The parts of the step that are on screen, see `ringBox`.
   const parts = (step.target ?? [])
     .map((sel) => document.querySelector(sel))
     .filter((el): el is Element => el !== null && el.getClientRects().length > 0)
-  let ring: Box | null = null
-  if (parts.length > 0) {
-    parts[0].scrollIntoView?.({ block: "nearest", inline: "nearest" })
-    const rs = parts.map((el) => el.getBoundingClientRect())
-    const left = Math.min(...rs.map((r) => r.left))
-    const top = Math.min(...rs.map((r) => r.top))
-    const right = Math.max(...rs.map((r) => r.right))
-    const bottom = Math.max(...rs.map((r) => r.bottom))
-    ring = {
-      left: left - PAD,
-      top: top - PAD,
-      width: right - left + PAD * 2,
-      height: bottom - top + PAD * 2,
-    }
+  parts[0]?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  const box = ringBox(parts.map((el) => el.getBoundingClientRect()))
+  const ring: Box | null = box && {
+    left: box.left - PAD,
+    top: box.top - PAD,
+    width: box.width + PAD * 2,
+    height: box.height + PAD * 2,
   }
   const size = { width: card.offsetWidth, height: card.offsetHeight }
   return { ring, place: placeCard(ring, size, view) }
@@ -186,8 +180,8 @@ function KeyRows({ rows }: { rows: TourKeys[] }) {
   return (
     <ul data-tour-keys className="flex flex-col gap-2 border-t border-hairline pt-3">
       {rows.map((row) => (
-        <li key={row.label} className="flex items-center gap-3">
-          <span className="flex shrink-0 items-center gap-1">
+        <li key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex flex-wrap items-center gap-1">
             {row.keys
               .flatMap((k) => k.split(" "))
               .map((cap, i) => (

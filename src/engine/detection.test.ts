@@ -90,6 +90,8 @@ beforeEach(() => {
     autoTake: false,
     addHeardToSchedule: true,
     confidenceThreshold: 0.8,
+    // Set up, so first launch isn't showing.
+    setupDone: true,
   })
   useScheduleStore.setState({ liveItem: null })
   useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })
@@ -418,6 +420,17 @@ describe("handleDetections", () => {
     expect(take).toHaveBeenCalledTimes(1)
     expect(useBibleStore.getState().selectedVerse?.verse).toBe(16)
     expect(island.get().heard).toEqual([])
+  })
+
+  it("never takes live during setup's Try it, even in hands-off mode", async () => {
+    const take = spyShows()
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
+    const done = handleDetections([detection(16)])
+    pending.get(16)!(verse(16))
+    await done
+
+    expect(take).not.toHaveBeenCalled()
+    expect(heardTitles()).toEqual(["John 3:16"])
   })
 
   it("asks about a hit hands-off mode may not take on its own", async () => {

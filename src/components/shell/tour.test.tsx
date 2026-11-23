@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startOutputEvents } from "@/engine/outputs"
-import { placeCard, tour, TOUR_STEPS, useTour } from "@/lib/tour"
+import { placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import type { VerseRenderData } from "@/types"
@@ -323,6 +323,19 @@ describe("the tour", () => {
     expect(useTour.getState().steps).toBeNull()
   })
 
+  it("won't start over an island error or warning, and ends when one arrives", () => {
+    act(() => void island.notify({ tone: "error", title: "Search failed" }))
+    expect(startFrom("Settings").started).toBe(false)
+    act(() => island.reset())
+    act(() => void island.notify({ tone: "warn", title: "Deepgram is slow" }))
+    expect(startFrom("Settings").started).toBe(false)
+    act(() => island.reset())
+
+    expect(startFrom("Settings").started).toBe(true)
+    act(() => void island.notify({ tone: "error", title: "Search failed" }))
+    expect(useTour.getState().steps).toBeNull()
+  })
+
   it("won't start while the island has a warning", () => {
     act(() =>
       island.setScreenLost([
@@ -465,6 +478,18 @@ describe("the tour and the operator keys", () => {
     expect(document.activeElement).toBe(settings())
     key(" ", { code: "Space" })
     expect(useBroadcastStore.getState().program).toEqual(next)
+  })
+})
+
+describe("ringBox", () => {
+  const preview = { left: 300, top: 60, width: 500, height: 400 }
+  it("rings parts side by side as one", () => {
+    const program = { left: 808, top: 60, width: 500, height: 400 }
+    expect(ringBox([preview, program])).toEqual({ left: 300, top: 60, width: 1008, height: 400 })
+  })
+  it("rings the first part alone when a desk puts them far apart", () => {
+    const program = { left: 900, top: 520, width: 300, height: 200 }
+    expect(ringBox([preview, program])).toEqual(preview)
   })
 })
 

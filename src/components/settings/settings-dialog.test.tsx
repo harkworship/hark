@@ -92,6 +92,8 @@ afterEach(() => {
   act(() => useSettingsDialogStore.getState().closeSettings())
   act(() => root.unmount())
   host.remove()
+  // Sections leave notices on the island, and any warning holds the tour back.
+  act(() => island.reset())
 })
 
 const open = (section: (typeof SETTINGS_SECTIONS)[number]) =>
@@ -570,8 +572,6 @@ describe("SettingsDialog", () => {
 })
 
 describe("Help", () => {
-  afterEach(() => act(() => island.reset()))
-
   it("holds the tour back while the island has a warning, and says why", () => {
     act(() =>
       island.setScreenLost([

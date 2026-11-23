@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { flushSync } from "react-dom"
 import {
@@ -24,6 +24,8 @@ import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { chooseTranslation } from "@/engine/translation"
+import { bibleActions } from "@/hooks/use-bible"
+import { songActions } from "@/hooks/use-songs"
 import {
   STAGES,
   setup,
@@ -144,7 +146,16 @@ function finishFromElsewhere(card: HTMLElement | null) {
     const t = useTranscriptStore.getState()
     const listening = t.isTranscribing && t.connectionStatus === "connected"
     if (s.setupDone && !prev.setupDone && listening && useSetup.getState().stage !== "try") {
-      useSetup.setState({ choosingMic: false, finished: true })
+      // Focus in the screens goes with them, so it moves to the offer that
+      // takes their place. Left to drop to the page, the next Space is Take.
+      const active = document.activeElement
+      const lost = active === null || active === document.body || card.contains(active)
+      const held = focusHoldsKeys()
+      flushSync(() => useSetup.setState({ choosingMic: false, finished: true }))
+      if (!lost) return
+      const to =
+        document.querySelector<HTMLElement>('[data-slot="tour-offer"] button') ?? focusHome()
+      if (to) keepFocus(to, held)
     }
   })
 }
@@ -828,12 +839,68 @@ function CardHead({ title, count }: { title: string; count: number }) {
   )
 }
 
+type Load = "loading" | "failed" | "done"
+
+/**
+ * Loads a list Hark loads when it starts, again if it came up empty, since a
+ * failed start only reaches the island, which setup covers.
+ */
+function useLoad(have: boolean, load: () => Promise<boolean>): [Load, () => void] {
+  const [state, setState] = useState<Load>(have ? "done" : "loading")
+  const run = useCallback(() => {
+    setState("loading")
+    void load().then((ok) => setState(ok ? "done" : "failed"))
+  }, [load])
+  // Once, when the step opens.
+  useEffect(() => {
+    if (!have) run()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return [have ? "done" : state, run]
+}
+
+const loadBibles = () =>
+  bibleActions.loadTranslations().then(
+    () => true,
+    (e: unknown) => (console.error(e), false),
+  )
+
+/** Amber, with what to do about it. */
+function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <p className="flex items-start gap-2 text-sm text-warning">
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span>{text}</span>
+      </p>
+      <Button variant="secondary" size="sm" onClick={onRetry}>
+        <RotateCcwIcon />
+        Try again
+      </Button>
+    </div>
+  )
+}
+
 function LibraryStep() {
   const translations = useBibleStore((s) => s.translations)
   const active = useBibleStore((s) => s.activeTranslationId)
   const hymnals = useSongStore((s) => s.hymnals)
   const bibles = translations.filter((t) => t.is_downloaded || t.id === active)
   const books = visibleHymnals(hymnals)
+  const [biblesLoad, reloadBibles] = useLoad(translations.length > 0, loadBibles)
+  const [hymnalsLoad, reloadHymnals] = useLoad(hymnals.length > 0, songActions.loadHymnals)
+  // The Bible being switched to, and one that wouldn't switch, with why.
+  const [switching, setSwitching] = useState<number | null>(null)
+  const [failed, setFailed] = useState<{ id: number; why: string } | null>(null)
+  const choose = (id: number) => {
+    setSwitching(id)
+    setFailed(null)
+    void chooseTranslation(id, true).then((why) => {
+      setSwitching((now) => (now === id ? null : now))
+      if (why) setFailed({ id, why })
+    })
+  }
+  const failedName = translations.find((t) => t.id === failed?.id)?.abbreviation ?? "that Bible"
   return (
     <Layout
       n={3}
@@ -841,7 +908,13 @@ function LibraryStep() {
       intro="These came with Hark and work without internet. Pick the Bible Hark finds verses in. You can switch it any time from Search."
       back="speech"
       action={
-        <Button size="lg" className="short:h-10" onClick={() => setup.goto("keys")}>
+        // Not before Hark has the Bible the operator picked.
+        <Button
+          size="lg"
+          className="short:h-10"
+          disabled={switching !== null}
+          onClick={() => setup.goto("keys")}
+        >
           Continue
         </Button>
       }
@@ -856,45 +929,66 @@ function LibraryStep() {
           >
             <div className="flex flex-col gap-3">
               <CardHead title="Bibles" count={bibles.length} />
-              {bibles.length === 0 ? (
-                <p className="text-sm text-text-2">Looking for the Bibles on this computer…</p>
-              ) : (
+              <div role="status" data-slot="bibles-problem" className="empty:hidden">
+                {failed && (
+                  <Problem
+                    text={`Hark couldn't switch to ${failedName}, so it still uses the one ticked. ${failed.why}`}
+                    onRetry={() => choose(failed.id)}
+                  />
+                )}
+                {biblesLoad === "failed" && bibles.length === 0 && (
+                  <Problem text="The Bibles on this computer didn't load." onRetry={reloadBibles} />
+                )}
+              </div>
+              {bibles.length > 0 ? (
                 <RadioGroup
                   aria-label="Bible Hark finds verses in"
-                  value={String(active)}
-                  onValueChange={(v) => void chooseTranslation(Number(v))}
+                  value={String(switching ?? active)}
+                  onValueChange={(v) => choose(Number(v))}
                   className="grid grid-cols-3 gap-2.5 p-0.5"
                 >
-                  {bibles.map((t) => (
-                    <label
-                      key={t.id}
-                      htmlFor={`bible-${t.id}`}
-                      data-chosen={t.id === active}
-                      className={cn(
-                        "flex min-w-0 cursor-pointer flex-col gap-1 rounded-tile bg-raised p-4 tight:p-3",
-                        t.id === active && "ring-[1.5px] ring-sel-edge",
-                      )}
-                    >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="font-display text-3xl leading-none font-semibold short:text-2xl">
-                          {t.abbreviation}
+                  {bibles.map((t) => {
+                    const chosen = t.id === (switching ?? active)
+                    return (
+                      <label
+                        key={t.id}
+                        htmlFor={`bible-${t.id}`}
+                        data-chosen={chosen}
+                        className={cn(
+                          "flex min-w-0 cursor-pointer flex-col gap-1 rounded-tile bg-raised p-4 tight:p-3",
+                          chosen && "ring-[1.5px] ring-sel-edge",
+                        )}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="font-display text-3xl leading-none font-semibold short:text-2xl">
+                            {t.abbreviation}
+                          </span>
+                          <RadioGroupItem id={`bible-${t.id}`} value={String(t.id)} />
                         </span>
-                        <RadioGroupItem id={`bible-${t.id}`} value={String(t.id)} />
-                      </span>
-                      <span className="truncate text-compact text-text-2">{t.title}</span>
-                      <span className="mt-2 text-compact text-text-3 tight:mt-1">
-                        {t.id === active ? "Hark uses this one" : "Installed"}
-                      </span>
-                    </label>
-                  ))}
+                        <span className="truncate text-compact text-text-2">{t.title}</span>
+                        <span className="mt-2 text-compact text-text-3 tight:mt-1">
+                          {t.id === switching
+                            ? "Switching…"
+                            : t.id === active
+                              ? "Hark uses this one"
+                              : "Installed"}
+                        </span>
+                      </label>
+                    )
+                  })}
                 </RadioGroup>
-              )}
+              ) : biblesLoad === "loading" ? (
+                <p className="text-sm text-text-2">Looking for the Bibles on this computer…</p>
+              ) : biblesLoad === "done" ? (
+                <p className="text-sm text-text-2">
+                  Hark found no Bibles on this computer. Reinstalling Hark brings back the ones it
+                  comes with.
+                </p>
+              ) : null}
             </div>
             <div className="flex flex-col gap-3">
               <CardHead title="Hymnals" count={books.length} />
-              {books.length === 0 ? (
-                <p className="text-sm text-text-2">Looking for the hymnals on this computer…</p>
-              ) : (
+              {books.length > 0 ? (
                 <ul className="grid grid-cols-2 gap-2.5">
                   {books.map((h) => (
                     <li
@@ -916,6 +1010,20 @@ function LibraryStep() {
                     </li>
                   ))}
                 </ul>
+              ) : hymnalsLoad === "loading" ? (
+                <p className="text-sm text-text-2">Looking for the hymnals on this computer…</p>
+              ) : hymnalsLoad === "failed" ? (
+                <div role="status">
+                  <Problem
+                    text="The hymnals on this computer didn't load."
+                    onRetry={reloadHymnals}
+                  />
+                </div>
+              ) : (
+                <p className="text-sm text-text-2">
+                  No hymnals yet. Once setup is done, import one with Manage hymnals in the Hymns
+                  tab.
+                </p>
               )}
             </div>
           </div>
@@ -999,8 +1107,9 @@ function KeysStep() {
           className={cn(CARD, "gap-5 short:gap-3 tight:gap-2.5")}
         >
           <Glow />
-          <div className="flex items-start justify-between gap-6">
-            <div className="flex min-w-0 flex-col gap-1">
+          {/* The monitors drop under the heading when the card is too narrow for both. */}
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+            <div className="flex min-w-[14rem] flex-1 flex-col gap-1">
               <h3 className="font-display text-3xl leading-tight font-semibold short:text-2xl">
                 Press each key
               </h3>
@@ -1083,7 +1192,7 @@ function KeyTile({ tile, tried, next }: { tile: Tile; tried: boolean; next: bool
         next && "ring-[1.5px] ring-sel-edge",
       )}
     >
-      <span className="flex items-center gap-1.5">
+      <span className="flex flex-wrap items-center gap-1.5">
         {caps.map((c, i) => (
           <kbd
             key={i}
