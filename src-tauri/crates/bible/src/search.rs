@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -130,31 +130,19 @@ const OR_WORDS_USED: usize = 10;
 /// lets a verse that holds more of the words rise out of it.
 const OR_ROWS_PER_VERSE: usize = 8;
 
-/// Lowercase a word and drop accents the way the FTS index does (its
-/// `unicode61` tokenizer), so "Jésus" is looked up as "jesus". It covers the
-/// Latin letters the tokenizer folds. Letters that have no accent form, such
-/// as "ø" or "ß", stay as they are, as they do in the index.
+/// Lowercase a word and drop the accents English Bible users type, so "Jésus"
+/// is looked up as "jesus", the way the FTS index (its `unicode61` tokenizer)
+/// stores it. Other letters stay as they are, which only costs a missed count.
 fn fold_word(word: &str) -> String {
-    const BASES: &[(char, &str)] = &[
-        ('a', "àáâãäåāăą"),
-        ('c', "çćĉċč"),
-        ('d', "ď"),
-        ('e', "èéêëēĕėęě"),
-        ('g', "ĝğġģ"),
-        ('h', "ĥ"),
-        ('i', "ìíîïĩīĭį"),
-        ('j', "ĵ"),
-        ('k', "ķ"),
-        ('l', "ĺļľ"),
-        ('n', "ñńņň"),
-        ('o', "òóôõöōŏő"),
-        ('r', "ŕŗř"),
-        ('s', "śŝşš"),
-        ('t', "ţť"),
-        ('u', "ùúûüũūŭůűų"),
-        ('w', "ŵ"),
-        ('y', "ýÿŷ"),
-        ('z', "źżž"),
+    const ACCENTED: [(char, &str); 8] = [
+        ('a', "àáâãäå"),
+        ('c', "ç"),
+        ('e', "èéêë"),
+        ('i', "ìíîï"),
+        ('n', "ñ"),
+        ('o', "òóôõö"),
+        ('u', "ùúûü"),
+        ('y', "ýÿ"),
     ];
     word.chars()
         .flat_map(char::to_lowercase)
@@ -164,7 +152,7 @@ fn fold_word(word: &str) -> String {
             if c.is_ascii() {
                 return c;
             }
-            BASES.iter().find(|(_, accented)| accented.contains(c)).map_or(c, |(base, _)| *base)
+            ACCENTED.iter().find(|(_, accented)| accented.contains(c)).map_or(c, |(base, _)| *base)
         })
         .collect()
 }
@@ -187,7 +175,7 @@ fn or_words(input: &str) -> Vec<String> {
 /// The words worth searching, rarest first and at most [`OR_WORDS_USED`].
 ///
 /// An ASCII word in no verse can't match and is left out. A word with other
-/// letters stays: the fold covers the Latin accents, but the index may still
+/// letters stays: the fold covers the common accents, but the index may still
 /// count a spelling this lookup doesn't try.
 fn rarest_words(mut counted: Vec<(i64, String)>) -> Vec<(i64, String)> {
     counted.retain(|(docs, word)| *docs > 0 || !word.is_ascii());
@@ -222,9 +210,44 @@ fn or_groups(rare: &[(i64, String)]) -> Vec<String> {
         .collect()
 }
 
-/// What the OR tier searches for: the queries, rarest words first, and the
-/// words themselves, so the results can be scored by how many each verse has.
+/// Words the pair query uses. Five words make 10 pairs. More cost more than
+/// the few extra matches are worth.
+const OR_PAIR_WORDS: usize = 5;
+
+/// Most verses a word may be in and still be paired. Pairing two very common
+/// words, such as "god" and "come", reads both long lists and is slow.
+const OR_PAIR_MAX_DOCS: i64 = 20_000;
+
+/// A query for verses that hold at least two of the rarest words, as
+/// `("a" AND "b") OR ("a" AND "c") OR ("b" AND "c")`. FTS5 ranks only what
+/// each pair matches, so it costs far less than an OR of common words, and
+/// every verse it finds holds two or more. A word in more than
+/// [`OR_PAIR_MAX_DOCS`] verses is left out. Empty under three words, where the
+/// AND tier has already looked.
+fn or_pairs(rare: &[(i64, String)]) -> String {
+    let words: Vec<&String> = rare
+        .iter()
+        .filter(|(docs, _)| *docs <= OR_PAIR_MAX_DOCS)
+        .take(OR_PAIR_WORDS)
+        .map(|(_, word)| word)
+        .collect();
+    if words.len() < 3 {
+        return String::new();
+    }
+    let mut pairs = Vec::new();
+    for (i, a) in words.iter().enumerate() {
+        for b in &words[i + 1..] {
+            pairs.push(format!("(\"{a}\" AND \"{b}\")"));
+        }
+    }
+    pairs.join(" OR ")
+}
+
+/// What the OR tier searches for: the pair query and the single-word groups,
+/// rarest words first, and the words themselves, so the results can be scored
+/// by how many each verse has.
 struct OrPlan {
+    pairs: String,
     groups: Vec<String>,
     words: Vec<String>,
 }
@@ -234,12 +257,8 @@ struct OrPlan {
 fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
     let words = or_words(input);
     if words.is_empty() {
-        return Ok(OrPlan { groups: Vec::new(), words });
+        return Ok(OrPlan { pairs: String::new(), groups: Vec::new(), words });
     }
-    conn.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.verses_vocab \
-         USING fts5vocab(main, verses_fts, row);",
-    )?;
     let mut stmt = conn.prepare_cached("SELECT doc FROM temp.verses_vocab WHERE term = ?1")?;
     let mut counted = Vec::with_capacity(words.len());
     for word in words {
@@ -247,19 +266,21 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
         counted.push((docs.unwrap_or(0), word));
     }
     let rare = rarest_words(counted);
-    Ok(OrPlan {
-        groups: or_groups(&rare),
-        words: rare.into_iter().map(|(_, word)| word).collect(),
-    })
+    let words: Vec<String> = rare.iter().map(|(_, word)| word.clone()).collect();
+    Ok(OrPlan { pairs: or_pairs(&rare), groups: or_groups(&rare), words })
 }
 
-/// How many of `words` the verse text holds. It splits and folds the text the
-/// way the index does, so "Jesus'" and "JESUS" both hold "jesus".
-fn words_held(text: &str, words: &[String]) -> usize {
+/// Which of `words` the verse text holds, one bit each. It splits and folds
+/// the text the way the index does, so "Jesus'" and "JESUS" both hold "jesus".
+fn word_mask(text: &str, words: &[String]) -> u16 {
     let folded = fold_word(text);
     let held: HashSet<&str> =
         folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    words.iter().filter(|w| held.contains(w.as_str())).count()
+    words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| held.contains(w.as_str()))
+        .fold(0, |mask, (i, _)| mask | 1 << i)
 }
 
 // ── SQL runner ──────────────────────────────────────────────────────
@@ -331,12 +352,14 @@ fn dedup_count(results: &[Bm25Result]) -> usize {
         .count()
 }
 
-/// The OR tier. It takes a deep pool of rows from each group, rarest words
-/// first, and stops once the pool and `earlier` results hold `limit` different
-/// verses. Then it puts the verses that hold more of the query's words first,
-/// so a verse with a rare word and a common one beats a verse with only the
-/// rare word. Within the same count, the order is the groups' own: the rarer
-/// words first, then BM25.
+/// The OR tier. It first looks for verses that hold two or more of the
+/// rarest words (a pair query), then for verses with any one of them, a
+/// budget of matches at a time. Each takes a deep pool of rows and stops once
+/// the pool and `earlier` results hold `limit` different verses. A verse holds
+/// a word if any of its English translations does, since the query may be
+/// worded like another translation. Verses that hold more of the query's words
+/// go first. Within the same count the order is the queries' own, so pairs
+/// come before singles and BM25 breaks ties.
 fn or_tier(
     conn: &Connection,
     query: &str,
@@ -346,30 +369,34 @@ fn or_tier(
     let plan = build_or_plan(conn, query)?;
     let mut seen: HashSet<(i32, i32, i32)> =
         earlier.iter().map(|r| (r.book_number, r.chapter, r.verse)).collect();
-    let mut pool: Vec<(i64, Bm25Result)> = Vec::new();
-    for or_q in &plan.groups {
+    // Pooled verses in first-found order, with the words they hold so far.
+    let mut pool: Vec<(Bm25Result, u16)> = Vec::new();
+    let mut at: HashMap<(i32, i32, i32), usize> = HashMap::new();
+    let mut text = conn.prepare_cached("SELECT text FROM verses WHERE id = ?1")?;
+    let queries = Some(&plan.pairs).filter(|p| !p.is_empty()).into_iter().chain(&plan.groups);
+    for or_q in queries {
         log::debug!("[FTS5-BM25] OR: {or_q:?}");
         for (id, r) in run_fts_rows(conn, or_q, limit * OR_ROWS_PER_VERSE)? {
-            if seen.insert((r.book_number, r.chapter, r.verse)) {
-                pool.push((id, r));
+            let key = (r.book_number, r.chapter, r.verse);
+            let held = if plan.words.len() > 1 {
+                word_mask(&text.query_row([id], |row| row.get::<_, String>(0))?, &plan.words)
+            } else {
+                0
+            };
+            if let Some(&i) = at.get(&key) {
+                pool[i].1 |= held;
+            } else if seen.insert(key) {
+                at.insert(key, pool.len());
+                pool.push((r, held));
             }
         }
         if seen.len() >= limit {
             break;
         }
     }
-    if plan.words.len() > 1 {
-        let mut text = conn.prepare_cached("SELECT text FROM verses WHERE id = ?1")?;
-        let mut scored = Vec::with_capacity(pool.len());
-        for (id, r) in pool {
-            let verse: String = text.query_row([id], |row| row.get(0))?;
-            scored.push((std::cmp::Reverse(words_held(&verse, &plan.words)), r));
-        }
-        // The sort is stable, so equal counts keep the groups' order.
-        scored.sort_by_key(|(held, _)| *held);
-        return Ok(scored.into_iter().map(|(_, r)| r).collect());
-    }
-    Ok(pool.into_iter().map(|(_, r)| r).collect())
+    // The sort is stable, so equal counts keep the queries' order.
+    pool.sort_by_key(|(_, held)| std::cmp::Reverse(held.count_ones()));
+    Ok(pool.into_iter().map(|(r, _)| r).collect())
 }
 
 /// Whether an FTS query is worth ordering by BM25. Ranking scores every
@@ -393,7 +420,7 @@ impl BibleDb {
         translation_id: i64,
         limit: usize,
     ) -> Result<Vec<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.long_conn();
         let order = if worth_ranking(query) { "ORDER BY fts.rank " } else { "" };
         let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
@@ -438,7 +465,7 @@ impl BibleDb {
         query: &str,
         limit: usize,
     ) -> Result<Vec<Bm25Result>, BibleError> {
-        let conn = self.conn();
+        let conn = self.long_conn();
         let fetch_limit = limit * 4;
 
         // Tier 1, exact phrase match.
@@ -685,11 +712,30 @@ mod tests {
     }
 
     #[test]
-    fn words_held_counts_each_query_word_once_ignoring_case_and_accents() {
+    fn word_mask_counts_each_query_word_once_ignoring_case_and_accents() {
         let words = ["jesus".to_string(), "wept".to_string(), "world".to_string()];
-        assert_eq!(words_held("Jesus wept.", &words), 2);
-        assert_eq!(words_held("JÉSUS, Jesus' wept; the world", &words), 3);
-        assert_eq!(words_held("Jesusa wept", &words), 1);
+        assert_eq!(word_mask("Jesus wept.", &words), 0b011);
+        assert_eq!(word_mask("JÉSUS, Jesus' wept; the world", &words), 0b111);
+        assert_eq!(word_mask("Jesusa wept", &words), 0b010);
+    }
+
+    #[test]
+    fn or_pairs_need_two_of_three_or_more_words() {
+        assert_eq!(or_pairs(&counted(&[(10, "a"), (20, "b")])), "");
+        assert_eq!(
+            or_pairs(&counted(&[(10, "a"), (20, "b"), (30, "c")])),
+            r#"("a" AND "b") OR ("a" AND "c") OR ("b" AND "c")"#
+        );
+        let many: Vec<(i64, String)> = (0..10).map(|n| (n + 1, format!("w{n}"))).collect();
+        assert_eq!(or_pairs(&many).matches(" OR ").count() + 1, 10);
+    }
+
+    #[test]
+    fn or_pairs_leave_out_a_word_over_the_budget() {
+        let pairs = or_pairs(&counted(&[(10, "a"), (20, "b"), (30, "c"), (28_000, "god")]));
+        assert!(!pairs.contains("god"), "{pairs}");
+        // Two words left, so no pair query at all.
+        assert_eq!(or_pairs(&counted(&[(10, "a"), (20, "b"), (28_000, "c")])), "");
     }
 
     // ── Live search integration tests. These need a real FTS5 verse fixture. ──
@@ -822,6 +868,29 @@ mod tests {
             let hits = db.search_verses("light", 1, 10).unwrap();
             let order: Vec<_> = hits.iter().map(|v| v.verse).collect();
             assert_eq!(order, vec![3, 1]);
+        }
+
+        #[test]
+        fn or_tier_puts_a_verse_with_two_of_the_words_before_one_with_one() {
+            let tmp = TempDb::new("pairs");
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(VERSE_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) \
+                 VALUES (1, 'King James Version', 'KJV', 'en')",
+                [],
+            )
+            .unwrap();
+            for (n, text) in [(1, "alpha one"), (2, "alpha two"), (3, "alpha three")] {
+                seed_verse(&conn, i64::from(n), 1, "Genesis", 1, n, text);
+            }
+            seed_verse(&conn, 4, 1, "Genesis", 1, 4, "beta gamma");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // "nomatch" keeps the AND tier empty, so the OR tier ranks everything.
+            let hits = db.search_verses_bm25("alpha beta gamma nomatch", 2).unwrap();
+            assert_eq!(hits[0].verse, 4);
+            assert_eq!(hits.len(), 2);
         }
 
         #[test]

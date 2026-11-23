@@ -1075,15 +1075,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         return;
     }
 
-    // 1. FTS5 live tiers, about 5-20ms. AppState is held only for the query.
+    // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
+    //    handle, so the query never makes other commands wait on it.
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
-        app_state
-            .bible_db
-            .as_ref()
-            .and_then(|db| db.search_verses_bm25_live(transcript, 10).ok())
-            .unwrap_or_default()
+        let db = lock_or_recover(&managed).bible_db.clone();
+        db.and_then(|db| db.search_verses_bm25_live(transcript, 10).ok()).unwrap_or_default()
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
@@ -1298,10 +1295,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                 let chapter_data = {
                     let t_db = std::time::Instant::now();
                     let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // A blocking lock is fine inside spawn_blocking.
-                    let app_state = lock_or_recover(&app_managed);
-                    let translation_id = app_state.active_translation_id;
-                    let result = match &app_state.bible_db {
+                    // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                    let (translation_id, db) = {
+                        let app_state = lock_or_recover(&app_managed);
+                        (app_state.active_translation_id, app_state.bible_db.clone())
+                    };
+                    let result = match &db {
                         Some(db) => db
                             .get_chapter(translation_id, recent.book_number, recent.chapter)
                             .ok()
@@ -1362,10 +1361,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             let chapter_data = {
                 let t_db = std::time::Instant::now();
                 let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                // A blocking lock is fine inside spawn_blocking.
-                let app_state = lock_or_recover(&app_managed);
-                let translation_id = app_state.active_translation_id;
-                let result = match &app_state.bible_db {
+                // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                let (translation_id, db) = {
+                    let app_state = lock_or_recover(&app_managed);
+                    (app_state.active_translation_id, app_state.bible_db.clone())
+                };
+                let result = match &db {
                     Some(db) => db
                         .get_chapter(translation_id, change.book_number, change.new_chapter)
                         .ok()

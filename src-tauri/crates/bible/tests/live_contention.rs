@@ -92,3 +92,73 @@ fn chapter_read_during_operator_search() {
     drop(db);
     remove(&user);
 }
+
+/// What the finder runs for one typed query: the prefix word search and the
+/// BM25 tiers, on two threads at once.
+const FINDER_QUERIES: &[&str] = &[
+    "the lord said unto moses",
+    "people come know going",
+    "god so loved the world",
+    "earthquake heaven people",
+    "i can do all things through christ which strengtheneth me",
+    "dios lord",
+    "lord",
+    "love",
+];
+
+/// Chapter reads every 7 ms and live detection every 50 ms while two finder
+/// searches run in a loop. A read should never wait for a search.
+#[test]
+#[ignore = "needs HARK_BIBLE_DB"]
+fn live_reads_during_finder_searches() {
+    let Some((db, user)) = open() else { return };
+    let finder = |bm25: bool| {
+        let db = Arc::clone(&db);
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                for q in FINDER_QUERIES {
+                    if bm25 {
+                        db.search_verses_bm25(q, 15).unwrap();
+                    } else {
+                        let words: Vec<String> =
+                            q.split_whitespace().map(|w| format!("\"{w}\"")).collect();
+                        db.search_verses(&format!("{}*", words.join(" ")), 1, 30).unwrap();
+                    }
+                }
+            }
+        })
+    };
+    let (a, b) = (finder(true), finder(false));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let live = std::thread::spawn({
+        let (db, stop) = (Arc::clone(&db), Arc::clone(&stop));
+        move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                db.search_verses_bm25_live("for god so loved the world that he gave", 10).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+    let mut waits = Vec::new();
+    while !(a.is_finished() && b.is_finished()) {
+        let start = Instant::now();
+        db.get_chapter(1, 43, 3).unwrap();
+        waits.push(start.elapsed());
+        std::thread::sleep(Duration::from_millis(7));
+    }
+    a.join().unwrap();
+    b.join().unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    live.join().unwrap();
+    waits.sort();
+    let pct = |p: usize| waits[(waits.len() - 1) * p / 100];
+    println!(
+        "chapter read during two finder searches: p50 {:?}, p95 {:?}, max {:?} over {} reads",
+        pct(50),
+        pct(95),
+        pct(100),
+        waits.len()
+    );
+    drop(db);
+    remove(&user);
+}

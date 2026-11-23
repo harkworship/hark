@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::ops::{Deref, DerefMut};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
 
@@ -92,7 +92,13 @@ pub fn hymnal_schema_ddl_pub() -> String {
 /// page cache tops out at [`CACHE_KIB`] for the Bible and the same for the
 /// user database, and the most recently used connection is handed out first,
 /// so the others stay cold unless reads overlap.
-const POOL_SIZE: usize = 3;
+const POOL_SIZE: usize = 4;
+
+/// Connections that long work may hold at once: operator searches and hymnal
+/// writes. A finder that has fired several searches from earlier keystrokes
+/// could otherwise take every connection. With this cap, the rest of the pool
+/// is always free for the short reads live detection makes.
+const LONG_MAX: usize = 2;
 
 /// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
 /// is 2 MiB, and three connections with two databases each pushed a busy
@@ -103,37 +109,51 @@ const CACHE_KIB: u32 = 512;
 pub struct BibleDb {
     /// Connections not in use. A checked-out one comes back when its [`Conn`]
     /// drops, even in a panic, so nothing is lost or poisoned.
-    free: Mutex<Vec<Connection>>,
+    pool: Mutex<Pool>,
     freed: Condvar,
+    /// Held by a hymnal write for its whole transaction, so writers queue here
+    /// instead of timing out on `SQLite`'s own busy wait.
+    write: Mutex<()>,
     /// Pool size, only read by tests and the `testing` helpers.
     #[cfg(any(test, feature = "testing"))]
     size: usize,
 }
 
+struct Pool {
+    free: Vec<Connection>,
+    /// Connections out for long work.
+    long: usize,
+}
+
 /// A connection checked out of the pool. Goes back when dropped.
 pub(crate) struct Conn<'a> {
     db: &'a BibleDb,
-    conn: Option<Connection>,
+    inner: Option<Connection>,
+    long: bool,
 }
 
 impl Deref for Conn<'_> {
     type Target = Connection;
     fn deref(&self) -> &Connection {
-        self.conn.as_ref().expect("a checked-out connection is held until drop")
+        self.inner.as_ref().expect("a checked-out connection is held until drop")
     }
 }
 
 impl DerefMut for Conn<'_> {
     fn deref_mut(&mut self) -> &mut Connection {
-        self.conn.as_mut().expect("a checked-out connection is held until drop")
+        self.inner.as_mut().expect("a checked-out connection is held until drop")
     }
 }
 
 impl Drop for Conn<'_> {
     fn drop(&mut self) {
-        if let Some(conn) = self.conn.take() {
-            self.db.free.lock().unwrap_or_else(PoisonError::into_inner).push(conn);
-            self.db.freed.notify_one();
+        if let Some(conn) = self.inner.take() {
+            let mut pool = self.db.pool.lock().unwrap_or_else(PoisonError::into_inner);
+            pool.free.push(conn);
+            pool.long -= usize::from(self.long);
+            drop(pool);
+            // Short and long waiters wait on different things, so wake them all.
+            self.db.freed.notify_all();
         }
     }
 }
@@ -149,20 +169,42 @@ impl BibleDb {
         Self {
             #[cfg(any(test, feature = "testing"))]
             size: conns.len(),
-            free: Mutex::new(conns),
+            pool: Mutex::new(Pool { free: conns, long: 0 }),
             freed: Condvar::new(),
+            write: Mutex::new(()),
         }
     }
 
-    /// A free connection, waiting for whichever frees first when all are busy.
-    pub(crate) fn conn(&self) -> Conn<'_> {
-        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+    fn checkout(&self, long: bool) -> Conn<'_> {
+        let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            if let Some(conn) = free.pop() {
-                return Conn { db: self, conn: Some(conn) };
+            if !(long && pool.long >= LONG_MAX) {
+                if let Some(conn) = pool.free.pop() {
+                    pool.long += usize::from(long);
+                    return Conn { db: self, inner: Some(conn), long };
+                }
             }
-            free = self.freed.wait(free).unwrap_or_else(PoisonError::into_inner);
+            pool = self.freed.wait(pool).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// A free connection for a short read, waiting for whichever frees first
+    /// when all are busy. Long work never holds more than [`LONG_MAX`], so a
+    /// short read doesn't wait behind it.
+    pub(crate) fn conn(&self) -> Conn<'_> {
+        self.checkout(false)
+    }
+
+    /// A connection for long work, such as an operator search. It waits when
+    /// [`LONG_MAX`] such connections are already out.
+    pub(crate) fn long_conn(&self) -> Conn<'_> {
+        self.checkout(true)
+    }
+
+    /// The write lock. Take it before [`Self::long_conn`] and keep it until
+    /// the transaction ends.
+    pub(crate) fn write_lock(&self) -> MutexGuard<'_, ()> {
+        self.write.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Hold every connection, as long queries would. Needs the `testing` feature.
@@ -188,6 +230,7 @@ impl BibleDb {
         // `open()` has an empty `userdb` corpus.
         conn.execute_batch(&format!("ATTACH DATABASE ':memory:' AS {USER_DB_SCHEMA};"))?;
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
+        add_vocab(&conn);
 
         Ok(Self::from_connections(vec![conn]))
     }
@@ -220,6 +263,18 @@ impl BibleDb {
     }
 }
 
+/// Word counts for the OR search, one temp table per connection. A bundled DB
+/// without the FTS table, as in some test fixtures, can't have it, and an OR
+/// search on one fails with "no such table" instead.
+fn add_vocab(conn: &Connection) {
+    if let Err(e) = conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.verses_vocab \
+         USING fts5vocab(main, verses_fts, row);",
+    ) {
+        log::debug!("[BIBLE-DB] No word counts for the OR search: {e}");
+    }
+}
+
 /// Open the bundled DB and attach the user DB by path.
 fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleError> {
     let conn = Connection::open(bundled)?;
@@ -231,10 +286,14 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
         rusqlite::params![user_path],
     )?;
     // Reads shuffle across the pool, so every connection gets the cap, not
-    // just the spare ones. See [`CACHE_KIB`].
+    // just the spare ones. See [`CACHE_KIB`]. Temp data, such as a sort that
+    // spills, stays in memory. On disk it got its own 2 MiB page cache per
+    // connection, which was 10 MB of peak under busy searches.
     conn.execute_batch(&format!(
-        "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB};"
+        "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB}; \
+         PRAGMA temp_store=MEMORY;"
     ))?;
+    add_vocab(&conn);
     Ok(conn)
 }
 
@@ -298,7 +357,30 @@ mod pool_tests {
             rx.recv_timeout(Duration::from_secs(5)).expect("the waiter got the freed connection");
         });
         drop(held);
-        assert_eq!(db.free.lock().unwrap().len(), db.size);
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
+    }
+
+    #[test]
+    fn long_work_cannot_take_the_connections_short_reads_need() {
+        let pool = Pool::new("long");
+        let db = pool.db();
+        let held: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                let _conn = db.long_conn();
+                tx.send(()).unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(rx.try_recv().is_err(), "a third long query waits");
+            // Short reads still get connections while the long query waits.
+            let shorts: Vec<_> = (0..db.size - super::LONG_MAX).map(|_| db.conn()).collect();
+            assert!(rx.try_recv().is_err());
+            drop(shorts);
+            drop(held);
+            rx.recv_timeout(Duration::from_secs(5)).expect("the long query ran once one freed");
+        });
+        assert_eq!(db.pool.lock().unwrap().long, 0);
     }
 
     #[test]
@@ -311,7 +393,7 @@ mod pool_tests {
             panic!("mid-query");
         }));
         assert!(panicked.is_err());
-        assert_eq!(db.free.lock().unwrap().len(), db.size);
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
         let one: i64 = db.conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
         assert_eq!(one, 1);
     }

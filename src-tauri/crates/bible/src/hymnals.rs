@@ -164,7 +164,9 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self.conn();
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
         // Take the write lock first. Other pooled connections can write too, and
         // a deferred transaction that read before one of them committed would
         // fail to upgrade with SQLITE_BUSY_SNAPSHOT.
@@ -260,7 +262,9 @@ impl BibleDb {
     /// from `userdb.hymnals` returns a not-found error. On success the hymnal's
     /// `songs_fts`, `song_sections`, `songs` and `hymnals` rows are all removed.
     pub fn delete_user_hymnal(&self, slug: &str) -> Result<(), BibleError> {
-        let mut conn = self.conn();
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -316,7 +320,9 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self.conn();
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
         // Check inside the write lock. Checked before it, a delete racing this
         // call could remove the hymnal and leave an Ok that changed nothing.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -867,6 +873,23 @@ mod write_tests {
         let h = hymnals.iter().find(|h| h.slug == "user-r2").unwrap();
         assert_eq!(h.name, "Name");
         drop(db);
+    }
+
+    #[test]
+    fn a_writer_waits_on_the_write_lock_instead_of_the_busy_timeout() {
+        let (db, _b, _u) = fixture();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let lock = db.write_lock();
+            s.spawn(|| {
+                db.create_user_hymnal("user-queued", sample_meta("Queued"), &[]).unwrap();
+                tx.send(()).unwrap();
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(rx.try_recv().is_err(), "the writer queues behind the lock");
+            drop(lock);
+            rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the writer ran");
+        });
     }
 
     #[test]

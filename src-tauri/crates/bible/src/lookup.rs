@@ -166,7 +166,7 @@ impl BibleDb {
         &self,
         translation_id: i64,
     ) -> Result<Vec<SearchVerse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.long_conn();
         let mut stmt = conn.prepare(
             "SELECT book_number, book_name, chapter, verse, text \
              FROM verses \
