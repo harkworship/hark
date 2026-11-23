@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures_util::{future::BoxFuture, SinkExt, StreamExt};
 use hark_audio::meter::compute_level;
-use hark_audio::{AudioFrame, VadConfig, FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
+use hark_audio::{AudioFrame, FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -42,9 +42,13 @@ const REST_STABLE_ANSWERS: u32 = 4;
 const REST_RETRY: Duration = Duration::from_secs(3);
 /// How long a stop waits for Deepgram's last results before it closes anyway.
 const STOP_SOCKET_WAIT: Duration = Duration::from_millis(1_500);
-const STOP_REST_WAIT: Duration = Duration::from_secs(5);
+/// Nothing waits on a stop's REST calls: `stop_transcription` has already replied, and late
+/// finals still reach the transcript. So the limit is set by what a held 30 s needs at
+/// about a second a call, not by what the operator waits for.
+const STOP_REST_WAIT: Duration = Duration::from_secs(12);
 const SLOW_STOP: &str = "Deepgram did not finish in time when listening stopped";
 const ERRORED_STOP: &str = "Deepgram answered with an error when listening stopped";
+const UNREACHABLE_STOP: &str = "Hark couldn't reach Deepgram. Check the internet connection";
 /// Socket tries a start gets before it has to lean on REST. Each try is bounded by
 /// `IO_TIMEOUT`, so there is no wall clock on top of it to cut a slow try short.
 const START_TRIES: u32 = 3;
@@ -715,8 +719,7 @@ impl Session<'_> {
                 },
                 frame = audio.recv() => {
                     let Some(frame) = frame else {
-                        drop(on_rest);
-                        self.finish_on_rest().await;
+                        self.finish_on_rest(on_rest.take()).await;
                         return Ok(None);
                     };
                     if self.held.push(frame) {
@@ -759,17 +762,26 @@ impl Session<'_> {
         }
     }
 
-    /// Listening stopped while the socket was down. Held speech goes to REST oldest first, one
-    /// call at a time, each published as it lands, all inside one limit. A short hold is
-    /// one call. A longer one is cut at quiet points into batches of about 5 s, and a
-    /// remainder under 2 s joins the last, so a batch is 2 to about 7 s. They are not sent
-    /// together: on a slow uplink they would share it and all miss the limit, where one at a
-    /// time keeps the oldest. Tells how much did not finish.
-    async fn finish_on_rest(&mut self) {
+    /// Listening stopped while the socket was down. A REST call already out is awaited first,
+    /// since it carries the oldest held speech. The rest goes to REST oldest first, one call
+    /// at a time, each published as it lands, all inside one limit. A short hold is one
+    /// call. A longer one is cut at quiet points into batches of about 5 s, and a remainder
+    /// under 2 s joins the last, so a batch is 2 to about 7 s. They are not sent together: on
+    /// a slow uplink they would share it and all miss the limit, where one at a time keeps
+    /// the oldest. Tells how much did not finish.
+    async fn finish_on_rest(&mut self, in_flight: Option<(BoxFuture<'_, RestResult>, usize)>) {
         let deadline = Instant::now() + STOP_REST_WAIT;
         let rest = self.rest;
+        // If the call out fails, its frames are still held and go out again below.
+        if let Some((call, count)) = in_flight {
+            if let Ok(Ok(event)) = time::timeout_at(deadline, call).await {
+                self.held.published(count);
+                self.heard_on_rest(event).await;
+            }
+        }
         let mut frames = std::mem::take(&mut self.held.frames);
-        let (mut missed, mut errored, mut slow) = (0, false, false);
+        // Speech lost for each reason: an error answer, no connection, no answer in time.
+        let mut lost = [0; 3];
         while !frames.is_empty() {
             let cut = if frames.len() > REST_FRAMES { quiet_cut(&frames) } else { frames.len() };
             // A short remainder joins this batch instead of going out as a sliver.
@@ -787,29 +799,38 @@ impl Session<'_> {
                 }
             };
             match time::timeout_at(deadline, tries).await {
-                Ok(Ok(event)) => {
-                    self.link.rest_ok = true;
-                    if let Some(event) = event {
-                        let _ = self.events.send(event).await;
-                    }
-                }
+                Ok(Ok(event)) => self.heard_on_rest(event).await,
                 Ok(Err(error)) => {
                     log::warn!("[Deepgram] Last REST call failed: {error}");
-                    errored |= matches!(error, SttError::Http(_) | SttError::ParseError(_));
-                    missed += sound;
+                    lost[match error {
+                        SttError::Http(_) | SttError::ParseError(_) => 0,
+                        SttError::TimedOut => 2,
+                        _ => 1,
+                    }] += sound;
                 }
                 Err(_) => {
                     log::warn!("[Deepgram] Last REST call timed out");
-                    slow = true;
-                    missed += sound;
+                    lost[2] += sound;
                 }
             }
         }
-        // Errors say more than a late answer, and a late answer says more than "never
-        // connected", which would blame a socket when the uplink was the trouble.
-        let why = if errored { Some(ERRORED_STOP) } else { slow.then_some(SLOW_STOP) };
-        self.link.left_behind(missed, why).await;
+        self.link.left_behind(lost.iter().sum(), main_reason(lost)).await;
     }
+
+    async fn heard_on_rest(&mut self, event: Option<TranscriptEvent>) {
+        self.link.rest_ok = true;
+        if let Some(event) = event {
+            let _ = self.events.send(event).await;
+        }
+    }
+}
+
+/// The reason that covers the most lost speech. On a tie the earlier one wins, since an
+/// error answer or no connection says more than a late answer.
+fn main_reason(lost: [usize; 3]) -> Option<&'static str> {
+    let reasons = [ERRORED_STOP, UNREACHABLE_STOP, SLOW_STOP];
+    let (index, most) = lost.iter().enumerate().rev().max_by_key(|(_, frames)| **frames)?;
+    (*most > 0).then(|| reasons[index])
 }
 
 /// How far before the 5 s mark a REST batch may end, to land in a pause.
@@ -844,11 +865,15 @@ fn quiet_cut(frames: &VecDeque<AudioFrame>) -> usize {
     best
 }
 
-/// How many of `frames` carry sound, by the mic gate's own floor. What is held also has
-/// silence, and the operator does not need telling that silence was not transcribed.
+/// The quietest frame counted as lost speech, about -60 dBFS. Deepgram hears the audio
+/// ungated, so a far or quiet voice, well under the mic gate's 0.005, is still speech to
+/// it. A muted or unplugged mic sits below this.
+const LOST_FLOOR: f32 = 0.001;
+
+/// How many of `frames` carry sound. What is held also has silence, and the operator does
+/// not need telling that silence was not transcribed.
 fn voiced<'a>(frames: impl Iterator<Item = &'a AudioFrame>) -> usize {
-    let floor = VadConfig::default().voice_rms;
-    frames.filter(|frame| compute_level(&frame.samples).rms >= floor).count()
+    frames.filter(|frame| compute_level(&frame.samples).rms >= LOST_FLOOR).count()
 }
 
 type RestResult = Result<Option<TranscriptEvent>, SttError>;

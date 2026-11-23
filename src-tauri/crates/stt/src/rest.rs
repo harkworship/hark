@@ -9,7 +9,7 @@ use crate::{SttConfig, SttError, TranscriptEvent};
 
 /// A call carries 5 s of speech (160 KB) and Deepgram answers it in a second or two. Past
 /// 8 s the link is dead, and on REST alone the operator is waiting to be told. The stop's
-/// last call has its own 5 s limit around it.
+/// calls have their own 12 s limit around them.
 pub(crate) const REQUEST_LIMIT: Duration = Duration::from_secs(8);
 
 pub(crate) struct DeepgramRestClient {
@@ -53,6 +53,9 @@ impl DeepgramRestClient {
             .send()
             .await
             .map_err(|error| {
+                if error.is_timeout() {
+                    return SttError::TimedOut;
+                }
                 SttError::ConnectionFailed(format!("REST request failed: {}", error.without_url()))
             })?;
         if !response.status().is_success() {

@@ -296,7 +296,13 @@ async fn drive(
     // with what the worker skipped, and told as one. A worker that fails ends the session
     // with an error the operator already sees, which covers the speech it left.
     if matches!(joined, Ok(Ok(()))) {
-        if let Some(notice) = skipped_notice(cut_off(&left, &chunks, &mut audio)) {
+        // A worker that left before its model was up never told what the loading bound dropped.
+        let unloaded = if ready.load(Ordering::Acquire) {
+            0
+        } else {
+            left.unloaded.load(Ordering::SeqCst)
+        };
+        if let Some(notice) = skipped_notice(unloaded + cut_off(&left, &chunks, &mut audio)) {
             let _ = events.send(notice).await;
         }
     }
@@ -375,6 +381,8 @@ struct WorkQueue {
     wake: Condvar,
     /// Samples the worker dropped for a session that was waiting.
     skipped: AtomicUsize,
+    /// Samples the loading bound dropped. The loading notice tells them if the model comes up.
+    unloaded: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -413,7 +421,9 @@ impl WorkQueue {
                 state.chunks.push_back(chunk);
                 let mut total: usize = state.chunks.iter().map(|chunk| chunk.samples.len()).sum();
                 while total > most && state.chunks.len() > 1 {
-                    total -= state.chunks.pop_front().map_or(0, |chunk| chunk.samples.len());
+                    let gone = state.chunks.pop_front().map_or(0, |chunk| chunk.samples.len());
+                    total -= gone;
+                    self.unloaded.fetch_add(gone, Ordering::SeqCst);
                     dropped = true;
                 }
             }
@@ -1079,6 +1089,29 @@ mod tests {
         };
         assert!(message.contains("3 seconds"), "{message}");
         drop(waiting);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_leaves_before_loading_counts_what_the_loading_bound_dropped() {
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (events, mut heard) = mpsc::channel(8);
+        let (audio, capture) = mpsc::channel(1_300);
+        let session = tokio::spawn(drive(capture, events, None, move |_, _, _, _| {
+            let _ = gone.recv();
+            Ok(())
+        }));
+        // 25 s of speech and no model: 20 s stay queued and the rest is dropped by the bound.
+        for index in 0..1_250 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        go.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), session).await.unwrap().unwrap().unwrap();
+        let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {
+            panic!("speech dropped while loading went untold");
+        };
+        assert!(message.contains("25 seconds"), "{message}");
+        drop(audio);
     }
 
     #[test]
