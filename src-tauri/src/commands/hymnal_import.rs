@@ -1000,19 +1000,24 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
+/// What the operator reads when an import panics, most likely on a malformed file.
+const IMPORT_STOPPED: &str = "The import stopped unexpectedly. Check the file, then try again.";
+/// What the operator reads when a delete or rename panics.
+const CHANGE_STOPPED: &str =
+    "The hymnal change stopped unexpectedly. Check the hymnal list, then try again.";
+
 /// Run a hymnal parse or write off the async workers. A write can wait on other
-/// writers, and a big import takes up to a second to parse or write.
+/// writers, and a big import takes up to a second to parse or write. A panic
+/// gives the operator `stopped`, not the task error text.
 async fn run_blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    stopped: &'static str,
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| {
-            // A panic in the parse or write. The operator gets a plain line, not
-            // the task error text. Import, delete and rename all come through here.
-            log::error!("[HYMNAL-IMPORT] Hymnal write failed: {e}");
-            "The hymnal change stopped unexpectedly. Check the hymnal list, then try again."
-                .to_string()
+            log::error!("[HYMNAL-IMPORT] {stopped} ({e})");
+            stopped.to_string()
         })?
         .map_err(|e| e.to_string())
 }
@@ -1048,8 +1053,10 @@ async fn commit_import(
         family: meta.family,
         license: String::new(),
     };
-    let info: HymnalInfo = run_blocking(move || db.create_user_hymnal(&slug, new_hymnal, &songs))
-        .await?;
+    let info: HymnalInfo = run_blocking(IMPORT_STOPPED, move || {
+        db.create_user_hymnal(&slug, new_hymnal, &songs)
+    })
+    .await?;
 
     Ok(ImportResult {
         slug: info.slug,
@@ -1082,7 +1089,10 @@ pub async fn import_openlyrics(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let (songs, errors) = run_blocking(move || parse_openlyrics_source(Path::new(&path))).await?;
+    let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+        parse_openlyrics_source(Path::new(&path))
+    })
+    .await?;
     let meta = HymnalMeta {
         name: trimmed_name,
         language: language
@@ -1106,7 +1116,7 @@ pub async fn import_openlyrics_bytes(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let (songs, errors) = run_blocking(move || {
+    let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
         let bytes = decode_upload(&file)?;
         let mut songs = Vec::new();
         let mut errors = Vec::new();
@@ -1136,14 +1146,18 @@ pub async fn import_hark_hymnal(
     path: String,
     name: Option<String>,
 ) -> Result<ImportResult, String> {
-    let p = Path::new(&path);
-    if p.is_dir() {
+    // A stat on a network drive can stall, so it stays off the async worker.
+    let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
+    if is_dir {
         // TXT folder mode. The folder has no metadata, so `name` is required.
         let name = name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
             .ok_or_else(|| "a hymnal name is required when importing a TXT folder".to_string())?;
-        let (songs, errors) = run_blocking(move || parse_txt_folder(Path::new(&path))).await?;
+        let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+            parse_txt_folder(Path::new(&path))
+        })
+        .await?;
         let meta = HymnalMeta {
             name,
             language: "en".to_string(),
@@ -1151,7 +1165,7 @@ pub async fn import_hark_hymnal(
         };
         commit_import(&state, meta, songs, errors).await
     } else {
-        let (meta, songs, errors) = run_blocking(move || {
+        let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
             let p = Path::new(&path);
             let text =
                 std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
@@ -1168,7 +1182,7 @@ pub async fn import_hark_hymnal_bytes(
     state: State<'_, Mutex<AppState>>,
     file: HymnalUpload,
 ) -> Result<ImportResult, String> {
-    let (meta, songs, errors) = run_blocking(move || {
+    let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
         let bytes = decode_upload(&file)?;
         parse_hark_json_full(&String::from_utf8_lossy(&bytes))
     })
@@ -1183,7 +1197,7 @@ pub async fn delete_hymnal(
     slug: String,
 ) -> Result<(), String> {
     let db = bible_db(&state)?;
-    run_blocking(move || db.delete_user_hymnal(&slug)).await
+    run_blocking(CHANGE_STOPPED, move || db.delete_user_hymnal(&slug)).await
 }
 
 /// Rename a user-imported hymnal.
@@ -1194,7 +1208,7 @@ pub async fn rename_hymnal(
     name: String,
 ) -> Result<(), String> {
     let db = bible_db(&state)?;
-    run_blocking(move || db.rename_user_hymnal(&slug, &name)).await
+    run_blocking(CHANGE_STOPPED, move || db.rename_user_hymnal(&slug, &name)).await
 }
 
 #[cfg(test)]
@@ -1204,6 +1218,22 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn a_panic_gives_the_operator_the_callers_line() {
+        let stopped = |text: &'static str| {
+            tauri::async_runtime::block_on(run_blocking(text, || -> Result<(), String> {
+                panic!("bad file")
+            }))
+            .unwrap_err()
+        };
+        assert_eq!(stopped(IMPORT_STOPPED), IMPORT_STOPPED);
+        assert_eq!(stopped(CHANGE_STOPPED), CHANGE_STOPPED);
+        let failed = tauri::async_runtime::block_on(run_blocking(IMPORT_STOPPED, || {
+            Err::<(), _>("no songs")
+        }));
+        assert_eq!(failed.unwrap_err(), "no songs");
+    }
 
     fn temp_dir() -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
