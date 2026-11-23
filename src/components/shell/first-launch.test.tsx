@@ -973,6 +973,31 @@ describe("first launch setup", () => {
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
 
+    it("keeps the verse found while Hark got ready when it is heard again", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () =>
+        useDetectionStore
+          .getState()
+          .addDetections([
+            detection("John 3:16 (KJV)"),
+            { ...detection("John 3:17 (KJV)", "For God sent not"), confidence: 0.6 },
+          ]),
+      )
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () => {
+        listening()
+        answer()
+      })
+      await act(async () => emit("stt_connected"))
+      await act(async () => heard())
+      await act(async () => Promise.resolve())
+      expect(useSetup.getState().listening).toBe(true)
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
     it("ignores a verse heard before Try it began", async () => {
       useDetectionStore.setState({
         detections: [detection("Romans 8:1 (KJV)")],
@@ -1290,6 +1315,8 @@ describe("first launch setup", () => {
       })
       const service = transcription.origin()
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      // The service's words aren't practice, even before the old reply lands.
+      expect(practicing()).toBe(false)
       await act(async () => answer())
       await act(async () => Promise.resolve())
       expect(transcription.origin()).toBe(service)

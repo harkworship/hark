@@ -95,13 +95,14 @@ export function setupShowing(): boolean {
 
 /**
  * Words heard now are practice, so hands-off mode never shows them: setup is
- * showing, a Try it start is still out, or the session listening is one Try
- * it made. Leaving setup swaps that session for a fresh one (see `handOver`).
+ * showing, the session listening is one a Try it start still out is making,
+ * or it is one Try it made. Leaving setup swaps that session for a fresh one
+ * (see `handOver`). A session the operator started since is never practice.
  */
 export function practicing(): boolean {
   return (
     setupShowing() ||
-    inflight !== null ||
+    (inflight !== null && transcription.origin() === transcription.ownStart()) ||
     (practiceOrigin !== null && transcription.origin() === practiceOrigin)
   )
 }
@@ -333,7 +334,13 @@ async function startTry(mine: number): Promise<void> {
   if (mine !== attempt) return
   if (error === null) {
     useSettingsStore.getState().setSetupDone(true)
-    useSetup.setState({ starting: false, listening: true, found: firstHeard() })
+    // Keep a verse already found while Hark got ready. Hearing it again
+    // since would make another one look first.
+    useSetup.setState({
+      starting: false,
+      listening: true,
+      found: useSetup.getState().found ?? firstHeard(),
+    })
   } else {
     useSetup.setState({ starting: false, error: startError(error) })
   }
