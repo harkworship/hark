@@ -214,33 +214,38 @@ function firstHeard(): DetectionResult | null {
 }
 
 const LOST = "Hark stopped listening. Try again, or go back and check the microphone."
-
-// Try it said Hark was listening, and then the session stopped or failed. Open
-// Hark goes with it, so the card never offers a session that is gone.
-useTranscriptStore.subscribe(() => {
-  const s = useSetup.getState()
-  if (s.stage !== "try" || !s.listening || s.finished || s.hidden) return
-  if (speechUp()) return
-  useSetup.setState({ listening: false, error: LOST })
-})
-
-/** The speech service is running and hasn't reported an error. */
-function speechUp(): boolean {
-  const t = useTranscriptStore.getState()
-  return t.isTranscribing && t.connectionStatus !== "error"
-}
-
+const RECONNECTING = "Hark lost the speech service and is connecting again."
 const MIC_LOST = "Hark can't hear the microphone. Check its cable, or go back and pick another."
 
-// The island says a lost mic, but setup covers it, so Try it says it too, and
-// takes Open Hark away until the mic is back.
-useAudioStore.subscribe((a, prev) => {
-  if (a.sourceLost === prev.sourceLost) return
+/**
+ * Keep Try it honest about the session it started. A stopped session takes
+ * Open Hark away for good. A speech error or a lost mic takes it away until
+ * the service or the mic is back, since the island that says so is covered.
+ */
+function recheck(): void {
   const s = useSetup.getState()
   if (s.stage !== "try" || s.finished || s.hidden) return
-  if (a.sourceLost && s.listening) useSetup.setState({ listening: false, error: MIC_LOST })
-  else if (!a.sourceLost && s.error === MIC_LOST && speechUp())
-    useSetup.setState({ listening: true, error: null })
+  const t = useTranscriptStore.getState()
+  const micLost = useAudioStore.getState().sourceLost
+  const passing = s.error === RECONNECTING || s.error === MIC_LOST
+  if (!s.listening && !passing) return
+  const why = !t.isTranscribing
+    ? LOST
+    : t.connectionStatus === "error"
+      ? RECONNECTING
+      : micLost
+        ? MIC_LOST
+        : null
+  if (why === null) {
+    if (!s.listening) useSetup.setState({ listening: true, error: null })
+  } else if (s.listening || why !== s.error) {
+    useSetup.setState({ listening: false, error: why })
+  }
+}
+
+useTranscriptStore.subscribe(recheck)
+useAudioStore.subscribe((a, prev) => {
+  if (a.sourceLost !== prev.sourceLost) recheck()
 })
 
 /**
@@ -360,7 +365,12 @@ export const setup = {
       attempt++
       unwait()
     }
+    const s = useSetup.getState()
     useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
+    // Words from Try it can still be on their way through detection, and
+    // with setup gone hands-off mode would show them. See `open`.
+    if (s.stage === "try" && useSettingsStore.getState().autoTake && transcription.listening())
+      void freshSession()
     // A start still out can no longer say its failure on the card.
     transcription.releaseErrors()
   },

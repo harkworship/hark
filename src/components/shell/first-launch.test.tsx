@@ -1067,6 +1067,29 @@ describe("first launch setup", () => {
       expect(button("Open Hark")).toBeUndefined()
     })
 
+    it("gives Open Hark back once speech connects again after the mic and the service dropped", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_error", "Connection lost"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(setupStatus()?.textContent).toContain("connecting again")
+      await act(async () => emit("stt_connected"))
+      expect(useSetup.getState().listening).toBe(true)
+      expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("listens in a new session after Skip in hands-off mode, so practice stays behind", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const practice = transcription.session()
+      invoke.mockClear()
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
     it("sends no start after Skip while Try again waited for the old session to stop", async () => {
       await toTry()
       await act(async () => emit("audio_source_lost", null))
