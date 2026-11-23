@@ -140,6 +140,9 @@ fn reserve_session(
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
 }
 
+const AUDIO_BEHIND: &str = "Hark fell behind on the audio and missed part of the sermon. \
+Check the internet connection, or switch to Whisper in Settings.";
+
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
 
 /// Stop a session, under the state lock, and reply with the active
@@ -412,7 +415,9 @@ pub async fn start_transcription(
     }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
-    let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(128);
+    // 10 s of audio. A socket write that stalls for its 4 s timeout stops the provider
+    // reading, and 10 s rides that out. A full channel is told to the operator once.
+    let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(512);
 
     // ── 4. Audio capture and fan-out thread ─────────────────────────────
     // cpal's `Stream` inside `AudioCapture` is !Send, so it has to be created
@@ -431,6 +436,7 @@ pub async fn start_transcription(
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
             let mut mic = MicWatch::new(session);
+            let mut overflow_told = false;
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -528,7 +534,20 @@ pub async fn start_transcription(
                                 );
                             }
 
-                            let _ = audio_send_tx.try_send(frame);
+                            let full = matches!(
+                                audio_send_tx.try_send(frame),
+                                Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+                            );
+                            if full && !overflow_told {
+                                overflow_told = true;
+                                log::warn!("[AUDIO] Speech channel full, dropping frames");
+                                emit_tagged(
+                                    &fan_app,
+                                    "stt_error",
+                                    session,
+                                    Some(AUDIO_BEHIND.to_string()),
+                                );
+                            }
                         }
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
@@ -678,8 +697,11 @@ pub async fn start_transcription(
             tokio::select! {
                 maybe_event = event_rx.recv() => {
                     let Some(event) = maybe_event else { break };
-                    if !evt_active.load(Ordering::SeqCst) {
-                        break;
+                    // After a stop the provider still hands over the last words. They
+                    // reach the transcript, and nothing else acts on them.
+                    let stopped = !evt_active.load(Ordering::SeqCst);
+                    if stopped && !matches!(event, TranscriptEvent::Final { .. }) {
+                        continue;
                     }
                     match event {
                         TranscriptEvent::Partial { transcript, .. } => {
@@ -743,7 +765,7 @@ pub async fn start_transcription(
 
                                 // A test only shows the words. With nothing sent on, the
                                 // sentence buffer stays empty and the flush tick sends nothing.
-                                if !acts {
+                                if !acts || stopped {
                                     continue;
                                 }
 
@@ -816,7 +838,7 @@ pub async fn start_transcription(
                 }
                 _ = flush_interval.tick() => {
                     if !evt_active.load(Ordering::SeqCst) {
-                        break;
+                        continue;
                     }
                     // The buffer flushes on its own 3s silence timeout.
                     if let Some(sentence) = sentence_buffer.check_timeout() {

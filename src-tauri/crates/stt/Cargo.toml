@@ -12,8 +12,8 @@ serde_json.workspace = true
 log.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+reqwest = { version = "0.12", features = ["json"] }
 url = "2"
 futures-util = "0.3"
 fastrand = "2"
@@ -30,3 +30,7 @@ whisper-rs = { version = "0.16", features = ["raw-api"], optional = true }
 [features]
 whisper = ["dep:whisper-rs"]
 vulkan = ["whisper", "whisper-rs/vulkan"]
+
+[[example]]
+name = "voice_latency"
+required-features = ["whisper"]

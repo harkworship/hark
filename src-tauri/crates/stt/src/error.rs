@@ -9,6 +9,14 @@ pub enum SttError {
     #[error("WebSocket error: {0}")]
     WebSocketError(String),
 
+    /// Deepgram answered with an HTTP status, at the handshake or on a REST call.
+    #[error("Deepgram answered with status {0}")]
+    Http(u16),
+
+    /// The provider will not go on. The text is for the operator as it stands.
+    #[error("{0}")]
+    Refused(String),
+
     #[error("API key is missing")]
     ApiKeyMissing,
 

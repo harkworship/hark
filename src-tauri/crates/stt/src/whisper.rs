@@ -394,7 +394,10 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let result = result.expect("start kept running after the model failed to load");
         assert!(
-            matches!(&result, Err(SttError::ModelLoadFailed(error)) if error.contains("Failed to load")),
+            matches!(
+                &result,
+                Err(SttError::ModelLoadFailed(error)) if error.contains("Failed to load")
+            ),
             "{result:?}"
         );
         assert!(rx.try_recv().is_err());

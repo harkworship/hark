@@ -29,7 +29,6 @@ impl DeepgramRestClient {
     ) -> Result<Self, SttError> {
         Ok(Self {
             client: reqwest::Client::builder()
-                .use_rustls_tls()
                 .timeout(timeout)
                 .build()
                 .map_err(|error| {
@@ -44,7 +43,7 @@ impl DeepgramRestClient {
         &self,
         pcm: Vec<u8>,
     ) -> Result<Option<TranscriptEvent>, SttError> {
-        let response: Value = self
+        let response = self
             .client
             .post(self.url.clone())
             .header("Authorization", self.authorization.clone())
@@ -52,10 +51,13 @@ impl DeepgramRestClient {
             .body(pcm)
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|error| {
                 SttError::ConnectionFailed(format!("REST request failed: {}", error.without_url()))
-            })?
+            })?;
+        if !response.status().is_success() {
+            return Err(SttError::Http(response.status().as_u16()));
+        }
+        let response: Value = response
             .json()
             .await
             .map_err(|error| SttError::ParseError(format!("Invalid REST response: {error}")))?;

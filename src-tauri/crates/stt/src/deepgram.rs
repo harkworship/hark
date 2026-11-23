@@ -20,11 +20,21 @@ use crate::rest::DeepgramRestClient;
 use crate::types::{SttConfig, TranscriptEvent, Word};
 
 const REST_FRAMES: usize = (5_000 / FRAME_MS) as usize;
+/// Speech kept until its words are published, so a reconnect can replay it. 30 s is
+/// 1.9 MB, and covers an ordinary outage. Past it the oldest speech goes first.
+const HELD_FRAMES: usize = (30_000 / FRAME_MS) as usize;
 const WS_FRAMES: usize = 4;
+/// Replay after a reconnect goes about six times faster than speech, so a long
+/// backlog catches up in seconds.
+const CATCH_UP_FRAMES: usize = 20;
 const WS_SEND_INTERVAL: Duration = Duration::from_millis(WS_FRAMES as u64 * FRAME_MS * 4 / 5);
 const HEARTBEAT: Duration = Duration::from_secs(4);
 const IO_TIMEOUT: Duration = Duration::from_secs(4);
 const STABLE_LINK: Duration = Duration::from_secs(20);
+const REST_RETRY: Duration = Duration::from_secs(3);
+/// How long a stop waits for Deepgram's last results before it closes anyway.
+const STOP_SOCKET_WAIT: Duration = Duration::from_millis(1_500);
+const STOP_REST_WAIT: Duration = Duration::from_secs(5);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub struct DeepgramClient {
@@ -60,7 +70,7 @@ impl DeepgramClient {
             .headers_mut()
             .insert("Authorization", authorization(&self.config)?);
         tokio::select! {
-            result = run(request, &rest, audio, &events) => result,
+            result = run(request, &rest, audio, &events, Pace::LIVE) => result,
             () = events.closed() => Ok(()),
         }
     }
@@ -109,139 +119,350 @@ pub(crate) fn listen_url(endpoint: &str, config: &SttConfig, live: bool) -> Resu
     Ok(url)
 }
 
+/// Audio whose words have not reached the transcript yet. Frames leave only when
+/// their text was published: a REST answer went out, or a socket final covers them.
+/// So after any drop nothing is missing, and nothing published is sent again.
+struct Held {
+    frames: VecDeque<AudioFrame>,
+    /// How many of the oldest frames the current socket has been sent.
+    sent: usize,
+    /// Frames sent on the current socket, which is Deepgram's clock for its timestamps.
+    stream_sent: u64,
+}
+
+impl Held {
+    fn new() -> Self {
+        Self { frames: VecDeque::new(), sent: 0, stream_sent: 0 }
+    }
+
+    fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn unsent(&self) -> usize {
+        self.frames.len() - self.sent
+    }
+
+    /// Whether the oldest frame had to go to stay inside the bound.
+    fn push(&mut self, frame: AudioFrame) -> bool {
+        let full = self.frames.len() == HELD_FRAMES;
+        if full {
+            self.frames.pop_front();
+            self.sent = self.sent.saturating_sub(1);
+        }
+        self.frames.push_back(frame);
+        full
+    }
+
+    /// A new socket starts its clock at zero and gets everything held again.
+    fn restart(&mut self) {
+        self.sent = 0;
+        self.stream_sent = 0;
+    }
+
+    fn take_unsent(&mut self, most: usize) -> Vec<u8> {
+        let count = self.unsent().min(most);
+        let bytes = pcm(self.frames.iter().skip(self.sent).take(count));
+        self.sent += count;
+        self.stream_sent += count as u64;
+        bytes
+    }
+
+    /// The socket published words up to `end_secs` of its stream.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "seconds from Deepgram are small, and negatives are clamped to zero"
+    )]
+    fn finalized(&mut self, end_secs: f64) {
+        let end = (end_secs * 1_000.0).round().max(0.0) as u64 / FRAME_MS;
+        let first = self.stream_sent - self.sent as u64;
+        let done = usize::try_from(end.saturating_sub(first)).unwrap_or(usize::MAX);
+        let done = done.min(self.sent);
+        self.frames.drain(..done);
+        self.sent -= done;
+    }
+
+    /// The first `count` frames were published by REST.
+    fn published(&mut self, count: usize) {
+        self.frames.drain(..count.min(self.frames.len()));
+    }
+}
+
+/// What went wrong with Deepgram, as far as the operator needs to know.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trouble {
+    Key,
+    Credit,
+    RateLimited,
+    Unwell,
+    Offline,
+}
+
+impl Trouble {
+    fn of(error: &SttError) -> Self {
+        match error {
+            SttError::Http(401 | 403) => Self::Key,
+            SttError::Http(402) => Self::Credit,
+            SttError::Http(429) => Self::RateLimited,
+            SttError::Http(_) => Self::Unwell,
+            _ => Self::Offline,
+        }
+    }
+
+    /// Retrying cannot fix these, so the session ends and says why.
+    fn fatal(self) -> bool {
+        matches!(self, Self::Key | Self::Credit)
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Key => "Deepgram rejected the API key. Check it in Settings.",
+            Self::Credit => {
+                "Deepgram has no credit left. Add credit at deepgram.com, \
+                 or switch to Whisper in Settings."
+            }
+            Self::RateLimited => {
+                "Deepgram is limiting requests right now. Hark keeps trying \
+                 and carries on as soon as it lets us in."
+            }
+            Self::Unwell => {
+                "Deepgram is having trouble on its side. Hark keeps trying \
+                 and carries on when it is back."
+            }
+            Self::Offline => {
+                "Can't reach Deepgram. Check the internet connection. Hark keeps the \
+                 last 30 seconds of speech and catches up when it is back."
+            }
+        }
+    }
+}
+
+/// What the operator has been told about Deepgram. Connected only ever means the
+/// live socket is up, never that REST is carrying the speech.
+struct Link<'a> {
+    events: &'a mpsc::Sender<TranscriptEvent>,
+    shown: Option<bool>,
+    ever_up: bool,
+    failures: u32,
+    /// Each kind is told once per outage, so two that alternate do not repeat.
+    told: Vec<Trouble>,
+}
+
+impl<'a> Link<'a> {
+    fn new(events: &'a mpsc::Sender<TranscriptEvent>) -> Self {
+        Self { events, shown: None, ever_up: false, failures: 0, told: Vec::new() }
+    }
+
+    async fn up(&mut self) -> Result<(), SttError> {
+        self.ever_up = true;
+        self.failures = 0;
+        self.told.clear();
+        if self.shown.replace(true) != Some(true) {
+            self.events.send(TranscriptEvent::Connected).await.map_err(send_error)?;
+        }
+        Ok(())
+    }
+
+    async fn down(&mut self) -> Result<(), SttError> {
+        if self.shown.replace(false) != Some(false) {
+            self.events.send(TranscriptEvent::Disconnected).await.map_err(send_error)?;
+        }
+        Ok(())
+    }
+
+    /// One failed attempt. The second in a row is told once, in words. Before the
+    /// first connection an error would read as a failed start, so only the
+    /// Reconnecting state shows then.
+    async fn failed(&mut self, trouble: Trouble) -> Result<(), SttError> {
+        self.failures += 1;
+        if self.ever_up && self.failures >= 2 && !self.told.contains(&trouble) {
+            self.told.push(trouble);
+            let message = trouble.message().to_owned();
+            self.events.send(TranscriptEvent::Error(message)).await.map_err(send_error)?;
+        }
+        Ok(())
+    }
+}
+
+/// How fast reconnect waits run. Tests shorten them.
+#[derive(Clone, Copy)]
+struct Pace(u32);
+
+impl Pace {
+    const LIVE: Self = Self(1);
+
+    fn scale(self, wait: Duration) -> Duration {
+        wait / self.0
+    }
+}
+
+struct Session<'a> {
+    request: &'a Request,
+    rest: &'a DeepgramRestClient,
+    events: &'a mpsc::Sender<TranscriptEvent>,
+    pace: Pace,
+    held: Held,
+    link: Link<'a>,
+    attempt: u32,
+}
+
 async fn run(
     request: Request,
     rest: &DeepgramRestClient,
     mut audio: mpsc::Receiver<AudioFrame>,
     events: &mpsc::Sender<TranscriptEvent>,
+    pace: Pace,
 ) -> Result<(), SttError> {
-    let mut initial = true;
-    let mut attempt = 0;
+    let mut session = Session {
+        request: &request,
+        rest,
+        events,
+        pace,
+        held: Held::new(),
+        link: Link::new(events),
+        attempt: 0,
+    };
+    let mut first = true;
     loop {
-        let Some(mut recovered) =
-            recover(&request, rest, &mut audio, events, &mut attempt, initial).await?
-        else {
+        let Some(mut socket) = session.recover(&mut audio, first).await? else {
             return Ok(());
         };
-        initial = false;
+        first = false;
         log::info!("[Deepgram] WebSocket connected");
-        update_link(events, recovered.rest_ok, true).await?;
+        session.link.up().await?;
         let opened = Instant::now();
-        match run_socket(&mut recovered.socket, recovered.backlog, &mut audio, events).await {
+        match run_socket(&mut socket, &mut session.held, &mut audio, events).await {
             Ok(()) => return Ok(()),
             Err(error) => log::warn!("[Deepgram] WebSocket lost: {error}"),
         }
         if opened.elapsed() >= STABLE_LINK {
-            attempt = 0;
+            session.attempt = 0;
         }
-        update_link(events, true, false).await?;
+        session.link.down().await?;
         log::info!("[Deepgram] Using REST while WebSocket reconnects");
     }
 }
 
-struct Recovered {
-    socket: Socket,
-    backlog: VecDeque<AudioFrame>,
-    rest_ok: bool,
-}
+impl Session<'_> {
+    fn next_delay(&mut self, first: bool) -> Duration {
+        if first {
+            return Duration::ZERO;
+        }
+        let delay = reconnect_delay(self.attempt, fastrand::u32(75..=125));
+        self.attempt = self.attempt.saturating_add(1);
+        self.pace.scale(delay)
+    }
 
-async fn recover(
-    request: &Request,
-    rest: &DeepgramRestClient,
-    audio: &mut mpsc::Receiver<AudioFrame>,
-    events: &mpsc::Sender<TranscriptEvent>,
-    attempt: &mut u32,
-    initial: bool,
-) -> Result<Option<Recovered>, SttError> {
-    let reconnect = retry_socket(request, events, attempt, initial);
-    tokio::pin!(reconnect);
-    let mut queued = VecDeque::new();
-    let mut in_flight = VecDeque::new();
-    let mut rest_request: Option<BoxFuture<'_, Result<Option<TranscriptEvent>, SttError>>> = None;
-    let mut rest_ok = false;
+    /// Judge a failed connect or REST call. Fatal ones end the session.
+    async fn trouble(&mut self, error: &SttError) -> Result<(), SttError> {
+        log::warn!("[Deepgram] {error}");
+        let trouble = Trouble::of(error);
+        if trouble.fatal() {
+            return Err(SttError::Refused(trouble.message().into()));
+        }
+        self.link.down().await?;
+        self.link.failed(trouble).await
+    }
 
-    loop {
-        tokio::select! {
-            socket = &mut reconnect => {
-                let socket = socket?;
-                // If REST has not published a batch, it is safe to give it to the socket.
-                in_flight.append(&mut queued);
-                let excess = in_flight.len().saturating_sub(REST_FRAMES);
-                if excess > 0 {
-                    log::warn!("[Deepgram] Dropping {excess} older frames to catch up after reconnect");
-                    in_flight.drain(..excess);
+    /// Keep reconnecting. Meanwhile REST turns the held speech into text, 5 s at a
+    /// time. A reconnect cancels the batch in flight and the socket takes those
+    /// frames, since REST published nothing for them. Returns None if listening
+    /// stopped first.
+    async fn recover(
+        &mut self,
+        audio: &mut mpsc::Receiver<AudioFrame>,
+        first: bool,
+    ) -> Result<Option<Socket>, SttError> {
+        let (rest, events) = (self.rest, self.events);
+        let connecting = connect_once(self.request, self.next_delay(first));
+        tokio::pin!(connecting);
+        let mut on_rest: Option<(BoxFuture<'_, RestResult>, usize)> = None;
+        let mut rest_after = Instant::now();
+
+        loop {
+            tokio::select! {
+                result = &mut connecting => match result {
+                    Ok(socket) => return Ok(Some(socket)),
+                    Err(error) => {
+                        self.trouble(&error).await?;
+                        connecting.set(connect_once(self.request, self.next_delay(false)));
+                    }
+                },
+                frame = audio.recv() => {
+                    let Some(frame) = frame else {
+                        drop(on_rest);
+                        self.finish_on_rest().await;
+                        return Ok(None);
+                    };
+                    if self.held.push(frame) {
+                        log::warn!("[Deepgram] Held speech is over 30 s, dropping the oldest");
+                        if let Some((_, count)) = &mut on_rest {
+                            *count = count.saturating_sub(1);
+                        }
+                    }
                 }
-                return Ok(Some(Recovered { socket, backlog: in_flight, rest_ok }));
+                result = async {
+                    match &mut on_rest {
+                        Some((request, _)) => request.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let count = on_rest.take().map_or(0, |(_, count)| count);
+                    match result {
+                        Ok(event) => {
+                            self.held.published(count);
+                            if let Some(event) = event {
+                                events.send(event).await.map_err(send_error)?;
+                            }
+                        }
+                        Err(error) => {
+                            self.trouble(&error).await?;
+                            rest_after = Instant::now() + self.pace.scale(REST_RETRY);
+                        }
+                    }
+                }
             }
-            frame = audio.recv() => {
-                let Some(frame) = frame else { return Ok(None) };
-                push_recent(&mut queued, frame);
-                if rest_request.is_none() && queued.len() == REST_FRAMES {
-                    std::mem::swap(&mut queued, &mut in_flight);
-                    rest_request = Some(Box::pin(rest.transcribe(pcm(in_flight.iter()))));
-                }
-            }
-            result = async {
-                match &mut rest_request {
-                    Some(request) => request.as_mut().await,
-                    None => std::future::pending().await,
-                }
-            } => {
-                rest_request = None;
-                in_flight.clear();
-                rest_ok = publish_rest(result, events, rest_ok).await?;
-                if queued.len() == REST_FRAMES {
-                    std::mem::swap(&mut queued, &mut in_flight);
-                    rest_request = Some(Box::pin(rest.transcribe(pcm(in_flight.iter()))));
-                }
+            if on_rest.is_none() && self.held.len() >= REST_FRAMES && Instant::now() >= rest_after {
+                let batch = pcm(self.held.frames.iter().take(REST_FRAMES));
+                on_rest = Some((Box::pin(rest.transcribe(batch)), REST_FRAMES));
             }
         }
     }
+
+    /// Listening stopped while the socket was down. One last REST call takes
+    /// whatever is held.
+    async fn finish_on_rest(&mut self) {
+        if self.held.len() == 0 {
+            return;
+        }
+        let audio = pcm(self.held.frames.iter());
+        match time::timeout(STOP_REST_WAIT, self.rest.transcribe(audio)).await {
+            Ok(Ok(Some(event))) => {
+                let _ = self.events.send(event).await;
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => log::warn!("[Deepgram] Last REST call failed: {error}"),
+            Err(_) => log::warn!("[Deepgram] Last REST call timed out"),
+        }
+    }
 }
+
+type RestResult = Result<Option<TranscriptEvent>, SttError>;
 
 fn reconnect_delay(attempt: u32, jitter_percent: u32) -> Duration {
     let base_ms = (500_u64 << attempt.min(6)).min(24_000);
     Duration::from_millis(base_ms * u64::from(jitter_percent) / 100)
 }
 
-async fn retry_socket(
-    request: &Request,
-    events: &mpsc::Sender<TranscriptEvent>,
-    attempt: &mut u32,
-    mut initial: bool,
-) -> Result<Socket, SttError> {
-    loop {
-        if !initial {
-            time::sleep(reconnect_delay(*attempt, fastrand::u32(75..=125))).await;
-            *attempt = attempt.saturating_add(1);
-        }
-        match time::timeout(
-            IO_TIMEOUT,
-            tokio_tungstenite::connect_async(request.clone()),
-        )
-        .await
-        {
-            Ok(Ok((socket, _))) => return Ok(socket),
-            Ok(Err(WsError::Http(response))) if matches!(response.status().as_u16(), 401 | 403) => {
-                return Err(SttError::ConnectionFailed(
-                    "Deepgram rejected the API key. Check it in Settings.".into(),
-                ));
-            }
-            Ok(Err(error)) => log::warn!("[Deepgram] WebSocket handshake failed: {error}"),
-            Err(_) => log::warn!("[Deepgram] WebSocket handshake timed out"),
-        }
-        if initial {
-            update_link(events, true, false).await?;
-            initial = false;
-        }
+async fn connect_once(request: &Request, delay: Duration) -> Result<Socket, SttError> {
+    time::sleep(delay).await;
+    match time::timeout(IO_TIMEOUT, tokio_tungstenite::connect_async(request.clone())).await {
+        Ok(Ok((socket, _))) => Ok(socket),
+        Ok(Err(WsError::Http(response))) => Err(SttError::Http(response.status().as_u16())),
+        Ok(Err(error)) => Err(SttError::ConnectionFailed(error.to_string())),
+        Err(_) => Err(SttError::ConnectionFailed("WebSocket handshake timed out".into())),
     }
-}
-
-fn push_recent(queue: &mut VecDeque<AudioFrame>, frame: AudioFrame) {
-    if queue.len() == REST_FRAMES {
-        queue.pop_front();
-    }
-    queue.push_back(frame);
 }
 
 #[expect(
@@ -261,10 +482,11 @@ fn pcm<'a>(frames: impl ExactSizeIterator<Item = &'a AudioFrame>) -> Vec<u8> {
 
 async fn run_socket(
     socket: &mut Socket,
-    mut queued: VecDeque<AudioFrame>,
+    held: &mut Held,
     audio: &mut mpsc::Receiver<AudioFrame>,
     events: &mpsc::Sender<TranscriptEvent>,
 ) -> Result<(), SttError> {
+    held.restart();
     let now = Instant::now();
     let mut send_at = now;
     let mut heartbeat = time::interval_at(now + HEARTBEAT, HEARTBEAT);
@@ -275,13 +497,14 @@ async fn run_socket(
     loop {
         tokio::select! {
             frame = audio.recv() => {
-                let Some(frame) = frame else { return Ok(()) };
-                push_recent(&mut queued, frame);
+                let Some(frame) = frame else {
+                    return finish(socket, held, events).await;
+                };
+                held.push(frame);
             }
-            () = time::sleep_until(send_at), if !queued.is_empty() => {
-                let bytes = pcm(queued.iter().take(WS_FRAMES));
-                send(socket, Message::Binary(bytes.into())).await?;
-                queued.drain(..WS_FRAMES.min(queued.len()));
+            () = time::sleep_until(send_at), if held.unsent() > 0 => {
+                let most = if held.unsent() > 3 * WS_FRAMES { CATCH_UP_FRAMES } else { WS_FRAMES };
+                send(socket, Message::Binary(held.take_unsent(most).into())).await?;
                 last_audio = Instant::now();
                 send_at = last_audio + WS_SEND_INTERVAL;
             }
@@ -298,17 +521,59 @@ async fn run_socket(
             incoming = socket.next() => {
                 received_since_heartbeat = true;
                 match incoming.transpose().map_err(ws_error)? {
-                    None | Some(Message::Close(_)) => return Err(SttError::WebSocketError("Deepgram closed the stream".into())),
-                    Some(Message::Text(text)) => {
-                        if let Some(event) = parse_event(&text)? {
-                            events.send(event).await.map_err(send_error)?;
-                        }
+                    None | Some(Message::Close(_)) => {
+                        return Err(SttError::WebSocketError("Deepgram closed the stream".into()));
                     }
+                    Some(Message::Text(text)) => deliver(&text, held, events).await?,
                     Some(_) => {}
                 }
             }
         }
     }
+}
+
+/// Listening stopped. Send what is still unsent, ask Deepgram to finish what it has,
+/// and pass on its last results. Bounded, so a silent Deepgram cannot hold up the end.
+async fn finish(
+    socket: &mut Socket,
+    held: &mut Held,
+    events: &mpsc::Sender<TranscriptEvent>,
+) -> Result<(), SttError> {
+    let flush = async {
+        while held.unsent() > 0 {
+            send(socket, Message::Binary(held.take_unsent(CATCH_UP_FRAMES * 2).into())).await?;
+        }
+        send(socket, Message::Text(r#"{"type":"CloseStream"}"#.into())).await?;
+        while let Some(message) = socket.next().await {
+            match message.map_err(ws_error)? {
+                Message::Text(text) => deliver(&text, held, events).await?,
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        Ok::<(), SttError>(())
+    };
+    match time::timeout(STOP_SOCKET_WAIT, flush).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => log::warn!("[Deepgram] Could not flush the last words: {error}"),
+        Err(_) => log::warn!("[Deepgram] Deepgram did not answer the stop in time"),
+    }
+    Ok(())
+}
+
+async fn deliver(
+    text: &str,
+    held: &mut Held,
+    events: &mpsc::Sender<TranscriptEvent>,
+) -> Result<(), SttError> {
+    let heard = parse_event(text)?;
+    if let Some(end) = heard.finalized_to {
+        held.finalized(end);
+    }
+    if let Some(event) = heard.event {
+        events.send(event).await.map_err(send_error)?;
+    }
+    Ok(())
 }
 
 async fn send(socket: &mut Socket, message: Message) -> Result<(), SttError> {
@@ -334,24 +599,43 @@ fn send_error(error: mpsc::error::SendError<TranscriptEvent>) -> SttError {
     SttError::SendError(error.to_string())
 }
 
-fn parse_event(text: &str) -> Result<Option<TranscriptEvent>, SttError> {
+struct Heard {
+    event: Option<TranscriptEvent>,
+    /// Seconds of the stream whose words are final now.
+    finalized_to: Option<f64>,
+}
+
+fn parse_event(text: &str) -> Result<Heard, SttError> {
     let json: Value =
         serde_json::from_str(text).map_err(|error| SttError::ParseError(error.to_string()))?;
+    let event = |event| Ok(Heard { event: Some(event), finalized_to: None });
     match json["type"].as_str() {
-        Some("UtteranceEnd") => Ok(Some(TranscriptEvent::UtteranceEnd)),
-        Some("SpeechStarted") => Ok(Some(TranscriptEvent::SpeechStarted)),
+        Some("UtteranceEnd") => event(TranscriptEvent::UtteranceEnd),
+        Some("SpeechStarted") => event(TranscriptEvent::SpeechStarted),
         Some("Error") => Err(SttError::WebSocketError(
             json["description"]
                 .as_str()
                 .unwrap_or("Deepgram reported an error")
                 .into(),
         )),
-        Some("Results") => alternative_event(
-            &json["channel"]["alternatives"][0],
-            json["is_final"].as_bool().unwrap_or(false),
-            json["speech_final"].as_bool().unwrap_or(false),
-        ),
-        _ => Ok(None),
+        Some("Results") => {
+            let is_final = json["is_final"].as_bool().unwrap_or(false);
+            let event = alternative_event(
+                &json["channel"]["alternatives"][0],
+                is_final,
+                json["speech_final"].as_bool().unwrap_or(false),
+            )?;
+            // Without timestamps, assume the final covers everything sent. That can
+            // lose a second at a drop, where guessing less could say it twice.
+            let finalized_to = is_final.then(|| {
+                match (json["start"].as_f64(), json["duration"].as_f64()) {
+                    (Some(start), Some(duration)) => start + duration,
+                    _ => f64::INFINITY,
+                }
+            });
+            Ok(Heard { event, finalized_to })
+        }
+        _ => Ok(Heard { event: None, finalized_to: None }),
     }
 }
 
@@ -392,40 +676,6 @@ pub(crate) fn alternative_event(
         TranscriptEvent::Partial { transcript, words }
     };
     Ok(Some(event))
-}
-
-fn rest_link_event(was_ok: bool, ok: bool) -> Option<TranscriptEvent> {
-    match (was_ok, ok) {
-        (false, true) => Some(TranscriptEvent::Connected),
-        (true, false) => Some(TranscriptEvent::Disconnected),
-        _ => None,
-    }
-}
-
-async fn update_link(
-    events: &mpsc::Sender<TranscriptEvent>,
-    was_ok: bool,
-    ok: bool,
-) -> Result<(), SttError> {
-    if let Some(event) = rest_link_event(was_ok, ok) {
-        events.send(event).await.map_err(send_error)?;
-    }
-    Ok(())
-}
-
-async fn publish_rest(
-    result: Result<Option<TranscriptEvent>, SttError>,
-    events: &mpsc::Sender<TranscriptEvent>,
-    was_ok: bool,
-) -> Result<bool, SttError> {
-    let ok = result.is_ok();
-    update_link(events, was_ok, ok).await?;
-    match result {
-        Ok(Some(event)) => events.send(event).await.map_err(send_error)?,
-        Ok(None) => {}
-        Err(error) => log::warn!("[Deepgram] REST failed: {error}"),
-    }
-    Ok(ok)
 }
 
 #[cfg(test)]
