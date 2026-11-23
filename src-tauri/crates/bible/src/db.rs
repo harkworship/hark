@@ -89,16 +89,24 @@ pub fn hymnal_schema_ddl_pub() -> String {
 /// a few hundred milliseconds on a common word; with its own connections, live
 /// detection reads a chapter or a hymn meanwhile instead of waiting. WAL lets
 /// them read at once. Each idle connection costs well under a megabyte. Its
-/// page cache tops out at 2 MB for the Bible and 2 MB for the user database,
-/// and the most recently used connection is handed out first, so the others
-/// stay cold unless reads overlap.
+/// page cache tops out at [`CACHE_KIB`] for the Bible and the same for the
+/// user database, and the most recently used connection is handed out first,
+/// so the others stay cold unless reads overlap.
 const POOL_SIZE: usize = 3;
+
+/// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
+/// is 2 MiB, and three connections with two databases each pushed a busy
+/// search peak about 15 MB over one connection. At 512 KiB the peak drops to
+/// about 5 MB over, and search and chapter-read times don't change.
+const CACHE_KIB: u32 = 512;
 
 pub struct BibleDb {
     /// Connections not in use. A checked-out one comes back when its [`Conn`]
     /// drops, even in a panic, so nothing is lost or poisoned.
     free: Mutex<Vec<Connection>>,
     freed: Condvar,
+    /// Pool size, only read by tests and the `testing` helpers.
+    #[cfg(any(test, feature = "testing"))]
     size: usize,
 }
 
@@ -139,6 +147,7 @@ impl std::fmt::Debug for BibleDb {
 impl BibleDb {
     fn from_connections(conns: Vec<Connection>) -> Self {
         Self {
+            #[cfg(any(test, feature = "testing"))]
             size: conns.len(),
             free: Mutex::new(conns),
             freed: Condvar::new(),
@@ -221,6 +230,11 @@ fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleErr
         &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
         rusqlite::params![user_path],
     )?;
+    // Reads shuffle across the pool, so every connection gets the cap, not
+    // just the spare ones. See [`CACHE_KIB`].
+    conn.execute_batch(&format!(
+        "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB};"
+    ))?;
     Ok(conn)
 }
 

@@ -270,7 +270,7 @@ fn meaning_hits(
     translation_id: Option<i64>,
 ) -> Result<Vec<SemanticSearchResult>, String> {
     let (db, translation_id) = reach_bible(state, translation_id)?;
-    Ok(rank_meaning_hits(&db, vector_results, query, k, translation_id))
+    rank_meaning_hits(&db, vector_results, query, k, translation_id)
 }
 
 /// The database and the translation to read in.
@@ -287,13 +287,16 @@ fn reach_bible(
 }
 
 /// Read the vector hits in the translation asked for and add the BM25 word hits.
+/// If the word search fails, the vector hits still go back. With none of those,
+/// the failure is the answer, so the finder says the search failed and not
+/// "Nothing found".
 fn rank_meaning_hits(
     db: &BibleDb,
     vector_results: Vec<(i64, f64)>,
     query: &str,
     k: usize,
     translation_id: i64,
-) -> Vec<SemanticSearchResult> {
+) -> Result<Vec<SemanticSearchResult>, String> {
     // The embeddings cover one translation. Each hit is read again in the
     // translation asked for, and a verse that translation lacks is dropped.
     let mut results: Vec<SemanticSearchResult> = vector_results
@@ -314,7 +317,16 @@ fn rank_meaning_hits(
 
     // FTS5 BM25 searches every English translation. Hits are shown in the
     // translation asked for.
-    let fts_results = db.search_verses_bm25(query, k).unwrap_or_default();
+    let fts_results = match db.search_verses_bm25(query, k) {
+        Ok(found) => found,
+        Err(e) => {
+            log::warn!("word search failed for {query:?}: {e}");
+            if results.is_empty() {
+                return Err(format!("Word search failed: {e}"));
+            }
+            Vec::new()
+        }
+    };
     let seen: HashSet<(i32, i32, i32)> = results
         .iter()
         .map(|r| (r.book_number, r.chapter, r.verse))
@@ -346,7 +358,7 @@ fn rank_meaning_hits(
     // Highest similarity first.
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
-    results
+    Ok(results)
 }
 
 /// Get reading mode status

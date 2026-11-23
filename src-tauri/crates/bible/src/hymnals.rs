@@ -261,10 +261,10 @@ impl BibleDb {
     /// `songs_fts`, `song_sections`, `songs` and `hymnals` rows are all removed.
     pub fn delete_user_hymnal(&self, slug: &str) -> Result<(), BibleError> {
         let mut conn = self.conn();
-
-        guard_user_hymnal(&conn, slug)?;
-
+        // Check inside the write lock. Checked before it, a delete racing this
+        // call could remove the hymnal and leave an Ok that changed nothing.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        guard_user_hymnal(&tx, slug)?;
 
         // Delete FTS rows first by song id, then children, then parents. No foreign
         // keys enforce this order.
@@ -317,10 +317,10 @@ impl BibleDb {
         }
 
         let mut conn = self.conn();
-
-        guard_user_hymnal(&conn, slug)?;
-
+        // Check inside the write lock. Checked before it, a delete racing this
+        // call could remove the hymnal and leave an Ok that changed nothing.
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        guard_user_hymnal(&tx, slug)?;
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
             rusqlite::params![slug, name],
@@ -867,5 +867,145 @@ mod write_tests {
         let h = hymnals.iter().find(|h| h.slug == "user-r2").unwrap();
         assert_eq!(h.name, "Name");
         drop(db);
+    }
+
+    #[test]
+    fn rename_and_delete_check_the_hymnal_inside_the_write_lock() {
+        for change in ["rename", "delete"] {
+            let (db, _b, _u) = fixture();
+            db.create_user_hymnal("user-race", sample_meta("Name"), &sample_songs()).unwrap();
+            std::thread::scope(|s| {
+                // Hold the write lock, so the call below passes any check made
+                // before the lock and then waits on it.
+                let mut conn = db.conn();
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+                let call = s.spawn(|| match change {
+                    "rename" => db.rename_user_hymnal("user-race", "New name"),
+                    _ => db.delete_user_hymnal("user-race"),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                tx.execute_batch(&format!(
+                    "DELETE FROM {USER_DB_SCHEMA}.song_sections; \
+                     DELETE FROM {USER_DB_SCHEMA}.songs; \
+                     DELETE FROM {USER_DB_SCHEMA}.hymnals;"
+                ))
+                .unwrap();
+                tx.commit().unwrap();
+                drop(conn);
+                let err = call.join().unwrap().unwrap_err();
+                assert!(matches!(err, BibleError::NotFound(_)), "{change} said {err:?}");
+            });
+        }
+    }
+
+    /// Writers import, rename and delete hymnals while readers list, search and
+    /// open songs. Every call must succeed, and a song must never come back
+    /// half there. It runs for about a second and a half.
+    #[test]
+    fn writers_and_readers_share_the_pool_without_errors_or_torn_songs() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        const SECTIONS: usize = 4;
+        fn song(n: i64) -> NewSong {
+            NewSong {
+                number: Some(n),
+                title: format!("Stress song {n}"),
+                sections: (0..SECTIONS)
+                    .map(|i| NewSongSection {
+                        label: format!("Verse {i}"),
+                        kind: "verse".to_string(),
+                        text: format!("line one of {n} {i}\nline two uniquestressword"),
+                    })
+                    .collect(),
+            }
+        }
+
+        let (db, _b, _u) = fixture();
+        let stop = AtomicBool::new(false);
+        let errors = AtomicUsize::new(0);
+        let torn = AtomicUsize::new(0);
+        let reads = AtomicUsize::new(0);
+        let rounds = AtomicUsize::new(0);
+        let fail = |what: &str, e: &BibleError| {
+            errors.fetch_add(1, Ordering::Relaxed);
+            eprintln!("{what}: {e}");
+        };
+
+        std::thread::scope(|s| {
+            for w in 0..2 {
+                let (db, stop, rounds, fail) = (&db, &stop, &rounds, &fail);
+                s.spawn(move || {
+                    let mut n = 0;
+                    while !stop.load(Ordering::Relaxed) {
+                        let slug = format!("user-stress-{w}-{n}");
+                        let songs: Vec<_> = (1..=10).map(song).collect();
+                        if let Err(e) = db.create_user_hymnal(&slug, sample_meta(&slug), &songs) {
+                            fail("create", &e);
+                        }
+                        if let Err(e) = db.rename_user_hymnal(&slug, "Renamed") {
+                            fail("rename", &e);
+                        }
+                        if n % 2 == 0 {
+                            if let Err(e) = db.delete_user_hymnal(&slug) {
+                                fail("delete", &e);
+                            }
+                        }
+                        n += 1;
+                        rounds.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+            for _ in 0..3 {
+                let (db, stop, torn, reads, fail) = (&db, &stop, &torn, &reads, &fail);
+                s.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let hymnals = match db.list_hymnals() {
+                            Ok(h) => h,
+                            Err(e) => {
+                                fail("list", &e);
+                                continue;
+                            }
+                        };
+                        for h in hymnals.iter().filter(|h| !h.builtin).take(3) {
+                            let found = match db.search_songs("uniquestressword", Some(&h.slug), 50)
+                            {
+                                Ok(f) => f,
+                                Err(e) => {
+                                    fail("search", &e);
+                                    continue;
+                                }
+                            };
+                            for hit in found.iter().take(3) {
+                                match db.get_song(&hit.hymnal_slug, hit.id) {
+                                    // Gone since the search is fine, a delete ran.
+                                    Ok(None) => {}
+                                    Ok(Some(song)) => {
+                                        let title = song.number.map(|n| format!("Stress song {n}"));
+                                        let whole = song.sections.len() == SECTIONS
+                                            && Some(&song.title) == title.as_ref();
+                                        if !whole {
+                                            torn.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                    }
+                                    Err(e) => fail("get_song", &e),
+                                }
+                            }
+                            reads.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(1500) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+
+        assert_eq!(errors.load(Ordering::Relaxed), 0, "calls failed, see stderr");
+        assert_eq!(torn.load(Ordering::Relaxed), 0, "a song came back half there");
+        assert!(rounds.load(Ordering::Relaxed) > 0, "the writers never ran");
+        assert!(reads.load(Ordering::Relaxed) > 0, "the readers never found a hymnal");
     }
 }
