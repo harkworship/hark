@@ -116,14 +116,14 @@ export function ProgramPanel() {
             >
               {retained ? (
                 <EmptyState
-                  icon={MonitorIcon}
+                  object="screen"
                   title="Still on the room screen"
                   detail="Hark reloaded, and the room screen kept what was showing before. Press Clear slide to clear it, or take something from Preview."
                   compact
                 />
               ) : (
                 <EmptyState
-                  icon={MonitorIcon}
+                  object="screen"
                   title="Nothing on screen"
                   detail="No verse, song, slide or media is showing. Take something from Preview to show it."
                   compact

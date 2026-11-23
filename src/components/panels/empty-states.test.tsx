@@ -101,6 +101,36 @@ function empty() {
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
 
+/** Which chrome object the empty state shows. */
+const object = () =>
+  host.querySelector('[data-slot="empty-state"] img')?.getAttribute("data-object")
+
+describe("empty states show a chrome object, not a line icon", () => {
+  it.each([
+    ["Schedule", <SchedulePanel key="s" />, "schedule"],
+    ["Preview", <PreviewPanel key="p" />, "empty"],
+    ["On screen", <ProgramPanel key="o" />, "screen"],
+    ["Heard today", <DetectionsPanel key="d" />, "found"],
+    ["Transcript", <TranscriptPanel key="t" />, "sound"],
+    ["Media", <MediaTab key="m" />, "media"],
+  ])("%s", async (_, ui, name) => {
+    await show(ui)
+    expect(object()).toBe(name)
+    expect(host.querySelector('[data-slot="empty-state"] > svg')).toBeNull()
+  })
+
+  it("Transcript puts its object beside the words, as it is short", async () => {
+    await show(<TranscriptPanel />)
+    expect(empty().el!.className).toContain("flex-row")
+  })
+
+  it("Slides shows its object beside the title", async () => {
+    await show(<SlideStrip />)
+    const alone = host.querySelector('[data-slot="slides-alone"]')!
+    expect(alone.querySelector("img")!.getAttribute("data-object")).toBe("slides")
+  })
+})
+
 describe("empty service states", () => {
   it("Schedule offers one way to add the first item", async () => {
     await show(<SchedulePanel />)

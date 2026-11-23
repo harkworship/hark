@@ -434,7 +434,7 @@ function FinderList({
 
       {nothing && (
         <EmptyState
-          icon={SearchIcon}
+          object="found"
           title={`Nothing found for “${q}”`}
           detail={
             scope === "all"

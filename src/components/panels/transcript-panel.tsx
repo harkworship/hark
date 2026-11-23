@@ -2,14 +2,7 @@ import { PanelHeader } from "@/components/ui/panel-header"
 import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
-import {
-  MessageSquareTextIcon,
-  MicIcon,
-  MicOffIcon,
-  SparklesIcon,
-  RefreshCwIcon,
-  MonitorUpIcon,
-} from "lucide-react"
+import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useSetup } from "@/lib/first-launch"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -160,7 +153,8 @@ export function TranscriptPanel() {
           {segments.length === 0 && !hasPartial && (
             <EmptyState
               compact
-              icon={MessageSquareTextIcon}
+              object="sound"
+              side
               {...(listening
                 ? { title: "Waiting for words", detail: "What the speaker says appears here." }
                 : setupPending

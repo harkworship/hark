@@ -38,6 +38,7 @@ import { ProgramPanel } from "@/components/panels/program-panel"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { openSettings } from "@/lib/settings-dialog"
+import { useSettingsStore } from "@/stores/settings-store"
 import { Island } from "./island"
 
 declare global {
@@ -157,6 +158,51 @@ describe("Island", () => {
     )
     expect(text()).not.toContain("Listening")
     expect(button("Start listening")).toBeDefined()
+  })
+
+  it("stops listening when the meter is clicked", async () => {
+    const stop = vi.spyOn(transcription, "stop").mockResolvedValue()
+    const meter = button("Listening. Stop listening")!
+    expect(meter.title).toBe("Stop listening")
+    await act(async () => meter.click())
+    expect(stop).toHaveBeenCalledOnce()
+  })
+
+  it("keeps the meter a plain readout while connecting", () => {
+    act(() =>
+      useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "connecting" }),
+    )
+    expect(text()).toContain("Connecting…")
+    expect(button("Stop listening")).toBeUndefined()
+  })
+
+  it("hugs its content, with no room kept for an empty side", () => {
+    const row = page().querySelector('[data-slot="island"] .h-13 > div')!
+    expect(row.className).not.toContain("1fr")
+    const [, right] = [...row.children].filter(
+      (c) => c.tagName === "SPAN" && c.className.includes("gap-3"),
+    )
+    // Nothing on the right before the service starts, so that side is hidden.
+    expect(right.childElementCount).toBe(0)
+    expect(right.className).toContain("empty:hidden")
+  })
+
+  it("dims the workspace under the top bar while the card is open, without taking clicks", () => {
+    // The setup screens cover the window, dim included, until setup is done.
+    act(() => useSettingsStore.setState({ setupDone: true }))
+    const dim = page().querySelector('[data-slot="island-dim"]')!
+    expect(dim.hasAttribute("data-open")).toBe(false)
+    expect(dim.className).toContain("pointer-events-none")
+    expect(dim.className).toContain("top-20")
+    act(() => island.hear(item("a", 1, { title: "John 3:16" })))
+    expect(dim.hasAttribute("data-open")).toBe(true)
+    // The open card is lifted off the black pieces.
+    expect(page().querySelector('[data-slot="island"] [data-open]')!.className).toContain(
+      "data-open:bg-raised",
+    )
+    act(() => island.reset())
+    expect(dim.hasAttribute("data-open")).toBe(false)
+    act(() => useSettingsStore.setState({ setupDone: false }))
   })
 
   it("says listening may still be on after a failed stop, and keeps focus on its retry", async () => {

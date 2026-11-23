@@ -5,7 +5,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
-import { ArrowUpRightIcon, BookOpenIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import {
@@ -371,7 +371,7 @@ export function DetectionsPanel() {
           <div className="flex min-h-full flex-col gap-2">
             {entries.length === 0 && (
               <EmptyState
-                icon={BookOpenIcon}
+                object="found"
                 title="No verses yet"
                 detail="Verses Hark hears are listed here, ready to show."
               />
