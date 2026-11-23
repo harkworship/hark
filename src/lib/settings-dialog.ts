@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
+import { notify } from "@/engine/notify"
 import { useAudioStore } from "@/stores/audio-store"
 import { serviceKeys } from "./service-keys"
 import type { DeviceInfo } from "@/types"
@@ -75,11 +76,20 @@ export function openSettings(section?: SettingsSection) {
   useSettingsDialogStore.getState().openSettings(section)
 }
 
+/** Counts the looks, so a slow older one can't bring back an unplugged mic. */
+let looks = 0
+
 /** Read the mics again, so one plugged in since the last look is listed. */
 export async function refreshDevices(): Promise<void> {
+  const look = ++looks
   try {
-    useAudioStore.getState().setDevices(await invoke<DeviceInfo[]>("get_audio_devices"))
-  } catch {
-    // A browser dev session has no backend. The list stays as it was.
+    const devices = await invoke<DeviceInfo[]>("get_audio_devices")
+    if (look === looks) useAudioStore.getState().setDevices(devices)
+  } catch (e) {
+    // Hark's own commands fail with a string. Anything else is a browser dev
+    // session with no backend, and the list stays as it was.
+    if (look === looks && typeof e === "string") {
+      notify.error("Hark couldn't list the mics", { id: "mic-list", detail: e })
+    }
   }
 }
