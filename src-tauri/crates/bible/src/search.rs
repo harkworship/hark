@@ -1546,5 +1546,161 @@ mod tests {
             assert_eq!(james.len(), 1, "one entry per verse");
             assert_eq!(james[0].tier, FtsTier::Phrase, "phrase tier dominates");
         }
+
+        /// Real KJV verses: the ones a sermon paraphrase means, and others that
+        /// share several of its words. The text is copied from the bundled database.
+        const KJV: &[(i32, &str, i32, i32, &str)] = &[
+            (9, "I Samuel", 17, 50,
+                "So David prevailed over the Philistine with a sling and with a \
+                stone, and smote the Philistine, and slew him; but there was no \
+                sword in the hand of David."),
+            (9, "I Samuel", 17, 49,
+                "And David put his hand in his bag, and took thence a stone, and \
+                slang it, and smote the Philistine in his forehead, that the \
+                stone sunk into his forehead; and he fell upon his face to the \
+                earth."),
+            (9, "I Samuel", 17, 40,
+                "And he took his staff in his hand, and chose him five smooth \
+                stones out of the brook, and put them in a shepherd’s bag which \
+                he had, even in a scrip; and his sling was in his hand: and he \
+                drew near to the Philistine."),
+            (9, "I Samuel", 17, 41,
+                "And the Philistine came on and drew near unto David; and the man \
+                that bare the shield went before him."),
+            (9, "I Samuel", 17, 48,
+                "And it came to pass, when the Philistine arose, and came and \
+                drew nigh to meet David, that David hasted, and ran toward the \
+                army to meet the Philistine."),
+            (9, "I Samuel", 17, 23,
+                "And as he talked with them, behold, there came up the champion, \
+                the Philistine of Gath, Goliath by name, out of the armies of \
+                the Philistines, and spake according to the same words: and \
+                David heard them."),
+            (9, "I Samuel", 17, 4,
+                "And there went out a champion out of the camp of the \
+                Philistines, named Goliath, of Gath, whose height was six cubits \
+                and a span."),
+            (9, "I Samuel", 17, 51,
+                "Therefore David ran, and stood upon the Philistine, and took his \
+                sword, and drew it out of the sheath thereof, and slew him, and \
+                cut off his head therewith. And when the Philistines saw their \
+                champion was dead, they fled."),
+            (20, "Proverbs", 26, 8,
+                "As he that bindeth a stone in a sling, so is he that giveth \
+                honour to a fool."),
+            (9, "I Samuel", 21, 9,
+                "And the priest said, The sword of Goliath the Philistine, whom \
+                thou slewest in the valley of Elah, behold, it is here wrapped \
+                in a cloth behind the ephod: if thou wilt take that, take it: \
+                for there is no other save that here. And David said, There is \
+                none like that; give it me."),
+            (41, "Mark", 8, 36,
+                "For what shall it profit a man, if he shall gain the whole \
+                world, and lose his own soul?"),
+            (40, "Matthew", 16, 26,
+                "For what is a man profited, if he shall gain the whole world, \
+                and lose his own soul? or what shall a man give in exchange for \
+                his soul?"),
+            (43, "John", 12, 19,
+                "The Pharisees therefore said among themselves, Perceive ye how \
+                ye prevail nothing? behold, the world is gone after him."),
+            (19, "Psalms", 66, 8,
+                "O bless our God, ye people, and make the voice of his praise to \
+                be heard:"),
+            (42, "Luke", 19, 4,
+                "And he ran before, and climbed up into a sycomore tree to see \
+                him: for he was to pass that way. "),
+            (42, "Luke", 19, 5,
+                "And when Jesus came to the place, he looked up, and saw him, and \
+                said unto him, Zaccheus, make haste, and come down; for to day I \
+                must abide at thy house."),
+            (42, "Luke", 19, 6,
+                "And he made haste, and came down, and received him joyfully."),
+            (40, "Matthew", 14, 29,
+                "And he said, Come. And when Peter was come down out of the ship, \
+                he walked on the water, to go to Jesus."),
+            (40, "Matthew", 14, 28,
+                "And Peter answered him and said, Lord, if it be thou, bid me \
+                come unto thee on the water."),
+            (40, "Matthew", 14, 26,
+                "And when the disciples saw him walking on the sea, they were \
+                troubled, saying, It is a spirit; and they cried out for fear."),
+            (43, "John", 21, 7,
+                "Therefore that disciple whom Jesus loved saith unto Peter, It is \
+                the Lord. Now when Simon Peter heard that it was the Lord, he \
+                girt his fisher’s coat unto him, (for he was naked,) and did \
+                cast himself into the sea."),
+            (19, "Psalms", 119, 105,
+                " Thy word is a lamp unto my feet, and a light unto my path."),
+            (42, "Luke", 11, 34,
+                "The light of the body is the eye: therefore when thine eye is \
+                single, thy whole body also is full of light; but when thine eye \
+                is evil, thy body also is full of darkness."),
+            (18, "Job", 12, 5,
+                "He that is ready to slip with his feet is as a lamp despised in \
+                the thought of him that is at ease."),
+            (19, "Psalms", 119, 101,
+                "I have refrained my feet from every evil way, that I might keep \
+                thy word."),
+            (20, "Proverbs", 6, 23,
+                "For the commandment is a lamp; and the law is light; and \
+                reproofs of instruction are the way of life:"),
+            (40, "Matthew", 11, 28,
+                "Come unto me, all ye that labour and are heavy laden, and I will \
+                give you rest."),
+            (18, "Job", 3, 17,
+                "There the wicked cease from troubling; and there the weary be at \
+                rest."),
+            (23, "Isaiah", 28, 12,
+                "To whom he said, This is the rest wherewith ye may cause the \
+                weary to rest; and this is the refreshing: yet they would not \
+                hear."),
+        ];
+
+        /// The OR tier ranks a verse holding more of the query's words first. Plain
+        /// BM25 over every word lets a short verse win on two rare words, such as
+        /// Proverbs 26:8 over 1 Samuel 17:50 for the sling. Each case gets its own
+        /// database of the books it names, since BM25 depends on the whole corpus.
+        #[test]
+        fn or_tier_puts_the_verse_a_paraphrase_means_first() {
+            // Query, expected (book, chapter, verse), and the books to seed.
+            type Case = (&'static str, (i32, i32, i32), &'static [i32]);
+            let cases: [Case; 6] = [
+                ("david killed goliath with a sling and a stone", (9, 17, 50), &[9, 20]),
+                ("god's word is a lamp to my feet", (19, 119, 105), &[19, 18, 20, 42]),
+                (
+                    "what's the point of gaining the whole world and losing your soul",
+                    (41, 8, 36),
+                    &[41, 40, 43, 19, 42],
+                ),
+                ("peter walked on the water", (40, 14, 29), &[40, 43]),
+                ("zacchaeus climbed up a tree to see jesus", (42, 19, 4), &[42, 40, 43]),
+                (
+                    "come to me all who are weary and i will give you rest",
+                    (40, 11, 28),
+                    &[40, 18, 23],
+                ),
+            ];
+            for (query, expected, books) in cases {
+                let tmp = TempDb::new("ranking");
+                let conn = Connection::open(tmp.path()).unwrap();
+                conn.execute_batch(VERSE_DDL).unwrap();
+                conn.execute(
+                    "INSERT INTO translations (id, name, abbreviation, language) \
+                     VALUES (1, 'King James Version', 'KJV', 'en')",
+                    [],
+                )
+                .unwrap();
+                let rows = KJV.iter().filter(|v| books.contains(&v.0));
+                for (id, (book_number, book, chapter, verse, text)) in (1..).zip(rows) {
+                    seed_verse(&conn, id, *book_number, book, *chapter, *verse, text);
+                }
+                drop(conn);
+                let db = BibleDb::open(tmp.path()).unwrap();
+                let hits = db.search_verses_bm25(query, 10).unwrap();
+                let first = hits.first().map(|h| (h.book_number, h.chapter, h.verse));
+                assert_eq!(first, Some(expected), "{query:?}");
+            }
+        }
     }
 }
