@@ -393,7 +393,8 @@ fn pump(
         }
         Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
             say_if(dropped.frame(0, None, Instant::now()), say);
-            if reading.last_frame_at.elapsed() > MIC_QUIET {
+            // Frames that came while the notice went out mean this thread was held up.
+            if reading.last_frame_at.elapsed() > MIC_QUIET && rx.is_empty() {
                 Pumped::MicQuiet
             } else {
                 Pumped::Quiet
@@ -803,8 +804,9 @@ pub async fn start_transcription(
                         on_frame,
                         &say,
                     );
-                    if pumped == Pumped::Closed {
-                        // The capture's sender was dropped. Rebuild.
+                    // The capture's sender was dropped, so rebuild, or a stop came during the wait,
+                    // so the outer loop ends without calling the mic lost.
+                    if pumped == Pumped::Closed || !fan_active.load(Ordering::SeqCst) {
                         break;
                     }
 
@@ -1994,11 +1996,28 @@ mod tests {
         let (tx, _speech) = tokio::sync::mpsc::channel(4);
         let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
         let wait = Duration::from_millis(10);
-        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
-        assert_eq!(pumped, Pumped::Quiet);
+        let mut quiet_for = |ms| {
+            reading.last_frame_at = Instant::now().checked_sub(Duration::from_millis(ms)).unwrap();
+            pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ())
+        };
+        assert_eq!(quiet_for(0), Pumped::Quiet);
+        assert_eq!(quiet_for(1900), Pumped::Quiet);
+        assert_eq!(quiet_for(2100), Pumped::MicQuiet);
+    }
+
+    #[test]
+    fn frames_that_arrive_while_a_notice_goes_out_keep_the_mic() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
         reading.last_frame_at = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
-        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
-        assert_eq!(pumped, Pumped::MicQuiet);
+        // The thread stalls telling the loss, and the capture's frames queue up meanwhile.
+        let say = |_: String| capture.send(frame_at(0.05)).unwrap();
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!(pumped, Pumped::Quiet, "a frame is waiting, so the mic is still here");
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!(pumped, Pumped::Frame);
     }
 
     #[test]
