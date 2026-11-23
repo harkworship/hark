@@ -138,12 +138,13 @@ fn terms(text: &str) -> impl Iterator<Item = Term<'_>> {
 
 /// Clean the input by stripping chars that aren't alphanumeric or apostrophes.
 /// Quote marks around a word go too, so ‘It’s and spirit’ read as It's and
-/// spirit; only an elision ('tis) keeps its leading apostrophe. A quoted word
-/// (‘cause’) is the word itself, not an elision.
+/// spirit; only an elision ('tis) keeps its leading apostrophe. A quoted
+/// ‘cause’ is the real word, the one elision that is also one; ‘em’ stays elided.
 fn clean_word(w: &str) -> String {
     let w: String = w.chars().map(straight).filter(|c| c.is_alphanumeric() || *c == '\'').collect();
     let inner = w.trim_matches('\'');
-    let elided = w.starts_with('\'') && !w.ends_with('\'');
+    let quoted_word = w.ends_with('\'') && inner.eq_ignore_ascii_case("cause");
+    let elided = w.starts_with('\'') && !quoted_word;
     if elided && ELISIONS.contains(&inner.to_lowercase().as_str()) {
         format!("'{inner}")
     } else {
@@ -330,18 +331,23 @@ fn or_words(input: &str) -> Vec<String> {
         forms
     });
     for w in forms.filter(|w| !w.to_lowercase().ends_with("n't")) {
-        let part = if is_contraction(&w) {
-            w.split('\'').next()
-        } else {
-            w.split('\'').max_by_key(|part| part.chars().count())
-        };
-        let w = fold_word(part.unwrap_or_default());
+        let w = or_form(&w);
         if w.len() >= 3 && !is_stop_word(&w) && !found.contains(&w) {
             found.push(w);
         }
     }
     found.truncate(OR_WORDS_COUNTED);
     found
+}
+
+/// The part of a cleaned word the OR tier searches, accents folded.
+fn or_form(w: &str) -> String {
+    let part = if is_contraction(w) {
+        w.split('\'').next()
+    } else {
+        w.split('\'').max_by_key(|part| part.chars().count())
+    };
+    fold_word(part.unwrap_or_default())
 }
 
 /// Each hyphenated word of the input as its joined form and its parts, in the
@@ -469,7 +475,7 @@ fn build_or_plan(conn: &Connection, input: &str) -> Result<OrPlan, BibleError> {
     // A part also said on its own ("beth Beth-lehem") stays.
     let docs_of = |w: &str| counted.iter().find(|(_, c)| c == w).map_or(0, |(d, _)| *d);
     let alone: Vec<String> = terms(input)
-        .filter_map(|t| if let Term::Word(w) = t { Some(fold_word(&clean_word(w))) } else { None })
+        .filter_map(|t| if let Term::Word(w) = t { Some(or_form(&clean_word(w))) } else { None })
         .collect();
     let drop: Vec<String> = hyphenated(input)
         .filter(|(joined, _)| docs_of(joined) > 0)
@@ -892,9 +898,10 @@ mod tests {
     fn curly_apostrophes_clean_like_straight_ones() {
         assert_eq!(clean_word("don\u{2019}t"), "don't");
         assert_eq!(clean_word("\u{2018}God\u{2019}s"), "God's");
-        // A quoted elision word is the word itself; a spoken one keeps its mark.
+        // A quoted ‘cause’ is the word itself; other elisions keep their mark.
         assert_eq!(clean_word("\u{2018}cause\u{2019}"), "cause");
-        assert_eq!(clean_word("'til'"), "til");
+        assert_eq!(clean_word("'til'"), "'til");
+        assert_eq!(clean_word("\u{2018}em\u{2019}"), "'em");
         assert_eq!(clean_word("\u{2018}cause"), "'cause");
         assert_eq!(build_phrase_query("God\u{2019}s love"), "\"God's love\"");
         assert_eq!(build_and_query("God\u{2019}s word, don\u{2019}t"), "\"God's\" \"word\"");
@@ -1327,8 +1334,10 @@ mod tests {
             drop(conn);
             let db = BibleDb::open(tmp.path()).unwrap();
             // "beth" said alone is still searched, though "bethlehem" is indexed joined.
-            let hits = db.search_verses_bm25("beth Beth-lehem nomatch", 3).unwrap();
-            assert!(hits.iter().any(|hit| hit.book_name == "Joshua"));
+            for said in ["beth Beth-lehem nomatch", "Beth's Beth-lehem nomatch"] {
+                let hits = db.search_verses_bm25(said, 3).unwrap();
+                assert!(hits.iter().any(|hit| hit.book_name == "Joshua"), "{said}");
+            }
         }
 
         #[test]
