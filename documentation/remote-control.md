@@ -86,7 +86,7 @@ A command that went through returns 200:
 { "success": true }
 ```
 
-If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, names an unknown command, or has a value that isn't a usable number is rejected with a 4xx status before it reaches Hark. If remote control was turned off while the request was arriving, it returns 503 with the error "Remote is off".
+If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type is rejected with a 4xx status before it reaches Hark. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error` message. If remote control was turned off while the request was arriving, it returns 503 with the error "Remote is off".
 
 ## Setting up a controller
 
