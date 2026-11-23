@@ -44,7 +44,13 @@ struct TauriSink {
 
 impl CommandSink for TauriSink {
     fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError> {
-        log::info!("Remote control: {event}");
+        // A confidence fader sends about 50 a second, and info lines would
+        // rotate the service's earlier errors out of the log file.
+        if event == "remote:confidence" {
+            log::debug!("Remote control: {event}");
+        } else {
+            log::info!("Remote control: {event}");
+        }
         let tagged = RemoteEvent {
             transport: self.transport,
             generation: self.generation,

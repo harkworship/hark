@@ -147,4 +147,4 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## How it's built
 
-The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a Tokio UDP socket and HTTP uses axum. Both parse into the same `RemoteCommand` type, and the dispatcher sends each one to the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server every second through the `update_remote_status` command.
+The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a blocking std UDP socket on its own thread, and HTTP uses axum. Turning OSC off sends the socket an empty loopback packet to wake it at once, and a 1 second read timeout covers a wake that never arrives. Both parse into the same `RemoteCommand` type, and each one reaches the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server every second through the `update_remote_status` command.

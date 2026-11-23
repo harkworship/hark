@@ -51,7 +51,9 @@ impl OscHandle {
             // the wake is lost, the read timeout still ends the thread.
             if let Ok(socket) = UdpSocket::bind(from) {
                 if socket.set_nonblocking(true).is_ok() {
-                    let _ = socket.send_to(&[], self.wake);
+                    if let Err(e) = socket.send_to(&[], self.wake) {
+                        log::debug!("OSC wake to {} failed: {e}", self.wake);
+                    }
                 }
             }
             let _ = handle.join();
@@ -169,7 +171,8 @@ fn wake_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(v4) if v4.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
         IpAddr::V6(v6) if v6.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        // Check the mapped address too: `::ffff:0.0.0.0` is IPv4 unspecified.
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), |v4| wake_ip(v4.into())),
         ip @ IpAddr::V4(_) => ip,
     }
 }
@@ -252,7 +255,8 @@ mod tests {
     #[test]
     fn a_stop_wakes_the_listener_at_once() {
         // On every interface, as the app binds, so the wake goes via loopback.
-        let hosts = ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]"];
+        let hosts =
+            ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"];
         for host in hosts {
             let config = OscConfig { port: 0, host: host.into() };
             let Ok(mut result) = start_osc_listener(config, Arc::new(MockSink::new())) else {
@@ -267,6 +271,43 @@ mod tests {
             let took = start.elapsed();
             assert!(took < WAKE_FALLBACK / 2, "stop on {host} took {took:?}");
         }
+    }
+
+    #[test]
+    fn wake_ip_never_targets_an_unspecified_address() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(wake_ip(ip("0.0.0.0")), ip("127.0.0.1"));
+        assert_eq!(wake_ip(ip("::")), ip("::1"));
+        assert_eq!(wake_ip(ip("::ffff:0.0.0.0")), ip("127.0.0.1"));
+        assert_eq!(wake_ip(ip("::ffff:192.168.1.5")), ip("192.168.1.5"));
+        assert_eq!(wake_ip(ip("::1")), ip("::1"));
+    }
+
+    /// Turns the running flag off while handling its first command.
+    struct OffOnFirst {
+        active: Arc<AtomicBool>,
+        sent: Mutex<usize>,
+    }
+
+    impl CommandSink for OffOnFirst {
+        fn emit(&self, _event: &str, _payload: &str) -> Result<(), CommandError> {
+            *self.sent.lock().unwrap() += 1;
+            self.active.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_bundle_stops_when_remote_goes_off_mid_bundle() {
+        let active = Arc::new(AtomicBool::new(true));
+        let sink = OffOnFirst { active: active.clone(), sent: Mutex::new(0) };
+        let next = || OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let bundle = OscPacket::Bundle(rosc::OscBundle {
+            timetag: rosc::OscTime { seconds: 0, fractional: 1 },
+            content: vec![next(), next(), next()],
+        });
+        handle_packet(&bundle, &sink, &active);
+        assert_eq!(*sink.sent.lock().unwrap(), 1);
     }
 
     #[test]
