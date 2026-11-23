@@ -31,6 +31,15 @@ impl Chunks {
         self.samples.extend_from_slice(&frame.samples);
     }
 
+    /// Samples held for the next chunk, or none if no frame of them is speech.
+    pub(super) fn voiced_samples(&self) -> usize {
+        if self.energy.iter().any(|&rms| rms >= VOICE_RMS) {
+            self.samples.len()
+        } else {
+            0
+        }
+    }
+
     /// The lower bound prevents taking a tiny cut every time one word is quiet.
     /// On ties, take the latest quiet frame so fewer words wait for the next decode.
     pub(super) fn cut(&mut self, end: bool, decode: impl FnOnce(&[f32], u64)) {

@@ -24,11 +24,12 @@ const PROBE_FLOP: f64 = (2 * WIDTH * WIDTH * FRAMES) as f64;
 /// an i3 at this setting. At full context (a 30 s window per phrase) large-v3-turbo
 /// `q8_0` took 633 probes on an i3-8145U (105 s a phrase, probe 0.166 s) and 612 on a
 /// Xeon server. Hark now decodes with 512 encoder steps, and on 2 pinned cores turbo took
-/// 19 to 24 s a chunk at 512 against 76 to 83 s at full context, 3.4 to 4 times less.
-/// 620 / 3.4 = 182, rounded up to 185 so a borderline machine is still warned. A phrase
-/// is now one chunk of up to 5.2 s, so a verdict of "keeps up" means a chunk decodes
-/// within about its own length. Measure again if Hark changes the model or the context.
-pub const PHRASE_IN_PROBES: f64 = 185.0;
+/// 19 to 24 s a chunk at 512 against 76 to 83 s at full context: 3.2 to 4.4 times less,
+/// or 142 to 196 probes a phrase. This takes the slow end, 620 / 3.17 = 196, so a
+/// borderline machine is still warned. A phrase is now one chunk of up to 5.2 s, so a
+/// verdict of "keeps up" means a chunk decodes within about its own length. Measure
+/// again if Hark changes the model or the context.
+pub const PHRASE_IN_PROBES: f64 = 196.0;
 
 /// How fast this computer runs Whisper's main multiplication, in billions of
 /// operations per second. Takes about `budget`.

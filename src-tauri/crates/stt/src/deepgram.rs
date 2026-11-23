@@ -1,7 +1,10 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
-use futures_util::{future::BoxFuture, SinkExt, StreamExt};
+use futures_util::{
+    future::{join_all, BoxFuture},
+    SinkExt, StreamExt,
+};
 use hark_audio::{AudioFrame, FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE};
 use serde_json::Value;
 use tokio::net::TcpStream;
@@ -20,6 +23,8 @@ use crate::rest::DeepgramRestClient;
 use crate::types::{SttConfig, TranscriptEvent, Word};
 
 const REST_FRAMES: usize = (5_000 / FRAME_MS) as usize;
+/// The shortest batch a stop sends, unless that is all there is.
+const MIN_BATCH_FRAMES: usize = (2_000 / FRAME_MS) as usize;
 /// Speech kept until its words are published, so a reconnect can replay it. 30 s is
 /// 1.9 MB, and covers an ordinary outage. Past it the oldest speech goes first.
 const HELD_FRAMES: usize = (30_000 / FRAME_MS) as usize;
@@ -537,25 +542,21 @@ impl<'a> Link<'a> {
         }
     }
 
-    /// Listening stopped with speech no final covered.
+    /// Listening stopped with speech no answer covered. It can be any part of the hold, so
+    /// the message says how much, not where.
     async fn left_behind(&self, frames: usize) {
         let seconds = (frames as u64 * FRAME_MS + 500) / 1_000;
         if seconds == 0 {
             return;
         }
         log::warn!("[Deepgram] Stopped with {seconds} s of speech not transcribed");
-        let unit = if seconds == 1 { "second" } else { "seconds" };
-        let message = if !self.ever_up && !self.rest_ok {
-            format!(
-                "The last {seconds} {unit} of speech weren't transcribed, because Deepgram \
-                 never connected."
-            )
+        let (unit, verb) = if seconds == 1 { ("second", "wasn't") } else { ("seconds", "weren't") };
+        let why = if !self.ever_up && !self.rest_ok {
+            "Deepgram never connected"
         } else {
-            format!(
-                "The last {seconds} {unit} of speech weren't transcribed, because Deepgram \
-                 did not finish in time when listening stopped."
-            )
+            "Deepgram did not finish in time when listening stopped"
         };
+        let message = format!("{seconds} {unit} of speech {verb} transcribed, because {why}.");
         let _ = self.events.send(TranscriptEvent::Missed(message)).await;
     }
 }
@@ -757,19 +758,26 @@ impl Session<'_> {
         }
     }
 
-    /// Listening stopped while the socket was down. The held speech goes to REST in the
-    /// same 5 s batches as while it ran, oldest first, one retry each, all inside one
-    /// limit. A 30 s call would carry 960 KB, which a slow uplink cannot send in 5 s, so
-    /// this keeps what finishes and tells how much did not.
+    /// Listening stopped while the socket was down. Up to 5 s of held speech goes to REST in
+    /// one call. More is cut at quiet points into batches of about 5 s, none under 2 s,
+    /// sent together with one retry each, all inside one limit. A 30 s call would carry
+    /// 960 KB, which a slow uplink cannot send in 5 s, so this keeps the batches that
+    /// finish, publishes them oldest first and tells how much did not.
     async fn finish_on_rest(&mut self) {
         let deadline = Instant::now() + STOP_REST_WAIT;
-        let mut missed = 0;
-        while !self.held.frames.is_empty() {
-            let count = quiet_cut(&self.held.frames);
-            let audio = pcm(self.held.frames.iter().take(count));
-            self.held.frames.drain(..count);
-            let rest = self.rest;
-            let tries = async {
+        let mut frames = std::mem::take(&mut self.held.frames);
+        let (mut audios, mut counts) = (Vec::new(), Vec::new());
+        while !frames.is_empty() {
+            let cut = if frames.len() > REST_FRAMES { quiet_cut(&frames) } else { frames.len() };
+            // A short remainder joins this batch instead of going out as a sliver.
+            let count = if frames.len() - cut < MIN_BATCH_FRAMES { frames.len() } else { cut };
+            audios.push(pcm(frames.iter().take(count)));
+            counts.push(count);
+            frames.drain(..count);
+        }
+        let rest = self.rest;
+        let calls = audios.into_iter().map(|audio| {
+            let tries = async move {
                 match rest.transcribe(audio.clone()).await {
                     Err(error) => {
                         log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
@@ -778,11 +786,17 @@ impl Session<'_> {
                     done => done,
                 }
             };
-            match time::timeout_at(deadline, tries).await {
-                Ok(Ok(Some(event))) => {
-                    let _ = self.events.send(event).await;
+            time::timeout_at(deadline, tries)
+        });
+        let mut missed = 0;
+        for (answer, count) in join_all(calls).await.into_iter().zip(counts) {
+            match answer {
+                Ok(Ok(event)) => {
+                    self.link.rest_ok = true;
+                    if let Some(event) = event {
+                        let _ = self.events.send(event).await;
+                    }
                 }
-                Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
                     log::warn!("[Deepgram] Last REST call failed: {error}");
                     missed += count;

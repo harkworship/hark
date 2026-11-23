@@ -506,7 +506,7 @@ async fn overflowing_held_speech_is_told_once_per_outage_and_a_stop_says_what_is
         .collect();
     assert_eq!(missed.iter().filter(|message| **message == DROPPED).count(), 1);
     // REST was down too, so a full 30 s was still held at the stop.
-    assert!(missed.iter().any(|message| message.contains("last 30 seconds")), "{missed:?}");
+    assert!(missed.iter().any(|message| message.contains("30 seconds")), "{missed:?}");
     assert_eq!(missed.len(), 2);
 }
 
@@ -570,7 +570,7 @@ async fn a_stop_in_the_middle_of_catch_up_says_how_much_was_not_transcribed() {
         })
         .collect();
     assert_eq!(missed.len(), 1, "{said:?}");
-    assert!(missed[0].contains("last 7 seconds"), "{}", missed[0]);
+    assert!(missed[0].contains("7 seconds"), "{}", missed[0]);
 }
 
 #[tokio::test]
@@ -1742,5 +1742,148 @@ async fn a_stop_with_a_long_hold_keeps_the_batches_that_finish_and_tells_the_res
         TranscriptEvent::Missed(message) => Some(message.as_str()),
         _ => None,
     });
-    assert!(missed.is_some_and(|message| message.contains("last 7 seconds")), "{said:?}");
+    // REST answered the first batch, so Deepgram did connect over REST, and the lost part is
+    // not claimed to be the last.
+    let ok = missed.is_some_and(|message| message.contains("7 seconds"));
+    assert!(ok, "{said:?}");
+    let message = missed.unwrap();
+    assert!(!message.contains("never connected") && !message.contains("last"), "{message}");
+}
+
+/// Speech-like frames: words with a one-frame gap inside, and a pause of 260 ms between.
+/// Each frame's first sample is its index, so a REST body says which frames it carries.
+fn speechy(count: usize) -> Vec<AudioFrame> {
+    (0..count)
+        .map(|index| {
+            let level = match index % 37 {
+                14 => 0.0,
+                0..=23 => 0.2,
+                _ => 0.01,
+            };
+            let mut speech = frame(level);
+            speech.samples[0] = f32::from(u16::try_from(index).unwrap()) / 32_768.0;
+            speech
+        })
+        .collect()
+}
+
+/// A REST server that answers each call with the index of its first frame after `delay`.
+/// Returns what it saw as (arrival, first frame, frames), and its address.
+async fn slow_rest(
+    delay: Duration,
+    hang_first: bool,
+) -> (std::net::SocketAddr, Arc<std::sync::Mutex<Vec<(Instant, usize, usize)>>>) {
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = http.local_addr().unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_by_server = seen.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            let seen = seen_by_server.clone();
+            tokio::spawn(async move {
+                let (_, body) = read_http(&mut stream).await;
+                let first = usize::from(u16::from_le_bytes([body[0], body[1]]));
+                let frames = body.len() / (FRAME_SAMPLES * 2);
+                seen.lock().unwrap().push((Instant::now(), first, frames));
+                if hang_first && first == 0 {
+                    time::sleep(Duration::from_secs(60)).await;
+                }
+                time::sleep(delay).await;
+                respond(&mut stream, "200 OK", rest_answer(&first.to_string())).await;
+            });
+        }
+    });
+    (addr, seen)
+}
+
+/// Holds `count` speech-like frames in a session whose socket never opened, and stops it.
+/// Returns what REST saw, what the operator heard and how long the stop took.
+async fn stop_with_tail(
+    count: usize,
+    delay: Duration,
+    hang_first: bool,
+) -> (Vec<(Instant, usize, usize)>, Vec<TranscriptEvent>, Duration) {
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let (addr, seen) = slow_rest(delay, hang_first).await;
+    let (events, mut heard) = mpsc::channel(32);
+    let rest = rest_at(addr, Duration::from_secs(20));
+    let mut session = Session {
+        request: &request,
+        rest: &rest,
+        events: &events,
+        pace: QUICK,
+        held: Held::new(),
+        link: Link::new(&events),
+    };
+    drop(websocket);
+    for speech in speechy(count) {
+        session.held.push(speech);
+    }
+    let started = Instant::now();
+    session.finish_on_rest().await;
+    let took = started.elapsed();
+    let mut seen = seen.lock().unwrap().clone();
+    seen.sort_by_key(|call| call.1);
+    (seen, collect(&mut heard), took)
+}
+
+#[tokio::test]
+async fn a_stop_with_up_to_5_seconds_held_is_one_rest_call_and_one_round_trip() {
+    let delay = Duration::from_millis(400);
+    // 1.2 s, 4 s, 5 s, and 5.2 s, where a short remainder must not become a sliver.
+    for count in [60, 200, REST_FRAMES, REST_FRAMES + 10] {
+        let (seen, said, took) = stop_with_tail(count, delay, false).await;
+        let sizes: Vec<_> = seen.iter().map(|call| call.2).collect();
+        assert_eq!(sizes, [count], "{count} frames went out as {sizes:?}");
+        assert!(took < delay * 2, "{count} frames took {took:?}");
+        assert_eq!(finals(&said), ["0"]);
+        assert!(!said.iter().any(|event| matches!(event, TranscriptEvent::Missed(_))));
+    }
+}
+
+#[tokio::test]
+async fn a_stop_with_a_long_hold_sends_pieces_of_about_5_seconds_together_and_in_order() {
+    let delay = Duration::from_millis(400);
+    for count in [600, 1_500] {
+        let (seen, said, took) = stop_with_tail(count, delay, false).await;
+        let sizes: Vec<_> = seen.iter().map(|call| call.2).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), count, "{sizes:?}");
+        assert!(sizes.iter().all(|size| *size >= MIN_BATCH_FRAMES), "{sizes:?}");
+        assert!(sizes.iter().all(|size| *size <= REST_FRAMES + MIN_BATCH_FRAMES), "{sizes:?}");
+        if count == 600 {
+            assert!((2..=3).contains(&sizes.len()), "{sizes:?}");
+        }
+        // The pieces follow one another with no gap and no overlap.
+        let firsts: Vec<_> = seen.iter().map(|call| call.1).collect();
+        let ends: Vec<_> = seen.iter().map(|call| call.1 + call.2).collect();
+        assert_eq!(firsts[1..], ends[..ends.len() - 1]);
+        // All went out together, so the stop took one round trip, not one per piece.
+        let first_in = seen.iter().map(|call| call.0).min().unwrap();
+        let last_in = seen.iter().map(|call| call.0).max().unwrap();
+        assert!(last_in - first_in < delay / 2, "{:?}", last_in - first_in);
+        assert!(took < delay * 2, "{count} frames took {took:?}");
+        // Published oldest first.
+        assert_eq!(finals(&said), firsts.iter().map(usize::to_string).collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn a_stop_that_loses_a_piece_in_the_middle_does_not_say_it_was_the_last() {
+    // The oldest piece never answers, the others do.
+    let (seen, said, _) = stop_with_tail(600, Duration::ZERO, true).await;
+    let lost = seen[0].2;
+    assert_eq!(seen[0].1, 0);
+    let message = said.iter().find_map(|event| match event {
+        TranscriptEvent::Missed(message) => Some(message.as_str()),
+        _ => None,
+    });
+    let message = message.expect("a lost piece went untold");
+    let seconds = format!("{} seconds", (lost as u64 * FRAME_MS + 500) / 1_000);
+    assert!(message.starts_with(&seconds), "{message}");
+    assert!(!message.contains("last"), "{message}");
+    // REST answered the other pieces, so Deepgram was reachable.
+    assert!(!message.contains("never connected"), "{message}");
+    assert_eq!(finals(&said).len(), seen.len() - 1);
 }
