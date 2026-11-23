@@ -13,9 +13,11 @@ log.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true }
 tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
-reqwest = { version = "0.12", features = ["json", "native-tls"] }
+reqwest = { version = "0.12", features = ["native-tls"] }
 # Already built for reqwest. Named here so the REST client can reuse one connector.
 native-tls = "0.2"
+# Already built for reqwest. Named here to tell when the REST client has connected.
+tower = { version = "0.5", features = ["util"] }
 url = "2"
 futures-util = "0.3"
 fastrand = "2"

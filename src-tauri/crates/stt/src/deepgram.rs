@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::{error::Error as WsError, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 use url::Url;
 
 use crate::error::SttError;
@@ -48,6 +48,7 @@ const STOP_SOCKET_WAIT: Duration = Duration::from_millis(1_500);
 const STOP_REST_WAIT: Duration = Duration::from_secs(12);
 const SLOW_STOP: &str = "Deepgram did not finish in time when listening stopped";
 const ERRORED_STOP: &str = "Deepgram answered with an error when listening stopped";
+const DROPPED_STOP: &str = "the connection to Deepgram dropped when listening stopped";
 const UNREACHABLE_STOP: &str = "Hark couldn't reach Deepgram. Check the internet connection";
 /// Socket tries a start gets before it has to lean on REST. Each try is bounded by
 /// `IO_TIMEOUT`, so there is no wall clock on top of it to cut a slow try short.
@@ -688,7 +689,12 @@ impl Session<'_> {
         first: bool,
     ) -> Result<Option<Socket>, SttError> {
         let (rest, events) = (self.rest, self.events);
-        let connecting = connect_once(self.request, self.next_delay(first), self.pace.handshake());
+        let connecting = connect_once(
+            self.request,
+            self.rest.tls(),
+            self.next_delay(first),
+            self.pace.handshake(),
+        );
         tokio::pin!(connecting);
         let mut on_rest: Option<(BoxFuture<'_, RestResult>, usize)> = None;
         let mut rest_after = Instant::now();
@@ -709,8 +715,12 @@ impl Session<'_> {
                     Err(error) => {
                         self.trouble(&error, true).await?;
                         let delay = self.next_delay(false);
-                        connecting
-                            .set(connect_once(self.request, delay, self.pace.handshake()));
+                        connecting.set(connect_once(
+                            self.request,
+                            self.rest.tls(),
+                            delay,
+                            self.pace.handshake(),
+                        ));
                     }
                 },
                 frame = audio.recv() => {
@@ -767,18 +777,14 @@ impl Session<'_> {
     /// the oldest. Tells how much did not finish.
     async fn finish_on_rest(&mut self, in_flight: Option<(BoxFuture<'_, RestResult>, usize)>) {
         let deadline = Instant::now() + STOP_REST_WAIT;
-        // Whether the latest call could not connect. Speech lost to a cut-off is blamed on
-        // the latest thing known: a dead link stays the link, a slow answer stays slow.
+        // Whether the latest batch could not connect. A cut-off before the first batch is
+        // slow, since the call out says nothing about the fresh connections the batches use.
         let mut unreachable = false;
         // If the call out fails, its frames are still held and go out again below.
         if let Some((call, count)) = in_flight {
-            match time::timeout_at(deadline, call).await {
-                Ok(Ok(event)) => {
-                    self.held.published(count);
-                    self.heard_on_rest(event).await;
-                }
-                Ok(Err(error)) => unreachable = matches!(error, SttError::ConnectionFailed(_)),
-                Err(_) => {}
+            if let Ok(Ok(event)) = time::timeout_at(deadline, call).await {
+                self.held.published(count);
+                self.heard_on_rest(event).await;
             }
         }
         let mut frames = std::mem::take(&mut self.held.frames);
@@ -793,13 +799,13 @@ impl Session<'_> {
             made.ok()
         };
         let rest = fresh.as_ref().unwrap_or(self.rest);
-        // Speech lost for each reason: an error answer, no connection, no answer in time.
-        let mut lost = [0; 3];
+        // Speech lost for each reason, in the order of `main_reason`.
+        let mut lost = [0; 4];
         let floor = speech_floor(&frames);
         while !frames.is_empty() {
             if Instant::now() >= deadline {
                 // The limit is spent, so another call would only be cut off.
-                lost[if unreachable { 1 } else { 2 }] += voiced(frames.iter(), floor);
+                lost[if unreachable { 1 } else { 3 }] += voiced(frames.iter(), floor);
                 break;
             }
             let cut = if frames.len() > REST_FRAMES { quiet_cut(&frames) } else { frames.len() };
@@ -808,42 +814,40 @@ impl Session<'_> {
             let audio = pcm(frames.iter().take(count));
             let sound = voiced(frames.iter().take(count), floor);
             frames.drain(..count);
-            // Whether a call in this batch got as far as connecting. A reset or a stall after
-            // that is not a dead link.
-            let mut connected = false;
             let tries = async {
                 match rest.transcribe(audio.clone()).await {
                     Err(error) => {
                         log::warn!("[Deepgram] Last REST call failed, trying once more: {error}");
-                        connected = !matches!(error, SttError::ConnectionFailed(_));
                         rest.transcribe(audio).await
                     }
                     done => done,
                 }
             };
-            match time::timeout_at(deadline, tries).await {
+            // The latest try of the batch decides the reason.
+            let reason = match time::timeout_at(deadline, tries).await {
                 Ok(Ok(event)) => {
                     unreachable = false;
                     self.heard_on_rest(event).await;
+                    continue;
                 }
                 Ok(Err(error)) => {
                     log::warn!("[Deepgram] Last REST call failed: {error}");
-                    unreachable = !connected && matches!(error, SttError::ConnectionFailed(_));
-                    lost[match error {
+                    unreachable = matches!(error, SttError::ConnectionFailed(_));
+                    match error {
                         SttError::Http(_) | SttError::ParseError(_) => 0,
-                        SttError::ConnectionFailed(_) if !connected => 1,
-                        _ => 2,
-                    }] += sound;
+                        SttError::ConnectionFailed(_) => 1,
+                        SttError::Dropped(_) => 2,
+                        _ => 3,
+                    }
                 }
                 Err(_) => {
-                    // Cut off, so it is not known whether the call connected. Say it was
-                    // slow, the milder wording. The link stays blamed only if no call in
-                    // the stop has connected.
+                    // Cut off. It was the link if the try was still connecting.
                     log::warn!("[Deepgram] Last REST call timed out");
-                    unreachable &= !connected;
-                    lost[2] += sound;
+                    unreachable = rest.connecting();
+                    if unreachable { 1 } else { 3 }
                 }
-            }
+            };
+            lost[reason] += sound;
         }
         self.link.left_behind(lost.iter().sum(), main_reason(lost)).await;
     }
@@ -858,8 +862,8 @@ impl Session<'_> {
 
 /// The reason that covers the most lost speech. On a tie the earlier one wins, since an
 /// error answer or no connection says more than a late answer.
-fn main_reason(lost: [usize; 3]) -> Option<&'static str> {
-    let reasons = [ERRORED_STOP, UNREACHABLE_STOP, SLOW_STOP];
+fn main_reason(lost: [usize; 4]) -> Option<&'static str> {
+    let reasons = [ERRORED_STOP, UNREACHABLE_STOP, DROPPED_STOP, SLOW_STOP];
     let (index, most) = lost.iter().enumerate().rev().max_by_key(|(_, frames)| **frames)?;
     (*most > 0).then(|| reasons[index])
 }
@@ -933,11 +937,16 @@ fn reconnect_delay(attempt: u32, jitter_percent: u32) -> Duration {
 
 async fn connect_once(
     request: &Request,
+    tls: &native_tls::TlsConnector,
     delay: Duration,
     limit: Duration,
 ) -> Result<Socket, SttError> {
     time::sleep(delay).await;
-    match time::timeout(limit, tokio_tungstenite::connect_async(request.clone())).await {
+    // A connector is built once, since connect_async builds a new one for every attempt.
+    let connector = Some(Connector::NativeTls(tls.clone()));
+    let connecting =
+        tokio_tungstenite::connect_async_tls_with_config(request.clone(), None, false, connector);
+    match time::timeout(limit, connecting).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(WsError::Http(response))) => Err(SttError::Http(response.status().as_u16())),
         Ok(Err(error)) => Err(SttError::ConnectionFailed(error.to_string())),

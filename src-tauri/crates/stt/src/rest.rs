@@ -1,7 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tower::util::{MapRequestLayer, MapResponseLayer};
 use url::Url;
 
 use crate::deepgram::{alternative_event, authorization, listen_url};
@@ -16,6 +19,8 @@ pub(crate) struct DeepgramRestClient {
     client: reqwest::Client,
     // Loading the system roots costs about 60 ms of CPU, so a new pool reuses this.
     tls: native_tls::TlsConnector,
+    // True while a connect is in flight.
+    connecting: Arc<AtomicBool>,
     timeout: Duration,
     authorization: HeaderValue,
     url: Url,
@@ -34,9 +39,11 @@ impl DeepgramRestClient {
         let tls = native_tls::TlsConnector::new().map_err(|error| {
             SttError::ConnectionFailed(format!("Could not start the REST client: {error}"))
         })?;
+        let connecting = Arc::default();
         Ok(Self {
-            client: build(timeout, &tls)?,
+            client: build(timeout, &tls, &connecting)?,
             tls,
+            connecting,
             timeout,
             authorization: authorization(config)?,
             url: listen_url(endpoint, config, false)?,
@@ -47,13 +54,24 @@ impl DeepgramRestClient {
     /// drops leaves a pooled connection that hangs for the whole limit instead of failing,
     /// so the stop sends its calls on a fresh one, at the cost of one more TLS handshake.
     pub(crate) fn fresh(&self) -> Result<Self, SttError> {
+        let connecting = Arc::default();
         Ok(Self {
-            client: build(self.timeout, &self.tls)?,
+            client: build(self.timeout, &self.tls, &connecting)?,
             tls: self.tls.clone(),
+            connecting,
             timeout: self.timeout,
             authorization: self.authorization.clone(),
             url: self.url.clone(),
         })
+    }
+
+    pub(crate) fn tls(&self) -> &native_tls::TlsConnector {
+        &self.tls
+    }
+
+    /// Whether a connect is in flight. A call cut off while it is had not reached Deepgram.
+    pub(crate) fn connecting(&self) -> bool {
+        self.connecting.load(Ordering::Relaxed)
     }
 
     pub(crate) async fn transcribe(
@@ -68,22 +86,13 @@ impl DeepgramRestClient {
             .body(pcm)
             .send()
             .await
-            .map_err(|error| {
-                let error = error.without_url();
-                if error.is_connect() {
-                    return SttError::ConnectionFailed(format!("REST request failed: {error}"));
-                }
-                if error.is_timeout() {
-                    return SttError::TimedOut;
-                }
-                SttError::Dropped(format!("REST request failed: {error}"))
-            })?;
+            .map_err(failed)?;
         if !response.status().is_success() {
             return Err(SttError::Http(response.status().as_u16()));
         }
-        let response: Value = response
-            .json()
-            .await
+        // Read apart from parsing, so a body cut short is not blamed on Deepgram's answer.
+        let body = response.bytes().await.map_err(failed)?;
+        let response: Value = serde_json::from_slice(&body)
             .map_err(|error| SttError::ParseError(format!("Invalid REST response: {error}")))?;
         alternative_event(
             &response["results"]["channels"][0]["alternatives"][0],
@@ -93,9 +102,40 @@ impl DeepgramRestClient {
     }
 }
 
-fn build(timeout: Duration, tls: &native_tls::TlsConnector) -> Result<reqwest::Client, SttError> {
+/// A connect that failed is the link. A timeout is a slow answer, and anything else broke
+/// the connection after it was made.
+fn failed(error: reqwest::Error) -> SttError {
+    let error = error.without_url();
+    if error.is_connect() {
+        SttError::ConnectionFailed(format!("REST request failed: {error}"))
+    } else if error.is_timeout() {
+        SttError::TimedOut
+    } else {
+        SttError::Dropped(format!("REST request failed: {error}"))
+    }
+}
+
+fn build(
+    timeout: Duration,
+    tls: &native_tls::TlsConnector,
+    connecting: &Arc<AtomicBool>,
+) -> Result<reqwest::Client, SttError> {
     reqwest::Client::builder()
         .use_preconfigured_tls(tls.clone())
+        .connector_layer(MapRequestLayer::new({
+            let connecting = connecting.clone();
+            move |uri| {
+                connecting.store(true, Ordering::Relaxed);
+                uri
+            }
+        }))
+        .connector_layer(MapResponseLayer::new({
+            let connecting = connecting.clone();
+            move |connection| {
+                connecting.store(false, Ordering::Relaxed);
+                connection
+            }
+        }))
         .timeout(timeout)
         // A connect that takes half the limit never reached Deepgram. Without this
         // it ends as the whole-call timeout and looks like a slow answer.

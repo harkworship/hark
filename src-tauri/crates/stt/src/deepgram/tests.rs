@@ -2273,6 +2273,14 @@ async fn a_call_that_connects_and_is_cut_off_after_a_failed_connect_is_blamed_on
 
 /// Stops a session holding `frames` while it is on REST. The notice the operator gets.
 async fn missed_after_stop(rest: &DeepgramRestClient, frames: Vec<AudioFrame>) -> String {
+    missed_after_stop_with(rest, frames, None).await
+}
+
+async fn missed_after_stop_with(
+    rest: &DeepgramRestClient,
+    frames: Vec<AudioFrame>,
+    in_flight: Option<(BoxFuture<'_, RestResult>, usize)>,
+) -> String {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
     let (events, mut heard) = mpsc::channel(8);
@@ -2288,7 +2296,7 @@ async fn missed_after_stop(rest: &DeepgramRestClient, frames: Vec<AudioFrame>) -
     for frame in frames {
         session.held.push(frame);
     }
-    session.finish_on_rest(None).await;
+    session.finish_on_rest(in_flight).await;
     collect(&mut heard)
         .into_iter()
         .find_map(|event| match event {
@@ -2339,6 +2347,36 @@ async fn a_batch_that_connects_after_a_dead_one_is_not_called_unreachable() {
 }
 
 #[tokio::test]
+async fn a_retry_that_cannot_connect_after_a_reset_is_a_dead_link() {
+    // The first try connects and is reset, then the link goes: the retry's connect is
+    // refused. The latest try decides, so it is the link and not the clock.
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rest = rest_at(http.local_addr().unwrap(), Duration::from_secs(20));
+    tokio::spawn(async move {
+        let (first, _) = http.accept().await.unwrap();
+        drop(http);
+        drop(first);
+    });
+    let message = missed_after_stop(&rest, (0..150).map(|_| frame(0.25)).collect()).await;
+    assert!(message.contains("couldn't reach Deepgram"), "{message}");
+    assert!(!message.contains("in time"), "{message}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_call_out_that_timed_out_does_not_clear_a_dead_link() {
+    // The call out at the stop timed out on its pooled connection. The fresh calls never
+    // connect, and the stop's limit cuts the retry off while it is still connecting.
+    let (hole, _queued) = black_hole().await;
+    let rest = rest_at(hole.local_addr().unwrap(), Duration::from_secs(17));
+    let out: BoxFuture<'_, RestResult> = Box::pin(async { Err(SttError::TimedOut) });
+    let frames = (0..150).map(|_| frame(0.25)).collect();
+    let message = missed_after_stop_with(&rest, frames, Some((out, 0))).await;
+    assert!(message.contains("couldn't reach Deepgram"), "{message}");
+    assert!(!message.contains("in time"), "{message}");
+}
+
+#[tokio::test]
 async fn a_connection_reset_after_it_was_made_is_not_a_dead_link() {
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rest = rest_at(http.local_addr().unwrap(), Duration::from_secs(20));
@@ -2349,8 +2387,8 @@ async fn a_connection_reset_after_it_was_made_is_not_a_dead_link() {
         }
     });
     let message = missed_after_stop(&rest, (0..150).map(|_| frame(0.25)).collect()).await;
-    assert!(message.contains("did not finish in time"), "{message}");
-    assert!(!message.contains("couldn't reach"), "{message}");
+    assert!(message.contains("the connection to Deepgram dropped"), "{message}");
+    assert!(!message.contains("couldn't reach") && !message.contains("in time"), "{message}");
 }
 
 #[tokio::test]
@@ -2420,11 +2458,12 @@ async fn a_stop_waits_for_the_call_already_out_and_does_not_send_its_speech_agai
 
 #[test]
 fn a_stop_names_the_reason_that_lost_the_most_speech() {
-    assert_eq!(main_reason([0, 0, 0]), None);
-    assert_eq!(main_reason([100, 0, 400]), Some(SLOW_STOP));
-    assert_eq!(main_reason([400, 0, 100]), Some(ERRORED_STOP));
-    assert_eq!(main_reason([0, 300, 100]), Some(UNREACHABLE_STOP));
-    assert_eq!(main_reason([100, 100, 100]), Some(ERRORED_STOP));
+    assert_eq!(main_reason([0, 0, 0, 0]), None);
+    assert_eq!(main_reason([100, 0, 0, 400]), Some(SLOW_STOP));
+    assert_eq!(main_reason([400, 0, 0, 100]), Some(ERRORED_STOP));
+    assert_eq!(main_reason([0, 300, 0, 100]), Some(UNREACHABLE_STOP));
+    assert_eq!(main_reason([0, 100, 300, 100]), Some(DROPPED_STOP));
+    assert_eq!(main_reason([100, 100, 100, 100]), Some(ERRORED_STOP));
 }
 
 /// `count` frames of `level` with every third frame a pause at `pause`.
@@ -2498,4 +2537,27 @@ async fn stop_tail_table() {
         let (calls, words) = (seen.len(), finals(&said).len());
         println!("TAIL {tenths:>3} tenths: {calls} calls, stop {took:.2?}, {words} finals");
     }
+}
+
+#[tokio::test]
+async fn a_body_cut_short_is_a_drop_and_a_stalled_body_is_a_timeout() {
+    // The headers promise 1000 bytes. The first server closes after 1, the second stalls.
+    let cut = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stalled = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (cut_at, stalled_at) = (cut.local_addr().unwrap(), stalled.local_addr().unwrap());
+    for (listener, hold) in [(cut, false), (stalled, true)] {
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_http(&mut stream).await;
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{";
+            stream.write_all(head.as_bytes()).await.unwrap();
+            if hold {
+                std::future::pending::<()>().await;
+            }
+        });
+    }
+    let dropped = rest_at(cut_at, Duration::from_secs(5)).transcribe(vec![0; 3_200]).await;
+    assert!(matches!(dropped, Err(SttError::Dropped(_))), "{dropped:?}");
+    let slow = rest_at(stalled_at, Duration::from_millis(400)).transcribe(vec![0; 3_200]).await;
+    assert!(matches!(slow, Err(SttError::TimedOut)), "{slow:?}");
 }

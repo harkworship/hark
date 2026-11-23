@@ -197,6 +197,17 @@ fn audio_behind(provider: &str) -> &'static str {
     }
 }
 
+/// How long the speech channel must go without an overflow before the next one is told
+/// again. A steady overflow is one notice, and a fresh one an hour on is not hidden.
+const OVERFLOW_QUIET: Duration = Duration::from_secs(60);
+
+/// Whether an overflow at `now` is news, given when the last one happened.
+fn overflow_is_news(last: &mut Option<Instant>, now: Instant) -> bool {
+    let news = last.is_none_or(|at| now.duration_since(at) >= OVERFLOW_QUIET);
+    *last = Some(now);
+    news
+}
+
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
 
 /// Stop a session, under the state lock, and reply with the active
@@ -491,7 +502,7 @@ pub async fn start_transcription(
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
             let mut mic = MicWatch::new(session);
-            let mut overflow_told = false;
+            let mut last_overflow: Option<Instant> = None;
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -593,8 +604,7 @@ pub async fn start_transcription(
                                 audio_send_tx.try_send(frame),
                                 Err(tokio::sync::mpsc::error::TrySendError::Full(_))
                             );
-                            if full && !overflow_told {
-                                overflow_told = true;
+                            if full && overflow_is_news(&mut last_overflow, Instant::now()) {
                                 log::warn!("[AUDIO] Speech channel full, dropping frames");
                                 // Lost speech, not a broken connection, so it is a
                                 // missed notice and leaves the status alone.
@@ -1654,6 +1664,20 @@ mod tests {
 
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
+    }
+
+    #[test]
+    fn an_overflow_is_told_again_after_a_quiet_minute() {
+        let start = Instant::now();
+        let mut last = None;
+        assert!(overflow_is_news(&mut last, start));
+        // A steady overflow stays one notice, however long it lasts.
+        for second in 1..=180 {
+            let at = start + Duration::from_secs(second);
+            assert!(!overflow_is_news(&mut last, at), "told again at {second} s");
+        }
+        let later = start + Duration::from_secs(180 + 60);
+        assert!(overflow_is_news(&mut last, later), "a minute after the last is news");
     }
 
     #[test]
