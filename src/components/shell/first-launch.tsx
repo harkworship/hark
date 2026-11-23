@@ -538,17 +538,23 @@ function MicStep() {
               <MicRow id={missing} name={missing} kind="Not found" chosen={false} missing />
             )}
           </RadioGroup>
+          <div role="status" className="empty:hidden">
+            {failed && (
+              <p className="flex items-start gap-2 text-sm text-warning">
+                <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  Hark couldn't list the mics, so this list may be out of date. Press Look again in
+                  a moment. Error: {failed}
+                </span>
+              </p>
+            )}
+          </div>
         </section>
       }
       below={
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2">
-          <span
-            role="status"
-            className={cn("text-sm", failed ? "text-warning" : "text-on-canvas-muted")}
-          >
-            {failed
-              ? `Hark couldn't list the mics (${failed}). Press Look again in a moment.`
-              : "Mic not listed? Check it is plugged in and turned on."}
+          <span className="text-sm text-on-canvas-muted">
+            Mic not listed? Check it is plugged in and turned on.
           </span>
           <Button variant="secondary" onClick={() => void setup.lookAgain()}>
             <RotateCcwIcon />
