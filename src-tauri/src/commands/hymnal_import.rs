@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::state::{bible_db, AppState};
-use hark_bible::{BibleError, HymnalInfo, NewHymnal, NewSong, NewSongSection};
+use hark_bible::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Section kinds the write layer and frontend understand. Any other kind is
 /// normalized to "other".
@@ -1000,16 +1000,16 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
-/// Run a hymnal write off the main thread. It can wait on other writers and
-/// takes up to a second for a big import.
-async fn run_blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, BibleError> + Send + 'static,
+/// Run a hymnal parse or write off the async workers. A write can wait on other
+/// writers, and a big import takes up to a second to parse or write.
+async fn run_blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| {
-            // A panic in the write. The operator gets a plain line, not the
-            // task error text. Import, delete and rename all come through here.
+            // A panic in the parse or write. The operator gets a plain line, not
+            // the task error text. Import, delete and rename all come through here.
             log::error!("[HYMNAL-IMPORT] Hymnal write failed: {e}");
             "The hymnal change stopped unexpectedly. Check the hymnal list, then try again."
                 .to_string()
@@ -1082,7 +1082,7 @@ pub async fn import_openlyrics(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let (songs, errors) = parse_openlyrics_source(Path::new(&path))?;
+    let (songs, errors) = run_blocking(move || parse_openlyrics_source(Path::new(&path))).await?;
     let meta = HymnalMeta {
         name: trimmed_name,
         language: language
@@ -1106,12 +1106,16 @@ pub async fn import_openlyrics_bytes(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let bytes = decode_upload(&file)?;
-    let mut songs = Vec::new();
-    let mut errors = Vec::new();
-    // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
-    parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
-    songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+    let (songs, errors) = run_blocking(move || {
+        let bytes = decode_upload(&file)?;
+        let mut songs = Vec::new();
+        let mut errors = Vec::new();
+        // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
+        parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
+        songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+        Ok::<_, String>((songs, errors))
+    })
+    .await?;
 
     let meta = HymnalMeta {
         name: trimmed_name,
@@ -1139,7 +1143,7 @@ pub async fn import_hark_hymnal(
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
             .ok_or_else(|| "a hymnal name is required when importing a TXT folder".to_string())?;
-        let (songs, errors) = parse_txt_folder(p)?;
+        let (songs, errors) = run_blocking(move || parse_txt_folder(Path::new(&path))).await?;
         let meta = HymnalMeta {
             name,
             language: "en".to_string(),
@@ -1147,8 +1151,13 @@ pub async fn import_hark_hymnal(
         };
         commit_import(&state, meta, songs, errors).await
     } else {
-        let text = std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
-        let (meta, songs, errors) = parse_hark_json_full(&text)?;
+        let (meta, songs, errors) = run_blocking(move || {
+            let p = Path::new(&path);
+            let text =
+                std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
+            parse_hark_json_full(&text)
+        })
+        .await?;
         commit_import(&state, meta, songs, errors).await
     }
 }
@@ -1159,9 +1168,11 @@ pub async fn import_hark_hymnal_bytes(
     state: State<'_, Mutex<AppState>>,
     file: HymnalUpload,
 ) -> Result<ImportResult, String> {
-    let bytes = decode_upload(&file)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let (meta, songs, errors) = parse_hark_json_full(&text)?;
+    let (meta, songs, errors) = run_blocking(move || {
+        let bytes = decode_upload(&file)?;
+        parse_hark_json_full(&String::from_utf8_lossy(&bytes))
+    })
+    .await?;
     commit_import(&state, meta, songs, errors).await
 }
 
