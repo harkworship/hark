@@ -5,7 +5,7 @@ use crate::models::{Book, SearchVerse, Translation, Verse};
 impl BibleDb {
     /// Look up a verse by its primary key, `verses.id`.
     pub fn get_verse_by_id(&self, id: i64) -> Result<Option<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
              FROM verses WHERE id = ?1",
@@ -34,7 +34,7 @@ impl BibleDb {
     /// The meaning index holds one translation's verse ids. This puts its hits
     /// in the Bible the operator is using.
     pub fn same_verse_in(&self, id: i64, translation_id: i64) -> Result<Option<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
              FROM verses hit \
@@ -69,7 +69,7 @@ impl BibleDb {
         chapter: i32,
         verse: i32,
     ) -> Result<Option<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
              FROM verses \
@@ -102,7 +102,7 @@ impl BibleDb {
         book_number: i32,
         chapter: i32,
     ) -> Result<Vec<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
              FROM verses \
@@ -135,7 +135,7 @@ impl BibleDb {
         verse_start: i32,
         verse_end: i32,
     ) -> Result<Vec<Verse>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
              FROM verses \
@@ -186,7 +186,7 @@ impl BibleDb {
     }
 
     pub fn list_translations(&self) -> Result<Vec<Translation>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT id, abbreviation, title, language, is_copyrighted, is_downloaded \
              FROM translations",
@@ -205,7 +205,7 @@ impl BibleDb {
     }
 
     pub fn list_books(&self, translation_id: i64) -> Result<Vec<Book>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let mut stmt = conn.prepare(
             "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
                     (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \

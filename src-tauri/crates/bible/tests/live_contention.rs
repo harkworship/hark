@@ -106,8 +106,9 @@ const FINDER_QUERIES: &[&str] = &[
     "love",
 ];
 
-/// Chapter reads every 7 ms and live detection every 50 ms while two finder
-/// searches run in a loop. A read should never wait for a search.
+/// Chapter reads every 7 ms, live detection every 50 ms and song detection
+/// every 100 ms while two finder searches run in a loop. A read should never
+/// wait for a search. The limits are loose so a busy CI machine passes.
 #[test]
 #[ignore = "needs HARK_BIBLE_DB"]
 fn live_reads_during_finder_searches() {
@@ -130,14 +131,20 @@ fn live_reads_during_finder_searches() {
     };
     let (a, b) = (finder(true), finder(false));
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let live = std::thread::spawn({
+    let detector = |every_ms: u64, work: fn(&BibleDb)| {
         let (db, stop) = (Arc::clone(&db), Arc::clone(&stop));
-        move || {
+        std::thread::spawn(move || {
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                db.search_verses_bm25_live("for god so loved the world that he gave", 10).unwrap();
-                std::thread::sleep(Duration::from_millis(50));
+                work(&db);
+                std::thread::sleep(Duration::from_millis(every_ms));
             }
-        }
+        })
+    };
+    let live = detector(50, |db| {
+        db.search_verses_bm25_live("for god so loved the world that he gave", 10).unwrap();
+    });
+    let songs = detector(100, |db| {
+        db.search_songs("amazing grace how sweet the sound", None, 5).unwrap();
     });
     let mut waits = Vec::new();
     while !(a.is_finished() && b.is_finished()) {
@@ -150,6 +157,7 @@ fn live_reads_during_finder_searches() {
     b.join().unwrap();
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     live.join().unwrap();
+    songs.join().unwrap();
     waits.sort();
     let pct = |p: usize| waits[(waits.len() - 1) * p / 100];
     println!(
@@ -161,4 +169,6 @@ fn live_reads_during_finder_searches() {
     );
     drop(db);
     remove(&user);
+    assert!(pct(95) <= Duration::from_millis(5), "chapter read p95 over 5 ms");
+    assert!(pct(100) <= Duration::from_millis(50), "chapter read max over 50 ms");
 }

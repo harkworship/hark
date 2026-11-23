@@ -92,19 +92,41 @@ pub fn hymnal_schema_ddl_pub() -> String {
 /// page cache tops out at [`CACHE_KIB`] for the Bible and the same for the
 /// user database, and the most recently used connection is handed out first,
 /// so the others stay cold unless reads overlap.
-const POOL_SIZE: usize = 4;
+const POOL_SIZE: usize = 5;
 
-/// Connections that long work may hold at once: operator searches and hymnal
-/// writes. A finder that has fired several searches from earlier keystrokes
-/// could otherwise take every connection. With this cap, the rest of the pool
-/// is always free for the short reads live detection makes.
+/// Connections that long work may hold at once: operator searches, translation
+/// loads and hymnal writes. A finder that has fired several searches from
+/// earlier keystrokes could otherwise take every connection.
 const LONG_MAX: usize = 2;
+
+/// Connections that live detection's own searches may hold at once: the live
+/// verse search, song search and song previews. They take 5 to 60 ms under
+/// load, so they get a lane apart from the point reads below.
+const LIVE_MAX: usize = 2;
+
+// The two capped lanes can never take the last connection, so a point read
+// always finds one free.
+const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
 
 /// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
 /// is 2 MiB, and three connections with two databases each pushed a busy
 /// search peak about 15 MB over one connection. At 512 KiB the peak drops to
 /// about 5 MB over, and search and chapter-read times don't change.
 const CACHE_KIB: u32 = 512;
+
+/// Who is asking for a connection. Each kind of work gets its own lane, so a
+/// slow one can't make a quick one wait.
+#[derive(Clone, Copy, PartialEq)]
+enum Lane {
+    /// A chapter, verse, hymn or list, usually under a millisecond. Takes any
+    /// free connection and never waits behind the other two lanes.
+    Point,
+    /// Live detection's searches. At most [`LIVE_MAX`] out at once.
+    Live,
+    /// Operator searches, translation loads and writes. At most [`LONG_MAX`]
+    /// out at once, served first come, first served.
+    Long,
+}
 
 pub struct BibleDb {
     /// Connections not in use. A checked-out one comes back when its [`Conn`]
@@ -121,15 +143,20 @@ pub struct BibleDb {
 
 struct Pool {
     free: Vec<Connection>,
+    /// Connections out for live work.
+    live: usize,
     /// Connections out for long work.
     long: usize,
+    /// The next ticket to hand a long waiter, and the ticket being served.
+    next_ticket: u64,
+    serving: u64,
 }
 
 /// A connection checked out of the pool. Goes back when dropped.
 pub(crate) struct Conn<'a> {
     db: &'a BibleDb,
     inner: Option<Connection>,
-    long: bool,
+    lane: Lane,
 }
 
 impl Deref for Conn<'_> {
@@ -150,9 +177,13 @@ impl Drop for Conn<'_> {
         if let Some(conn) = self.inner.take() {
             let mut pool = self.db.pool.lock().unwrap_or_else(PoisonError::into_inner);
             pool.free.push(conn);
-            pool.long -= usize::from(self.long);
+            match self.lane {
+                Lane::Point => {}
+                Lane::Live => pool.live -= 1,
+                Lane::Long => pool.long -= 1,
+            }
             drop(pool);
-            // Short and long waiters wait on different things, so wake them all.
+            // The lanes wait on different things, so wake them all.
             self.db.freed.notify_all();
         }
     }
@@ -169,36 +200,65 @@ impl BibleDb {
         Self {
             #[cfg(any(test, feature = "testing"))]
             size: conns.len(),
-            pool: Mutex::new(Pool { free: conns, long: 0 }),
+            pool: Mutex::new(Pool { free: conns, live: 0, long: 0, next_ticket: 0, serving: 0 }),
             freed: Condvar::new(),
             write: Mutex::new(()),
         }
     }
 
-    fn checkout(&self, long: bool) -> Conn<'_> {
+    fn checkout(&self, lane: Lane) -> Conn<'_> {
         let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
+        // A long waiter queues by ticket, so new searches can't pass a writer
+        // that has waited longer.
+        let ticket = pool.next_ticket;
+        if lane == Lane::Long {
+            pool.next_ticket += 1;
+        }
         loop {
-            if !(long && pool.long >= LONG_MAX) {
+            let open = match lane {
+                Lane::Point => true,
+                Lane::Live => pool.live < LIVE_MAX,
+                Lane::Long => pool.long < LONG_MAX && pool.serving == ticket,
+            };
+            if open {
                 if let Some(conn) = pool.free.pop() {
-                    pool.long += usize::from(long);
-                    return Conn { db: self, inner: Some(conn), long };
+                    match lane {
+                        Lane::Point => {}
+                        Lane::Live => pool.live += 1,
+                        Lane::Long => {
+                            pool.long += 1;
+                            pool.serving += 1;
+                        }
+                    }
+                    drop(pool);
+                    // The next ticket may be able to go now.
+                    if lane == Lane::Long {
+                        self.freed.notify_all();
+                    }
+                    return Conn { db: self, inner: Some(conn), lane };
                 }
             }
             pool = self.freed.wait(pool).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    /// A free connection for a short read, waiting for whichever frees first
-    /// when all are busy. Long work never holds more than [`LONG_MAX`], so a
-    /// short read doesn't wait behind it.
-    pub(crate) fn conn(&self) -> Conn<'_> {
-        self.checkout(false)
+    /// A free connection for a point read: a chapter, verse, hymn, list or
+    /// cross reference. The two other lanes never take the last connection,
+    /// so this waits only for other point reads.
+    pub(crate) fn point_conn(&self) -> Conn<'_> {
+        self.checkout(Lane::Point)
     }
 
-    /// A connection for long work, such as an operator search. It waits when
-    /// [`LONG_MAX`] such connections are already out.
+    /// A connection for live detection's searches. Waits when [`LIVE_MAX`]
+    /// such searches are already running.
+    pub(crate) fn live_conn(&self) -> Conn<'_> {
+        self.checkout(Lane::Live)
+    }
+
+    /// A connection for long work, such as an operator search. Waits its turn
+    /// when [`LONG_MAX`] such connections are already out.
     pub(crate) fn long_conn(&self) -> Conn<'_> {
-        self.checkout(true)
+        self.checkout(Lane::Long)
     }
 
     /// The write lock. Take it before [`Self::long_conn`] and keep it until
@@ -210,7 +270,7 @@ impl BibleDb {
     /// Hold every connection, as long queries would. Needs the `testing` feature.
     #[cfg(feature = "testing")]
     pub fn hold_connection(&self) -> impl Sized + '_ {
-        (0..self.size).map(|_| self.conn()).collect::<Vec<_>>()
+        (0..self.size).map(|_| self.point_conn()).collect::<Vec<_>>()
     }
 
     /// Open the bundled, read-only database.
@@ -342,11 +402,11 @@ mod pool_tests {
     fn a_waiter_takes_whichever_connection_frees_first() {
         let pool = Pool::new("waiter");
         let db = pool.db();
-        let mut held: Vec<_> = (0..db.size).map(|_| db.conn()).collect();
+        let mut held: Vec<_> = (0..db.size).map(|_| db.point_conn()).collect();
         std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel();
             s.spawn(move || {
-                let conn = db.conn();
+                let conn = db.point_conn();
                 tx.send(()).unwrap();
                 drop(conn);
             });
@@ -361,26 +421,61 @@ mod pool_tests {
     }
 
     #[test]
-    fn long_work_cannot_take_the_connections_short_reads_need() {
-        let pool = Pool::new("long");
+    fn long_and_live_work_cannot_take_the_connections_point_reads_need() {
+        let pool = Pool::new("lanes");
         let db = pool.db();
-        let held: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        let long: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        let live: Vec<_> = (0..super::LIVE_MAX).map(|_| db.live_conn()).collect();
         std::thread::scope(|s| {
             let (tx, rx) = mpsc::channel();
+            let tx2 = tx.clone();
             s.spawn(move || {
                 let _conn = db.long_conn();
-                tx.send(()).unwrap();
+                tx.send("long").unwrap();
+            });
+            s.spawn(move || {
+                let _conn = db.live_conn();
+                tx2.send("live").unwrap();
             });
             std::thread::sleep(Duration::from_millis(50));
-            assert!(rx.try_recv().is_err(), "a third long query waits");
-            // Short reads still get connections while the long query waits.
-            let shorts: Vec<_> = (0..db.size - super::LONG_MAX).map(|_| db.conn()).collect();
+            assert!(rx.try_recv().is_err(), "a third long and a third live query wait");
+            // Point reads still get a connection while both lanes are full.
+            drop(db.point_conn());
             assert!(rx.try_recv().is_err());
-            drop(shorts);
-            drop(held);
-            rx.recv_timeout(Duration::from_secs(5)).expect("the long query ran once one freed");
+            drop(long);
+            drop(live);
+            rx.recv_timeout(Duration::from_secs(5)).expect("both ran once connections freed");
+            rx.recv_timeout(Duration::from_secs(5)).expect("both ran once connections freed");
         });
-        assert_eq!(db.pool.lock().unwrap().long, 0);
+        let pool = db.pool.lock().unwrap();
+        assert_eq!((pool.long, pool.live), (0, 0));
+    }
+
+    #[test]
+    fn long_work_is_served_in_the_order_it_asked() {
+        let pool = Pool::new("fifo");
+        let db = pool.db();
+        let mut held: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        let order = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for n in 0..4 {
+                s.spawn({
+                    let order = &order;
+                    move || {
+                        let _conn = db.long_conn();
+                        order.lock().unwrap().push(n);
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                });
+                // Let each thread join the queue before the next one starts.
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // Free one slot at a time, spaced out, so the order is observable.
+            held.pop();
+            std::thread::sleep(Duration::from_millis(30));
+            held.pop();
+        });
+        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3]);
     }
 
     #[test]
@@ -388,13 +483,13 @@ mod pool_tests {
         let pool = Pool::new("panic");
         let db = pool.db();
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let conn = db.conn();
+            let conn = db.point_conn();
             let _tx = conn.unchecked_transaction().unwrap();
             panic!("mid-query");
         }));
         assert!(panicked.is_err());
         assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
-        let one: i64 = db.conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
+        let one: i64 = db.point_conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
         assert_eq!(one, 1);
     }
 }

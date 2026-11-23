@@ -9,7 +9,7 @@ impl BibleDb {
         chapter: i32,
         verse: i32,
     ) -> Result<Vec<CrossReference>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let from_ref = format!("{book_number}:{chapter}:{verse}");
         let mut stmt = conn.prepare(
             "SELECT from_ref, to_ref, votes \

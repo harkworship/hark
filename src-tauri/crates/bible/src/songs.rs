@@ -156,7 +156,7 @@ impl BibleDb {
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
-        let conn = self.conn();
+        let conn = self.live_conn();
 
         let main = summary_select("main");
         let user = summary_select(USER_DB_SCHEMA);
@@ -196,7 +196,7 @@ impl BibleDb {
     ///
     /// If a slug ever exists in both databases, `main` wins.
     pub fn get_song(&self, hymnal: &str, id: i64) -> Result<Option<Song>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
@@ -278,7 +278,7 @@ impl BibleDb {
         hymnal: &str,
         number: i64,
     ) -> Result<Option<Song>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
@@ -354,7 +354,7 @@ impl BibleDb {
         if q.is_empty() {
             return Ok(vec![]);
         }
-        let conn = self.conn();
+        let conn = self.live_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
@@ -430,7 +430,7 @@ impl BibleDb {
         hymnal: &str,
         number: i64,
     ) -> Result<Option<SongSummary>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
 
         for db in ["main", USER_DB_SCHEMA] {
             let sql = format!(
@@ -481,7 +481,7 @@ impl BibleDb {
             return Ok(vec![]);
         }
 
-        let conn = self.conn();
+        let conn = self.live_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;

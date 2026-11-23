@@ -98,7 +98,7 @@ impl BibleDb {
     /// Slugs are unique across both databases. If that ever breaks, this returns
     /// duplicate rows because the query uses UNION ALL.
     pub fn list_hymnals(&self) -> Result<Vec<HymnalInfo>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
 
         // Count songs from the same database as the hymnal, so user songs only count
         // toward user hymnals.
@@ -486,7 +486,7 @@ mod write_tests {
 
     /// Total rows in a userdb table.
     fn count_all(db: &BibleDb, table: &str) -> i64 {
-        let conn = db.conn();
+        let conn = db.point_conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table}"),
             [],
@@ -497,7 +497,7 @@ mod write_tests {
 
     /// Rows of a userdb table matching `WHERE {col} = slug`.
     fn count_where(db: &BibleDb, table: &str, col: &str, slug: &str) -> i64 {
-        let conn = db.conn();
+        let conn = db.point_conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table} WHERE {col} = ?1"),
             rusqlite::params![slug],
@@ -686,7 +686,7 @@ mod write_tests {
         // written when the abort hits. That tests rollback of a partly built hymnal
         // instead of a pre-flight check.
         {
-            let conn = db.conn();
+            let conn = db.point_conn();
             conn.execute_batch(&format!(
                 "CREATE TRIGGER {USER_DB_SCHEMA}.boom_guard \
                  BEFORE INSERT ON songs WHEN NEW.title = '__BOOM__' \
@@ -727,7 +727,7 @@ mod write_tests {
 
         // Drop the trigger so the post-rollback usability check can write.
         {
-            let conn = db.conn();
+            let conn = db.point_conn();
             conn.execute_batch(&format!("DROP TRIGGER {USER_DB_SCHEMA}.boom_guard;"))
                 .unwrap();
         }
@@ -838,7 +838,7 @@ mod write_tests {
 
         // The denormalized songs.collection column was updated as well.
         {
-            let conn = db.conn();
+            let conn = db.point_conn();
             let stored: String = conn
                 .query_row(
                     &format!(
@@ -900,7 +900,7 @@ mod write_tests {
             std::thread::scope(|s| {
                 // Hold the write lock, so the call below passes any check made
                 // before the lock and then waits on it.
-                let mut conn = db.conn();
+                let mut conn = db.point_conn();
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
                 let call = s.spawn(|| match change {
                     "rename" => db.rename_user_hymnal("user-race", "New name"),

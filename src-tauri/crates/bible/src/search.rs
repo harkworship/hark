@@ -505,7 +505,7 @@ impl BibleDb {
         query: &str,
         limit: usize,
     ) -> Result<Vec<TieredBm25Result>, BibleError> {
-        let conn = self.conn();
+        let conn = self.live_conn();
         let fetch_limit = limit * 4;
         let mut out: Vec<TieredBm25Result> = Vec::new();
         let mut seen: HashSet<(i32, i32, i32)> = HashSet::new();
@@ -547,7 +547,7 @@ impl BibleDb {
     }
 
     pub fn search_books(&self, query: &str) -> Result<Vec<Book>, BibleError> {
-        let conn = self.conn();
+        let conn = self.point_conn();
         let pattern = format!("{query}%");
         let mut stmt = conn.prepare(
             "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \

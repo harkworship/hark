@@ -1,8 +1,3 @@
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri command extractors require pass-by-value"
-)]
-
 //! Hymnal import. Turns external song collections into user hymnals.
 //!
 //! Three file formats are supported. Each has a pure parser that knows nothing
@@ -26,7 +21,7 @@
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
@@ -35,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::state::AppState;
-use hark_bible::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
+use hark_bible::{BibleDb, BibleError, HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Section kinds the write layer and frontend understand. Any other kind is
 /// normalized to "other".
@@ -1005,12 +1000,29 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
+/// The Bible handle, cloned so `AppState` is free again before any write.
+fn bible_db(state: &State<'_, Mutex<AppState>>) -> Result<Arc<BibleDb>, String> {
+    let app_state = state.lock().map_err(|e| e.to_string())?;
+    app_state.bible_db.clone().ok_or_else(|| "Bible database not loaded".to_string())
+}
+
+/// Run a hymnal write off the main thread. It can wait on other writers and
+/// takes up to a second for a big import.
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, BibleError> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 /// Create a user hymnal from parsed songs and build the [`ImportResult`].
 ///
 /// If no songs parsed, this returns an `Err` with the collected reasons and
 /// creates nothing. `meta` supplies the name, language and family. User
 /// imports never carry a license.
-fn commit_import(
+async fn commit_import(
     state: &State<'_, Mutex<AppState>>,
     meta: HymnalMeta,
     songs: Vec<NewSong>,
@@ -1026,11 +1038,7 @@ fn commit_import(
         return Err(msg);
     }
 
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(state)?;
 
     let slug = new_slug();
     let imported = songs.len();
@@ -1040,9 +1048,8 @@ fn commit_import(
         family: meta.family,
         license: String::new(),
     };
-    let info: HymnalInfo = db
-        .create_user_hymnal(&slug, new_hymnal, &songs)
-        .map_err(|e| e.to_string())?;
+    let info: HymnalInfo = run_blocking(move || db.create_user_hymnal(&slug, new_hymnal, &songs))
+        .await?;
 
     Ok(ImportResult {
         slug: info.slug,
@@ -1065,7 +1072,7 @@ fn decode_upload(file: &HymnalUpload) -> Result<Vec<u8>, String> {
 /// Import an `OpenLyrics` source (a `.zip`, `.xml`, or folder of `*.xml`) into a
 /// new user hymnal named `name`.
 #[tauri::command]
-pub fn import_openlyrics(
+pub async fn import_openlyrics(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: String,
@@ -1084,12 +1091,12 @@ pub fn import_openlyrics(
             .unwrap_or_else(|| "en".to_string()),
         family: None,
     };
-    commit_import(&state, meta, songs, errors)
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Import an `OpenLyrics` `.zip` uploaded as base64 (drag-drop) into a new hymnal.
 #[tauri::command]
-pub fn import_openlyrics_bytes(
+pub async fn import_openlyrics_bytes(
     state: State<'_, Mutex<AppState>>,
     name: String,
     language: Option<String>,
@@ -1114,13 +1121,13 @@ pub fn import_openlyrics_bytes(
             .unwrap_or_else(|| "en".to_string()),
         family: None,
     };
-    commit_import(&state, meta, songs, errors)
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Import a Hark hymnal. `path` is either a `.json` file, which carries its own
 /// metadata, or a directory in the SDA TXT layout. A directory needs `name`.
 #[tauri::command]
-pub fn import_hark_hymnal(
+pub async fn import_hark_hymnal(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: Option<String>,
@@ -1138,53 +1145,45 @@ pub fn import_hark_hymnal(
             language: "en".to_string(),
             family: None,
         };
-        commit_import(&state, meta, songs, errors)
+        commit_import(&state, meta, songs, errors).await
     } else {
         let text = std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
         let (meta, songs, errors) = parse_hark_json_full(&text)?;
-        commit_import(&state, meta, songs, errors)
+        commit_import(&state, meta, songs, errors).await
     }
 }
 
 /// Import a Hark hymnal `.json` uploaded as base64 (drag-drop).
 #[tauri::command]
-pub fn import_hark_hymnal_bytes(
+pub async fn import_hark_hymnal_bytes(
     state: State<'_, Mutex<AppState>>,
     file: HymnalUpload,
 ) -> Result<ImportResult, String> {
     let bytes = decode_upload(&file)?;
     let text = String::from_utf8_lossy(&bytes);
     let (meta, songs, errors) = parse_hark_json_full(&text)?;
-    commit_import(&state, meta, songs, errors)
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Delete a user-imported hymnal.
 #[tauri::command]
-pub fn delete_hymnal(
+pub async fn delete_hymnal(
     state: State<'_, Mutex<AppState>>,
     slug: String,
 ) -> Result<(), String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.delete_user_hymnal(&slug).map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    run_blocking(move || db.delete_user_hymnal(&slug)).await
 }
 
 /// Rename a user-imported hymnal.
 #[tauri::command]
-pub fn rename_hymnal(
+pub async fn rename_hymnal(
     state: State<'_, Mutex<AppState>>,
     slug: String,
     name: String,
 ) -> Result<(), String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.rename_user_hymnal(&slug, &name).map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    run_blocking(move || db.rename_user_hymnal(&slug, &name)).await
 }
 
 #[cfg(test)]

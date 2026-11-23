@@ -1009,14 +1009,17 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         return;
     }
 
-    // 2. Resolve against the hymnal DB. This is the only place AppState is held.
-    //    It's a blocking lock, which is fine inside spawn_blocking. See the doc
-    //    comment above for why try-and-skip isn't used here. Both guards drop
-    //    at the end of this block.
+    // 2. Resolve against the hymnal DB. AppState is held only to clone the
+    //    handle and the hymnal slug, so a hymnal import never holds it up. The
+    //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
+    //    doc comment above for why try-and-skip isn't used here.
     let results = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&app_managed);
-        let Some(ref db) = app_state.bible_db else {
+        let (db, number_hymnal) = {
+            let app_state = lock_or_recover(&app_managed);
+            (app_state.bible_db.clone(), app_state.number_hymnal.clone())
+        };
+        let Some(db) = db else {
             return;
         };
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
@@ -1024,8 +1027,8 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
-    }; // app_state and cooldown guards drop here
+        super::song_detection::resolve_queries(&db, &number_hymnal, &queries, &mut cooldown)
+    }; // cooldown guard drops here
 
     if results.is_empty() {
         return;
@@ -1106,17 +1109,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         vec![]
     } else {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
+        let db = lock_or_recover(&managed).bible_db.clone();
         vector_raw
             .into_iter()
             .filter_map(|mut d| {
                 let id = d.verse_id?;
-                let v = app_state
-                    .bible_db
-                    .as_ref()?
-                    .get_verse_by_id(id)
-                    .ok()
-                    .flatten()?;
+                let v = db.as_ref()?.get_verse_by_id(id).ok().flatten()?;
                 d.verse_ref = hark_detection::VerseRef {
                     book_number: v.book_number,
                     book_name: v.book_name,
