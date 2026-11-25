@@ -12,13 +12,14 @@
 //! Every command here runs off the main thread (`async`) and takes the
 //! database out of `AppState` before it reads, as the Bible commands do. A
 //! read that waits behind a slow Bible search then blocks neither the window
-//! nor anything else that needs `AppState`.
+//! nor anything else that needs `AppState`. The finder's queries, which can
+//! wait behind detection's searches, run on a blocking thread too.
 
 use std::sync::Mutex;
 
 use tauri::State;
 
-use crate::state::{bible_db, AppState};
+use crate::state::{bible_db, off_workers, AppState};
 use serde::Serialize;
 
 use hark_bible::{HymnalInfo, Song, SongSummary};
@@ -35,15 +36,14 @@ pub fn list_hymnals(
 ///
 /// `hymnal = Some(slug)` limits the list to that hymnal. `hymnal = None`
 /// covers every hymnal, ordered by hymnal and then number.
-#[tauri::command(async)]
-pub fn list_songs(
+#[tauri::command]
+pub async fn list_songs(
     state: State<'_, Mutex<AppState>>,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    bible_db(&state)?
-        .list_songs(hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    off_workers(move || db.list_songs(hymnal.as_deref(), limit)).await
 }
 
 /// Fetch one song with all of its sections.
@@ -90,16 +90,15 @@ fn family_sibling(
 ///
 /// `hymnal = Some(slug)` limits the search to that hymnal. `hymnal = None`
 /// searches every hymnal.
-#[tauri::command(async)]
-pub fn search_songs(
+#[tauri::command]
+pub async fn search_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongSummary>, String> {
-    bible_db(&state)?
-        .search_songs(&query, hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    off_workers(move || db.search_songs(&query, hymnal.as_deref(), limit)).await
 }
 
 /// A song search result with what the finder shows under the title.
@@ -117,27 +116,25 @@ pub struct SongHit {
 /// Search songs like [`search_songs`], adding each hit's first line and section count.
 /// Runs off the main thread, so a Take pressed while the finder types never
 /// waits behind a query.
-#[tauri::command(async)]
-pub fn find_songs(
+#[tauri::command]
+pub async fn find_songs(
     state: State<'_, Mutex<AppState>>,
     query: String,
     hymnal: Option<String>,
     limit: usize,
 ) -> Result<Vec<SongHit>, String> {
     let db = bible_db(&state)?;
-    let found = db
-        .search_songs(&query, hymnal.as_deref(), limit)
-        .map_err(|e| e.to_string())?;
-    let keys: Vec<(String, i64)> = found
-        .iter()
-        .map(|s| (s.hymnal_slug.clone(), s.id))
-        .collect();
-    let mut previews: std::collections::HashMap<(String, i64), (String, i64)> = db
-        .song_previews(&keys)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|p| (p.key, (p.first_line, p.sections)))
-        .collect();
+    let (found, previews) = off_workers(move || {
+        db.search_songs_with_previews(&query, hymnal.as_deref(), limit)
+    })
+    .await?;
+    // The hits are still right without their first lines, so keep them.
+    let previews = previews.unwrap_or_else(|e| {
+        log::warn!("[DB] Song previews failed ({e}); showing the hits without them");
+        Vec::new()
+    });
+    let mut previews: std::collections::HashMap<(String, i64), (String, i64)> =
+        previews.into_iter().map(|p| (p.key, (p.first_line, p.sections))).collect();
     Ok(found
         .into_iter()
         .map(|summary| {

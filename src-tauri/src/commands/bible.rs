@@ -10,7 +10,9 @@ use serde::Serialize;
 use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 use tauri::{Manager, Runtime, State};
 
-use crate::state::{bible_db, lock_or_recover, number_switch, ActiveTranslation, AppState};
+use crate::state::{
+    bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation, AppState,
+};
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
 #[tauri::command(async)]
@@ -57,16 +59,15 @@ pub fn get_verse(
 
 /// Runs off the main thread, so a Take pressed while the finder types never
 /// waits behind a query.
-#[tauri::command(async)]
-pub fn search_verses(
+#[tauri::command]
+pub async fn search_verses(
     state: State<'_, Mutex<AppState>>,
     query: String,
     translation_id: i64,
     limit: usize,
 ) -> Result<Vec<Verse>, String> {
-    bible_db(&state)?
-        .search_verses(&query, translation_id, limit)
-        .map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    off_workers(move || db.search_verses(&query, translation_id, limit)).await
 }
 
 #[tauri::command(async)]
@@ -197,20 +198,20 @@ pub struct VerseSearchRow {
 /// Every verse of a translation, for the finder's fuzzy match. It reads and
 /// sends a whole Bible, so it runs off the main thread and holds only the
 /// database, never `AppState`.
-#[tauri::command(async)]
-pub fn get_translation_verses_for_search(
+#[tauri::command]
+pub async fn get_translation_verses_for_search(
     state: State<'_, Mutex<AppState>>,
     translation_id: i64,
 ) -> Result<Vec<VerseSearchRow>, String> {
-    translation_rows(&state, translation_id)
+    let db = bible_db(&state)?;
+    off_workers(move || translation_rows(&db, translation_id)).await
 }
 
 fn translation_rows(
-    state: &Mutex<AppState>,
+    db: &hark_bible::BibleDb,
     translation_id: i64,
 ) -> Result<Vec<VerseSearchRow>, String> {
-    bible_db(state)?
-        .load_translation_verses_for_search(translation_id)
+    db.load_translation_verses_for_search(translation_id)
         .map(|rows| {
             rows.into_iter()
                 .map(|v| VerseSearchRow {
@@ -246,21 +247,9 @@ mod tests {
     }
 
     #[test]
-    fn the_verses_for_search_load_without_holding_app_state() {
-        let (state, db, _file) = busy_state();
-        let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(translation_rows(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        // Detection reads verse text meanwhile, and gets AppState at once.
-        drop(state.try_lock().expect("AppState is free while the verses load"));
-        drop(scan);
-        let rows = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    fn the_verses_for_search_are_that_translations_own() {
+        let (_state, db, _file) = busy_state();
+        let rows = translation_rows(&db, 2).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].text, "For God so loved the world (NIV)");
     }

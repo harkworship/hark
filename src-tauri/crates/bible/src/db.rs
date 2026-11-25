@@ -1,11 +1,12 @@
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::Connection;
 
 use crate::error::BibleError;
 
-/// Schema name for the writable user hymnal database, attached to the main
+/// Schema name for the writable user hymnal database, attached to every
 /// bundled connection. Song and hymnal queries can always reference
 /// `userdb.*` because [`BibleDb::open`] attaches an in-memory database under
 /// this name when there is no user DB on disk.
@@ -84,8 +85,121 @@ pub fn hymnal_schema_ddl_pub() -> String {
     user_db_ddl("")
 }
 
+/// Connections when the user database is a file. Operator search can take
+/// a few hundred milliseconds on a common word; with its own connections, live
+/// detection reads a chapter or a hymn meanwhile instead of waiting. WAL lets
+/// them read at once. Each idle connection costs well under a megabyte. Its
+/// page cache tops out at [`CACHE_KIB`] for the Bible and the same for the
+/// user database, and the most recently used connection is handed out first,
+/// so the others stay cold unless reads overlap.
+const POOL_SIZE: usize = 5;
+
+/// Connections that long work may hold at once: operator searches, translation
+/// loads and hymnal writes. A finder that has fired several searches from
+/// earlier keystrokes could otherwise take every connection.
+const LONG_MAX: usize = 2;
+
+/// Connections the live lane may hold at once. It serves live detection's
+/// verse search and the song lookups: detection's song match, and the
+/// operator's song finder (list, search and previews). Detection's searches
+/// take 5 to 60 ms under load, so they get a lane apart from the point reads.
+/// The finder's song queries take about 1 ms each, so sharing the lane costs
+/// detection nothing, and it keeps the finder from waiting behind imports on
+/// the long lane.
+const LIVE_MAX: usize = 2;
+
+// The two capped lanes can never hold every connection, so a point read never
+// waits behind them. It can wait, for well under a millisecond, on another
+// point read when those hold all the connections.
+const _: () = assert!(LONG_MAX + LIVE_MAX < POOL_SIZE);
+
+/// Page cache per database on each pooled connection, in KiB. `SQLite`'s default
+/// is 2 MiB, and three connections with two databases each pushed a busy
+/// search peak about 15 MB over one connection. At 512 KiB the peak is 7 to
+/// 9.5 MB over with three searches, and about 14 MB over with every
+/// connection busy (four finders plus live reads, 24.8 against 11.3 MB), and
+/// search and chapter-read times don't change.
+const CACHE_KIB: u32 = 512;
+
+/// Who is asking for a connection. Each kind of work gets its own lane, so a
+/// slow one can't make a quick one wait.
+#[derive(Clone, Copy, PartialEq)]
+enum Lane {
+    /// A chapter, verse, hymn or list, usually under a millisecond. Takes any
+    /// free connection and never waits behind the other two lanes. It waits
+    /// only when other point reads hold every connection.
+    Point,
+    /// Live detection's searches and the song finder's queries. At most
+    /// [`LIVE_MAX`] out at once.
+    Live,
+    /// Operator searches, translation loads and writes. At most [`LONG_MAX`]
+    /// out at once, served first come, first served.
+    Long,
+}
+
 pub struct BibleDb {
-    pub(crate) conn: Mutex<Connection>,
+    /// Connections not in use. A checked-out one comes back when its [`Conn`]
+    /// drops, even in a panic, so nothing is lost or poisoned.
+    pool: Mutex<Pool>,
+    freed: Condvar,
+    /// Held by a hymnal write for its whole transaction, so writers queue here
+    /// instead of timing out on `SQLite`'s own busy wait.
+    write: Mutex<()>,
+    /// The paths to open a replacement connection from. `None` for
+    /// [`Self::open`], whose in-memory user database exists on one connection only.
+    reopen: Option<(PathBuf, String)>,
+    /// Pool size, only read by tests and the `testing` helpers.
+    #[cfg(any(test, feature = "testing"))]
+    size: usize,
+}
+
+struct Pool {
+    free: Vec<Connection>,
+    /// Connections out for live work.
+    live: usize,
+    /// Connections out for long work.
+    long: usize,
+    /// The next ticket to hand a long waiter, and the ticket being served.
+    next_ticket: u64,
+    serving: u64,
+}
+
+/// A connection checked out of the pool. Goes back when dropped.
+pub(crate) struct Conn<'a> {
+    db: &'a BibleDb,
+    inner: Option<Connection>,
+    lane: Lane,
+}
+
+impl Deref for Conn<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.inner.as_ref().expect("a checked-out connection is held until drop")
+    }
+}
+
+impl DerefMut for Conn<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.inner.as_mut().expect("a checked-out connection is held until drop")
+    }
+}
+
+impl Drop for Conn<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.inner.take() {
+            let conn = self.db.sound(conn, "ROLLBACK");
+            let mut pool = self.db.pool.lock().unwrap_or_else(PoisonError::into_inner);
+            pool.free.push(conn);
+            match self.lane {
+                Lane::Point => {}
+                Lane::Live => pool.live -= 1,
+                Lane::Long => pool.long -= 1,
+            }
+            drop(pool);
+            // The lanes wait on different things, so wake them all.
+            self.db.freed.notify_all();
+        }
+    }
 }
 
 impl std::fmt::Debug for BibleDb {
@@ -95,10 +209,110 @@ impl std::fmt::Debug for BibleDb {
 }
 
 impl BibleDb {
-    /// Hold the connection, as a long query would. Needs the `testing` feature.
+    /// A connection fit for the pool. One left in a transaction would hold a
+    /// read snapshot or a write lock for whoever gets it next, so roll it
+    /// back, and if that fails swap in a fresh one. A failed swap, or a pool
+    /// with no paths to reopen from, keeps the old connection: a pool one
+    /// short breaks the lane limits, and the sole connection of
+    /// [`Self::open`] can't be lost. `rollback` is a parameter so a test can
+    /// make it fail.
+    fn sound(&self, conn: Connection, rollback: &str) -> Connection {
+        if conn.is_autocommit() {
+            return conn;
+        }
+        let rolled_back = conn.execute_batch(rollback).is_ok() && conn.is_autocommit();
+        if rolled_back {
+            return conn;
+        }
+        log::warn!("[BIBLE-DB] A connection came back in a transaction and wouldn't roll back");
+        match &self.reopen {
+            Some((bundled, user)) => match open_attached(bundled, user) {
+                Ok(fresh) => fresh,
+                Err(e) => {
+                    log::warn!("[BIBLE-DB] Couldn't replace it, keeping it: {e}");
+                    conn
+                }
+            },
+            None => conn,
+        }
+    }
+
+    fn from_connections(conns: Vec<Connection>, reopen: Option<(PathBuf, String)>) -> Self {
+        Self {
+            #[cfg(any(test, feature = "testing"))]
+            size: conns.len(),
+            pool: Mutex::new(Pool { free: conns, live: 0, long: 0, next_ticket: 0, serving: 0 }),
+            freed: Condvar::new(),
+            write: Mutex::new(()),
+            reopen,
+        }
+    }
+
+    fn checkout(&self, lane: Lane) -> Conn<'_> {
+        let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
+        // A long waiter queues by ticket, so new searches can't pass a writer
+        // that has waited longer.
+        let ticket = pool.next_ticket;
+        if lane == Lane::Long {
+            pool.next_ticket += 1;
+        }
+        loop {
+            let open = match lane {
+                Lane::Point => true,
+                Lane::Live => pool.live < LIVE_MAX,
+                Lane::Long => pool.long < LONG_MAX && pool.serving == ticket,
+            };
+            if open {
+                if let Some(conn) = pool.free.pop() {
+                    match lane {
+                        Lane::Point => {}
+                        Lane::Live => pool.live += 1,
+                        Lane::Long => {
+                            pool.long += 1;
+                            pool.serving += 1;
+                        }
+                    }
+                    drop(pool);
+                    // The next ticket may be able to go now.
+                    if lane == Lane::Long {
+                        self.freed.notify_all();
+                    }
+                    return Conn { db: self, inner: Some(conn), lane };
+                }
+            }
+            pool = self.freed.wait(pool).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// A free connection for a point read: a chapter, verse, hymn, list or
+    /// cross reference. The two other lanes together leave a connection free,
+    /// so this waits only for other point reads.
+    pub(crate) fn point_conn(&self) -> Conn<'_> {
+        self.checkout(Lane::Point)
+    }
+
+    /// A connection for live detection's searches and the song finder. Waits
+    /// when [`LIVE_MAX`] such queries are already running.
+    pub(crate) fn live_conn(&self) -> Conn<'_> {
+        self.checkout(Lane::Live)
+    }
+
+    /// A connection for long work, such as an operator search. Waits its turn
+    /// when [`LONG_MAX`] such connections are already out.
+    pub(crate) fn long_conn(&self) -> Conn<'_> {
+        self.checkout(Lane::Long)
+    }
+
+    /// The write lock. Take it before [`Self::long_conn`] and keep it until
+    /// the transaction ends.
+    pub(crate) fn write_lock(&self) -> MutexGuard<'_, ()> {
+        self.write.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Hold every connection, as long queries would. Needs the `testing` feature.
     #[cfg(feature = "testing")]
     pub fn hold_connection(&self) -> impl Sized + '_ {
-        self.conn.lock().unwrap()
+        (0..self.size).map(|_| self.point_conn()).collect::<Vec<_>>()
     }
 
     /// Open the bundled, read-only database.
@@ -107,6 +321,9 @@ impl BibleDb {
     /// empty in-memory user database as [`USER_DB_SCHEMA`] and gives it the
     /// hymnal schema. Queries on Bible tables such as verses and books still
     /// resolve against `main.*`.
+    ///
+    /// It keeps one connection: each would get its own in-memory `userdb`, and
+    /// a hymnal imported through one would be missing from the others.
     pub fn open(path: &Path) -> Result<Self, BibleError> {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -115,10 +332,10 @@ impl BibleDb {
         // `open()` has an empty `userdb` corpus.
         conn.execute_batch(&format!("ATTACH DATABASE ':memory:' AS {USER_DB_SCHEMA};"))?;
         conn.execute_batch(&user_db_ddl(&format!("{USER_DB_SCHEMA}.")))?;
+        limit_memory(&conn)?;
+        add_vocab(&conn);
 
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        Ok(Self::from_connections(vec![conn], None))
     }
 
     /// Open the bundled database with a persistent, writable user database
@@ -139,22 +356,222 @@ impl BibleDb {
             user_conn.execute_batch(&user_db_ddl(""))?;
         }
 
-        // Open the bundled DB and attach the user DB.
-        let conn = Connection::open(bundled)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
-
         let user_path = user.to_str().ok_or_else(|| {
             BibleError::Internal(format!("user db path is not valid UTF-8: {}", user.display()))
         })?;
-        // Bind the path as a parameter so quotes and backslashes in it, such as
-        // in Windows paths, can't break the SQL.
-        conn.execute(
-            &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
-            rusqlite::params![user_path],
-        )?;
+        let conns = (0..POOL_SIZE)
+            .map(|_| open_attached(bundled, user_path))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::from_connections(conns, Some((bundled.to_path_buf(), user_path.to_owned()))))
+    }
+}
 
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+/// Word counts for the OR search, one temp table per connection. A bundled DB
+/// without the FTS table, as in some test fixtures, can't have it, and an OR
+/// search on one fails with "no such table" instead.
+fn add_vocab(conn: &Connection) {
+    if let Err(e) = conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.verses_vocab \
+         USING fts5vocab(main, verses_fts, row);",
+    ) {
+        log::debug!("[BIBLE-DB] No word counts for the OR search: {e}");
+    }
+}
+
+/// Open the bundled DB and attach the user DB by path.
+fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleError> {
+    let conn = Connection::open(bundled)?;
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    // Bind the path as a parameter so quotes and backslashes in it, such as
+    // in Windows paths, can't break the SQL.
+    conn.execute(
+        &format!("ATTACH DATABASE ?1 AS {USER_DB_SCHEMA}"),
+        rusqlite::params![user_path],
+    )?;
+    limit_memory(&conn)?;
+    add_vocab(&conn);
+    Ok(conn)
+}
+
+/// Cap the page cache and keep temp data in memory. Reads shuffle across the
+/// pool, so every connection gets the cap, not just the spare ones. See
+/// [`CACHE_KIB`]. A sort that spills on disk got its own 2 MiB page cache per
+/// connection, which was 10 MB of peak under busy searches. Run it after the
+/// `ATTACH`, since the user schema has to exist.
+fn limit_memory(conn: &Connection) -> Result<(), BibleError> {
+    conn.execute_batch(&format!(
+        "PRAGMA main.cache_size=-{CACHE_KIB}; PRAGMA {USER_DB_SCHEMA}.cache_size=-{CACHE_KIB}; \
+         PRAGMA temp_store=MEMORY;"
+    ))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::BibleDb;
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A pool over throwaway files, removed on drop.
+    struct Pool {
+        db: Option<BibleDb>,
+        files: [PathBuf; 2],
+    }
+
+    impl Pool {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir();
+            let pid = std::process::id();
+            let files = [
+                dir.join(format!("hark-pool-{tag}-{pid}-bundled.db")),
+                dir.join(format!("hark-pool-{tag}-{pid}-user.db")),
+            ];
+            let db = BibleDb::open_with_user_db(&files[0], &files[1]).unwrap();
+            Self { db: Some(db), files }
+        }
+
+        fn db(&self) -> &BibleDb {
+            self.db.as_ref().unwrap()
+        }
+    }
+
+    impl Drop for Pool {
+        fn drop(&mut self) {
+            self.db.take();
+            for file in &self.files {
+                for ext in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{ext}", file.display()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_waiter_takes_whichever_connection_frees_first() {
+        let pool = Pool::new("waiter");
+        let db = pool.db();
+        let mut held: Vec<_> = (0..db.size).map(|_| db.point_conn()).collect();
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                let conn = db.point_conn();
+                tx.send(()).unwrap();
+                drop(conn);
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(rx.try_recv().is_err(), "every connection is busy");
+            // Free the last one taken, not the first.
+            held.pop();
+            rx.recv_timeout(Duration::from_secs(5)).expect("the waiter got the freed connection");
+        });
+        drop(held);
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
+    }
+
+    #[test]
+    fn long_and_live_work_cannot_take_the_connections_point_reads_need() {
+        let pool = Pool::new("lanes");
+        let db = pool.db();
+        let long: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        let live: Vec<_> = (0..super::LIVE_MAX).map(|_| db.live_conn()).collect();
+        std::thread::scope(|s| {
+            let (tx, rx) = mpsc::channel();
+            let tx2 = tx.clone();
+            s.spawn(move || {
+                let _conn = db.long_conn();
+                tx.send("long").unwrap();
+            });
+            s.spawn(move || {
+                let _conn = db.live_conn();
+                tx2.send("live").unwrap();
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(rx.try_recv().is_err(), "a third long and a third live query wait");
+            // Point reads still get a connection while both lanes are full.
+            drop(db.point_conn());
+            assert!(rx.try_recv().is_err());
+            drop(long);
+            drop(live);
+            rx.recv_timeout(Duration::from_secs(5)).expect("both ran once connections freed");
+            rx.recv_timeout(Duration::from_secs(5)).expect("both ran once connections freed");
+        });
+        let pool = db.pool.lock().unwrap();
+        assert_eq!((pool.long, pool.live), (0, 0));
+    }
+
+    #[test]
+    fn long_work_is_served_in_the_order_it_asked() {
+        let pool = Pool::new("fifo");
+        let db = pool.db();
+        let mut held: Vec<_> = (0..super::LONG_MAX).map(|_| db.long_conn()).collect();
+        let order = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for n in 0..4 {
+                s.spawn({
+                    let order = &order;
+                    move || {
+                        let _conn = db.long_conn();
+                        order.lock().unwrap().push(n);
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                });
+                // Let each thread join the queue before the next one starts.
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            // Free one slot at a time, spaced out, so the order is observable.
+            held.pop();
+            std::thread::sleep(Duration::from_millis(30));
+            held.pop();
+        });
+        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_panic_mid_query_gives_the_connection_back() {
+        let pool = Pool::new("panic");
+        let db = pool.db();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let conn = db.point_conn();
+            let _tx = conn.unchecked_transaction().unwrap();
+            panic!("mid-query");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
+        let one: i64 = db.point_conn().query_row("SELECT 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(one, 1);
+    }
+
+    #[test]
+    fn a_connection_dropped_in_a_transaction_comes_back_clean() {
+        let pool = Pool::new("open-tx");
+        let db = pool.db();
+        {
+            let conn = db.point_conn();
+            conn.execute_batch("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1);").unwrap();
+            conn.execute_batch("BEGIN; INSERT INTO t VALUES (2);").unwrap();
+            assert!(!conn.is_autocommit());
+        }
+        // Every connection is in autocommit and sees only the committed row.
+        let all: Vec<_> = (0..db.size).map(|_| db.point_conn()).collect();
+        for conn in &all {
+            assert!(conn.is_autocommit());
+            let rows: i64 = conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).unwrap();
+            assert_eq!(rows, 1);
+        }
+        drop(all);
+        assert_eq!(db.pool.lock().unwrap().free.len(), db.size);
+    }
+
+    #[test]
+    fn a_connection_that_wont_roll_back_is_replaced() {
+        let pool = Pool::new("bad-rollback");
+        let db = pool.db();
+        let conn = db.point_conn().inner.take().unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        // Rolling back to a savepoint that doesn't exist fails and leaves the transaction open.
+        assert!(conn.execute_batch("ROLLBACK TO nowhere").is_err());
+        let fresh = db.sound(conn, "ROLLBACK TO nowhere");
+        assert!(fresh.is_autocommit());
     }
 }

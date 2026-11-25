@@ -38,6 +38,12 @@ export interface DetectionStatus {
   whisper_device?: string
 }
 
+/** What semantic_search sends back. words_failed: the word search broke but vector hits came. */
+export interface MeaningReply {
+  hits: SemanticSearchResult[]
+  words_failed: boolean
+}
+
 export interface SemanticSearchResult {
   verse_ref: string
   verse_text: string

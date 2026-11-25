@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
-import type { Book, SemanticSearchResult, SongHit, Verse } from "@/types"
+import type { Book, MeaningReply, SemanticSearchResult, SongHit, Verse } from "@/types"
 import { booksFailed, booksOf, retryBooks } from "./data"
 import { bookLabel, pickerStep, referenceText, verseTextQuery } from "./reference"
 import { answerKey } from "./rows"
@@ -206,19 +206,20 @@ function asVerse(r: SemanticSearchResult, translationId: number): Verse {
 async function byMeaning(
   q: string,
   translationId: number,
-): Promise<{ hits: Hit[]; failed: boolean }> {
+): Promise<{ hits: Hit[]; failed: boolean; wordsFailed: boolean }> {
   let failed = false
-  const hits = await invoke<SemanticSearchResult[]>("semantic_search", {
+  const reply = await invoke<MeaningReply>("semantic_search", {
     query: q,
     limit: 15,
     translationId,
   }).catch(() => {
     failed = true
-    return []
+    return { hits: [], words_failed: false }
   })
   return {
-    hits: hits.map((r) => ({ verse: asVerse(r, translationId), score: r.similarity })),
+    hits: reply.hits.map((r) => ({ verse: asVerse(r, translationId), score: r.similarity })),
     failed,
+    wordsFailed: reply.words_failed,
   }
 }
 
@@ -301,8 +302,10 @@ async function ask(id: number) {
   // the row on top stays put. With no word hits, the meaning hits are the
   // first answer.
   if (verses.length > 0) set({ songs, verses, answered, failed: broke })
-  const { hits: meaning, failed: meaningFailed } = await meaningOnWay
+  const { hits: meaning, failed: meaningFailed, wordsFailed } = await meaningOnWay
   if (id !== asked) return
+  // A broken word search shows the note even when vector hits came back.
+  broke = broke || wordsFailed
   const weak = meaning.map((h) => h.verse)
   if (verses.length === 0 && !meaning.some((h) => h.score > MEANING_FLOOR)) {
     // The fuzzy match can take a while, longer when it loads the translation

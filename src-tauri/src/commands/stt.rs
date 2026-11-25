@@ -13,6 +13,15 @@ use crate::events::{
 };
 use crate::state::{lock_or_recover, number_switch, ActiveTranslation, AppState};
 
+/// Session that last logged a word search failure. There is no path from
+/// detection errors to the island, so this is a warn log, once per session.
+static LAST_WORD_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// True the first time `session` fails, false for the repeats.
+fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
+    last.swap(session, Ordering::Relaxed) != session
+}
+
 /// [DIAG] Running counts of `AppState` lock contention on the direct-detection
 /// path. Direct detection runs inside `spawn_blocking` on every Final
 /// fragment, so a high contended count means workers are stalling.
@@ -983,14 +992,17 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         return;
     }
 
-    // 2. Resolve against the hymnal DB. This is the only place AppState is held.
-    //    It's a blocking lock, which is fine inside spawn_blocking. See the doc
-    //    comment above for why try-and-skip isn't used here. Both guards drop
-    //    at the end of this block.
+    // 2. Resolve against the hymnal DB. AppState is held only to clone the
+    //    handle and the hymnal slug, so a hymnal import never holds it up. The
+    //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
+    //    doc comment above for why try-and-skip isn't used here.
     let results = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&app_managed);
-        let Some(ref db) = app_state.bible_db else {
+        let (db, number_hymnal) = {
+            let app_state = lock_or_recover(&app_managed);
+            (app_state.bible_db.clone(), app_state.number_hymnal.clone())
+        };
+        let Some(db) = db else {
             return;
         };
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
@@ -998,8 +1010,8 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
-    }; // app_state and cooldown guards drop here
+        super::song_detection::resolve_queries(&db, &number_hymnal, &queries, &mut cooldown)
+    }; // cooldown guard drops here
 
     if results.is_empty() {
         return;
@@ -1018,6 +1030,26 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     }
     emit_if_live(app, live, crate::events::EVENT_SONG_DETECTIONS, &results);
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
+}
+
+/// The live word search's rows. A failure is logged, at warn once per session.
+fn word_hits(
+    db: Option<Arc<hark_bible::BibleDb>>,
+    transcript: &str,
+    session: u64,
+) -> Vec<hark_bible::TieredBm25Result> {
+    match db.map(|db| db.search_verses_bm25_live(transcript, 10)) {
+        Some(Ok(rows)) => rows,
+        Some(Err(e)) if first_failure_this_session(&LAST_WORD_FAIL_SESSION, session) => {
+            log::warn!("[DET-SEMANTIC] Word search failed, using vectors only: {e}");
+            Vec::new()
+        }
+        Some(Err(e)) => {
+            log::debug!("[DET-SEMANTIC] Word search failed: {e}");
+            Vec::new()
+        }
+        None => Vec::new(),
+    }
 }
 
 /// Hybrid semantic detection, run once per complete sentence.
@@ -1049,15 +1081,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         return;
     }
 
-    // 1. FTS5 live tiers, about 5-20ms. AppState is held only for the query.
+    // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
+    //    handle, so the query never makes other commands wait on it.
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
-        app_state
-            .bible_db
-            .as_ref()
-            .and_then(|db| db.search_verses_bm25_live(transcript, 10).ok())
-            .unwrap_or_default()
+        let db = lock_or_recover(&managed).bible_db.clone();
+        word_hits(db, transcript, live.session)
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
@@ -1083,17 +1112,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         vec![]
     } else {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
+        let db = lock_or_recover(&managed).bible_db.clone();
         vector_raw
             .into_iter()
             .filter_map(|mut d| {
                 let id = d.verse_id?;
-                let v = app_state
-                    .bible_db
-                    .as_ref()?
-                    .get_verse_by_id(id)
-                    .ok()
-                    .flatten()?;
+                let v = db.as_ref()?.get_verse_by_id(id).ok().flatten()?;
                 d.verse_ref = hark_detection::VerseRef {
                     book_number: v.book_number,
                     book_name: v.book_name,
@@ -1272,10 +1296,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                 let chapter_data = {
                     let t_db = std::time::Instant::now();
                     let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // A blocking lock is fine inside spawn_blocking.
-                    let app_state = lock_or_recover(&app_managed);
-                    let translation_id = app_state.active_translation_id;
-                    let result = match &app_state.bible_db {
+                    // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                    let (translation_id, db) = {
+                        let app_state = lock_or_recover(&app_managed);
+                        (app_state.active_translation_id, app_state.bible_db.clone())
+                    };
+                    let result = match &db {
                         Some(db) => db
                             .get_chapter(translation_id, recent.book_number, recent.chapter)
                             .ok()
@@ -1336,10 +1362,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             let chapter_data = {
                 let t_db = std::time::Instant::now();
                 let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                // A blocking lock is fine inside spawn_blocking.
-                let app_state = lock_or_recover(&app_managed);
-                let translation_id = app_state.active_translation_id;
-                let result = match &app_state.bible_db {
+                // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                let (translation_id, db) = {
+                    let app_state = lock_or_recover(&app_managed);
+                    (app_state.active_translation_id, app_state.bible_db.clone())
+                };
+                let result = match &db {
                     Some(db) => db
                         .get_chapter(translation_id, change.book_number, change.new_chapter)
                         .ok()
@@ -1532,6 +1560,24 @@ pub fn stop_transcription(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_search_failure_is_reported_once_per_session() {
+        let last = AtomicU64::new(u64::MAX);
+        assert!(first_failure_this_session(&last, 3));
+        assert!(!first_failure_this_session(&last, 3));
+        assert!(first_failure_this_session(&last, 4));
+    }
+
+    #[test]
+    fn an_apostrophe_sentence_finds_a_verse_but_stays_below_auto_queue() {
+        let (db, _file) = hark_bible::testing::bible_with_words(&[(1, "KJV")]);
+        let rows = word_hits(Some(Arc::new(db)), "It's how God so loved the world", 1);
+        assert!(!rows.is_empty(), "a contraction must not hide the verse");
+        let said = "It's how God so loved the world";
+        let out = hark_detection::hybrid::combine_semantic(said, &rows, vec![], 0);
+        assert!(out.iter().all(|d| d.confidence < 0.80), "{out:?}");
+    }
 
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))

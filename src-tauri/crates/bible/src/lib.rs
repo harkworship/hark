@@ -22,7 +22,7 @@ pub use models::*;
 pub use error::*;
 pub use db::*;
 pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
-pub use songs::{FirstLine, Song, SongPreview, SongSection, SongSummary};
+pub use songs::{Song, SongPreview, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Test fixture helpers, available with the `testing` feature. Integration
@@ -150,6 +150,18 @@ pub mod testing {
         }
         drop(conn);
         let db = BibleDb::open(file.path()).unwrap();
+        (db, file)
+    }
+
+    /// [`bible_with`] plus the word index, so live word search can find John 3:16.
+    pub fn bible_with_words(translations: &[(i64, &str)]) -> (BibleDb, TempDb) {
+        let (db, file) = bible_with(translations);
+        let conn = Connection::open(file.path()).unwrap();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE verses_fts USING fts5(text); \
+             INSERT INTO verses_fts (rowid, text) SELECT id, text FROM verses;",
+        )
+        .unwrap();
         (db, file)
     }
 

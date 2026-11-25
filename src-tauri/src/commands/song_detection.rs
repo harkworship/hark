@@ -11,6 +11,21 @@
 /// Auto-queue threshold, the same one the verse path uses.
 const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
+/// Set once the first-lines failure has been logged at warn.
+static PREVIEWS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set once a failed title search has been logged at warn.
+static SEARCH_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Logs a failure at warn the first time and at debug after, so a broken db shows in the
+/// log without filling it.
+fn log_failure(warned: &std::sync::atomic::AtomicBool, what: &str, e: &impl std::fmt::Display) {
+    if warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::debug!("[DET-SONG] {what}: {e}");
+    } else {
+        log::warn!("[DET-SONG] {what}: {e}");
+    }
+}
+
 // ── Result type ──────────────────────────────────────────────────────────────
 
 /// One resolved hymn or song detection, sent to the frontend.
@@ -310,25 +325,29 @@ pub fn resolve_queries(
                 let cued = cand.cued;
 
                 // FTS search, at most 5 hits, across all hymnals.
-                let Ok(hits) = db.search_songs(text, None, 5) else {
-                    continue;
+                let (hits, previews) = match db.search_songs_with_previews(text, None, 5) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        log_failure(&SEARCH_WARNED, "Title search failed, skipping titles", &e);
+                        continue;
+                    }
                 };
                 if hits.is_empty() {
                     continue;
                 }
 
-                // Fetch first lines for all hits in one call.
-                let pairs: Vec<(String, i64)> = hits
-                    .iter()
-                    .map(|s| (s.hymnal_slug.clone(), s.id))
-                    .collect();
-                let first_lines = db.first_lines(&pairs).unwrap_or_default();
+                // The first lines come from the same read snapshot as the hits. Without
+                // them a hit still scores on its title.
+                let previews = previews.unwrap_or_else(|e| {
+                    log_failure(&PREVIEWS_WARNED, "First lines failed, matching on titles", &e);
+                    Vec::new()
+                });
                 // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
                 // DBs, so a map keyed by id alone could score one hymnal's song against
                 // another hymnal's first line.
-                let first_line_map: std::collections::HashMap<(&str, i64), &str> = first_lines
+                let first_line_map: std::collections::HashMap<(&str, i64), &str> = previews
                     .iter()
-                    .map(|((slug, id), line)| ((slug.as_str(), *id), line.as_str()))
+                    .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
                     .collect();
 
                 // Score each hit and keep the best.
