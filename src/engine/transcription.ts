@@ -93,11 +93,32 @@ function settle(id: number): void {
 }
 
 /**
- * The session whose provider said it is ready, with stt_connected or with
- * words. Whisper replies to the start before its model loads, so the reply
- * alone does not mean listening began.
+ * The session whose provider said it is ready: stt_connected, stt_late (Deepgram's
+ * live socket is blocked and REST carries the words), or for Whisper its words.
+ * A Deepgram word alone never counts, so a start that ends before one of those
+ * says "Could not start", and one that ends after says "stopped". Whisper replies
+ * to the start before its model loads, so the reply alone does not mean listening
+ * began.
  */
 let readySession = -1
+
+/**
+ * The last few sessions that stopped, by hand or on its own. Speech one lost can still be
+ * reported well after the stop (Whisper reports once it has decoded its backlog, which on a
+ * slow laptop can take longer than any fixed wait), and it is still true when it arrives.
+ * A mic test is never listed, and a session older than these is not shown.
+ */
+const ended: number[] = []
+const KEEP_ENDED = 4
+
+function markEnded(id: number): void {
+  if (tests.has(id)) return
+  ended.push(id)
+  if (ended.length > KEEP_ENDED) ended.shift()
+}
+
+/** The one notice for a speech provider's trouble, so a recovery can take it down. */
+const STT_ERROR = "stt-error"
 
 /**
  * The session whose mic levels the meter shows. The capture can send a level
@@ -180,6 +201,9 @@ function answerIfReady(): void {
 /** The current session's caller says its startup errors itself. */
 const owned = () => ownedFor === session
 
+/** The provider the current session was started with. */
+let runningProvider: string | null = null
+
 /**
  * Rust replies to a start or a stop with its active translation, and sends it
  * with stt_ended and voice commands. A voice command's event that arrives
@@ -238,7 +262,11 @@ function forgetTests(through: number): void {
   setTimeout(() => done.forEach((id) => tests.delete(id)), TEST_WORDS_MS)
 }
 
-/** Words heard in `heardIn` belong in the transcript now. */
+/**
+ * Words heard in `heardIn` belong in the transcript now. A final from a session that
+ * has ended still lands here, since it was said before the stop. The backend runs no
+ * detection on it, so it can only add a line to the transcript, never reach the room.
+ */
 function keeps(heardIn: number): boolean {
   return heardIn === session || !tests.has(heardIn)
 }
@@ -383,7 +411,11 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // Whoever waits on this session being ready hears it was stopped.
   answerWaiting(STOPPED)
   ownedFor = null
+  const running = transcription.listening()
   const stopping = session++
+  // A stray stop with nothing running must not push a real stopped session out of the kept
+  // few. Test mic opening and closing after a stop must not hide that stop's Missed notice.
+  if (running) markEnded(stopping)
   if (testSession !== stopping) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
@@ -507,6 +539,7 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
 
   const settings = useSettingsStore.getState()
   device = settings.audioDeviceId
+  runningProvider = settings.sttProvider
   try {
     const active = await invoke<ActiveTranslation>("start_transcription", {
       apiKey: settings.sttProvider === "deepgram" ? (settings.deepgramApiKey ?? "") : "",
@@ -568,11 +601,13 @@ function clock(): string {
 }
 
 /**
- * Words arriving prove the provider is back. Whisper reports a failed chunk
- * and carries on, and Deepgram falls back to REST once its reconnects run
- * out, and neither sends stt_connected again.
+ * Whisper reports a failed chunk and carries on without sending stt_connected
+ * again, so its next words prove it is working. Deepgram's words do not: REST
+ * carries them while the socket is down, so the start is only a working one once
+ * stt_connected or stt_late says so.
  */
 function heardWords(): void {
+  if (runningProvider !== "whisper") return
   providerReady()
   const t = useTranscriptStore.getState()
   if (
@@ -580,6 +615,7 @@ function heardWords(): void {
     (t.connectionStatus === "error" || t.connectionStatus === "disconnected")
   ) {
     t.setConnectionStatus("connected")
+    notify.clear(STT_ERROR)
   }
 }
 
@@ -590,6 +626,21 @@ export function startTranscriptionEvents(): () => void {
     onSession("stt_connected", () => {
       providerReady()
       transcript().setConnectionStatus("connected")
+      notify.clear(STT_ERROR)
+      answerIfReady()
+    }),
+    // The live socket never opened but REST carries the words, a few seconds late.
+    // That is a working start, so it counts as ready, and the operator is told why
+    // the words are slow.
+    onSession<string>("stt_late", (message) => {
+      providerReady()
+      transcript().setConnectionStatus("connected")
+      // The status says words come late until the live socket connects.
+      transcript().setLate(true)
+      notify.clear(STT_ERROR)
+      // First launch shows no late state of its own, so its start hears this too. A mic
+      // test only shows words and leaves the service's notices alone.
+      if (!transcription.testOnly()) notify.warn("Words are arriving late", { detail: message })
       answerIfReady()
     }),
     onSession("stt_disconnected", () => transcript().setConnectionStatus("disconnected")),
@@ -598,6 +649,7 @@ export function startTranscriptionEvents(): () => void {
     onSession<Ended>("stt_ended", (ended) => {
       const error = ended.error
       const began = readySession === session
+      markEnded(session)
       const said = owned()
       answerWaiting(error ?? PROVIDER_CLOSED)
       ownedFor = null
@@ -624,11 +676,24 @@ export function startTranscriptionEvents(): () => void {
         })
       }
     }),
+    // Speech the provider could not transcribe. It says nothing about the
+    // connection, so the status stays as it is. It comes after a stop too, so it
+    // counts for the current session and the last few that stopped, however late. A mic
+    // test only shows words, so it says nothing. A repeat of the same message from the same
+    // session replaces the one up, so an overflow told each minute doesn't stack.
+    on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
+      if (heardIn !== session && !ended.includes(heardIn)) return
+      if (tests.has(heardIn)) return
+      notify.warn("Some speech wasn't transcribed", {
+        detail: data,
+        id: `stt-missed-${heardIn}-${data}`,
+      })
+    }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
       // An error before the session is ready means it won't be.
       answerWaiting(msg)
-      if (!owned()) notify.error("Transcription error", { detail: msg })
+      if (!owned()) notify.error("Transcription error", { detail: msg, id: STT_ERROR })
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes

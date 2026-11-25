@@ -6,7 +6,7 @@
 //!
 //! # Key types
 //!
-//! - [`SttProvider`] is the trait each backend implements.
+//! - [`SttProvider`] selects the backend for a session.
 //! - [`DeepgramClient`] is the Deepgram WebSocket and REST provider.
 //! - [`TranscriptEvent`] is a streaming transcript event, such as a partial or final.
 //! - [`SttConfig`] holds the API settings.
@@ -14,7 +14,6 @@
 //!
 //! # Feature flags
 //!
-//! - `rest-fallback` adds the REST fallback client.
 //! - `whisper` adds the local Whisper provider.
 
 // whisper.cpp supports one GPU backend at a time, and macOS builds already get
@@ -27,7 +26,7 @@ pub mod deepgram;
 pub mod error;
 pub mod keyterms;
 pub mod provider;
-pub mod rest;
+mod rest;
 pub mod types;
 
 #[cfg(feature = "whisper")]
@@ -41,5 +40,9 @@ pub use keyterms::bible_keyterms;
 pub use provider::SttProvider;
 pub use types::{SttConfig, TranscriptEvent, Word};
 
+/// The level Whisper counts a frame as voice from. Quieter audio is mostly not transcribed,
+/// so the app does not count it as speech lost when the channel turns it away.
+pub const WHISPER_VOICE_RMS: f32 = 0.01;
+
 #[cfg(feature = "whisper")]
-pub use whisper::WhisperProvider;
+pub use whisper::{SlotGuard, WhisperProvider, WorkerSlot};

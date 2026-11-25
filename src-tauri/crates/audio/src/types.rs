@@ -15,7 +15,6 @@ pub struct DeviceInfo {
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
     pub device_id: Option<String>,
-    pub sample_rate: u32,
     pub gain: Gain,
 }
 
@@ -53,9 +52,14 @@ impl Default for Gain {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub const SAMPLE_RATE: u32 = 16_000;
+pub const FRAME_MS: u64 = 20;
+pub const FRAME_SAMPLES: usize = (SAMPLE_RATE as u64 * FRAME_MS / 1_000) as usize;
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct AudioFrame {
-    pub samples: Vec<i16>,
+    pub samples: [f32; FRAME_SAMPLES],
+    /// Audio time since this capture opened, not wall-clock time.
     pub timestamp_ms: u64,
 }
 

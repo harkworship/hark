@@ -1,408 +1,1201 @@
-//! Local Whisper STT provider using whisper.cpp via whisper-rs.
-//!
-//! Runs audio through the app's VAD to find where speech starts and stops,
-//! then runs Whisper on each speech segment. It emits the same
-//! [`TranscriptEvent`] types as the Deepgram provider.
+//! Local speech recognition with whisper.cpp.
 
+mod chunks;
+
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use hark_audio::meter::compute_level;
+use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition, FRAME_MS, FRAME_SAMPLES};
 use tokio::sync::mpsc;
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+};
 
 use crate::error::SttError;
-use crate::provider::SttProvider;
 use crate::types::{TranscriptEvent, Word};
+use chunks::{Chunks, VOICE_RMS};
 
-/// Largest buffer before it is flushed to inference anyway. 10 seconds at 16 kHz.
-const MAX_BUFFER_SAMPLES: usize = 16_000 * 10;
+/// Chunks that may wait for the worker. A longer line only adds delay.
+const QUEUED_CHUNKS: usize = 2;
 
-/// Smallest buffer worth sending to inference, 1 second. Whisper warns
-/// "input is too short" below that.
-const MIN_BUFFER_SAMPLES: usize = 16_000;
+/// Speech kept while the model loads, in samples: 20 s at 16 kHz, 1.3 MB. Chunks end at
+/// a pause and run 1 to 5 s, so the bound counts audio, not chunks. A mic change
+/// mid-service loads the model again, so the speech said meanwhile waits and is decoded
+/// once the model is up, late rather than lost. Past it the oldest goes. Those chunks are
+/// then exempt from the two-chunk limit, which would drop them the moment the model is up.
+const LOADING_SAMPLES: usize = 20 * 16_000;
 
-/// Convert i16 PCM samples to f32 in the range [-1.0, 1.0].
-fn i16_to_f32(samples: &[i16]) -> Vec<f32> {
-    samples.iter().map(|&s| f32::from(s) / 32768.0).collect()
+/// A new session that waits for the old worker's slot tells that worker to stop
+/// decoding, since the speech said now matters more than the tail of the last session.
+/// Less than this much dropped speech is not worth a notice.
+const SKIPPED_NOTICE_SAMPLES: usize = 16_000 / 2;
+
+/// The one Whisper worker slot. A worker holds it until its model is dropped, so a new
+/// session can wait for it and two models (turbo is about 1 GB) are never loaded at once.
+#[derive(Debug, Default)]
+pub struct WorkerSlot {
+    held: AtomicBool,
+    waiting: AtomicUsize,
 }
 
-/// Load the model, then report the provider connected. Until then the island
-/// says Connecting. A failed load sends nothing and returns the error, which
-/// ends the start.
+/// The slot, held until dropped.
+#[derive(Debug)]
+pub struct SlotGuard(Arc<WorkerSlot>);
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.0.held.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A session waiting for the slot, for as long as this lives.
+pub struct Waiting(Arc<WorkerSlot>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl WorkerSlot {
+    /// Takes the slot only if no worker holds it, in one step, so two starts that both
+    /// saw it free cannot both load a model.
+    pub fn try_take(self: &Arc<Self>) -> Option<SlotGuard> {
+        let free = self.held.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst);
+        free.ok().map(|_| SlotGuard(self.clone()))
+    }
+
+    /// Say a session is waiting. The worker that holds the slot then stops decoding its
+    /// queue after the chunk it is on.
+    pub fn wait(self: &Arc<Self>) -> Waiting {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        Waiting(self.clone())
+    }
+}
+
+impl SlotGuard {
+    fn successor_waiting(&self) -> bool {
+        self.0.waiting.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// The fell-behind notice stays quiet this long after it was shown, so a slow
+/// computer does not repeat it with every episode.
+const BEHIND_HOLD_OFF: Duration = Duration::from_secs(60);
+
 fn load_then_connect<T>(
-    load: impl FnOnce() -> Result<T, String>,
-    event_tx: &mpsc::Sender<TranscriptEvent>,
-) -> Result<T, String> {
-    let loaded = load().inspect_err(|e| log::error!("[Whisper] {e}"))?;
-    let _ = event_tx.blocking_send(TranscriptEvent::Connected);
+    load: impl FnOnce() -> Result<T, SttError>,
+    events: &mpsc::Sender<TranscriptEvent>,
+) -> Result<T, SttError> {
+    let loaded = load()?;
+    let _ = events.blocking_send(TranscriptEvent::Connected);
     Ok(loaded)
 }
 
-/// Extract transcript text, words, and average confidence from Whisper state.
-#[expect(clippy::cast_precision_loss, reason = "timestamps and word counts are small enough")]
-fn extract_segments(state: &WhisperState) -> (String, Vec<Word>, f64) {
-    let n_segments = state.full_n_segments();
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sample time and token counts fit comfortably in f64"
+)]
+fn extract_segments(state: &WhisperState, eot: i32, start_ms: u64) -> (String, Vec<Word>, f64) {
     let mut full_text = String::new();
     let mut words = Vec::new();
-    let mut total_confidence: f64 = 0.0;
+    let (mut probability, mut tokens) = (0.0, 0);
+    let offset_sec = start_ms as f64 / 1_000.0;
 
-    for i in 0..n_segments {
-        let Some(segment) = state.get_segment(i) else { continue; };
-        let text = segment.to_str_lossy().unwrap_or_default().to_string();
-        let start_ts = segment.start_timestamp();
-        let end_ts = segment.end_timestamp();
-
-        let start_sec = start_ts as f64 / 100.0;
-        let end_sec = end_ts as f64 / 100.0;
-        let confidence = 0.9;
+    for index in 0..state.full_n_segments() {
+        let Some(segment) = state.get_segment(index) else {
+            continue;
+        };
+        let text = segment.to_str_lossy().unwrap_or_default();
+        let mut segment_count = 0;
+        let segment_probability: f64 = (0..segment.n_tokens())
+            .filter_map(|token| segment.get_token(token))
+            .filter(|token| token.token_id() < eot)
+            .map(|token| {
+                segment_count += 1;
+                f64::from(token.token_probability())
+            })
+            .sum();
+        probability += segment_probability;
+        tokens += segment_count;
+        let confidence = segment_probability / f64::from(segment_count.max(1));
 
         let n_words = text.split_whitespace().count();
         if n_words > 0 {
-            let duration_per_word = (end_sec - start_sec) / n_words as f64;
-            for (j, word_text) in text.split_whitespace().enumerate() {
-                let w_start = start_sec + (j as f64 * duration_per_word);
-                let w_end = w_start + duration_per_word;
-                words.push(Word {
-                    text: word_text.to_lowercase(),
-                    start: w_start,
-                    end: w_end,
+            let start = offset_sec + segment.start_timestamp() as f64 / 100.0;
+            let duration = (segment.end_timestamp() - segment.start_timestamp()) as f64 / 100.0;
+            let per_word = duration / n_words as f64;
+            words.extend(text.split_whitespace().enumerate().map(|(index, word)| {
+                let start = start + index as f64 * per_word;
+                Word {
+                    text: word.to_lowercase(),
+                    start,
+                    end: start + per_word,
                     confidence,
-                    punctuated_word: Some(word_text.to_string()),
-                });
-            }
+                    punctuated_word: Some(word.to_string()),
+                }
+            }));
         }
-
         full_text.push_str(&text);
-        total_confidence += confidence;
     }
 
-    let avg_confidence = if n_segments > 0 {
-        total_confidence / f64::from(n_segments)
-    } else {
-        0.0
-    };
-
-    (full_text.trim().to_string(), words, avg_confidence)
+    (
+        full_text.trim().to_string(),
+        words,
+        probability / f64::from(tokens.max(1)),
+    )
 }
 
-/// Local Whisper STT provider.
+#[derive(Debug)]
 pub struct WhisperProvider {
     model_path: PathBuf,
     language: Option<String>,
     n_threads: i32,
     use_gpu: bool,
-    cancelled: Arc<AtomicBool>,
+    slot: Option<SlotGuard>,
 }
 
 impl WhisperProvider {
-    /// Create a new Whisper provider.
-    ///
-    /// `model_path` points to a GGML model file. `language` is an ISO code
-    /// such as "en", or `None` to auto-detect. `n_threads` is the number of
-    /// CPU threads for inference.
-    ///
-    /// `use_gpu` asks for GPU decoding. It only has an effect when the crate
-    /// is built with the `vulkan` feature, and whisper.cpp falls back to the
-    /// CPU on its own if GPU init fails at runtime.
-    pub fn new(model_path: PathBuf, language: Option<String>, n_threads: i32, use_gpu: bool) -> Self {
+    pub fn new(
+        model_path: PathBuf,
+        language: Option<String>,
+        n_threads: i32,
+        use_gpu: bool,
+    ) -> Self {
         Self {
             model_path,
             language,
             n_threads: n_threads.max(1),
             use_gpu: use_gpu && cfg!(feature = "vulkan"),
-            cancelled: Arc::new(AtomicBool::new(false)),
+            slot: None,
         }
     }
 
-    /// The decode device this provider will ask for, "GPU (Vulkan)" or "CPU".
+    /// The worker holds the slot until its model is dropped, even if the task that
+    /// started it is dropped first.
+    #[must_use]
+    pub fn in_slot(mut self, slot: SlotGuard) -> Self {
+        self.slot = Some(slot);
+        self
+    }
+
     pub fn device_label(&self) -> &'static str {
-        if self.use_gpu { "GPU (Vulkan)" } else { "CPU" }
+        if self.use_gpu {
+            "GPU (Vulkan)"
+        } else {
+            "CPU"
+        }
     }
-}
 
-impl std::fmt::Debug for WhisperProvider {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WhisperProvider")
-            .field("model_path", &self.model_path)
-            .field("language", &self.language)
-            .field("n_threads", &self.n_threads)
-            .field("use_gpu", &self.use_gpu)
-            .finish_non_exhaustive()
-    }
-}
-
-#[async_trait::async_trait]
-impl SttProvider for WhisperProvider {
-    #[expect(clippy::too_many_lines, reason = "spawns two blocking tasks with setup; splitting would obscure the pipeline flow")]
-    async fn start(
-        &self,
-        audio_rx: Receiver<Vec<i16>>,
-        event_tx: mpsc::Sender<TranscriptEvent>,
+    pub async fn start(
+        mut self,
+        audio: mpsc::Receiver<AudioFrame>,
+        events: mpsc::Sender<TranscriptEvent>,
     ) -> Result<(), SttError> {
+        let slot = self.slot.take();
+        drive(audio, events, slot, move |queued, events, ready, slot| {
+            self.run(queued, events, ready, slot)
+        })
+        .await
+    }
+
+    fn run(
+        self,
+        queued: &WorkQueue,
+        events: &mpsc::Sender<TranscriptEvent>,
+        ready: &AtomicBool,
+        slot: Option<&SlotGuard>,
+    ) -> Result<(), SttError> {
+        // A session already waiting would only wait longer for this model to load and drop.
+        // Returning counts what is queued as lost, as a stop with a successor does.
+        if slot.is_some_and(SlotGuard::successor_waiting) {
+            return Ok(());
+        }
         if !self.model_path.exists() {
-            return Err(SttError::ModelNotFound(format!(
-                "Whisper model not found: {}",
-                self.model_path.display()
-            )));
+            return Err(SttError::ModelNotFound(
+                self.model_path.display().to_string(),
+            ));
         }
+        let mut context_params = WhisperContextParameters::default();
+        context_params.use_gpu(self.use_gpu);
+        let (context, mut state) = load_then_connect(
+            || {
+                let context = WhisperContext::new_with_params(&self.model_path, context_params)
+                    .map_err(|error| {
+                        SttError::ModelLoadFailed(format!("Failed to load Whisper model: {error}"))
+                    })?;
+                let state = context.create_state().map_err(|error| {
+                    SttError::ModelLoadFailed(format!("Failed to create Whisper state: {error}"))
+                })?;
+                Ok((context, state))
+            },
+            events,
+        )?;
+        ready.store(true, Ordering::Release);
 
-        let model_path = self.model_path.clone();
-        let language = self.language.clone();
-        let n_threads = self.n_threads;
-        let use_gpu = self.use_gpu;
-        let cancelled = self.cancelled.clone();
-
-        let (inference_tx, mut inference_rx) = mpsc::channel::<Vec<i16>>(4);
-
-        // ── Task 1: VAD and audio buffering ─────────────────────────────
-        let vad_cancelled = cancelled.clone();
-        let vad_event_tx = event_tx.clone();
-        let vad_handle = tokio::task::spawn_blocking(move || {
-            use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition};
-
-            // Thresholds sit above the defaults because Whisper hallucinates
-            // text when it gets near-silence.
-            let vad_config = VadConfig {
-                silence_threshold: 0.01,
-                frame_threshold: 0.005,
-                min_voice_frames: 6,
-                ..VadConfig::default()
-            };
-            let mut vad = Vad::new(vad_config);
-            let mut audio_buffer: Vec<i16> = Vec::new();
-            let mut frames_seen: u64 = 0;
-
-            loop {
-                // Inference has ended, for one because the model failed to
-                // load. Nothing would hear this audio.
-                if inference_tx.is_closed() {
-                    break;
-                }
-                if vad_cancelled.load(Ordering::SeqCst) {
-                    if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                        let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                    }
-                    break;
-                }
-
-                match audio_rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(samples) => {
-                        let frame = AudioFrame { samples, timestamp_ms: 0 };
-                        let result = vad.process(&frame);
-
-                        if let Some(transition) = result.transition {
-                            match transition {
-                                VadTransition::SpeechStarted => {
-                                    let _ = vad_event_tx
-                                        .blocking_send(TranscriptEvent::SpeechStarted);
-                                }
-                                VadTransition::SpeechEnded => {
-                                    log::info!(
-                                        "[WHISPER] flush on SpeechEnded: audio_buffer={} samples ({:.1}s)",
-                                        audio_buffer.len(),
-                                        audio_buffer.len() as f64 / 16_000.0,
-                                    );
-                                    if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                                        let _ = inference_tx
-                                            .blocking_send(std::mem::take(&mut audio_buffer));
-                                    } else {
-                                        audio_buffer.clear();
-                                    }
-                                }
-                            }
-                        }
-
-                        for frame in result.frames {
-                            audio_buffer.extend_from_slice(&frame.samples);
-                            frames_seen += 1;
-                        }
-
-                        if frames_seen.is_multiple_of(50) && !audio_buffer.is_empty() {
-                            log::debug!(
-                                "[WHISPER] audio_buffer={} samples ({:.1}s) frames_seen={frames_seen}",
-                                audio_buffer.len(),
-                                audio_buffer.len() as f64 / 16_000.0,
-                            );
-                        }
-
-                        if audio_buffer.len() >= MAX_BUFFER_SAMPLES {
-                            log::warn!(
-                                "[WHISPER] flush on MAX_BUFFER ({} samples / {:.1}s), VAD never closed",
-                                audio_buffer.len(),
-                                audio_buffer.len() as f64 / 16_000.0,
-                            );
-                            let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                        }
-                    }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                        if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                            let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                        }
-                        break;
-                    }
-                }
+        let mut decoder = Decoder {
+            provider: &self,
+            state: &mut state,
+            eot: context.token_eot(),
+            audio_ctx: context.n_audio_ctx().min(512),
+            events,
+        };
+        // `next_chunk` ends only once the queue is closed and empty, so chunks still
+        // queued when listening stops are decoded, unless a new session is waiting.
+        while let Some(chunk) = next_chunk(queued, slot) {
+            decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
+            if chunk.speech_final {
+                let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
             }
-        });
-
-        // ── Task 2: Whisper inference ────────────────────────────────────
-        let inf_cancelled = cancelled.clone();
-        let inf_event_tx = event_tx.clone();
-        let inf_handle = tokio::task::spawn_blocking(move || {
-            log::info!("[Whisper] GPU decode requested: {use_gpu}");
-            let mut ctx_params = WhisperContextParameters::default();
-            ctx_params.use_gpu(use_gpu);
-            let load = || {
-                let ctx = WhisperContext::new_with_params(&model_path, ctx_params)
-                    .map_err(|e| format!("Failed to load Whisper model: {e}"))?;
-                let state = ctx
-                    .create_state()
-                    .map_err(|e| format!("Failed to create Whisper state: {e}"))?;
-                Ok((ctx, state))
-            };
-            let (_ctx, mut state) = load_then_connect(load, &inf_event_tx)?;
-
-            log::info!("[Whisper] Model loaded, ready for inference");
-
-            while let Some(audio_i16) = inference_rx.blocking_recv() {
-                if inf_cancelled.load(Ordering::SeqCst) {
-                    break;
-                }
-
-                let audio_f32 = i16_to_f32(&audio_i16);
-
-                let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-                params.set_language(Some(
-                    language.as_deref().unwrap_or("en"),
-                ));
-                params.set_n_threads(n_threads);
-                params.set_print_progress(false);
-                params.set_print_special(false);
-                params.set_print_realtime(false);
-                params.set_single_segment(false);
-                params.set_token_timestamps(true);
-                params.set_no_speech_thold(0.6);
-                params.set_suppress_blank(true);
-                params.set_suppress_nst(true);
-
-                let start = std::time::Instant::now();
-                if let Err(e) = state.full(params, &audio_f32) {
-                    log::error!("[Whisper] Inference error: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Whisper inference error: {e}"),
-                    ));
-                    continue;
-                }
-                let elapsed = start.elapsed();
-
-                let (text, words, confidence) = extract_segments(&state);
-
-                #[expect(clippy::cast_precision_loss, reason = "audio sample count fits in f64")]
-                let audio_duration_s = audio_i16.len() as f64 / 16_000.0;
-                log::info!(
-                    "[Whisper] Transcribed {audio_duration_s:.1}s audio in {elapsed:.1?}: \"{text}\""
-                );
-
-                if !text.is_empty() {
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Final {
-                        transcript: text,
-                        words,
-                        confidence,
-                        speech_final: true,
-                    });
-                }
-
-                let _ = inf_event_tx.blocking_send(TranscriptEvent::UtteranceEnd);
-            }
-
-            log::info!("[Whisper] Inference task exiting");
-            Ok(())
-        });
-
-        let (_, inference) = tokio::join!(vad_handle, inf_handle);
-        if let Ok(Err(e)) = inference {
-            return Err(SttError::ModelLoadFailed(e));
         }
-        let _ = event_tx.send(TranscriptEvent::Disconnected).await;
-
+        let _ = events.blocking_send(TranscriptEvent::Disconnected);
         Ok(())
     }
+}
 
-    fn stop(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+/// Cuts the microphone into chunks while `worker` decodes them on its own thread.
+async fn drive(
+    mut audio: mpsc::Receiver<AudioFrame>,
+    events: mpsc::Sender<TranscriptEvent>,
+    slot: Option<SlotGuard>,
+    worker: impl FnOnce(
+            &WorkQueue,
+            &mpsc::Sender<TranscriptEvent>,
+            &AtomicBool,
+            Option<&SlotGuard>,
+        ) -> Result<(), SttError>
+        + Send
+        + 'static,
+) -> Result<(), SttError> {
+    let queued = Arc::new(WorkQueue::default());
+    let (inference, left) = (queued.clone(), queued.clone());
+    let mut chunks = Chunks::new();
+    let ready = Arc::new(AtomicBool::new(false));
+    let (worker_events, worker_ready) = (events.clone(), ready.clone());
+    let mut worker = spawn_worker(slot, move |slot| {
+        worker(&queued, &worker_events, &worker_ready, slot)
+    });
+    let (joined, lost_loading) = tokio::select! {
+        result = &mut worker => (result, false),
+        // Audio closed and the last chunk is queued. The worker decodes what is left.
+        lost = collect(&mut audio, &mut chunks, inference, &events, &ready) => {
+            (worker.await, lost)
+        }
+    };
+    // A stop while the model loads waits for the load, so a load that then fails does not
+    // also claim lost words next to its own error.
+    if lost_loading && ready.load(Ordering::Acquire) {
+        let _ = events.send(loading_gap()).await;
+    }
+    // A worker that stops for a waiting session leaves `collect` cut off with a chunk half
+    // built and frames unread, and the queue may have filled since. That speech is lost
+    // with what the worker skipped, and told as one. A worker that fails ends the session
+    // with an error the operator already sees, which covers the speech it left.
+    if matches!(joined, Ok(Ok(()))) {
+        // A worker that left before its model was up never told what the loading bound dropped.
+        let unloaded = if ready.load(Ordering::Acquire) {
+            0
+        } else {
+            left.unloaded.load(Ordering::SeqCst)
+        };
+        if let Some(notice) = skipped_notice(unloaded + cut_off(&left, &chunks, &mut audio)) {
+            let _ = events.send(notice).await;
+        }
+    }
+    joined.map_err(|error| SttError::WorkerFailed(error.to_string()))?
+}
+
+/// Runs the worker on a blocking thread. The slot is released after `work` returns, which
+/// is after the model it loaded is dropped.
+fn spawn_worker<T: Send + 'static>(
+    slot: Option<SlotGuard>,
+    work: impl FnOnce(Option<&SlotGuard>) -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(move || work(slot.as_ref()))
+}
+
+/// The next chunk to decode. When a new session is waiting for this worker's slot, the
+/// chunk it was about to decode and the rest of the queue are dropped and counted, so the
+/// speech said now is not the speech that is lost.
+fn next_chunk(queued: &WorkQueue, slot: Option<&SlotGuard>) -> Option<DecodeChunk> {
+    let chunk = queued.next()?;
+    if !slot.is_some_and(SlotGuard::successor_waiting) {
+        return Some(chunk);
+    }
+    queued.skipped.fetch_add(chunk.samples.len() + queued.drain(), Ordering::SeqCst);
+    None
+}
+
+/// Samples of speech nothing will decode once the worker has gone: what it skipped and what
+/// is still queued (whole chunks, which end at pauses), and the voiced frames of the chunk
+/// half built and of those unread.
+fn cut_off(work: &WorkQueue, chunks: &Chunks, audio: &mut mpsc::Receiver<AudioFrame>) -> usize {
+    let mut samples = work.skipped.load(Ordering::SeqCst) + work.drain() + chunks.voiced_samples();
+    while let Ok(frame) = audio.try_recv() {
+        if compute_level(&frame.samples).rms >= VOICE_RMS {
+            samples += FRAME_SAMPLES;
+        }
+    }
+    samples
+}
+
+/// What the operator hears when speech was dropped while the model loaded.
+fn loading_gap() -> TranscriptEvent {
+    log::warn!("[Whisper] Dropped chunks while the model was loading");
+    TranscriptEvent::Missed(
+        "Whisper was still loading, so some speech from just before it started wasn't \
+         transcribed."
+            .into(),
+    )
+}
+
+/// What the operator hears when a restart cut the last session's speech short.
+fn skipped_notice(samples: usize) -> Option<TranscriptEvent> {
+    if samples < SKIPPED_NOTICE_SAMPLES {
+        return None;
+    }
+    let seconds = samples.div_ceil(16_000);
+    log::warn!("[Whisper] Restarted, {seconds} s of the last session were not transcribed");
+    let (unit, verb) = if seconds == 1 { ("second", "wasn't") } else { ("seconds", "weren't") };
+    Some(TranscriptEvent::Missed(format!(
+        "Transcription restarted before Whisper finished the last session, so {seconds} \
+         {unit} of its speech {verb} transcribed."
+    )))
+}
+
+struct DecodeChunk {
+    samples: Vec<f32>,
+    start_ms: u64,
+    speech_final: bool,
+}
+
+/// Chunks waiting for the worker. When it is full the oldest goes, so the transcript
+/// keeps up with the preacher instead of falling further behind.
+#[derive(Default)]
+struct WorkQueue {
+    state: Mutex<QueueState>,
+    wake: Condvar,
+    /// Samples the worker dropped for a session that was waiting.
+    skipped: AtomicUsize,
+    /// Samples the loading bound dropped. The loading notice tells them if the model comes up.
+    unloaded: AtomicUsize,
+}
+
+#[derive(Default)]
+struct QueueState {
+    chunks: VecDeque<DecodeChunk>,
+    closed: bool,
+    /// How many of the oldest chunks were queued while the model loaded.
+    backlog: usize,
+}
+
+/// How much a queue holds before the oldest chunk goes.
+#[derive(Clone, Copy)]
+enum Limit {
+    /// This many chunks, not counting the loading backlog.
+    Chunks(usize),
+    /// This many samples in all, but never the newest chunk.
+    Samples(usize),
+}
+
+impl WorkQueue {
+    /// Queue a chunk, dropping the oldest to stay within `limit`. Returns whether one
+    /// went.
+    fn push(&self, chunk: DecodeChunk, limit: Limit) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let backlog = state.backlog;
+        let mut dropped = false;
+        match limit {
+            Limit::Chunks(most) => {
+                dropped = state.chunks.len() - backlog >= most;
+                if dropped {
+                    state.chunks.remove(backlog);
+                }
+                state.chunks.push_back(chunk);
+            }
+            Limit::Samples(most) => {
+                state.chunks.push_back(chunk);
+                let mut total: usize = state.chunks.iter().map(|chunk| chunk.samples.len()).sum();
+                while total > most && state.chunks.len() > 1 {
+                    let gone = state.chunks.pop_front().map_or(0, |chunk| chunk.samples.len());
+                    total -= gone;
+                    self.unloaded.fetch_add(gone, Ordering::SeqCst);
+                    dropped = true;
+                }
+            }
+        }
+        drop(state);
+        self.wake.notify_one();
+        dropped
     }
 
-    fn name(&self) -> &'static str {
-        "whisper"
+    /// Drops everything queued and returns how many samples that was.
+    fn drain(&self) -> usize {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.backlog = 0;
+        state.chunks.drain(..).map(|chunk| chunk.samples.len()).sum()
+    }
+
+    /// The model is up. What is queued now is the loading backlog, which the worker
+    /// decodes first and the limit leaves alone.
+    fn keep_backlog(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.backlog = state.chunks.len();
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
+        self.wake.notify_one();
+    }
+
+    /// Waits for a chunk. None once the queue is closed and empty.
+    fn next(&self) -> Option<DecodeChunk> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(chunk) = state.chunks.pop_front() {
+                state.backlog = state.backlog.saturating_sub(1);
+                return Some(chunk);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+struct DecodeQueue<'a> {
+    work: Arc<WorkQueue>,
+    events: &'a mpsc::Sender<TranscriptEvent>,
+    ready: &'a AtomicBool,
+    behind_told: Option<Instant>,
+    lost_while_loading: bool,
+    backlog_kept: bool,
+}
+
+impl Drop for DecodeQueue<'_> {
+    fn drop(&mut self) {
+        self.work.close();
+    }
+}
+
+impl DecodeQueue<'_> {
+    fn new<'a>(
+        work: Arc<WorkQueue>,
+        events: &'a mpsc::Sender<TranscriptEvent>,
+        ready: &'a AtomicBool,
+    ) -> DecodeQueue<'a> {
+        DecodeQueue {
+            work,
+            events,
+            ready,
+            behind_told: None,
+            lost_while_loading: false,
+            backlog_kept: false,
+        }
+    }
+
+    /// Speech lost while the model loads is told once the model is up, so a start that
+    /// then fails does not also claim lost words. After a stop, `drive` tells it.
+    fn report_loading_gap(&mut self) {
+        if self.lost_while_loading && self.ready.load(Ordering::Acquire) {
+            // A full channel keeps the flag, so the next chunk tries again.
+            self.lost_while_loading = self.events.try_send(loading_gap()).is_err();
+        }
+    }
+
+    fn push(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
+        self.report_loading_gap();
+        let chunk = DecodeChunk { samples: samples.to_vec(), start_ms, speech_final };
+        let ready = self.ready.load(Ordering::Acquire);
+        if ready && !std::mem::replace(&mut self.backlog_kept, true) {
+            self.work.keep_backlog();
+        }
+        let limit =
+            if ready { Limit::Chunks(QUEUED_CHUNKS) } else { Limit::Samples(LOADING_SAMPLES) };
+        if !self.work.push(chunk, limit) {
+            return;
+        }
+        if !ready {
+            self.lost_while_loading = true;
+        } else if self.behind_told.is_none_or(|at| at.elapsed() >= BEHIND_HOLD_OFF) {
+            log::warn!("[Whisper] Inference queue full; dropped the oldest chunk");
+            // Only a notice that went out holds the next one off.
+            let sent = self.events.try_send(TranscriptEvent::Missed(
+                "Whisper fell behind and skipped older speech to keep up with the preacher. \
+                 Part of the sermon wasn't transcribed."
+                    .into(),
+            ));
+            if sent.is_ok() {
+                self.behind_told = Some(Instant::now());
+            }
+        }
+    }
+
+    /// The chunk still being built when listening stops. It joins the queue even when
+    /// it is full, so the last words are never the ones skipped.
+    fn push_last(&mut self, samples: Vec<f32>, start_ms: u64) {
+        self.report_loading_gap();
+        self.work.push(
+            DecodeChunk { samples, start_ms, speech_final: true },
+            Limit::Chunks(usize::MAX),
+        );
+    }
+}
+
+/// Cuts the microphone into chunks for the worker. When the audio closes it reads the
+/// frames still buffered in the channel and queues the speech that was in progress.
+/// Returns whether speech was dropped while the model loaded and is still untold.
+async fn collect(
+    audio: &mut mpsc::Receiver<AudioFrame>,
+    chunks: &mut Chunks,
+    work: Arc<WorkQueue>,
+    events: &mpsc::Sender<TranscriptEvent>,
+    ready: &AtomicBool,
+) -> bool {
+    let mut queue = DecodeQueue::new(work, events, ready);
+    let mut vad = Vad::new(VadConfig { voice_rms: VOICE_RMS, ..VadConfig::default() });
+    let mut next_ms = None;
+    loop {
+        let frame = tokio::select! {
+            frame = audio.recv() => frame,
+            () = events.closed() => return false,
+        };
+        let Some(frame) = frame else { break };
+        if next_ms.is_some_and(|expected| frame.timestamp_ms != expected) {
+            chunks.cut(true, |samples, ms| queue.push(samples, ms, true));
+            vad.reset();
+        }
+        next_ms = Some(frame.timestamp_ms + FRAME_MS);
+        let transition = vad.process(frame, |frame, rms| chunks.push(frame, rms));
+        if transition == Some(VadTransition::SpeechStarted) && ready.load(Ordering::Acquire) {
+            let _ = events.try_send(TranscriptEvent::SpeechStarted);
+        }
+        let end = transition == Some(VadTransition::SpeechEnded);
+        chunks.cut(end, |samples, ms| queue.push(samples, ms, end));
+    }
+    let mut last = None;
+    chunks.cut(true, |samples, ms| last = Some((samples.to_vec(), ms)));
+    if let Some((samples, ms)) = last {
+        queue.push_last(samples, ms);
+    }
+    queue.report_loading_gap();
+    queue.lost_while_loading
+}
+
+struct Decoder<'a> {
+    provider: &'a WhisperProvider,
+    state: &'a mut WhisperState,
+    eot: i32,
+    audio_ctx: i32,
+    events: &'a mpsc::Sender<TranscriptEvent>,
+}
+
+impl Decoder<'_> {
+    fn decode(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_language(Some(self.provider.language.as_deref().unwrap_or("en")));
+        params.set_n_threads(self.provider.n_threads);
+        params.set_print_progress(false);
+        params.set_print_special(false);
+        params.set_print_realtime(false);
+        params.set_no_speech_thold(0.6);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        params.set_no_context(true);
+        // No initial prompt: a book list plus the last words cost 300 to 450 ms per chunk on
+        // tiny.en, did not change the JFK words, and the tail alone made it mishear.
+        // 512 encoder steps give a 5.2 s chunk over 5 s of headroom without encoding a 30 s window.
+        // On turbo q8 it read the same words as full context and ran about 3.5x faster.
+        params.set_audio_ctx(self.audio_ctx);
+
+        let start = Instant::now();
+        let result = self.state.full(params, samples);
+        if let Err(error) = result {
+            log::error!("[Whisper] Inference error: {error}");
+            let _ = self.events.blocking_send(TranscriptEvent::Error(format!(
+                "Whisper inference error: {error}"
+            )));
+            return;
+        }
+        let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
+        #[expect(clippy::cast_precision_loss, reason = "sample count fits in f64")]
+        let seconds = samples.len() as f64 / 16_000.0;
+        log::info!(
+            "[Whisper] Transcribed {seconds:.1}s audio in {:.1?}: \"{text}\"",
+            start.elapsed()
+        );
+        if !text.is_empty() {
+            let _ = self.events.blocking_send(TranscriptEvent::Final {
+                transcript: text,
+                words,
+                confidence,
+                speech_final,
+            });
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use hark_audio::FRAME_SAMPLES;
+
     use super::*;
+
+    fn frame(index: u64, sample: f32) -> AudioFrame {
+        AudioFrame { timestamp_ms: index * FRAME_MS, samples: [sample; FRAME_SAMPLES] }
+    }
+
+    /// Two seconds of speech and 400 ms of silence, all sitting in the channel when the
+    /// sender goes away.
+    fn closed_audio() -> mpsc::Receiver<AudioFrame> {
+        let (audio_tx, audio_rx) = mpsc::channel(256);
+        for index in 0..120 {
+            let sample = if index < 100 { 0.1 } else { 0.0 };
+            audio_tx.try_send(frame(index, sample)).unwrap();
+        }
+        audio_rx
+    }
 
     #[test]
     fn connected_only_after_the_model_loads() {
         let (tx, mut rx) = mpsc::channel(4);
         let loaded = load_then_connect(
             || {
-                // Nothing may say connected while the model loads.
                 assert!(rx.try_recv().is_err());
                 Ok(7)
             },
             &tx,
         );
-        assert_eq!(loaded, Ok(7));
+        assert!(matches!(loaded, Ok(7)));
         assert!(matches!(rx.try_recv(), Ok(TranscriptEvent::Connected)));
     }
 
-    /// The provider's own start, with a file that is not a model and the mic
-    /// still sending. The start must end with the load error, so the app
-    /// reports listening stopped, and must never say it is connected.
-    #[test]
-    fn start_fails_when_the_model_fails_to_load_while_the_mic_is_open() {
+    #[tokio::test]
+    async fn start_fails_when_the_model_fails_to_load_while_the_mic_is_open() {
         let path =
             std::env::temp_dir().join(format!("hark-not-a-model-{}.bin", std::process::id()));
         std::fs::write(&path, b"not a whisper model").unwrap();
         let provider = WhisperProvider::new(path.clone(), None, 1, false);
-        let (audio_tx, audio_rx) = crossbeam_channel::bounded::<Vec<i16>>(1);
+        let (audio_tx, audio_rx) = mpsc::channel(1);
         let (tx, mut rx) = mpsc::channel(16);
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let result = rt.block_on(async {
-            tokio::time::timeout(Duration::from_secs(10), provider.start(audio_rx, tx)).await
-        });
-        let _ = std::fs::remove_file(&path);
-        // Let a hung audio worker go so the test can report the failure.
-        provider.stop();
+        let result =
+            tokio::time::timeout(Duration::from_secs(10), provider.start(audio_rx, tx)).await;
         drop(audio_tx);
-        rt.shutdown_timeout(Duration::from_secs(1));
-
+        std::fs::remove_file(&path).unwrap();
         let result = result.expect("start kept running after the model failed to load");
         assert!(
-            matches!(&result, Err(SttError::ModelLoadFailed(e)) if e.contains("Failed to load")),
+            matches!(
+                &result,
+                Err(SttError::ModelLoadFailed(error)) if error.contains("Failed to load")
+            ),
             "{result:?}"
         );
-        let mut events = Vec::new();
-        while let Ok(event) = rx.try_recv() {
-            events.push(event);
-        }
-        assert!(!events.iter().any(|e| matches!(e, TranscriptEvent::Connected)), "{events:?}");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
     fn a_failed_load_returns_the_error_and_never_connects() {
         let (tx, mut rx) = mpsc::channel(4);
         let loaded = load_then_connect(
-            || Err::<(), _>("Failed to load Whisper model: bad".into()),
+            || Err::<(), _>(SttError::ModelLoadFailed("bad".into())),
             &tx,
         );
-        assert!(matches!(loaded, Err(e) if e.contains("bad")));
+        assert!(matches!(loaded, Err(SttError::ModelLoadFailed(error)) if error == "bad"));
         assert!(rx.try_recv().is_err());
+    }
+
+    /// A chunk of `seconds` of audio.
+    fn secs(seconds: usize) -> Vec<f32> {
+        vec![0.1; seconds * 16_000]
+    }
+
+    fn chunk(start_ms: u64) -> DecodeChunk {
+        DecodeChunk { samples: vec![0.1], start_ms, speech_final: false }
+    }
+
+    fn queued_starts(work: &WorkQueue) -> Vec<u64> {
+        work.close();
+        std::iter::from_fn(|| work.next()).map(|chunk| chunk.start_ms).collect()
+    }
+
+    #[tokio::test]
+    async fn stopping_queues_the_speech_still_buffered() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, _heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        collect(&mut closed_audio(), &mut Chunks::new(), work.clone(), &events, &ready).await;
+        let last = work.next().expect("the last chunk was dropped");
+        assert!(last.speech_final);
+        assert_eq!(last.start_ms, 0);
+        assert!(last.samples.len() >= 100 * FRAME_SAMPLES);
+        assert!(work.next().is_none());
+    }
+
+    #[tokio::test]
+    async fn stopping_keeps_the_last_chunk_even_when_the_queue_is_full() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        work.push(chunk(1), Limit::Chunks(QUEUED_CHUNKS));
+        work.push(chunk(2), Limit::Chunks(QUEUED_CHUNKS));
+        collect(&mut closed_audio(), &mut Chunks::new(), work.clone(), &events, &ready).await;
+        let mut starts = Vec::new();
+        let mut last = None;
+        while let Some(next) = work.next() {
+            starts.push(next.start_ms);
+            last = Some(next);
+        }
+        assert_eq!(starts, [1, 2, 0]);
+        assert!(last.is_some_and(|chunk| chunk.speech_final && !chunk.samples.is_empty()));
+        while let Ok(event) = heard.try_recv() {
+            assert!(!matches!(event, TranscriptEvent::Missed(_)), "keeping the last is no loss");
+        }
+    }
+
+    #[test]
+    fn a_full_queue_drops_the_oldest_chunk_and_says_so_once_a_minute() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        queue.push(&[0.1], 0, false);
+        queue.push(&[0.1], 100, false);
+        assert!(heard.try_recv().is_err());
+        queue.push(&[0.1], 200, false);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("older speech")
+        ));
+        // The worker takes the oldest left, then the queue fills and drops again.
+        assert_eq!(work.next().map(|chunk| chunk.start_ms), Some(100));
+        queue.push(&[0.1], 300, false);
+        queue.push(&[0.1], 400, false);
+        assert!(heard.try_recv().is_err());
+        drop(queue);
+        assert_eq!(queued_starts(&work), [300, 400]);
+    }
+
+    #[test]
+    fn whisper_notices_about_lost_speech_are_never_connection_errors() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 500, false);
+        queue.push(&[0.1], 600, false);
+        while let Ok(event) = heard.try_recv() {
+            assert!(matches!(event, TranscriptEvent::Missed(_)), "{event:?}");
+        }
+    }
+
+    #[test]
+    fn chunks_lost_while_the_model_loads_are_reported_once_it_is_ready() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
+        }
+        assert!(heard.try_recv().is_err(), "a loss before Connected should wait for the model");
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 500, false);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
+        ));
+        // The backlog that is left is not over the limit, so nothing else is told.
+        queue.push(&[0.1], 600, false);
+        assert!(heard.try_recv().is_err());
+    }
+
+    #[test]
+    fn speech_said_while_the_model_loads_is_kept_for_when_it_is_up() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        for start in 0..4 {
+            queue.push(&secs(5), start * 100, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(heard.try_recv().is_err(), "kept speech is no loss");
+        drop(queue);
+        assert_eq!(queued_starts(&work), [0, 100, 200, 300]);
+    }
+
+    #[test]
+    fn the_loading_backlog_is_decoded_whole_and_the_two_chunk_limit_starts_after_it() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        for start in 0..4 {
+            queue.push(&secs(5), start * 100, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 400, false);
+        queue.push(&[0.1], 500, false);
+        assert!(heard.try_recv().is_err(), "nothing was lost yet");
+        // A third new chunk is over the limit. The oldest new one goes, not the backlog.
+        queue.push(&[0.1], 600, false);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("fell behind")
+        ));
+        drop(queue);
+        assert_eq!(queued_starts(&work), [0, 100, 200, 300, 500, 600]);
+    }
+
+    #[test]
+    fn a_backlog_the_worker_has_decoded_no_longer_counts() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        queue.push(&[0.1], 0, false);
+        queue.push(&[0.1], 100, false);
+        ready.store(true, Ordering::Release);
+        queue.push(&[0.1], 200, false);
+        assert_eq!(work.next().map(|chunk| chunk.start_ms), Some(0));
+        assert_eq!(work.next().map(|chunk| chunk.start_ms), Some(100));
+        queue.push(&[0.1], 300, false);
+        queue.push(&[0.1], 400, false);
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::Missed(_))));
+        drop(queue);
+        assert_eq!(queued_starts(&work), [300, 400]);
+    }
+
+    #[test]
+    fn a_notice_that_did_not_fit_the_channel_is_sent_again() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(1);
+        events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
+        let ready = AtomicBool::new(true);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..3 {
+            queue.push(&[0.1], start * 100, false);
+        }
+        // The channel was full, so the notice was lost and must not hold the next back.
+        assert!(queue.behind_told.is_none());
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::UtteranceEnd)));
+        queue.push(&[0.1], 300, false);
+        assert!(queue.behind_told.is_some());
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("fell behind")
+        ));
+    }
+
+    #[test]
+    fn a_loading_notice_that_did_not_fit_the_channel_is_sent_again() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(1);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work, &events, &ready);
+        for start in 0..=4 {
+            queue.push(&secs(5), start * 100, false);
+        }
+        events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(queue.lost_while_loading, "the lost notice was forgotten");
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::UtteranceEnd)));
+        queue.report_loading_gap();
+        assert!(!queue.lost_while_loading);
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
+        ));
+    }
+
+    #[test]
+    fn the_loading_backlog_is_bounded_by_seconds_of_speech_not_chunks() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let mut queue = DecodeQueue::new(work.clone(), &events, &ready);
+        // Twenty chunks of 1 s are 20 s, so all stay. Four chunks would have dropped 16.
+        for start in 0..20 {
+            queue.push(&secs(1), start, false);
+        }
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(heard.try_recv().is_err(), "20 s is kept, so nothing was lost");
+        // One more second is over, so the oldest chunk goes and the loss is told.
+        ready.store(false, Ordering::Release);
+        queue.push(&secs(1), 20, false);
+        ready.store(true, Ordering::Release);
+        queue.report_loading_gap();
+        assert!(matches!(
+            heard.try_recv(),
+            Ok(TranscriptEvent::Missed(message)) if message.contains("still loading")
+        ));
+        drop(queue);
+        assert_eq!(queued_starts(&work), (1..=20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_waiting_start_makes_the_old_worker_drop_its_queue_and_say_how_much() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let work = WorkQueue::default();
+        for start in 0..3 {
+            work.push(
+                DecodeChunk { samples: secs(5), start_ms: start, speech_final: false },
+                Limit::Chunks(usize::MAX),
+            );
+        }
+        // The worker is on the first chunk when a new session starts waiting.
+        let first = next_chunk(&work, Some(&guard)).expect("nothing waits yet");
+        assert_eq!(first.start_ms, 0);
+        let waiting = slot.wait();
+        assert!(next_chunk(&work, Some(&guard)).is_none());
+        work.close();
+        assert!(work.next().is_none(), "the rest of the queue was kept");
+        // The second chunk it took and the third it dropped: 10 s.
+        assert!(matches!(
+            skipped_notice(work.skipped.load(Ordering::SeqCst)),
+            Some(TranscriptEvent::Missed(message)) if message.contains("10 seconds")
+        ));
+        drop(waiting);
+    }
+
+    #[tokio::test]
+    async fn a_restart_counts_the_chunk_being_built_and_the_unread_frames_as_lost() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let _waiting = slot.wait();
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (events, mut heard) = mpsc::channel(8);
+        let (audio, capture) = mpsc::channel(512);
+        let session = tokio::spawn(drive(capture, events, Some(guard), move |queued, _, _, slot| {
+            // Decoding something, until the test says the successor's wait has begun.
+            let _ = gone.recv();
+            assert!(next_chunk(queued, slot).is_none());
+            Ok(())
+        }));
+        // 8 s of speech: a forced cut queues 5.2 s, and the rest is a chunk half built or
+        // frames still unread, whichever the session had reached.
+        for index in 0..300 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        for index in 300..400 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        go.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), session).await.unwrap().unwrap().unwrap();
+        let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {
+            panic!("a restart that cut speech short said nothing");
+        };
+        // The queued chunk alone is 5.2 s, which reads as 6.
+        assert!(message.starts_with("Transcription restarted"), "{message}");
+        assert!(message.contains("8 seconds"), "{message}");
+        assert!(heard.try_recv().is_err());
+        drop(audio);
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_the_model_loads_holds_the_loading_notice_back() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, mut heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(false);
+        let (tx, mut rx) = mpsc::channel(1_300);
+        for index in 0..1_250 {
+            tx.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(tx);
+        // 25 s of speech and the model never came up: the 20 s bound dropped the oldest.
+        let untold = collect(&mut rx, &mut Chunks::new(), work, &events, &ready).await;
+        assert!(untold, "the loss was forgotten");
+        assert!(heard.try_recv().is_err(), "told before the load result was known");
+    }
+
+    /// A session with 25 s of speech that stops while its model loads. The worker waits for
+    /// `go`, so the stop is over before the load has a result, then loads or fails.
+    async fn stop_during_load(loads: bool) -> (Result<(), SttError>, Vec<TranscriptEvent>) {
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (events, mut heard) = mpsc::channel(8);
+        let (audio, capture) = mpsc::channel(1_300);
+        let session = tokio::spawn(drive(capture, events, None, move |queued, _, ready, slot| {
+            let _ = gone.recv();
+            if !loads {
+                return Err(SttError::ModelLoadFailed("Failed to load Whisper model".into()));
+            }
+            ready.store(true, Ordering::Release);
+            while next_chunk(queued, slot).is_some() {}
+            Ok(())
+        }));
+        for index in 0..1_250 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(audio);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        go.send(()).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(10), session).await;
+        let result = result.unwrap().unwrap();
+        (result, std::iter::from_fn(|| heard.try_recv().ok()).collect())
+    }
+
+    #[tokio::test]
+    async fn a_model_that_loads_after_the_stop_tells_the_lost_speech_once() {
+        let (result, said) = stop_during_load(true).await;
+        assert!(result.is_ok(), "{result:?}");
+        let told = said.iter().filter(|event| {
+            matches!(event, TranscriptEvent::Missed(message) if message.contains("still loading"))
+        });
+        assert_eq!(told.count(), 1, "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_fails_to_load_after_the_stop_does_not_claim_lost_speech() {
+        let (result, said) = stop_during_load(false).await;
+        assert!(matches!(result, Err(SttError::ModelLoadFailed(_))), "{result:?}");
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    #[tokio::test]
+    async fn an_old_worker_with_a_successor_waiting_does_not_load_its_model() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let waiting = slot.wait();
+        // No model file: a worker that went on to load would fail with ModelNotFound.
+        let path = std::env::temp_dir().join("hark-no-such-model.bin");
+        let provider = WhisperProvider::new(path, None, 1, false).in_slot(guard);
+        let (audio, capture) = mpsc::channel(256);
+        let (events, mut heard) = mpsc::channel(8);
+        for index in 0..150 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(audio);
+        let result = provider.start(capture, events).await;
+        assert!(result.is_ok(), "{result:?}");
+        // The 3 s it was holding are counted as lost, as for a worker that stops mid-queue.
+        let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {
+            panic!("the speech it never decoded went untold");
+        };
+        assert!(message.contains("3 seconds"), "{message}");
+        drop(waiting);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_leaves_before_loading_counts_what_the_loading_bound_dropped() {
+        let (go, gone) = std::sync::mpsc::channel::<()>();
+        let (events, mut heard) = mpsc::channel(8);
+        let (audio, capture) = mpsc::channel(1_300);
+        let session = tokio::spawn(drive(capture, events, None, move |_, _, _, _| {
+            let _ = gone.recv();
+            Ok(())
+        }));
+        // 25 s of speech and no model: 20 s stay queued and the rest is dropped by the bound.
+        for index in 0..1_250 {
+            audio.try_send(frame(index, 0.1)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        go.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), session).await.unwrap().unwrap().unwrap();
+        let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {
+            panic!("speech dropped while loading went untold");
+        };
+        assert!(message.contains("25 seconds"), "{message}");
+        drop(audio);
+    }
+
+    #[test]
+    fn a_restart_counts_the_voiced_frames_unread_and_in_the_chunk_being_built() {
+        let work = WorkQueue::default();
+        let mut chunks = Chunks::new();
+        for index in 0..10 {
+            chunks.push(&frame(index, 0.1), 0.1);
+        }
+        chunks.push(&frame(10, 0.0), 0.0);
+        let (audio, mut unread) = mpsc::channel(16);
+        for index in 0..4 {
+            audio.try_send(frame(20 + index, 0.1)).unwrap();
+        }
+        audio.try_send(frame(30, 0.0)).unwrap();
+        // 10 voiced frames built and 4 unread. The silent frame of each is left out.
+        assert_eq!(cut_off(&work, &chunks, &mut unread), 14 * FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn with_no_start_waiting_the_stop_decodes_everything_queued() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let work = WorkQueue::default();
+        for start in 0..3 {
+            work.push(chunk(start), Limit::Chunks(usize::MAX));
+        }
+        work.close();
+        let mut seen = Vec::new();
+        while let Some(next) = next_chunk(&work, Some(&guard)) {
+            seen.push(next.start_ms);
+        }
+        assert_eq!(seen, [0, 1, 2]);
+        assert_eq!(work.skipped.load(Ordering::SeqCst), 0);
+        // A start that gave up waiting no longer hurries anything.
+        drop(slot.wait());
+        assert!(!guard.successor_waiting());
+    }
+
+    #[test]
+    fn a_slot_has_one_holder_until_its_guard_drops() {
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        assert!(slot.try_take().is_none());
+        drop(guard);
+        assert!(slot.try_take().is_some());
+    }
+
+    /// The model file is a named pipe, so the worker blocks loading it for as long as the
+    /// test says. That stands in for a model that is still loaded.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_slot_stays_held_while_the_worker_runs_even_if_its_task_is_dropped() {
+        let path = std::env::temp_dir().join(format!("hark-fifo-model-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let slot = Arc::new(WorkerSlot::default());
+        let guard = slot.try_take().unwrap();
+        let provider = WhisperProvider::new(path.clone(), None, 1, false).in_slot(guard);
+        let (audio_tx, audio_rx) = mpsc::channel(1);
+        let (tx, _heard) = mpsc::channel(16);
+        let task = tokio::spawn(provider.start(audio_rx, tx));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        task.abort();
+        let _ = task.await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let kept = slot.try_take().is_none();
+        // Let the load fail: a writer that closes at once gives an empty model.
+        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        let freed = async {
+            loop {
+                if let Some(guard) = slot.try_take() {
+                    break guard;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let freed = tokio::time::timeout(Duration::from_secs(10), freed).await;
+        drop(audio_tx);
+        std::fs::remove_file(&path).unwrap();
+        assert!(kept, "the slot was freed while the worker held the model");
+        assert!(freed.is_ok(), "the slot was never freed after the worker ended");
     }
 }

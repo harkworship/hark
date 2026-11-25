@@ -24,6 +24,12 @@ pub enum TranscriptEvent {
     UtteranceEnd,
     SpeechStarted,
     Error(String),
+    /// Speech was lost and will not be transcribed. Unlike `Error`, it says nothing
+    /// about the connection, and it still reaches the operator after a stop.
+    Missed(String),
+    /// The live connection is blocked, and speech goes through a slower backup. The
+    /// session works, so unlike `Error` this is not a failure of the start.
+    Late(String),
     Connected,
     Disconnected,
 }
@@ -32,8 +38,6 @@ pub enum TranscriptEvent {
 pub struct SttConfig {
     pub api_key: String,
     pub model: String,
-    pub sample_rate: u32,
-    pub encoding: String,
     pub language: Option<String>,
 }
 
@@ -42,8 +46,6 @@ impl Default for SttConfig {
         Self {
             api_key: String::new(),
             model: "nova-3".to_string(),
-            sample_rate: 16000,
-            encoding: "linear16".to_string(),
             language: None,
         }
     }
