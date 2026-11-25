@@ -1,19 +1,17 @@
 # Remote control
 
-Hark can take commands from other devices on the network: a Stream Deck through Bitfocus Companion, TouchOSC on a tablet, a lighting desk, or a script. It listens for OSC over UDP and has a small HTTP API. Both accept the same eight commands.
-
-> The servers start, accept commands and log them in Settings, but the app doesn't act on them yet. The handler that moves slides was switched off during the redesign and comes back with the new engine. This page describes how it works once it's back.
+Hark can take commands from other devices on the network: a Stream Deck through Bitfocus Companion, TouchOSC on a tablet, a lighting desk, or a script. It listens for OSC over UDP and has a small HTTP API. Both accept the same seven commands.
 
 ## Turning it on
 
-Open Settings, then Remote Control. Each server has its own switch and port.
+Open Settings, then Remote Control. Each server has its own switch. The ports are fixed, and if one is taken Hark uses a free one and shows it there.
 
 | Server | Default port | Protocol |
 |---|---|---|
 | OSC | 8000 | UDP |
 | HTTP | 8080 | TCP |
 
-Both listen on every network interface, so other machines on the network can reach them. Neither asks for a password. Turn them on only for a network you trust, and block the ports at the firewall if the network is shared. [SECURITY.md](../.github/SECURITY.md) has more on this.
+Both listen on every network interface, so other machines on the network can reach them. HTTP status and control need a key, sent in the `X-Hark-Key` header. The key is the part after `#key=` in the phone address on the Remote Control page, and it changes each time the server turns on. OSC has no key: while it's on, anything on the network can send it commands. HTTP isn't encrypted either. Turn them on only for a network you trust, and block the ports at the firewall if the network is shared. [SECURITY.md](../.github/SECURITY.md) has more on this.
 
 To reach Hark from another device, use the Hark computer's local IP address, such as `192.168.1.40`. You'll find it with `ipconfig` on Windows, or `ipconfig getifaddr en0` on a Mac. If the connection fails, allow the port through the firewall on the Hark computer.
 
@@ -31,8 +29,7 @@ Every OSC address starts with `/hark/`.
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
 | theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
-| confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse, from 0 to 1. |
-| opacity | `/hark/opacity 0.75` | `{"command":"opacity","value":0.75}` | Accepted, but does nothing yet. |
+| confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
 
 Command names are lower case. Commands that need an argument fail without one.
 
@@ -41,7 +38,7 @@ Command names are lower case. Commands that need an argument fail without one.
 Controllers disagree about types, so Hark is lenient.
 
 - `on_air` takes a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
-- `confidence` and `opacity` take a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Values outside the range are clamped.
+- `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Hark keeps the setting between 0.8 and 1, so anything lower sets 0.8.
 - `theme` takes a string. Ints and floats are turned into strings.
 
 ## HTTP API
@@ -58,7 +55,7 @@ Tells you the server is up.
 
 ### GET /api/v1/status
 
-What Hark is doing right now. The app refreshes this once a second.
+What Hark is doing right now. The app sends a new snapshot whenever it changes. Needs the key.
 
 ```json
 {
@@ -74,10 +71,11 @@ What Hark is doing right now. The app refreshes this once a second.
 
 ### POST /api/v1/control
 
-Runs one command. Send a JSON body with `Content-Type: application/json`.
+Runs one command. Send the key in `X-Hark-Key` and a JSON body with `Content-Type: application/json`. A missing or wrong key gets 401.
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
+  -H "X-Hark-Key: YOUR_KEY" \
   -H "Content-Type: application/json" \
   -d '{"command":"next"}'
 ```
@@ -88,7 +86,7 @@ A command that went through returns 200:
 { "success": true }
 ```
 
-If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, or names an unknown command, is rejected with a 4xx status before it reaches Hark.
+If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type is rejected with a 4xx status before it reaches Hark. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error` message. If remote control was turned off while the request was arriving, it returns 503 with the error "Remote is off".
 
 ## Setting up a controller
 
@@ -103,7 +101,7 @@ If Hark couldn't pass the command on, it returns 500 with `"success": false` and
 
 1. Under Connections, add an OSC connection with the Hark computer's IP address as the host and 8000 as the send port.
 2. Give each button an OSC message with an address from the table above.
-3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`.
+3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
 
 ### Scripts
 
@@ -134,17 +132,18 @@ Or over HTTP from anything that can make a request:
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
+  -H "X-Hark-Key: YOUR_KEY" \
   -H "Content-Type: application/json" \
   -d '{"command":"theme","value":"Modern Light"}'
 ```
 
 ## When it doesn't work
 
-- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark shows the error there. Pick another port or close whatever is using it (`lsof -i :8000` on a Mac or Linux).
+- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark uses a free one instead and shows that port there. To get your own port back, close whatever is using it (`lsof -i :8000` on a Mac or Linux, `netstat -ano | findstr :8000` on Windows) and turn the server off and on.
 - Try from the Hark computer first, with `curl http://127.0.0.1:8080/api/v1/health`. If that works and another device can't connect, the firewall or the network is the problem.
 - Both devices must be on the same network. Guest Wi-Fi often blocks devices from seeing each other.
-- If commands show in the log but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
+- If commands show in the Remote Control page's list but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
 
 ## How it's built
 
-The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a Tokio UDP socket and HTTP uses axum. Both parse into the same `RemoteCommand` type, and the dispatcher sends each one to the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server every second through the `update_remote_status` command.
+The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a blocking std UDP socket on its own thread, and HTTP uses axum. Turning OSC off sends the socket an empty loopback packet to wake it at once, and a 1 second read timeout covers a wake that never arrives. Both parse into the same `RemoteCommand` type, and each one reaches the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server through the `update_remote_status` command whenever it changes.
