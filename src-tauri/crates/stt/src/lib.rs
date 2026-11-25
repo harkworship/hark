@@ -26,6 +26,7 @@ pub mod deepgram;
 pub mod error;
 pub mod keyterms;
 pub mod provider;
+pub mod quiet;
 mod rest;
 pub mod types;
 
@@ -38,6 +39,7 @@ pub use deepgram::DeepgramClient;
 pub use error::SttError;
 pub use keyterms::bible_keyterms;
 pub use provider::SttProvider;
+pub use quiet::Quiet;
 pub use types::{SttConfig, TranscriptEvent, Word};
 
 /// The level Whisper counts a frame as voice from. Quieter audio is mostly not transcribed,

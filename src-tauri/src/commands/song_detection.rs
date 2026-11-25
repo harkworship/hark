@@ -275,6 +275,26 @@ impl SessionSpotter {
         }
         self.spotter.spot_at(text, now)
     }
+
+    /// Whether `session` holds a call. A session that is not the current one holds nothing.
+    pub fn is_holding(&self, session: u64) -> bool {
+        session == self.session && self.spotter.is_holding()
+    }
+
+    /// Release what `session` held when the speaker trailed off and nothing
+    /// followed. A session that is not the current one releases nothing, and
+    /// never resets the spotter, so a late tick from a stopped session can't
+    /// touch the next one.
+    pub fn release_held(
+        &mut self,
+        session: u64,
+        now: std::time::Instant,
+    ) -> Vec<hark_detection::SongQuery> {
+        if session != self.session {
+            return Vec::new();
+        }
+        self.spotter.release_held(now)
+    }
 }
 
 impl Default for SessionSpotter {
@@ -297,12 +317,15 @@ pub fn resolve_queries(
 
     for query in queries {
         match query {
-            hark_detection::SongQuery::HymnNumber { number, snippet } => {
+            hark_detection::SongQuery::HymnNumber { number, snippet }
+            | hark_detection::SongQuery::HymnCard { number, snippet } => {
                 let Ok(Some(song)) = db.get_song_by_number(number_hymnal, i64::from(*number))
                 else {
                     continue;
                 };
-                let confidence = number_confidence();
+                // A card is a number that may not be whole yet, so it never queues.
+                let card = matches!(query, hark_detection::SongQuery::HymnCard { .. });
+                let confidence = if card { 0.75 } else { number_confidence() };
                 let auto_queued = confidence >= AUTO_QUEUE_THRESHOLD
                     && cooldown.allow_auto(&song.hymnal_slug, song.id);
                 if auto_queued {
@@ -663,7 +686,8 @@ mod tests {
         queries
             .iter()
             .filter_map(|q| match q {
-                hark_detection::SongQuery::HymnNumber { number, .. } => Some(*number),
+                hark_detection::SongQuery::HymnNumber { number, .. }
+                | hark_detection::SongQuery::HymnCard { number, .. } => Some(*number),
                 hark_detection::SongQuery::Title(_) => None,
             })
             .collect()
@@ -695,6 +719,53 @@ mod tests {
         assert_eq!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(200))), vec![86]);
     }
 
+    fn is_auto(queries: &[hark_detection::SongQuery], wanted: i32) -> bool {
+        queries.iter().any(|q| {
+            matches!(q, hark_detection::SongQuery::HymnNumber { number, .. } if *number == wanted)
+        })
+    }
+
+    #[test]
+    fn a_hymn_held_for_a_trailing_speaker_is_released_after_the_window() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        let first = spotter.spot_at(1, "Hymn 450, church", clock.at(0));
+        assert!(!is_auto(&first, 450));
+        assert!(spotter.release_held(1, clock.at(5_000)).is_empty());
+        let late = spotter.release_held(1, clock.at(11_000));
+        assert!(is_auto(&late, 450));
+        // It goes out once.
+        assert!(spotter.release_held(1, clock.at(12_000)).is_empty());
+    }
+
+    #[test]
+    fn a_stopped_session_releases_nothing_into_the_next() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(1, "Hymn 450, church", clock.at(0));
+        // Session 2 starts with a fresh spotter, so session 1's hold is gone.
+        spotter.spot_at(2, "welcome everyone", clock.at(2_000));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+        assert!(spotter.release_held(2, clock.at(12_000)).is_empty());
+    }
+
+    #[test]
+    fn an_older_session_cannot_release_the_current_hold() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(2, "Hymn 450, church", clock.at(0));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+        assert!(is_auto(&spotter.release_held(2, clock.at(11_500)), 450));
+    }
+
+    #[test]
+    fn a_hymn_held_by_an_open_correction_is_not_released_by_time() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(1, "Hymn 45, sorry, hymn", clock.at(0));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+    }
+
     // ── DB integration tests ─────────────────────────────────────────────────
 
     #[cfg(test)]
@@ -720,6 +791,16 @@ mod tests {
             assert!((r.confidence - 0.95).abs() < f64::EPSILON);
             assert!(r.auto_queued, "confidence 0.95 must set auto_queued");
             assert_eq!(r.source, "hymn-number");
+        }
+
+        #[test]
+        fn a_hymn_card_shows_but_never_auto_queues() {
+            let (db, _b, _u) = make_db();
+            let card = hark_detection::SongQuery::HymnCard { number: 1, snippet: "hymn 1".into() };
+            let mut cd = SongCooldown::new();
+            let results = resolve_queries(&db, "sda", &[card], &mut cd);
+            assert!((results[0].confidence - 0.75).abs() < f64::EPSILON);
+            assert!(!results[0].auto_queued);
         }
 
         /// A hymn lookup from a stopped session finishes after the next one

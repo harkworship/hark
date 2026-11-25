@@ -626,6 +626,8 @@ pub async fn start_transcription(
     // A Test mic session never touches it.
     if acts {
         reset_reading(app.state::<Mutex<ReadingMode>>().inner());
+        // A verse held from the last session must not be released into this one.
+        lock_or_recover(app.state::<Mutex<hark_detection::DirectDetector>>().inner()).reset();
     }
 
     let provider_name = provider.as_deref().unwrap_or("deepgram");
@@ -916,7 +918,9 @@ pub async fn start_transcription(
     let (semantic_tx, mut semantic_rx) = tokio::sync::mpsc::channel::<String>(4);
 
     // Direct detection and reading mode queue. Also non-blocking.
-    let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<String>(16);
+    // It carries fragments and hold releases in one queue, so a release is ordered after every
+    // fragment already queued.
+    let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<Detect>(16);
 
     // [DIAG] Counts sends and drops so we can tell when the detection workers
     // fall behind. Logged every 25 sends with the current queue depth.
@@ -959,16 +963,19 @@ pub async fn start_transcription(
         session,
     };
     tauri::async_runtime::spawn(async move {
-        while let Some(transcript) = detect_rx.recv().await {
+        while let Some(item) = detect_rx.recv().await {
             if !det_live.active.load(Ordering::SeqCst) {
                 break;
             }
             let app_clone = det_app.clone();
             let live = det_live.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let direct_found = run_direct_detection(&app_clone, &live, &transcript);
-                run_song_detection(&app_clone, &live, &transcript);
-                check_reading_mode(&app_clone, &live, &transcript, direct_found);
+            let _ = tokio::task::spawn_blocking(move || match item {
+                Detect::Fragment(transcript) => {
+                    let direct_found = run_direct_detection(&app_clone, &live, &transcript);
+                    run_song_detection(&app_clone, &live, &transcript);
+                    check_reading_mode(&app_clone, &live, &transcript, direct_found);
+                }
+                Detect::Release => release_held(&app_clone, &live),
             })
             .await;
         }
@@ -997,6 +1004,8 @@ pub async fn start_transcription(
         // needs no lock. Direct detection still runs on raw fragments. Only the
         // semantic path waits for full sentences.
         let mut sentence_buffer = hark_detection::SentenceBuffer::new();
+        // What the provider says about speech, so a tick lets go of a hold only in a quiet room.
+        let mut quiet = hark_stt::Quiet::default();
         let mut flush_interval =
             tokio::time::interval(std::time::Duration::from_secs(1));
         flush_interval.set_missed_tick_behavior(
@@ -1016,6 +1025,7 @@ pub async fn start_transcription(
                     if stopped && !lasting {
                         continue;
                     }
+                    quiet.note(&event, std::time::Instant::now());
                     match event {
                         TranscriptEvent::Partial { transcript, .. } => {
                             if !transcript.is_empty() {
@@ -1092,25 +1102,23 @@ pub async fn start_transcription(
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
-                                match detect_tx.try_send(transcript.clone()) {
-                                    Ok(()) => {
-                                        let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                        if n % 25 == 0 {
-                                            let depth = detect_tx.max_capacity() - detect_tx.capacity();
-                                            let dropped = detect_dropped_evt.load(Ordering::Relaxed);
-                                            log::info!(
-                                                "[QUEUE] detect_tx sent={n} dropped={dropped} depth={depth}/{}",
-                                                detect_tx.max_capacity()
-                                            );
-                                        }
-                                    }
-                                    Err(_) => {
-                                        let d = detect_dropped_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                        let sent = detect_sent_evt.load(Ordering::Relaxed);
-                                        log::warn!(
-                                            "[QUEUE] detect_tx DROPPED (consumer behind) sent={sent} dropped={d}"
+                                let now = std::time::Instant::now();
+                                if queue_fragment(&detect_tx, &transcript, &mut quiet, now) {
+                                    let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
+                                    if n % 25 == 0 {
+                                        let depth = detect_tx.max_capacity() - detect_tx.capacity();
+                                        let dropped = detect_dropped_evt.load(Ordering::Relaxed);
+                                        log::info!(
+                                            "[QUEUE] detect_tx sent={n} dropped={dropped} depth={depth}/{}",
+                                            detect_tx.max_capacity()
                                         );
                                     }
+                                } else {
+                                    let d = detect_dropped_evt.fetch_add(1, Ordering::Relaxed) + 1;
+                                    let sent = detect_sent_evt.load(Ordering::Relaxed);
+                                    log::warn!(
+                                        "[QUEUE] detect_tx DROPPED (consumer behind) sent={sent} dropped={d}"
+                                    );
                                 }
 
                                 // Semantic path: collect fragments into full sentences. A sentence flushes
@@ -1151,7 +1159,10 @@ pub async fn start_transcription(
                         TranscriptEvent::Late(message) => {
                             emit_tagged(&event_app, "stt_late", session, message);
                         }
-                        TranscriptEvent::UtteranceEnd => {}
+                        TranscriptEvent::UtteranceEnd
+                        | TranscriptEvent::Unheard
+                        | TranscriptEvent::Transcribing
+                        | TranscriptEvent::Transcribed => {}
                         TranscriptEvent::SpeechStarted => {
                             emit_tagged(&event_app, "stt_speech_started", session, ());
                         }
@@ -1168,6 +1179,12 @@ pub async fn start_transcription(
                     if !evt_active.load(Ordering::SeqCst) {
                         continue;
                     }
+                    // A real session lets go of an item held for a speaker who trailed
+                    // off, once the room is quiet. A Test mic session acts on nothing. The
+                    // release rides the detect queue behind any fragment already in it.
+                    let now = std::time::Instant::now();
+                    let held = || anything_held(&event_app, &evt_live);
+                    ask_release(acts, &quiet, now, held, &detect_tx);
                     // The buffer flushes on its own 3s silence timeout.
                     if let Some(sentence) = sentence_buffer.check_timeout() {
                         send_sentence(
@@ -1207,20 +1224,140 @@ fn emit_if_live<S: serde::Serialize + Clone>(app: &AppHandle, live: &Live, event
     }
 }
 
+/// What the detect worker is asked to do, in the order it was asked.
+enum Detect {
+    Fragment(String),
+    /// Let go of what was held for a speaker who trailed off.
+    Release,
+}
+
+/// How long after speech too short to read the tick lets nothing go. It is the detection
+/// crate's `parser::HOLD_LATE`, the longest a hold waits for the next fragment, so a hold made
+/// around the short sound has run out by the time the tick asks again. It stays a card.
+const UNHEARD_HOLD: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the tick asks for a release: in a real session, with the room quiet, no short
+/// speech dropped lately, and something held. The held check takes locks, so it comes last.
+fn release_due(
+    acts: bool,
+    quiet: &hark_stt::Quiet,
+    now: std::time::Instant,
+    held: impl FnOnce() -> bool,
+) -> bool {
+    acts && quiet.is_quiet(now) && !quiet.unheard_within(now, UNHEARD_HOLD) && held()
+}
+
+/// Queues a fragment for detection, and says whether it went in. A full queue drops it, and the
+/// words it held may have refused a hold, so the room counts as unheard and the tick lets
+/// nothing go for a while.
+fn queue_fragment(
+    detect_tx: &tokio::sync::mpsc::Sender<Detect>,
+    text: &str,
+    quiet: &mut hark_stt::Quiet,
+    now: std::time::Instant,
+) -> bool {
+    let sent = detect_tx.try_send(Detect::Fragment(text.to_string())).is_ok();
+    if !sent {
+        quiet.note(&TranscriptEvent::Unheard, now);
+    }
+    sent
+}
+
+/// The 1 s tick's side of a release: when it is due, asks the detect worker, down the queue the
+/// fragments use, so the release is read after every fragment sent before it.
+fn ask_release(
+    acts: bool,
+    quiet: &hark_stt::Quiet,
+    now: std::time::Instant,
+    held: impl FnOnce() -> bool,
+    detect_tx: &tokio::sync::mpsc::Sender<Detect>,
+) {
+    if release_due(acts, quiet, now, held) {
+        let _ = detect_tx.try_send(Detect::Release);
+    }
+}
+
+/// Whether the detector or the song spotter holds something for this session. With nothing
+/// held, a tick costs two locks and an Option check each.
+fn anything_held(app: &AppHandle, live: &Live) -> bool {
+    use super::song_detection::SessionSpotter;
+    use hark_detection::DirectDetector;
+
+    let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
+    if lock_or_recover(&detector_state).is_holding() {
+        return true;
+    }
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    let held = lock_or_recover(&spotter_state).is_holding(live.session);
+    held
+}
+
+/// Let go of an item held for a speaker who trailed off, once the hold window has passed with
+/// no new fragment. It runs on the detect worker, after every fragment queued before it, and
+/// goes out through the same emit path a fragment uses.
+fn release_held(app: &AppHandle, live: &Live) {
+    use super::song_detection::SessionSpotter;
+    use hark_detection::DirectDetector;
+
+    let now = std::time::Instant::now();
+    let t0 = now;
+    let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
+    let mut detector = lock_or_recover(&detector_state);
+    // Checked under the lock, as a fragment's detection is, so a release from a stopped
+    // session can't land in the next one.
+    let found = if live.active.load(Ordering::SeqCst) {
+        detector.release_held(now)
+    } else {
+        Vec::new()
+    };
+    drop(detector);
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    let mut spotter = lock_or_recover(&spotter_state);
+    let songs = if live.active.load(Ordering::SeqCst) {
+        spotter.release_held(live.session, now)
+    } else {
+        Vec::new()
+    };
+    drop(spotter);
+    if found.is_empty() && songs.is_empty() {
+        return;
+    }
+    emit_direct(app, live, found, "", t0);
+    emit_songs(app, live, &songs, "", t0);
+}
+
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
-#[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
 fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool {
-    use hark_detection::{DirectDetector, DetectionMerger};
+    use hark_detection::DirectDetector;
 
     let t0 = std::time::Instant::now();
     let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
     // lock_or_recover, so one panicked worker can't disable detection for good.
     let mut detector = lock_or_recover(&detector_state);
+    // Checked under the lock: a run from a stopped session that gets here after
+    // the next start's reset() must not arm a hold in the new session.
+    if !live.active.load(Ordering::SeqCst) {
+        return false;
+    }
     let direct_results = detector.detect(transcript);
     drop(detector); // Release immediately
+    emit_direct(app, live, direct_results, transcript, t0)
+}
+
+/// Merge, look up and emit direct detections. Fragments and the hold-release
+/// tick both come through here, so a release takes the same take path.
+#[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
+fn emit_direct(
+    app: &AppHandle,
+    live: &Live,
+    direct_results: Vec<hark_detection::Detection>,
+    transcript: &str,
+    t0: std::time::Instant,
+) -> bool {
+    use hark_detection::DetectionMerger;
 
     if direct_results.is_empty() {
         return false;
@@ -1325,6 +1462,18 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let mut spotter = lock_or_recover(&spotter_state);
     let queries = spotter.spot(live.session, transcript);
     drop(spotter);
+    emit_songs(app, live, &queries, transcript, t0);
+}
+
+/// Resolve spotted queries and emit them. Fragments and the hold-release tick
+/// both come through here.
+fn emit_songs(
+    app: &AppHandle,
+    live: &Live,
+    queries: &[hark_detection::SongQuery],
+    transcript: &str,
+    t0: std::time::Instant,
+) {
     if queries.is_empty() {
         return;
     }
@@ -1347,7 +1496,7 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(&db, &number_hymnal, &queries, &mut cooldown)
+        super::song_detection::resolve_queries(&db, &number_hymnal, queries, &mut cooldown)
     }; // cooldown guard drops here
 
     if results.is_empty() {
@@ -1887,10 +2036,17 @@ fn end_session(app_state: &AppState, active: &AtomicBool) -> Option<ActiveTransl
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
+    detector: State<'_, Mutex<hark_detection::DirectDetector>>,
     session: Option<u64>,
 ) -> ActiveTranslation {
     log::info!("Transcription stop requested");
-    stop_session(&mut lock_or_recover(&state), session)
+    let mut app_state = lock_or_recover(&state);
+    let reply = stop_session(&mut app_state, session);
+    // A verse held when the session stopped is not released into the next one.
+    if !app_state.stt_active.load(Ordering::SeqCst) {
+        lock_or_recover(&detector).reset();
+    }
+    reply
 }
 
 
@@ -2991,5 +3147,240 @@ mod tests {
         Reservation::new(&stt, &audio).keep();
         assert!(stt.load(Ordering::SeqCst));
         assert!(audio.load(Ordering::SeqCst));
+    }
+
+    // ── The quiet tick ───────────────────────────────────────────────────────
+
+    fn heard(text: &str) -> TranscriptEvent {
+        TranscriptEvent::Final {
+            transcript: text.into(),
+            words: vec![],
+            confidence: 0.9,
+            speech_final: true,
+        }
+    }
+
+    fn partial() -> TranscriptEvent {
+        TranscriptEvent::Partial { transcript: "we are".into(), words: vec![] }
+    }
+
+    /// Plays provider events and the 1 s tick the way the event task does, with the real
+    /// detector behind the same queue. Gives each auto-queue and when it went out, in ms.
+    fn play(steps: &[(u64, TranscriptEvent)], until_ms: u64) -> Vec<(u64, String)> {
+        use hark_detection::{DetectionMerger, DirectDetector};
+
+        let t0 = std::time::Instant::now();
+        let mut detector = DirectDetector::new();
+        let mut merger = DetectionMerger::new();
+        merger.set_cooldown_ms(0);
+        let mut quiet = hark_stt::Quiet::default();
+        // The same queue the worker reads, and the same tick call.
+        let (queue, mut worker) = tokio::sync::mpsc::channel::<Detect>(16);
+        let mut autos = Vec::new();
+        for ms in (0..=until_ms).step_by(100) {
+            let now = t0 + Duration::from_millis(ms);
+            for (_, event) in steps.iter().filter(|(at, _)| *at == ms) {
+                quiet.note(event, now);
+                if let TranscriptEvent::Final { transcript, .. } = event {
+                    queue.try_send(Detect::Fragment(transcript.clone())).unwrap();
+                }
+            }
+            let holding = detector.is_holding();
+            if ms % 1000 == 0 {
+                ask_release(true, &quiet, now, || holding, &queue);
+            }
+            while let Ok(item) = worker.try_recv() {
+                let found = match item {
+                    Detect::Fragment(text) => detector.detect_at(&text, now),
+                    Detect::Release => detector.release_held(now),
+                };
+                for merged in merger.merge(found, vec![]).into_iter().filter(|m| m.auto_queued) {
+                    let verse = &merged.detection.verse_ref;
+                    let (book, chapter) = (&verse.book_name, verse.chapter);
+                    let said = format!("{book} {chapter}:{}", verse.verse_start);
+                    autos.push((ms, said));
+                }
+            }
+        }
+        autos
+    }
+
+    /// Whisper's events for one decoded chunk: it is announced when the VAD cuts it at `cut`,
+    /// and its text comes back at `back`, both in ms from the start.
+    fn whisper_chunk(cut: u64, back: u64, text: &str) -> Vec<(u64, TranscriptEvent)> {
+        vec![
+            (cut, TranscriptEvent::Transcribing),
+            (back, heard(text)),
+            (back, TranscriptEvent::Transcribed),
+        ]
+    }
+
+    /// The last chunk of a speech that ended at `end`. Real Whisper sends `UtteranceEnd` after
+    /// the decode, once the text and `Transcribed` are out.
+    fn whisper_speech(end: u64, back: u64, text: &str) -> Vec<(u64, TranscriptEvent)> {
+        let mut events = whisper_chunk(end, back, text);
+        events.push((back, TranscriptEvent::UtteranceEnd));
+        events
+    }
+
+    #[test]
+    fn whisper_continuous_speech_keeps_the_card_until_the_next_final_lands() {
+        // The first Final lands at 2 s, and the speaker never pauses, so there is no utterance
+        // end in between. The next 5.2 s chunk fills at 6.3 s. On a slow laptop its Final comes
+        // at 13.5 s, after the 12 s tick that would release.
+        let mut steps = vec![(0, TranscriptEvent::SpeechStarted)];
+        steps.extend(whisper_chunk(1_000, 2_000, "Turn to John 3:16, church,"));
+        steps.push((1_100, TranscriptEvent::SpeechStarted));
+        let next = "we are not reading it now, first let me tell you a story";
+        steps.extend(whisper_chunk(6_300, 13_500, next));
+        assert_eq!(play(&steps, 20_000), vec![]);
+    }
+
+    #[test]
+    fn deepgram_continuous_speech_keeps_the_card_until_the_next_final_lands() {
+        let mut steps = vec![(0, TranscriptEvent::SpeechStarted)];
+        steps.push((2_000, heard("Turn to John 3:16, church,")));
+        // Partials keep coming while the speaker goes on, with no utterance end.
+        steps.extend((3..=13).map(|s| (s * 1_000, partial())));
+        steps.push((13_500, heard("we are not reading it now, first let me tell you a story")));
+        steps.push((14_500, TranscriptEvent::UtteranceEnd));
+        assert_eq!(play(&steps, 20_000), vec![]);
+    }
+
+    #[test]
+    fn a_transcription_still_running_at_the_tick_holds_the_release() {
+        // "sorry, Romans 8:38" ended at 9 s, and its text comes back at 11.2 s.
+        let mut steps = whisper_speech(500, 1_000, "Turn to Romans 8:28,");
+        steps.extend(whisper_speech(9_000, 11_200, "sorry, Romans 8:38"));
+        let autos = play(&steps, 20_000);
+        assert!(!autos.iter().any(|(_, said)| said == "Romans 8:28"), "{autos:?}");
+    }
+
+    /// Whisper's events for speech too short to read, ending at `end` ms.
+    fn short_speech(end: u64) -> Vec<(u64, TranscriptEvent)> {
+        vec![(end, TranscriptEvent::Unheard), (end, TranscriptEvent::UtteranceEnd)]
+    }
+
+    #[test]
+    fn short_unheard_speech_after_a_hold_keeps_it_a_card() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.extend(short_speech(2_000));
+        assert_eq!(play(&steps, 30_000), vec![]);
+    }
+
+    #[test]
+    fn a_hold_over_a_short_sound_is_never_released_by_time() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.extend(short_speech(1_500));
+        // The tick is due again once the unheard window is over, but the hold has run out.
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::Unheard, std::time::Instant::now());
+        let t0 = std::time::Instant::now();
+        assert!(!release_due(true, &quiet, t0 + Duration::from_secs(10), || true));
+        assert!(release_due(true, &quiet, t0 + Duration::from_secs(22), || true));
+        assert_eq!(play(&steps, 22_000), vec![]);
+        assert_eq!(play(&steps, 60_000), vec![]);
+    }
+
+    #[test]
+    fn a_fragment_dropped_by_a_full_queue_keeps_the_hold_a_card() {
+        let (queue, mut worker) = tokio::sync::mpsc::channel::<Detect>(1);
+        let mut quiet = hark_stt::Quiet::default();
+        let t0 = std::time::Instant::now();
+        let later = t0 + Duration::from_secs(10);
+        assert!(queue_fragment(&queue, "Turn to John 3:16,", &mut quiet, t0));
+        assert!(!quiet.unheard_within(t0, UNHEARD_HOLD));
+        // The worker is behind, so "no, not 3:16" is dropped. It may have refused the hold.
+        assert!(!queue_fragment(&queue, "no, not 3:16", &mut quiet, t0));
+        assert!(quiet.unheard_within(later, UNHEARD_HOLD));
+        assert!(!release_due(true, &quiet, later, || true));
+        // The hold has run out by the time the window is over.
+        assert!(release_due(true, &quiet, t0 + Duration::from_secs(40), || true));
+        assert!(matches!(worker.try_recv(), Ok(Detect::Fragment(_))));
+    }
+
+    #[test]
+    fn without_unheard_speech_the_same_hold_still_releases() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.push((2_000, TranscriptEvent::UtteranceEnd));
+        let autos = play(&steps, 30_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+    }
+
+    #[test]
+    fn unheard_speech_from_before_the_hold_window_does_not_stop_the_release() {
+        let mut steps = short_speech(0);
+        steps.extend(whisper_speech(25_500, 26_000, "Turn to John 3:16, church,"));
+        let autos = play(&steps, 60_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+    }
+
+    #[test]
+    fn a_quiet_room_releases_about_ten_seconds_after_the_hold() {
+        let whisper = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        let deepgram = vec![
+            (0, TranscriptEvent::SpeechStarted),
+            (1_000, heard("Turn to John 3:16, church,")),
+            (2_000, TranscriptEvent::UtteranceEnd),
+        ];
+        for steps in [whisper, deepgram] {
+            let autos = play(&steps, 20_000);
+            assert_eq!(autos.len(), 1, "{autos:?}");
+            let (at, said) = &autos[0];
+            assert_eq!(said, "John 3:16");
+            assert!((11_000..=13_000).contains(at), "released at {at} ms");
+        }
+    }
+
+    #[test]
+    fn speech_after_the_hold_keeps_it_a_card_until_the_room_is_quiet_again() {
+        let steps = vec![
+            (1_000, heard("Turn to John 3:16, church,")),
+            (2_000, TranscriptEvent::UtteranceEnd),
+            // The speaker starts again at 9 s and stops at 14 s with no words heard.
+            (9_000, TranscriptEvent::SpeechStarted),
+            (14_000, TranscriptEvent::UtteranceEnd),
+        ];
+        let autos = play(&steps, 40_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+        assert!(autos[0].0 >= 16_000, "released at {} ms, mid-speech", autos[0].0);
+        // Speech that never ends keeps it a card past the late limit.
+        let autos = play(&steps[..3], 40_000);
+        assert!(autos.is_empty(), "{autos:?}");
+    }
+
+    #[test]
+    fn the_tick_asks_for_a_release_only_in_a_real_quiet_session_with_something_held() {
+        let t0 = std::time::Instant::now();
+        let later = t0 + Duration::from_secs(30);
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::UtteranceEnd, t0);
+        assert!(release_due(true, &quiet, later, || true));
+        // A Test mic acts on nothing.
+        assert!(!release_due(false, &quiet, later, || true));
+        // With nothing held there is nothing to ask for.
+        assert!(!release_due(true, &quiet, later, || false));
+        // The held check takes locks, so it is not made while the room is loud.
+        quiet.note(&TranscriptEvent::SpeechStarted, later);
+        assert!(!release_due(true, &quiet, later, || panic!("locked while speech goes on")));
+    }
+
+    #[test]
+    fn a_due_tick_queues_its_release_behind_the_fragments_already_waiting() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Detect>(16);
+        tx.try_send(Detect::Fragment("one".into())).unwrap();
+        tx.try_send(Detect::Fragment("two".into())).unwrap();
+        let t0 = std::time::Instant::now();
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::UtteranceEnd, t0);
+        let later = t0 + Duration::from_secs(30);
+        ask_release(true, &quiet, later, || true, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Detect::Fragment(text)) if text == "one"));
+        assert!(matches!(rx.try_recv(), Ok(Detect::Fragment(text)) if text == "two"));
+        assert!(matches!(rx.try_recv(), Ok(Detect::Release)));
+        // Not due: nothing is queued at all.
+        ask_release(true, &quiet, later, || false, &tx);
+        ask_release(false, &quiet, later, || true, &tx);
+        assert!(rx.try_recv().is_err());
     }
 }

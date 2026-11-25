@@ -16,6 +16,7 @@ use whisper_rs::{
 };
 
 use crate::error::SttError;
+use crate::quiet::{begin, deliver};
 use crate::types::{TranscriptEvent, Word};
 use chunks::{Chunks, VOICE_RMS};
 
@@ -247,10 +248,11 @@ impl WhisperProvider {
         // `next_chunk` ends only once the queue is closed and empty, so chunks still
         // queued when listening stops are decoded, unless a new session is waiting.
         while let Some(chunk) = next_chunk(queued, slot) {
-            decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
-            if chunk.speech_final {
-                let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
+            // An empty chunk only closes the utterance, behind whatever was queued before it.
+            if !chunk.samples.is_empty() {
+                decoder.decode(&chunk.samples, chunk.start_ms, chunk.speech_final);
             }
+            queued.end_utterance(events, chunk.speech_final);
         }
         let _ = events.blocking_send(TranscriptEvent::Disconnected);
         Ok(())
@@ -383,6 +385,20 @@ struct WorkQueue {
     skipped: AtomicUsize,
     /// Samples the loading bound dropped. The loading notice tells them if the model comes up.
     unloaded: AtomicUsize,
+    /// Whether the VAD is inside speech right now. It is set when speech starts and cleared
+    /// when it ends or the audio has a gap, so the worker can tell a final chunk that closes
+    /// the last utterance from one decoded while the next is already being said.
+    in_speech: AtomicBool,
+}
+
+impl WorkQueue {
+    /// Closes the room's utterance after a decoded chunk, unless the VAD is already in the next
+    /// one: that one's own final chunk closes it, so a timed release cannot fire mid-speech.
+    fn end_utterance(&self, events: &mpsc::Sender<TranscriptEvent>, speech_final: bool) {
+        if speech_final && !self.in_speech.load(Ordering::Acquire) {
+            let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -536,6 +552,16 @@ impl DecodeQueue<'_> {
         }
     }
 
+    /// Closes an utterance whose last cut held no speech. The empty chunk is never decoded,
+    /// but it waits behind any final chunk still queued, so `UtteranceEnd` stays in order.
+    /// It holds no audio, so it never pushes a real chunk out.
+    fn push_end(&mut self) {
+        if self.ready.load(Ordering::Acquire) {
+            let end = DecodeChunk { samples: Vec::new(), start_ms: 0, speech_final: true };
+            self.work.push(end, Limit::Chunks(usize::MAX));
+        }
+    }
+
     /// The chunk still being built when listening stops. It joins the queue even when
     /// it is full, so the last words are never the ones skipped.
     fn push_last(&mut self, samples: Vec<f32>, start_ms: u64) {
@@ -557,9 +583,13 @@ async fn collect(
     events: &mpsc::Sender<TranscriptEvent>,
     ready: &AtomicBool,
 ) -> bool {
+    let shared = work.clone();
     let mut queue = DecodeQueue::new(work, events, ready);
     let mut vad = Vad::new(VadConfig { voice_rms: VOICE_RMS, ..VadConfig::default() });
     let mut next_ms = None;
+    // Speech began and the room has not been told: the model was still loading, or the
+    // channel was full. It is tried again on each frame until it fits or the speech ends.
+    let mut untold = false;
     loop {
         let frame = tokio::select! {
             frame = audio.recv() => frame,
@@ -567,17 +597,34 @@ async fn collect(
         };
         let Some(frame) = frame else { break };
         if next_ms.is_some_and(|expected| frame.timestamp_ms != expected) {
-            chunks.cut(true, |samples, ms| queue.push(samples, ms, true));
+            if !chunks.cut(true, |samples, ms| queue.push(samples, ms, true)) {
+                queue.push_end();
+            }
             vad.reset();
+            shared.in_speech.store(false, Ordering::Release);
+            untold = false;
         }
         next_ms = Some(frame.timestamp_ms + FRAME_MS);
         let transition = vad.process(frame, |frame, rms| chunks.push(frame, rms));
-        if transition == Some(VadTransition::SpeechStarted) && ready.load(Ordering::Acquire) {
-            let _ = events.try_send(TranscriptEvent::SpeechStarted);
+        if transition == Some(VadTransition::SpeechStarted) {
+            shared.in_speech.store(true, Ordering::Release);
+            untold = true;
         }
         let end = transition == Some(VadTransition::SpeechEnded);
-        chunks.cut(end, |samples, ms| queue.push(samples, ms, end));
+        if end {
+            shared.in_speech.store(false, Ordering::Release);
+            untold = false;
+        }
+        if untold && ready.load(Ordering::Acquire) {
+            untold = events.try_send(TranscriptEvent::SpeechStarted).is_err();
+        }
+        let decoded = chunks.cut(end, |samples, ms| queue.push(samples, ms, end));
+        if end && !decoded {
+            // The last cut was only silence, so no final chunk will close the utterance.
+            queue.push_end();
+        }
     }
+    shared.in_speech.store(false, Ordering::Release);
     let mut last = None;
     chunks.cut(true, |samples, ms| last = Some((samples.to_vec(), ms)));
     if let Some((samples, ms)) = last {
@@ -613,6 +660,7 @@ impl Decoder<'_> {
         // On turbo q8 it read the same words as full context and ran about 3.5x faster.
         params.set_audio_ctx(self.audio_ctx);
 
+        begin(self.events);
         let start = Instant::now();
         let result = self.state.full(params, samples);
         if let Err(error) = result {
@@ -620,6 +668,7 @@ impl Decoder<'_> {
             let _ = self.events.blocking_send(TranscriptEvent::Error(format!(
                 "Whisper inference error: {error}"
             )));
+            deliver(None, speech_final, self.events);
             return;
         }
         let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
@@ -629,14 +678,7 @@ impl Decoder<'_> {
             "[Whisper] Transcribed {seconds:.1}s audio in {:.1?}: \"{text}\"",
             start.elapsed()
         );
-        if !text.is_empty() {
-            let _ = self.events.blocking_send(TranscriptEvent::Final {
-                transcript: text,
-                words,
-                confidence,
-                speech_final,
-            });
-        }
+        deliver(Some((text, words, confidence)), speech_final, self.events);
     }
 }
 
@@ -698,6 +740,121 @@ mod tests {
             "{result:?}"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_utterance_end_waits_for_the_speech_that_is_still_going() {
+        let queue = WorkQueue::default();
+        let (tx, mut rx) = mpsc::channel(4);
+        // A ended and B began; now A's final chunk is decoded.
+        queue.in_speech.store(true, Ordering::Release);
+        queue.end_utterance(&tx, true);
+        assert!(rx.try_recv().is_err(), "B is still being said");
+        // A chunk of B that is not final closes nothing either.
+        queue.end_utterance(&tx, false);
+        assert!(rx.try_recv().is_err());
+        // B ended, and its final chunk is decoded.
+        queue.in_speech.store(false, Ordering::Release);
+        queue.end_utterance(&tx, true);
+        assert!(matches!(rx.try_recv(), Ok(TranscriptEvent::UtteranceEnd)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn speech_that_ends_on_a_silent_cut_still_closes_the_utterance() {
+        let (audio_tx, mut audio_rx) = mpsc::channel(512);
+        let (events, _rx) = mpsc::channel(16);
+        let work = Arc::new(WorkQueue::default());
+        let ready = AtomicBool::new(true);
+        // Speech fills one forced cut exactly, then silence runs until the VAD ends it.
+        for index in 0..400 {
+            audio_tx.try_send(frame(index, if index < 260 { 0.1 } else { 0.0 })).unwrap();
+        }
+        drop(audio_tx);
+        collect(&mut audio_rx, &mut Chunks::new(), work.clone(), &events, &ready).await;
+        work.close();
+        let chunks: Vec<DecodeChunk> = std::iter::from_fn(|| work.next()).collect();
+        let last = chunks.last().expect("nothing was queued");
+        assert!(last.speech_final && last.samples.is_empty(), "no closing chunk was queued");
+        assert!(chunks[..chunks.len() - 1].iter().all(|chunk| !chunk.samples.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn the_closing_chunk_never_pushes_a_queued_chunk_out() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, _heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        work.push(chunk(1), Limit::Chunks(QUEUED_CHUNKS));
+        work.push(chunk(2), Limit::Chunks(QUEUED_CHUNKS));
+        DecodeQueue::new(work.clone(), &events, &ready).push_end();
+        work.close();
+        let queued: Vec<DecodeChunk> = std::iter::from_fn(|| work.next()).collect();
+        let starts: Vec<u64> = queued.iter().map(|chunk| chunk.start_ms).collect();
+        assert_eq!(starts, [1, 2, 0]);
+        assert!(queued[2].samples.is_empty() && queued[2].speech_final);
+    }
+
+    #[tokio::test]
+    async fn the_vad_tells_the_worker_when_speech_is_going() {
+        let (audio_tx, mut audio_rx) = mpsc::channel(256);
+        let (events, _rx) = mpsc::channel(16);
+        let work = Arc::new(WorkQueue::default());
+        let ready = AtomicBool::new(true);
+        for index in 0..100 {
+            audio_tx.try_send(frame(index, 0.1)).unwrap();
+        }
+        drop(audio_tx);
+        // The audio closes inside speech, and the last chunk then closes it.
+        collect(&mut audio_rx, &mut Chunks::new(), work.clone(), &events, &ready).await;
+        assert!(!work.in_speech.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn speech_that_began_while_the_model_loaded_is_told_once_it_is_up() {
+        let (audio_tx, mut audio_rx) = mpsc::channel(256);
+        let (events, mut heard) = mpsc::channel(16);
+        let ready = AtomicBool::new(false);
+        let model = &ready;
+        let feeder = async move {
+            for index in 0..60 {
+                audio_tx.send(frame(index, 0.1)).await.unwrap();
+                tokio::task::yield_now().await;
+                if index == 30 {
+                    model.store(true, Ordering::Release);
+                }
+            }
+        };
+        let work = Arc::new(WorkQueue::default());
+        let mut chunks = Chunks::new();
+        tokio::join!(collect(&mut audio_rx, &mut chunks, work, &events, &ready), feeder);
+        assert!(matches!(heard.try_recv(), Ok(TranscriptEvent::SpeechStarted)));
+        assert!(!matches!(heard.try_recv(), Ok(TranscriptEvent::SpeechStarted)));
+    }
+
+    #[tokio::test]
+    async fn a_speech_start_that_met_a_full_channel_is_sent_on_the_next_frame() {
+        let (audio_tx, mut audio_rx) = mpsc::channel(256);
+        let (events, mut heard) = mpsc::channel(1);
+        events.try_send(TranscriptEvent::UtteranceEnd).unwrap();
+        let ready = AtomicBool::new(true);
+        let feeder = async move {
+            for index in 0..60 {
+                audio_tx.send(frame(index, 0.1)).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        };
+        let work = Arc::new(WorkQueue::default());
+        let drain = async {
+            // Speech has started by now, and its first notice met the full channel.
+            for _ in 0..30 {
+                tokio::task::yield_now().await;
+            }
+            assert!(matches!(heard.recv().await, Some(TranscriptEvent::UtteranceEnd)));
+            let later = tokio::time::timeout(Duration::from_secs(2), heard.recv()).await;
+            assert!(matches!(later, Ok(Some(TranscriptEvent::SpeechStarted))), "{later:?}");
+        };
+        let mut chunks = Chunks::new();
+        tokio::join!(collect(&mut audio_rx, &mut chunks, work, &events, &ready), feeder, drain);
     }
 
     #[test]

@@ -711,7 +711,13 @@ impl Session<'_> {
                     self.link.start_check(verdict).await?;
                 }
                 result = &mut connecting => match result {
-                    Ok(socket) => return Ok(Some(socket)),
+                    Ok(socket) => {
+                        // The socket takes this batch's frames, so its answer never comes.
+                        if on_rest.take().is_some() {
+                            events.send(TranscriptEvent::Transcribed).await.map_err(send_error)?;
+                        }
+                        return Ok(Some(socket));
+                    }
                     Err(error) => {
                         self.trouble(&error, true).await?;
                         let delay = self.next_delay(false);
@@ -725,7 +731,11 @@ impl Session<'_> {
                 },
                 frame = audio.recv() => {
                     let Some(frame) = frame else {
+                        let out = on_rest.is_some();
                         self.finish_on_rest(on_rest.take()).await;
+                        if out {
+                            let _ = events.send(TranscriptEvent::Transcribed).await;
+                        }
                         return Ok(None);
                     };
                     if self.held.push(frame) {
@@ -758,11 +768,15 @@ impl Session<'_> {
                             rest_after = Instant::now() + self.pace.scale(REST_RETRY);
                         }
                     }
+                    // Every batch closes its count, after the final it brought, so the room
+                    // never reads quiet while a final is still on its way.
+                    events.send(TranscriptEvent::Transcribed).await.map_err(send_error)?;
                 }
             }
             if on_rest.is_none() && self.held.len() >= REST_FRAMES && Instant::now() >= rest_after {
                 let count = quiet_cut(&self.held.frames);
                 let batch = pcm(self.held.frames.iter().take(count));
+                events.send(TranscriptEvent::Transcribing).await.map_err(send_error)?;
                 on_rest = Some((Box::pin(rest.transcribe(batch)), count));
             }
         }

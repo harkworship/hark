@@ -7,10 +7,10 @@
 //! - Vector hits keep their cosine similarity.
 //! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
 
-use std::cmp::Ordering;
-
 use hark_bible::{significant_word_count, FtsTier, TieredBm25Result};
 
+pub use crate::merger::{AGREEMENT_BOOST, BOOST_CAP};
+use crate::merger::rank;
 use crate::types::{Detection, DetectionSource, VerseRef};
 
 /// Confidence for a phrase-tier hit with at least [`QUOTE_LONG_MIN_WORDS`]
@@ -40,23 +40,6 @@ pub const AND_SINGLE_CONFIDENCE: f64 = 0.60;
 /// below any real difference in relevance.
 const AND_SPREAD_EPSILON: f64 = 1e-9;
 
-/// Boost applied when FTS5 and vector agree on the same verse.
-pub const AGREEMENT_BOOST: f64 = 0.08;
-
-/// Confidence ceiling after the agreement boost.
-pub const BOOST_CAP: f64 = 0.95;
-
-/// Compares book, chapter and `verse_start`, ignoring `verse_end`.
-///
-/// Every ref on this path is a single verse with `verse_end: None`, because
-/// FTS rows are single verses and `SemanticDetector` emits single verses.
-/// If ranges ever reach this function, it needs to compare them too.
-fn same_verse(a: &VerseRef, b: &VerseRef) -> bool {
-    a.book_number == b.book_number
-        && a.chapter == b.chapter
-        && a.verse_start == b.verse_start
-}
-
 /// Combines FTS5 results with vector detections.
 ///
 /// The caller must resolve `verse_ref` on each vector detection. Entries with
@@ -71,13 +54,11 @@ pub fn combine_semantic(
 ) -> Vec<Detection> {
     // BM25 ranks are negative, and more negative means more relevant. Scale
     // over this query's AND results only.
-    let and_ranks: Vec<f64> = fts
+    let (best, worst) = fts
         .iter()
         .filter(|r| r.tier == FtsTier::And)
         .map(|r| r.rank)
-        .collect();
-    let best = and_ranks.iter().copied().fold(f64::INFINITY, f64::min);
-    let worst = and_ranks.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(best, worst), rank| (best.min(rank), worst.max(rank)));
     let and_spread = worst - best;
 
     let quote_confidence = if significant_word_count(query) >= QUOTE_LONG_MIN_WORDS {
@@ -91,7 +72,7 @@ pub fn combine_semantic(
         let confidence = match r.tier {
             FtsTier::Phrase => quote_confidence,
             FtsTier::And => {
-                if and_ranks.len() <= 1 || and_spread < AND_SPREAD_EPSILON {
+                if and_spread < AND_SPREAD_EPSILON {
                     AND_SINGLE_CONFIDENCE
                 } else {
                     AND_MIN_CONFIDENCE
@@ -117,23 +98,8 @@ pub fn combine_semantic(
         });
     }
 
-    // A vector hit on a verse FTS already found boosts it. Others are appended.
-    for v in vector {
-        if v.verse_ref.book_number == 0 {
-            continue; // caller couldn't resolve the verse_id, so it can't be shown
-        }
-        if let Some(existing) = out.iter_mut().find(|d| same_verse(&d.verse_ref, &v.verse_ref)) {
-            existing.confidence =
-                (existing.confidence.max(v.confidence) + AGREEMENT_BOOST).min(BOOST_CAP);
-            if existing.verse_id.is_none() {
-                existing.verse_id = v.verse_id;
-            }
-        } else {
-            out.push(v);
-        }
-    }
-
-    out.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(Ordering::Equal));
+    out.extend(vector.into_iter().filter(|detection| detection.verse_ref.book_number > 0));
+    rank(&mut out);
     out
 }
 
@@ -298,6 +264,15 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert!((out[0].confidence - 0.63).abs() < f64::EPSILON);
         assert!(matches!(out[0].source, DetectionSource::Semantic { .. }));
+    }
+
+    #[test]
+    fn multiple_vector_hits_only_boost_one_quote_once() {
+        let fts_results = [fts(FtsTier::Phrase, -2.0, 43, 3, 16)];
+        let vector = vec![vector_detection(43, 3, 16, 0.65), vector_detection(43, 3, 16, 0.80)];
+        let out = combine_semantic("for God so loved the world", &fts_results, vector, 0);
+        assert_eq!(out.len(), 1);
+        assert!((out[0].confidence - 0.88).abs() < 1e-9);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use crate::direct::parser::parse_spoken_number;
+use crate::direct::parser::number_prefix;
 
 /// Reading mode pauses after this many milliseconds without a verse match.
 /// The verses stay loaded so it can pick up again.
@@ -548,22 +548,7 @@ fn extract_verse_number(text: &str) -> Option<i32> {
 /// Parses a digit or spoken number at the start of `text`. Accepts 1 to 176,
 /// the most verses in any chapter.
 fn parse_number_token(text: &str) -> Option<i32> {
-    let trimmed = text.trim_end_matches(['.', ',', '?', '!']);
-    let token: String = trimmed.chars().take_while(|c| c.is_alphanumeric()).collect();
-    if let Ok(n) = token.parse::<i32>() {
-        if n > 0 && n <= 176 {
-            return Some(n);
-        }
-    }
-    let word: String = trimmed.chars().take_while(|c| c.is_alphabetic()).collect();
-    if !word.is_empty() {
-        if let Some(n) = parse_spoken_number(&word) {
-            if n > 0 && n <= 176 {
-                return Some(n);
-            }
-        }
-    }
-    None
+    number_prefix(text).map(|(number, _)| number).filter(|number| (1..=176).contains(number))
 }
 
 /// Reads a chapter and optional verse. "chapter 3" gives `(3, None)`.
@@ -607,37 +592,7 @@ fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)> {
 /// Parses a number at the start of `text` and returns it with the rest of
 /// the text.
 fn parse_number_and_rest(text: &str) -> Option<(i32, &str)> {
-    let trimmed = text.trim_start();
-
-    if let Some(captures) = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<i32>().ok() {
-        let consumed_len = trimmed.chars().take_while(|c| c.is_ascii_digit()).count();
-        return Some((captures, &trimmed[consumed_len..]));
-    }
-
-    let first_word = trimmed.split_whitespace().next()?;
-    let clean_word: String = first_word.chars().filter(|c| c.is_alphabetic()).collect();
-    if let Some(num) = parse_spoken_number(&clean_word) {
-        let rest = &trimmed[first_word.len()..];
-
-        // Join compounds like "thirty two".
-        if num >= 20 && num % 10 == 0 {
-            let rest_trimmed = rest.trim_start();
-            if let Some(second_word) = rest_trimmed.split_whitespace().next() {
-                let clean_second: String = second_word.chars().filter(|c| c.is_alphabetic()).collect();
-                if let Some(ones) = parse_spoken_number(&clean_second) {
-                    if (1..=9).contains(&ones) {
-                        let combined = num + ones;
-                        let rest_after_second = &rest_trimmed[second_word.len()..];
-                        return Some((combined, rest_after_second));
-                    }
-                }
-            }
-        }
-
-        return Some((num, rest));
-    }
-
-    None
+    number_prefix(text)
 }
 
 /// Lowercase words of `text` with punctuation removed, except apostrophes.
@@ -759,6 +714,11 @@ mod tests {
         assert_eq!(extract_verse_number("give me verse nine"), Some(9));
         assert_eq!(extract_verse_number("go to verse 4"), Some(4));
         assert_eq!(extract_verse_number("let's go to verse twenty"), Some(20));
+    }
+
+    #[test]
+    fn spoken_verse_keeps_both_halves_of_a_compound() {
+        assert_eq!(extract_verse_number("now verse thirty-three"), Some(33));
     }
 
     #[test]

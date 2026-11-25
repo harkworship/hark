@@ -136,7 +136,136 @@
       "name": "ordinal does not leak past an intervening full reference",
       "category": "negative/ordinal-trap",
       "fragments": ["turn with me to second", "John 3:16 is the gospel", "Corinthians 5 17 we also love"],
-      "expect": [{ "after_fragment": 1, "ref": "John 3:16" }]
-    }
-  ]
+      "expect": [{ "after_fragment": 1, "ref": "John 3:16", "auto": true }]
+    },
+    {
+      "name": "song number then verse is a song",
+      "category": "negative/song-not-book",
+      "fragments": ["Let's sing song 3, verse 2"],
+      "expect": []
+    },
+    {
+      "name": "song as a favourite",
+      "category": "negative/song-not-book",
+      "fragments": ["the song 3 verse 2 is my favourite"],
+      "expect": []
+    },
+    {
+      "name": "sing in the previous fragment",
+      "category": "negative/song-not-book",
+      "fragments": ["Let us sing", "song 2 verse 1"],
+      "expect": []
+    },
+    {
+      "name": "sang song with a verse",
+      "category": "negative/song-not-book",
+      "fragments": ["we sang song 4 verse 3 last week"],
+      "expect": []
+    },
+    {
+      "name": "songs lowercase with a number",
+      "category": "negative/song-not-book",
+      "fragments": ["the songs 2 verse 1 were short"],
+      "expect": []
+    },
+    {
+      "name": "ushers numbers counted out",
+      "category": "negative/numbers-not-book",
+      "fragments": ["ushers numbers 1, 2 and 3 please come forward"],
+      "expect": []
+    },
+    {
+      "name": "winning numbers",
+      "category": "negative/numbers-not-book",
+      "fragments": ["the winning numbers 7 12 and 20"],
+      "expect": []
+    },
+    {
+      "name": "raffle numbers",
+      "category": "negative/numbers-not-book",
+      "fragments": ["the raffle numbers 4 15 and 22 are posted"],
+      "expect": []
+    },
+    {
+      "name": "name then a clock time, John",
+      "category": "negative/name-then-time",
+      "fragments": ["John, 7:30 works for me"],
+      "expect": [{ "after_fragment": 0, "ref": "John 7:30", "auto": false }]
+    },
+    {
+      "name": "name then a clock time, Mark",
+      "category": "negative/name-then-time",
+      "fragments": ["Mark, 9:45 please"],
+      "expect": [{ "after_fragment": 0, "ref": "Mark 9:45", "auto": false }]
+    },
+    {
+      "name": "name then a clock time, Luke",
+      "category": "negative/name-then-time",
+      "fragments": ["Luke, 8:15 is fine for the choir"],
+      "expect": [{ "after_fragment": 0, "ref": "Luke 8:15", "auto": false }]
+    },
+    {
+      "name": "according to John with no reference",
+      "category": "negative/according-to",
+      "fragments": ["according to John, he was late"],
+      "expect": []
+    },
+    {
+      "name": "according to Mark with talk",
+      "category": "negative/according-to",
+      "fragments": ["according to Mark, the bus leaves early"],
+      "expect": []
+    },
+    {
+      "name": "sentence-capital Numbers counted out",
+      "category": "negative/sentence-capital",
+      "fragments": ["Numbers 1, 2 and 3 please come forward"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 1:2-3", "auto": false }]
+    },
+    {
+      "name": "sentence-capital Numbers after a full stop",
+      "category": "negative/sentence-capital",
+      "fragments": ["Amen. Numbers 1, 2 and 3 please come forward"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 1:2-3", "auto": false }]
+    },
+    {
+      "name": "sentence-capital Song with a number",
+      "category": "negative/sentence-capital",
+      "fragments": ["Song 3, verse 2"],
+      "expect": [{ "after_fragment": 0, "ref": "Song of Solomon 3:2", "auto": false }]
+    },
+    {
+      "name": "sentence-capital Song after an exclamation",
+      "category": "negative/sentence-capital",
+      "fragments": ["Thanks! Song 3, verse 2 is next"],
+      "expect": [{ "after_fragment": 0, "ref": "Song of Solomon 3:2", "auto": false }]
+    },
+    {"name": "epistle of John with no number gives nothing", "category": "negative/epistle", "fragments": ["the epistle of John 3:16"], "expect": []},
+    {"name": "Point number one John 3:16 stays 1 John", "category": "negative/epistle", "fragments": ["Point number one John 3:16"], "expect": [{"after_fragment": 0, "ref": "1 John 3:16", "auto": true}]},
+    {"name": "his first epistle with no John is not the Gospel", "category": "negative/epistle", "fragments": ["in his first epistle, chapter 4 verse 8"], "expect": []},
+    {"name": "unnumbered epistle of then John", "category": "negative/epistle", "fragments": ["the epistle of", "John 1:9"], "expect": []},
+    {"name": "unnumbered letter of then John", "category": "negative/epistle", "fragments": ["the letter of", "John 3:16"], "expect": []},
+    {"name": "in his epistle then John", "category": "negative/epistle", "fragments": ["in his epistle", "John 3:16"], "expect": []},
+  {"name": "time after a marker keeps only the first verse", "category": "negative/correction", "fragments": ["John 3 16, sorry, it's 3 30 already"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}]},
+  {"name": "colon time after a marker keeps only the first verse", "category": "negative/correction", "fragments": ["John 3:16, sorry, it's 12:15"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}]},
+  {"name": "scratch that then a new chapter", "category": "negative/correction", "fragments": ["John 3 16, scratch that", "4 16"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}]},
+  {"name": "sorry I mean gives the new chapter", "category": "negative/correction", "fragments": ["John 3:16, sorry, I mean 4 16"], "expect": [{"after_fragment": 0, "ref": "John 4:16", "auto": true}]},
+  {"name": "first letter comma John is 1 John", "category": "negative/epistle", "fragments": ["The first letter, John 4 8"], "expect": [{"after_fragment": 0, "ref": "1 John 4:8", "auto": true}]},
+  {"name": "epistle of St John is 1 John", "category": "negative/epistle", "fragments": ["The first epistle of St. John 4 8"], "expect": [{"after_fragment": 0, "ref": "1 John 4:8", "auto": true}]},
+  {"name": "epistle general of John is 1 John", "category": "negative/epistle", "fragments": ["The first epistle general of John 4 8"], "expect": [{"after_fragment": 0, "ref": "1 John 4:8", "auto": true}]},
+  {"name": "filler fragment between letter and John", "category": "negative/epistle", "fragments": ["the first letter", "um", "John 4 8"], "expect": [{"after_fragment": 2, "ref": "1 John 4:8", "auto": true}]},
+  {"name": "plain call still queues", "category": "positive/plain", "fragments": ["Turn with me to John 3 16"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}]},
+  {"name": "uh between two verses is a card", "category": "negative/correction", "fragments": ["John 3 16, uh, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}]},
+  {"name": "or between two verses is a card", "category": "negative/correction", "fragments": ["Romans 8 28 or 8 38"], "expect": [{"after_fragment": 0, "ref": "Romans 8:28", "auto": false}]},
+  {"name": "maybe then a verse is a card", "category": "negative/correction", "fragments": ["Romans 8 28, maybe 38"], "expect": [{"after_fragment": 0, "ref": "Romans 8:28", "auto": false}]},
+  {"name": "possibly after a verse is a card", "category": "negative/correction", "fragments": ["Romans 8 28, possibly"], "expect": [{"after_fragment": 0, "ref": "Romans 8:28", "auto": false}]},
+  {"name": "ehm between two verses is a card", "category": "negative/correction", "fragments": ["John 3 16, ehm, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}]},
+  {"name": "honestly between two verses is a card", "category": "negative/correction", "fragments": ["John 3 16, honestly, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}]},
+  {"name": "brethren between two verses is a card", "category": "negative/correction", "fragments": ["John 3 16, brethren, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}]},
+  {"name": "a hedge after a fix keeps the fix a card", "category": "negative/correction", "fragments": ["John 3 16, sorry, 3 17 maybe"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": false}]},
+  {"name": "make that picks the second verse", "category": "negative/correction", "fragments": ["John 3 16, make that 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+  {"name": "sorry church picks the second verse", "category": "negative/correction", "fragments": ["John 3 16, sorry church, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+  {"name": "a fix that names a book holds the first back", "category": "negative/correction", "fragments": ["John 3 16, sorry, Romans", "8 28"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}, {"after_fragment": 1, "ref": "Romans 8:28", "auto": true}]}
+
+]
 }

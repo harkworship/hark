@@ -251,17 +251,46 @@ async fn a_reconnect_with_rest_in_flight_loses_and_repeats_nothing() {
     });
 
     time::timeout(Duration::from_secs(10), async {
+        let mut quiet = crate::Quiet::default();
+        let start = std::time::Instant::now();
+        let mut seen = Vec::new();
         assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
         assert!(matches!(heard.recv().await, Some(TranscriptEvent::Disconnected)));
+        quiet.note(&TranscriptEvent::Disconnected, start);
         feed(&audio, REST_FRAMES, 0.25).await;
         // The first batch is published by REST. The second is in flight, with 100
         // more frames queued behind it.
         feed(&audio, SECOND_BATCH, 0.5).await;
         second_started.await.unwrap();
         ready.store(true, Ordering::Relaxed);
-        while !matches!(&heard.recv().await, Some(TranscriptEvent::Final { transcript, .. })
-            if transcript == "websocket speech")
-        {}
+        loop {
+            let event = heard.recv().await.unwrap();
+            quiet.note(&event, start);
+            let done = matches!(&event, TranscriptEvent::Final { transcript, .. }
+                if transcript == "websocket speech");
+            seen.push(event);
+            if done {
+                break;
+            }
+        }
+        // Each REST batch is counted, and closed after the final it brought. The one the
+        // reconnect cancelled is closed too, or the room would never read quiet again.
+        let counts: Vec<&str> = seen
+            .iter()
+            .filter_map(|event| match event {
+                TranscriptEvent::Transcribing => Some("transcribing"),
+                TranscriptEvent::Transcribed => Some("transcribed"),
+                TranscriptEvent::Final { transcript, .. } if transcript == "rest speech" => {
+                    Some("rest final")
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            ["transcribing", "rest final", "transcribed", "transcribing", "transcribed"]
+        );
+        assert!(quiet.is_quiet(start + Duration::from_secs(5)));
         hold_request.send(()).unwrap();
         drop(audio);
         provider.await.unwrap().unwrap();

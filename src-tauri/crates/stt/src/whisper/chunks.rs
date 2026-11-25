@@ -38,7 +38,8 @@ impl Chunks {
 
     /// The lower bound prevents taking a tiny cut every time one word is quiet.
     /// On ties, take the latest quiet frame so fewer words wait for the next decode.
-    pub(super) fn cut(&mut self, end: bool, decode: impl FnOnce(&[f32], u64)) {
+    /// Returns whether the cut held speech and went to `decode`.
+    pub(super) fn cut(&mut self, end: bool, decode: impl FnOnce(&[f32], u64)) -> bool {
         let frames = if end {
             self.energy.len()
         } else if self.energy.len() >= MAX_FRAMES {
@@ -50,11 +51,12 @@ impl Chunks {
             }
             quietest + 1
         } else {
-            return;
+            return false;
         };
 
         let cut_at = frames * FRAME_SAMPLES;
-        if self.energy[..frames].iter().any(|&rms| rms >= VOICE_RMS) {
+        let voiced = self.energy[..frames].iter().any(|&rms| rms >= VOICE_RMS);
+        if voiced {
             if cut_at < MIN_DECODE_SAMPLES {
                 self.samples.resize(MIN_DECODE_SAMPLES, 0.0);
             }
@@ -71,6 +73,7 @@ impl Chunks {
             self.energy.drain(..frames);
             self.start_ms += frames as u64 * FRAME_MS;
         }
+        voiced
     }
 }
 
