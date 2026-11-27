@@ -2280,6 +2280,8 @@ describe("the tour offer after setup", () => {
   })
 
   it("never restarts a canceled Try it start on a mic change or puts a verse On screen", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + 60_000)
     const stopMic = startMicWatch()
     const stopDetect = startDetectionEvents()
     let reply: (() => void) | undefined
@@ -2307,15 +2309,80 @@ describe("the tour offer after setup", () => {
       await act(async () => Promise.resolve())
       expect(useTranscriptStore.getState().isTranscribing).toBe(false)
       // Neither the canceled session nor any current session event reaches On screen.
+      const eligible = {
+        ...detection("John 3:16"),
+        translation_id: useBibleStore.getState().activeTranslationId,
+        auto_queued: true,
+      }
       await act(async () => {
-        emit("detection_result", [detection("John 3:16")], pending)
-        emit("detection_result", [detection("John 3:16")])
+        emit("verse_detections", [eligible], pending)
       })
       expect(useBroadcastStore.getState().program).toBeNull()
+      // Confirm the same harness really auto-takes for a real service session.
+      act(() => useBroadcastStore.setState({ isBlank: false }))
+      await act(async () => void (await transcription.start()))
+      await act(async () => emit("verse_detections", [eligible]))
+      expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
     } finally {
       await act(async () => reply?.())
+      await act(async () => transcription.stop())
       stopDetect()
       stopMic()
+      vi.useRealTimers()
+    }
+  })
+
+  it("hides practice words from Transcript immediately when skipping directly from Try it", async () => {
+    let reply: (() => void) | undefined
+    starts.next = () => new Promise<void>((r) => (reply = r))
+    try {
+      await toTry()
+      // Skip directly from Try it while start_transcription is still pending.
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => {
+        emit("transcript_partial", {
+          text: "practice partial after skip",
+          is_final: false,
+          confidence: 0.9,
+        })
+        emit("transcript_final", {
+          text: "practice final after skip",
+          is_final: true,
+          confidence: 0.9,
+        })
+      })
+      expect(useTranscriptStore.getState().currentPartial).toBe("")
+      expect(useTranscriptStore.getState().segments).toEqual([])
+      await act(async () => reply?.())
+      reply = undefined
+    } finally {
+      await act(async () => reply?.())
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not post a stale error to the island when Back then Skip abandons a failing start", async () => {
+    let stopReply: (() => void) | undefined
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => (stopReply = () => r(null)))
+        : usual(cmd),
+    )
+    try {
+      starts.next = () => Promise.resolve(null)
+      await toTry()
+      // Provider fails, readyInTime starts stopping and waits for stop_transcription.
+      await act(async () => emit("stt_error", "WebSocket closed"))
+      // Operator abandons the failed attempt with Back, then skips setup before stop replies.
+      act(() => button("Back")!.click())
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => stopReply?.())
+      stopReply = undefined
+      expect(island.get().errors).toEqual([])
+    } finally {
+      await act(async () => stopReply?.())
+      invoke.mockImplementation(usual)
     }
   })
 

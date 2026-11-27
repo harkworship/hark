@@ -175,7 +175,7 @@ function unreadyReason(origin: number): string {
  * doesn't get ready in time is stopped, so the mic isn't left on behind the
  * card.
  */
-async function readyInTime(whisper: boolean, origin: number): Promise<string | null> {
+async function readyInTime(whisper: boolean, origin: number, mine: number): Promise<string | null> {
   const deadline = Date.now() + (whisper ? WHISPER_WAIT_MS : CONNECT_WAIT_MS)
   let answer: string | null = null
   for (;;) {
@@ -223,8 +223,9 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
   if (useTranscriptStore.getState().isTranscribing && transcription.origin() === origin) {
     await transcription.stop()
   }
-  // The card is hidden, so nobody reads the reason there.
-  if (!said && useSetup.getState().hidden) {
+  // The card is hidden, so nobody reads the reason there. An attempt the
+  // operator already left with Back says nothing.
+  if (!said && mine === attempt && useSetup.getState().hidden) {
     notify.error("Hark did not start listening", { detail: why })
   }
   return why
@@ -413,7 +414,7 @@ async function startTry(mine: number): Promise<void> {
   practiceOrigin = made
   let error: string | null
   if (made !== null && ours(made)) {
-    error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper", made)
+    error = await readyInTime(useSettingsStore.getState().sttProvider === "whisper", made, mine)
   } else {
     error =
       (made !== null && transcription.takeFailure(made)) || transcription.refusal() || "Try again."
@@ -570,7 +571,7 @@ export const setup = {
       unwait()
     }
     useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
-    if (useSetup.getState().stage !== "try") transcription.clearPracticeWords()
+    transcription.clearPracticeWords()
     handOver(useSetup.getState().stage === "try")
     // A start still out can no longer say its failure on the card.
     transcription.releaseErrors()

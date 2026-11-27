@@ -290,6 +290,9 @@ const practices = new Set<number>()
 /** Transcript segment ids heard during practice, removed when practice hands over. */
 const practiceSegments = new Set<string>()
 
+/** Whether active practice words should be shown in the transcript (only while Try it is open). */
+let showPracticeWords = false
+
 /** How long a test's late words are still dropped after its stop is confirmed. */
 export const TEST_WORDS_MS = 30_000
 
@@ -309,7 +312,9 @@ function forgetTests(through: number): void {
  * detection on it, so it can only add a line to the transcript, never reach the room.
  */
 function keeps(heardIn: number): boolean {
-  return heardIn === session || (!tests.has(heardIn) && !practices.has(heardIn))
+  if (tests.has(heardIn)) return heardIn === session
+  if (practices.has(heardIn)) return heardIn === session && showPracticeWords
+  return true
 }
 
 export const transcription = {
@@ -426,6 +431,8 @@ export const transcription = {
 
   /** Remove any transcript lines heard during practice, leaving service words untouched. */
   clearPracticeWords(): void {
+    showPracticeWords = false
+    if (practices.has(session)) useTranscriptStore.getState().setPartial("")
     if (practiceSegments.size === 0) return
     useTranscriptStore.setState((s) => ({
       segments: s.segments.filter((seg) => !practiceSegments.has(seg.id)),
@@ -622,7 +629,10 @@ async function begin(
     reportedFailureFor = null
     lastOriginError = null
   }
-  if (practiceFrom === origin) practices.add(id)
+  if (practiceFrom === origin) {
+    practices.add(id)
+    showPracticeWords = true
+  }
   pending = id
   metered = id
   transcript.setStarting(true)
@@ -866,6 +876,7 @@ export function startTranscriptionEvents(): () => void {
     on<Tagged<TranscriptPayload>>("transcript_partial", ({ session: heardIn, data }) => {
       if (heardIn !== session) return
       heardWords()
+      if (practices.has(heardIn) && !showPracticeWords) return
       transcript().setPartial(data.text)
     }),
     on<Tagged<TranscriptPayload>>("transcript_final", ({ session: heardIn, data }) => {
