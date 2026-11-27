@@ -44,12 +44,7 @@ impl DetectionPipeline {
     pub fn process(&mut self, text: &str) -> Vec<MergedDetection> {
         let direct_results = self.direct.detect(text);
 
-        let semantic_results = if text.split_whitespace().count() >= MIN_WORDS_FOR_VECTOR {
-            self.semantic.detect(text)
-        } else {
-            vec![]
-        };
-
+        let semantic_results = self.detect_semantic_raw(text);
         self.merger.merge(direct_results, semantic_results)
     }
 
@@ -65,7 +60,7 @@ impl DetectionPipeline {
     /// then sends them through the app's managed `DetectionMerger`. That way
     /// direct and semantic results share one cooldown.
     pub fn detect_semantic_raw(&mut self, text: &str) -> Vec<Detection> {
-        if text.split_whitespace().count() < MIN_WORDS_FOR_VECTOR {
+        if !self.semantic.is_ready() || text.split_whitespace().nth(MIN_WORDS_FOR_VECTOR - 1).is_none() {
             return vec![];
         }
         self.semantic.detect(text)

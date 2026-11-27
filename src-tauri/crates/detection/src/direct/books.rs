@@ -48,7 +48,7 @@ pub const BOOKS: &[BookInfo] = &[
     BookInfo { number: 20, name: "Proverbs", abbreviation: "Prov", aliases: &["Prov", "Pro", "Prv", "Pr"] },
     BookInfo { number: 21, name: "Ecclesiastes", abbreviation: "Eccl", aliases: &["Eccl", "Ecc", "Ec", "Qoh"] },
     // No "So" alias. It would match the English word "so" in transcripts.
-    BookInfo { number: 22, name: "Song of Solomon", abbreviation: "Song", aliases: &["Song", "Song of Solomon", "Song of Songs", "SOS", "Cant"] },
+    BookInfo { number: 22, name: "Song of Solomon", abbreviation: "Song", aliases: &["Song", "Song of Solomon", "Songs of Solomon", "Song of Songs", "SOS", "Cant", "Canticles"] },
     // No "Is" alias. It would match the English word "is" in transcripts.
     BookInfo { number: 23, name: "Isaiah", abbreviation: "Isa", aliases: &["Isa"] },
     BookInfo { number: 24, name: "Jeremiah", abbreviation: "Jer", aliases: &["Jer", "Je", "Jr"] },
@@ -77,15 +77,15 @@ pub const BOOKS: &[BookInfo] = &[
     BookInfo { number: 41, name: "Mark", abbreviation: "Mark", aliases: &["Mark", "Mrk", "Mk", "Mr"] },
     BookInfo { number: 42, name: "Luke", abbreviation: "Luke", aliases: &["Luke", "Luk", "Lk"] },
     BookInfo { number: 43, name: "John", abbreviation: "John", aliases: &["John", "Joh", "Jhn", "Jn"] },
-    BookInfo { number: 44, name: "Acts", abbreviation: "Acts", aliases: &["Acts", "Act", "Ac"] },
+    BookInfo { number: 44, name: "Acts", abbreviation: "Acts", aliases: &["Acts", "Act", "Ac", "Acts of the Apostles"] },
     BookInfo { number: 45, name: "Romans", abbreviation: "Rom", aliases: &["Rom", "Ro", "Rm"] },
     BookInfo {
         number: 46, name: "1 Corinthians", abbreviation: "1 Cor",
-        aliases: &["1 Cor", "1 Co", "1Cor", "1Co", "First Corinthians", "1st Corinthians", "I Corinthians", "One Corinthians"],
+        aliases: &["1 Cor", "1 Co", "1Cor", "1Co", "First Corinthians", "1st Corinthians", "I Corinthians", "One Corinthians", "1st Cor"],
     },
     BookInfo {
         number: 47, name: "2 Corinthians", abbreviation: "2 Cor",
-        aliases: &["2 Cor", "2 Co", "2Cor", "2Co", "Second Corinthians", "2nd Corinthians", "II Corinthians", "Two Corinthians"],
+        aliases: &["2 Cor", "2 Co", "2Cor", "2Co", "Second Corinthians", "2nd Corinthians", "II Corinthians", "Two Corinthians", "2nd Cor"],
     },
     BookInfo { number: 48, name: "Galatians", abbreviation: "Gal", aliases: &["Gal", "Ga"] },
     BookInfo { number: 49, name: "Ephesians", abbreviation: "Eph", aliases: &["Eph", "Ephes"] },
@@ -144,9 +144,12 @@ pub const BOOKS: &[BookInfo] = &[
 /// positives.
 pub const AMBIGUOUS_BOOK_NUMBERS: &[i32] = &[
     4,  // Numbers
+    7,  // Judges
     8,  // Ruth
+    15, // Ezra
     17, // Esther
     18, // Job
+    22, // Song (short alias)
     27, // Daniel
     29, // Joel
     30, // Amos
@@ -156,7 +159,33 @@ pub const AMBIGUOUS_BOOK_NUMBERS: &[i32] = &[
     43, // John
     44, // Acts
     59, // James
+    66, // Revelation
 ];
+
+/// Whether a mention is a short form like "Dan" or "1 Cor" and not the name
+/// a person says in full. Transcribers write full names, so a short form with
+/// no cue is as likely a word, a nickname or a label ("mic 1 2"). The detector
+/// makes it a card at most, and gives nothing at all when it is lowercase.
+pub fn is_abbreviation(book_number: i32, mention: &str) -> bool {
+    const FULL: &[&str] = &[
+        "psalm",
+        "song",
+        "apocalypse",
+        "songs of solomon",
+        "song of songs",
+        "canticles",
+        "acts of the apostles",
+    ];
+    let Some(book) = usize::try_from(book_number - 1).ok().and_then(|at| BOOKS.get(at)) else {
+        return false;
+    };
+    let core = book.name.trim_start_matches(|ch: char| ch.is_ascii_digit() || ch == ' ');
+    let ends_with_name = mention.len() >= core.len()
+        && mention.as_bytes()[mention.len() - core.len()..].eq_ignore_ascii_case(core.as_bytes());
+    // A fuzzy near miss ("Filipians") is not a short form, only an alias is.
+    let alias = book.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(mention));
+    alias && !ends_with_name && !FULL.iter().any(|full| mention.eq_ignore_ascii_case(full))
+}
 
 pub fn is_ambiguous_book(book_number: i32) -> bool {
     AMBIGUOUS_BOOK_NUMBERS.contains(&book_number)

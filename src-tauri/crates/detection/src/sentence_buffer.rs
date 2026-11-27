@@ -27,6 +27,7 @@ impl SentenceBuffer {
 
     /// Adds a fragment. Returns the sentence if this fragment ended one.
     pub fn append(&mut self, text: &str) -> Option<String> {
+        let text = text.trim();
         if text.is_empty() {
             return None;
         }
@@ -37,8 +38,7 @@ impl SentenceBuffer {
         self.buffer.push_str(text);
         self.last_append = Some(Instant::now());
 
-        let trimmed = self.buffer.trim_end();
-        if trimmed.ends_with('.') || trimmed.ends_with('!') || trimmed.ends_with('?') {
+        if text.ends_with(['.', '!', '?']) {
             return Some(self.flush());
         }
 
@@ -72,10 +72,8 @@ impl SentenceBuffer {
     }
 
     fn flush(&mut self) -> String {
-        let text = self.buffer.trim().to_string();
-        self.buffer.clear();
         self.last_append = None;
-        text
+        std::mem::take(&mut self.buffer)
     }
 }
 
@@ -119,6 +117,15 @@ mod tests {
         let mut buf = SentenceBuffer::new();
         assert!(buf.force_flush().is_none());
         assert!(buf.check_timeout().is_none());
+    }
+
+    #[test]
+    fn whitespace_only_fragments_do_not_delay_or_pollute_the_sentence() {
+        let mut buf = SentenceBuffer::new();
+        assert_eq!(buf.append("   "), None);
+        assert!(!buf.has_content());
+        assert_eq!(buf.append(" God so loved  "), None);
+        assert_eq!(buf.append("   the world.  ").as_deref(), Some("God so loved the world."));
     }
 
     #[test]

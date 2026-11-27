@@ -1,5 +1,6 @@
 #![expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 
+#[cfg(feature = "whisper")]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -12,6 +13,15 @@ use crate::events::{
     EVENT_AUDIO_SOURCE_RECOVERED, EVENT_TRANSCRIPT_FINAL, EVENT_TRANSCRIPT_PARTIAL,
 };
 use crate::state::{lock_or_recover, number_switch, ActiveTranslation, AppState};
+
+/// Session that last logged a word search failure. There is no path from
+/// detection errors to the island, so this is a warn log, once per session.
+static LAST_WORD_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// True the first time `session` fails, false for the repeats.
+fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
+    last.swap(session, Ordering::Relaxed) != session
+}
 
 /// [DIAG] Running counts of `AppState` lock contention on the direct-detection
 /// path. Direct detection runs inside `spawn_blocking` on every Final
@@ -86,6 +96,7 @@ fn create_transcript_log(
 
 use hark_audio::{AudioConfig, AudioFrame};
 use hark_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
+use tokio::sync::mpsc::error::TrySendError;
 
 /// A session reserved by `start_transcription` but not yet running. Dropping
 /// it without [`Reservation::keep`] clears the session's flags, so a failed
@@ -138,6 +149,295 @@ fn reserve_session(
     app_state.audio_active = Arc::new(AtomicBool::new(true));
     app_state.stt_session = session;
     Ok((app_state.stt_active.clone(), app_state.audio_active.clone()))
+}
+
+/// The Whisper worker slot. A stop clears `stt_active` at once, but the worker then
+/// decodes its last chunk, and it holds the model (about 1 GB for turbo) until it ends. A
+/// new session waits for the slot, with the mic already open, so two models are never
+/// loaded together and the speech said meanwhile is kept (the channel holds 10 s). The
+/// old worker sees the wait and drops what it still has queued.
+#[cfg(feature = "whisper")]
+static WHISPER_SLOT: std::sync::OnceLock<Arc<hark_stt::WorkerSlot>> = std::sync::OnceLock::new();
+
+/// How long a start waits for the last Whisper worker to finish.
+#[cfg(feature = "whisper")]
+const OLD_WORKER_WAIT: Duration = Duration::from_secs(20);
+
+#[cfg(feature = "whisper")]
+const OLD_WORKER_STILL_RUNNING: &str = "The last Whisper session was still running, so a new \
+     one could not start. Press Start listening to try again.";
+
+/// Wait for the Whisper worker slot and take it. A stop wins over the wait, even when the
+/// slot is free, so a session stopped before its task ran loads nothing. A worker that
+/// outlasts `limit` refuses the start with a plain message.
+#[cfg(feature = "whisper")]
+async fn wait_for_old_worker(
+    slot: &Arc<hark_stt::WorkerSlot>,
+    active: &AtomicBool,
+    limit: Duration,
+) -> Result<hark_stt::SlotGuard, String> {
+    // Told to the old worker for as long as this waits, and not after.
+    let _waiting = slot.wait();
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        if !active.load(Ordering::SeqCst) {
+            return Err(STOPPED_WHILE_STARTING.into());
+        }
+        if let Some(taken) = slot.try_take() {
+            return Ok(taken);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(OLD_WORKER_STILL_RUNNING.into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// What the operator hears when audio was lost, and how much. Whisper falls behind when the
+/// model is too slow, so it is told to pick a smaller one. Anything else means this computer
+/// was too busy: the capture was read late, or Deepgram's reader fell 10 s behind, which its
+/// socket writes, given up after 4 s, cannot cause alone. To the nearest second, at least one.
+fn audio_behind(whisper_fell_behind: bool, lost_ms: u64) -> String {
+    let seconds = ((lost_ms + 500) / 1000).max(1);
+    let (unit, was) = if seconds == 1 { ("second", "was") } else { ("seconds", "were") };
+    if whisper_fell_behind {
+        // Whisper reads nothing while a start waits for the last session's worker, so a
+        // start can lose speech too.
+        format!(
+            "Whisper could not keep up, so about {seconds} {unit} of the sermon {was}n't \
+             transcribed. It was still starting, or this computer is too slow for this model. \
+             If it happens again, close other programs or choose a smaller model in Settings."
+        )
+    } else {
+        format!(
+            "This computer was too busy to keep up with the mic, so about {seconds} {unit} of \
+             the sermon {was} lost. If it happens again, close other programs."
+        )
+    }
+}
+
+/// Less lost than this is a breath or a pause, not worth stopping the operator for. It is
+/// kept, never forgotten, so small losses add up until they are worth telling.
+const LOST_WORTH_TELLING_MS: u64 = 500;
+/// A loss this long, about a spoken reference, is told within a minute of ending. Shorter
+/// ones wait for the trickle rule below, so tiny losses don't nag...
+const LOST_SOON_MS: u64 = 1000;
+/// ...unless this much has gathered since the last notice, so many short losses close together
+/// are told once a minute too. A slow trickle stays under it for five minutes.
+const GATHERED_SOON_MS: u64 = 3000;
+/// A loss has ended once nothing more is lost for this long, so one stall is one notice
+/// that gives its whole length...
+const LOSS_ENDED: Duration = Duration::from_secs(2);
+/// ...or it is told once it has gone on this long, so a loss that never stops is still told.
+const LOSS_TOO_LONG: Duration = Duration::from_secs(10);
+/// At most one notice this often, bar the first of a stall that goes on and the rest of a
+/// stall once it ends. Loss in between is kept and told once the minute is over.
+const ONE_A_MINUTE: Duration = Duration::from_secs(60);
+/// How long a loss under `LOST_SOON_MS` waits after a notice, so a trickle is told every few
+/// minutes with what it added up to, not all service long. What waits is told at stop.
+const TRICKLE_QUIET: Duration = Duration::from_secs(300);
+
+/// Audio lost and not yet told: speech the full speech channel turned away, and frames the
+/// capture skipped, which are gone and so count whatever they held. Deepgram's channel
+/// fills only after a 10 s stall, so everything it turns away counts. Whisper's counts from
+/// its own gate, since quieter audio is mostly dropped there anyway, but any frame turned
+/// away keeps the stall going, so a pause in the preacher's speech doesn't split it.
+struct Dropped {
+    whisper: bool,
+    speech_ms: u64,
+    skipped_ms: u64,
+    /// When the current run of loss began, when audio was last lost, and whether this run
+    /// has been told yet.
+    run_began: Option<Instant>,
+    last_lost: Option<Instant>,
+    run_told: bool,
+    /// What this run has lost so far, told or not.
+    run_ms: u64,
+    last_told: Option<Instant>,
+}
+
+impl Dropped {
+    fn new(provider: &str) -> Self {
+        let whisper = provider == "whisper";
+        Self {
+            whisper,
+            speech_ms: 0,
+            skipped_ms: 0,
+            run_began: None,
+            last_lost: None,
+            run_told: false,
+            run_ms: 0,
+            last_told: None,
+        }
+    }
+
+    /// Counts one frame: the ms the capture skipped before it, and the frame itself if the
+    /// full speech channel turned it away. Also called with neither while no frames arrive.
+    /// Returns what to tell, once enough is lost, the loss has ended or gone on too long, and the
+    /// last notice is far enough back.
+    fn frame(
+        &mut self,
+        skipped_ms: u64,
+        turned_away: Option<&AudioFrame>,
+        now: Instant,
+    ) -> Option<String> {
+        if turned_away.is_some() || skipped_ms > 0 {
+            let level = |frame: &AudioFrame| hark_audio::meter::compute_level(&frame.samples).rms;
+            let voiced = turned_away
+                .is_some_and(|frame| !self.whisper || level(frame) >= hark_stt::WHISPER_VOICE_RMS);
+            let lost = if voiced { hark_audio::FRAME_MS } else { 0 };
+            self.speech_ms += lost;
+            self.skipped_ms += skipped_ms;
+            if !self.last_lost.is_some_and(|at| now.duration_since(at) < LOSS_ENDED) {
+                (self.run_began, self.run_told, self.run_ms) = (Some(now), false, 0);
+            }
+            self.run_ms += lost + skipped_ms;
+            self.last_lost = Some(now);
+        }
+        let (Some(began), Some(last)) = (self.run_began, self.last_lost) else {
+            return None;
+        };
+        let told_within = |quiet| self.last_told.is_some_and(|at| now.duration_since(at) < quiet);
+        let tell = if now.duration_since(last) >= LOSS_ENDED {
+            let soon = self.run_ms >= LOST_SOON_MS
+                || self.speech_ms + self.skipped_ms >= GATHERED_SOON_MS;
+            let quiet = if soon { ONE_A_MINUTE } else { TRICKLE_QUIET };
+            self.run_told || !told_within(quiet)
+        } else {
+            now.duration_since(began) >= LOSS_TOO_LONG
+                && !(self.run_told && told_within(ONE_A_MINUTE))
+        };
+        if !tell {
+            return None;
+        }
+        let said = self.tell()?;
+        (self.last_told, self.run_told) = (Some(now), true);
+        Some(said)
+    }
+
+    /// What to tell of the loss not yet told, once it is worth telling, and clears it. Also
+    /// called when listening stops, so loss still waiting is said.
+    fn tell(&mut self) -> Option<String> {
+        let (speech, skipped) = (self.speech_ms, self.skipped_ms);
+        if speech + skipped < LOST_WORTH_TELLING_MS {
+            return None;
+        }
+        log::warn!(
+            "[AUDIO] Lost {speech} ms of speech to a full channel and {skipped} ms of audio \
+             the capture skipped"
+        );
+        (self.speech_ms, self.skipped_ms) = (0, 0);
+        // A later notice of a stall already told replaces the first in the island, so it gives
+        // all it and the first counted.
+        let lost = if self.run_told { self.run_ms } else { speech + skipped };
+        // Later notices of this run add to what this one counted, loss from before it included.
+        self.run_ms = lost;
+        Some(audio_behind(self.whisper && speech > skipped, lost))
+    }
+}
+
+/// Sends one frame on to the provider, and counts what the capture skipped before it and
+/// what the full channel turned away. Returns what to tell the operator, if anything.
+fn forward(
+    tx: &tokio::sync::mpsc::Sender<AudioFrame>,
+    next_ms: &mut u64,
+    dropped: &mut Dropped,
+    frame: AudioFrame,
+    now: Instant,
+) -> Option<String> {
+    let skipped_ms = capture_gap(next_ms, frame.timestamp_ms);
+    let turned_away = match tx.try_send(frame) {
+        Err(TrySendError::Full(frame)) => Some(frame),
+        _ => None,
+    };
+    dropped.frame(skipped_ms, turned_away.as_ref(), now)
+}
+
+/// With no frame read for this long and none waiting, the mic is taken as lost: some platforms
+/// stop sending frames without an error.
+const MIC_QUIET: Duration = Duration::from_secs(2);
+
+/// One capture's reading: the capture clock expected next, and when a frame was last read.
+struct Reading {
+    next_ms: u64,
+    last_frame_at: Instant,
+}
+
+impl Reading {
+    fn new() -> Self {
+        Self { next_ms: 0, last_frame_at: Instant::now() }
+    }
+}
+
+/// What one `pump` saw.
+#[derive(Debug, PartialEq)]
+enum Pumped {
+    Frame,
+    Quiet,
+    /// Nothing read for `MIC_QUIET` and nothing waiting.
+    MicQuiet,
+    /// The capture's sender is gone.
+    Closed,
+}
+
+/// Waits up to `wait` for one frame. `on_frame` sees it first (level, mic watch), then it is
+/// forwarded. With none, a loss that ended is still told. Notices go to `say`. The mic counts
+/// as quiet only once the queue is empty: frames waiting mean this thread was held up, not the
+/// mic, so they are read and what the capture skipped meanwhile counts as lost speech.
+fn pump(
+    rx: &crossbeam_channel::Receiver<AudioFrame>,
+    wait: Duration,
+    tx: &tokio::sync::mpsc::Sender<AudioFrame>,
+    reading: &mut Reading,
+    dropped: &mut Dropped,
+    on_frame: impl FnOnce(&AudioFrame),
+    say: &dyn Fn(String),
+) -> Pumped {
+    match rx.recv_timeout(wait) {
+        Ok(frame) => {
+            reading.last_frame_at = Instant::now();
+            on_frame(&frame);
+            say_if(forward(tx, &mut reading.next_ms, dropped, frame, Instant::now()), say);
+            Pumped::Frame
+        }
+        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+            say_if(dropped.frame(0, None, Instant::now()), say);
+            // Frames that came while the notice went out mean this thread was held up.
+            if reading.last_frame_at.elapsed() > MIC_QUIET && rx.is_empty() {
+                Pumped::MicQuiet
+            } else {
+                Pumped::Quiet
+            }
+        }
+        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => Pumped::Closed,
+    }
+}
+
+/// Waits before capture is opened again. A loss that ended is told meanwhile, since no frames
+/// arrive to tell it.
+fn pause_before_retry(dropped: &mut Dropped, say: &dyn Fn(String), pause: Duration) {
+    say_if(dropped.frame(0, None, Instant::now()), say);
+    std::thread::sleep(pause);
+}
+
+/// Tells what is still waiting, as listening stops.
+fn tell_at_stop(dropped: &mut Dropped, say: &dyn Fn(String)) {
+    say_if(dropped.tell(), say);
+}
+
+fn say_if(said: Option<String>, say: &dyn Fn(String)) {
+    if let Some(said) = said {
+        say(said);
+    }
+}
+
+/// How many ms of frames the capture dropped before `at`. Its clock counts every frame it
+/// made, sent or not, so a jump means the fan-out fell behind and the capture's queue was
+/// full.
+fn capture_gap(next_ms: &mut u64, at: u64) -> u64 {
+    let gap = at.saturating_sub(*next_ms);
+    *next_ms = at + hark_audio::FRAME_MS;
+    gap
 }
 
 const STOPPED_WHILE_STARTING: &str = "Transcription was stopped while starting";
@@ -328,12 +628,14 @@ pub async fn start_transcription(
     // A Test mic session never touches it.
     if acts {
         reset_reading(app.state::<Mutex<ReadingMode>>().inner());
+        // A verse held from the last session must not be released into this one.
+        lock_or_recover(app.state::<Mutex<hark_detection::DirectDetector>>().inner()).reset();
     }
 
     let provider_name = provider.as_deref().unwrap_or("deepgram");
 
     // ── 2. Build the STT provider ───────────────────────────────────────
-    let stt_provider: Box<dyn SttProvider> = match provider_name {
+    let stt_provider = match provider_name {
         #[cfg(feature = "whisper")]
         "whisper" => {
             use crate::commands::whisper_model;
@@ -363,7 +665,7 @@ pub async fn start_transcription(
                 app_state.whisper_device = provider.device_label().to_string();
             }
             log::info!("Whisper device: {}", provider.device_label());
-            Box::new(provider)
+            SttProvider::Whisper(provider)
         }
         #[cfg(not(feature = "whisper"))]
         "whisper" => {
@@ -388,8 +690,7 @@ pub async fn start_transcription(
             }
 
             log::info!(
-                "Starting Deepgram transcription: api_key={}..., device_id={device_id:?}, gain={gain:?}",
-                truncate_safe(&resolved_api_key, 8)
+                "Starting Deepgram transcription: device_id={device_id:?}, gain={gain:?}"
             );
 
             {
@@ -400,12 +701,10 @@ pub async fn start_transcription(
             let stt_config = SttConfig {
                 api_key: resolved_api_key,
                 model: "nova-3".to_string(),
-                sample_rate: 16_000,
-                encoding: "linear16".to_string(),
                 language: None,
             };
 
-            Box::new(DeepgramClient::new(stt_config))
+            SttProvider::Deepgram(DeepgramClient::new(stt_config))
         }
     };
 
@@ -417,7 +716,9 @@ pub async fn start_transcription(
     }
 
     // ── 3. Channels ─────────────────────────────────────────────────────
-    let (audio_send_tx, audio_send_rx) = crossbeam_channel::bounded::<Vec<i16>>(64);
+    // 10 s of audio. A socket write that stalls for its 4 s timeout stops the provider
+    // reading, and 10 s rides that out. Speech it turns away is told, at most once a minute.
+    let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(512);
 
     // ── 4. Audio capture and fan-out thread ─────────────────────────────
     // cpal's `Stream` inside `AudioCapture` is !Send, so it has to be created
@@ -426,6 +727,7 @@ pub async fn start_transcription(
     // provider over crossbeam.
     let fan_active = stt_active.clone();
     let fan_app = app.clone();
+    let fan_provider = provider_name.to_owned();
 
     std::thread::Builder::new()
         .name("audio-fanout".into())
@@ -436,6 +738,10 @@ pub async fn start_transcription(
             let device_lost = Arc::new(AtomicBool::new(false));
             let mut frame_count: u64 = 0;
             let mut mic = MicWatch::new(session);
+            let mut dropped = Dropped::new(&fan_provider);
+            // Lost speech, not a broken connection, so it is a missed notice and leaves the
+            // status alone.
+            let say = |said: String| emit_tagged(&fan_app, "stt_missed", session, said);
 
             // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
             // back. It exits only when `stop_transcription` clears `fan_active`.
@@ -446,7 +752,6 @@ pub async fn start_transcription(
 
                 let config = AudioConfig {
                     device_id: device_id.clone(),
-                    sample_rate: 16_000,
                     gain: mic_gain.clone(),
                 };
 
@@ -473,14 +778,14 @@ pub async fn start_transcription(
                                 AudioLevelPayload { rms: 0.0, peak: 0.0 },
                             );
                         }
-                        std::thread::sleep(Duration::from_millis(750));
+                        pause_before_retry(&mut dropped, &say, Duration::from_millis(750));
                         continue 'outer;
                     }
                 };
 
                 log::info!("Audio capture started on fanout thread");
 
-                let mut last_frame_at = Instant::now();
+                let mut reading = Reading::new();
 
                 // Inner loop: pump frames until the device is lost or stop is requested.
                 loop {
@@ -489,15 +794,41 @@ pub async fn start_transcription(
                         break 'outer;
                     }
 
-                    // Two loss signals: cpal's err_fn fired, or no frames for over 2s. Some
-                    // platforms stop delivering frames without calling err_fn.
-                    if device_lost.load(Ordering::SeqCst)
-                        || last_frame_at.elapsed() > Duration::from_secs(2)
-                    {
+                    let on_frame = |frame: &AudioFrame| {
+                        frame_count += 1;
+                        if let Some(back) = mic.frame() {
+                            log::info!("[AUDIO] Source recovered, frames arriving");
+                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
+                        }
+                        // Emit a level on every 4th frame to throttle audio_level events.
+                        if frame_count % 4 == 0 {
+                            let level = hark_audio::meter::compute_level(&frame.samples);
+                            let payload = AudioLevelPayload { rms: level.rms, peak: level.peak };
+                            emit_tagged(&fan_app, EVENT_AUDIO_LEVEL, session, payload);
+                        }
+                    };
+                    let wait = Duration::from_millis(100);
+                    let pumped = pump(
+                        &audio_rx,
+                        wait,
+                        &audio_send_tx,
+                        &mut reading,
+                        &mut dropped,
+                        on_frame,
+                        &say,
+                    );
+                    // The capture's sender was dropped, so rebuild, or a stop came during the wait,
+                    // so the outer loop ends without calling the mic lost.
+                    if pumped == Pumped::Closed || !fan_active.load(Ordering::SeqCst) {
+                        break;
+                    }
+
+                    // Two loss signals: cpal's err_fn fired, or the mic went quiet.
+                    if device_lost.load(Ordering::SeqCst) || pumped == Pumped::MicQuiet {
                         log::warn!(
                             "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
                             device_lost.load(Ordering::SeqCst),
-                            last_frame_at.elapsed()
+                            reading.last_frame_at.elapsed()
                         );
                         if let Some(lost) = mic.lose() {
                             let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
@@ -510,44 +841,14 @@ pub async fn start_transcription(
                         }
                         break; // drop `capture`, outer loop rebuilds
                     }
-
-                    match audio_rx.recv_timeout(Duration::from_millis(100)) {
-                        Ok(frame) => {
-                            last_frame_at = Instant::now();
-                            frame_count += 1;
-                            if let Some(back) = mic.frame() {
-                                log::info!("[AUDIO] Source recovered, frames arriving");
-                                let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
-                            }
-
-                            // Emit a level on every 4th frame to throttle audio_level events.
-                            if frame_count % 4 == 0 {
-                                let level = hark_audio::meter::compute_level(&frame.samples);
-                                emit_tagged(
-                                    &fan_app,
-                                    EVENT_AUDIO_LEVEL,
-                                    session,
-                                    AudioLevelPayload {
-                                        rms: level.rms,
-                                        peak: level.peak,
-                                    },
-                                );
-                            }
-
-                            let _ = audio_send_tx.try_send(frame.samples);
-                        }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                            // The capture's sender was dropped. Fall through and rebuild.
-                            break;
-                        }
-                    }
                 }
 
                 // Dropping `capture` stops the cpal stream.
                 capture.stop();
             }
 
+            // Loss told after the stop shows as the stopped session's, like a late final.
+            tell_at_stop(&mut dropped, &say);
             log::info!("Audio capture stopped on fanout thread");
         })
         .map_err(|e| {
@@ -563,13 +864,39 @@ pub async fn start_transcription(
     let conn_audio = audio_active.clone();
     let ended_app = app.clone();
     let provider_log_name = stt_provider.name().to_string();
+    #[cfg(feature = "whisper")]
+    let is_whisper = provider_log_name == "whisper";
 
     // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
     tauri::async_runtime::spawn(async move {
-        let error = stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
-            log::error!("[STT-{provider_log_name}] Provider failed: {e}");
-            e.to_string()
-        });
+        // The mic is already open, so speech said while the last worker finishes
+        // waits in the audio channel. The wait costs time to the first word, not words.
+        #[cfg(feature = "whisper")]
+        let waited = if is_whisper {
+            let slot = WHISPER_SLOT.get_or_init(Arc::default);
+            wait_for_old_worker(slot, &conn_active, OLD_WORKER_WAIT).await.map(Some)
+        } else {
+            Ok(None)
+        };
+        #[cfg(not(feature = "whisper"))]
+        let waited: Result<Option<()>, String> = Ok(None);
+        let error = match waited {
+            Ok(slot) => {
+                // The worker owns the slot, so it is freed only when the model is dropped.
+                #[cfg(feature = "whisper")]
+                let stt_provider = match slot {
+                    Some(slot) => stt_provider.in_slot(slot),
+                    None => stt_provider,
+                };
+                #[cfg(not(feature = "whisper"))]
+                let _ = slot;
+                stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
+                    log::error!("[STT-{provider_log_name}] Provider failed: {e}");
+                    e.to_string()
+                })
+            }
+            Err(message) => Some(message),
+        };
         // The flag is still set only when the provider ended on its own. A stop
         // from the frontend clears it first and the frontend already knows.
         let managed: State<'_, Mutex<AppState>> = ended_app.state();
@@ -593,7 +920,9 @@ pub async fn start_transcription(
     let (semantic_tx, mut semantic_rx) = tokio::sync::mpsc::channel::<String>(4);
 
     // Direct detection and reading mode queue. Also non-blocking.
-    let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<String>(16);
+    // It carries fragments and hold releases in one queue, so a release is ordered after every
+    // fragment already queued.
+    let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<Detect>(16);
 
     // [DIAG] Counts sends and drops so we can tell when the detection workers
     // fall behind. Logged every 25 sends with the current queue depth.
@@ -636,16 +965,19 @@ pub async fn start_transcription(
         session,
     };
     tauri::async_runtime::spawn(async move {
-        while let Some(transcript) = detect_rx.recv().await {
+        while let Some(item) = detect_rx.recv().await {
             if !det_live.active.load(Ordering::SeqCst) {
                 break;
             }
             let app_clone = det_app.clone();
             let live = det_live.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let direct_found = run_direct_detection(&app_clone, &live, &transcript);
-                run_song_detection(&app_clone, &live, &transcript);
-                check_reading_mode(&app_clone, &live, &transcript, direct_found);
+            let _ = tokio::task::spawn_blocking(move || match item {
+                Detect::Fragment(transcript) => {
+                    let direct_found = run_direct_detection(&app_clone, &live, &transcript);
+                    run_song_detection(&app_clone, &live, &transcript);
+                    check_reading_mode(&app_clone, &live, &transcript, direct_found);
+                }
+                Detect::Release => release_held(&app_clone, &live),
             })
             .await;
         }
@@ -674,6 +1006,8 @@ pub async fn start_transcription(
         // needs no lock. Direct detection still runs on raw fragments. Only the
         // semantic path waits for full sentences.
         let mut sentence_buffer = hark_detection::SentenceBuffer::new();
+        // What the provider says about speech, so a tick lets go of a hold only in a quiet room.
+        let mut quiet = hark_stt::Quiet::default();
         let mut flush_interval =
             tokio::time::interval(std::time::Duration::from_secs(1));
         flush_interval.set_missed_tick_behavior(
@@ -684,9 +1018,16 @@ pub async fn start_transcription(
             tokio::select! {
                 maybe_event = event_rx.recv() => {
                     let Some(event) = maybe_event else { break };
-                    if !evt_active.load(Ordering::SeqCst) {
-                        break;
+                    // After a stop the provider still hands over the last words. They
+                    // reach the transcript, and nothing else acts on them. A notice that
+                    // speech was lost reaches the operator too.
+                    let stopped = !evt_active.load(Ordering::SeqCst);
+                    let lasting =
+                        matches!(event, TranscriptEvent::Final { .. } | TranscriptEvent::Missed(_));
+                    if stopped && !lasting {
+                        continue;
                     }
+                    quiet.note(&event, std::time::Instant::now());
                     match event {
                         TranscriptEvent::Partial { transcript, .. } => {
                             if !transcript.is_empty() {
@@ -747,9 +1088,14 @@ pub async fn start_transcription(
                                     },
                                 );
 
+                                // A final that comes after a stop is the last words, said
+                                // before the operator pressed stop. It joins the transcript
+                                // and stops there. Detection is not run on it: the session
+                                // is over, so no card, auto-show or queue entry may follow,
+                                // and nothing from an old session reaches the room alone.
                                 // A test only shows the words. With nothing sent on, the
                                 // sentence buffer stays empty and the flush tick sends nothing.
-                                if !acts {
+                                if !acts || stopped {
                                     continue;
                                 }
 
@@ -760,31 +1106,29 @@ pub async fn start_transcription(
 
                                 // Detection runs on the worker pool. The consumer moves straight on to the
                                 // next transcript.
-                                match detect_tx.try_send(transcript.clone()) {
-                                    Ok(()) => {
-                                        let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                        if n % 25 == 0 {
-                                            let depth = detect_tx.max_capacity() - detect_tx.capacity();
-                                            let dropped = detect_dropped_evt.load(Ordering::Relaxed);
-                                            log::info!(
-                                                "[QUEUE] detect_tx sent={n} dropped={dropped} depth={depth}/{}",
-                                                detect_tx.max_capacity()
-                                            );
-                                        }
-                                    }
-                                    Err(_) => {
-                                        let d = detect_dropped_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                        let sent = detect_sent_evt.load(Ordering::Relaxed);
-                                        log::warn!(
-                                            "[QUEUE] detect_tx DROPPED (consumer behind) sent={sent} dropped={d}"
+                                let now = std::time::Instant::now();
+                                if queue_fragment(&detect_tx, &transcript, &mut quiet, now) {
+                                    let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
+                                    if n % 25 == 0 {
+                                        let depth = detect_tx.max_capacity() - detect_tx.capacity();
+                                        let dropped = detect_dropped_evt.load(Ordering::Relaxed);
+                                        log::info!(
+                                            "[QUEUE] detect_tx sent={n} dropped={dropped} depth={depth}/{}",
+                                            detect_tx.max_capacity()
                                         );
                                     }
+                                } else {
+                                    let d = detect_dropped_evt.fetch_add(1, Ordering::Relaxed) + 1;
+                                    let sent = detect_sent_evt.load(Ordering::Relaxed);
+                                    log::warn!(
+                                        "[QUEUE] detect_tx DROPPED (consumer behind) sent={sent} dropped={d}"
+                                    );
                                 }
 
                                 // Semantic path: collect fragments into full sentences. A sentence flushes
                                 // on end punctuation, on the provider's speech_final, or on the 1s interval
-                                // tick below. Whisper sets speech_final on every Final, so each of its
-                                // utterances flushes at once.
+                                // tick below. A mid-utterance Whisper cut lets direct detection run
+                                // without forcing a sentence boundary for semantic detection.
                                 if let Some(sentence) = sentence_buffer.append(&transcript) {
                                     send_sentence(
                                         &semantic_tx,
@@ -809,7 +1153,20 @@ pub async fn start_transcription(
                         }
                         // Do nothing. speech_final already flushes the sentence buffer at the end of
                         // speech, and flushing here too would send the same sentence twice.
-                        TranscriptEvent::UtteranceEnd => {}
+                        // Speech was lost. The operator hears it even after a stop, so
+                        // it is not a status that changes the connection.
+                        TranscriptEvent::Missed(message) => {
+                            emit_tagged(&event_app, "stt_missed", session, message);
+                        }
+                        // The live connection is blocked and REST carries the words.
+                        // The session works, so this is no status change either.
+                        TranscriptEvent::Late(message) => {
+                            emit_tagged(&event_app, "stt_late", session, message);
+                        }
+                        TranscriptEvent::UtteranceEnd
+                        | TranscriptEvent::Unheard
+                        | TranscriptEvent::Transcribing
+                        | TranscriptEvent::Transcribed => {}
                         TranscriptEvent::SpeechStarted => {
                             emit_tagged(&event_app, "stt_speech_started", session, ());
                         }
@@ -824,8 +1181,14 @@ pub async fn start_transcription(
                 }
                 _ = flush_interval.tick() => {
                     if !evt_active.load(Ordering::SeqCst) {
-                        break;
+                        continue;
                     }
+                    // A real session lets go of an item held for a speaker who trailed
+                    // off, once the room is quiet. A Test mic session acts on nothing. The
+                    // release rides the detect queue behind any fragment already in it.
+                    let now = std::time::Instant::now();
+                    let held = || anything_held(&event_app, &evt_live);
+                    ask_release(acts, &quiet, now, held, &detect_tx);
                     // The buffer flushes on its own 3s silence timeout.
                     if let Some(sentence) = sentence_buffer.check_timeout() {
                         send_sentence(
@@ -871,20 +1234,140 @@ fn emit_if_live<S: serde::Serialize + Clone>(app: &AppHandle, live: &Live, event
     }
 }
 
+/// What the detect worker is asked to do, in the order it was asked.
+enum Detect {
+    Fragment(String),
+    /// Let go of what was held for a speaker who trailed off.
+    Release,
+}
+
+/// How long after speech too short to read the tick lets nothing go. It is the detection
+/// crate's `parser::HOLD_LATE`, the longest a hold waits for the next fragment, so a hold made
+/// around the short sound has run out by the time the tick asks again. It stays a card.
+const UNHEARD_HOLD: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether the tick asks for a release: in a real session, with the room quiet, no short
+/// speech dropped lately, and something held. The held check takes locks, so it comes last.
+fn release_due(
+    acts: bool,
+    quiet: &hark_stt::Quiet,
+    now: std::time::Instant,
+    held: impl FnOnce() -> bool,
+) -> bool {
+    acts && quiet.is_quiet(now) && !quiet.unheard_within(now, UNHEARD_HOLD) && held()
+}
+
+/// Queues a fragment for detection, and says whether it went in. A full queue drops it, and the
+/// words it held may have refused a hold, so the room counts as unheard and the tick lets
+/// nothing go for a while.
+fn queue_fragment(
+    detect_tx: &tokio::sync::mpsc::Sender<Detect>,
+    text: &str,
+    quiet: &mut hark_stt::Quiet,
+    now: std::time::Instant,
+) -> bool {
+    let sent = detect_tx.try_send(Detect::Fragment(text.to_string())).is_ok();
+    if !sent {
+        quiet.note(&TranscriptEvent::Unheard, now);
+    }
+    sent
+}
+
+/// The 1 s tick's side of a release: when it is due, asks the detect worker, down the queue the
+/// fragments use, so the release is read after every fragment sent before it.
+fn ask_release(
+    acts: bool,
+    quiet: &hark_stt::Quiet,
+    now: std::time::Instant,
+    held: impl FnOnce() -> bool,
+    detect_tx: &tokio::sync::mpsc::Sender<Detect>,
+) {
+    if release_due(acts, quiet, now, held) {
+        let _ = detect_tx.try_send(Detect::Release);
+    }
+}
+
+/// Whether the detector or the song spotter holds something for this session. With nothing
+/// held, a tick costs two locks and an Option check each.
+fn anything_held(app: &AppHandle, live: &Live) -> bool {
+    use super::song_detection::SessionSpotter;
+    use hark_detection::DirectDetector;
+
+    let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
+    if lock_or_recover(&detector_state).is_holding() {
+        return true;
+    }
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    let held = lock_or_recover(&spotter_state).is_holding(live.session);
+    held
+}
+
+/// Let go of an item held for a speaker who trailed off, once the hold window has passed with
+/// no new fragment. It runs on the detect worker, after every fragment queued before it, and
+/// goes out through the same emit path a fragment uses.
+fn release_held(app: &AppHandle, live: &Live) {
+    use super::song_detection::SessionSpotter;
+    use hark_detection::DirectDetector;
+
+    let now = std::time::Instant::now();
+    let t0 = now;
+    let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
+    let mut detector = lock_or_recover(&detector_state);
+    // Checked under the lock, as a fragment's detection is, so a release from a stopped
+    // session can't land in the next one.
+    let found = if live.active.load(Ordering::SeqCst) {
+        detector.release_held(now)
+    } else {
+        Vec::new()
+    };
+    drop(detector);
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    let mut spotter = lock_or_recover(&spotter_state);
+    let songs = if live.active.load(Ordering::SeqCst) {
+        spotter.release_held(live.session, now)
+    } else {
+        Vec::new()
+    };
+    drop(spotter);
+    if found.is_empty() && songs.is_empty() {
+        return;
+    }
+    emit_direct(app, live, found, "", t0);
+    emit_songs(app, live, &songs, "", t0);
+}
+
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
 /// waits on the semantic worker, and cooldown state carries across calls.
 /// Returns true if any result had confidence of 0.90 or more.
-#[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
 fn run_direct_detection(app: &AppHandle, live: &Live, transcript: &str) -> bool {
-    use hark_detection::{DirectDetector, DetectionMerger};
+    use hark_detection::DirectDetector;
 
     let t0 = std::time::Instant::now();
     let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
     // lock_or_recover, so one panicked worker can't disable detection for good.
     let mut detector = lock_or_recover(&detector_state);
+    // Checked under the lock: a run from a stopped session that gets here after
+    // the next start's reset() must not arm a hold in the new session.
+    if !live.active.load(Ordering::SeqCst) {
+        return false;
+    }
     let direct_results = detector.detect(transcript);
     drop(detector); // Release immediately
+    emit_direct(app, live, direct_results, transcript, t0)
+}
+
+/// Merge, look up and emit direct detections. Fragments and the hold-release
+/// tick both come through here, so a release takes the same take path.
+#[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
+fn emit_direct(
+    app: &AppHandle,
+    live: &Live,
+    direct_results: Vec<hark_detection::Detection>,
+    transcript: &str,
+    t0: std::time::Instant,
+) -> bool {
+    use hark_detection::DetectionMerger;
 
     if direct_results.is_empty() {
         return false;
@@ -989,18 +1472,33 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let mut spotter = lock_or_recover(&spotter_state);
     let queries = spotter.spot(live.session, transcript);
     drop(spotter);
+    emit_songs(app, live, &queries, transcript, t0);
+}
+
+/// Resolve spotted queries and emit them. Fragments and the hold-release tick
+/// both come through here.
+fn emit_songs(
+    app: &AppHandle,
+    live: &Live,
+    queries: &[hark_detection::SongQuery],
+    transcript: &str,
+    t0: std::time::Instant,
+) {
     if queries.is_empty() {
         return;
     }
 
-    // 2. Resolve against the hymnal DB. This is the only place AppState is held.
-    //    It's a blocking lock, which is fine inside spawn_blocking. See the doc
-    //    comment above for why try-and-skip isn't used here. Both guards drop
-    //    at the end of this block.
+    // 2. Resolve against the hymnal DB. AppState is held only to clone the
+    //    handle and the hymnal slug, so a hymnal import never holds it up. The
+    //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
+    //    doc comment above for why try-and-skip isn't used here.
     let results = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&app_managed);
-        let Some(ref db) = app_state.bible_db else {
+        let (db, number_hymnal) = {
+            let app_state = lock_or_recover(&app_managed);
+            (app_state.bible_db.clone(), app_state.number_hymnal.clone())
+        };
+        let Some(db) = db else {
             return;
         };
         let cooldown_state: State<'_, Mutex<super::song_detection::SongCooldown>> = app.state();
@@ -1008,8 +1506,8 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(db, &app_state.number_hymnal, &queries, &mut cooldown)
-    }; // app_state and cooldown guards drop here
+        super::song_detection::resolve_queries(&db, &number_hymnal, queries, &mut cooldown)
+    }; // cooldown guard drops here
 
     if results.is_empty() {
         return;
@@ -1028,6 +1526,26 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     }
     emit_if_live(app, live, crate::events::EVENT_SONG_DETECTIONS, &results);
     log::info!("[DET-SONG] took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
+}
+
+/// The live word search's rows. A failure is logged, at warn once per session.
+fn word_hits(
+    db: Option<Arc<hark_bible::BibleDb>>,
+    transcript: &str,
+    session: u64,
+) -> Vec<hark_bible::TieredBm25Result> {
+    match db.map(|db| db.search_verses_bm25_live(transcript, 10)) {
+        Some(Ok(rows)) => rows,
+        Some(Err(e)) if first_failure_this_session(&LAST_WORD_FAIL_SESSION, session) => {
+            log::warn!("[DET-SEMANTIC] Word search failed, using vectors only: {e}");
+            Vec::new()
+        }
+        Some(Err(e)) => {
+            log::debug!("[DET-SEMANTIC] Word search failed: {e}");
+            Vec::new()
+        }
+        None => Vec::new(),
+    }
 }
 
 /// Hybrid semantic detection, run once per complete sentence.
@@ -1059,15 +1577,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         return;
     }
 
-    // 1. FTS5 live tiers, about 5-20ms. AppState is held only for the query.
+    // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
+    //    handle, so the query never makes other commands wait on it.
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
-        app_state
-            .bible_db
-            .as_ref()
-            .and_then(|db| db.search_verses_bm25_live(transcript, 10).ok())
-            .unwrap_or_default()
+        let db = lock_or_recover(&managed).bible_db.clone();
+        word_hits(db, transcript, live.session)
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
@@ -1093,17 +1608,12 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         vec![]
     } else {
         let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
+        let db = lock_or_recover(&managed).bible_db.clone();
         vector_raw
             .into_iter()
             .filter_map(|mut d| {
                 let id = d.verse_id?;
-                let v = app_state
-                    .bible_db
-                    .as_ref()?
-                    .get_verse_by_id(id)
-                    .ok()
-                    .flatten()?;
+                let v = db.as_ref()?.get_verse_by_id(id).ok().flatten()?;
                 d.verse_ref = hark_detection::VerseRef {
                     book_number: v.book_number,
                     book_name: v.book_name,
@@ -1282,10 +1792,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                 let chapter_data = {
                     let t_db = std::time::Instant::now();
                     let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // A blocking lock is fine inside spawn_blocking.
-                    let app_state = lock_or_recover(&app_managed);
-                    let translation_id = app_state.active_translation_id;
-                    let result = match &app_state.bible_db {
+                    // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                    let (translation_id, db) = {
+                        let app_state = lock_or_recover(&app_managed);
+                        (app_state.active_translation_id, app_state.bible_db.clone())
+                    };
+                    let result = match &db {
                         Some(db) => db
                             .get_chapter(translation_id, recent.book_number, recent.chapter)
                             .ok()
@@ -1346,10 +1858,12 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             let chapter_data = {
                 let t_db = std::time::Instant::now();
                 let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                // A blocking lock is fine inside spawn_blocking.
-                let app_state = lock_or_recover(&app_managed);
-                let translation_id = app_state.active_translation_id;
-                let result = match &app_state.bible_db {
+                // A blocking lock is fine inside spawn_blocking. It drops before the read.
+                let (translation_id, db) = {
+                    let app_state = lock_or_recover(&app_managed);
+                    (app_state.active_translation_id, app_state.bible_db.clone())
+                };
+                let result = match &db {
                     Some(db) => db
                         .get_chapter(translation_id, change.book_number, change.new_chapter)
                         .ok()
@@ -1532,10 +2046,17 @@ fn end_session(app_state: &AppState, active: &AtomicBool) -> Option<ActiveTransl
 #[tauri::command]
 pub fn stop_transcription(
     state: State<'_, Mutex<AppState>>,
+    detector: State<'_, Mutex<hark_detection::DirectDetector>>,
     session: Option<u64>,
 ) -> ActiveTranslation {
     log::info!("Transcription stop requested");
-    stop_session(&mut lock_or_recover(&state), session)
+    let mut app_state = lock_or_recover(&state);
+    let reply = stop_session(&mut app_state, session);
+    // A verse held when the session stopped is not released into the next one.
+    if !app_state.stt_active.load(Ordering::SeqCst) {
+        lock_or_recover(&detector).reset();
+    }
+    reply
 }
 
 
@@ -1543,8 +2064,502 @@ pub fn stop_transcription(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_word_search_failure_is_reported_once_per_session() {
+        let last = AtomicU64::new(u64::MAX);
+        assert!(first_failure_this_session(&last, 3));
+        assert!(!first_failure_this_session(&last, 3));
+        assert!(first_failure_this_session(&last, 4));
+    }
+
+    #[test]
+    fn an_apostrophe_sentence_finds_a_verse_but_stays_below_auto_queue() {
+        let (db, _file) = hark_bible::testing::bible_with_words(&[(1, "KJV")]);
+        let rows = word_hits(Some(Arc::new(db)), "It's how God so loved the world", 1);
+        assert!(!rows.is_empty(), "a contraction must not hide the verse");
+        let said = "It's how God so loved the world";
+        let out = hark_detection::hybrid::combine_semantic(said, &rows, vec![], 0);
+        assert!(out.iter().all(|d| d.confidence < 0.80), "{out:?}");
+    }
+
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
         (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)))
+    }
+
+    fn frame_at(level: f32) -> AudioFrame {
+        AudioFrame {
+            samples: std::array::from_fn(|i| if i % 2 == 0 { level } else { -level }),
+            timestamp_ms: 0,
+        }
+    }
+
+    /// Feeds `ms` of frames 20 ms apart, from `from` ms after `start`. Each is turned away by
+    /// a full channel, as a voice at 0.05, when `lose` holds. Returns each notice and its ms.
+    fn run(
+        dropped: &mut Dropped,
+        start: Instant,
+        from: u64,
+        ms: u64,
+        lose: bool,
+    ) -> Vec<(u64, String)> {
+        let voice = frame_at(0.05);
+        (from..from + ms)
+            .step_by(20)
+            .filter_map(|at| {
+                let now = start + Duration::from_millis(at);
+                Some((at, dropped.frame(0, lose.then_some(&voice), now)?))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_stall_is_told_once_when_it_ends_with_how_long_it_was() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        assert_eq!(run(&mut dropped, start, 0, 5000, true), []);
+        let told = run(&mut dropped, start, 5000, 5000, false);
+        assert_eq!(told, [(6980, audio_behind(true, 5000))]);
+        assert!(told[0].1.contains("about 5 seconds"), "{}", told[0].1);
+    }
+
+    #[test]
+    fn a_loss_that_never_stops_is_told_after_ten_seconds_then_each_minute_with_its_length() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let told = run(&mut dropped, start, 0, 180_000, true);
+        let said = |at: u64| (at, audio_behind(true, at));
+        assert_eq!(told, [said(10_000), said(70_000), said(130_000)]);
+        assert_eq!(dropped.tell(), Some(audio_behind(true, 180_000)), "the whole stall at stop");
+    }
+
+    /// Skips `ms` once every `every_ms` for `count` times, with frames in between, and
+    /// returns each notice and its ms.
+    fn skip_every(dropped: &mut Dropped, every_ms: u64, ms: u64, count: u64) -> Vec<(u64, String)> {
+        let start = Instant::now();
+        (0..count)
+            .flat_map(|n| {
+                let at = n * every_ms;
+                let skip = dropped.frame(ms, None, start + Duration::from_millis(at));
+                let after = run(dropped, start, at + 20, every_ms - 20, false);
+                skip.map(|said| (at, said)).into_iter().chain(after)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn small_losses_a_minute_or_more_apart_add_up() {
+        let mut dropped = Dropped::new("deepgram");
+        // The capture skips 0.48 s once a minute: never one loss worth telling, but it adds up.
+        // The first notice has 0.96 s. The next waits five minutes and has 2.4 s.
+        let told = skip_every(&mut dropped, 60_000, 480, 7);
+        let first = audio_behind(false, 960);
+        assert_eq!(told, [(62_000, first), (362_000, audio_behind(false, 2400))]);
+        assert_eq!(dropped.tell(), None, "nothing left at stop");
+    }
+
+    /// The seconds a list of notices add up to.
+    fn seconds(told: &[(u64, String)]) -> u64 {
+        told.iter()
+            .map(|(_, said)| said.split_whitespace().find_map(|w| w.parse::<u64>().ok()).unwrap())
+            .sum()
+    }
+
+    #[test]
+    fn a_trickle_is_told_every_few_minutes_with_what_it_added_up_to() {
+        let mut dropped = Dropped::new("deepgram");
+        // 0.16 s skipped every 20 s for 90 minutes is 43.2 s lost. No single loss is big, so
+        // it is told once every five minutes, each time with what it came to.
+        let told = skip_every(&mut dropped, 20_000, 160, 270);
+        assert!(told.len() <= 18, "{} notices", told.len());
+        assert!(told.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 300_000), "{told:?}");
+        // Each notice rounds its 2.4 s down to 2, so the total reads a few seconds short.
+        let rest = dropped.tell().into_iter().map(|said| (0, said)).collect::<Vec<_>>();
+        let seconds = seconds(&told) + seconds(&rest);
+        assert!((34..=43).contains(&seconds), "told {seconds} s of 43.2 s");
+    }
+
+    #[test]
+    fn short_losses_close_together_are_told_within_a_minute_once_they_add_up() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(1500, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        // Then 0.7 s every 5 s, each too short to tell soon on its own: 3 s gathers by 25 s.
+        let told: Vec<(u64, String)> = (1..=16)
+            .flat_map(|n| {
+                let at = n * 5000;
+                let skip = dropped.frame(700, None, start + Duration::from_millis(at));
+                skip.map(|said| (at, said)).into_iter().chain(run(
+                    &mut dropped,
+                    start,
+                    at + 20,
+                    4980,
+                    false,
+                ))
+            })
+            .collect();
+        assert_eq!(told.first().map(|(at, _)| *at), Some(62_000), "{told:?}");
+        assert!(seconds(&told[..1]) >= 6, "{told:?}");
+    }
+
+    #[test]
+    fn the_mic_is_lost_once_no_frame_has_come_for_two_seconds() {
+        let (_capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
+        let wait = Duration::from_millis(10);
+        let mut quiet_for = |ms| {
+            reading.last_frame_at = Instant::now().checked_sub(Duration::from_millis(ms)).unwrap();
+            pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ())
+        };
+        assert_eq!(quiet_for(0), Pumped::Quiet);
+        assert_eq!(quiet_for(1900), Pumped::Quiet);
+        assert_eq!(quiet_for(2100), Pumped::MicQuiet);
+    }
+
+    #[test]
+    fn frames_that_arrive_while_a_notice_goes_out_keep_the_mic() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
+        reading.last_frame_at = Instant::now().checked_sub(Duration::from_secs(3)).unwrap();
+        // The thread stalls telling the loss, and the capture's frames queue up meanwhile.
+        let say = |_: String| capture.send(frame_at(0.05)).unwrap();
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!(pumped, Pumped::Quiet, "a frame is waiting, so the mic is still here");
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!(pumped, Pumped::Frame);
+    }
+
+    #[test]
+    fn a_held_up_thread_reads_its_queue_and_counts_what_the_capture_skipped() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(64);
+        let (tx, _speech) = tokio::sync::mpsc::channel(128);
+        let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
+        let stamped = |ms| AudioFrame { timestamp_ms: ms, ..frame_at(0.05) };
+        // Held up 2.5 s: the capture filled the 1.28 s queue, then skipped 1.22 s.
+        reading.last_frame_at = Instant::now().checked_sub(Duration::from_millis(2500)).unwrap();
+        (0..64).for_each(|n| capture.send(stamped(n * 20)).unwrap());
+        assert!(capture.try_send(stamped(1280)).is_err(), "the queue is full");
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let wait = Duration::from_millis(10);
+        let mut pump_once = || pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert!((0..64).all(|_| pump_once() == Pumped::Frame), "the queue is read, not dropped");
+        capture.send(stamped(2500)).unwrap();
+        assert_eq!(pump_once(), Pumped::Frame);
+        assert_eq!(pump_once(), Pumped::Quiet, "a frame was just read, so the mic is still here");
+        let ended = Instant::now() + Duration::from_secs(3);
+        assert_eq!(dropped.frame(0, None, ended), Some(audio_behind(false, 1220)));
+    }
+
+    #[test]
+    fn a_later_notice_of_a_stall_keeps_what_its_first_notice_counted() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        assert_eq!(dropped.frame(1500, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        // 3.5 s more waits out the minute, then a 12 s stall begins.
+        for n in 1..=5 {
+            assert_eq!(dropped.frame(700, None, start + Duration::from_secs(n * 5)), None);
+        }
+        let mut told = run(&mut dropped, start, 62_000, 12_000, true);
+        told.extend(run(&mut dropped, start, 74_000, 3000, false));
+        let seconds: Vec<u64> =
+            told.iter().map(|(_, said)| seconds(&[(0, said.clone())])).collect();
+        assert_eq!(seconds, [14, 16], "{told:?}");
+    }
+
+    #[test]
+    fn a_loss_under_a_second_waits_five_minutes_after_a_notice() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        assert_eq!(dropped.frame(500, None, start + Duration::from_secs(20)), None);
+        assert_eq!(run(&mut dropped, start, 20_020, 280_000, false), []);
+        let told = run(&mut dropped, start, 300_020, 4000, false);
+        assert_eq!(told, [(302_000, audio_behind(false, 500))]);
+    }
+
+    /// Skips `ms` once every `every_ms` for ten minutes. Returns each notice and its ms, and
+    /// what was left to tell at stop.
+    fn ten_minutes_of(ms: u64, every_ms: u64) -> (Vec<(u64, String)>, u64) {
+        let mut dropped = Dropped::new("deepgram");
+        let told = skip_every(&mut dropped, every_ms, ms, 600_000 / every_ms);
+        let rest = dropped.tell().map_or(0, |said| seconds(&[(0, said)]));
+        (told, rest)
+    }
+
+    #[test]
+    fn big_stalls_over_and_over_are_told_once_a_minute() {
+        // 2 s every 4.1 s, 2 s every 10 s, and 1.2 s every 4.2 s, for ten minutes.
+        let cases = [(2000, 4100, 292_000), (2000, 10_000, 120_000), (1200, 4200, 171_600)];
+        for (ms, every_ms, total_ms) in cases {
+            let (told, rest) = ten_minutes_of(ms, every_ms);
+            assert!(told.len() <= 11, "{ms} ms every {every_ms}: {} notices", told.len());
+            assert!(told.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 60_000), "{told:?}");
+            let said = seconds(&told) + rest;
+            assert!(said.abs_diff(total_ms / 1000) <= told.len() as u64, "{said} s of {total_ms}");
+        }
+    }
+
+    #[test]
+    fn the_first_big_loss_after_a_quiet_minute_is_told_as_it_ends() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        let told = [
+            dropped.frame(2000, None, start + Duration::from_secs(300)),
+            run(&mut dropped, start, 300_020, 4000, false).pop().map(|(_, said)| said),
+        ];
+        assert_eq!(told, [None, Some(audio_behind(false, 2000))]);
+    }
+
+    #[test]
+    fn a_second_lost_soon_after_a_notice_is_told_within_a_minute() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        // 1.9 s is lost at 10 s: told with the next minute, not after five.
+        assert_eq!(dropped.frame(1900, None, start + Duration::from_secs(10)), None);
+        let told = run(&mut dropped, start, 10_020, 60_000, false);
+        assert_eq!(told, [(62_000, audio_behind(false, 1900))]);
+    }
+
+    #[test]
+    fn a_second_and_a_half_after_a_long_stall_is_told_within_a_minute() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        let mut told = run(&mut dropped, start, 0, 30_000, true);
+        told.extend(run(&mut dropped, start, 30_000, 3000, false));
+        let last = told.last().map(|(at, _)| *at).unwrap();
+        // The stall ended and was told at once. 1.5 s is lost 20 s later.
+        assert_eq!(dropped.frame(1500, None, start + Duration::from_millis(last + 20_000)), None);
+        let after = last + 20_020;
+        let told = run(&mut dropped, start, after, 60_000, false);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].0 - last <= 62_000, "told {} ms after the stall", told[0].0 - last);
+    }
+
+    #[test]
+    fn a_stall_just_over_ten_seconds_is_told_at_ten_and_in_full_as_it_ends() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let mut told = run(&mut dropped, start, 0, 12_000, true);
+        told.extend(run(&mut dropped, start, 12_000, 3000, false));
+        let at: Vec<u64> = told.iter().map(|(at, _)| *at).collect();
+        assert_eq!(at, [10_000, 13_980], "{told:?}");
+        // The second replaces the first in the island, so it gives the whole stall.
+        assert!(told[1].1.contains("about 12 seconds"), "{}", told[1].1);
+    }
+
+    #[test]
+    fn a_pause_inside_a_whisper_stall_does_not_split_it() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let room = frame_at(0.003);
+        assert_eq!(run(&mut dropped, start, 0, 2000, true), []);
+        // The preacher pauses for 3 s while the channel stays full.
+        for at in (2000..5000).step_by(20) {
+            let now = start + Duration::from_millis(at);
+            assert_eq!(dropped.frame(0, Some(&room), now), None);
+        }
+        assert_eq!(run(&mut dropped, start, 5000, 2000, true), []);
+        let told = run(&mut dropped, start, 7000, 3000, false);
+        assert_eq!(told, [(8980, audio_behind(true, 4000))]);
+    }
+
+    #[test]
+    fn a_big_loss_soon_after_a_notice_waits_for_the_minute_to_be_over() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        assert_eq!(run(&mut dropped, start, 20_000, 5000, true), []);
+        assert_eq!(run(&mut dropped, start, 25_000, 30_000, false), []);
+        let told = run(&mut dropped, start, 55_000, 10_000, false);
+        assert_eq!(told, [(62_000, audio_behind(false, 5000))]);
+    }
+
+    #[test]
+    fn a_long_stall_soon_after_a_notice_is_told_at_ten_seconds() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false).len(), 1);
+        let told = run(&mut dropped, start, 20_000, 15_000, true);
+        assert_eq!(told.first().map(|(at, _)| *at), Some(30_000), "{told:?}");
+    }
+
+    #[test]
+    fn seconds_lost_are_rounded_to_the_nearest_and_never_zero() {
+        assert!(audio_behind(false, 300).contains("about 1 second of the sermon was lost"));
+        assert!(audio_behind(false, 1020).contains("about 1 second of the sermon was lost"));
+        assert!(audio_behind(false, 1500).contains("about 2 seconds of the sermon were lost"));
+        assert!(audio_behind(true, 1499).contains("about 1 second of the sermon wasn't"));
+    }
+
+    #[test]
+    fn a_dropped_breath_or_room_tone_is_not_told() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        let room = frame_at(0.003);
+        for at in 0..3000 {
+            let now = start + Duration::from_millis(at * 20);
+            assert_eq!(dropped.frame(0, Some(&room), now), None);
+        }
+        assert_eq!(run(&mut dropped, start, 60_000, 480, true), [], "0.48 s is a breath");
+        assert_eq!(run(&mut dropped, start, 60_480, 3000, false), []);
+        assert_eq!(dropped.tell(), None, "nor told at stop");
+        // One more frame makes 0.5 s, told once it ends.
+        let told = run(&mut dropped, start, 70_000, 20, true);
+        assert_eq!([told, run(&mut dropped, start, 70_020, 3000, false)].concat().len(), 1);
+    }
+
+    #[test]
+    fn everything_deepgram_turns_away_counts() {
+        // Deepgram's channel fills only after a 10 s stall, worth telling whatever it held.
+        let silence = frame_at(0.0);
+        let told = |provider| {
+            let start = Instant::now();
+            let mut dropped = Dropped::new(provider);
+            for at in 0..25 {
+                let _ = dropped.frame(0, Some(&silence), start + Duration::from_millis(at * 20));
+            }
+            run(&mut dropped, start, 500, 3000, false).len()
+        };
+        assert_eq!(told("deepgram"), 1);
+        assert_eq!(told("whisper"), 0, "Whisper's gate would have dropped it anyway");
+    }
+
+    #[test]
+    fn a_small_loss_still_waiting_is_told_when_listening_stops() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        assert_eq!(run(&mut dropped, start, 0, 1000, true), []);
+        assert_eq!(run(&mut dropped, start, 1000, 3000, false).len(), 1);
+        // 1 s more is lost soon after, which waits, then the operator stops.
+        assert_eq!(run(&mut dropped, start, 10_000, 1000, true), []);
+        assert_eq!(run(&mut dropped, start, 11_000, 3000, false), []);
+        assert_eq!(dropped.tell(), Some(audio_behind(true, 1000)));
+        assert_eq!(dropped.tell(), None, "told once");
+    }
+
+    #[test]
+    fn the_advice_follows_the_larger_cause() {
+        let start = Instant::now();
+        let mut dropped = Dropped::new("whisper");
+        // A little speech next to a long capture skip blames the busy computer, not the model.
+        assert_eq!(run(&mut dropped, start, 0, 20, true), []);
+        assert_eq!(dropped.frame(2000, None, start + Duration::from_millis(20)), None);
+        let told = run(&mut dropped, start, 40, 3000, false);
+        assert_eq!(told, [(2020, audio_behind(false, 2020))]);
+    }
+
+    #[test]
+    fn forwarding_counts_turned_away_and_skipped_audio() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let mut dropped = Dropped::new("deepgram");
+        let mut next_ms = 0;
+        let start = Instant::now();
+        let mut send = |at_ms| {
+            let frame = AudioFrame { timestamp_ms: at_ms, ..frame_at(0.05) };
+            forward(&tx, &mut next_ms, &mut dropped, frame, start + Duration::from_millis(at_ms))
+        };
+        // The first frame fills the channel and the next 24 are turned away: 0.48 s. Then
+        // the capture skips 1.5 s, and the frame after the gap is turned away too.
+        assert_eq!((0..25).filter_map(|n| send(n * 20)).count(), 0);
+        assert_eq!(send(2000), None, "still going");
+        assert_eq!(dropped.tell(), Some(audio_behind(false, 2000)));
+        assert_eq!(rx.try_recv().map(|frame| frame.timestamp_ms), Ok(0));
+    }
+
+    #[test]
+    fn a_jump_in_the_capture_clock_is_audio_lost() {
+        let mut next = 0;
+        let gaps: Vec<u64> =
+            [0, 20, 40, 100, 120].iter().map(|&at| capture_gap(&mut next, at)).collect();
+        assert_eq!(gaps, [0, 0, 0, 40, 0]);
+        // Frames the capture skipped are gone whatever they held, so a long gap is told.
+        let start = Instant::now();
+        let mut dropped = Dropped::new("deepgram");
+        assert_eq!(dropped.frame(600, None, start), None);
+        assert_eq!(run(&mut dropped, start, 20, 3000, false), [(2000, audio_behind(false, 600))]);
+    }
+
+    /// A loss that has already ended, told or not: 1.5 s skipped 5 s ago.
+    fn ended_loss() -> Dropped {
+        let mut dropped = Dropped::new("deepgram");
+        let ago = Instant::now().checked_sub(Duration::from_secs(5)).unwrap();
+        assert_eq!(dropped.frame(1500, None, ago), None);
+        dropped
+    }
+
+    #[test]
+    fn a_loss_that_ended_is_told_while_no_frames_arrive() {
+        let (_capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!(pumped, Pumped::Quiet);
+        assert_eq!(*said.borrow(), [audio_behind(false, 1500)]);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &say);
+        assert_eq!((pumped, said.borrow().len()), (Pumped::Quiet, 1), "told once");
+    }
+
+    #[test]
+    fn a_frame_is_seen_then_forwarded_and_a_dropped_sender_reports_closed() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, mut speech) = tokio::sync::mpsc::channel(4);
+        let (mut dropped, mut reading) = (ended_loss(), Reading::new());
+        let wait = Duration::from_millis(10);
+        capture.send(frame_at(0.05)).unwrap();
+        let seen = std::cell::Cell::new(false);
+        let on_frame = |_: &AudioFrame| seen.set(true);
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, on_frame, &say);
+        assert_eq!((pumped, seen.get()), (Pumped::Frame, true));
+        assert_eq!(*said.borrow(), [audio_behind(false, 1500)], "a frame tells an ended loss");
+        assert!(speech.try_recv().is_ok(), "the frame went on to the provider");
+        drop(capture);
+        let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
+        assert_eq!(pumped, Pumped::Closed);
+    }
+
+    #[test]
+    fn loss_still_waiting_when_the_capture_closes_is_told_at_stop() {
+        let (capture, rx) = crossbeam_channel::bounded::<AudioFrame>(4);
+        let (tx, _speech) = tokio::sync::mpsc::channel(4);
+        let now = Instant::now();
+        let ago = |secs| now.checked_sub(Duration::from_secs(secs)).unwrap();
+        let mut dropped = Dropped::new("deepgram");
+        // A notice went out 3 s ago, so this 1.5 s, lost 1 s ago, waits for the minute.
+        assert_eq!(dropped.frame(600, None, ago(5)), None);
+        assert!(dropped.frame(0, None, ago(3)).is_some());
+        assert_eq!(dropped.frame(1500, None, ago(1)), None);
+        drop(capture);
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let wait = Duration::from_millis(10);
+        let pumped = pump(&rx, wait, &tx, &mut Reading::new(), &mut dropped, |_| (), &say);
+        assert_eq!((pumped, said.borrow().len()), (Pumped::Closed, 0));
+        tell_at_stop(&mut dropped, &say);
+        assert_eq!(*said.borrow(), [audio_behind(false, 1500)]);
+    }
+
+    #[test]
+    fn a_loss_that_ended_is_told_while_capture_is_being_rebuilt() {
+        let said = std::cell::RefCell::new(Vec::new());
+        let say = |text: String| said.borrow_mut().push(text);
+        let mut dropped = ended_loss();
+        pause_before_retry(&mut dropped, &say, Duration::from_millis(1));
+        assert_eq!(*said.borrow(), [audio_behind(false, 1500)]);
     }
 
     #[test]
@@ -1910,6 +2925,100 @@ mod tests {
     }
 
     #[test]
+    fn lost_speech_and_a_late_start_leave_the_status_alone() {
+        let missed = TranscriptEvent::Missed("some speech was lost".into());
+        let late = TranscriptEvent::Late("words come late".into());
+        assert_eq!(provider_status(4, &missed), None);
+        assert_eq!(provider_status(4, &late), None);
+    }
+
+    #[cfg(feature = "whisper")]
+    fn new_slot() -> Arc<hark_stt::WorkerSlot> {
+        Arc::default()
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn a_start_waits_for_the_old_whisper_worker_to_end() {
+        let slot = new_slot();
+        let active = AtomicBool::new(true);
+        let guard = slot.try_take().unwrap();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            drop(guard);
+        });
+        let started = Instant::now();
+        let taken = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
+        assert!(taken.is_ok());
+        assert!(started.elapsed() >= Duration::from_millis(100), "it did not wait");
+        release.await.unwrap();
+        assert!(slot.try_take().is_none(), "the start holds the slot");
+        drop(taken);
+        assert!(slot.try_take().is_some());
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn a_start_refuses_in_plain_words_when_the_old_worker_never_ends() {
+        let slot = new_slot();
+        let active = AtomicBool::new(true);
+        let _stuck = slot.try_take().unwrap();
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_millis(120)).await;
+        assert_eq!(waited.err(), Some(OLD_WORKER_STILL_RUNNING.to_string()));
+        active.store(false, Ordering::SeqCst);
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
+        assert_eq!(waited.err(), Some(STOPPED_WHILE_STARTING.to_string()));
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn a_session_stopped_before_its_task_ran_takes_no_slot_and_loads_nothing() {
+        let slot = new_slot();
+        let active = AtomicBool::new(false);
+        let waited = wait_for_old_worker(&slot, &active, Duration::from_secs(5)).await;
+        assert_eq!(waited.err(), Some(STOPPED_WHILE_STARTING.to_string()));
+        assert!(slot.try_take().is_some(), "the slot was taken");
+    }
+
+    #[cfg(feature = "whisper")]
+    #[tokio::test]
+    async fn two_starts_that_both_see_a_free_slot_cannot_both_take_it() {
+        let slot = new_slot();
+        let active = AtomicBool::new(true);
+        let first = wait_for_old_worker(&slot, &active, Duration::from_millis(150));
+        let second = wait_for_old_worker(&slot, &active, Duration::from_millis(150));
+        let (first, second) = tokio::join!(first, second);
+        // One got the slot. The other waited out its limit and was refused.
+        assert_eq!(u8::from(first.is_ok()) + u8::from(second.is_ok()), 1);
+    }
+
+    #[test]
+    fn falling_behind_gives_advice_that_fits_the_provider() {
+        let start = Instant::now();
+        let told = |provider: &str, lose: bool| {
+            let mut dropped = Dropped::new(provider);
+            if !lose {
+                assert_eq!(dropped.frame(600, None, start), None);
+            }
+            let mut said = run(&mut dropped, start, 0, 1000, lose);
+            said.extend(run(&mut dropped, start, 1000, 3000, false));
+            assert_eq!(said.len(), 1, "{provider}: {said:?}");
+            said.remove(0).1
+        };
+        // Whisper's full channel means the model is too slow.
+        assert!(told("whisper", true).contains("smaller model"));
+        // Deepgram's reader never waits on the network, so its full channel, like a capture
+        // skip for either provider, means a busy computer.
+        let said = told("deepgram", true);
+        assert!(said.contains("too busy") && !said.contains("internet"), "{said}");
+        for provider in ["whisper", "deepgram"] {
+            let said = told(provider, false);
+            assert!(said.contains("too busy"), "{provider}: {said}");
+            assert!(!said.contains("internet") && !said.contains("model"), "{provider}");
+        }
+    }
+
+    #[test]
     fn mic_lost_and_back_carry_the_run_session_once_each() {
         let mut mic = MicWatch::new(6);
         // Back without a loss says nothing.
@@ -2056,5 +3165,240 @@ mod tests {
         Reservation::new(&stt, &audio).keep();
         assert!(stt.load(Ordering::SeqCst));
         assert!(audio.load(Ordering::SeqCst));
+    }
+
+    // ── The quiet tick ───────────────────────────────────────────────────────
+
+    fn heard(text: &str) -> TranscriptEvent {
+        TranscriptEvent::Final {
+            transcript: text.into(),
+            words: vec![],
+            confidence: 0.9,
+            speech_final: true,
+        }
+    }
+
+    fn partial() -> TranscriptEvent {
+        TranscriptEvent::Partial { transcript: "we are".into(), words: vec![] }
+    }
+
+    /// Plays provider events and the 1 s tick the way the event task does, with the real
+    /// detector behind the same queue. Gives each auto-queue and when it went out, in ms.
+    fn play(steps: &[(u64, TranscriptEvent)], until_ms: u64) -> Vec<(u64, String)> {
+        use hark_detection::{DetectionMerger, DirectDetector};
+
+        let t0 = std::time::Instant::now();
+        let mut detector = DirectDetector::new();
+        let mut merger = DetectionMerger::new();
+        merger.set_cooldown_ms(0);
+        let mut quiet = hark_stt::Quiet::default();
+        // The same queue the worker reads, and the same tick call.
+        let (queue, mut worker) = tokio::sync::mpsc::channel::<Detect>(16);
+        let mut autos = Vec::new();
+        for ms in (0..=until_ms).step_by(100) {
+            let now = t0 + Duration::from_millis(ms);
+            for (_, event) in steps.iter().filter(|(at, _)| *at == ms) {
+                quiet.note(event, now);
+                if let TranscriptEvent::Final { transcript, .. } = event {
+                    queue.try_send(Detect::Fragment(transcript.clone())).unwrap();
+                }
+            }
+            let holding = detector.is_holding();
+            if ms % 1000 == 0 {
+                ask_release(true, &quiet, now, || holding, &queue);
+            }
+            while let Ok(item) = worker.try_recv() {
+                let found = match item {
+                    Detect::Fragment(text) => detector.detect_at(&text, now),
+                    Detect::Release => detector.release_held(now),
+                };
+                for merged in merger.merge(found, vec![]).into_iter().filter(|m| m.auto_queued) {
+                    let verse = &merged.detection.verse_ref;
+                    let (book, chapter) = (&verse.book_name, verse.chapter);
+                    let said = format!("{book} {chapter}:{}", verse.verse_start);
+                    autos.push((ms, said));
+                }
+            }
+        }
+        autos
+    }
+
+    /// Whisper's events for one decoded chunk: it is announced when the VAD cuts it at `cut`,
+    /// and its text comes back at `back`, both in ms from the start.
+    fn whisper_chunk(cut: u64, back: u64, text: &str) -> Vec<(u64, TranscriptEvent)> {
+        vec![
+            (cut, TranscriptEvent::Transcribing),
+            (back, heard(text)),
+            (back, TranscriptEvent::Transcribed),
+        ]
+    }
+
+    /// The last chunk of a speech that ended at `end`. Real Whisper sends `UtteranceEnd` after
+    /// the decode, once the text and `Transcribed` are out.
+    fn whisper_speech(end: u64, back: u64, text: &str) -> Vec<(u64, TranscriptEvent)> {
+        let mut events = whisper_chunk(end, back, text);
+        events.push((back, TranscriptEvent::UtteranceEnd));
+        events
+    }
+
+    #[test]
+    fn whisper_continuous_speech_keeps_the_card_until_the_next_final_lands() {
+        // The first Final lands at 2 s, and the speaker never pauses, so there is no utterance
+        // end in between. The next 5.2 s chunk fills at 6.3 s. On a slow laptop its Final comes
+        // at 13.5 s, after the 12 s tick that would release.
+        let mut steps = vec![(0, TranscriptEvent::SpeechStarted)];
+        steps.extend(whisper_chunk(1_000, 2_000, "Turn to John 3:16, church,"));
+        steps.push((1_100, TranscriptEvent::SpeechStarted));
+        let next = "we are not reading it now, first let me tell you a story";
+        steps.extend(whisper_chunk(6_300, 13_500, next));
+        assert_eq!(play(&steps, 20_000), vec![]);
+    }
+
+    #[test]
+    fn deepgram_continuous_speech_keeps_the_card_until_the_next_final_lands() {
+        let mut steps = vec![(0, TranscriptEvent::SpeechStarted)];
+        steps.push((2_000, heard("Turn to John 3:16, church,")));
+        // Partials keep coming while the speaker goes on, with no utterance end.
+        steps.extend((3..=13).map(|s| (s * 1_000, partial())));
+        steps.push((13_500, heard("we are not reading it now, first let me tell you a story")));
+        steps.push((14_500, TranscriptEvent::UtteranceEnd));
+        assert_eq!(play(&steps, 20_000), vec![]);
+    }
+
+    #[test]
+    fn a_transcription_still_running_at_the_tick_holds_the_release() {
+        // "sorry, Romans 8:38" ended at 9 s, and its text comes back at 11.2 s.
+        let mut steps = whisper_speech(500, 1_000, "Turn to Romans 8:28,");
+        steps.extend(whisper_speech(9_000, 11_200, "sorry, Romans 8:38"));
+        let autos = play(&steps, 20_000);
+        assert!(!autos.iter().any(|(_, said)| said == "Romans 8:28"), "{autos:?}");
+    }
+
+    /// Whisper's events for speech too short to read, ending at `end` ms.
+    fn short_speech(end: u64) -> Vec<(u64, TranscriptEvent)> {
+        vec![(end, TranscriptEvent::Unheard), (end, TranscriptEvent::UtteranceEnd)]
+    }
+
+    #[test]
+    fn short_unheard_speech_after_a_hold_keeps_it_a_card() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.extend(short_speech(2_000));
+        assert_eq!(play(&steps, 30_000), vec![]);
+    }
+
+    #[test]
+    fn a_hold_over_a_short_sound_is_never_released_by_time() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.extend(short_speech(1_500));
+        // The tick is due again once the unheard window is over, but the hold has run out.
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::Unheard, std::time::Instant::now());
+        let t0 = std::time::Instant::now();
+        assert!(!release_due(true, &quiet, t0 + Duration::from_secs(10), || true));
+        assert!(release_due(true, &quiet, t0 + Duration::from_secs(22), || true));
+        assert_eq!(play(&steps, 22_000), vec![]);
+        assert_eq!(play(&steps, 60_000), vec![]);
+    }
+
+    #[test]
+    fn a_fragment_dropped_by_a_full_queue_keeps_the_hold_a_card() {
+        let (queue, mut worker) = tokio::sync::mpsc::channel::<Detect>(1);
+        let mut quiet = hark_stt::Quiet::default();
+        let t0 = std::time::Instant::now();
+        let later = t0 + Duration::from_secs(10);
+        assert!(queue_fragment(&queue, "Turn to John 3:16,", &mut quiet, t0));
+        assert!(!quiet.unheard_within(t0, UNHEARD_HOLD));
+        // The worker is behind, so "no, not 3:16" is dropped. It may have refused the hold.
+        assert!(!queue_fragment(&queue, "no, not 3:16", &mut quiet, t0));
+        assert!(quiet.unheard_within(later, UNHEARD_HOLD));
+        assert!(!release_due(true, &quiet, later, || true));
+        // The hold has run out by the time the window is over.
+        assert!(release_due(true, &quiet, t0 + Duration::from_secs(40), || true));
+        assert!(matches!(worker.try_recv(), Ok(Detect::Fragment(_))));
+    }
+
+    #[test]
+    fn without_unheard_speech_the_same_hold_still_releases() {
+        let mut steps = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        steps.push((2_000, TranscriptEvent::UtteranceEnd));
+        let autos = play(&steps, 30_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+    }
+
+    #[test]
+    fn unheard_speech_from_before_the_hold_window_does_not_stop_the_release() {
+        let mut steps = short_speech(0);
+        steps.extend(whisper_speech(25_500, 26_000, "Turn to John 3:16, church,"));
+        let autos = play(&steps, 60_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+    }
+
+    #[test]
+    fn a_quiet_room_releases_about_ten_seconds_after_the_hold() {
+        let whisper = whisper_speech(500, 1_000, "Turn to John 3:16, church,");
+        let deepgram = vec![
+            (0, TranscriptEvent::SpeechStarted),
+            (1_000, heard("Turn to John 3:16, church,")),
+            (2_000, TranscriptEvent::UtteranceEnd),
+        ];
+        for steps in [whisper, deepgram] {
+            let autos = play(&steps, 20_000);
+            assert_eq!(autos.len(), 1, "{autos:?}");
+            let (at, said) = &autos[0];
+            assert_eq!(said, "John 3:16");
+            assert!((11_000..=13_000).contains(at), "released at {at} ms");
+        }
+    }
+
+    #[test]
+    fn speech_after_the_hold_keeps_it_a_card_until_the_room_is_quiet_again() {
+        let steps = vec![
+            (1_000, heard("Turn to John 3:16, church,")),
+            (2_000, TranscriptEvent::UtteranceEnd),
+            // The speaker starts again at 9 s and stops at 14 s with no words heard.
+            (9_000, TranscriptEvent::SpeechStarted),
+            (14_000, TranscriptEvent::UtteranceEnd),
+        ];
+        let autos = play(&steps, 40_000);
+        assert_eq!(autos.len(), 1, "{autos:?}");
+        assert!(autos[0].0 >= 16_000, "released at {} ms, mid-speech", autos[0].0);
+        // Speech that never ends keeps it a card past the late limit.
+        let autos = play(&steps[..3], 40_000);
+        assert!(autos.is_empty(), "{autos:?}");
+    }
+
+    #[test]
+    fn the_tick_asks_for_a_release_only_in_a_real_quiet_session_with_something_held() {
+        let t0 = std::time::Instant::now();
+        let later = t0 + Duration::from_secs(30);
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::UtteranceEnd, t0);
+        assert!(release_due(true, &quiet, later, || true));
+        // A Test mic acts on nothing.
+        assert!(!release_due(false, &quiet, later, || true));
+        // With nothing held there is nothing to ask for.
+        assert!(!release_due(true, &quiet, later, || false));
+        // The held check takes locks, so it is not made while the room is loud.
+        quiet.note(&TranscriptEvent::SpeechStarted, later);
+        assert!(!release_due(true, &quiet, later, || panic!("locked while speech goes on")));
+    }
+
+    #[test]
+    fn a_due_tick_queues_its_release_behind_the_fragments_already_waiting() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Detect>(16);
+        tx.try_send(Detect::Fragment("one".into())).unwrap();
+        tx.try_send(Detect::Fragment("two".into())).unwrap();
+        let t0 = std::time::Instant::now();
+        let mut quiet = hark_stt::Quiet::default();
+        quiet.note(&TranscriptEvent::UtteranceEnd, t0);
+        let later = t0 + Duration::from_secs(30);
+        ask_release(true, &quiet, later, || true, &tx);
+        assert!(matches!(rx.try_recv(), Ok(Detect::Fragment(text)) if text == "one"));
+        assert!(matches!(rx.try_recv(), Ok(Detect::Fragment(text)) if text == "two"));
+        assert!(matches!(rx.try_recv(), Ok(Detect::Release)));
+        // Not due: nothing is queued at all.
+        ask_release(true, &quiet, later, || false, &tx);
+        ask_release(false, &quiet, later, || true, &tx);
+        assert!(rx.try_recv().is_err());
     }
 }

@@ -1,8 +1,3 @@
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri command extractors require pass-by-value"
-)]
-
 //! Hymnal import. Turns external song collections into user hymnals.
 //!
 //! Three file formats are supported. Each has a pure parser that knows nothing
@@ -34,7 +29,7 @@ use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::state::AppState;
+use crate::state::{bible_db, AppState};
 use hark_bible::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Section kinds the write layer and frontend understand. Any other kind is
@@ -1005,12 +1000,34 @@ fn new_slug() -> String {
     format!("user-{}", uuid::Uuid::new_v4())
 }
 
+/// What the operator reads when an import panics, most likely on a malformed file.
+const IMPORT_STOPPED: &str = "The import stopped unexpectedly. Check the file, then try again.";
+/// What the operator reads when a delete or rename panics.
+const CHANGE_STOPPED: &str =
+    "The hymnal change stopped unexpectedly. Check the hymnal list, then try again.";
+
+/// Run a hymnal parse or write off the async workers. A write can wait on other
+/// writers, and a big import takes up to a second to parse or write. A panic
+/// gives the operator `stopped`, not the task error text.
+async fn run_blocking<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    stopped: &'static str,
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| {
+            log::error!("[HYMNAL-IMPORT] {stopped} ({e})");
+            stopped.to_string()
+        })?
+        .map_err(|e| e.to_string())
+}
+
 /// Create a user hymnal from parsed songs and build the [`ImportResult`].
 ///
 /// If no songs parsed, this returns an `Err` with the collected reasons and
 /// creates nothing. `meta` supplies the name, language and family. User
 /// imports never carry a license.
-fn commit_import(
+async fn commit_import(
     state: &State<'_, Mutex<AppState>>,
     meta: HymnalMeta,
     songs: Vec<NewSong>,
@@ -1026,11 +1043,7 @@ fn commit_import(
         return Err(msg);
     }
 
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+    let db = bible_db(state)?;
 
     let slug = new_slug();
     let imported = songs.len();
@@ -1040,9 +1053,10 @@ fn commit_import(
         family: meta.family,
         license: String::new(),
     };
-    let info: HymnalInfo = db
-        .create_user_hymnal(&slug, new_hymnal, &songs)
-        .map_err(|e| e.to_string())?;
+    let info: HymnalInfo = run_blocking(IMPORT_STOPPED, move || {
+        db.create_user_hymnal(&slug, new_hymnal, &songs)
+    })
+    .await?;
 
     Ok(ImportResult {
         slug: info.slug,
@@ -1065,7 +1079,7 @@ fn decode_upload(file: &HymnalUpload) -> Result<Vec<u8>, String> {
 /// Import an `OpenLyrics` source (a `.zip`, `.xml`, or folder of `*.xml`) into a
 /// new user hymnal named `name`.
 #[tauri::command]
-pub fn import_openlyrics(
+pub async fn import_openlyrics(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: String,
@@ -1075,7 +1089,10 @@ pub fn import_openlyrics(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let (songs, errors) = parse_openlyrics_source(Path::new(&path))?;
+    let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+        parse_openlyrics_source(Path::new(&path))
+    })
+    .await?;
     let meta = HymnalMeta {
         name: trimmed_name,
         language: language
@@ -1084,12 +1101,12 @@ pub fn import_openlyrics(
             .unwrap_or_else(|| "en".to_string()),
         family: None,
     };
-    commit_import(&state, meta, songs, errors)
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Import an `OpenLyrics` `.zip` uploaded as base64 (drag-drop) into a new hymnal.
 #[tauri::command]
-pub fn import_openlyrics_bytes(
+pub async fn import_openlyrics_bytes(
     state: State<'_, Mutex<AppState>>,
     name: String,
     language: Option<String>,
@@ -1099,12 +1116,16 @@ pub fn import_openlyrics_bytes(
     if trimmed_name.is_empty() {
         return Err("hymnal name must not be empty".to_string());
     }
-    let bytes = decode_upload(&file)?;
-    let mut songs = Vec::new();
-    let mut errors = Vec::new();
-    // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
-    parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
-    songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+    let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+        let bytes = decode_upload(&file)?;
+        let mut songs = Vec::new();
+        let mut errors = Vec::new();
+        // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
+        parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
+        songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+        Ok::<_, String>((songs, errors))
+    })
+    .await?;
 
     let meta = HymnalMeta {
         name: trimmed_name,
@@ -1114,77 +1135,80 @@ pub fn import_openlyrics_bytes(
             .unwrap_or_else(|| "en".to_string()),
         family: None,
     };
-    commit_import(&state, meta, songs, errors)
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Import a Hark hymnal. `path` is either a `.json` file, which carries its own
 /// metadata, or a directory in the SDA TXT layout. A directory needs `name`.
 #[tauri::command]
-pub fn import_hark_hymnal(
+pub async fn import_hark_hymnal(
     state: State<'_, Mutex<AppState>>,
     path: String,
     name: Option<String>,
 ) -> Result<ImportResult, String> {
-    let p = Path::new(&path);
-    if p.is_dir() {
+    // A stat on a network drive can stall, so it stays off the async worker.
+    let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
+    if is_dir {
         // TXT folder mode. The folder has no metadata, so `name` is required.
         let name = name
             .map(|n| n.trim().to_string())
             .filter(|n| !n.is_empty())
             .ok_or_else(|| "a hymnal name is required when importing a TXT folder".to_string())?;
-        let (songs, errors) = parse_txt_folder(p)?;
+        let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+            parse_txt_folder(Path::new(&path))
+        })
+        .await?;
         let meta = HymnalMeta {
             name,
             language: "en".to_string(),
             family: None,
         };
-        commit_import(&state, meta, songs, errors)
+        commit_import(&state, meta, songs, errors).await
     } else {
-        let text = std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
-        let (meta, songs, errors) = parse_hark_json_full(&text)?;
-        commit_import(&state, meta, songs, errors)
+        let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+            let p = Path::new(&path);
+            let text =
+                std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
+            parse_hark_json_full(&text)
+        })
+        .await?;
+        commit_import(&state, meta, songs, errors).await
     }
 }
 
 /// Import a Hark hymnal `.json` uploaded as base64 (drag-drop).
 #[tauri::command]
-pub fn import_hark_hymnal_bytes(
+pub async fn import_hark_hymnal_bytes(
     state: State<'_, Mutex<AppState>>,
     file: HymnalUpload,
 ) -> Result<ImportResult, String> {
-    let bytes = decode_upload(&file)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let (meta, songs, errors) = parse_hark_json_full(&text)?;
-    commit_import(&state, meta, songs, errors)
+    let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
+        let bytes = decode_upload(&file)?;
+        parse_hark_json_full(&String::from_utf8_lossy(&bytes))
+    })
+    .await?;
+    commit_import(&state, meta, songs, errors).await
 }
 
 /// Delete a user-imported hymnal.
 #[tauri::command]
-pub fn delete_hymnal(
+pub async fn delete_hymnal(
     state: State<'_, Mutex<AppState>>,
     slug: String,
 ) -> Result<(), String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.delete_user_hymnal(&slug).map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    run_blocking(CHANGE_STOPPED, move || db.delete_user_hymnal(&slug)).await
 }
 
 /// Rename a user-imported hymnal.
 #[tauri::command]
-pub fn rename_hymnal(
+pub async fn rename_hymnal(
     state: State<'_, Mutex<AppState>>,
     slug: String,
     name: String,
 ) -> Result<(), String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    let db = app_state
-        .bible_db
-        .as_ref()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
-    db.rename_user_hymnal(&slug, &name).map_err(|e| e.to_string())
+    let db = bible_db(&state)?;
+    run_blocking(CHANGE_STOPPED, move || db.rename_user_hymnal(&slug, &name)).await
 }
 
 #[cfg(test)]
@@ -1194,6 +1218,22 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn a_panic_gives_the_operator_the_callers_line() {
+        let stopped = |text: &'static str| {
+            tauri::async_runtime::block_on(run_blocking(text, || -> Result<(), String> {
+                panic!("bad file")
+            }))
+            .unwrap_err()
+        };
+        assert_eq!(stopped(IMPORT_STOPPED), IMPORT_STOPPED);
+        assert_eq!(stopped(CHANGE_STOPPED), CHANGE_STOPPED);
+        let failed = tauri::async_runtime::block_on(run_blocking(IMPORT_STOPPED, || {
+            Err::<(), _>("no songs")
+        }));
+        assert_eq!(failed.unwrap_err(), "no songs");
+    }
 
     fn temp_dir() -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);

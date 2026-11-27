@@ -12,8 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::command::RemoteCommand;
-use crate::dispatch::{CommandDispatcher, CommandSink};
+use crate::command::{CommandSink, RemoteCommand};
 use crate::error::CommandError;
 
 /// The header that carries the key on `/api/v1/status` and `/api/v1/control`.
@@ -52,7 +51,7 @@ impl Gate {
     }
 
     /// Refuse every request from now on. Waits for a command being
-    /// dispatched right now, so none runs after this returns.
+    /// sent right now, so none runs after this returns.
     fn close(&self) {
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = false;
     }
@@ -136,7 +135,7 @@ pub fn new_shared_status() -> SharedStatus {
 ///
 /// # Errors
 ///
-/// Returns `CommandError::DispatchFailed` if the TCP listener cannot bind.
+/// Returns `CommandError::Server` if the TCP listener cannot bind.
 pub async fn start_http_server<S>(
     config: HttpConfig,
     sink: Arc<S>,
@@ -147,7 +146,7 @@ where
 {
     let bind_addr: SocketAddr = format!("{}:{}", config.host, config.port)
         .parse()
-        .map_err(|e| CommandError::DispatchFailed(format!("Invalid bind address: {e}")))?;
+        .map_err(|e| CommandError::Server(format!("Invalid bind address: {e}")))?;
 
     let gate = Gate::new();
     let state = Arc::new(AppState {
@@ -176,10 +175,10 @@ where
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await.map_err(|e| {
-        CommandError::DispatchFailed(format!("Failed to bind HTTP on {bind_addr}: {e}"))
+        CommandError::Server(format!("Failed to bind HTTP on {bind_addr}: {e}"))
     })?;
 
-    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(config.port);
+    let bound_port = listener.local_addr().map_or(config.port, |a| a.port());
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
 
@@ -311,7 +310,7 @@ async fn control_handler<S: CommandSink + 'static>(
     // since the key check, and then the command must not run.
     let Some(result) = state
         .gate
-        .run(|| CommandDispatcher::dispatch(&request.command, &*state.sink))
+        .run(|| state.sink.send(&request.command))
     else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -329,8 +328,13 @@ async fn control_handler<S: CommandSink + 'static>(
                 error: None,
             }),
         ),
+        // A bad value, such as a confidence of 1e39, is the caller's mistake.
+        // Anything else is Hark's.
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            match e {
+                CommandError::OutOfRange { .. } => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            },
             Json(ControlResponse {
                 success: false,
                 error: Some(e.to_string()),
@@ -361,13 +365,8 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit_event(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
             self.commands.lock().unwrap().push(event.to_string());
-            Ok(())
-        }
-
-        fn invoke_backend(&self, action: &str, _args: &str) -> Result<(), CommandError> {
-            self.commands.lock().unwrap().push(action.to_string());
             Ok(())
         }
     }
@@ -509,7 +508,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn control_endpoint_dispatches_command() {
+    async fn control_endpoint_sends_command() {
         let sink = Arc::new(MockSink::new());
         let status = new_shared_status();
         let config = local_config(0);
@@ -526,7 +525,7 @@ mod tests {
         assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
         assert!(resp.contains("\"success\":true"));
 
-        // Give dispatch a moment
+        // Give the sink a moment
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(sink.command_count() > 0, "Sink should have received command");
 
@@ -546,6 +545,25 @@ mod tests {
         let body = r#"{"command":"opacity","value":0.5}"#;
         let resp = raw_http_request(port, "POST", "/api/v1/control", Some(body)).await;
         assert!(resp.contains("422"), "Expected 422, got: {resp}");
+        assert_eq!(sink.command_count(), 0);
+
+        let mut handle = result.handle;
+        handle.stop();
+    }
+
+    #[tokio::test]
+    async fn control_refuses_a_confidence_too_large_for_a_float() {
+        let sink = Arc::new(MockSink::new());
+        let result = start_http_server(local_config(0), sink.clone(), new_shared_status())
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let body = r#"{"command":"confidence","value":1e39}"#;
+        let resp = raw_http_request(port, "POST", "/api/v1/control", Some(body)).await;
+        assert!(resp.starts_with("HTTP/1.1 400 "), "Expected 400, got: {resp}");
+        assert!(resp.contains(r#""error":"Value out of range"#), "No reason: {resp}");
         assert_eq!(sink.command_count(), 0);
 
         let mut handle = result.handle;

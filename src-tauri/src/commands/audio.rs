@@ -106,7 +106,7 @@ pub fn start_mic_check(
                 return;
             }
             let (frames_tx, frames_rx) = crossbeam_channel::bounded::<AudioFrame>(16);
-            let config = AudioConfig { device_id, sample_rate: 16_000, gain };
+            let config = AudioConfig { device_id, gain };
             let lost = Arc::new(AtomicBool::new(false));
             let capture = match hark_audio::capture::start(config, frames_tx, lost.clone()) {
                 Ok(capture) => capture,

@@ -1,255 +1,151 @@
+use super::automaton::BookMatch;
 use super::books::{BOOKS, FAMILY_NAMES};
+use super::parser::{chapter_word, verse_word, Kind, Token};
 
-/// A fuzzy match of a Bible book name found in text.
-#[derive(Debug, Clone)]
-pub struct FuzzyMatch {
-    pub book_name: String,
-    pub book_number: i32,
-    pub start: usize,
-    pub end: usize,
-    pub distance: usize,
-}
-
-/// Compute the Levenshtein edit distance between two strings.
-fn levenshtein(a: &str, b: &str) -> usize {
-    let a_len = a.len();
-    let b_len = b.len();
-
-    if a_len == 0 {
-        return b_len;
-    }
-    if b_len == 0 {
-        return a_len;
-    }
-
-    // Two rolling rows instead of the full DP matrix.
-    let mut prev_row: Vec<usize> = (0..=b_len).collect();
-    let mut curr_row: Vec<usize> = vec![0; b_len + 1];
-
-    for (i, a_ch) in a.chars().enumerate() {
-        curr_row[0] = i + 1;
-        for (j, b_ch) in b.chars().enumerate() {
-            let cost = usize::from(a_ch != b_ch);
-            curr_row[j + 1] = (prev_row[j] + cost)
-                .min(prev_row[j + 1] + 1)
-                .min(curr_row[j] + 1);
+pub(super) fn find_book(
+    text: &str,
+    tokens: &[Token<'_>],
+    context_book: Option<i32>,
+) -> Option<BookMatch> {
+    for (index, token) in tokens.iter().enumerate() {
+        if !(token.is_number() || chapter_word(token) || verse_word(token)) {
+            continue;
         }
-        std::mem::swap(&mut prev_row, &mut curr_row);
-    }
+        let mut before = index;
+        while before > 0 && tokens[before - 1].kind == Kind::Comma {
+            before -= 1;
+        }
+        let Some(last) = before.checked_sub(1).and_then(|index| tokens.get(index)) else {
+            continue;
+        };
+        let Kind::Word(word) = last.kind else {
+            continue;
+        };
+        if last.is_number() || chapter_word(last) || verse_word(last) {
+            continue;
+        }
+        if FAMILY_NAMES
+            .iter()
+            .any(|(family, _)| word.eq_ignore_ascii_case(family))
+        {
+            continue;
+        }
 
-    prev_row[b_len]
+        let starts = [
+            before
+                .checked_sub(2)
+                .filter(|&index| matches!(tokens[index].kind, Kind::Number(_) | Kind::Ordinal(_))),
+            Some(before - 1),
+        ];
+        for start in starts.into_iter().flatten() {
+            let start = tokens[start].start;
+            if let Some((book_number, book_name, distance)) =
+                closest(&text[start..last.end], context_book)
+            {
+                return Some(BookMatch {
+                    book_number,
+                    book_name,
+                    start,
+                    end: last.end,
+                    distance,
+                });
+            }
+        }
+    }
+    None
 }
 
-/// Maximum edit distance allowed for a book name. Names of 4 chars or fewer
-/// allow only 1 edit, so "Mara" doesn't turn into "Mark".
-fn max_distance_for(name: &str) -> usize {
-    if name.len() <= 4 {
-        1  // "Mark", "Ruth", "Joel"
-    } else if name.len() <= 8 {
-        2
+fn closest(candidate: &str, context_book: Option<i32>) -> Option<(i32, &'static str, usize)> {
+    if !(3..=24).contains(&candidate.len()) || !candidate.is_ascii() {
+        return None;
+    }
+    let numbered = candidate.as_bytes()[0].is_ascii_digit();
+    let mut best = None;
+    let mut distance = usize::MAX;
+    let mut tied = false;
+    for book in BOOKS {
+        let name = book.name;
+        if name.as_bytes()[0].is_ascii_digit() != numbered {
+            continue;
+        }
+        let limit = if name.len() <= 4 {
+            1
+        } else if name.len() <= 8 {
+            2
+        } else {
+            3
+        };
+        let threshold = limit.min(distance);
+        if candidate.len().abs_diff(name.len()) > threshold {
+            continue;
+        }
+        let edits = edit_distance(candidate.as_bytes(), name.as_bytes(), threshold);
+        if edits == 0 {
+            return None;
+        }
+        if edits > threshold {
+            continue;
+        }
+        if edits < distance || Some(book.number) == context_book {
+            best = Some((book.number, name, edits));
+            distance = edits;
+            tied = false;
+        } else if best.is_some_and(|(number, _, _)| Some(number) != context_book) {
+            tied = true;
+        }
+    }
+    if tied {
+        None
     } else {
-        3  // "Philippians", "Deuteronomy"
+        best
     }
 }
 
-/// Find Bible book names in text using fuzzy (Levenshtein) matching.
-///
-/// `context_book` is the most recently confirmed book, if any. When several
-/// books tie at the minimum distance for one span, like Job and John for
-/// "Jon", the context book wins. With no context the span is dropped. A wrong
-/// guess on a live screen is worse than no suggestion.
-pub fn fuzzy_find_books(text: &str, context_book: Option<i32>) -> Vec<FuzzyMatch> {
-    let mut matches: Vec<FuzzyMatch> = Vec::new();
-
-    // Word spans are byte ranges into the original text so callers can slice
-    // it. Spans into a lowercased copy can be wrong, because some chars change
-    // byte length when lowercased. Splitting on ASCII whitespace is UTF-8 safe
-    // since those bytes never appear inside a multibyte sequence.
-    let words: Vec<(usize, usize)> = {
-        let mut v = Vec::new();
-        let mut i = 0;
-        let bytes = text.as_bytes();
-        while i < bytes.len() {
-            if bytes[i].is_ascii_whitespace() {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            v.push((start, i));
+fn edit_distance(candidate: &[u8], name: &[u8], limit: usize) -> usize {
+    let mut row: [usize; 32] = std::array::from_fn(|column| column);
+    for (index, left) in candidate.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = index + 1;
+        let mut best = row[0];
+        for (column, right) in name.iter().enumerate() {
+            let previous = row[column + 1];
+            let substitution = diagonal + usize::from(!left.eq_ignore_ascii_case(right));
+            row[column + 1] = substitution.min(previous.min(row[column]) + 1);
+            best = best.min(row[column + 1]);
+            diagonal = previous;
         }
-        v
-    };
-
-    // Windows of 1 to 4 words, so names like "Song of Solomon" can match.
-    for window_size in 1..=4 {
-        for wi in 0..words.len() {
-            if wi + window_size > words.len() {
-                break;
-            }
-            let span_start = words[wi].0;
-            let span_end = words[wi + window_size - 1].1;
-            let candidate = text[span_start..span_end].to_lowercase();
-
-            // The detector resolves bare family names like "corinthians".
-            // Here they would match whichever numbered book sorts first.
-            if FAMILY_NAMES.iter().any(|(family, _)| *family == candidate) {
-                continue;
-            }
-
-            for book in BOOKS {
-                let book_lower = book.name.to_lowercase();
-                let max_dist = max_distance_for(&book_lower);
-
-                // The edit distance can't be smaller than the length difference.
-                let len_diff = if candidate.len() > book_lower.len() {
-                    candidate.len() - book_lower.len()
-                } else {
-                    book_lower.len() - candidate.len()
-                };
-                if len_diff > max_dist {
-                    continue;
-                }
-
-                let dist = levenshtein(&candidate, &book_lower);
-                if dist > 0 && dist <= max_dist {
-                    // Drop a match only if a strictly closer book already
-                    // covers the same span. Keep ties, like Job and John for
-                    // "Jon", so the resolver below sees them and refuses to guess.
-                    let dominated = matches.iter().any(|m| {
-                        m.start == span_start && m.end == span_end && m.distance < dist
-                    });
-                    if !dominated {
-                        matches.push(FuzzyMatch {
-                            book_name: book.name.to_string(),
-                            book_number: book.number,
-                            start: span_start,
-                            end: span_end,
-                            distance: dist,
-                        });
-                    }
-                }
-            }
+        if best > limit {
+            return limit + 1;
         }
     }
-
-    // For overlapping spans keep the lowest distance. On a tie between
-    // different books, prefer the context book, otherwise drop the span.
-    matches.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.distance.cmp(&b.distance)));
-    let mut result: Vec<FuzzyMatch> = Vec::new();
-    let mut i = 0;
-    let mut last_end: usize = 0;
-    while i < matches.len() {
-        let span = (matches[i].start, matches[i].end);
-        let min_dist = matches[i].distance;
-        // All matches for this exact span at the minimum distance.
-        let mut tied: Vec<&FuzzyMatch> = Vec::new();
-        let mut j = i;
-        while j < matches.len() && (matches[j].start, matches[j].end) == span {
-            if matches[j].distance == min_dist {
-                tied.push(&matches[j]);
-            }
-            j += 1;
-        }
-        if span.0 >= last_end {
-            let all_same_book = tied.windows(2).all(|w| w[0].book_number == w[1].book_number);
-            let chosen = if all_same_book {
-                Some(tied[0])
-            } else {
-                context_book
-                    .and_then(|cb| tied.iter().find(|m| m.book_number == cb).copied())
-            };
-            // Consume this span's width even when nothing is emitted. An
-            // unresolved tie like "Jon" must still block a weaker overlapping
-            // guess, such as the wider "Jon 3" matching Jonah at distance 2.
-            last_end = span.1;
-            if let Some(chosen_match) = chosen {
-                result.push(chosen_match.clone());
-            }
-        }
-        i = j;
-    }
-    result
+    row[name.len()]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::direct::parser::tokenize;
 
-    #[test]
-    fn test_levenshtein_identical() {
-        assert_eq!(levenshtein("hello", "hello"), 0);
+    fn matched(text: &str, context: Option<i32>) -> Option<BookMatch> {
+        find_book(text, &tokenize(text), context)
     }
 
     #[test]
-    fn test_levenshtein_empty() {
-        assert_eq!(levenshtein("", "abc"), 3);
-        assert_eq!(levenshtein("abc", ""), 3);
-    }
-
-    #[test]
-    fn test_levenshtein_substitution() {
-        let d = levenshtein("filipians", "philippians");
-        assert!(d <= 3, "distance was {d}");
-    }
-
-    #[test]
-    fn test_fuzzy_filipians() {
-        let matches = fuzzy_find_books("in Filipians chapter 4", None);
-        assert!(!matches.is_empty());
-        assert_eq!(matches[0].book_name, "Philippians");
-    }
-
-    #[test]
-    fn test_fuzzy_revelations() {
-        // "Revelations" is a common misspelling, one edit from "Revelation".
-        let matches = fuzzy_find_books("Revelations 21:1", None);
-        assert!(!matches.is_empty());
-        assert_eq!(matches[0].book_name, "Revelation");
-    }
-
-    #[test]
-    fn test_fuzzy_no_false_positive() {
-        // Unrelated words match no book.
-        let matches = fuzzy_find_books("programming is fun", None);
-        assert!(matches.is_empty());
-    }
-
-    #[test]
-    fn test_fuzzy_hebrews_misspelled() {
-        let matches = fuzzy_find_books("in Hebrws chapter 11", None);
-        assert!(!matches.is_empty());
-        assert_eq!(matches[0].book_name, "Hebrews");
-    }
-
-    #[test]
-    fn test_fuzzy_offsets_valid_for_original_text() {
-        // 'ẞ' shrinks when lowercased. Spans must index the original text so
-        // callers can slice it.
+    fn matching_preserves_the_original_transcript_span() {
         let text = "ẞẞẞ Filipians 4:13";
-        let matches = fuzzy_find_books(text, None);
-        assert!(!matches.is_empty());
-        assert_eq!(matches[0].book_name, "Philippians");
-        assert_eq!(&text[matches[0].start..matches[0].end], "Filipians");
+        let found = matched(text, None).unwrap();
+        assert_eq!((found.book_name, &text[found.start..found.end]), ("Philippians", "Filipians"));
     }
 
     #[test]
-    fn test_fuzzy_tie_dropped_without_context() {
-        // "jon" is distance 1 from both Job and John, so don't guess.
-        assert!(fuzzy_find_books("Jon 3 16", None).is_empty());
+    fn a_tie_requires_context() {
+        assert!(matched("Jon 3 16", None).is_none());
+        assert_eq!(matched("Jon 3 16", Some(43)).unwrap().book_name, "John");
     }
 
     #[test]
-    fn test_fuzzy_tie_resolved_by_context() {
-        let matches = fuzzy_find_books("Jon 3 16", Some(43));
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].book_name, "John");
-    }
-
-    #[test]
-    fn test_fuzzy_skips_bare_family_names() {
-        assert!(fuzzy_find_books("Corinthians 5 17", None).is_empty());
+    fn no_fuzzy_match_without_reference_syntax() {
+        assert!(matched("talking about Revelations in the news", None).is_none());
+        assert!(matched("Corinthians 13 4", None).is_none());
     }
 }

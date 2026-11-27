@@ -1,13 +1,22 @@
-use std::net::UdpSocket;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rosc::{OscPacket, OscMessage};
 
 use crate::coerce::parse_osc;
-use crate::dispatch::{CommandDispatcher, CommandSink};
+use crate::command::CommandSink;
 use crate::error::CommandError;
+
+/// How long the listener sleeps in `recv` before it checks whether it should
+/// stop. `stop` wakes it with an empty packet, so this is only a fallback for
+/// a wake that never arrives.
+const WAKE_FALLBACK: Duration = Duration::from_secs(1);
+/// A stop slower than this most likely means the wake never arrived, or the
+/// command in hand was slow. Half the fallback, so a busy laptop's slow but
+/// delivered wake doesn't trip it.
+const WAKE_LOST: Duration = Duration::from_millis(500);
 
 /// Configuration for the OSC listener.
 #[derive(Debug, Clone)]
@@ -29,6 +38,8 @@ impl Default for OscConfig {
 pub struct OscHandle {
     active: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Where an empty packet reaches the listener, to wake it on stop.
+    wake: SocketAddr,
 }
 
 impl OscHandle {
@@ -36,7 +47,24 @@ impl OscHandle {
     pub fn stop(&mut self) {
         self.active.store(false, Ordering::SeqCst);
         if let Some(handle) = self.thread.take() {
+            // Send from the wake address itself, so the packet never leaves
+            // this computer. If that address is gone (the laptop changed
+            // networks), the bind fails and the fallback below ends the thread.
+            let mut from = self.wake;
+            from.set_port(0);
+            // Nonblocking, so a full send buffer can't hold up the switch. If
+            // the wake is lost, the read timeout still ends the thread, a
+            // second later. Either way of losing it is worth one warn per stop.
+            let sent = UdpSocket::bind(from).and_then(|socket| {
+                socket.set_nonblocking(true)?;
+                socket.send_to(&[], self.wake)
+            });
+            // Timed from the send. It includes finishing the command in hand.
+            let started = Instant::now();
             let _ = handle.join();
+            if let Some(note) = wake_note(self.wake, &sent, started.elapsed()) {
+                log::warn!("{note}");
+            }
         }
     }
 
@@ -52,6 +80,20 @@ impl Drop for OscHandle {
     }
 }
 
+/// What a stop logs about its wake, if anything. A slow stop can also be a
+/// command the frontend was slow to take, so the note says both.
+fn wake_note(wake: SocketAddr, sent: &std::io::Result<usize>, took: Duration) -> Option<String> {
+    match sent {
+        Err(e) => Some(format!("OSC wake to {wake} failed: {e}")),
+        Ok(_) if took > WAKE_LOST => Some(format!(
+            "OSC listener took {} ms to stop. The wake to {wake} was lost, or the last \
+             command was slow",
+            took.as_millis()
+        )),
+        Ok(_) => None,
+    }
+}
+
 /// Result of attempting to start the OSC listener.
 pub struct OscStartResult {
     pub handle: OscHandle,
@@ -62,13 +104,13 @@ pub struct OscStartResult {
 ///
 /// The listener binds to `config.host:config.port`, reads incoming UDP packets,
 /// decodes OSC messages, parses them into `RemoteCommand` via `parse_osc`,
-/// and dispatches through the provided `CommandSink`.
+/// and sends each one to the provided `CommandSink`.
 ///
 /// Returns a handle that can be used to stop the listener, plus the actual bound port.
 ///
 /// # Errors
 ///
-/// Returns `CommandError::DispatchFailed` if the UDP socket cannot bind.
+/// Returns `CommandError::Server` if the UDP socket cannot bind.
 #[expect(clippy::needless_pass_by_value, reason = "OscConfig is consumed to move fields into the spawned thread")]
 pub fn start_osc_listener<S>(config: OscConfig, sink: Arc<S>) -> Result<OscStartResult, CommandError>
 where
@@ -77,15 +119,20 @@ where
     let bind_addr = format!("{}:{}", config.host, config.port);
 
     let socket = UdpSocket::bind(&bind_addr).map_err(|e| {
-        CommandError::DispatchFailed(format!("Failed to bind OSC on {bind_addr}: {e}"))
+        CommandError::Server(format!("Failed to bind OSC on {bind_addr}: {e}"))
     })?;
 
-    let bound_port = socket.local_addr().map(|a| a.port()).unwrap_or(config.port);
+    let local = socket.local_addr().map_err(|e| {
+        CommandError::Server(format!("Failed to read the OSC address: {e}"))
+    })?;
+    let bound_port = local.port();
+    // set_ip keeps a link-local IPv6 bind's scope id.
+    let mut wake = local;
+    wake.set_ip(wake_ip(local.ip()));
 
-    // Non-blocking with a short timeout so we can check the active flag
     socket
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .map_err(|e| CommandError::DispatchFailed(format!("Failed to set read timeout: {e}")))?;
+        .set_read_timeout(Some(WAKE_FALLBACK))
+        .map_err(|e| CommandError::Server(format!("Failed to set read timeout: {e}")))?;
 
     let active = Arc::new(AtomicBool::new(true));
     let thread_active = active.clone();
@@ -93,17 +140,21 @@ where
     let thread = std::thread::Builder::new()
         .name("osc-listener".into())
         .spawn(move || {
-            log::info!("OSC listener started on {bind_addr} (port {bound_port})");
+            log::info!("OSC listener started on {local}");
 
             let mut buf = [0u8; 4096];
 
             while thread_active.load(Ordering::SeqCst) {
-                let (size, _src) = match socket.recv_from(&mut buf) {
+                let received = socket.recv_from(&mut buf);
+                // A packet that lands as remote is turned off must not run.
+                if !thread_active.load(Ordering::SeqCst) {
+                    break;
+                }
+                let (size, _src) = match received {
                     Ok(result) => result,
                     Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
                         || e.kind() == std::io::ErrorKind::TimedOut =>
                     {
-                        // Timed out. Loop back and check the active flag.
                         continue;
                     }
                     Err(e) => {
@@ -120,41 +171,58 @@ where
                     }
                 };
 
-                handle_packet(&packet, &*sink);
+                handle_packet(&packet, &*sink, &thread_active);
             }
 
-            log::info!("OSC listener stopped");
+            log::info!("OSC listener on {local} stopped");
         })
-        .map_err(|e| CommandError::DispatchFailed(format!("Failed to spawn OSC thread: {e}")))?;
+        .map_err(|e| CommandError::Server(format!("Failed to spawn OSC thread: {e}")))?;
 
     Ok(OscStartResult {
         handle: OscHandle {
             active,
             thread: Some(thread),
+            wake,
         },
         bound_port,
     })
 }
 
-/// Handle an OSC packet. Bundles recurse into their messages.
-fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink) {
+/// Where to send the wake packet. A listener on every interface hears
+/// loopback too. An IPv4 address written as IPv6 (`::ffff:127.0.0.1`) only
+/// takes IPv4 packets, so wake it over IPv4.
+fn wake_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(v4) if v4.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(v6) if v6.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        // Check the mapped address too: `::ffff:0.0.0.0` is IPv4 unspecified.
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), |v4| wake_ip(v4.into())),
+        ip @ IpAddr::V4(_) => ip,
+    }
+}
+
+/// Handle an OSC packet. Bundles recurse into their messages, and stop as
+/// soon as remote is turned off, so a Show late in a bundle can't run after.
+fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool) {
     match packet {
         OscPacket::Message(msg) => handle_message(msg, sink),
         OscPacket::Bundle(bundle) => {
             for content in &bundle.content {
-                handle_packet(content, sink);
+                if !active.load(Ordering::SeqCst) {
+                    return;
+                }
+                handle_packet(content, sink, active);
             }
         }
     }
 }
 
-/// Parse a single OSC message and dispatch the resulting command.
+/// Parse a single OSC message and send the resulting command to the sink.
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
-            log::debug!("OSC command: {cmd}");
-            if let Err(e) = CommandDispatcher::dispatch(&cmd, sink) {
-                log::warn!("OSC dispatch error for {}: {e}", msg.addr);
+            if let Err(e) = sink.send(&cmd) {
+                log::warn!("OSC command {} failed: {e}", msg.addr);
             }
         }
         Err(e) => {
@@ -185,13 +253,8 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit_event(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
             self.commands.lock().unwrap().push(event.to_string());
-            Ok(())
-        }
-
-        fn invoke_backend(&self, action: &str, _args: &str) -> Result<(), CommandError> {
-            self.commands.lock().unwrap().push(action.to_string());
             Ok(())
         }
     }
@@ -213,7 +276,122 @@ mod tests {
     }
 
     #[test]
-    fn osc_listener_receives_and_dispatches() {
+    fn a_stop_notes_a_failed_wake_and_a_slow_stop_but_not_a_quick_one() {
+        let wake: SocketAddr = "127.0.0.1:8000".parse().unwrap();
+        let refused = Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable));
+        let failed = wake_note(wake, &refused, Duration::ZERO).expect("a failed wake is noted");
+        assert!(failed.contains("wake to 127.0.0.1:8000 failed"), "{failed}");
+
+        // Half the fallback, so a slow but delivered wake doesn't trip it.
+        assert_eq!(WAKE_LOST, WAKE_FALLBACK / 2);
+        let over = WAKE_LOST + Duration::from_millis(1);
+        let slow = wake_note(wake, &Ok(0), over).expect("a stop over the line is noted");
+        assert!(slow.contains("took 501 ms") && slow.contains("or the last command"), "{slow}");
+        assert_eq!(wake_note(wake, &Ok(0), WAKE_LOST), None);
+    }
+
+    /// Under this, a packet ended the wait. The read timeout would take about
+    /// 950 ms here, and a loaded machine can take hundreds of ms to schedule.
+    const WOKEN: Duration = Duration::from_millis(800);
+
+    #[test]
+    fn a_stop_wakes_the_listener_at_once() {
+        // On every interface, as the app binds, so the wake goes via loopback.
+        let hosts =
+            ["0.0.0.0", "127.0.0.1", "[::]", "[::1]", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]"];
+        let ipv6 = UdpSocket::bind("[::1]:0").is_ok();
+        for host in hosts {
+            let config = OscConfig { port: 0, host: host.into() };
+            let Ok(mut result) = start_osc_listener(config, Arc::new(MockSink::new())) else {
+                // Skip only with no IPv6 at all, or a mapped address on Windows,
+                // where a v6 socket is v6-only so it can't bind one.
+                let mapped = host.starts_with("[::ffff:");
+                assert!(!ipv6 || (mapped && cfg!(windows)), "bind {host}");
+                continue;
+            };
+            // Linux delivers to 0.0.0.0 and ::, so check the address itself too.
+            let wake = result.handle.wake.ip();
+            assert!(wake.is_loopback(), "wake for {host} goes to {wake}");
+            // Let the thread reach its blocking recv.
+            std::thread::sleep(Duration::from_millis(50));
+            let start = std::time::Instant::now();
+            result.handle.stop();
+            let took = start.elapsed();
+            assert!(took < WOKEN, "stop on {host} took {took:?}");
+        }
+    }
+
+    #[test]
+    fn wake_ip_never_targets_an_unspecified_address() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(wake_ip(ip("0.0.0.0")), ip("127.0.0.1"));
+        assert_eq!(wake_ip(ip("::")), ip("::1"));
+        assert_eq!(wake_ip(ip("::ffff:0.0.0.0")), ip("127.0.0.1"));
+        assert_eq!(wake_ip(ip("::ffff:192.168.1.5")), ip("192.168.1.5"));
+        assert_eq!(wake_ip(ip("::1")), ip("::1"));
+    }
+
+    /// Turns the running flag off while handling its first command.
+    struct OffOnFirst {
+        active: Arc<AtomicBool>,
+        sent: Mutex<usize>,
+    }
+
+    impl CommandSink for OffOnFirst {
+        fn emit(&self, _event: &str, _payload: &str) -> Result<(), CommandError> {
+            *self.sent.lock().unwrap() += 1;
+            self.active.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_bundle_stops_when_remote_goes_off_mid_bundle() {
+        let active = Arc::new(AtomicBool::new(true));
+        let sink = OffOnFirst { active: active.clone(), sent: Mutex::new(0) };
+        let next = || OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let bundle = OscPacket::Bundle(rosc::OscBundle {
+            timetag: rosc::OscTime { seconds: 0, fractional: 1 },
+            content: vec![next(), next(), next()],
+        });
+        handle_packet(&bundle, &sink, &active);
+        assert_eq!(*sink.sent.lock().unwrap(), 1);
+    }
+
+    /// A command that lands after remote is turned off must not run, even when
+    /// it, not the wake, is what ends the wait in `recv`.
+    #[test]
+    fn a_message_received_after_stop_does_not_run() {
+        let sink = Arc::new(MockSink::new());
+        let config = OscConfig { port: 0, host: "127.0.0.1".into() };
+        let mut result = start_osc_listener(config, sink.clone()).expect("should bind");
+        let next = OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let encoded = rosc::encoder::encode(&next).unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = ("127.0.0.1", result.bound_port);
+        // One command that runs shows the listener is up. The pause lets it get
+        // back to waiting in `recv`.
+        sender.send_to(&encoded, to).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while sink.command_count() == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sink.command_count(), 1);
+        std::thread::sleep(Duration::from_millis(50));
+        // Turn off without the wake, as if the command beat it to the socket.
+        result.handle.active.store(false, Ordering::SeqCst);
+        sender.send_to(&encoded, to).unwrap();
+        let started = Instant::now();
+        result.handle.thread.take().unwrap().join().unwrap();
+        // Quick, so the command ended the wait, not the read timeout. Otherwise
+        // this would pass with the check after `recv` gone if the packet was lost.
+        let took = started.elapsed();
+        assert!(took < WOKEN, "the command did not end the wait ({took:?})");
+        assert_eq!(sink.command_count(), 1);
+    }
+
+    #[test]
+    fn osc_listener_receives_and_sends() {
         let sink = Arc::new(MockSink::new());
         let config = OscConfig {
             port: 0,
@@ -261,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn handle_message_dispatches_next() {
+    fn handle_message_sends_next() {
         let sink = MockSink::new();
         let msg = OscMessage {
             addr: "/hark/next".into(),
@@ -298,7 +476,7 @@ mod tests {
                 }),
             ],
         });
-        handle_packet(&bundle, &sink);
+        handle_packet(&bundle, &sink, &AtomicBool::new(true));
         assert_eq!(sink.command_count(), 2);
     }
 }

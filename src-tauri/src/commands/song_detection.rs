@@ -11,6 +11,21 @@
 /// Auto-queue threshold, the same one the verse path uses.
 const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
+/// Set once the first-lines failure has been logged at warn.
+static PREVIEWS_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set once a failed title search has been logged at warn.
+static SEARCH_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Logs a failure at warn the first time and at debug after, so a broken db shows in the
+/// log without filling it.
+fn log_failure(warned: &std::sync::atomic::AtomicBool, what: &str, e: &impl std::fmt::Display) {
+    if warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::debug!("[DET-SONG] {what}: {e}");
+    } else {
+        log::warn!("[DET-SONG] {what}: {e}");
+    }
+}
+
 // ── Result type ──────────────────────────────────────────────────────────────
 
 /// One resolved hymn or song detection, sent to the frontend.
@@ -260,6 +275,26 @@ impl SessionSpotter {
         }
         self.spotter.spot_at(text, now)
     }
+
+    /// Whether `session` holds a call. A session that is not the current one holds nothing.
+    pub fn is_holding(&self, session: u64) -> bool {
+        session == self.session && self.spotter.is_holding()
+    }
+
+    /// Release what `session` held when the speaker trailed off and nothing
+    /// followed. A session that is not the current one releases nothing, and
+    /// never resets the spotter, so a late tick from a stopped session can't
+    /// touch the next one.
+    pub fn release_held(
+        &mut self,
+        session: u64,
+        now: std::time::Instant,
+    ) -> Vec<hark_detection::SongQuery> {
+        if session != self.session {
+            return Vec::new();
+        }
+        self.spotter.release_held(now)
+    }
 }
 
 impl Default for SessionSpotter {
@@ -282,12 +317,15 @@ pub fn resolve_queries(
 
     for query in queries {
         match query {
-            hark_detection::SongQuery::HymnNumber { number, snippet } => {
+            hark_detection::SongQuery::HymnNumber { number, snippet }
+            | hark_detection::SongQuery::HymnCard { number, snippet } => {
                 let Ok(Some(song)) = db.get_song_by_number(number_hymnal, i64::from(*number))
                 else {
                     continue;
                 };
-                let confidence = number_confidence();
+                // A card is a number that may not be whole yet, so it never queues.
+                let card = matches!(query, hark_detection::SongQuery::HymnCard { .. });
+                let confidence = if card { 0.75 } else { number_confidence() };
                 let auto_queued = confidence >= AUTO_QUEUE_THRESHOLD
                     && cooldown.allow_auto(&song.hymnal_slug, song.id);
                 if auto_queued {
@@ -310,25 +348,29 @@ pub fn resolve_queries(
                 let cued = cand.cued;
 
                 // FTS search, at most 5 hits, across all hymnals.
-                let Ok(hits) = db.search_songs(text, None, 5) else {
-                    continue;
+                let (hits, previews) = match db.search_songs_with_previews(text, None, 5) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        log_failure(&SEARCH_WARNED, "Title search failed, skipping titles", &e);
+                        continue;
+                    }
                 };
                 if hits.is_empty() {
                     continue;
                 }
 
-                // Fetch first lines for all hits in one call.
-                let pairs: Vec<(String, i64)> = hits
-                    .iter()
-                    .map(|s| (s.hymnal_slug.clone(), s.id))
-                    .collect();
-                let first_lines = db.first_lines(&pairs).unwrap_or_default();
+                // The first lines come from the same read snapshot as the hits. Without
+                // them a hit still scores on its title.
+                let previews = previews.unwrap_or_else(|e| {
+                    log_failure(&PREVIEWS_WARNED, "First lines failed, matching on titles", &e);
+                    Vec::new()
+                });
                 // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
                 // DBs, so a map keyed by id alone could score one hymnal's song against
                 // another hymnal's first line.
-                let first_line_map: std::collections::HashMap<(&str, i64), &str> = first_lines
+                let first_line_map: std::collections::HashMap<(&str, i64), &str> = previews
                     .iter()
-                    .map(|((slug, id), line)| ((slug.as_str(), *id), line.as_str()))
+                    .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
                     .collect();
 
                 // Score each hit and keep the best.
@@ -644,7 +686,8 @@ mod tests {
         queries
             .iter()
             .filter_map(|q| match q {
-                hark_detection::SongQuery::HymnNumber { number, .. } => Some(*number),
+                hark_detection::SongQuery::HymnNumber { number, .. }
+                | hark_detection::SongQuery::HymnCard { number, .. } => Some(*number),
                 hark_detection::SongQuery::Title(_) => None,
             })
             .collect()
@@ -676,6 +719,53 @@ mod tests {
         assert_eq!(hymn_numbers(&spotter.spot_at(2, "86", clock.at(200))), vec![86]);
     }
 
+    fn is_auto(queries: &[hark_detection::SongQuery], wanted: i32) -> bool {
+        queries.iter().any(|q| {
+            matches!(q, hark_detection::SongQuery::HymnNumber { number, .. } if *number == wanted)
+        })
+    }
+
+    #[test]
+    fn a_hymn_held_for_a_trailing_speaker_is_released_after_the_window() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        let first = spotter.spot_at(1, "Hymn 450, church", clock.at(0));
+        assert!(!is_auto(&first, 450));
+        assert!(spotter.release_held(1, clock.at(5_000)).is_empty());
+        let late = spotter.release_held(1, clock.at(11_000));
+        assert!(is_auto(&late, 450));
+        // It goes out once.
+        assert!(spotter.release_held(1, clock.at(12_000)).is_empty());
+    }
+
+    #[test]
+    fn a_stopped_session_releases_nothing_into_the_next() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(1, "Hymn 450, church", clock.at(0));
+        // Session 2 starts with a fresh spotter, so session 1's hold is gone.
+        spotter.spot_at(2, "welcome everyone", clock.at(2_000));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+        assert!(spotter.release_held(2, clock.at(12_000)).is_empty());
+    }
+
+    #[test]
+    fn an_older_session_cannot_release_the_current_hold() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(2, "Hymn 450, church", clock.at(0));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+        assert!(is_auto(&spotter.release_held(2, clock.at(11_500)), 450));
+    }
+
+    #[test]
+    fn a_hymn_held_by_an_open_correction_is_not_released_by_time() {
+        let mut spotter = SessionSpotter::new();
+        let clock = FakeClock::new();
+        spotter.spot_at(1, "Hymn 45, sorry, hymn", clock.at(0));
+        assert!(spotter.release_held(1, clock.at(11_000)).is_empty());
+    }
+
     // ── DB integration tests ─────────────────────────────────────────────────
 
     #[cfg(test)]
@@ -701,6 +791,16 @@ mod tests {
             assert!((r.confidence - 0.95).abs() < f64::EPSILON);
             assert!(r.auto_queued, "confidence 0.95 must set auto_queued");
             assert_eq!(r.source, "hymn-number");
+        }
+
+        #[test]
+        fn a_hymn_card_shows_but_never_auto_queues() {
+            let (db, _b, _u) = make_db();
+            let card = hark_detection::SongQuery::HymnCard { number: 1, snippet: "hymn 1".into() };
+            let mut cd = SongCooldown::new();
+            let results = resolve_queries(&db, "sda", &[card], &mut cd);
+            assert!((results[0].confidence - 0.75).abs() < f64::EPSILON);
+            assert!(!results[0].auto_queued);
         }
 
         /// A hymn lookup from a stopped session finishes after the next one

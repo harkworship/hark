@@ -1,4 +1,5 @@
 use aho_corasick::{AhoCorasick, MatchKind};
+use std::sync::OnceLock;
 
 use super::books::BOOKS;
 
@@ -6,7 +7,7 @@ use super::books::BOOKS;
 #[derive(Debug, Clone)]
 pub struct BookMatch {
     pub book_number: i32,
-    pub book_name: String,
+    pub book_name: &'static str,
     pub start: usize,
     pub end: usize,
     /// Edit distance. 0 is an exact automaton match, anything higher came from
@@ -18,7 +19,7 @@ pub struct BookMatch {
 pub struct BookMatcher {
     automaton: AhoCorasick,
     /// Maps each pattern index to its (`book_number`, `canonical_name`).
-    pattern_map: Vec<(i32, String)>,
+    pattern_map: Vec<(i32, &'static str)>,
 }
 
 impl Default for BookMatcher {
@@ -28,28 +29,23 @@ impl Default for BookMatcher {
 }
 
 impl BookMatcher {
+    pub(crate) fn shared() -> &'static Self {
+        static MATCHER: OnceLock<BookMatcher> = OnceLock::new();
+        MATCHER.get_or_init(Self::new)
+    }
+
     /// Build the automaton from all book names, abbreviations, and aliases.
     pub fn new() -> Self {
         let mut patterns: Vec<String> = Vec::new();
-        let mut pattern_map: Vec<(i32, String)> = Vec::new();
+        let mut pattern_map = Vec::new();
 
         for book in BOOKS {
-            patterns.push(book.name.to_lowercase());
-            pattern_map.push((book.number, book.name.to_string()));
-
-            let abbr_lower = book.abbreviation.to_lowercase();
-            if abbr_lower != book.name.to_lowercase() {
-                patterns.push(abbr_lower);
-                pattern_map.push((book.number, book.name.to_string()));
-            }
-
-            for alias in book.aliases {
-                let alias_lower = alias.to_lowercase();
-                if alias_lower != book.name.to_lowercase()
-                    && alias_lower != book.abbreviation.to_lowercase()
-                {
-                    patterns.push(alias_lower);
-                    pattern_map.push((book.number, book.name.to_string()));
+            for name in [book.name, book.abbreviation].into_iter().chain(book.aliases.iter().copied()) {
+                patterns.push(name.to_owned());
+                pattern_map.push((book.number, book.name));
+                if matches!(name.split_once(' '), Some((prefix, _)) if super::parser::ordinal(prefix).is_some() || prefix.bytes().all(|byte| byte.is_ascii_digit())) {
+                    patterns.push(name.replacen(' ', "-", 1));
+                    pattern_map.push((book.number, book.name));
                 }
             }
         }
@@ -75,7 +71,6 @@ impl BookMatcher {
         // so it needs no lowercased copy. Offsets into such a copy could also
         // be wrong, because some chars change byte length when lowercased,
         // like 'ẞ' to 'ß'. Callers slice `text` with these offsets.
-        let text_bytes = text.as_bytes();
         let mut raw_matches: Vec<BookMatch> = Vec::new();
 
         // The overlapping search returns every match, including longer
@@ -89,26 +84,19 @@ impl BookMatcher {
             };
 
             let idx = mat.pattern().as_usize();
-            let (book_number, ref book_name) = self.pattern_map[idx];
+            let (book_number, book_name) = self.pattern_map[idx];
             let start = mat.start();
             let end = mat.end();
 
-            if start > 0 {
-                let prev = text_bytes[start - 1];
-                if prev.is_ascii_alphanumeric() {
-                    continue;
-                }
-            }
-            if end < text_bytes.len() {
-                let next = text_bytes[end];
-                if next.is_ascii_alphanumeric() {
-                    continue;
-                }
+            if text[..start].chars().next_back().is_some_and(char::is_alphanumeric)
+                || text[end..].chars().next().is_some_and(char::is_alphanumeric)
+            {
+                continue;
             }
 
             raw_matches.push(BookMatch {
                 book_number,
-                book_name: book_name.clone(),
+                book_name,
                 start,
                 end,
                 distance: 0,
@@ -117,23 +105,21 @@ impl BookMatcher {
 
         // Keep the longest of overlapping matches. Sort by start, then by
         // length descending.
-        raw_matches.sort_by(|a, b| {
+        raw_matches.sort_unstable_by(|a, b| {
             a.start
                 .cmp(&b.start)
                 .then_with(|| (b.end - b.start).cmp(&(a.end - a.start)))
         });
 
-        let mut result: Vec<BookMatch> = Vec::new();
         let mut last_end: usize = 0;
-
-        for m in raw_matches {
-            if m.start >= last_end {
-                last_end = m.end;
-                result.push(m);
+        raw_matches.retain(|matched| {
+            if matched.start < last_end {
+                return false;
             }
-        }
-
-        result
+            last_end = matched.end;
+            true
+        });
+        raw_matches
     }
 }
 

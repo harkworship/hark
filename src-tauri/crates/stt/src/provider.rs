@@ -1,35 +1,43 @@
-//! STT provider trait abstraction.
-//!
-//! Allows swapping between Deepgram (cloud) and Whisper (local) backends
-//! while keeping the same `TranscriptEvent` interface for the detection pipeline.
-
-use crossbeam_channel::Receiver;
+use hark_audio::AudioFrame;
 use tokio::sync::mpsc;
 
-use crate::error::SttError;
-use crate::types::TranscriptEvent;
+use crate::{DeepgramClient, SttError, TranscriptEvent};
 
-/// A speech-to-text provider that consumes audio and emits transcript events.
-///
-/// Both Deepgram (cloud) and Whisper (local) implement this trait so the
-/// command layer can select a provider at runtime without changing the
-/// downstream detection pipeline.
-#[async_trait::async_trait]
-pub trait SttProvider: Send + Sync {
-    /// Start the provider, consuming raw 16 kHz mono i16 audio from `audio_rx`
-    /// and emitting [`TranscriptEvent`]s to `event_tx`.
-    ///
-    /// Runs until it is cancelled, the audio source disconnects or an
-    /// unrecoverable error occurs.
-    async fn start(
-        &self,
-        audio_rx: Receiver<Vec<i16>>,
-        event_tx: mpsc::Sender<TranscriptEvent>,
-    ) -> Result<(), SttError>;
+pub enum SttProvider {
+    Deepgram(DeepgramClient),
+    #[cfg(feature = "whisper")]
+    Whisper(crate::WhisperProvider),
+}
 
-    /// Signal the provider to stop.
-    fn stop(&self);
+impl SttProvider {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Deepgram(_) => "deepgram",
+            #[cfg(feature = "whisper")]
+            Self::Whisper(_) => "whisper",
+        }
+    }
 
-    /// Human-readable provider name for logging.
-    fn name(&self) -> &'static str;
+    /// Hands a Whisper worker the slot it must hold until its model is dropped. Deepgram
+    /// has no slot.
+    #[cfg(feature = "whisper")]
+    #[must_use]
+    pub fn in_slot(self, slot: crate::SlotGuard) -> Self {
+        match self {
+            Self::Whisper(provider) => Self::Whisper(provider.in_slot(slot)),
+            deepgram @ Self::Deepgram(_) => deepgram,
+        }
+    }
+
+    pub async fn start(
+        self,
+        audio: mpsc::Receiver<AudioFrame>,
+        events: mpsc::Sender<TranscriptEvent>,
+    ) -> Result<(), SttError> {
+        match self {
+            Self::Deepgram(provider) => provider.start(audio, events).await,
+            #[cfg(feature = "whisper")]
+            Self::Whisper(provider) => provider.start(audio, events).await,
+        }
+    }
 }

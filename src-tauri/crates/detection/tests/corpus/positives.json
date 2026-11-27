@@ -4,19 +4,19 @@
       "name": "colon reference",
       "category": "positive/colon",
       "fragments": ["Jesus said in John 3:16 that God loved the world"],
-      "expect": [{ "after_fragment": 0, "ref": "John 3:16" }]
+      "expect": [{ "after_fragment": 0, "ref": "John 3:16", "auto": true }]
     },
     {
       "name": "colon range",
       "category": "positive/range",
       "fragments": ["Let's read Romans 8:28-30 together"],
-      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28-30" }]
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28-30", "auto": true }]
     },
     {
       "name": "spoken chapter and verse",
       "category": "positive/spoken",
       "fragments": ["Isaiah chapter fifty three verse five"],
-      "expect": [{ "after_fragment": 0, "ref": "Isaiah 53:5" }]
+      "expect": [{ "after_fragment": 0, "ref": "Isaiah 53:5", "auto": true }]
     },
     {
       "name": "cross-segment completion with cue",
@@ -26,127 +26,279 @@
         "chapter three, and I'm reading from verse",
         "22. Acts three, for Moses truly"
       ],
-      "expect": [{ "after_fragment": 2, "ref": "Acts 3:22" }]
+      "expect": [{ "after_fragment": 2, "ref": "Acts 3:22", "auto": true }]
     },
     {
       "name": "correction mid-speech",
       "category": "positive/correction",
       "fragments": ["John chapter 3 verse 16 sorry verse 17"],
-      "expect": [{ "after_fragment": 0, "ref": "John 3:17" }]
+      "expect": [{ "after_fragment": 0, "ref": "John 3:17", "auto": true }]
     },
     {
       "name": "fuzzy misspelling still detected",
       "category": "positive/fuzzy",
       "fragments": ["Filipians chapter 4 verse 13"],
-      "expect": [{ "after_fragment": 0, "ref": "Philippians 4:13" }]
+      "expect": [{ "after_fragment": 0, "ref": "Philippians 4:13", "auto": false }]
     },
     {
       "name": "filler word between book and colon reference",
       "category": "positive/colon",
       "fragments": ["Romans, uh, 8:28 is what we are reading"],
-      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28" }]
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28", "auto": true }]
     },
     {
       "name": "backwards range keeps only the start verse",
       "category": "positive/range",
       "fragments": ["Romans 8:28 to 3"],
-      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28" }]
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28", "auto": true }]
     },
     {
       "name": "spoken backwards range trims to start verse",
       "category": "positive/range",
       "fragments": ["Romans chapter 8 verse 28 to verse 3"],
-      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28" }]
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28", "auto": true }]
     },
     {
       "name": "equal start and end range is kept",
       "category": "positive/range",
       "fragments": ["Romans chapter 8 verse 5 to verse 5"],
-      "expect": [{ "after_fragment": 0, "ref": "Romans 8:5-5" }]
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:5-5", "auto": true }]
     },
     {
       "name": "oversized range end trims to start verse",
       "category": "positive/range",
       "fragments": ["John 3:16-200 he read aloud"],
-      "expect": [{ "after_fragment": 0, "ref": "John 3:16" }]
+      "expect": [{ "after_fragment": 0, "ref": "John 3:16", "auto": true }]
     },
     {
       "name": "cue phrase licenses ambiguous book",
       "category": "positive/ambiguous-cue",
       "fragments": ["turn in your bibles to Acts", "chapter 3 verse 22"],
-      "expect": [{ "after_fragment": 1, "ref": "Acts 3:22" }]
+      "expect": [{ "after_fragment": 1, "ref": "Acts 3:22", "auto": true }]
     },
     {
       "name": "ambiguous book with immediate numbers needs no cue",
       "category": "positive/ambiguous-cue",
       "fragments": ["Numbers 6 24 says the Lord bless you and keep you"],
-      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24" }]
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": false }]
     },
     {
       "name": "unambiguous book still primes bare",
       "category": "positive/cross-segment",
       "fragments": ["Habakkuk", "chapter 2 verse 4"],
-      "expect": [{ "after_fragment": 1, "ref": "Habakkuk 2:4" }]
+      "expect": [{ "after_fragment": 1, "ref": "Habakkuk 2:4", "auto": true }]
     },
     {
       "name": "book of cue licenses adjacent ambiguous book",
       "category": "positive/ambiguous-cue",
       "fragments": ["the book of Numbers", "chapter 6 verse 24"],
-      "expect": [{ "after_fragment": 1, "ref": "Numbers 6:24" }]
+      "expect": [{ "after_fragment": 1, "ref": "Numbers 6:24", "auto": true }]
     },
     {
       "name": "spoken chapter number licenses ambiguous book",
       "category": "positive/ambiguous-cue",
       "fragments": ["Numbers six", "verse 24"],
-      "expect": [{ "after_fragment": 1, "ref": "Numbers 6:24" }]
+      "expect": [{ "after_fragment": 1, "ref": "Numbers 6:24", "auto": true }]
     },
     {
       "name": "spoken ordinal epistle",
       "category": "positive/epistle",
       "fragments": ["two Corinthians 5 17 anyone in Christ is a new creation"],
-      "expect": [{ "after_fragment": 0, "ref": "2 Corinthians 5:17" }]
+      "expect": [{ "after_fragment": 0, "ref": "2 Corinthians 5:17", "auto": true }]
     },
     {
       "name": "family name resolves from recent context",
       "category": "positive/epistle",
       "fragments": ["second Corinthians chapter 5", "Corinthians 5 17"],
-      "expect": [{ "after_fragment": 1, "ref": "2 Corinthians 5:17" }]
+      "expect": [{ "after_fragment": 1, "ref": "2 Corinthians 5:17", "auto": true }]
     },
     {
       "name": "ordinal split across fragments",
       "category": "positive/epistle",
       "fragments": ["turn with me to second", "Corinthians 5 17"],
-      "expect": [{ "after_fragment": 1, "ref": "2 Corinthians 5:17" }]
+      "expect": [{ "after_fragment": 1, "ref": "2 Corinthians 5:17", "auto": true }]
     },
     {
       "name": "ordinal then family with chapter keyword",
       "category": "positive/epistle",
       "fragments": ["turn with me to second", "Corinthians chapter 5", "verse 17"],
-      "expect": [{ "after_fragment": 2, "ref": "2 Corinthians 5:17" }]
+      "expect": [{ "after_fragment": 2, "ref": "2 Corinthians 5:17", "auto": true }]
     },
     {
       "name": "isaiah still detected by full name",
       "category": "positive/colon",
       "fragments": ["Isaiah 53:5 says he was pierced"],
-      "expect": [{ "after_fragment": 0, "ref": "Isaiah 53:5" }]
+      "expect": [{ "after_fragment": 0, "ref": "Isaiah 53:5", "auto": true }]
     },
     {
       "name": "latest spoken ordinal wins over an earlier one",
       "category": "positive/epistle",
       "fragments": ["turn with me to first", "actually make it second", "Corinthians 5 17"],
-      "expect": [{ "after_fragment": 2, "ref": "2 Corinthians 5:17" }]
+      "expect": [{ "after_fragment": 2, "ref": "2 Corinthians 5:17", "auto": true }]
     },
     {
       "name": "cross-fragment bare chapter then verse keyword completes correctly",
       "category": "positive/cross-segment",
       "fragments": ["Hebrews.", "11 verse seven"],
-      "expect": [{ "after_fragment": 1, "ref": "Hebrews 11:7" }]
+      "expect": [{ "after_fragment": 1, "ref": "Hebrews 11:7", "auto": true }]
     },
     {
       "name": "cross-fragment chapter keyword path pinned",
       "category": "positive/cross-segment",
       "fragments": ["Hebrews", "chapter 11 verse 7"],
-      "expect": [{ "after_fragment": 1, "ref": "Hebrews 11:7" }]
-    }
-  ]
+      "expect": [{ "after_fragment": 1, "ref": "Hebrews 11:7", "auto": true }]
+    },
+    {
+      "name": "turn to Numbers colon form queues",
+      "category": "positive/auto-queue",
+      "fragments": ["turn to Numbers 6:24"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": true }]
+    },
+    {
+      "name": "Numbers capitalised colon form queues",
+      "category": "positive/auto-queue",
+      "fragments": ["The blessing is in Numbers 6:24"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": true }]
+    },
+    {
+      "name": "Song of Solomon queues",
+      "category": "positive/auto-queue",
+      "fragments": ["Song of Solomon 2:4"],
+      "expect": [{ "after_fragment": 0, "ref": "Song of Solomon 2:4", "auto": true }]
+    },
+    {
+      "name": "capital Song with a colon queues",
+      "category": "positive/auto-queue",
+      "fragments": ["Song 2:4 says his banner over me is love"],
+      "expect": [{ "after_fragment": 0, "ref": "Song of Solomon 2:4", "auto": true }]
+    },
+    {
+      "name": "John colon form queues",
+      "category": "positive/auto-queue",
+      "fragments": ["John 3:16"],
+      "expect": [{ "after_fragment": 0, "ref": "John 3:16", "auto": true }]
+    },
+    {
+      "name": "Mark after turn to queues",
+      "category": "positive/auto-queue",
+      "fragments": ["turn to Mark 9:45"],
+      "expect": [{ "after_fragment": 0, "ref": "Mark 9:45", "auto": true }]
+    },
+    {
+      "name": "John after a comma and a cue queues",
+      "category": "positive/auto-queue",
+      "fragments": ["turn to John, 3:16"],
+      "expect": [{ "after_fragment": 0, "ref": "John 3:16", "auto": true }]
+    },
+    {
+      "name": "John chapter and verse with commas queues",
+      "category": "positive/auto-queue",
+      "fragments": ["John, chapter 3, verse 16"],
+      "expect": [{ "after_fragment": 0, "ref": "John 3:16", "auto": true }]
+    },
+    {
+      "name": "verse text with yesterday still queues",
+      "category": "positive/auto-queue",
+      "fragments": ["Hebrews 13 8 Jesus Christ the same yesterday today and forever"],
+      "expect": [{ "after_fragment": 0, "ref": "Hebrews 13:8", "auto": true }]
+    },
+    {
+      "name": "verse text with yesterday after cue",
+      "category": "positive/auto-queue",
+      "fragments": ["turn to Hebrews 13:8, Jesus Christ is the same yesterday, today and forever"],
+      "expect": [{ "after_fragment": 0, "ref": "Hebrews 13:8", "auto": true }]
+    },
+    {
+      "name": "repeated book self-correction keeps the later",
+      "category": "positive/correction",
+      "fragments": ["Romans 8 28, sorry, Romans 8 38"],
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:38", "auto": true }]
+    },
+    {
+      "name": "I mean with a repeated book keeps the later",
+      "category": "positive/correction",
+      "fragments": ["John 3 16 no, I mean John 3 17"],
+      "expect": [{ "after_fragment": 0, "ref": "John 3:17", "auto": true }]
+    },
+    {
+      "name": "rather with a repeated book keeps the later",
+      "category": "positive/correction",
+      "fragments": ["Psalm 23 1 rather Psalm 23 4"],
+      "expect": [{ "after_fragment": 0, "ref": "Psalms 23:4", "auto": true }]
+    },
+    {
+      "name": "according to John holds the book",
+      "category": "positive/cross-segment",
+      "fragments": [
+        "Our text this morning is from the Gospel according to John",
+        "chapter 15 verse 5"
+      ],
+      "expect": [{ "after_fragment": 1, "ref": "John 15:5", "auto": true }]
+    },
+    {
+      "name": "gospel of Luke holds the book",
+      "category": "positive/cross-segment",
+      "fragments": ["Our reading is from the gospel of Luke", "chapter 2 verse 10"],
+      "expect": [{ "after_fragment": 1, "ref": "Luke 2:10", "auto": true }]
+    },
+    {
+      "name": "looked-back card after the verse",
+      "category": "positive/looking-back",
+      "fragments": ["Romans 8:28 is what we read last week"],
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28", "auto": false }]
+    },
+    {
+      "name": "looked-back card with we looked at it",
+      "category": "positive/looking-back",
+      "fragments": ["Romans 8:28, we looked at it yesterday"],
+      "expect": [{ "after_fragment": 0, "ref": "Romans 8:28", "auto": false }]
+    },
+    {
+      "name": "sentence-capital Numbers with a real reference is a card",
+      "category": "positive/sentence-capital",
+      "fragments": ["Numbers 6 24 says the Lord bless you"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": false }]
+    },
+    {
+      "name": "sentence-start Numbers colon form queues",
+      "category": "positive/auto-queue",
+      "fragments": ["Numbers 6:24 says the Lord bless you"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": true }]
+    },
+    {
+      "name": "mid-sentence capital Numbers queues",
+      "category": "positive/auto-queue",
+      "fragments": ["Moses wrote in Numbers 6 24"],
+      "expect": [{ "after_fragment": 0, "ref": "Numbers 6:24", "auto": true }]
+    },
+    {"name": "spoken epistle: The first epistle of John, chapter 1 verse 9", "category": "positive/epistle", "fragments": ["The first epistle of John, chapter 1 verse 9"], "expect": [{"after_fragment": 0, "ref": "1 John 1:9", "auto": true}]},
+    {"name": "spoken epistle: First letter of John 4:8", "category": "positive/epistle", "fragments": ["First letter of John 4:8"], "expect": [{"after_fragment": 0, "ref": "1 John 4:8", "auto": true}]},
+    {"name": "spoken epistle: the first epistle of John chapter 4 verse 8", "category": "positive/epistle", "fragments": ["the first epistle of John chapter 4 verse 8"], "expect": [{"after_fragment": 0, "ref": "1 John 4:8", "auto": true}]},
+    {"name": "spoken epistle: 1st John 1:9", "category": "positive/epistle", "fragments": ["1st John 1:9"], "expect": [{"after_fragment": 0, "ref": "1 John 1:9", "auto": true}]},
+    {"name": "spoken epistle: 1ˢᵗ John 1:9", "category": "positive/epistle", "fragments": ["1ˢᵗ John 1:9"], "expect": [{"after_fragment": 0, "ref": "1 John 1:9", "auto": true}]},
+    {"name": "spoken epistle: second letter to the Corinthians 5:17", "category": "positive/epistle", "fragments": ["second letter to the Corinthians 5:17"], "expect": [{"after_fragment": 0, "ref": "2 Corinthians 5:17", "auto": true}]},
+    {"name": "spoken epistle: Paul's first letter to Timothy 2:5", "category": "positive/epistle", "fragments": ["Paul's first letter to Timothy 2:5"], "expect": [{"after_fragment": 0, "ref": "1 Timothy 2:5", "auto": true}]},
+    {"name": "spoken epistle: Peter's second letter 1:3", "category": "positive/epistle", "fragments": ["Peter's second letter 1:3"], "expect": [{"after_fragment": 0, "ref": "2 Peter 1:3", "auto": true}]},
+    {"name": "spoken epistle: the second epistle of Peter 1:3", "category": "positive/epistle", "fragments": ["the second epistle of Peter 1:3"], "expect": [{"after_fragment": 0, "ref": "2 Peter 1:3", "auto": true}]},
+    {"name": "spoken epistle: the book of First Kings 3:5", "category": "positive/epistle", "fragments": ["the book of First Kings 3:5"], "expect": [{"after_fragment": 0, "ref": "1 Kings 3:5", "auto": true}]},
+    {"name": "correction phrase: John 3:16, pardon me, 3:17", "category": "positive/correction", "fragments": ["John 3:16, pardon me, 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "correction phrase: John 3:16, my bad, 3:17", "category": "positive/correction", "fragments": ["John 3:16, my bad, 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "correction phrase: John 3:16, oh I'm wrong, it's 3:17", "category": "positive/correction", "fragments": ["John 3:16, oh I'm wrong, it's 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "correction phrase: John 3:16, let me correct myself, John 3:17", "category": "positive/correction", "fragments": ["John 3:16, let me correct myself, John 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "correction phrase opening the next fragment queues the fix", "category": "positive/correction", "fragments": ["John 3:16", "pardon me, 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}, {"after_fragment": 1, "ref": "John 3:17", "auto": true}]},
+    {"name": "epistle split after of", "category": "positive/epistle", "fragments": ["the first epistle of", "John 1:9"], "expect": [{"after_fragment": 1, "ref": "1 John 1:9", "auto": true}]},
+    {"name": "letter split before chapter and verse", "category": "positive/epistle", "fragments": ["the first letter of", "John chapter 4 verse 8"], "expect": [{"after_fragment": 1, "ref": "1 John 4:8", "auto": true}]},
+    {"name": "epistle split before of", "category": "positive/epistle", "fragments": ["First epistle", "of John 4:8"], "expect": [{"after_fragment": 1, "ref": "1 John 4:8", "auto": true}]},
+    {"name": "ordinal sign split from John", "category": "positive/epistle", "fragments": ["1\u02e2\u1d57", "John 1:9"], "expect": [{"after_fragment": 1, "ref": "1 John 1:9", "auto": true}]},
+    {"name": "his first letter after the Gospel", "category": "positive/epistle", "fragments": ["in the Gospel of John chapter 3", "and in his first letter chapter 4 verse 8"], "expect": [{"after_fragment": 0, "ref": "John 3", "auto": false}, {"after_fragment": 1, "ref": "1 John 4:8", "auto": true}]},
+    {"name": "a time after sorry its is not a verse", "category": "positive/correction", "fragments": ["Luke 15:11, sorry, it's 11 30 already"], "expect": [{"after_fragment": 0, "ref": "Luke 15:11", "auto": true}]},
+    {"name": "a clock time after sorry its keeps the verse", "category": "positive/correction", "fragments": ["John 3:16, sorry, it's 9 30, we must close"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}]},
+    {"name": "its with a colon still corrects", "category": "positive/correction", "fragments": ["John 3:16, oh I'm wrong, it's 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "correction across three fragments is a card", "category": "positive/correction", "fragments": ["Romans 8:28", "I'm wrong.", "It's 8:38"], "expect": [{"after_fragment": 0, "ref": "Romans 8:28", "auto": true}, {"after_fragment": 2, "ref": "Romans 8:38", "auto": false}]},
+    {"name": "pardon me before a new reference keeps the first", "category": "positive/correction", "fragments": ["John 3:16. Pardon me, I skipped Romans 5:8"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}, {"after_fragment": 0, "ref": "Romans 5:8", "auto": true}]},
+    {"name": "my bad that was replaces the first verse", "category": "positive/correction", "fragments": ["John 3:16, my bad, that was John 3:17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
+    {"name": "i mean a bare pair still corrects", "category": "positive/correction", "fragments": ["John 3:16, sorry, I mean 4 16"], "expect": [{"after_fragment": 0, "ref": "John 4:16", "auto": true}]},
+    {"name": "sorry a bare pair still corrects", "category": "positive/correction", "fragments": ["John 3:16, sorry, 4 16"], "expect": [{"after_fragment": 0, "ref": "John 4:16", "auto": true}]},
+    {"name": "its a bare pair is a time", "category": "positive/correction", "fragments": ["John 3:16, sorry, it's 4 16"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": true}]}
+]
 }

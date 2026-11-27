@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::types::{Detection, DetectionSource};
 
@@ -9,7 +9,10 @@ const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
 const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Minimum gap between auto-queued results, in milliseconds.
-const DEFAULT_COOLDOWN_MS: u64 = 2500;
+const DEFAULT_COOLDOWN: Duration = Duration::from_millis(2_500);
+
+pub const AGREEMENT_BOOST: f64 = 0.08;
+pub const BOOST_CAP: f64 = 0.95;
 
 /// A detection after merging, with an auto-queue flag.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +32,7 @@ pub struct MergedDetection {
 pub struct DetectionMerger {
     confidence_threshold: f64,
     auto_queue_threshold: f64,
-    cooldown_ms: u64,
+    cooldown: Duration,
     last_auto_display: Option<Instant>,
 }
 
@@ -38,7 +41,7 @@ impl DetectionMerger {
         Self {
             confidence_threshold: DEFAULT_CONFIDENCE_THRESHOLD,
             auto_queue_threshold: DEFAULT_AUTO_QUEUE_THRESHOLD,
-            cooldown_ms: DEFAULT_COOLDOWN_MS,
+            cooldown: DEFAULT_COOLDOWN,
             last_auto_display: None,
         }
     }
@@ -49,53 +52,36 @@ impl DetectionMerger {
     /// less than `cooldown_ms` ago.
     pub fn merge(
         &mut self,
-        direct: Vec<Detection>,
+        mut direct: Vec<Detection>,
         semantic: Vec<Detection>,
     ) -> Vec<MergedDetection> {
-        let mut all: Vec<Detection> = Vec::with_capacity(direct.len() + semantic.len());
-        all.extend(direct);
-
-        for s in semantic {
-            let dominated = all.iter().any(|d| {
-                matches!(d.source, DetectionSource::DirectReference)
-                    && d.verse_ref.book_number == s.verse_ref.book_number
-                    && d.verse_ref.chapter == s.verse_ref.chapter
-                    && d.verse_ref.verse_start == s.verse_ref.verse_start
-            });
-            if !dominated {
-                all.push(s);
-            }
-        }
-
-        all.sort_by(|a, b| {
-            b.confidence
-                .partial_cmp(&a.confidence)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-
-        all.retain(|d| d.confidence >= self.confidence_threshold);
-
-        let now = Instant::now();
-        let cooldown_ok = match self.last_auto_display {
-            #[expect(clippy::cast_possible_truncation, reason = "cooldown millis won't exceed u64")]
-            Some(last) => now.duration_since(last).as_millis() as u64 >= self.cooldown_ms,
-            None => true,
+        let mut all = if direct.is_empty() {
+            semantic
+        } else {
+            direct.extend(semantic);
+            direct
         };
-
-        let mut results = Vec::with_capacity(all.len());
-        for detection in all {
-            let auto_queued =
-                detection.confidence >= self.auto_queue_threshold && cooldown_ok;
-            if auto_queued {
-                self.last_auto_display = Some(now);
-            }
-            results.push(MergedDetection {
-                detection,
-                auto_queued,
-            });
+        rank(&mut all);
+        if all.is_empty() {
+            return Vec::new();
         }
-
-        results
+        all.retain(|detection| detection.confidence >= self.confidence_threshold);
+        let now = Instant::now();
+        let cooling_down = self.last_auto_display.is_some_and(|last| now.duration_since(last) < self.cooldown);
+        all.into_iter()
+            .map(|detection| {
+                let auto_queued = !detection.is_chapter_only
+                    && detection.confidence >= self.auto_queue_threshold
+                    && !cooling_down;
+                if auto_queued {
+                    self.last_auto_display = Some(now);
+                }
+                MergedDetection {
+                    detection,
+                    auto_queued,
+                }
+            })
+            .collect()
     }
 
     pub fn set_confidence_threshold(&mut self, threshold: f64) {
@@ -107,8 +93,73 @@ impl DetectionMerger {
     }
 
     pub fn set_cooldown_ms(&mut self, ms: u64) {
-        self.cooldown_ms = ms;
+        self.cooldown = Duration::from_millis(ms);
     }
+}
+
+pub(crate) fn rank(candidates: &mut Vec<Detection>) {
+    candidates.retain(|candidate| candidate.confidence.is_finite());
+    let mut index = 0;
+    while index + 1 < candidates.len() {
+        let mut next = index + 1;
+        let mut evidence: Option<Detection> = None;
+        while next < candidates.len() {
+            if !same_verse(&candidates[index], &candidates[next]) {
+                next += 1;
+                continue;
+            }
+            let mut duplicate = candidates.remove(next);
+            let winner = &mut candidates[index];
+            let winner_order = source_order(winner);
+            let duplicate_order = source_order(&duplicate);
+            if duplicate_order > winner_order
+                || (duplicate_order == winner_order
+                    && (duplicate.confidence, duplicate.verse_ref.verse_end)
+                        > (winner.confidence, winner.verse_ref.verse_end))
+            {
+                std::mem::swap(winner, &mut duplicate);
+            }
+            if matches!(duplicate.source, DetectionSource::Semantic { .. })
+                && !evidence.as_ref().is_some_and(|other| duplicate.confidence <= other.confidence)
+            {
+                evidence = Some(duplicate);
+            }
+        }
+        let winner = &mut candidates[index];
+        if let (DetectionSource::QuoteMatch { score }, Some(vector)) =
+            (&mut winner.source, evidence)
+        {
+            winner.confidence =
+                (winner.confidence.max(vector.confidence) + AGREEMENT_BOOST).min(BOOST_CAP);
+            *score = winner.confidence;
+            winner.verse_id = winner.verse_id.or(vector.verse_id);
+        }
+        index += 1;
+    }
+    candidates.sort_by(|left, right| right.confidence.total_cmp(&left.confidence));
+}
+
+fn source_order(detection: &Detection) -> u8 {
+    match detection.source {
+        DetectionSource::DirectReference if detection.is_chapter_only => 0,
+        DetectionSource::Semantic { .. } => 1,
+        DetectionSource::QuoteMatch { .. } => 2,
+        DetectionSource::DirectReference => 3,
+    }
+}
+
+fn same_verse(left: &Detection, right: &Detection) -> bool {
+    let left_ref = &left.verse_ref;
+    let right_ref = &right.verse_ref;
+    if left_ref.book_number == 0 || right_ref.book_number == 0 {
+        return left.verse_id.is_some() && left.verse_id == right.verse_id;
+    }
+    (left_ref.book_number, left_ref.chapter, left_ref.verse_start)
+        == (
+            right_ref.book_number,
+            right_ref.chapter,
+            right_ref.verse_start,
+        )
 }
 
 impl Default for DetectionMerger {

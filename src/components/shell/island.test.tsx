@@ -305,6 +305,14 @@ describe("Island", () => {
     expect(text()).toContain("Listening")
   })
 
+  it("says words come late while Deepgram's backup carries them", () => {
+    act(() => useTranscriptStore.setState({ connectionStatus: "connected", late: true }))
+    expect(text()).toContain("Listening, words late")
+    expect(button("Listening, words arrive late. Stop listening")).toBeDefined()
+    act(() => useTranscriptStore.setState({ late: false }))
+    expect(text()).not.toContain("words late")
+  })
+
   it("names what is on air, and what is held while the screens are blank", () => {
     expect(text()).toContain("Off air")
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))

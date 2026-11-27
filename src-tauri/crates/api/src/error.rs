@@ -11,8 +11,10 @@ pub enum CommandError {
     #[error("Type coercion failed: expected {expected}, got {got}")]
     TypeCoercion { expected: String, got: String },
 
-    #[error("Dispatch failed: {0}")]
-    DispatchFailed(String),
+    /// Hark's own failure, such as a port it can't bind. Settings shows the
+    /// text as it is, after "Hark couldn't open control pads:" or "remote control:".
+    #[error("{0}")]
+    Server(String),
 
     #[error("Value out of range: {value} not in [{min}, {max}]")]
     OutOfRange { value: f32, min: f32, max: f32 },

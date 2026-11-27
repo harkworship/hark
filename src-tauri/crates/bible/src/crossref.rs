@@ -3,17 +3,13 @@ use crate::error::BibleError;
 use crate::models::CrossReference;
 
 impl BibleDb {
-    /// # Panics
-    ///
-    /// Panics if the internal mutex is poisoned, which happens when a thread
-    /// panicked while holding the database lock.
     pub fn get_cross_references(
         &self,
         book_number: i32,
         chapter: i32,
         verse: i32,
     ) -> Result<Vec<CrossReference>, BibleError> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.point_conn();
         let from_ref = format!("{book_number}:{chapter}:{verse}");
         let mut stmt = conn.prepare(
             "SELECT from_ref, to_ref, votes \

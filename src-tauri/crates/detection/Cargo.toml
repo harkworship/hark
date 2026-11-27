@@ -38,3 +38,8 @@ serde_json = { workspace = true }
 name = "precompute"
 path = "src/bin/precompute.rs"
 required-features = ["precompute-bin"]
+
+[[example]]
+name = "pipeline_bench"
+path = "examples/pipeline_bench.rs"
+required-features = ["onnx", "vector-search"]

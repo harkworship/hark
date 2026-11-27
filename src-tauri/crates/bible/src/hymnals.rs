@@ -98,10 +98,7 @@ impl BibleDb {
     /// Slugs are unique across both databases. If that ever breaks, this returns
     /// duplicate rows because the query uses UNION ALL.
     pub fn list_hymnals(&self) -> Result<Vec<HymnalInfo>, BibleError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        let conn = self.point_conn();
 
         // Count songs from the same database as the hymnal, so user songs only count
         // toward user hymnals.
@@ -167,19 +164,17 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
+        let tx = begin_user_write(&mut conn)?;
 
         // Reject a slug that exists in either database before writing anything.
-        if hymnal_exists(&conn, "main", slug)? || hymnal_exists(&conn, USER_DB_SCHEMA, slug)? {
+        if hymnal_exists(&tx, "main", slug)? || hymnal_exists(&tx, USER_DB_SCHEMA, slug)? {
             return Err(BibleError::InvalidReference(format!(
                 "hymnal slug already exists: {slug}"
             )));
         }
-
-        let tx = conn.transaction()?;
 
         // One past the highest user-hymnal sort_order, starting at 2. Builtins use 0
         // and 1 in main and don't share this counter.
@@ -264,14 +259,13 @@ impl BibleDb {
     /// from `userdb.hymnals` returns a not-found error. On success the hymnal's
     /// `songs_fts`, `song_sections`, `songs` and `hymnals` rows are all removed.
     pub fn delete_user_hymnal(&self, slug: &str) -> Result<(), BibleError> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
-
-        guard_user_hymnal(&conn, slug)?;
-
-        let tx = conn.transaction()?;
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
+        // Check inside the write lock. Checked before it, a delete racing this
+        // call could remove the hymnal and leave an Ok that changed nothing.
+        let tx = begin_user_write(&mut conn)?;
+        guard_user_hymnal(&tx, slug)?;
 
         // Delete FTS rows first by song id, then children, then parents. No foreign
         // keys enforce this order.
@@ -323,14 +317,13 @@ impl BibleDb {
             ));
         }
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|e| BibleError::Internal(e.to_string()))?;
-
-        guard_user_hymnal(&conn, slug)?;
-
-        let tx = conn.transaction()?;
+        // Writers queue on this lock, not on SQLite's 5 s busy wait.
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
+        // Check inside the write lock. Checked before it, a delete racing this
+        // call could remove the hymnal and leave an Ok that changed nothing.
+        let tx = begin_user_write(&mut conn)?;
+        guard_user_hymnal(&tx, slug)?;
         tx.execute(
             &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = ?2 WHERE slug = ?1"),
             rusqlite::params![slug, name],
@@ -360,6 +353,19 @@ fn hymnal_exists(
         )
         .optional()?;
     Ok(found.is_some())
+}
+
+/// A transaction that holds the user db's write lock before it reads anything.
+/// BEGIN IMMEDIATE would also lock the attached Bible file and fail when its
+/// folder is read-only, so a no-op write takes the user db's lock alone. Taken
+/// first, it waits on the busy timeout while another process writes; after a
+/// read it would fail at once instead. `write_lock` orders writers in this one.
+fn begin_user_write(
+    conn: &mut rusqlite::Connection,
+) -> Result<rusqlite::Transaction<'_>, BibleError> {
+    let tx = conn.transaction()?;
+    tx.execute(&format!("UPDATE {USER_DB_SCHEMA}.hymnals SET name = name WHERE 0"), [])?;
+    Ok(tx)
 }
 
 /// Guard for changing an existing user hymnal. Rejects builtins, which live in
@@ -490,7 +496,7 @@ mod write_tests {
 
     /// Total rows in a userdb table.
     fn count_all(db: &BibleDb, table: &str) -> i64 {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.point_conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table}"),
             [],
@@ -501,7 +507,7 @@ mod write_tests {
 
     /// Rows of a userdb table matching `WHERE {col} = slug`.
     fn count_where(db: &BibleDb, table: &str, col: &str, slug: &str) -> i64 {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.point_conn();
         conn.query_row(
             &format!("SELECT COUNT(*) FROM {USER_DB_SCHEMA}.{table} WHERE {col} = ?1"),
             rusqlite::params![slug],
@@ -690,7 +696,7 @@ mod write_tests {
         // written when the abort hits. That tests rollback of a partly built hymnal
         // instead of a pre-flight check.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.point_conn();
             conn.execute_batch(&format!(
                 "CREATE TRIGGER {USER_DB_SCHEMA}.boom_guard \
                  BEFORE INSERT ON songs WHEN NEW.title = '__BOOM__' \
@@ -731,7 +737,7 @@ mod write_tests {
 
         // Drop the trigger so the post-rollback usability check can write.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.point_conn();
             conn.execute_batch(&format!("DROP TRIGGER {USER_DB_SCHEMA}.boom_guard;"))
                 .unwrap();
         }
@@ -842,7 +848,7 @@ mod write_tests {
 
         // The denormalized songs.collection column was updated as well.
         {
-            let conn = db.conn.lock().unwrap();
+            let conn = db.point_conn();
             let stored: String = conn
                 .query_row(
                     &format!(
@@ -877,5 +883,239 @@ mod write_tests {
         let h = hymnals.iter().find(|h| h.slug == "user-r2").unwrap();
         assert_eq!(h.name, "Name");
         drop(db);
+    }
+
+    #[test]
+    fn a_writer_waits_on_the_write_lock_instead_of_the_busy_timeout() {
+        let (db, _b, _u) = fixture();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| {
+            let lock = db.write_lock();
+            s.spawn(|| {
+                db.create_user_hymnal("user-queued", sample_meta("Queued"), &[]).unwrap();
+                tx.send(()).unwrap();
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(rx.try_recv().is_err(), "the writer queues behind the lock");
+            drop(lock);
+            rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the writer ran");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_work_when_the_bible_folder_is_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let user = TempDb::new("ro-user");
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("hark-bible-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let bible = dir.join("bible.db");
+        // Leave -wal and -shm beside the Bible, as a crash does: copy them
+        // while the connection that wrote them is still open.
+        let src = TempDb::new("ro-src");
+        seed_bundled(src.path());
+        let conn = Connection::open(src.path()).unwrap();
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;").unwrap();
+        conn.execute_batch("UPDATE hymnals SET name = 'SDA' WHERE slug = 'sda';").unwrap();
+        for ext in ["", "-wal", "-shm"] {
+            let from = format!("{}{ext}", src.path().display());
+            let to = format!("{}{ext}", bible.display());
+            std::fs::copy(from, &to).unwrap();
+        }
+        // SQLite then opens the Bible for writing but can't write its -shm.
+        let shm = format!("{}-shm", bible.display());
+        std::fs::set_permissions(shm, std::fs::Permissions::from_mode(0o444)).unwrap();
+        drop(conn);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = BibleDb::open_with_user_db(&bible, user.path())
+            .and_then(|db| db.create_user_hymnal("user-ro", sample_meta("Mine"), &sample_songs()));
+        // Put the folder back first, so the cleanup works even if this fails.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.unwrap();
+    }
+
+    #[test]
+    fn writes_wait_for_another_process_writing_the_user_db() {
+        for change in ["create", "rename", "delete"] {
+            let (db, _b, user) = fixture();
+            db.create_user_hymnal("user-wait", sample_meta("Name"), &sample_songs()).unwrap();
+            // Another process holds the user db's write lock and then commits.
+            let other = Connection::open(user.path()).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE; UPDATE hymnals SET name = name;").unwrap();
+            std::thread::scope(|s| {
+                let call = s.spawn(|| match change {
+                    "create" => db
+                        .create_user_hymnal("user-2", sample_meta("Two"), &sample_songs())
+                        .map(drop),
+                    "rename" => db.rename_user_hymnal("user-wait", "New name"),
+                    _ => db.delete_user_hymnal("user-wait"),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                other.execute_batch("COMMIT;").unwrap();
+                call.join().unwrap().unwrap_or_else(|e| panic!("{change}: {e}"));
+            });
+        }
+    }
+
+    #[test]
+    fn rename_and_delete_check_the_hymnal_inside_the_write_lock() {
+        for change in ["rename", "delete"] {
+            let (db, _b, _u) = fixture();
+            db.create_user_hymnal("user-race", sample_meta("Name"), &sample_songs()).unwrap();
+            std::thread::scope(|s| {
+                // Hold the write lock, so the call below passes any check made
+                // before the lock and then waits on it.
+                let lock = db.write_lock();
+                let mut conn = db.point_conn();
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .unwrap();
+                let call = s.spawn(|| match change {
+                    "rename" => db.rename_user_hymnal("user-race", "New name"),
+                    _ => db.delete_user_hymnal("user-race"),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                tx.execute_batch(&format!(
+                    "DELETE FROM {USER_DB_SCHEMA}.song_sections; \
+                     DELETE FROM {USER_DB_SCHEMA}.songs; \
+                     DELETE FROM {USER_DB_SCHEMA}.hymnals;"
+                ))
+                .unwrap();
+                tx.commit().unwrap();
+                drop(conn);
+                drop(lock);
+                let err = call.join().unwrap().unwrap_err();
+                assert!(matches!(err, BibleError::NotFound(_)), "{change} said {err:?}");
+            });
+        }
+    }
+
+    fn check_previews(
+        db: &BibleDb,
+        slug: &str,
+        torn: &std::sync::atomic::AtomicUsize,
+    ) -> Result<(), BibleError> {
+        let (hits, previews) = db.search_songs_with_previews("uniquestressword", Some(slug), 50)?;
+        let previews = previews?;
+        if hits.len() != previews.len() {
+            torn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    /// Writers import, rename and delete hymnals while readers list, search and
+    /// open songs. Every call must succeed, and a song must never come back
+    /// half there. It runs for about a second and a half.
+    #[test]
+    fn writers_and_readers_share_the_pool_without_errors_or_torn_songs() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        const SECTIONS: usize = 4;
+        fn song(n: i64) -> NewSong {
+            NewSong {
+                number: Some(n),
+                title: format!("Stress song {n}"),
+                sections: (0..SECTIONS)
+                    .map(|i| NewSongSection {
+                        label: format!("Verse {i}"),
+                        kind: "verse".to_string(),
+                        text: format!("line one of {n} {i}\nline two uniquestressword"),
+                    })
+                    .collect(),
+            }
+        }
+
+        let (db, _b, _u) = fixture();
+        let stop = AtomicBool::new(false);
+        let errors = AtomicUsize::new(0);
+        let torn = AtomicUsize::new(0);
+        let reads = AtomicUsize::new(0);
+        let rounds = AtomicUsize::new(0);
+        let fail = |what: &str, e: &BibleError| {
+            errors.fetch_add(1, Ordering::Relaxed);
+            eprintln!("{what}: {e}");
+        };
+
+        std::thread::scope(|s| {
+            for w in 0..2 {
+                let (db, stop, rounds, fail) = (&db, &stop, &rounds, &fail);
+                s.spawn(move || {
+                    let mut n = 0;
+                    while !stop.load(Ordering::Relaxed) {
+                        let slug = format!("user-stress-{w}-{n}");
+                        let songs: Vec<_> = (1..=10).map(song).collect();
+                        if let Err(e) = db.create_user_hymnal(&slug, sample_meta(&slug), &songs) {
+                            fail("create", &e);
+                        }
+                        if let Err(e) = db.rename_user_hymnal(&slug, "Renamed") {
+                            fail("rename", &e);
+                        }
+                        if n % 2 == 0 {
+                            if let Err(e) = db.delete_user_hymnal(&slug) {
+                                fail("delete", &e);
+                            }
+                        }
+                        n += 1;
+                        rounds.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+            }
+            for _ in 0..3 {
+                let (db, stop, torn, reads, fail) = (&db, &stop, &torn, &reads, &fail);
+                s.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let hymnals = match db.list_hymnals() {
+                            Ok(h) => h,
+                            Err(e) => {
+                                fail("list", &e);
+                                continue;
+                            }
+                        };
+                        for h in hymnals.iter().filter(|h| !h.builtin).take(3) {
+                            let found = match db.search_songs("uniquestressword", Some(&h.slug), 50)
+                            {
+                                Ok(f) => f,
+                                Err(e) => {
+                                    fail("search", &e);
+                                    continue;
+                                }
+                            };
+                            // Hits and first lines share a snapshot, even as a delete runs.
+                            let _ = check_previews(db, &h.slug, torn).map_err(|e| fail("previews", &e));
+                            for hit in found.iter().take(3) {
+                                match db.get_song(&hit.hymnal_slug, hit.id) {
+                                    // Gone since the search is fine, a delete ran.
+                                    Ok(None) => {}
+                                    Ok(Some(song)) => {
+                                        let title = song.number.map(|n| format!("Stress song {n}"));
+                                        let whole = song.sections.len() == SECTIONS
+                                            && Some(&song.title) == title.as_ref();
+                                        if !whole {
+                                            torn.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                    }
+                                    Err(e) => fail("get_song", &e),
+                                }
+                            }
+                            reads.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_millis(1500) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+
+        assert_eq!(errors.load(Ordering::Relaxed), 0, "calls failed, see stderr");
+        assert_eq!(torn.load(Ordering::Relaxed), 0, "a song came back half there");
+        assert!(rounds.load(Ordering::Relaxed) > 0, "the writers never ran");
+        assert!(reads.load(Ordering::Relaxed) > 0, "the readers never found a hymnal");
     }
 }

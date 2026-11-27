@@ -272,6 +272,7 @@ function StatusRow() {
 function Hearing() {
   const listening = useTranscriptStore((s) => s.isTranscribing)
   const status = useTranscriptStore((s) => s.connectionStatus)
+  const late = useTranscriptStore((s) => s.late)
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
   const problem = useIsland((s) => s.problem)
   const screenLost = useIsland((s) => s.screenLost !== null)
@@ -313,13 +314,19 @@ function Hearing() {
         <button
           type="button"
           title="Stop listening"
-          aria-label={`${screenLost ? "Still listening" : "Listening"}. Stop listening`}
+          aria-label={`${screenLost ? "Still listening" : "Listening"}${late ? ", words arrive late" : ""}. Stop listening`}
           onClick={() => void transcription.stop()}
           className="-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-full px-2 outline-none hover:bg-white/8 focus-visible:shadow-focus"
         >
           <LevelMeter tone="hear" bars={10} className="items-center" />
-          <span className="text-sm font-semibold whitespace-nowrap">
+          <span
+            className={cn(
+              "text-sm font-semibold whitespace-nowrap",
+              late && "text-warning",
+            )}
+          >
             {screenLost ? "Still listening" : "Listening"}
+            {late && ", words late"}
           </span>
         </button>
       ) : (

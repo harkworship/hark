@@ -1,6 +1,4 @@
 { "cases": [
-  { "name": "colloquial number pair unsupported", "category": "negative/number",
-    "fragments": ["hymn two fifty"], "expect": [] },
   { "name": "point number two", "category": "negative/number",
     "fragments": ["and that brings me to point number two"], "expect": [] },
   { "name": "number one priority", "category": "negative/number",
@@ -29,8 +27,6 @@
     "fragments": ["the hymn raised 50 percent of the budget"], "expect": [] },
   { "name": "sing number five is not a hymn-word reference", "category": "negative/title",
     "fragments": ["we'll sing number 5"], "expect": [] },
-  { "name": "filler then colloquial pair dropped", "category": "negative/number",
-    "fragments": ["hymn number two fifty"], "expect": [] },
 
   { "name": "cross-fragment unit noun rejects pending", "category": "negative/number/cross-fragment",
     "fragments": ["we talked about the hymn", "43 people came forward"], "expect": [] },
@@ -59,5 +55,116 @@
   { "name": "unlicensed human mortal beings", "category": "negative/number/human",
     "fragments": ["humans are mortal beings"], "expect": [] },
   { "name": "unlicensed human race does not arm pending", "category": "negative/number/human",
-    "fragments": ["the human race is fallen", "3"], "expect": [] }
+    "fragments": ["the human race is fallen", "3"], "expect": [] },
+
+  { "name": "time marker after the hymn ushers", "category": "negative/number/time",
+    "fragments": ["after the hymn 2 ushers will collect the offering"], "expect": [] },
+
+  { "name": "time marker during the hymn deacons", "category": "negative/number/time",
+    "fragments": ["During the hymn 3 deacons will come forward"], "expect": [] },
+
+  { "name": "time marker before the closing hymn", "category": "negative/number/time",
+    "fragments": ["Before the closing hymn 2 announcements"], "expect": [] },
+
+  { "name": "time marker through the opening hymn", "category": "negative/number/time",
+    "fragments": ["through the opening hymn 4 children will sing"], "expect": [] },
+
+  { "name": "time marker after the hymn talk", "category": "negative/number/time",
+    "fragments": ["after the hymn we will pray"], "expect": [] },
+
+  { "name": "time marker after the hymn then a number", "category": "negative/number/time",
+    "fragments": ["after the hymn", "45 people stood"], "expect": [] },
+
+  { "name": "noun after number ushers", "category": "negative/number/count",
+    "fragments": ["the hymn 2 ushers will collect"], "expect": [] },
+
+  { "name": "hymn writer then age", "category": "negative/number/hold",
+    "fragments": ["the hymn writer said", "45, that is how old he was"], "expect": [] },
+
+  { "name": "hymn writer says then number", "category": "negative/number/hold",
+    "fragments": ["the hymn writer says", "12 years of his life went into it"], "expect": [] },
+
+  { "name": "hymn was written then year number", "category": "negative/number/hold",
+    "fragments": ["this hymn was written in 1779", "34 other verses"], "expect": [] },
+
+  { "name": "hymn composer then number", "category": "negative/number/hold",
+    "fragments": ["the hymn composer", "86 and blind"], "expect": [] },
+
+  { "name": "sing praises to our God", "category": "negative/title/phrase",
+    "fragments": ["Let us sing praises to our God"], "expect": [] },
+
+  { "name": "sing it one more time", "category": "negative/title/phrase",
+    "fragments": ["let's sing it one more time"], "expect": [] },
+
+  { "name": "sing it again", "category": "negative/title/phrase",
+    "fragments": ["let's sing it again"], "expect": [] },
+
+  { "name": "sing of your love", "category": "negative/title/phrase",
+    "fragments": ["We will sing of your love forever"], "expect": [] },
+
+  { "name": "dance and sing for joy", "category": "negative/title/phrase",
+    "fragments": ["dance and sing for joy"], "expect": [] },
+
+  { "name": "sing that again", "category": "negative/title/phrase",
+    "fragments": ["Let's sing that again"], "expect": [] },
+
+  { "name": "sing it once more", "category": "negative/title/phrase",
+    "fragments": ["let us sing it once more"], "expect": [] },
+
+  { "name": "sing unto the Lord", "category": "negative/title/phrase",
+    "fragments": ["let us sing unto the Lord a new song"], "expect": [] },
+
+  { "name": "no call word, deacons after hymn number", "category": "negative/number/count",
+    "fragments": ["the hymn 3 deacons will come forward"], "expect": [] },
+  {"name":"digit by digit hymn number gives nothing alone","category":"negative/number/digits","fragments":["Hymn number 2, 1, 2."],"expect":[]},
+  {"name":"digit by digit hymn number split over fragments","category":"negative/number/digits","fragments":["Hymn number...","2","1 2"],"expect":[]},
+  {"name":"title does not start with as","category":"negative/title/phrase","fragments":["Let us sing as the ushers come forward"],"expect":[]},
+  {"name":"title does not start with while","category":"negative/title/phrase","fragments":["Let us sing while the children go out"],"expect":[]},
+  {"name":"thank you after a call to sing is not a title","category":"negative/title/phrase","fragments":["Let's sing","Thank you"],"expect":[]},
+  {"name": "held hymn number then minutes long is a count", "category": "negative/number", "fragments": ["Our next hymn is 2", "minutes long"], "expect": []},
+  {"name": "held hymn number then times is a count", "category": "negative/number", "fragments": ["Let's sing hymn 2", "times"], "expect": []},
+  {"name": "held hymn number then people is a count", "category": "negative/number", "fragments": ["Let us sing hymn 3", "people should come and lead"], "expect": []},
+  {"name": "hedge after a hymn call takes the number back", "category": "negative/hedge", "fragments": ["Let's sing hymn 2, maybe not"], "expect": []},
+  {"name": "minutes long after a held hymn number", "category": "negative/number", "fragments": ["Our next hymn is 2", "minutes long"], "expect": []},
+  {"name": "words after a hedge are no title", "category": "negative/hedge", "fragments": ["Let's sing Amazing Grace", "maybe later we will"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "hymn corrected to a new number", "category": "negative/correction", "fragments": ["Let us sing hymn 245, sorry, 254"], "expect": [{"after_fragment": 0, "query": "hymn-number:254"}]},
+  {"name": "hymn corrected across fragments", "category": "negative/correction", "fragments": ["Let us sing hymn 245, I'm sorry", "254"], "expect": [{"after_fragment": 1, "query": "hymn-number:254"}]},
+  {"name": "hymn taken back with maybe not", "category": "negative/hedge", "fragments": ["Let us sing hymn 245, maybe not"], "expect": []},
+  {"name": "hymn taken back with nope", "category": "negative/hedge", "fragments": ["Let us sing hymn 245, nope, we will"], "expect": []},
+  {"name": "count after a corrected hymn number", "category": "negative/correction", "fragments": ["Let us sing hymn 60, sorry, 3 of us came late"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "held hymn after lets stand", "category": "positive/hymn", "fragments": ["Let's stand", "hymn 4", "let's stand"], "expect": [{"after_fragment": 2, "query": "hymn-number:4"}]},
+  {"name": "title corrected is a card", "category": "negative/correction", "fragments": ["Let's sing Amazing Grace, my bad, Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Blessed Assurance", "cued": false}]},
+  {"name": "title marker ends fragment", "category": "negative/correction", "fragments": ["Let's sing Amazing Grace sorry", "Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}, {"after_fragment": 1, "query": "title:Blessed Assurance", "cued": false}]},
+  {"name": "title after on second thought", "category": "negative/hedge", "fragments": ["Let's sing Amazing Grace, on second thought", "we will"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}, {"after_fragment": 1, "query": "title:we will", "cued": false}]},
+  {"name": "title taken back after the sermon", "category": "negative/hedge", "fragments": ["Let's sing Amazing Grace, after the sermon"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "title taken back perhaps later", "category": "negative/hedge", "fragments": ["Let's sing Amazing Grace, perhaps later"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "plain call still cues", "category": "positive/plain", "fragments": ["Let's sing Amazing Grace."], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": true}]},
+  {"name": "plain hymn call still queues", "category": "positive/plain", "fragments": ["Let us sing hymn 245"], "expect": [{"after_fragment": 0, "query": "hymn-number:245"}]},
+  {"name": "sorry o then a number is a fix", "category": "negative/correction", "fragments": ["hymn 60, sorry o, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "sorry church then a number is a fix", "category": "negative/correction", "fragments": ["hymn 60, sorry church, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "make that picks the second hymn", "category": "negative/correction", "fragments": ["hymn 60, make that 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "my apologies then a number is a fix", "category": "negative/correction", "fragments": ["hymn 60, my apologies, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "apologies then a number is a fix", "category": "negative/correction", "fragments": ["hymn number 60, apologies, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "I made a mistake then a number is a fix", "category": "negative/correction", "fragments": ["hymn 60, I made a mistake, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:63"}]},
+  {"name": "eh between two hymn numbers queues neither", "category": "negative/correction", "fragments": ["hymn 60, eh, 63"], "expect": []},
+  {"name": "or between two hymn numbers queues neither", "category": "negative/correction", "fragments": ["hymn 60, or 63"], "expect": []},
+  {"name": "honestly between two hymn numbers queues neither", "category": "negative/correction", "fragments": ["hymn 60, honestly, 63"], "expect": []},
+  {"name": "sorry then a count leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 2 more announcements"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then one more thing leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 1 more thing"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then quick announcements leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 2 quick announcements"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then new members leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 2 new members"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then more verses leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 3 more verses"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then more songs leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 3 more songs"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then a clock hour leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 1 o'clock"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "sorry then announcements leaves the first number", "category": "negative/correction", "fragments": ["hymn 60, sorry, 2 announcements"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}]},
+  {"name": "a bare no in the next fragment fixes the number", "category": "negative/correction", "fragments": ["hymn 60", "no, 63"], "expect": [{"after_fragment": 0, "query": "hymn-number:60"}, {"after_fragment": 1, "query": "hymn-number:63"}]},
+  {"name": "an address word after a held sorry still fixes it", "category": "negative/correction", "fragments": ["hymn 60, sorry", "everyone, 63"], "expect": [{"after_fragment": 1, "query": "hymn-number:63"}]},
+  {"name": "um between two titles is not a cue", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, um, Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "possibly after a title is not a cue", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, possibly"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "eh between two titles is not a cue", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, eh, Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}]},
+  {"name": "a capital It Is stays in the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry, It Is Finished"], "expect": [{"after_fragment": 0, "query": "title:It Is Finished", "cued": false}]},
+  {"name": "a capital Its stays in the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry, It's Your Blood"], "expect": [{"after_fragment": 0, "query": "title:It's Your Blood", "cued": false}]},
+  {"name": "sorry church does not join the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry church, Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Blessed Assurance", "cued": false}]},
+  {"name": "a no then the title across fragments is a card", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, no", "Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}, {"after_fragment": 1, "query": "title:Blessed Assurance", "cued": false}]}
+
 ] }
