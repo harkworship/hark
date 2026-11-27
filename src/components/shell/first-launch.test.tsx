@@ -2206,6 +2206,39 @@ describe("the tour offer after setup", () => {
     await act(async () => vi.advanceTimersByTimeAsync(15_000))
     expect(host.textContent).toContain("Words are arriving late")
     expect(host.textContent).not.toContain("Hark can't hear you")
+    expect(host.textContent).toContain("Listening, words late")
+    expect(host.textContent).not.toContain("Not hearing anything")
+  })
+
+  it("does not enable Open Hark when listening stops right after ready resolves", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    // Ready resolves, then the provider ends in the same tick before readyInTime handles it.
+    await act(async () => {
+      emit("stt_connected")
+      heard()
+      emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    })
+    expect(useSetup.getState().listening).toBe(false)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Open Hark")).toBeUndefined()
+    expect(setupStatus()?.textContent).toContain("socket closed")
+  })
+
+  it("drops practice phrases already received from Transcript on Open Hark", async () => {
+    await toTry()
+    await act(async () =>
+      emit("transcript_final", {
+        text: "practice John 3 16",
+        is_final: true,
+        confidence: 0.9,
+      }),
+    )
+    expect(useTranscriptStore.getState().segments.map((s) => s.text)).toEqual([
+      "practice John 3 16",
+    ])
+    await act(async () => button("Open Hark")!.click())
+    expect(useTranscriptStore.getState().segments).toEqual([])
   })
 
   it("keeps Try it listening when stt_late or mic recovery lands right after an error settles ready", async () => {

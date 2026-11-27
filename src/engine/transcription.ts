@@ -90,6 +90,9 @@ let ownFailure: { id: number; origin: number; why: string } | null = null
 /** The origin whose failure the engine already reported as a persistent notice. */
 let reportedFailureFor: number | null = null
 
+/** The newest speech error or end reason for an origin, kept until it recovers or restarts. */
+let lastOriginError: { origin: number; why: string } | null = null
+
 /** The origin of the last practice start, whose voice commands change nothing. */
 let practiceFrom: number | null = null
 
@@ -284,6 +287,9 @@ const tests = new Set<number>()
  */
 const practices = new Set<number>()
 
+/** Transcript segment ids heard during practice, removed when practice hands over. */
+const practiceSegments = new Set<string>()
+
 /** How long a test's late words are still dropped after its stop is confirmed. */
 export const TEST_WORDS_MS = 30_000
 
@@ -408,8 +414,21 @@ export const transcription = {
   /** Whether the engine already posted a persistent error notice for `forOrigin`. */
   errorReported: (forOrigin: number): boolean => reportedFailureFor === forOrigin,
 
+  /** The newest speech error or end reason for `forOrigin`, or null if none or recovered. */
+  lastError: (forOrigin: number): string | null =>
+    lastOriginError?.origin === forOrigin ? lastOriginError.why : null,
+
   /** Whether the running session is connected and receiving mic audio. */
   isReady: (): boolean => isReady(),
+
+  /** Remove any transcript lines heard during practice, leaving service words untouched. */
+  clearPracticeWords(): void {
+    if (practiceSegments.size === 0) return
+    useTranscriptStore.setState((s) => ({
+      segments: s.segments.filter((seg) => !practiceSegments.has(seg.id)),
+    }))
+    practiceSegments.clear()
+  },
 
   /**
    * Why the last `start({ ownErrors: true })` was refused or held, or null.
@@ -598,6 +617,7 @@ async function begin(
     origin = id
     practiceFrom = practice ? id : null
     reportedFailureFor = null
+    lastOriginError = null
   }
   if (practiceFrom === origin) practices.add(id)
   pending = id
@@ -705,6 +725,7 @@ function heardWords(): void {
     t.setConnectionStatus("connected")
     notify.clear(STT_ERROR)
     if (reportedFailureFor === origin) reportedFailureFor = null
+    if (lastOriginError?.origin === origin) lastOriginError = null
     if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
   }
 }
@@ -718,6 +739,7 @@ export function startTranscriptionEvents(): () => void {
       transcript().setConnectionStatus("connected")
       notify.clear(STT_ERROR)
       if (reportedFailureFor === origin) reportedFailureFor = null
+      if (lastOriginError?.origin === origin) lastOriginError = null
       if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       answerIfReady()
     }),
@@ -731,6 +753,7 @@ export function startTranscriptionEvents(): () => void {
       transcript().setLate(true)
       notify.clear(STT_ERROR)
       if (reportedFailureFor === origin) reportedFailureFor = null
+      if (lastOriginError?.origin === origin) lastOriginError = null
       if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       // First launch shows no late state of its own, so its start hears this too. A mic
       // test only shows words and leaves the service's notices alone.
@@ -745,6 +768,7 @@ export function startTranscriptionEvents(): () => void {
       const began = readySession === session
       markEnded(session)
       const said = owned()
+      lastOriginError = { origin, why: error ?? PROVIDER_CLOSED }
       answerWaiting(error ?? PROVIDER_CLOSED, true)
       ownedFor = null
       if (!transcription.testOnly()) island.stopService()
@@ -787,6 +811,7 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
+      lastOriginError = { origin, why: msg }
       // An error before the session is ready means it won't be.
       answerWaiting(msg, true)
       if (!owned()) {
@@ -851,6 +876,7 @@ export function startTranscriptionEvents(): () => void {
         words: [],
         timestamp: Date.now(),
       }
+      if (practices.has(heardIn)) practiceSegments.add(segment.id)
       const test = useMicTest.getState()
       if (heardIn === session || !test.open) {
         transcript().addSegment(segment)

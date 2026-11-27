@@ -173,7 +173,17 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
     const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), left)))
     answer = await Promise.race([transcription.ready(), late])
     clearTimeout(timer)
-    if (answer === null) return null
+    if (answer === null) {
+      // Recheck before accepting: stt_ended, stt_error or mic loss can land in
+      // the same tick right after ready() resolved.
+      if (transcription.origin() === origin && transcription.isReady()) return null
+      answer =
+        transcription.lastError(origin) ??
+        (useAudioStore.getState().sourceLost
+          ? MIC_FAILED
+          : "The speech provider closed the connection.")
+      break
+    }
     if (transcription.origin() === origin) {
       // A transient speech or mic error can settle `ready()` just before the
       // same session recovers (for example Deepgram falling back to REST via
@@ -430,6 +440,7 @@ function handOver(fromTry: boolean): void {
  * hears is the service's.
  */
 function swapPractice(): void {
+  transcription.clearPracticeWords()
   if (transcription.listening() && transcription.origin() === practiceOrigin) void freshSession()
   else {
     practiceOrigin = null
@@ -462,6 +473,7 @@ export const setup = {
     if (s.stage === "try" && stage !== "try") {
       attempt++
       unwait()
+      transcription.clearPracticeWords()
       void stopOurs()
       useSetup.setState({
         starting: false,

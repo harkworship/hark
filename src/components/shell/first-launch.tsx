@@ -1346,12 +1346,14 @@ function TryStep() {
                     small
                     words={{
                       hearing: "Hearing you",
-                      quiet: quiet
-                        ? "Not hearing anything"
-                        : starting
-                          ? "Starting"
-                          : lateDeepgram
-                            ? "Listening, words late"
+                      quiet: starting
+                        ? "Starting"
+                        : lateDeepgram
+                          ? "Listening, words late"
+                          : quiet
+                            ? offline && slow
+                              ? "Waiting for words"
+                              : "Not hearing anything"
                             : "Listening",
                       quietWarns: quiet || lateDeepgram,
                     }}
