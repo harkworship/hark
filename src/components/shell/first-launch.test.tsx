@@ -2225,6 +2225,48 @@ describe("the tour offer after setup", () => {
     expect(setupStatus()?.textContent).toContain("socket closed")
   })
 
+  it("does not enable Open Hark when listening stops between readyInTime returning and startTry committing", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    await act(async () => {
+      emit("stt_connected")
+      heard()
+      // Schedule stt_ended after Promise.race + readyInTime's return microtasks
+      // so it lands right before startTry's continuation commits listening/setupDone.
+      queueMicrotask(() =>
+        queueMicrotask(() =>
+          emit("stt_ended", { error: "socket closed late", translation_id: 1, revision: 1 }),
+        ),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(useSetup.getState().listening).toBe(false)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Open Hark")).toBeUndefined()
+    expect(setupStatus()?.textContent).toContain("socket closed late")
+  })
+
+  it("drops practice phrases that arrive after Back while Try it's start is still pending", async () => {
+    let reply!: () => void
+    starts.next = () => new Promise<void>((r) => (reply = r))
+    await toTry()
+    // Leave Try it while start_transcription is still in flight.
+    act(() => button("Back")!.click())
+    // A final arrives from the pending practice session before start_transcription replies.
+    await act(async () => {
+      emit("transcript_final", {
+        text: "late practice after back",
+        is_final: true,
+        confidence: 0.9,
+      })
+      reply()
+    })
+    act(() => button("Skip setup for now")!.click())
+    expect(useTranscriptStore.getState().segments).toEqual([])
+  })
+
   it("drops practice phrases already received from Transcript on Open Hark", async () => {
     await toTry()
     await act(async () =>

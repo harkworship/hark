@@ -159,6 +159,16 @@ function startError(error: string | null): string {
   return `Hark couldn't start listening. ${error ?? "Try again."}`
 }
 
+/** Why a session that is no longer ready stopped or failed. */
+function unreadyReason(origin: number): string {
+  return (
+    transcription.lastError(origin) ??
+    (useAudioStore.getState().sourceLost
+      ? MIC_FAILED
+      : "The speech provider closed the connection.")
+  )
+}
+
 /**
  * Null once Hark is listening, or why it isn't. A session that fails or
  * doesn't get ready in time is stopped, so the mic isn't left on behind the
@@ -177,11 +187,7 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
       // Recheck before accepting: stt_ended, stt_error or mic loss can land in
       // the same tick right after ready() resolved.
       if (transcription.origin() === origin && transcription.isReady()) return null
-      answer =
-        transcription.lastError(origin) ??
-        (useAudioStore.getState().sourceLost
-          ? MIC_FAILED
-          : "The speech provider closed the connection.")
+      answer = unreadyReason(origin)
       break
     }
     if (transcription.origin() === origin) {
@@ -263,6 +269,7 @@ async function stopOurs(): Promise<void> {
   if (useTranscriptStore.getState().isTranscribing && transcription.origin() === mine) {
     await transcription.stop()
   }
+  transcription.clearPracticeWords()
 }
 
 /** The first detection heard since Try it began listening. */
@@ -392,6 +399,7 @@ async function startTry(mine: number): Promise<void> {
   // this, then starts its own.
   if (mine !== attempt) {
     if (made !== null && ours(made)) await transcription.stop()
+    transcription.clearPracticeWords()
     return
   }
   useSetup.setState({ origin: made })
@@ -404,7 +412,29 @@ async function startTry(mine: number): Promise<void> {
       (made !== null && transcription.takeFailure(made)) || transcription.refusal() || "Try again."
   }
   // The operator went back while Hark started. Going back stopped it.
-  if (mine !== attempt) return
+  if (mine !== attempt) {
+    transcription.clearPracticeWords()
+    return
+  }
+  // Recheck at the commit point: stt_ended, stt_error or mic loss can land in
+  // the microtask between readyInTime returning and startTry resuming.
+  if (
+    error === null &&
+    (made === null || transcription.origin() !== made || !transcription.isReady())
+  ) {
+    error = made === null ? "Try again." : unreadyReason(made)
+    const said = made !== null && transcription.errorReported(made)
+    if (made !== null && ours(made)) {
+      await transcription.stop()
+      if (mine !== attempt) {
+        transcription.clearPracticeWords()
+        return
+      }
+    }
+    if (!said && useSetup.getState().hidden) {
+      notify.error("Hark did not start listening", { detail: error })
+    }
+  }
   if (error === null) {
     useSettingsStore.getState().setSetupDone(true)
     // Keep a verse already found while Hark got ready. Hearing it again
@@ -533,6 +563,7 @@ export const setup = {
       unwait()
     }
     useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
+    if (useSetup.getState().stage !== "try") transcription.clearPracticeWords()
     handOver(useSetup.getState().stage === "try")
     // A start still out can no longer say its failure on the card.
     transcription.releaseErrors()
