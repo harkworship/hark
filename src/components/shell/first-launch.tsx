@@ -23,6 +23,7 @@ import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { useMicCheck } from "@/engine/mic"
 import { bibleActions } from "@/hooks/use-bible"
 import { songActions } from "@/hooks/use-songs"
 import {
@@ -51,6 +52,7 @@ import { megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/spee
 import { useServiceKeys } from "@/lib/service-keys"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
 import { cn } from "@/lib/utils"
+import { useAudioStore } from "@/stores/audio-store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongStore } from "@/stores/song-store"
@@ -482,12 +484,15 @@ function kindOf(d: DeviceInfo): string {
 
 function MicStep() {
   const { devices, fallback, missing, value, choose } = useMicChoices()
+  const listed = useAudioStore((s) => s.listed)
+  const checkFailed = useMicCheck((s) => s.failed)
   const failed = useSetup((s) => s.micListFailed)
   const cards = [
     { id: DEFAULT, name: "System default", kind: fallback ?? "This computer's default mic" },
     ...devices.map((d) => ({ id: d.id, name: d.name, kind: kindOf(d) })),
   ]
   const lost = missing !== null && value === missing
+  const noMics = listed && devices.length === 0 && failed === null && value === DEFAULT
   const chosen = cards.find((c) => c.id === value) ?? cards[0]
   return (
     <Layout
@@ -498,7 +503,7 @@ function MicStep() {
         <Button
           size="lg"
           className="short:h-10"
-          disabled={lost}
+          disabled={lost || noMics || checkFailed}
           onClick={() => setup.goto("speech")}
         >
           Use this mic
@@ -516,8 +521,17 @@ function MicStep() {
                   <p className="truncate font-display text-3xl leading-tight font-semibold short:text-2xl">
                     {lost ? missing : chosen.name}
                   </p>
-                  <p className={cn("truncate text-sm", lost ? "text-warning" : "text-text-2")}>
-                    {lost ? "Not found. Pick another, or plug it back in." : chosen.kind}
+                  <p
+                    className={cn(
+                      "truncate text-sm",
+                      lost || noMics ? "text-warning" : "text-text-2",
+                    )}
+                  >
+                    {lost
+                      ? "Not found. Pick another, or plug it back in."
+                      : noMics
+                        ? "No microphone found. Plug one in, then look again."
+                        : chosen.kind}
                   </p>
                 </div>
               </div>
@@ -1272,6 +1286,8 @@ function TryStep() {
   const from = useSetup((s) => s.from)
   const mic = useMicName()
   const words = useWordsHeard()
+  const late = useTranscriptStore((s) => s.late)
+  const lateDeepgram = !offline && late
   const quiet = useNothingHeard(listening, words !== "" || found !== null)
   // The speed check already said words would come late here, so no words yet
   // is that, not a mic fault.
@@ -1330,8 +1346,14 @@ function TryStep() {
                     small
                     words={{
                       hearing: "Hearing you",
-                      quiet: quiet ? "Not hearing anything" : starting ? "Starting" : "Listening",
-                      quietWarns: quiet,
+                      quiet: quiet
+                        ? "Not hearing anything"
+                        : starting
+                          ? "Starting"
+                          : lateDeepgram
+                            ? "Listening, words late"
+                            : "Listening",
+                      quietWarns: quiet || lateDeepgram,
                     }}
                   />
                   <span className="truncate text-sm text-text-2">{mic}</span>
@@ -1346,6 +1368,12 @@ function TryStep() {
                     ? `“${words.length > CLIP ? `…${words.slice(-CLIP)}` : words}”`
                     : "Waiting for words…"}
                 </p>
+                {listening && lateDeepgram && !quiet && (
+                  <p className="flex items-start gap-2 text-compact text-warning">
+                    <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+                    <span>Using a backup connection, so words arrive a few seconds late.</span>
+                  </p>
+                )}
                 <p aria-live="polite" className="sr-only" data-heard-phrase>
                   {newest && <span key={newest.id}>{newest.text}</span>}
                 </p>
@@ -1353,6 +1381,8 @@ function TryStep() {
               {quiet && !found ? (
                 offline && slow ? (
                   <SlowWords seconds={slow.phraseSeconds} />
+                ) : lateDeepgram ? (
+                  <LateWords />
                 ) : (
                   <NothingHeard />
                 )
@@ -1545,6 +1575,35 @@ function SlowWords({ seconds }: { seconds: number | null }) {
         }}
       >
         Use Deepgram instead
+      </Button>
+    </section>
+  )
+}
+
+/** No words yet while Deepgram's live socket is blocked and REST carries them. */
+function LateWords() {
+  return (
+    <section role="status" className="flex flex-col items-start gap-2">
+      <p className="flex items-center gap-2 text-compact text-warning">
+        <TriangleAlertIcon className="size-4" aria-hidden />
+        No words yet
+      </p>
+      <p className="font-display text-3xl leading-tight font-semibold">Words are arriving late</p>
+      <p className="text-sm text-text-2">
+        Deepgram's live connection is blocked on this network, so Hark is using a backup connection.
+        Words take a few seconds to show up after you speak, or you can switch to speech on this
+        computer.
+      </p>
+      <Button
+        variant="secondary"
+        size="sm"
+        className="mt-2"
+        onClick={() => {
+          setup.useOffline()
+          setup.goto("speech")
+        }}
+      >
+        Use speech on this computer
       </Button>
     </section>
   )

@@ -890,6 +890,27 @@ describe("transcription practice", () => {
     expect(await transcription.ready()).toBeNull()
     expect(settings.getState().setupDone).toBe(false)
   })
+
+  it("drops late finals and missed-speech warnings from a retired practice session", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start({ practice: true })
+    const practice = transcription.session()
+    await transcription.stopToRestart()
+    transcription.endPractice()
+    await transcription.start()
+
+    emit(
+      "transcript_final",
+      { text: "practice words after handover", is_final: true, confidence: 0.9 },
+      practice,
+    )
+    emit("stt_missed", "3 seconds of speech were lost.", practice)
+
+    expect(transcript.getState().segments).toEqual([])
+    expect(mockWarn).not.toHaveBeenCalled()
+  })
 })
 
 describe("transcription.stoppedByHand", () => {

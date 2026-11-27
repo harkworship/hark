@@ -71,6 +71,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { handleReadingAdvance } from "@/engine/detection"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { useMicCheck } from "@/engine/mic"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import {
   CONNECT_WAIT_MS,
@@ -133,6 +134,7 @@ beforeEach(() => {
   }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useAudioStore.setState({ sourceLost: false, listed: false })
+  useMicCheck.setState({ failed: false })
   useSettingsStore.setState({
     setupDone: false,
     tourOffered: false,
@@ -343,6 +345,25 @@ describe("first launch setup", () => {
     expect(card.textContent).toContain("Not found")
     expect(button("Use this mic")!.disabled).toBe(true)
     act(() => useSettingsStore.setState({ audioDeviceId: null }))
+  })
+
+  it("holds Use this mic when no microphones were found or the chosen mic won't open", () => {
+    toMic()
+    act(() => useAudioStore.getState().setDevices([]))
+    expect(button("Use this mic")!.disabled).toBe(true)
+    expect(host.textContent).toContain("No microphone found")
+
+    act(() =>
+      useAudioStore
+        .getState()
+        .setDevices([
+          { id: "usb-1", name: "Desk mic", sample_rate: 48000, channels: 1, is_default: true },
+        ]),
+    )
+    expect(button("Use this mic")!.disabled).toBe(false)
+
+    act(() => useMicCheck.setState({ failed: true }))
+    expect(button("Use this mic")!.disabled).toBe(true)
   })
 
   it("looks for mics again", () => {
@@ -2162,5 +2183,52 @@ describe("the tour offer after setup", () => {
     // The offer steps aside while the tour runs.
     expect(offerCard()).toBeNull()
     top.remove()
+  })
+
+  it("lets a Deepgram REST fallback finish past 20 seconds and explains late words in Try it", async () => {
+    vi.useFakeTimers()
+    starts.next = () => Promise.resolve(null)
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await toTry()
+
+    // Still waiting past 20 s so Deepgram's socket tries + REST verdict can finish.
+    await act(async () => vi.advanceTimersByTimeAsync(25_000))
+    expect(button("Starting…")).toBeDefined()
+    expect(stopped()).toBe(false)
+
+    await act(async () => {
+      emit("stt_late", "Deepgram's live connection is blocked.")
+      heard()
+    })
+    expect(useSetup.getState().listening).toBe(true)
+    expect(host.textContent).toContain("words late")
+
+    await act(async () => vi.advanceTimersByTimeAsync(15_000))
+    expect(host.textContent).toContain("Words are arriving late")
+    expect(host.textContent).not.toContain("Hark can't hear you")
+  })
+
+  it("keeps Try it listening when stt_late or mic recovery lands right after an error settles ready", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    // Both fire in the same tick before readyInTime's continuation runs.
+    await act(async () => {
+      emit("stt_error", "WebSocket closed")
+      emit("stt_late", "Using backup connection")
+      heard()
+    })
+    expect(useSetup.getState().listening).toBe(true)
+    expect(useSetup.getState().error).toBeNull()
+    expect(stopped()).toBe(false)
+  })
+
+  it("explains on the island when mic loss ends a skipped Try it start", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    act(() => button("Skip setup for now")!.click())
+    await act(async () => emit("audio_source_lost", null))
+    expect(stopped()).toBe(true)
+    expect(island.get().problem).toBeNull()
+    expect(JSON.stringify(island.get().errors)).toContain("Hark did not start listening")
   })
 })

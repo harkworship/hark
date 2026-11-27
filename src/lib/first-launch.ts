@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { notify } from "@/engine/notify"
-import { transcription } from "@/engine/transcription"
+import { MIC_FAILED, transcription } from "@/engine/transcription"
 import { chooseTranslation, sayBibleFailed } from "@/engine/translation"
 import { refreshDevices, sayMicListFailed } from "@/lib/settings-dialog"
 import { bibleActions } from "@/hooks/use-bible"
@@ -137,9 +137,10 @@ export function speechCanContinue(
 
 /**
  * How long Start listening waits for Hark to be listening. Deepgram tries
- * five times, a second apart, before it gives up on its own.
+ * three sockets (up to 4 s each), then gives REST 15 s to answer plus an
+ * in-flight 8 s call before failing the start.
  */
-export const CONNECT_WAIT_MS = 20_000
+export const CONNECT_WAIT_MS = 45_000
 
 /** Whisper loads its model first, which takes longer on a slow computer. */
 export const WHISPER_WAIT_MS = 60_000
@@ -164,12 +165,31 @@ function startError(error: string | null): string {
  * card.
  */
 async function readyInTime(whisper: boolean, origin: number): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const wait = whisper ? WHISPER_WAIT_MS : CONNECT_WAIT_MS
-  const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), wait)))
-  const answer = await Promise.race([transcription.ready(), late])
-  clearTimeout(timer)
-  if (answer === null) return null
+  const deadline = Date.now() + (whisper ? WHISPER_WAIT_MS : CONNECT_WAIT_MS)
+  let answer: string | null = null
+  for (;;) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const left = Math.max(0, deadline - Date.now())
+    const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), left)))
+    answer = await Promise.race([transcription.ready(), late])
+    clearTimeout(timer)
+    if (answer === null) return null
+    if (transcription.origin() === origin) {
+      // A transient speech or mic error can settle `ready()` just before the
+      // same session recovers (for example Deepgram falling back to REST via
+      // stt_late, or a mic blip recovering).
+      if (transcription.isReady()) return null
+      const t = useTranscriptStore.getState()
+      const recovered =
+        answer !== "late" &&
+        t.isTranscribing &&
+        (answer === MIC_FAILED
+          ? !useAudioStore.getState().sourceLost
+          : t.connectionStatus === "connected")
+      if (recovered && Date.now() < deadline) continue
+    }
+    break
+  }
   const why =
     answer !== "late"
       ? answer
@@ -178,9 +198,9 @@ async function readyInTime(whisper: boolean, origin: number): Promise<string | n
         : whisper
           ? NO_MODEL
           : NO_ANSWER
-  // Hidden before the answer, the card had let go of the engine's failures,
-  // so the engine said this one. A timeout the engine never says.
-  const said = answer !== "late" && useSetup.getState().hidden
+  // Stopping below clears any standing mic problem, so only a persistent error
+  // notice the engine already posted for this start counts as said.
+  const said = answer !== "late" && transcription.errorReported(origin)
   // Only the session Setup started. One the operator started since, from the
   // island say, is theirs.
   if (useTranscriptStore.getState().isTranscribing && transcription.origin() === origin) {

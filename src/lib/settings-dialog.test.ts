@@ -39,6 +39,14 @@ describe("refreshDevices", () => {
     expect(said).toContain("the audio system is not running")
   })
 
+  it("clears an earlier mic-list island error once a later look succeeds", async () => {
+    invoke.mockRejectedValueOnce("the audio system is not running").mockResolvedValueOnce([usb])
+    await refreshDevices()
+    expect(island.get().errors.some((e) => e.id === "mic-list")).toBe(true)
+    await refreshDevices()
+    expect(island.get().errors.some((e) => e.id === "mic-list")).toBe(false)
+  })
+
   it("stays quiet with no backend", async () => {
     invoke.mockRejectedValueOnce(new TypeError("no backend"))
     await refreshDevices()

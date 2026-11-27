@@ -85,7 +85,10 @@ let ownStart = 0
  * `ready` or `takeFailure` gives it once, and `releaseErrors` says it if
  * neither did.
  */
-let ownFailure: { id: number; why: string } | null = null
+let ownFailure: { id: number; origin: number; why: string } | null = null
+
+/** The origin whose failure the engine already reported as a persistent notice. */
+let reportedFailureFor: number | null = null
 
 /** The origin of the last practice start, whose voice commands change nothing. */
 let practiceFrom: number | null = null
@@ -126,7 +129,7 @@ const ended: number[] = []
 const KEEP_ENDED = 4
 
 function markEnded(id: number): void {
-  if (tests.has(id)) return
+  if (tests.has(id) || practices.has(id)) return
   ended.push(id)
   if (ended.length > KEEP_ENDED) ended.shift()
 }
@@ -181,14 +184,15 @@ let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
 function answerWaiting(error: string | null, fromBackend = false): void {
   const mine = waiting.filter((w) => w.id === session)
   if (error !== null && fromBackend && owned() && mine.length === 0) {
-    ownFailure = { id: session, why: error }
+    ownFailure = { id: session, origin, why: error }
   }
   waiting = waiting.filter((w) => w.id !== session)
   for (const w of mine) w.answer(error)
 }
 
 const PROVIDER_CLOSED = "The speech provider closed the connection."
-const MIC_FAILED = "Hark can't open the microphone. Check that it's plugged in, or choose another."
+export const MIC_FAILED =
+  "Hark can't open the microphone. Check that it's plugged in, or choose another."
 const STOPPED = "Listening was stopped."
 const STOP_UNCONFIRMED = "Hark couldn't stop listening before. Try stopping again, then try again."
 const STARTING = "Hark is already starting. Try again in a moment."
@@ -273,6 +277,13 @@ const unconfirmed = () => unscopedOwed || failedThrough > stoppedThrough
  */
 const tests = new Set<number>()
 
+/**
+ * Every session setup's Try it started as practice. Its words show while it
+ * runs, and any late finals or missed-speech warnings after it retires are
+ * dropped so practice never leaks into the service or sermon summary.
+ */
+const practices = new Set<number>()
+
 /** How long a test's late words are still dropped after its stop is confirmed. */
 export const TEST_WORDS_MS = 30_000
 
@@ -292,7 +303,7 @@ function forgetTests(through: number): void {
  * detection on it, so it can only add a line to the transcript, never reach the room.
  */
 function keeps(heardIn: number): boolean {
-  return heardIn === session || !tests.has(heardIn)
+  return heardIn === session || (!tests.has(heardIn) && !practices.has(heardIn))
 }
 
 export const transcription = {
@@ -388,10 +399,17 @@ export const transcription = {
     ownedFor = null
     // A failure that landed before its caller waited was never said.
     if (ownFailure?.id === ownStart) {
+      reportedFailureFor = ownFailure.origin
       notify.error("Could not start transcription", { detail: ownFailure.why })
     }
     ownFailure = null
   },
+
+  /** Whether the engine already posted a persistent error notice for `forOrigin`. */
+  errorReported: (forOrigin: number): boolean => reportedFailureFor === forOrigin,
+
+  /** Whether the running session is connected and receiving mic audio. */
+  isReady: (): boolean => isReady(),
 
   /**
    * Why the last `start({ ownErrors: true })` was refused or held, or null.
@@ -579,7 +597,9 @@ async function begin(
   if (kind !== "resume") {
     origin = id
     practiceFrom = practice ? id : null
+    reportedFailureFor = null
   }
+  if (practiceFrom === origin) practices.add(id)
   pending = id
   metered = id
   transcript.setStarting(true)
@@ -684,6 +704,7 @@ function heardWords(): void {
   ) {
     t.setConnectionStatus("connected")
     notify.clear(STT_ERROR)
+    if (reportedFailureFor === origin) reportedFailureFor = null
     if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
   }
 }
@@ -696,6 +717,7 @@ export function startTranscriptionEvents(): () => void {
       providerReady()
       transcript().setConnectionStatus("connected")
       notify.clear(STT_ERROR)
+      if (reportedFailureFor === origin) reportedFailureFor = null
       if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       answerIfReady()
     }),
@@ -708,6 +730,7 @@ export function startTranscriptionEvents(): () => void {
       // The status says words come late until the live socket connects.
       transcript().setLate(true)
       notify.clear(STT_ERROR)
+      if (reportedFailureFor === origin) reportedFailureFor = null
       if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       // First launch shows no late state of its own, so its start hears this too. A mic
       // test only shows words and leaves the service's notices alone.
@@ -737,6 +760,7 @@ export function startTranscriptionEvents(): () => void {
       endMicProblem()
       // Setup owns the errors of its own start and says this one itself.
       if (said) return
+      reportedFailureFor = origin
       if (began) {
         notify.error("Transcription stopped", {
           detail: error ?? PROVIDER_CLOSED,
@@ -750,11 +774,12 @@ export function startTranscriptionEvents(): () => void {
     // Speech the provider could not transcribe. It says nothing about the
     // connection, so the status stays as it is. It comes after a stop too, so it
     // counts for the current session and the last few that stopped, however late. A mic
-    // test only shows words, so it says nothing. A repeat of the same message from the same
-    // session replaces the one up, so an overflow told each minute doesn't stack.
+    // test or practice session never posts this to the service's island. A repeat of
+    // the same message from the same session replaces the one up, so an overflow told
+    // each minute doesn't stack.
     on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
       if (heardIn !== session && !ended.includes(heardIn)) return
-      if (tests.has(heardIn)) return
+      if (tests.has(heardIn) || practices.has(heardIn)) return
       notify.warn("Some speech wasn't transcribed", {
         detail: data,
         id: `stt-missed-${heardIn}-${data}`,
@@ -764,7 +789,10 @@ export function startTranscriptionEvents(): () => void {
       transcript().setConnectionStatus("error")
       // An error before the session is ready means it won't be.
       answerWaiting(msg, true)
-      if (!owned()) notify.error("Transcription error", { detail: msg, id: STT_ERROR })
+      if (!owned()) {
+        reportedFailureFor = origin
+        notify.error("Transcription error", { detail: msg, id: STT_ERROR })
+      }
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes

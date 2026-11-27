@@ -90,6 +90,7 @@ export async function refreshDevices(quiet = false): Promise<string | null | und
     const devices = await invoke<DeviceInfo[]>("get_audio_devices")
     if (look !== looks) return undefined
     useAudioStore.getState().setDevices(devices)
+    notify.clear("mic-list")
     return null
   } catch (e) {
     if (look !== looks) return undefined
