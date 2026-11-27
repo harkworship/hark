@@ -511,6 +511,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // Whoever waits on this session being ready hears it was stopped.
   answerWaiting(STOPPED)
   ownedFor = null
+  if (ownFailure?.id === session) ownFailure = null
   const running = transcription.listening()
   const stopping = session++
   // A stray stop with nothing running must not push a real stopped session out of the kept

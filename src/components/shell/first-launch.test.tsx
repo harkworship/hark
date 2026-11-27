@@ -2319,7 +2319,6 @@ describe("the tour offer after setup", () => {
       })
       expect(useBroadcastStore.getState().program).toBeNull()
       // Confirm the same harness really auto-takes for a real service session.
-      act(() => useBroadcastStore.setState({ isBlank: false }))
       await act(async () => void (await transcription.start()))
       await act(async () => emit("verse_detections", [eligible]))
       expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
@@ -2383,6 +2382,25 @@ describe("the tour offer after setup", () => {
     } finally {
       await act(async () => stopReply?.())
       invoke.mockImplementation(usual)
+    }
+  })
+
+  it("drops a buffered early startup error when Back abandons the pending start before Skip", async () => {
+    let reply: (() => void) | undefined
+    starts.next = () => new Promise<void>((r) => (reply = r))
+    try {
+      await toTry()
+      // stt_error arrives before start_transcription replies, buffering ownFailure.
+      await act(async () => emit("stt_error", "WebSocket closed"))
+      // Operator leaves with Back, then skips setup.
+      act(() => button("Back")!.click())
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => reply?.())
+      reply = undefined
+      expect(island.get().errors).toEqual([])
+    } finally {
+      await act(async () => reply?.())
+      await act(async () => transcription.stop())
     }
   })
 
