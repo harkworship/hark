@@ -218,6 +218,7 @@ function answerIfReady(): void {
   const settings = useSettingsStore.getState()
   if (!settings.setupDone && practiceFrom !== origin) settings.setSetupDone(true)
   if (ownedFor === session) ownedFor = null
+  if (ownFailure?.id === session) ownFailure = null
   answerWaiting(null)
 }
 
@@ -683,6 +684,7 @@ function heardWords(): void {
   ) {
     t.setConnectionStatus("connected")
     notify.clear(STT_ERROR)
+    if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
   }
 }
 
@@ -694,6 +696,7 @@ export function startTranscriptionEvents(): () => void {
       providerReady()
       transcript().setConnectionStatus("connected")
       notify.clear(STT_ERROR)
+      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       answerIfReady()
     }),
     // The live socket never opened but REST carries the words, a few seconds late.
@@ -705,6 +708,7 @@ export function startTranscriptionEvents(): () => void {
       // The status says words come late until the live socket connects.
       transcript().setLate(true)
       notify.clear(STT_ERROR)
+      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       // First launch shows no late state of its own, so its start hears this too. A mic
       // test only shows words and leaves the service's notices alone.
       if (!transcription.testOnly()) notify.warn("Words are arriving late", { detail: message })
@@ -779,6 +783,7 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
+      if (ownFailure?.id === session && ownFailure.why === MIC_FAILED) ownFailure = null
       island.fixProblem("Mic is back")
       answerIfReady()
     }),

@@ -643,6 +643,30 @@ describe("transcription.ready", () => {
     emit("audio_source_lost", null)
     expect(island.get().problem?.title).toBe("Hark can't hear the sermon")
   })
+
+  it("drops a saved early speech error once the provider connects or falls back to late words", async () => {
+    const { transcription } = await listening(true)
+    // Error arrives before ready() is called, then Deepgram falls back to REST.
+    emit("stt_error", "WebSocket closed")
+    emit("stt_late", "Using backup connection")
+    emit("audio_level", loud)
+
+    expect(await settled(transcription.ready())).toBeNull()
+    transcription.releaseErrors()
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("drops a saved early mic-lost error once the mic recovers", async () => {
+    const { transcription } = await listening(true)
+    emit("stt_connected", null)
+    emit("audio_source_lost", null)
+    emit("audio_source_recovered", null)
+    emit("audio_level", loud)
+
+    expect(await settled(transcription.ready())).toBeNull()
+    transcription.releaseErrors()
+    expect(mockError).not.toHaveBeenCalled()
+  })
 })
 
 describe("transcription.stopAll", () => {
