@@ -419,6 +419,12 @@ export const transcription = {
     ownFailure = null
   },
 
+  /** Drop ownership and any buffered startup failure for an abandoned setup attempt. */
+  dropErrors(): void {
+    ownedFor = null
+    ownFailure = null
+  },
+
   /** Whether the engine already posted a persistent error notice for `forOrigin`. */
   errorReported: (forOrigin: number): boolean => reportedFailureFor === forOrigin,
 

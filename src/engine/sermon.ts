@@ -1013,7 +1013,8 @@ export function startSermonLoop(): () => void {
     const refused =
       s.connectionStatus === "error" &&
       prev.connectionStatus === "connecting" &&
-      !transcription.testOnly()
+      !transcription.testOnly() &&
+      !transcription.isPractice()
     // A failed stop holds Sermon off until a stop goes through.
     const stopFailed = s.stopError !== null
     if ((refused || stopFailed) && !s.isTranscribing && useSermonSummaryStore.getState().enabled) {
@@ -1037,7 +1038,7 @@ export function startSermonLoop(): () => void {
       return
     }
     if (s.isTranscribing) {
-      service = !transcription.testOnly()
+      service = !transcription.testOnly() && !transcription.isPractice()
       if (service && (useSermonSummaryStore.getState().enabled || !endedBySermon)) begin()
     } else if (service) {
       if (restartingService()) endAfterRestart()

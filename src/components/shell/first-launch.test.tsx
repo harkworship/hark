@@ -72,6 +72,7 @@ import { handleReadingAdvance, startDetectionEvents } from "@/engine/detection"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startMicWatch, useMicCheck } from "@/engine/mic"
+import { resetSermonState, sermon, startSermonLoop } from "@/engine/sermon"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import {
   CONNECT_WAIT_MS,
@@ -2385,22 +2386,55 @@ describe("the tour offer after setup", () => {
     }
   })
 
-  it("drops a buffered early startup error when Back abandons the pending start before Skip", async () => {
-    let reply: (() => void) | undefined
-    starts.next = () => new Promise<void>((r) => (reply = r))
+  it.each([
+    ["stt_error", () => emit("stt_error", "WebSocket closed")],
+    ["stt_ended", () => emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })],
+  ])(
+    "drops a buffered early %s startup error when Back abandons the pending start before Skip",
+    async (_, fail) => {
+      let reply: (() => void) | undefined
+      starts.next = () => new Promise<void>((r) => (reply = r))
+      try {
+        await toTry()
+        // Failure arrives before start_transcription replies, buffering ownFailure.
+        await act(async () => fail())
+        // Operator leaves with Back, then skips setup.
+        act(() => button("Back")!.click())
+        act(() => button("Skip setup for now")!.click())
+        await act(async () => reply?.())
+        reply = undefined
+        expect(island.get().errors).toEqual([])
+      } finally {
+        await act(async () => reply?.())
+        await act(async () => transcription.stop())
+      }
+    },
+  )
+
+  it("never snapshots practice words for a sermon summary when the provider drops", async () => {
+    resetSermonState()
+    const stopSermon = startSermonLoop()
     try {
+      act(() => useSettingsStore.setState({ openrouterApiKey: "or-key" }))
       await toTry()
-      // stt_error arrives before start_transcription replies, buffering ownFailure.
-      await act(async () => emit("stt_error", "WebSocket closed"))
-      // Operator leaves with Back, then skips setup.
-      act(() => button("Back")!.click())
+      await act(async () =>
+        emit("transcript_final", {
+          text: "practice words before provider drop",
+          is_final: true,
+          confidence: 0.9,
+        }),
+      )
+      await act(async () =>
+        emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 }),
+      )
       act(() => button("Skip setup for now")!.click())
-      await act(async () => reply?.())
-      reply = undefined
-      expect(island.get().errors).toEqual([])
+      invoke.mockClear()
+      await act(async () => sermon.refresh())
+      expect(invoke).not.toHaveBeenCalledWith("summarize_transcript", expect.anything())
     } finally {
-      await act(async () => reply?.())
-      await act(async () => transcription.stop())
+      stopSermon()
+      resetSermonState()
+      act(() => useSettingsStore.setState({ openrouterApiKey: null }))
     }
   })
 

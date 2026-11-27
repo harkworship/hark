@@ -274,6 +274,7 @@ async function stopOurs(): Promise<void> {
     transcription.endPractice()
     await transcription.stop()
   }
+  transcription.dropErrors()
   transcription.clearPracticeWords()
 }
 
