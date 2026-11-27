@@ -109,6 +109,7 @@ export function setupShowing(): boolean {
 export function practicing(): boolean {
   return (
     setupShowing() ||
+    transcription.isPractice() ||
     (inflight !== null && transcription.origin() === transcription.ownStart()) ||
     (practiceOrigin !== null && transcription.origin() === practiceOrigin)
   )
@@ -262,11 +263,14 @@ function waitForModel(): void {
   })
 }
 
-/** Stop the session Try it started, if it is still the one running. */
+/** Stop the session Try it started (or is still starting), if it is still the current one. */
 async function stopOurs(): Promise<void> {
   const mine = useSetup.getState().origin
-  if (mine === null) return
-  if (useTranscriptStore.getState().isTranscribing && transcription.origin() === mine) {
+  const isOurs =
+    transcription.listening() &&
+    (transcription.isPractice() || (mine !== null && transcription.origin() === mine))
+  if (isOurs) {
+    transcription.endPractice()
     await transcription.stop()
   }
   transcription.clearPracticeWords()
@@ -398,7 +402,10 @@ async function startTry(mine: number): Promise<void> {
   // stop yet, so the one this start made is stopped now. A new try waits for
   // this, then starts its own.
   if (mine !== attempt) {
-    if (made !== null && ours(made)) await transcription.stop()
+    if (made !== null && ours(made)) {
+      transcription.endPractice()
+      await transcription.stop()
+    }
     transcription.clearPracticeWords()
     return
   }

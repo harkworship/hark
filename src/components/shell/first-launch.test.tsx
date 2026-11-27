@@ -68,10 +68,10 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { handleReadingAdvance } from "@/engine/detection"
+import { handleReadingAdvance, startDetectionEvents } from "@/engine/detection"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
-import { useMicCheck } from "@/engine/mic"
+import { startMicWatch, useMicCheck } from "@/engine/mic"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import {
   CONNECT_WAIT_MS,
@@ -1221,9 +1221,9 @@ describe("first launch setup", () => {
       starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
       await toTry()
       await act(async () => button("Back")!.click())
-      expect(stopped()).toBe(false)
-      await act(async () => answer())
       expect(stopped()).toBe(true)
+      await act(async () => answer())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
       expect(useSetup.getState().listening).toBe(false)
     })
 
@@ -2249,22 +2249,74 @@ describe("the tour offer after setup", () => {
   })
 
   it("drops practice phrases that arrive after Back while Try it's start is still pending", async () => {
-    let reply!: () => void
+    let reply: (() => void) | undefined
     starts.next = () => new Promise<void>((r) => (reply = r))
-    await toTry()
-    // Leave Try it while start_transcription is still in flight.
-    act(() => button("Back")!.click())
-    // A final arrives from the pending practice session before start_transcription replies.
-    await act(async () => {
-      emit("transcript_final", {
-        text: "late practice after back",
-        is_final: true,
-        confidence: 0.9,
+    try {
+      await toTry()
+      const pending = transcription.session()
+      // Leave Try it while start_transcription is still in flight.
+      act(() => button("Back")!.click())
+      act(() => button("Skip setup for now")!.click())
+      // A final arrives from the canceled practice session before start_transcription replies.
+      await act(async () => {
+        emit(
+          "transcript_final",
+          {
+            text: "late practice after back",
+            is_final: true,
+            confidence: 0.9,
+          },
+          pending,
+        )
       })
-      reply()
-    })
-    act(() => button("Skip setup for now")!.click())
-    expect(useTranscriptStore.getState().segments).toEqual([])
+      // Never even briefly visible in the desk Transcript.
+      expect(useTranscriptStore.getState().segments).toEqual([])
+      await act(async () => reply?.())
+      reply = undefined
+      expect(useTranscriptStore.getState().segments).toEqual([])
+    } finally {
+      await act(async () => reply?.())
+    }
+  })
+
+  it("never restarts a canceled Try it start on a mic change or puts a verse On screen", async () => {
+    const stopMic = startMicWatch()
+    const stopDetect = startDetectionEvents()
+    let reply: (() => void) | undefined
+    try {
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise<void>((r) => (reply = r))
+      }
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const pending = transcription.session()
+      // Back to mic step while start_transcription is still pending, pick another mic, then Skip.
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => useSettingsStore.setState({ audioDeviceId: "usb-2" }))
+      act(() => button("Skip setup for now")!.click())
+      // Now the canceled start replies.
+      await act(async () => reply?.())
+      reply = undefined
+      await act(async () => Promise.resolve())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+      // Neither the canceled session nor any current session event reaches On screen.
+      await act(async () => {
+        emit("detection_result", [detection("John 3:16")], pending)
+        emit("detection_result", [detection("John 3:16")])
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+    } finally {
+      await act(async () => reply?.())
+      stopDetect()
+      stopMic()
+    }
   })
 
   it("drops practice phrases already received from Transcript on Open Hark", async () => {

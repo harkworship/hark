@@ -396,6 +396,9 @@ export const transcription = {
     practiceFrom = null
   },
 
+  /** Whether the current session (starting or running) belongs to setup's practice. */
+  isPractice: (): boolean => practiceFrom !== null && practiceFrom === origin,
+
   /**
    * The caller that started with `ownErrors` can no longer say them, for
    * example because its card was hidden. A failure from here on goes to the
