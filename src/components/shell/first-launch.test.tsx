@@ -91,6 +91,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -2362,11 +2363,14 @@ describe("the tour offer after setup", () => {
   })
 
   it("does not post a stale error to the island when Back then Skip abandons a failing start", async () => {
-    let stopReply: (() => void) | undefined
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
     const usual = invoke.getMockImplementation()!
     invoke.mockImplementation((cmd: string) =>
       cmd === "stop_transcription"
-        ? new Promise<null>((r) => (stopReply = () => r(null)))
+        ? new Promise<null>((r) => held.push(() => r(null)))
         : usual(cmd),
     )
     try {
@@ -2377,18 +2381,20 @@ describe("the tour offer after setup", () => {
       // Operator abandons the failed attempt with Back, then skips setup before stop replies.
       act(() => button("Back")!.click())
       act(() => button("Skip setup for now")!.click())
-      await act(async () => stopReply?.())
-      stopReply = undefined
+      await act(async () => reply())
       expect(island.get().errors).toEqual([])
     } finally {
-      await act(async () => stopReply?.())
+      await act(async () => reply())
       invoke.mockImplementation(usual)
     }
   })
 
   it.each([
     ["stt_error", () => emit("stt_error", "WebSocket closed")],
-    ["stt_ended", () => emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })],
+    [
+      "stt_ended",
+      () => emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 }),
+    ],
   ])(
     "drops a buffered early %s startup error when Back abandons the pending start before Skip",
     async (_, fail) => {
@@ -2435,6 +2441,90 @@ describe("the tour offer after setup", () => {
       stopSermon()
       resetSermonState()
       act(() => useSettingsStore.setState({ openrouterApiKey: null }))
+    }
+  })
+
+  it("does not reopen the mic when Skip runs during Back, Continue while the old stop is pending", async () => {
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => held.push(() => r(null)))
+        : usual(cmd),
+    )
+    try {
+      await toTry()
+      invoke.mockClear()
+      // Back sends stop_transcription (pending), Continue queues a new practice start, Skip abandons it.
+      act(() => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => reply())
+      await act(async () => Promise.resolve())
+      expect(invoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      await act(async () => reply())
+      invoke.mockImplementation(usual)
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not let Back's pending stop wipe the next Try it attempt's words or error ownership", async () => {
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => held.push(() => r(null)))
+        : usual(cmd),
+    )
+    try {
+      await toTry()
+      // Back starts stop_transcription (pending), Continue returns to Try it before stop replies.
+      act(() => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      await act(async () => reply())
+      await act(async () => Promise.resolve())
+      // The retried Try it session must still display its words.
+      await act(async () =>
+        emit("transcript_final", {
+          text: "retried practice words",
+          is_final: true,
+          confidence: 0.9,
+        }),
+      )
+      expect(host.textContent).toContain("retried practice words")
+    } finally {
+      await act(async () => reply())
+      invoke.mockImplementation(usual)
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not start the island Service clock or sermon timer during practice", async () => {
+    resetSermonState()
+    const stopSermon = startSermonLoop()
+    try {
+      starts.next = () => Promise.resolve(null)
+      await toTry()
+      // Connected, waiting for mic audio.
+      await act(async () => emit("stt_connected"))
+      expect(island.get().serviceStart).toBe(0)
+      act(() => button("Skip setup for now")!.click())
+      act(() => useSermonSummaryStore.getState().setEnabled(true))
+      expect(island.get().serviceStart).toBe(0)
+      expect(useSermonSummaryStore.getState().startedAt).toBeNull()
+    } finally {
+      act(() => useSermonSummaryStore.getState().setEnabled(false))
+      stopSermon()
+      resetSermonState()
+      await act(async () => transcription.stop())
     }
   })
 

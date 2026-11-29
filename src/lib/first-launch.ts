@@ -272,7 +272,13 @@ async function stopOurs(): Promise<void> {
     (transcription.isPractice() || (mine !== null && transcription.origin() === mine))
   if (isOurs) {
     transcription.endPractice()
-    await transcription.stop()
+    const stopping = transcription.stop()
+    // halt() already advanced `session` synchronously, so clear practice state
+    // now rather than after `await`, when a newer Try it attempt may have begun.
+    transcription.dropErrors()
+    transcription.clearPracticeWords()
+    await stopping
+    return
   }
   transcription.dropErrors()
   transcription.clearPracticeWords()
@@ -564,12 +570,16 @@ export const setup = {
   },
 
   hide() {
-    // A start waiting for the model download is called off. The download
-    // carries on, but Hark doesn't start listening behind the operator's back.
-    // A start already out carries on, and the engine says how it went.
-    if (useSetup.getState().waitingForModel) {
+    // A start waiting for the model download, or queued behind an old stop and
+    // not yet sent to the backend, is called off so Hark doesn't reopen the mic
+    // behind the operator's back. A start already out carries on, and the engine
+    // says how it went.
+    const queued =
+      transcription.starting() && transcription.stopping() && transcription.isPractice()
+    if (useSetup.getState().waitingForModel || queued) {
       attempt++
       unwait()
+      if (queued) void stopOurs()
     }
     useSetup.setState({ hidden: true, choosingMic: false, waitingForModel: false })
     transcription.clearPracticeWords()

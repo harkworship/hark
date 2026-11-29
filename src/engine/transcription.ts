@@ -160,7 +160,7 @@ function quietMeter(): void {
  */
 function providerReady(): void {
   readySession = session
-  if (!transcription.testOnly()) island.startService()
+  if (!transcription.testOnly() && !transcription.isPractice()) island.startService()
 }
 
 /** The session the mic has sent audio for, so it is known to work. */
@@ -512,7 +512,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // Test mic is not the service, so its end says nothing about the service.
   // A stop sent while an earlier one is unconfirmed is a retry. It ends
   // nothing new, so it leaves the flag as the first stop set it.
-  if (!transcription.testOnly() && !unconfirmed()) byHand = hand
+  if (!transcription.testOnly() && !transcription.isPractice() && !unconfirmed()) byHand = hand
   // A start still on its way to the backend is refused when it gets there.
   // Whoever waits on this session being ready hears it was stopped.
   answerWaiting(STOPPED)
@@ -523,7 +523,7 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // A stray stop with nothing running must not push a real stopped session out of the kept
   // few. Test mic opening and closing after a stop must not hide that stop's Missed notice.
   if (running) markEnded(stopping)
-  if (testSession !== stopping) island.stopService()
+  if (testSession !== stopping && !practices.has(stopping)) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
   // backend after it.
@@ -791,7 +791,7 @@ export function startTranscriptionEvents(): () => void {
       lastOriginError = { origin, why: error ?? PROVIDER_CLOSED }
       answerWaiting(error ?? PROVIDER_CLOSED, true)
       ownedFor = null
-      if (!transcription.testOnly()) island.stopService()
+      if (!transcription.testOnly() && !transcription.isPractice()) island.stopService()
       session++
       quietMeter()
       followTranslation(ended)
@@ -917,7 +917,7 @@ export function startTranscriptionEvents(): () => void {
     // the translation it switched to, and so does stt_ended (see
     // followTranslation). Test mic never sends one, and one is ignored if it did.
     onSession<ActiveTranslation & { abbreviation: string }>("translation_command", (switched) => {
-      if (!transcription.testOnly()) followTranslation(switched)
+      if (!transcription.testOnly() && !transcription.isPractice()) followTranslation(switched)
     }),
   ])
 }

@@ -933,7 +933,8 @@ export function startSermonLoop(): () => void {
   const sync = () => {
     const t = useTranscriptStore.getState()
     const enabled = useSermonSummaryStore.getState().enabled
-    const want = enabled && t.isTranscribing && !transcription.testOnly()
+    const want =
+      enabled && t.isTranscribing && !transcription.testOnly() && !transcription.isPractice()
     if (want && !timer) timer = setInterval(() => void summarize(false), POLL_INTERVAL_MS)
     if (!want && timer) {
       clearInterval(timer)
