@@ -1,6 +1,5 @@
 pub mod audio;
 pub mod bible;
-pub mod bible_packs;
 pub mod broadcast;
 pub mod detection;
 pub mod fonts;
@@ -10,6 +9,7 @@ pub mod latest_only;
 pub mod live_output;
 pub mod media;
 pub mod notes;
+pub mod packs;
 pub mod pptx;
 pub mod presentations;
 pub mod remote;

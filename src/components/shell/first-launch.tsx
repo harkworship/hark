@@ -19,7 +19,7 @@ import screenUrl from "@/assets/brand/object-screen.svg"
 import soundUrl from "@/assets/brand/object-sound.svg"
 import { MicMeter, MicWave } from "@/components/settings/microphone-section"
 import { KeyField } from "@/components/settings/keys-section"
-import { AddBibleTiles } from "@/components/settings/add-bibles"
+import { AddPackTiles } from "@/components/settings/add-packs"
 import { SpeechModel } from "@/components/settings/speech-model"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -49,7 +49,7 @@ import {
   type Tile,
 } from "@/lib/practice"
 import { useSetupCovers } from "@/lib/setup-covers"
-import { useBiblePacks } from "@/lib/bible-packs"
+import { usePacks } from "@/lib/packs"
 import { megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
 import { useServiceKeys } from "@/lib/service-keys"
 import { tour, useTour, useTourBlocked } from "@/lib/tour"
@@ -925,14 +925,14 @@ function LibraryStep() {
   const failed = useSetup((s) => s.bibleFailed)
   const choose = (id: number) => void setup.chooseBible(id)
   const failedName = translations.find((t) => t.id === failed?.id)?.abbreviation ?? "that Bible"
-  const adding = useBiblePacks((s) => Object.keys(s.adding).length > 0)
+  const adding = usePacks((s) => Object.keys(s.adding).length > 0)
   return (
     <Layout
       n={3}
       title="Your Bibles and hymnals"
-      intro="These came with Hark and work without internet. Pick the Bible Hark finds verses in. Add others with one press, now or later in Settings."
+      intro="These came with Hark and work without internet. Pick the Bible Hark finds verses in. Add more Bibles and hymnals with one press, now or later."
       back="speech"
-      hint={adding ? "Bibles you add keep downloading while you carry on." : null}
+      hint={adding ? "What you add keeps downloading while you carry on." : null}
       action={
         // Not before Hark has the Bible the operator picked.
         <Button
@@ -1049,13 +1049,13 @@ function LibraryStep() {
                 </div>
               ) : (
                 <p className="text-sm text-text-2">
-                  No hymnals yet. Once setup is done, import one with Manage hymnals in the Hymns
-                  tab.
+                  No hymnals yet. Add one below, or import your own later with Manage hymnals in
+                  Library &gt; Songs.
                 </p>
               )}
             </div>
             <div className="border-t border-hairline pt-6 short:pt-4">
-              <AddBibleTiles />
+              <AddPackTiles />
             </div>
           </div>
         </section>

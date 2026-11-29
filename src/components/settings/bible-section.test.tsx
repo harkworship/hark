@@ -8,23 +8,26 @@ const reply = { release: () => {} }
 /** What the list of Bibles to add answers, and what Hark was asked. */
 const packs = {
   list: (): Promise<unknown> =>
-    Promise.resolve([
-      {
-        abbreviation: "BSB",
-        title: "Berean Standard Bible",
-        language: "en",
-        license: "Public domain",
-        bytes: 1_300_000,
-      },
-      { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
-    ]),
+    Promise.resolve({
+      bibles: [
+        {
+          abbreviation: "BSB",
+          title: "Berean Standard Bible",
+          language: "en",
+          license: "Public domain",
+          bytes: 1_300_000,
+        },
+        { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
+      ],
+      hymnals: [],
+    }),
   calls: [] as [string, unknown][],
 }
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: { translationId: number }) => {
     packs.calls.push([cmd, args])
-    if (cmd === "bible_catalogue") return packs.list()
+    if (cmd === "pack_catalogue") return packs.list()
     if (cmd === "add_bible") return new Promise(() => {})
     if (cmd === "list_translations") {
       return Promise.resolve([
@@ -47,7 +50,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
-import { biblePacks, useBiblePacks } from "@/lib/bible-packs"
+import { packs as packStore, usePacks } from "@/lib/packs"
 import { useBibleStore } from "@/stores/bible-store"
 import { BibleSection } from "./bible-section"
 
@@ -73,7 +76,7 @@ describe("Settings Bible version", () => {
       activeTranslationId: 1,
       translationRevision: 0,
     })
-    biblePacks.reset()
+    packStore.reset()
     packs.calls = []
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -121,19 +124,19 @@ describe("Settings Bible version", () => {
     await settle()
     expect(packs.calls).toContainEqual(["add_bible", { abbreviation: "BSB" }])
     expect(document.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe(
-      "BSB download",
+      "Berean Standard Bible download",
     )
   })
 
   it("says the computer is offline instead of an empty list", async () => {
     act(() => root.unmount())
-    biblePacks.reset()
+    packStore.reset()
     packs.list = () =>
       Promise.reject("Hark couldn't reach the internet. Check the connection and try again.")
     root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () => root.render(<BibleSection />))
     await settle()
-    expect(useBiblePacks.getState().listState).toBe("offline")
+    expect(usePacks.getState().listState).toBe("offline")
     expect(document.querySelector('[data-slot="packs-problem"]')?.textContent).toContain(
       "This computer is offline",
     )
