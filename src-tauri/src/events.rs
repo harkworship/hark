@@ -6,6 +6,8 @@ pub const EVENT_AUDIO_SOURCE_LOST: &str = "audio_source_lost";
 pub const EVENT_AUDIO_SOURCE_RECOVERED: &str = "audio_source_recovered";
 /// How far the speech model download has got.
 pub const EVENT_WHISPER_DOWNLOAD: &str = "whisper_download";
+/// How far an added Bible's download has got.
+pub const EVENT_BIBLE_DOWNLOAD: &str = "bible_download";
 
 #[derive(Clone, serde::Serialize)]
 pub struct AudioLevelPayload {
