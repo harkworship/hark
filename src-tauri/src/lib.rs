@@ -206,17 +206,16 @@ pub fn run() {
             }
             memstats::spawn();
 
-            let cloud_dir = app
-                .path()
-                .app_local_data_dir()
-                .map(|d| d.join("cloud"))
-                .unwrap_or_else(|e| {
+            let cloud_dir = match app.path().app_local_data_dir() {
+                Ok(dir) => dir.join("cloud"),
+                Err(e) => {
                     log::warn!(
                         "No data folder for the Hark Cloud sign-in ({e}). \
                          It will not last past this run"
                     );
                     std::env::temp_dir().join("hark-cloud")
-                });
+                }
+            };
             app.manage(commands::cloud::CloudState::new(cloud_dir));
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).

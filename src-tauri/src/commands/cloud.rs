@@ -1,6 +1,11 @@
 //! Hark Cloud commands: sign-in, the account, and sermon summaries. The tokens
 //! stay in `hark-notes` and its store, so the window never holds one.
 
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "Tauri command extractors require pass-by-value"
+)]
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
