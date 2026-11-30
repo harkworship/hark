@@ -212,10 +212,8 @@ const PERSISTED_KEYS = [
  * Settings an older Hark saved that no longer exist: the key and the model for
  * the summary service it used before Hark Cloud. They are not read, and the
  * next save takes them out of the file, so the old key does not stay on disk.
- * The key's name is joined from two words so the old service is named nowhere
- * else in the code.
  */
-const RETIRED_KEYS = [`${"open"}${"router"}ApiKey`, "summaryModel"]
+const RETIRED_KEYS = ["openrouterApiKey", "summaryModel"]
 
 /** The file still holds a retired setting, so the next save takes it out. */
 let retiredOnDisk = false

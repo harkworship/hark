@@ -174,7 +174,7 @@ describe("settings store", () => {
   })
 
   it("takes the settings of the retired summary service out of the file on the next save", async () => {
-    const oldKey = `${"open"}${"router"}ApiKey`
+    const oldKey = "openrouterApiKey"
     const disk = new Map<string, unknown>([
       [oldKey, "sk-old"],
       ["summaryModel", "some/model"],
