@@ -173,6 +173,35 @@ describe("settings store", () => {
     expect(mockSave).not.toHaveBeenCalled()
   })
 
+  it("takes the settings of the retired summary service out of the file on the next save", async () => {
+    const oldKey = `${"open"}${"router"}ApiKey`
+    const disk = new Map<string, unknown>([
+      [oldKey, "sk-old"],
+      ["summaryModel", "some/model"],
+      ["gain", 2],
+    ])
+    const mockDelete = vi.fn(async (key: string) => void disk.delete(key))
+    mockLoad.mockResolvedValue({ get: mockGet, set: mockSet, save: mockSave, delete: mockDelete })
+    mockGet.mockImplementation(async (key: string) => disk.get(key))
+    mockSet.mockImplementation(async (key: string, value: unknown) => {
+      disk.set(key, value)
+    })
+    const settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.useSettingsStore.getState()).not.toHaveProperty(oldKey)
+    await settings.flushSettings()
+
+    expect(disk.has(oldKey)).toBe(false)
+    expect(disk.has("summaryModel")).toBe(false)
+    expect(disk.get("gain")).toBe(2)
+    expect(mockSave).toHaveBeenCalledTimes(1)
+
+    // Nothing is left to take out, so the next save does not try again.
+    settings.useSettingsStore.getState().setGain(3)
+    await flushSave()
+    expect(mockDelete).toHaveBeenCalledTimes(2)
+  })
+
   it("saves a clash-only cleanup so the warning does not come back next launch", async () => {
     const disk = new Map<string, unknown>([
       ["keyLayout", 2],

@@ -33,6 +33,7 @@ vi.mock("@/hooks/use-sermon-summary", async (importOriginal) => {
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
+import { useCloudStore } from "@/stores/cloud-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -52,6 +53,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   island.reset()
   store().reset()
+  useCloudStore.setState({ phase: "unknown", email: null, minutesLeft: null, signInError: null })
   useSermonSummaryStore.setState({ enabled: true, editing: null, editorText: null, earlier: [] })
   useTranscriptStore.setState({ isTranscribing: true, segments: [] })
   host = document.body.appendChild(document.createElement("div"))
@@ -104,6 +106,39 @@ describe.each([
     expect(host.textContent).toContain("Sermon is off")
     act(() => button("Turn on Sermon")!.click())
     expect(sermon.toggle).toHaveBeenCalled()
+  })
+
+  it("says so, with a Sign in button, instead of claiming to listen when signed out", () => {
+    act(() => useCloudStore.setState({ phase: "signedOut" }))
+    expect(host.textContent).toContain("needs a free Hark Cloud account")
+    expect(host.textContent).toContain("Signed out of Hark Cloud")
+    expect(host.textContent).not.toContain("Listening")
+    act(() => button("Sign in")!.click())
+    expect(useCloudStore.getState().phase).toBe("signingIn")
+    expect(host.textContent).toContain("Finish signing in in your browser")
+    expect(button("Sign in")).toBeUndefined()
+  })
+
+  it("says nothing about Hark Cloud when signed in, or when Sermon is off", () => {
+    act(() => useCloudStore.setState({ phase: "signedIn" }))
+    expect(host.textContent).not.toContain("Hark Cloud")
+    act(() => {
+      useCloudStore.setState({ phase: "signedOut" })
+      useSermonSummaryStore.setState({ enabled: false })
+    })
+    expect(host.textContent).not.toContain("needs a free Hark Cloud account")
+  })
+
+  it("shows the sermon's title above its points", () => {
+    expect(host.querySelector("[data-part=title]")).toBeNull()
+    act(() => store().applyResult("One.", ["One."], 200, Date.now(), "Grace alone"))
+    expect(host.querySelector("[data-part=title]")?.textContent).toBe("Grace alone")
+    expect(points()).toEqual(["One."])
+  })
+
+  it("says the summary has stopped once Hark Cloud has capped it", () => {
+    act(() => store().setCapped(true))
+    expect(host.textContent).toContain("Summary stopped for this sermon")
   })
 
   it("tells the operator when the first points come", () => {

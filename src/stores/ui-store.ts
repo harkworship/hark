@@ -1,7 +1,7 @@
 import { create } from "zustand"
 
-/** Which missing-key prompt is open, if any. */
-export type KeyPrompt = "deepgram" | "openrouter" | null
+/** Which prompt for a missing key or sign-in is open, if any. "cloud" asks to sign in to Hark Cloud. */
+export type KeyPrompt = "deepgram" | "cloud" | null
 
 /** Which screen the Set up screens window opens on. */
 export type ScreensTab = "main" | "stage" | "ndi"

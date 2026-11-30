@@ -3,6 +3,7 @@ import { DownloadIcon, MonitorUpIcon, RefreshCwIcon, SparklesIcon } from "lucide
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { signIn } from "@/engine/cloud"
 import { notify } from "@/engine/notify"
 import { UNDO_MS } from "@/engine/sermon-timer"
 import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
@@ -190,6 +191,7 @@ export function SummaryPiece() {
   const earlier = useSermonSummaryStore((s) => s.earlier)
   const updating = sermon.status === "updating"
   const count = sermon.paragraphs.length
+  const signedOut = sermon.cloud === "signedOut" || sermon.cloud === "signingIn"
   // Listening started again after a break, so the point being edited belongs
   // to the summary before. Its editor stays open so the words can be copied.
   const stale = editing !== null && editing.generation !== sermon.generation
@@ -319,6 +321,8 @@ export function SummaryPiece() {
                 updating={updating}
                 listening={listening}
                 lastUpdatedAt={sermon.lastUpdatedAt}
+                signedOut={signedOut}
+                capped={sermon.capped}
               />
             </span>
           </p>
@@ -340,6 +344,24 @@ export function SummaryPiece() {
           </div>
         )}
 
+        {sermon.enabled && signedOut && (
+          <div
+            ref={holdFocus}
+            className="flex shrink-0 items-center gap-3 border-b border-hairline px-4 py-2"
+          >
+            <p className="flex-1 text-sm text-warning">
+              {sermon.cloud === "signingIn"
+                ? "Finish signing in in your browser. The summary starts after that."
+                : "The summary needs a free Hark Cloud account. It is not updating."}
+            </p>
+            {sermon.cloud === "signedOut" && (
+              <Button size="xs" onClick={() => void signIn()}>
+                Sign in
+              </Button>
+            )}
+          </div>
+        )}
+
         {sermon.status === "error" && (
           <div
             ref={holdFocus}
@@ -352,6 +374,16 @@ export function SummaryPiece() {
               Try again
             </Button>
           </div>
+        )}
+
+        {sermon.title && count > 0 && (
+          <p
+            data-part="title"
+            className="shrink-0 truncate px-4 pt-3 text-base font-semibold text-text"
+            title={sermon.title}
+          >
+            {sermon.title}
+          </p>
         )}
 
         <div
@@ -582,17 +614,23 @@ function StatusText({
   updating,
   listening,
   lastUpdatedAt,
+  signedOut,
+  capped,
 }: {
   enabled: boolean
   updating: boolean
   listening: boolean
   lastUpdatedAt: number | null
+  signedOut: boolean
+  capped: boolean
 }) {
   // Read here, so a final segment renders only this text, not the points.
   const words = useWordsHeard()
   const heard = plural(words, "word heard", "words heard")
   if (updating) return `Updating · ${heard}`
   if (!enabled) return "Sermon is off"
+  if (signedOut) return `Signed out of Hark Cloud · ${heard}`
+  if (capped) return `Summary stopped for this sermon · ${heard}`
   if (lastUpdatedAt !== null) {
     const at = new Date(lastUpdatedAt).toLocaleTimeString([], {
       hour: "numeric",

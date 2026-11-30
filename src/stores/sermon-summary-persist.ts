@@ -49,6 +49,8 @@ function readSummary(x: unknown): Omit<EarlierSummary, "id" | "generation" | "dr
     ids: x.ids,
     dropped: x.dropped,
     startedAt: x.startedAt,
+    // Drafts written before titles existed have none.
+    title: typeof x.title === "string" ? x.title : "",
     words: x.words,
   }
 }
@@ -65,6 +67,7 @@ function snapshot(): DraftFile {
           ids: s.ids,
           dropped: s.dropped,
           startedAt: s.startedAt ?? Date.now(),
+          title: s.title,
           words: s.wordCountAtLastRun,
         }
       : null,
@@ -74,6 +77,7 @@ function snapshot(): DraftFile {
       ids: e.ids,
       dropped: e.dropped,
       startedAt: e.startedAt,
+      title: e.title,
       words: e.words,
       draft: e.draft,
     })),
@@ -134,6 +138,7 @@ export function hydrateSermonSummary(): Promise<void> {
         s.mine === prev.mine &&
         s.ids === prev.ids &&
         s.dropped === prev.dropped &&
+        s.title === prev.title &&
         s.earlier === prev.earlier &&
         s.savedText === prev.savedText
       )

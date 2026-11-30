@@ -1,4 +1,5 @@
 import { sermon, wordCount } from "@/engine/sermon"
+import { useCloudStore } from "@/stores/cloud-store"
 import { sermonPart, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
@@ -55,11 +56,17 @@ export function useSermonSummary() {
   const mine = useSermonSummaryStore((s) => s.mine)
   const lastUpdatedAt = useSermonSummaryStore((s) => s.lastUpdatedAt)
   const generation = useSermonSummaryStore((s) => s.generation)
+  const title = useSermonSummaryStore((s) => s.title)
+  const capped = useSermonSummaryStore((s) => s.capped)
+  const cloud = useCloudStore((s) => s.phase)
   return {
     enabled,
     status,
     paragraphs,
     mine,
+    title,
+    capped,
+    cloud,
     lastUpdatedAt,
     generation,
     refreshNow: sermon.refresh,

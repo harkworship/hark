@@ -90,6 +90,7 @@ export function summaryToPresentation(
   master: SlideMaster,
   now: number,
   dateLabel: string,
+  title = "",
   size: { w: number; h: number } = { w: SLIDE_W, h: SLIDE_H },
 ): Presentation {
   // Never return an empty deck. An empty summary still presents one blank slide.
@@ -127,7 +128,7 @@ export function summaryToPresentation(
 
   return {
     id: presentationId,
-    title: `Sermon Summary · ${dateLabel}`,
+    title: `${title.trim() || "Sermon Summary"} · ${dateLabel}`,
     size: { w: size.w, h: size.h },
     master: clonedMaster,
     slides,

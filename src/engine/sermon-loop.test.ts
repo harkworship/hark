@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAudioStore } from "@/stores/audio-store"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
@@ -13,11 +13,11 @@ const { rewrite } = vi.hoisted(() => ({
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
-    if (cmd !== "summarize_transcript") return Promise.resolve(null)
+    if (cmd !== "cloud_summarize") return Promise.resolve(null)
     rewrite.calls++
     return rewrite.fail
-      ? Promise.reject(new Error("401 Unauthorized"))
-      : Promise.resolve({ text: "Grace", paragraphs: ["Grace"] })
+      ? Promise.reject({ kind: "upstream", message: "Hark Cloud is down", resets_at: null })
+      : Promise.resolve({ title: "", points: ["Grace"], minutes_left: null })
   },
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
@@ -50,7 +50,7 @@ beforeEach(() => {
   island.reset()
   rewrite.calls = 0
   rewrite.fail = true
-  useSettingsStore.setState({ openrouterApiKey: "key" })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
   useUiStore.setState({ keyPrompt: null })
   useAudioStore.setState({ sourceLost: false })
   useSermonSummaryStore.setState({ enabled: false })
@@ -185,11 +185,11 @@ describe("the rolling summary after a failed rewrite", () => {
     })
   })
 
-  it("asks for a missing key once a sermon, and again on Try again", async () => {
-    useSettingsStore.setState({ openrouterApiKey: "" })
+  it("asks to sign in once a sermon, and again on Try again", async () => {
+    useCloudStore.setState({ phase: "signedOut" })
     preaching()
     await vi.advanceTimersByTimeAsync(4 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+    expect(useUiStore.getState().keyPrompt).toBe("cloud")
 
     // The operator closes the ask. The next polls leave it closed.
     useUiStore.setState({ keyPrompt: null })
@@ -197,6 +197,6 @@ describe("the rolling summary after a failed rewrite", () => {
     expect(useUiStore.getState().keyPrompt).toBe(null)
 
     await sermon.refresh()
-    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+    expect(useUiStore.getState().keyPrompt).toBe("cloud")
   })
 })

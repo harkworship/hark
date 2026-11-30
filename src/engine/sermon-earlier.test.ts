@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useCloudStore } from "@/stores/cloud-store"
 import { MAX_TRANSCRIPT_CHARS, useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
@@ -24,17 +24,18 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile }))
 
 const calls: string[] = []
 const summaryArgs: Record<string, unknown>[] = []
-let finishSummary: (r: { text: string; paragraphs: string[] }) => void = () => {}
-let failSummary: (e: Error) => void = () => {}
+let finishSummary: (r: { text?: string; paragraphs: string[]; title?: string }) => void = () => {}
+let failSummary: (e: unknown) => void = () => {}
 let finishStart: () => void = () => {}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => {
     calls.push(cmd)
-    if (cmd === "summarize_transcript") {
-      summaryArgs.push(args!)
+    if (cmd === "cloud_summarize") {
+      summaryArgs.push(args!.request as Record<string, unknown>)
       return new Promise((resolve, reject) => {
-        finishSummary = resolve
+        finishSummary = (r) =>
+          resolve({ title: r.title ?? "", points: r.paragraphs, minutes_left: null })
         failSummary = reject
       })
     }
@@ -49,6 +50,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
 }))
 
+const down = () => ({ kind: "upstream", message: "offline", resets_at: null })
 const segment = (text: string) => useTranscriptStore.getState().addSegment({ text } as never)
 const store = () => useSermonSummaryStore.getState()
 let stop: () => void
@@ -62,7 +64,7 @@ beforeEach(async () => {
   saveDialog.mockReset().mockResolvedValue("/tmp/summary.md")
   writeTextFile.mockReset().mockResolvedValue(undefined)
   askDialog.mockReset().mockResolvedValue(true)
-  useSettingsStore.setState({ openrouterApiKey: "key" })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
   useSermonSummaryStore.setState({ enabled: false, earlier: [] })
   store().reset()
   useTranscriptStore.setState({
@@ -174,12 +176,12 @@ describe("words finalised just after Sermon off", () => {
     sermon.toggle()
     // The stop went out at once.
     expect(calls).toContain("stop_transcription")
-    expect(calls).not.toContain("summarize_transcript")
+    expect(calls).not.toContain("cloud_summarize")
 
     await vi.advanceTimersByTimeAsync(OFF_GRACE_MS - 500)
     segment("and the closing point")
     await vi.advanceTimersByTimeAsync(500)
-    expect(calls).toContain("summarize_transcript")
+    expect(calls).toContain("cloud_summarize")
     expect(summaryArgs.at(-1)).toMatchObject({
       transcript: "grace comes first\nand the closing point",
     })
@@ -231,7 +233,7 @@ describe("a failed last rewrite", () => {
   it("promises a retry while the sermon is going on", async () => {
     await preach(1)
     void sermon.refresh()
-    failSummary(new Error("offline"))
+    failSummary(down())
     await vi.advanceTimersByTimeAsync(0)
     expect(failureDetail()).toMatch(/tries again by itself/)
   })
@@ -241,8 +243,8 @@ describe("a failed last rewrite", () => {
     calls.length = 0
     useTranscriptStore.setState({ isTranscribing: false })
     // The stop sends the last rewrite, and it fails.
-    expect(calls).toContain("summarize_transcript")
-    failSummary(new Error("offline"))
+    expect(calls).toContain("cloud_summarize")
+    failSummary(down())
     await vi.advanceTimersByTimeAsync(0)
     expect(failureDetail()).toMatch(/keeps its last good version/)
     expect(failureDetail()).not.toMatch(/tries again/)

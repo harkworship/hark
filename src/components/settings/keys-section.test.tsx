@@ -27,7 +27,6 @@ beforeEach(() => {
   useSettingsStore.setState({ deepgramApiKey: null })
   useServiceKeys.setState({
     deepgram: { status: "idle", draft: "", request: 0 },
-    openrouter: { status: "idle", draft: "", request: 0 },
   })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)

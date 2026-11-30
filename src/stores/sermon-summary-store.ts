@@ -53,6 +53,18 @@ interface SermonSummaryState {
    * summary is presented again.
    */
   ids: string[]
+  /** A short title for the sermon, from Hark Cloud. "" until the first rewrite lands. */
+  title: string
+  /**
+   * One id for this sermon, sent with every rewrite so Hark Cloud counts its
+   * minutes once and applies its per-sermon limit. New for each sermon.
+   */
+  sermonId: string
+  /**
+   * Hark Cloud stopped updating this sermon's summary because it reached the
+   * limit for one sermon. The points stay as they were. Cleared by a new sermon.
+   */
+  capped: boolean
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -104,8 +116,15 @@ interface SermonSummaryState {
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
-  applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
+  applyResult: (
+    text: string,
+    paragraphs: string[],
+    wordCount: number,
+    now: number,
+    title?: string,
+  ) => void
   setError: (message: string, now?: number) => void
+  setCapped: (capped: boolean) => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
   /** Leave segments `from` up to `to` out of this sermon. */
@@ -154,6 +173,8 @@ export interface EarlierSummary extends Points {
   generation: number | null
   /** Epoch ms when the sermon began. */
   startedAt: number
+  /** The sermon's title, "" when it had none. */
+  title: string
   /** Words heard by the last rewrite. */
   words: number
   /** The points miss the end of the sermon, so a file of them says it is a draft. */
@@ -318,6 +339,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   mine: [],
   dropped: [],
   ids: [],
+  title: "",
+  sermonId: crypto.randomUUID(),
+  capped: false,
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -337,7 +361,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
-  applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
+  applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt, title) => {
     const old = get()
     const points = keepMine(rewrite, old)
     const asWritten =
@@ -350,6 +374,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       points.paragraphs.every((p, i) => p === old.paragraphs[i] && points.mine[i] === old.mine[i])
     set({
       ...(same ? {} : points),
+      ...(title === undefined ? {} : { title: title.trim() }),
       summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,
@@ -361,6 +386,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   },
   setError: (errorMessage, failedAt = Date.now()) =>
     set((state) => ({ status: "error", errorMessage, failedAt, failures: state.failures + 1 })),
+  setCapped: (capped) => set({ capped }),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
@@ -372,6 +398,9 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       mine: [],
       dropped: [],
       ids: [],
+      title: "",
+      sermonId: crypto.randomUUID(),
+      capped: false,
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,

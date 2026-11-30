@@ -1,9 +1,9 @@
-import { invoke } from "@tauri-apps/api/core"
 import { ask, save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
 import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { saveSermonReload, takeSermonReload } from "@/lib/sermon-reload"
+import { spokenSeconds } from "@/lib/spoken-seconds"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { stageResolution } from "@/lib/screen-geometry"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
@@ -20,19 +20,33 @@ import {
 } from "@/stores/sermon-summary-store"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { useSettingsStore } from "@/stores/settings-store"
+import { useCloudStore, isSignedIn } from "@/stores/cloud-store"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
+import type { TranscriptSegment } from "@/types/transcript"
+import {
+  asCloudError,
+  markSignedOut,
+  noteMinutesLeft,
+  signIn,
+  summarizeOnCloud,
+  type CloudError,
+} from "./cloud"
 import { island } from "./island"
 import { restartingService, serviceRestart } from "./mic"
 import { notify } from "./notify"
 import { clockForReload, followSermon, restoreClock, type Hearing } from "./sermon-timer"
 import { transcription } from "./transcription"
 
-interface SummaryResult {
-  text: string
+/** What one rewrite gave back. */
+interface Rewrite {
   paragraphs: string[]
+  title: string
 }
+
+/** The most verse references one rewrite is told about. */
+const MAX_HEARD = 50
 
 /** How long Sermon off waits for words still being finalised before the last rewrite. */
 export const OFF_GRACE_MS = 1500
@@ -92,7 +106,9 @@ interface Ended {
    * Its points, once a new sermon has cleared them from the store, with the
    * words their last rewrite heard.
    */
-  points: (Points & { revision: number; wordCount: number; startedAt: number }) | null
+  points:
+    | (Points & { revision: number; wordCount: number; startedAt: number; title: string })
+    | null
   /** Whether the last rewrite, run at the stop for the words after the one before, was tried. */
   final: boolean
   /** Sermon went off and final words may still land. Nothing runs on the sermon until it is over. */
@@ -110,8 +126,11 @@ const sermonState = {
    * Unless its points are kept, they leave the sermon after all.
    */
   skipOnFail: null as readonly [number, number] | null,
-  /** The sermon the rolling loop last asked for the OpenRouter key in. */
-  askedForKey: null as number | null,
+  /**
+   * The sermon the rolling loop last asked to sign in to Hark Cloud in, or
+   * "toggle" when turning Sermon on already asked, so the loop does not ask again.
+   */
+  askedToSignIn: null as number | "toggle" | null,
   /**
    * The transcription the Sermon toggle started, so turning it off stops only
    * that one, even after a mic change moved it to a new session.
@@ -142,7 +161,7 @@ export function resetSermonState(): void {
   clearTimeout(sermonState.graceTimer)
   sermonState.inFlight = null
   sermonState.skipOnFail = null
-  sermonState.askedForKey = null
+  sermonState.askedToSignIn = null
   sermonState.owned = null
   sermonState.refusedOff = false
   sermonState.graceTimer = undefined
@@ -152,7 +171,7 @@ export function resetSermonState(): void {
 }
 
 /** The final transcript of this sermon. Segments from an earlier one stay in the store. */
-function sermonSegments(): { text: string }[] {
+function sermonSegments(): TranscriptSegment[] {
   const { firstSegment, skipped } = useSermonSummaryStore.getState()
   return sermonPart(useTranscriptStore.getState().segments, firstSegment, skipped)
 }
@@ -172,6 +191,7 @@ function keepEarlier(e: Ended, words: number) {
     mine: p.mine,
     ids: p.ids,
     dropped: p.dropped,
+    title: p.title,
     words,
     draft: !covers(e),
   }
@@ -208,22 +228,95 @@ function covers(e: Ended): boolean {
 
 const FAILED_ID = "sermon-summary-failed"
 
+/** The day the free minutes come back, as "1 December", or null if the server did not say. */
+function resetDay(resetsAt: string | null): string | null {
+  if (!resetsAt) return null
+  const at = new Date(resetsAt)
+  if (Number.isNaN(at.getTime())) return null
+  return at.toLocaleDateString("en-GB", { day: "numeric", month: "long" })
+}
+
+/** What each kind that has a plain retry says went wrong. */
+const WHAT_WENT_WRONG: Partial<Record<CloudError["kind"], string>> = {
+  offline: "Hark can't reach Hark Cloud. Check the internet connection.",
+  too_long: "The sermon is too long for one summary.",
+  upstream: "Hark Cloud couldn't write the summary just now.",
+  bad_reply: "Hark Cloud sent back a summary Hark couldn't read.",
+  refused: "Hark Cloud wouldn't write this summary.",
+}
+
 /**
- * One standing notice for a failing summary, not one per try. It stays until
- * the operator dismisses it, a rewrite works or the sermon ends, and while it
- * is up a repeat failure does not post it again.
+ * Tell the operator why a rewrite failed, in the island. The summary keeps its
+ * last good version in every case. Busy says nothing, since the next pass
+ * tries again. Causes with a plain retry share one standing notice, not one
+ * per try. It stays until the operator dismisses it, a rewrite works or the
+ * sermon ends, and while it is up a repeat failure does not post it again.
  */
-function reportFailure(e: unknown, ended: boolean) {
-  if (island.get().errors.some((n) => n.id === FAILED_ID)) return
-  // Nothing retries for a sermon that has stopped, so the text makes no promise.
-  const next = ended
-    ? "The summary keeps its last good version. Save it, or press Retry."
-    : "Hark tries again by itself, a little less often each time."
-  notify.error("Sermon summary isn't updating", {
-    id: FAILED_ID,
-    detail: `${String(e)}. ${next}`,
-    action: { label: "Retry", run: () => void summarize(true) },
-  })
+function reportFailure(err: CloudError, ended: boolean) {
+  switch (err.kind) {
+    case "busy":
+      return
+    case "unauthorized":
+      notify.error("Signed out of Hark Cloud", {
+        id: FAILED_ID,
+        detail: "Sign in to keep the summary updating. It keeps its last version.",
+        action: { label: "Sign in", run: () => void signIn() },
+      })
+      return
+    case "free_hour_used":
+    case "allowance_used": {
+      const day = resetDay(err.resets_at)
+      notify.error(
+        err.kind === "free_hour_used"
+          ? "This month's free hour of summaries is used"
+          : "This month's summaries are used",
+        {
+          id: FAILED_ID,
+          detail: `${day ? `It comes back on ${day}.` : "It comes back next month."} The summary keeps its last version.`,
+        },
+      )
+      return
+    }
+    case "sermon_cap":
+      notify.warn("The summary has reached its limit for one sermon", {
+        id: FAILED_ID,
+        detail: "It keeps its last version. Save it, or start a new sermon for a new summary.",
+      })
+      return
+    default: {
+      if (island.get().errors.some((n) => n.id === FAILED_ID)) return
+      // Nothing retries for a sermon that has stopped, so the text makes no promise.
+      const next = ended
+        ? "The summary keeps its last good version. Save it, or press Retry."
+        : "The summary keeps its last good version. Hark tries again by itself, a little less often each time."
+      notify.error("Sermon summary isn't updating", {
+        id: FAILED_ID,
+        detail: `${WHAT_WENT_WRONG[err.kind] ?? "Hark Cloud had a problem with the summary."} ${next}`,
+        action: { label: "Retry", run: () => void summarize(true) },
+      })
+    }
+  }
+}
+
+/** The seconds this sermon's segments cover, for Hark Cloud's minutes. */
+function secondsOf(segments: readonly TranscriptSegment[]): number {
+  return spokenSeconds(segments.map((s) => s.timestamp))
+}
+
+/** The verse references heard since this sermon began, oldest first. */
+function heardSince(startedAt: number | null): string[] {
+  const { heardAt } = useDetectionStore.getState()
+  return Object.entries(heardAt)
+    .filter(([, at]) => at >= (startedAt ?? 0))
+    .sort((a, b) => a[1] - b[1])
+    .map(([ref]) => ref)
+    .slice(-MAX_HEARD)
+}
+
+/** Ask to sign in to Hark Cloud, unless that is already going on. */
+function askToSignIn() {
+  if (useCloudStore.getState().phase === "signingIn") return
+  useUiStore.getState().setKeyPrompt("cloud")
 }
 
 async function summarize(force: boolean): Promise<void> {
@@ -232,28 +325,33 @@ async function summarize(force: boolean): Promise<void> {
   const store = useSermonSummaryStore.getState()
   // After the stop, the sermon is the transcript it had then.
   const stopped = sermonState.ended.get(store.generation)
-  const transcript = stopped
-    ? stopped.transcript
+  const segments = stopped
+    ? sermonPart(
+        useTranscriptStore.getState().segments.slice(0, stopped.length),
+        store.firstSegment,
+        store.skipped,
+      )
     : sermonSegments()
-        .map((s) => s.text)
-        .join("\n")
+  const transcript = stopped ? stopped.transcript : segments.map((s) => s.text).join("\n")
   const words = stopped ? stopped.words : wordCount(transcript)
   // With no words there is nothing to rewrite.
   if (words === 0) return
 
+  // Hark Cloud said this sermon has had all it will write. Try again is the way past.
+  if (!force && store.capped) return
   if (!force && !shouldRefresh(store, Date.now(), words)) return
 
-  const { openrouterApiKey, summaryModel } = useSettingsStore.getState()
-  if (!openrouterApiKey) {
+  if (!isSignedIn()) {
     // The loop asks once a sermon, so closing the ask does not bring it back
-    // on the next poll. Try again always asks.
-    if (force || sermonState.askedForKey !== store.generation)
-      useUiStore.getState().setKeyPrompt("openrouter")
-    sermonState.askedForKey = store.generation
+    // on the next poll. Turning Sermon on already asked. Try again always asks.
+    const asked = sermonState.askedToSignIn
+    if (force || (asked !== store.generation && asked !== "toggle")) askToSignIn()
+    sermonState.askedToSignIn = store.generation
     return
   }
 
   sermonState.inFlight = store.generation
+  if (store.capped) store.setCapped(false)
   store.setStatus("updating")
   // A reply that lands after a new transcription began belongs to the old
   // sermon. The reset that began it already set the status back to idle, and
@@ -265,18 +363,22 @@ async function summarize(force: boolean): Promise<void> {
   const revision = store.revision
   const current = () => generation === useSermonSummaryStore.getState().generation
   const unedited = () => revision === useSermonSummaryStore.getState().revision
-  let rewrite: string[] | null = null
+  let rewrite: Rewrite | null = null
   try {
-    const result = await invoke<SummaryResult>("summarize_transcript", {
+    const reply = await summarizeOnCloud({
+      sermon_id: store.sermonId,
       transcript: capTranscript(transcript),
-      priorSummary: store.summaryText || undefined,
+      spoken_seconds: secondsOf(segments),
+      heard: heardSince(store.startedAt),
+      title: store.title || undefined,
+      points: store.paragraphs,
       // The operator's points stay and the ones they dropped stay out.
-      ...guidance(store),
-      model: summaryModel,
-      apiKey: openrouterApiKey,
+      kept: guidance(store).keep,
+      removed: guidance(store).leaveOut,
     })
-    rewrite = result.paragraphs
-    // The key and the network work, so the standing failure notice is over.
+    rewrite = { paragraphs: reply.points, title: reply.title }
+    noteMinutesLeft(reply.minutes_left)
+    // Hark Cloud and the network work, so the standing failure notice is over.
     notify.clear(FAILED_ID)
     if (!current()) return
     if (!unedited()) {
@@ -288,24 +390,39 @@ async function summarize(force: boolean): Promise<void> {
       if (e) e.final = false
       return
     }
-    useSermonSummaryStore.getState().applyResult(result.text, result.paragraphs, words, Date.now())
+    useSermonSummaryStore
+      .getState()
+      .applyResult(reply.points.join("\n\n"), reply.points, words, Date.now(), reply.title)
   } catch (e) {
+    const err = asCloudError(e)
+    if (err.kind === "unauthorized") {
+      markSignedOut()
+      // The notice below asks, so the dialog does not as well.
+      sermonState.askedToSignIn = generation
+    }
     if (!current()) return
+    const quiet = { status: "idle", errorMessage: null, failedAt: null, failures: 0 } as const
     if (sermonState.skipOnFail) {
       // It was a rewrite of words before Sermon on. With them out, there is
-      // nothing to try again, but the operator still hears that the key or
-      // the network failed.
+      // nothing to try again, but the operator still hears what failed.
       leaveOut(sermonState.skipOnFail, generation)
-      useSermonSummaryStore.setState({
-        status: "idle",
-        errorMessage: null,
-        failedAt: null,
-        failures: 0,
-      })
+      useSermonSummaryStore.setState(quiet)
+    } else if (err.kind === "busy") {
+      // Hark Cloud is busy. The next pass, a minute on, tries again.
+      useSermonSummaryStore.setState({ ...quiet, failedAt: Date.now() })
+    } else if (err.kind === "unauthorized") {
+      useSermonSummaryStore.setState(quiet)
+    } else if (
+      err.kind === "sermon_cap" ||
+      err.kind === "free_hour_used" ||
+      err.kind === "allowance_used"
+    ) {
+      // More rewrites would be turned down the same way, so the loop stops.
+      useSermonSummaryStore.setState({ ...quiet, capped: true })
     } else {
-      useSermonSummaryStore.getState().setError(String(e))
+      useSermonSummaryStore.getState().setError(err.message)
     }
-    reportFailure(e, sermonState.ended.has(generation))
+    reportFailure(err, sermonState.ended.has(generation))
   } finally {
     sermonState.inFlight = null
     sermonState.skipOnFail = null
@@ -336,7 +453,7 @@ function leaveOut([from, to]: readonly [number, number], generation: number) {
  * out, the save offer waited for it, so finish the summary now. If a new
  * sermon began meanwhile, the reply still finishes the old sermon's points.
  */
-function settled(generation: number, revision: number, rewrite: string[] | null, words: number) {
+function settled(generation: number, revision: number, rewrite: Rewrite | null, words: number) {
   const e = sermonState.ended.get(generation)
   // An earlier summary dismissed while its rewrite was out has no entry. The
   // newer sermon still needs its turn below.
@@ -346,7 +463,13 @@ function settled(generation: number, revision: number, rewrite: string[] | null,
   }
   if (e?.points) {
     if (rewrite !== null && e.points.revision === revision) {
-      e.points = { ...e.points, ...keepMine(rewrite, e.points), revision, wordCount: words }
+      e.points = {
+        ...e.points,
+        ...keepMine(rewrite.paragraphs, e.points),
+        title: rewrite.title,
+        revision,
+        wordCount: words,
+      }
     }
     keepEarlier(e, e.points.wordCount)
     // A newer sermon has begun, so nothing else will look this one up.
@@ -428,6 +551,11 @@ export const sermon = {
         return
       }
       setEnabled(true)
+      // The summary needs a Hark Cloud account, so ask now, not 150 words in.
+      if (!isSignedIn()) {
+        sermonState.askedToSignIn = "toggle"
+        askToSignIn()
+      }
       // A start already on its way belongs to whoever began it, and so does
       // the service a mic change is starting again. A mic change restarting
       // Test mic may start nothing, so it does not count.
@@ -487,6 +615,7 @@ export const sermon = {
       master,
       Date.now(),
       new Date().toLocaleDateString(),
+      s.title,
       { w: target.width, h: target.height },
     )
     usePresentationStore.getState().upsert(deck)
@@ -534,6 +663,13 @@ function wordsHeard(): number {
   return sermonSegments().reduce((n, s) => n + wordCount(s.text), 0)
 }
 
+/** The title of the current sermon, or of an ended one. "" when Hark Cloud gave none. */
+function titleOf(from?: Ended): string {
+  const s = useSermonSummaryStore.getState()
+  if (!from) return s.title
+  return from.points?.title ?? (s.generation === from.generation ? s.title : "")
+}
+
 /** Points that have not been written to a file as they stand. */
 function unsaved(generation: number, paragraphs: string[]): boolean {
   return paragraphs.length > 0 && sermonState.saved.get(generation) !== paragraphs.join("\n\n")
@@ -552,6 +688,7 @@ const notSavedId = (generation: number) => `sermon-summary-not-saved-${generatio
  */
 async function writeSummaryFile(o: {
   paragraphs: string[]
+  title: string
   now: Date
   words: number
   draft: boolean
@@ -568,6 +705,7 @@ async function writeSummaryFile(o: {
     paragraphs: o.paragraphs,
     dateLabel: o.now.toLocaleDateString(undefined, { dateStyle: "full" }),
     wordsHeard: o.words,
+    title: o.title,
     draft: o.draft,
     format: formatForPath(picked),
   })
@@ -597,7 +735,7 @@ async function exportSummary(from?: Ended): Promise<boolean> {
   const now = from?.at ?? new Date()
   const words = stopped ? stopped.words : wordsHeard()
   try {
-    const picked = await writeSummaryFile({ paragraphs, now, words, draft })
+    const picked = await writeSummaryFile({ paragraphs, title: titleOf(from), now, words, draft })
     if (!picked) return false
     sermonState.saved.set(generation, paragraphs.join("\n\n"))
     useSermonSummaryStore.getState().markSaved(generation, paragraphs.join("\n\n"))
@@ -651,6 +789,7 @@ async function saveEarlier(id: string): Promise<boolean> {
   try {
     const picked = await writeSummaryFile({
       paragraphs: entry.paragraphs,
+      title: entry.title,
       now: new Date(entry.startedAt),
       words: entry.words,
       draft: entry.draft,
@@ -830,7 +969,8 @@ function rewriteEnd(e: Ended): boolean {
     s.generation !== e.generation ||
     s.paragraphs.length === 0 ||
     covers(e) ||
-    !useSettingsStore.getState().openrouterApiKey
+    s.capped ||
+    !isSignedIn()
   )
     return false
   e.final = true
@@ -902,6 +1042,7 @@ function beginSermon() {
       revision: s.revision,
       wordCount: s.wordCountAtLastRun,
       startedAt: s.startedAt ?? e.at.getTime(),
+      title: s.title,
     }
     // The points stay in the piece until they are saved or dismissed, not
     // only for as long as the offer in the island.

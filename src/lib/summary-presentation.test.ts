@@ -44,6 +44,28 @@ describe("summaryToPresentation", () => {
     })
   })
 
+  it("puts the sermon's title in the deck name, or a plain name without one", () => {
+    const named = summaryToPresentation(
+      PRESENTATION_ID,
+      ["a"],
+      ["p1"],
+      baseMaster(),
+      NOW,
+      DATE_LABEL,
+      "  Grace alone  ",
+    )
+    const plain = summaryToPresentation(
+      PRESENTATION_ID,
+      ["a"],
+      ["p1"],
+      baseMaster(),
+      NOW,
+      DATE_LABEL,
+    )
+    expect(named.title).toBe("Grace alone · 6/5/2026")
+    expect(plain.title).toBe("Sermon Summary · 6/5/2026")
+  })
+
   it("produces one empty-text slide when there are no paragraphs", () => {
     const deck = summaryToPresentation(
       PRESENTATION_ID,
@@ -260,6 +282,7 @@ describe("a long point on the room screen", () => {
       baseMaster(),
       NOW,
       DATE_LABEL,
+      "",
       { w: 1080, h: 1080 },
     )
     expect(deck.size).toEqual({ w: 1080, h: 1080 })

@@ -126,11 +126,11 @@ describe("useSermonSummaryStore", () => {
     const store = useSermonSummaryStore.getState()
 
     store.applyResult("Prior summary.", ["Prior summary."], 100, 1_000)
-    store.setError("No OpenRouter API key")
+    store.setError("Hark Cloud is down")
 
     const s = useSermonSummaryStore.getState()
     expect(s.status).toBe("error")
-    expect(s.errorMessage).toBe("No OpenRouter API key")
+    expect(s.errorMessage).toBe("Hark Cloud is down")
     // The previous summary must survive
     expect(s.summaryText).toBe("Prior summary.")
     expect(s.paragraphs).toEqual(["Prior summary."])

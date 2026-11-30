@@ -23,6 +23,22 @@ describe("summary file", () => {
     )
   })
 
+  it("heads the file with the sermon's title and keeps the plain name on the next line", () => {
+    expect(summaryFile({ ...input, title: "Grace alone", format: "markdown" })).toBe(
+      [
+        "# Grace alone",
+        "",
+        "_Sermon summary · Sunday, 15 November 2026 · 4,210 words heard_",
+        "",
+        "Grace comes first.",
+        "",
+        "Then we answer it.",
+        "",
+      ].join("\n"),
+    )
+    expect(summaryFile({ ...input, title: "  ", format: "text" })).toMatch(/^Sermon summary\n/)
+  })
+
   it("writes plain text with no Markdown marks", () => {
     const text = summaryFile({ ...input, format: "text" })
     expect(text).toBe(

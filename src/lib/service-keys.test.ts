@@ -15,10 +15,9 @@ const entry = () => {
 
 beforeEach(() => {
   mockInvoke.mockReset()
-  useSettingsStore.setState({ deepgramApiKey: "old-key", openrouterApiKey: null })
+  useSettingsStore.setState({ deepgramApiKey: "old-key" })
   useServiceKeys.setState({
     deepgram: { status: "idle", draft: "", request: 0 },
-    openrouter: { status: "idle", draft: "", request: 0 },
   })
 })
 
