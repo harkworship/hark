@@ -1,0 +1,121 @@
+//! Hark Cloud commands: sign-in, the account, and sermon summaries. The tokens
+//! stay in `hark-notes` and its store, so the window never holds one.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use hark_notes::{
+    base_url, AccountReply, CloudClient, CloudError, Status, SummaryReply, SummaryRequest,
+    TokenStore,
+};
+use tauri::State;
+use tokio::sync::oneshot;
+
+/// How long the browser has to come back before sign-in gives up.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// What the server sees as the name of this computer, so the person can tell
+/// their devices apart.
+const DEVICE_NAME_FALLBACK: &str = "Hark";
+const DEVICE_NAME_MAX_CHARS: usize = 80;
+
+pub struct CloudState {
+    client: Arc<CloudClient>,
+    /// The sign-in that is waiting for the browser, with its number, so one
+    /// that ends does not cancel a newer one.
+    signing_in: Mutex<Option<(u64, oneshot::Sender<()>)>>,
+    attempts: AtomicU64,
+}
+
+impl CloudState {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            client: Arc::new(CloudClient::new(TokenStore::new(dir), base_url())),
+            signing_in: Mutex::new(None),
+            attempts: AtomicU64::new(0),
+        }
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<(u64, oneshot::Sender<()>)>> {
+        self.signing_in
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stop the sign-in that is waiting, if any.
+    fn cancel(&self) {
+        if let Some((_, tx)) = self.waiting().take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+fn device_name() -> String {
+    sysinfo::System::host_name()
+        .map(|n| {
+            n.trim()
+                .chars()
+                .take(DEVICE_NAME_MAX_CHARS)
+                .collect::<String>()
+        })
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| DEVICE_NAME_FALLBACK.to_owned())
+}
+
+/// Whether someone is signed in, without asking the server.
+#[tauri::command]
+pub fn cloud_status(state: State<'_, CloudState>) -> Status {
+    state.client.status()
+}
+
+/// Open the browser to sign in and wait for it to come back. A second call
+/// cancels the first.
+#[tauri::command]
+pub async fn cloud_sign_in(state: State<'_, CloudState>) -> Result<(), CloudError> {
+    let (tx, rx) = oneshot::channel();
+    let id = state.attempts.fetch_add(1, Ordering::Relaxed);
+    if let Some((_, old)) = state.waiting().replace((id, tx)) {
+        let _ = old.send(());
+    }
+    let result = state
+        .client
+        .sign_in(
+            &device_name(),
+            |url| open::that_detached(url).map_err(|e| e.to_string()),
+            rx,
+            SIGN_IN_WAIT,
+        )
+        .await;
+    let mut waiting = state.waiting();
+    if waiting.as_ref().is_some_and(|(n, _)| *n == id) {
+        *waiting = None;
+    }
+    result
+}
+
+#[tauri::command]
+pub fn cloud_cancel_sign_in(state: State<'_, CloudState>) {
+    state.cancel();
+}
+
+/// Sign out here, and tell the server if it can be reached.
+#[tauri::command]
+pub async fn cloud_sign_out(state: State<'_, CloudState>) -> Result<(), CloudError> {
+    state.cancel();
+    state.client.sign_out().await
+}
+
+#[tauri::command]
+pub async fn cloud_account(state: State<'_, CloudState>) -> Result<AccountReply, CloudError> {
+    state.client.account().await
+}
+
+#[tauri::command]
+pub async fn cloud_summarize(
+    state: State<'_, CloudState>,
+    request: SummaryRequest,
+) -> Result<SummaryReply, CloudError> {
+    state.client.summarize(&request).await
+}
