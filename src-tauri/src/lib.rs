@@ -252,22 +252,21 @@ pub fn run() {
             log::info!("[AI] acceleration preference at boot: {accel_pref}");
 
             // Load the ONNX embedding model and the precomputed verse index.
-            // Each file resolves from the repo first, which only works on the
-            // build machine, then from the bundled resource dir. Without that
-            // fallback, packaged builds lose semantic search with no error
-            // because CARGO_MANIFEST_DIR is fixed at compile time.
+            // Prefer the bundled resource dir first, matching hark.db above,
+            // then fall back to the repo tree for development runs.
             let resource_dir = app.path().resource_dir().ok();
             let resolve_resource = |rel: &str| -> Option<std::path::PathBuf> {
-                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("..")
-                    .join(rel);
-                if dev.exists() {
-                    return Some(dev);
-                }
-                resource_dir
+                if let Some(bundled) = resource_dir
                     .as_ref()
                     .map(|dir| dir.join(rel))
                     .filter(|p| p.exists())
+                {
+                    return Some(bundled);
+                }
+                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join(rel);
+                dev.exists().then_some(dev)
             };
 
             // models/embedding holds the ONNX file (4-bit first, see

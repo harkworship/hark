@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "../data/hark-starter.db": "hark.db",
+      "../models/embedding/": "models/embedding/",
+      "../embeddings/verses.bin": "embeddings/verses.bin",
+      "../embeddings/verses-ids.bin": "embeddings/verses-ids.bin",
+      "../embeddings/verses.bin.json": "embeddings/verses.bin.json"
+    }
+  }
+}
