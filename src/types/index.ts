@@ -37,6 +37,7 @@ export type {
 export type {
   DetectionResult,
   DetectionStatus,
+  MeaningReply,
   ReadingAdvance,
   SemanticSearchResult,
 } from "./detection"
