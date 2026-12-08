@@ -26,6 +26,9 @@ fn route_bible_switch<R: tauri::Runtime>(
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything else, while no other thread can read the environment.
+    #[cfg(target_os = "linux")]
+    media_http::tune_download_buffer();
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();

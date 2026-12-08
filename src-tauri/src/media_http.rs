@@ -33,6 +33,26 @@ struct Shared {
     allowed: Allowed,
 }
 
+/// `WebKitGTK` reads this to cap its download buffer by time. 0 caps it by size
+/// only.
+const BUFFER_TIME_VAR: &str = "WPE_SHELL_MEDIA_DISK_CACHE_SIZE_NSEC";
+
+/// Keep a clip from stalling for good partway through. Run before any thread
+/// starts, since it sets an environment variable, and the web process inherits it.
+///
+/// A clip that doesn't loop plays through `GStreamer`'s download buffer, and
+/// `WebKitGTK` waits for that buffer to read 100% full. With a time cap set,
+/// `GStreamer` raises the buffer's size once it learns the bitrate. From
+/// loopback the whole file has arrived by then, nothing more comes in to
+/// update the fill level, and it stays at a few percent: the clip pauses to
+/// buffer and never resumes. With no time cap the size stays put and the full
+/// download reads as full. A value the user has set is left alone.
+pub fn tune_download_buffer() {
+    if std::env::var_os(BUFFER_TIME_VAR).is_none() {
+        std::env::set_var(BUFFER_TIME_VAR, "0");
+    }
+}
+
 /// Bind the loopback port now and return a plugin that starts serving on it
 /// and tells every webview the address. Binding before the app builds means
 /// the address is known in time for the init script. If the port can't be
@@ -255,6 +275,17 @@ fn mime_of(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turns_off_the_buffer_time_cap_unless_set() {
+        std::env::remove_var(BUFFER_TIME_VAR);
+        tune_download_buffer();
+        assert_eq!(std::env::var(BUFFER_TIME_VAR).as_deref(), Ok("0"));
+        std::env::set_var(BUFFER_TIME_VAR, "5000000000");
+        tune_download_buffer();
+        assert_eq!(std::env::var(BUFFER_TIME_VAR).as_deref(), Ok("5000000000"));
+        std::env::remove_var(BUFFER_TIME_VAR);
+    }
 
     #[test]
     fn reads_ranges() {
