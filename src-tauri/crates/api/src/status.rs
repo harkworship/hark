@@ -80,6 +80,8 @@ pub struct StatusSnapshot {
     pub next: Option<Item>,
     pub preview: Option<Item>,
     pub can_show: bool,
+    /// Changes whenever Preview holds something else. A phone sends it with Show.
+    pub preview_rev: u64,
     pub heard: Option<Heard>,
     pub stage_message: Option<String>,
     pub schedule: Option<Schedule>,
@@ -147,6 +149,7 @@ mod tests {
             next: Some(item("John 3:17")),
             preview: Some(item("Psalm 23")),
             can_show: true,
+            preview_rev: 4,
             heard: Some(Heard { id: "h1".into(), kind: Kind::Hymn, title: "Hymn 12".into(), text: None }),
             stage_message: Some("Two minutes".into()),
             schedule: Some(Schedule {

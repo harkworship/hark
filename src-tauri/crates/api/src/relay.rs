@@ -11,7 +11,8 @@ use std::time::Duration;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::watch;
+use std::collections::HashMap;
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::command::{RemoteCommand, Role};
@@ -88,13 +89,11 @@ fn backoff(tries: usize) -> Duration {
 enum Out<'a> {
     Hello { host: &'a str, token: &'a str, key_hash: &'a str },
     Status { preacher: &'a StatusSnapshot, operator: &'a StatusSnapshot },
-    /// `ttl_ms` is the time the code has left, since this computer's clock
-    /// may not agree with the relay's.
-    Code {
-        code: Option<&'a str>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        ttl_ms: Option<u64>,
-    },
+    /// Ask for a code. The relay makes it, so Hark never picks one and can't
+    /// use the relay to find out which codes are taken.
+    NewCode { id: u64 },
+    /// Hark has no code any more. Always `null`.
+    Code { code: Option<&'a str> },
     Ping,
     /// Hark is leaving on purpose, so the relay can stop answering for it.
     Bye,
@@ -107,7 +106,9 @@ enum Out<'a> {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum In {
     Ready,
-    CodeTaken,
+    /// The answer to `new_code`. `ttl_ms` is the time the code has left, since
+    /// this computer's clock may not agree with the relay's.
+    Code { id: Option<u64>, code: Option<String>, ttl_ms: Option<u64> },
     Pair { id: u64, code: String, client: String },
     Control { id: u64, role: Option<Role>, body: Value },
     Clients { preacher: u32, operator: u32 },
@@ -130,15 +131,41 @@ fn status_message(snapshot: &StatusSnapshot) -> Option<String> {
     encode(&Out::Status { preacher: &preacher, operator: &operator })
 }
 
-fn code_message(code: Option<&CodeInfo>) -> Option<String> {
-    code_message_at(code, unix_ms())
+/// Who is waiting for a code from the relay. Nobody is waiting when Hark asked
+/// by itself.
+type CodeReply = oneshot::Sender<Option<CodeInfo>>;
+
+/// How long a person waits for the relay to make a code.
+const CODE_WAIT: Duration = Duration::from_secs(5);
+
+/// Asks the running link for a code. Cheap to clone.
+#[derive(Clone)]
+pub struct CodeAsk(mpsc::UnboundedSender<CodeReply>);
+
+impl CodeAsk {
+    /// A code from the relay, already in use on Hark.
+    ///
+    /// # Errors
+    ///
+    /// The relay didn't answer in time, said no, or the link has gone.
+    pub async fn ask(&self) -> Result<CodeInfo, CommandError> {
+        let (reply, answer) = oneshot::channel();
+        let failed = || CommandError::Server("The relay didn't give a code. Try again in a moment.".into());
+        self.0.send(reply).map_err(|_| failed())?;
+        match tokio::time::timeout(CODE_WAIT, answer).await {
+            Ok(Ok(Some(info))) => Ok(info),
+            _ => Err(failed()),
+        }
+    }
 }
 
-fn code_message_at(code: Option<&CodeInfo>, now: u64) -> Option<String> {
-    encode(&Out::Code {
-        code: code.map(|c| c.code.as_str()),
-        ttl_ms: code.map(|c| c.expires_at.saturating_sub(now)),
-    })
+/// What one run of the link connects to. Fixed when the link starts, so a
+/// link still winding down can't pick up the next run's identity.
+struct Target {
+    base: String,
+    url: String,
+    host: String,
+    token: String,
 }
 
 /// The answer to a control request from the relay.
@@ -167,9 +194,15 @@ pub struct RelayHandle {
     gate: Gate,
     stop: watch::Sender<bool>,
     task: Option<tokio::task::JoinHandle<()>>,
+    asks: mpsc::UnboundedSender<CodeReply>,
 }
 
 impl RelayHandle {
+    /// A way to ask the link for a relay code.
+    pub fn code_ask(&self) -> CodeAsk {
+        CodeAsk(self.asks.clone())
+    }
+
     /// Close the link. No command from the relay runs after this returns:
     /// the gate shuts first and waits for a command in hand, then the link
     /// task is ended. The task has finished by then, so the Off written here
@@ -215,14 +248,18 @@ fn start_with(hub: Arc<Hub>, base: &str, timing: Timing) -> Result<RelayHandle, 
     if hub.is_stopped() {
         return Err(CommandError::Server("Remote is off".into()));
     }
-    let url = host_url(base, hub.host())?;
-    let base = base.to_string();
+    // The relay closes a host id for good when Hark says bye, so each start
+    // gets a new id and token.
+    let (host, token) = hub.rotate_relay_identity();
+    let url = host_url(base, &host)?;
+    let target = Target { base: base.to_string(), url, host, token };
+    let (asks, asks_rx) = mpsc::unbounded_channel();
     let gate = Gate::new();
     let (stop, stop_rx) = watch::channel(false);
     let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
     hub.set_relay_state(run_id, RelayState::Connecting);
-    let task = tokio::spawn(run(hub.clone(), run_id, base, url, gate.clone(), stop_rx, timing));
-    Ok(RelayHandle { hub, run: run_id, gate, stop, task: Some(task) })
+    let task = tokio::spawn(run(hub.clone(), run_id, target, gate.clone(), stop_rx, asks_rx, timing));
+    Ok(RelayHandle { hub, run: run_id, gate, stop, task: Some(task), asks })
 }
 
 /// Why a session ended.
@@ -240,10 +277,10 @@ const DROPPED: &str = "The relay closed the link. Hark will try again.";
 async fn run(
     hub: Arc<Hub>,
     run_id: u64,
-    base: String,
-    url: String,
+    target: Target,
     gate: Gate,
     stop: watch::Receiver<bool>,
+    mut asks: mpsc::UnboundedReceiver<CodeReply>,
     timing: Timing,
 ) {
     let mut halt = Halt { stop, hub: hub.watch_stopped() };
@@ -258,7 +295,7 @@ async fn run(
         if !failed {
             hub.set_relay_state(run_id, RelayState::Connecting);
         }
-        let end = session(&hub, run_id, &base, &url, &gate, &mut halt, timing).await;
+        let end = session(&hub, run_id, &target, &gate, &mut halt, &mut asks, timing).await;
         hub.set_relay_clients(ClientCounts::default());
         match end {
             End::Stopped => break,
@@ -318,13 +355,13 @@ where
 async fn session(
     hub: &Arc<Hub>,
     run_id: u64,
-    base: &str,
-    url: &str,
+    target: &Target,
     gate: &Gate,
     halt: &mut Halt,
+    asks: &mut mpsc::UnboundedReceiver<CodeReply>,
     timing: Timing,
 ) -> End {
-    let connect = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url));
+    let connect = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(target.url.as_str()));
     let socket = tokio::select! {
         () = halt.wait() => return End::Stopped,
         connected = connect => match connected {
@@ -341,7 +378,7 @@ async fn session(
         },
     };
     let (mut write, read) = socket.split();
-    let end = talk(hub, run_id, base, gate, halt, &mut write, read, timing).await;
+    let end = talk(hub, run_id, target, gate, halt, asks, &mut write, read, timing).await;
     // Best effort. After a stop on purpose the relay is told to forget this
     // run, so phones that still hold its link are sent to pair again.
     let leave = async {
@@ -356,13 +393,14 @@ async fn session(
     end
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn talk<W, R>(
     hub: &Arc<Hub>,
     run_id: u64,
-    base: &str,
+    target: &Target,
     gate: &Gate,
     halt: &mut Halt,
+    asks: &mut mpsc::UnboundedReceiver<CodeReply>,
     write: &mut W,
     mut read: R,
     timing: Timing,
@@ -377,13 +415,19 @@ where
     let mut key_rx = hub.watch_key();
     // The hello carries the key as it is now, so a change after this one is seen.
     key_rx.borrow_and_update();
-    let hello = encode(&Out::Hello { host: hub.host(), token: hub.token(), key_hash: &key_hash });
+    let hello = encode(&Out::Hello { host: &target.host, token: &target.token, key_hash: &key_hash });
     if !send(write, hello).await {
         return End::Lost { ready: false, error: UNREACHABLE };
     }
     let mut ping = tokio::time::interval(timing.ping_every);
     ping.tick().await;
     let mut ready = false;
+    // Codes asked for and not yet answered, by id. `None` is Hark's own ask.
+    let mut waiting: HashMap<u64, Option<CodeReply>> = HashMap::new();
+    let mut next_id = 1_u64;
+    // The code the relay last gave this link. A code on the watch that isn't
+    // this one was made some other way and gets swapped for a relay code.
+    let mut relay_code: Option<String> = None;
     // Anything from the relay, a pong included, moves this on.
     let mut deadline = tokio::time::Instant::now() + timing.silent_after;
 
@@ -393,6 +437,15 @@ where
                 return End::Lost { ready, error: DROPPED };
             }
         };
+    }
+
+    macro_rules! ask_relay {
+        ($reply:expr) => {{
+            let id = next_id;
+            next_id += 1;
+            waiting.insert(id, $reply);
+            send_or_lost!(encode(&Out::NewCode { id }));
+        }};
     }
 
     loop {
@@ -406,12 +459,14 @@ where
                     Some(In::Ready) => {
                         ready = true;
                         hub.set_relay_state(run_id, RelayState::Connected {
-                            url: relay_link(base, hub.host(), &hub.key()),
+                            url: relay_link(&target.base, &target.host, &hub.key()),
                         });
                         let text = status_message(&status_rx.borrow_and_update());
                         send_or_lost!(text);
-                        let text = code_message(code_rx.borrow_and_update().as_ref());
-                        send_or_lost!(text);
+                        let code = code_rx.borrow_and_update().clone();
+                        if code.is_some() {
+                            ask_relay!(None);
+                        }
                         let now = sha256_hex(&hub.key());
                         key_rx.borrow_and_update();
                         if now != key_hash {
@@ -419,10 +474,24 @@ where
                             key_hash = now;
                         }
                     }
-                    Some(In::CodeTaken) => {
-                        // The relay hears the new code through the code watch.
-                        if let Ok(info) = hub.new_code() {
-                            hub.notify(Notice::Code(Some(info)));
+                    Some(In::Code { id, code, ttl_ms }) => {
+                        let Some(reply) = id.and_then(|id| waiting.remove(&id)) else { continue };
+                        let installed = code.and_then(|code| {
+                            relay_code = Some(code.clone());
+                            hub.install_code(code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
+                        });
+                        match reply {
+                            Some(reply) => {
+                                // The person gave up waiting, but the code is in use now, so Settings must show it.
+                                if let Err(Some(info)) = reply.send(installed) {
+                                    hub.notify(Notice::Code(Some(info)));
+                                }
+                            }
+                            None => {
+                                if let Some(info) = installed {
+                                    hub.notify(Notice::Code(Some(info)));
+                                }
+                            }
                         }
                     }
                     Some(In::Pair { id, code, client }) => {
@@ -451,8 +520,22 @@ where
                 send_or_lost!(text);
             }
             Ok(()) = code_rx.changed(), if ready => {
-                let text = code_message(code_rx.borrow_and_update().as_ref());
-                send_or_lost!(text);
+                let code = code_rx.borrow_and_update().clone();
+                match code {
+                    None => {
+                        relay_code = None;
+                        send_or_lost!(encode(&Out::Code { code: None }));
+                    }
+                    Some(info) if relay_code.as_deref() != Some(info.code.as_str()) => ask_relay!(None),
+                    Some(_) => {}
+                }
+            }
+            Some(reply) = asks.recv() => {
+                if ready && !reply.is_closed() {
+                    ask_relay!(Some(reply));
+                } else {
+                    let _ = reply.send(None);
+                }
             }
             Ok(()) = key_rx.changed(), if ready => {
                 key_rx.borrow_and_update();
@@ -509,20 +592,14 @@ mod tests {
             serde_json::from_str::<Value>(&hello).unwrap(),
             json!({ "type": "hello", "host": "H", "token": "T", "key_hash": "KH" })
         );
-        let code = CodeInfo { code: "000123".into(), expires_at: 9 };
         assert_eq!(
-            serde_json::from_str::<Value>(&code_message_at(Some(&code), 4).unwrap()).unwrap(),
-            json!({ "type": "code", "code": "000123", "ttl_ms": 5 })
-        );
-        // A code already past its time says so with a zero, not a wrap.
-        assert_eq!(
-            serde_json::from_str::<Value>(&code_message_at(Some(&code), 99).unwrap()).unwrap()["ttl_ms"],
-            0
+            serde_json::from_str::<Value>(&encode(&Out::NewCode { id: 7 }).unwrap()).unwrap(),
+            json!({ "type": "new_code", "id": 7 })
         );
         assert_eq!(serde_json::from_str::<Value>(&encode(&Out::Bye).unwrap()).unwrap(), json!({ "type": "bye" }));
         assert_eq!(serde_json::from_str::<Value>(&encode(&Out::Ping).unwrap()).unwrap(), json!({ "type": "ping" }));
         assert_eq!(
-            serde_json::from_str::<Value>(&code_message(None).unwrap()).unwrap(),
+            serde_json::from_str::<Value>(&encode(&Out::Code { code: None }).unwrap()).unwrap(),
             json!({ "type": "code", "code": null })
         );
         assert_eq!(
@@ -551,7 +628,16 @@ mod tests {
     #[test]
     fn messages_from_the_relay_parse() {
         assert_eq!(parse_in(r#"{"type":"ready"}"#), Some(In::Ready));
-        assert_eq!(parse_in(r#"{"type":"code_taken"}"#), Some(In::CodeTaken));
+        assert_eq!(
+            parse_in(r#"{"type":"code","id":2,"code":"000123","ttl_ms":300000}"#),
+            Some(In::Code { id: Some(2), code: Some("000123".into()), ttl_ms: Some(300_000) })
+        );
+        assert_eq!(
+            parse_in(r#"{"type":"code","id":2,"code":null}"#),
+            Some(In::Code { id: Some(2), code: None, ttl_ms: None })
+        );
+        // The old message is gone, so a relay that still sends it is ignored.
+        assert_eq!(parse_in(r#"{"type":"code_taken"}"#), Some(In::Unknown));
         assert_eq!(
             parse_in(r#"{"type":"pair","id":3,"code":"000123","client":"1.2.3.4"}"#),
             Some(In::Pair { id: 3, code: "000123".into(), client: "1.2.3.4".into() })
@@ -647,7 +733,7 @@ mod tests {
     #[tokio::test]
     async fn the_link_says_hello_sends_status_and_answers_pair_and_control() {
         let (hub, sink, notices) = hub();
-        let code = hub.new_code().unwrap();
+        hub.new_code().unwrap();
         let (listener, base) = relay_listener().await;
         let mut link = start_relay(hub.clone(), &base).unwrap();
         assert!(link.is_active());
@@ -656,10 +742,13 @@ mod tests {
         let status = next_json(&mut ws).await;
         assert_eq!(status["type"], "status");
         assert_eq!(status["preacher"]["role"], "preacher");
-        let sent_code = next_json(&mut ws).await;
-        assert_eq!((sent_code["type"].clone(), sent_code["code"].clone()), (json!("code"), json!(code.code)));
-        let ttl = sent_code["ttl_ms"].as_u64().unwrap();
-        assert!(ttl > 0 && ttl <= 300_000, "{ttl}");
+        // Hark has a local code, so it asks the relay for one and takes the answer.
+        let ask = next_json(&mut ws).await;
+        assert_eq!(ask["type"], "new_code");
+        say(&mut ws, json!({ "type": "code", "id": ask["id"], "code": "424242", "ttl_ms": 300_000 })).await;
+        until("the relay's code", || hub.code().is_some_and(|c| c.code == "424242")).await;
+        assert!(notices.lock().unwrap().iter().any(|n| matches!(n, Notice::Code(Some(c)) if c.code == "424242")));
+        let code = hub.code().unwrap();
         until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
         let RelayState::Connected { url } = hub.relay_state() else { unreachable!() };
         assert_eq!(url, format!("{base}/#host={}&key={}", hub.host(), hub.key()));
@@ -701,22 +790,76 @@ mod tests {
         assert_eq!(hub.clients(), ClientCounts::default());
     }
 
+    /// Answer the `new_code` a connected link sends after ready, if it has a code.
+    async fn give_code(ws: &mut Ws, code: &str) {
+        let ask = next_json(ws).await;
+        assert_eq!(ask["type"], "new_code");
+        say(ws, json!({ "type": "code", "id": ask["id"], "code": code, "ttl_ms": 300_000 })).await;
+    }
+
     #[tokio::test]
-    async fn a_code_the_relay_says_is_taken_is_replaced_and_resent() {
-        let (hub, _, notices) = hub();
-        let old = hub.new_code().unwrap();
+    async fn a_code_asked_for_comes_from_the_relay_and_never_from_hark() {
+        let (hub, _, _) = hub();
         let (listener, base) = relay_listener().await;
         let mut link = start_relay(hub.clone(), &base).unwrap();
+        let ask = link.code_ask();
+        let mut ws = connected(&listener, &hub).await;
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+        until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
+
+        let asked = tokio::spawn(async move { ask.ask().await });
+        give_code(&mut ws, "000987").await;
+        let info = asked.await.unwrap().unwrap();
+        assert_eq!(info.code, "000987");
+        assert_eq!(hub.code().unwrap().code, "000987");
+        // Installing it doesn't make Hark ask again.
+        assert!(tokio::time::timeout(Duration::from_millis(300), next_json(&mut ws)).await.is_err());
+
+        // A code made on this computer is swapped for one from the relay.
+        let local = hub.new_code().unwrap();
+        give_code(&mut ws, "555555").await;
+        until("swap", || hub.code().is_some_and(|c| c.code == "555555")).await;
+        assert_ne!(local.code, "555555");
+
+        // Retiring it tells the relay to forget it.
+        hub.retire_code();
+        assert_eq!(next_json(&mut ws).await, json!({ "type": "code", "code": null }));
+        link.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_cannot_make_a_code_gives_a_plain_error() {
+        let (hub, _, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let ask = link.code_ask();
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
-        next_json(&mut ws).await;
-
-        say(&mut ws, json!({ "type": "code_taken" })).await;
-        let resent = next_json(&mut ws).await;
-        assert_eq!(resent["type"], "code");
-        assert_ne!(resent["code"], json!(old.code));
-        assert!(notices.lock().unwrap().iter().any(|n| matches!(n, Notice::Code(Some(_)))));
+        until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
+        let asked = tokio::spawn(async move { ask.ask().await });
+        let request = next_json(&mut ws).await;
+        say(&mut ws, json!({ "type": "code", "id": request["id"], "code": null })).await;
+        let error = asked.await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("didn't give a code"), "{error}");
+        assert!(hub.code().is_none());
         link.stop().await;
+    }
+
+    #[tokio::test]
+    async fn starting_the_relay_again_uses_a_new_host_id_and_token() {
+        let (hub, _, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut first = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = accept(&listener).await;
+        let one = next_json(&mut ws).await;
+        first.stop().await;
+        let mut second = start_relay(hub.clone(), &base).unwrap();
+        let mut ws2 = accept(&listener).await;
+        let two = next_json(&mut ws2).await;
+        assert_ne!(one["host"], two["host"]);
+        assert_ne!(one["token"], two["token"]);
+        assert_eq!(two["host"], hub.host());
+        second.stop().await;
     }
 
     #[tokio::test]
@@ -727,7 +870,8 @@ mod tests {
         let mut link = start_relay(hub.clone(), &base).unwrap();
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
-        next_json(&mut ws).await;
+        give_code(&mut ws, "111222").await;
+        until("code", || hub.code().is_some()).await;
 
         let new = hub.disconnect_all();
         let first = next_json(&mut ws).await;
@@ -812,7 +956,6 @@ mod tests {
         let mut link = start_relay(hub.clone(), &base).unwrap();
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
-        next_json(&mut ws).await;
         link.stop().await;
         assert_eq!(next_json(&mut ws).await, json!({ "type": "bye" }));
     }
@@ -896,7 +1039,6 @@ mod tests {
         let mut link = start_relay(hub.clone(), &base).unwrap();
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
-        next_json(&mut ws).await;
 
         // A command is already on its way when stop is called.
         say(&mut ws, json!({ "type": "control", "id": 1, "role": null, "body": { "command": "next" } })).await;
@@ -916,7 +1058,6 @@ mod tests {
         let (listener, base) = relay_listener().await;
         let mut link = start_relay(hub.clone(), &base).unwrap();
         let mut ws = connected(&listener, &hub).await;
-        next_json(&mut ws).await;
         next_json(&mut ws).await;
         hub.shut_down();
         until("the link to end", || hub.relay_state() == RelayState::Off).await;

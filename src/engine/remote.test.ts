@@ -1251,6 +1251,91 @@ describe("remote v2", () => {
     stop()
   })
 
+  it("only shows what the phone saw: a stale or missing preview revision is refused", async () => {
+    const { stop, send } = await running()
+    useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
+    await flush()
+    const first = (lastStatus() as unknown as { preview_rev: number }).preview_rev
+    expect(first).toBeGreaterThan(0)
+
+    // Preview moved after the phone looked.
+    useBroadcastStore.setState({ preview: verse("John 3:18") })
+    send("show", JSON.stringify({ preview_rev: first }), "operator")
+    expect(lastLog()).toMatchObject({
+      outcome: "refused",
+      reason: "Preview changed. Check it and press Show again.",
+    })
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    // No revision at all is refused too, and so is a phone's on_air.
+    send("show", "{}", "operator")
+    expect(lastLog()).toMatchObject({ outcome: "refused" })
+    send("on_air", '{"active":true}', "operator")
+    expect(lastLog()).toMatchObject({ outcome: "refused" })
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    // The revision the phone sees now works, and a Stream Deck needs none.
+    await flush()
+    const now = (lastStatus() as unknown as { preview_rev: number }).preview_rev
+    expect(now).toBeGreaterThan(first)
+    send("show", JSON.stringify({ preview_rev: now }), "operator")
+    expect(lastLog()).toMatchObject({ outcome: "done" })
+    expect(useBroadcastStore.getState().program?.reference).toBe("John 3:18")
+    useBroadcastStore.setState({ program: null, preview: verse("John 3:19") })
+    send("show", "{}", "pad")
+    expect(useBroadcastStore.getState().program?.reference).toBe("John 3:19")
+    stop()
+  })
+
+  it("drops a code reply that a newer code, retirement or Disconnect all overtook", async () => {
+    const { stop } = await running()
+    const base = mockInvoke.getMockImplementation()!
+    const pending: Array<(code: { code: string; expiresAt: number }) => void> = []
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "new_remote_code"
+        ? new Promise((resolve) => pending.push(resolve))
+        : base(cmd, ...rest),
+    )
+    const code = (digits: string) => ({ code: digits, expiresAt: Date.now() + 300_000 })
+
+    // Two requests: the second answers first and the first is late.
+    const older = newRemoteCode()
+    const newer = newRemoteCode()
+    pending[1]!(code("222222"))
+    await newer
+    pending[0]!(code("111111"))
+    await older
+    expect(useRemoteStore.getState().code?.code).toBe("222222")
+
+    // A code the backend announced beats a request still out.
+    const slow = newRemoteCode()
+    handlers.get("remote:code")!({ payload: code("333333") })
+    pending[2]!(code("444444"))
+    await slow
+    expect(useRemoteStore.getState().code?.code).toBe("333333")
+
+    // A retirement beats it too, and a late failure doesn't set the hold.
+    const late = newRemoteCode()
+    handlers.get("remote:code_retired")!({ payload: null })
+    pending[3]!(code("555555"))
+    await late
+    expect(useRemoteStore.getState().code).toBeNull()
+    expect(useRemoteStore.getState().codeHold).toBe("guessing")
+
+    // Disconnect all while a request is out.
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "new_remote_code"
+        ? new Promise((resolve) => pending.push(resolve))
+        : base(cmd, ...rest),
+    )
+    const before = newRemoteCode()
+    await disconnectAllPhones()
+    pending[4]!(code("666666"))
+    await before
+    expect(useRemoteStore.getState().code).toBeNull()
+    stop()
+  })
+
   it("refuses a cue for an item that is not in the schedule", async () => {
     const { stop, send } = await running()
     send("cue_item", '{"id":"nope"}')

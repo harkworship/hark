@@ -39,8 +39,10 @@ const HARK_SILENT_MS = 70_000
 const HOST_GONE_MS = 30 * 60_000
 // A host that left without saying bye has its stored state deleted after this.
 const ROOM_DELETE_MS = 24 * 60 * 60_000
-// The longest a code may live, whatever Hark says.
-const CODE_MAX_MS = 10 * 60_000
+// How long a code the relay makes lives.
+const CODE_TTL_MS = 5 * 60_000
+// Tries at a free code before giving up. A million codes, so a miss is rare.
+const CODE_TRIES = 8
 
 // The limits above, unless a test overrides them with `wrangler dev --var NAME:ms`.
 function tune(env: Env, name: string, fallback: number): number {
@@ -102,6 +104,13 @@ async function readBody(req: Request): Promise<Record<string, unknown> | Respons
 function roleOf(req: Request): Role | null {
   const r = req.headers.get("x-hark-role")
   return r === "preacher" || r === "operator" ? r : null
+}
+
+// A role that is there but isn't one of ours is an error, not an operator.
+// No role at all still means operator.
+function badRole(req: Request): boolean {
+  const r = req.headers.get("x-hark-role")
+  return r !== null && r !== "preacher" && r !== "operator"
 }
 
 // ---------------------------------------------------------------- Worker
@@ -196,6 +205,16 @@ async function pair(req: Request, env: Env): Promise<Response> {
 
 // ----------------------------------------------------------- CodeDirectory
 
+// Six digits, each equally likely. Values past the last whole multiple of a
+// million are thrown away so the low codes aren't favoured.
+function randomCode(): string {
+  const limit = 4_294_000_000
+  const buf = new Uint32Array(1)
+  do crypto.getRandomValues(buf)
+  while (buf[0]! >= limit)
+  return String(buf[0]! % 1_000_000).padStart(6, "0")
+}
+
 type Entry = { host: string; expires_at: number }
 type Misses = { n: number; until: number }
 type Lookup =
@@ -241,17 +260,23 @@ export class CodeDirectory extends DurableObject<Env> {
     }
   }
 
-  // Give a host a code. False when another live host already holds it.
-  register(host: string, code: string, expires_at: number): boolean {
+  // Make a code for a host: six random digits nobody else holds, with leading
+  // zeros kept. The host's old code is dropped. Null if every try was taken.
+  // Hark never picks a code, so it can't use this to find out which are live.
+  assign(host: string, ttl_ms: number): string | null {
     const now = Date.now()
     this.purge(now)
     const kv = this.ctx.storage.kv
-    const taken = kv.get<Entry>("c:" + code)
-    if (taken && taken.host !== host && taken.expires_at > now) return false
-    this.unregister(host)
-    kv.put("c:" + code, { host, expires_at })
-    kv.put("h:" + host, code)
-    return true
+    for (let i = 0; i < CODE_TRIES; i++) {
+      const code = randomCode()
+      const taken = kv.get<Entry>("c:" + code)
+      if (taken && taken.expires_at > now) continue
+      this.unregister(host)
+      kv.put("c:" + code, { host, expires_at: now + ttl_ms })
+      kv.put("h:" + host, code)
+      return code
+    }
+    return null
   }
 
   unregister(host: string): void {
@@ -323,6 +348,7 @@ export class HostRoom extends DurableObject<Env> {
     if (!HEX64_RE.test(this.keyHash) || !sameText(await sha256Hex(key), this.keyHash)) {
       return json({ error: "wrong_key" }, 401)
     }
+    if (badRole(req)) return json({ error: "wrong_role" }, 400)
     if (url.pathname === "/api/v1/status") return this.statusReply(roleOf(req))
     if (url.pathname === "/api/v1/events") return this.events(roleOf(req))
     return this.control(req)
@@ -480,19 +506,22 @@ export class HostRoom extends DurableObject<Env> {
           for (const s of this.streams) if ((s.role ?? "operator") === role) s.send(text)
         }
         break
-      case "code": {
-        const dir = directory(this.env)
-        if (msg.code === null) return void (await dir.unregister(this.hostId))
-        if (typeof msg.code !== "string" || !CODE_RE.test(msg.code)) return
-        // Hark sends the time left, so a wrong clock on its side can't matter.
-        // expires_at is the older form and is still read for now.
-        const ttl = Number(msg.ttl_ms)
-        const expires = Number.isFinite(ttl)
-          ? Date.now() + Math.min(ttl, CODE_MAX_MS)
-          : Number(msg.expires_at)
-        if (!Number.isFinite(expires) || expires <= Date.now()) return
-        const ok = await dir.register(this.hostId, msg.code, expires)
-        if (!ok) this.ws?.send(JSON.stringify({ type: "code_taken" }))
+      // Hark can clear its code but never choose one. A chosen code would let
+      // a fake Hark learn which codes are live from the answer.
+      case "code":
+        if (msg.code === null) await directory(this.env).unregister(this.hostId)
+        break
+      case "new_code": {
+        const id = msg.id
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0) return
+        const code = await directory(this.env).assign(this.hostId, CODE_TTL_MS)
+        this.ws?.send(
+          JSON.stringify(
+            code === null
+              ? { type: "code", id, code: null }
+              : { type: "code", id, code, ttl_ms: CODE_TTL_MS },
+          ),
+        )
         break
       }
       case "ping":

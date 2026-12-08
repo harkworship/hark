@@ -18,7 +18,13 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
 import { NOT_RUNNING } from "./not-running"
 import { notify } from "./notify"
-import { currentHeardId, isBlanked, previewHolds, snapshot } from "./remote-snapshot"
+import {
+  currentHeardId,
+  isBlanked,
+  previewHolds,
+  previewRevision,
+  snapshot,
+} from "./remote-snapshot"
 import { all, on } from "./tauri"
 
 /** OSC and HTTP payloads arrive as JSON strings or objects. */
@@ -48,9 +54,20 @@ function unlessBlanked(act: () => void): Refusal {
   return null
 }
 
-function show(): Refusal {
+const PREVIEW_MOVED = "Preview changed. Check it and press Show again."
+
+/**
+ * Take Preview to the room. A phone sends the revision of the Preview it
+ * saw, and a different or missing one is refused, so a Show can't put up
+ * something the operator hasn't looked at. Stream Deck and OSC have no
+ * screen to look at, so they carry none and are let through.
+ */
+function show(source: RemoteSource | undefined, rev: unknown): Refusal {
   if (isBlanked(broadcast())) return BLANKED
   if (!previewHolds(broadcast())) return "Preview is empty"
+  if ((source === "operator" || source === "preacher") && rev !== previewRevision()) {
+    return PREVIEW_MOVED
+  }
   scheduleActions.commitLive()
   return null
 }
@@ -62,16 +79,17 @@ function withHeardCard(id: unknown, act: () => Refusal): Refusal {
   return act()
 }
 
-const commands: Record<string, (p: Record<string, unknown>) => Refusal> = {
+const commands: Record<string, (p: Record<string, unknown>, source?: RemoteSource) => Refusal> = {
   next: () => unlessBlanked(() => scheduleActions.liveAdvance(1)),
   prev: () => unlessBlanked(() => scheduleActions.liveAdvance(-1)),
-  show: () => show(),
+  show: (p, source) => show(source, p.preview_rev),
   hide: () => {
     broadcast().clearProgram()
     return null
   },
-  on_air: (p) => {
-    if (p.active === true) return show()
+  // A phone's on_air can't carry a revision, so it can't turn the screen on.
+  on_air: (p, source) => {
+    if (p.active === true) return show(source, undefined)
     if (p.active === false) broadcast().clearProgram()
     return null
   },
@@ -416,6 +434,7 @@ const viewingRemote = () => {
 
 /** What a phone server run leaves behind goes with it. */
 function phoneGone(): void {
+  codeGeneration += 1
   relayAsked = false
   useRemoteStore.setState({ clients: NO_CLIENTS, code: null, codeHold: null, relay: RELAY_OFF })
 }
@@ -464,6 +483,12 @@ async function syncRelayNow(): Promise<void> {
 const CODE_MIN_MS = 30_000
 
 let codeBusy = false
+/**
+ * Goes up whenever the code changes by any route: a newer request, a code or
+ * retirement from the backend, Disconnect all, the server stopping. A reply
+ * from a request that started before that is out of date and is dropped.
+ */
+let codeGeneration = 0
 let codeTimer: ReturnType<typeof setTimeout> | undefined
 
 /**
@@ -484,12 +509,16 @@ function ensureCode(): void {
   }
   if (codeBusy) return
   codeBusy = true
+  const mine = ++codeGeneration
   invoke<RemoteCode>("new_remote_code")
     .then(
       (made) => {
+        if (mine !== codeGeneration) return
         if (made && typeof made.code === "string") useRemoteStore.setState({ code: made })
       },
-      () => useRemoteStore.setState({ codeHold: "failed" }),
+      () => {
+        if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
+      },
     )
     .finally(() => {
       codeBusy = false
@@ -498,11 +527,14 @@ function ensureCode(): void {
 
 /** Make a new code now, for the New code button. */
 export async function newRemoteCode(): Promise<void> {
+  const mine = ++codeGeneration
   try {
     const made = await invoke<RemoteCode>("new_remote_code")
+    if (mine !== codeGeneration) return
     if (made && typeof made.code === "string")
       useRemoteStore.setState({ code: made, codeHold: null })
   } catch (e) {
+    if (mine !== codeGeneration) return
     useRemoteStore.setState({ codeHold: "failed" })
     notify.error("Hark couldn't make a new code", { detail: String(e) })
   }
@@ -510,8 +542,10 @@ export async function newRemoteCode(): Promise<void> {
 
 /** Sign every phone out. They pair again with a new code. */
 export async function disconnectAllPhones(): Promise<void> {
+  codeGeneration += 1
   try {
     await invoke("remote_disconnect_all")
+    codeGeneration += 1
   } catch (e) {
     notify.error("Hark couldn't disconnect the phones", { detail: String(e) })
     return
@@ -615,7 +649,7 @@ export function startRemote(): () => void {
     on<RemoteEvent>(`remote:${name}`, ({ transport, generation, source, data }) => {
       // Sent by a server that has since been turned off or replaced.
       if (live[transport] !== generation) return
-      const reason = run(parse(data))
+      const reason = run(parse(data), source ?? (transport === "osc" ? "pad" : "api"))
       useRemoteStore.getState().record({
         command: name,
         source: source ?? (transport === "osc" ? "pad" : "api"),
@@ -640,6 +674,7 @@ export function startRemote(): () => void {
       })
     }),
     on<RemoteCode | null>("remote:code", (code) => {
+      codeGeneration += 1
       useRemoteStore.setState({ code: code && typeof code.code === "string" ? code : null })
     }),
     on<RelayStatus & { url?: string; run?: number }>("remote:relay", ({ state, error, run }) => {
@@ -654,6 +689,7 @@ export function startRemote(): () => void {
       if (state === "connected" || before === "connected") refreshAddress()
     }),
     on("remote:code_retired", () => {
+      codeGeneration += 1
       useRemoteStore.setState({ code: null, codeHold: "guessing" })
       notify.warn("Hark stopped the phone code", {
         id: "remote-code-retired",

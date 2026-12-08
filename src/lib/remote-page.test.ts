@@ -37,6 +37,7 @@ const SNAP = {
   next: { kind: "verse", title: "John 3:17", text: null, slide_index: null, slide_count: null },
   preview: null,
   can_show: false,
+  preview_rev: 0,
   heard: null,
   stage_message: null,
   schedule: null,
@@ -47,7 +48,7 @@ const SNAP = {
 let requests: Request[]
 let streams: ReturnType<typeof stream>[]
 /** What the next call to each path answers. Event streams answer with a new `stream()`. */
-let answers: Record<string, () => Response | Promise<Response>>
+let answers: Record<string, (init: RequestInit) => Response | Promise<Response>>
 const listeners: [string, EventListenerOrEventListenerObject][] = []
 
 const root = () => document.getElementById("root")!
@@ -96,7 +97,7 @@ beforeEach(() => {
         body: init.body as string | undefined,
       })
       const answer = answers[url]
-      if (answer) return Promise.resolve().then(answer)
+      if (answer) return Promise.resolve().then(() => answer(init))
       if (url === "/api/v1/events") {
         const s = stream()
         streams.push(s)
@@ -207,6 +208,29 @@ describe("phone page: pairing", () => {
     await typeCode("123456")
 
     expect(text()).toContain("Can't reach Hark")
+  })
+})
+
+describe("phone page: a pair request with no answer", () => {
+  it("times out after 15 seconds and lets the phone try again", async () => {
+    answers["/api/v1/pair"] = (init) =>
+      new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        )
+      })
+    await open("/")
+    await typeCode("123456")
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(text()).not.toContain("Hark didn't answer")
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(text()).toContain("Hark didn't answer. Check the phone's connection and try again.")
+    const go = document.querySelector<HTMLButtonElement>("#go, [data-a='go']")
+    if (go) expect(go.disabled).toBe(false)
+
+    delete answers["/api/v1/pair"]
+    await typeCode("123456")
+    expect(requests.filter((r) => r.url === "/api/v1/pair")).toHaveLength(2)
   })
 })
 
@@ -328,6 +352,52 @@ describe("phone page: commands", () => {
       "X-Hark-Role": "preacher",
       "X-Hark-Host": "h0st",
     })
+  })
+
+  it("sends the preview revision it saw with Show", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: "h0st", role: "operator" }),
+    )
+    await ready({
+      ...SNAP,
+      role: "operator",
+      can_show: true,
+      preview_rev: 9,
+      preview: {
+        kind: "verse",
+        title: "John 3:18",
+        text: null,
+        slide_index: null,
+        slide_count: null,
+      },
+    })
+    click('[data-a="show"]')
+    await flush()
+    expect(controls()[0].body).toBe(JSON.stringify({ command: "show", value: 9 }))
+  })
+
+  it("gives up on a command that gets no answer, says so, and works again", async () => {
+    await ready()
+    let aborted = false
+    answers["/api/v1/control"] = (init) =>
+      new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          aborted = true
+          reject(new DOMException("aborted", "AbortError"))
+        })
+      })
+    click('[data-a="next"]')
+    await vi.advanceTimersByTimeAsync(10_100)
+    expect(aborted).toBe(true)
+    expect(text()).toContain("No answer from Hark. Check the screen before you try again.")
+    expect(root().querySelector<HTMLButtonElement>('[data-a="next"]')!.disabled).toBe(false)
+
+    delete answers["/api/v1/control"]
+    await vi.advanceTimersByTimeAsync(400)
+    click('[data-a="next"]')
+    await flush()
+    expect(controls()).toHaveLength(2)
   })
 
   it("sends a double tap on Next once", async () => {

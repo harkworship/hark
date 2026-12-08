@@ -46,7 +46,7 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 |---|---|---|---|
 | next | `/hark/next` | `{"command":"next"}` | Moves the room to the next part of the item on screen. It stops at the last part. |
 | prev | `/hark/prev` | `{"command":"prev"}` | Moves the room back one part. It stops at the first. |
-| show | `/hark/show` | `{"command":"show"}` | Puts what's in Preview on screen, like pressing Enter. |
+| show | `/hark/show` | `{"command":"show"}` | Puts what's in Preview on screen, like pressing Enter. The phone page adds `"value"`, the `preview_rev` from the status it last drew, and Hark refuses with "Preview changed. Check it and press Show again." when Preview has moved on. A phone's `show` without it, and a phone's `on_air` with `true`, are refused the same way. OSC and scripts have no screen to look at, so they need none. |
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | blank | `/hark/blank` or `/hark/blank 1` | `{"command":"blank"}` or `{"command":"blank","value":true}` | With no value, toggles Blank. `true` blanks and `false` brings the same item back. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
@@ -118,6 +118,7 @@ What Hark is doing right now, cut down for the caller's role.
   "next": { "kind": "verse", "title": "John 3:17", "text": "…", "slide_index": null, "slide_count": null },
   "preview": null,
   "can_show": false,
+  "preview_rev": 4,
   "heard": { "id": "h-12", "kind": "verse", "title": "Romans 8:28", "text": "…" },
   "stage_message": "Two minutes",
   "schedule": {
@@ -134,6 +135,7 @@ What Hark is doing right now, cut down for the caller's role.
 ```
 
 - `live` is what the room sees. While blanked it still holds the item Blank will bring back.
+- `preview_rev` goes up each time Preview holds something else. It is the same for every role, since a counter shows nothing.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
 - `state` on a schedule row is `on_screen`, `preview` or `null`.
@@ -224,6 +226,6 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
 
-The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status, the current code and a hash of the key. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
+The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of the key. The relay makes the pairing codes: Hark asks with `new_code` and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
 
-Hark pings the relay every 25 seconds. If either side hears nothing for about a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. Codes are sent with the time they have left, so a laptop clock that's wrong doesn't matter.
+Hark pings the relay every 25 seconds. If either side hears nothing for about a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. The relay sends each code with the time it has left, so a laptop clock that's wrong doesn't matter. Every time the relay starts, Hark uses a new host id and token, because the relay closes an id for good once Hark says bye.

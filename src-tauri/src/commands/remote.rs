@@ -360,12 +360,20 @@ pub async fn stop_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Stri
 /// Make a new pairing code for phones to type in, replacing any current one.
 #[tauri::command]
 pub async fn new_remote_code(state: State<'_, Mutex<HttpRuntime>>) -> Result<CodeInfo, String> {
-    let hub = state
-        .lock()
-        .map_err(|e| e.to_string())?
-        .hub()
-        .ok_or("Turn on the phone remote first")?;
-    hub.new_code().map_err(|e| e.to_string())
+    let (hub, ask) = {
+        let runtime = state.lock().map_err(|e| e.to_string())?;
+        let hub = runtime.hub().ok_or("Turn on the phone remote first")?;
+        let ask = runtime.relay.as_ref().filter(|r| r.is_active()).map(RelayHandle::code_ask);
+        (hub, ask)
+    };
+    // While the relay is connected it makes the code, so one code works on
+    // both routes. Otherwise a local code is enough.
+    match ask {
+        Some(ask) if matches!(hub.relay_state(), RelayState::Connected { .. }) => {
+            ask.ask().await.map_err(|e| e.to_string())
+        }
+        _ => hub.new_code().map_err(|e| e.to_string()),
+    }
 }
 
 /// Sign out every phone: a new key, the code dropped, open streams ended.
@@ -447,7 +455,7 @@ pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<Remote
     // Built from the key now, since Disconnect all changes it.
     let relay_url = hub
         .filter(|h| matches!(h.relay_state(), RelayState::Connected { .. }))
-        .map(|h| relay_link(&relay_base(), h.host(), &h.key()));
+        .map(|h| relay_link(&relay_base(), &h.host(), &h.key()));
     let qr_svg = relay_url.as_deref().or(phone_url.as_deref()).and_then(qr_svg);
     let base = relay_base();
     let relay_host = base.split_once("://").map_or(base.as_str(), |(_, host)| host).to_string();

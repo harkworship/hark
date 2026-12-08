@@ -99,7 +99,7 @@ pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, Comma
     match address {
         "/hark/next" => Ok(RemoteCommand::Next),
         "/hark/prev" => Ok(RemoteCommand::Prev),
-        "/hark/show" => Ok(RemoteCommand::Show),
+        "/hark/show" => Ok(RemoteCommand::Show(None)),
         "/hark/hide" => Ok(RemoteCommand::Hide),
         "/hark/blank" => Ok(RemoteCommand::Blank(args.first().map(coerce_bool).transpose()?)),
         "/hark/theme" => {
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn parse_osc_show() {
-        assert_eq!(parse_osc("/hark/show", &[]).unwrap(), RemoteCommand::Show);
+        assert_eq!(parse_osc("/hark/show", &[]).unwrap(), RemoteCommand::Show(None));
     }
 
     #[test]

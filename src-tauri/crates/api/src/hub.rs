@@ -162,8 +162,9 @@ pub struct Hub {
     relay: Mutex<(u64, RelayState)>,
     notify: Notify,
     stopped: watch::Sender<bool>,
-    host: String,
-    token: String,
+    /// The relay host id and token. They change every time the relay starts,
+    /// because the relay closes a host id for good when Hark says bye.
+    relay_id: Mutex<(String, String)>,
     /// Tests wait on it for a request to get past the key check.
     #[cfg(test)]
     pub(crate) admitted: tokio::sync::Notify,
@@ -187,8 +188,7 @@ impl Hub {
             relay: Mutex::new((0, RelayState::Off)),
             notify,
             stopped: watch::channel(false).0,
-            host: uuid::Uuid::new_v4().simple().to_string(),
-            token: new_key(),
+            relay_id: Mutex::new((uuid::Uuid::new_v4().simple().to_string(), new_key())),
             #[cfg(test)]
             admitted: tokio::sync::Notify::new(),
         })
@@ -212,13 +212,22 @@ impl Hub {
     }
 
     /// This run's id on the relay.
-    pub fn host(&self) -> &str {
-        &self.host
+    pub fn host(&self) -> String {
+        self.relay_id.lock().unwrap_or_else(PoisonError::into_inner).0.clone()
     }
 
     /// The secret that proves to the relay this is the run that made `host`.
-    pub(crate) fn token(&self) -> &str {
-        &self.token
+    #[cfg(test)]
+    pub(crate) fn token(&self) -> String {
+        self.relay_id.lock().unwrap_or_else(PoisonError::into_inner).1.clone()
+    }
+
+    /// Start a new identity for the relay and return it. Called each time the
+    /// relay starts, so an earlier `bye` can't lock this run out.
+    pub(crate) fn rotate_relay_identity(&self) -> (String, String) {
+        let mut id = self.relay_id.lock().unwrap_or_else(PoisonError::into_inner);
+        *id = (uuid::Uuid::new_v4().simple().to_string(), new_key());
+        id.clone()
     }
 
     pub(crate) fn watch_status(&self) -> watch::Receiver<StatusSnapshot> {
@@ -252,6 +261,25 @@ impl Hub {
             return Err(CommandError::Server("Remote is off".into()));
         }
         let info = self.codes.lock().unwrap_or_else(PoisonError::into_inner).issue(Instant::now(), unix_ms());
+        self.code.send_replace(Some(info.clone()));
+        Ok(info)
+    }
+
+    /// Use a code the relay made. Returns it with the time it has left, or an
+    /// error when the phone server has stopped.
+    ///
+    /// # Errors
+    ///
+    /// The phone server has stopped.
+    pub fn install_code(&self, code: String, expires_unix_ms: u64) -> Result<CodeInfo, CommandError> {
+        if self.gate.run(|| ()).is_none() {
+            return Err(CommandError::Server("Remote is off".into()));
+        }
+        let info = self
+            .codes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .install(code, Instant::now(), unix_ms(), expires_unix_ms);
         self.code.send_replace(Some(info.clone()));
         Ok(info)
     }
@@ -509,7 +537,7 @@ mod tests {
 
         allow(&hub, Policy { preacher_blank: true, preacher_heard: false });
         assert_eq!(hub.control(Some(Role::Preacher), &blank).status, 200);
-        assert_eq!(hub.control(Some(Role::Operator), &RemoteCommand::Show).status, 200);
+        assert_eq!(hub.control(Some(Role::Operator), &RemoteCommand::Show(None)).status, 200);
         assert_eq!(hub.control(None, &RemoteCommand::Hide).status, 200);
         let seen = sink.0.lock().unwrap().iter().map(|(_, s)| *s).collect::<Vec<_>>();
         assert_eq!(seen, [Source::Preacher, Source::Operator, Source::Api]);

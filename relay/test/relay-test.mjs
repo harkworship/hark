@@ -19,7 +19,7 @@ function check(name, ok, extra = "") {
 const H = randomBytes(16).toString("hex")
 const TOKEN = randomBytes(32).toString("hex")
 const KEY = randomBytes(32).toString("hex")
-const CODE = String(100000 + Math.floor(Math.random() * 899999))
+let CODE = "" // the relay makes it, see askCode
 const snap = (role, n) => ({ role, service: "Sunday", n })
 
 // ---- fake Hark
@@ -73,6 +73,25 @@ function waitFor(test, ms = 3000) {
     const w = { test, resolve }
     waiters.push(w)
     setTimeout(() => reject(new Error("timeout waiting for message")), ms).unref?.()
+  })
+}
+
+// Ask the relay for a code, as the real Hark does. Returns the whole reply.
+let askId = 1
+function askCode(ws, ms = 3000) {
+  const id = askId++
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("no code reply")), ms)
+    const on = (e) => {
+      const m = JSON.parse(e.data)
+      if (m.type === "code" && m.id === id) {
+        clearTimeout(t)
+        ws.removeEventListener("message", on)
+        resolve(m)
+      }
+    }
+    ws.addEventListener("message", on)
+    ws.send(JSON.stringify({ type: "new_code", id }))
   })
 }
 
@@ -139,9 +158,13 @@ async function main() {
       operator: snap("operator", 1),
     }),
   )
-  // The relay uses ttl_ms and its own clock, so an expires_at far in the past must not matter.
-  hark.ws.send(
-    JSON.stringify({ type: "code", code: CODE, ttl_ms: 300000, expires_at: Date.now() - 3600000 }),
+  // The relay makes the code. Hark only asks.
+  const made = await askCode(hark.ws)
+  CODE = made.code
+  check(
+    "new_code -> six-digit code, ttl_ms and the echoed id",
+    /^\d{6}$/.test(made.code) && made.ttl_ms > 0 && made.ttl_ms <= 600000 && made.id === askId - 1,
+    JSON.stringify(made),
   )
   await sleep(300)
   check(
@@ -152,20 +175,49 @@ async function main() {
     ),
   )
 
-  // second host tries the same code
+  // A code Hark chooses itself is not registered, and nothing comes back, so
+  // a fake Hark can't use it to find out which codes are live.
   const H2 = randomBytes(16).toString("hex")
   const hark2 = connectHark(H2, TOKEN, sha(KEY))
   await hark2.opened
   hark2.hello()
   await sleep(300)
-  hark2.ws.send(JSON.stringify({ type: "code", code: CODE, expires_at: Date.now() + 300000 }))
-  const taken = await new Promise((res) => {
-    hark2.ws.addEventListener("message", (e) => {
-      if (JSON.parse(e.data).type === "code_taken") res(true)
-    })
-    setTimeout(() => res(false), 2000)
-  })
-  check("same code from another host -> code_taken", taken)
+  const replies2 = []
+  hark2.ws.addEventListener("message", (e) => replies2.push(JSON.parse(e.data)))
+  hark2.ws.send(JSON.stringify({ type: "code", code: CODE, ttl_ms: 300000 }))
+  hark2.ws.send(JSON.stringify({ type: "code", code: "123456", ttl_ms: 300000 }))
+  await sleep(500)
+  check(
+    "a code Hark chooses gets no answer at all (no oracle)",
+    !replies2.some((m) => m.type === "code" || m.type === "code_taken"),
+    JSON.stringify(replies2),
+  )
+  ;[s] = await post("/api/v1/pair", { code: "123456" }, { "cf-connecting-ip": "203.0.113.6" })
+  check("a code Hark chose is not registered (pair -> 401)", s === 401)
+  // Another host's new_code never returns a code that is already live.
+  const second = await askCode(hark2.ws)
+  check("another host gets a different code", /^\d{6}$/.test(second.code) && second.code !== CODE)
+  ;[s, b] = await post("/api/v1/pair", { code: second.code }, { "cf-connecting-ip": "203.0.113.7" })
+  check(
+    "its code is routed to its own Hark (the fake answers 401)",
+    s === 401 && got.some((m) => m.type === "pair" && m.code === second.code),
+    String(s),
+  )
+  // A second new_code replaces the first.
+  const third = await askCode(hark2.ws)
+  ;[s] = await post("/api/v1/pair", { code: second.code }, { "cf-connecting-ip": "203.0.113.8" })
+  check(
+    "a second new_code replaces the first (old code 401)",
+    s === 401 && third.code !== second.code,
+  )
+  // null clears.
+  hark2.ws.send(JSON.stringify({ type: "code", code: null }))
+  await sleep(300)
+  ;[s] = await post("/api/v1/pair", { code: third.code }, { "cf-connecting-ip": "203.0.113.9" })
+  check(
+    "code null clears the code (pair -> 401, never reaches Hark)",
+    s === 401 && !got.some((m) => m.type === "pair" && m.code === third.code),
+  )
   hark2.ws.close()
 
   // same host id, different token
@@ -185,7 +237,7 @@ async function main() {
     s === 200 && b.key === KEY && b.host === H,
     JSON.stringify(b).slice(0, 40),
   )
-  const pairMsg = got.find((m) => m.type === "pair")
+  const pairMsg = got.find((m) => m.type === "pair" && m.code === CODE)
   check(
     "Hark saw pair with code and client",
     pairMsg?.code === CODE && typeof pairMsg.client === "string",
@@ -277,6 +329,25 @@ async function main() {
     { ...hdr(), "x-hark-key": "1".repeat(64) },
   )
   check("control wrong key -> 401", s === 401)
+
+  // A role that is there but not ours is refused, as on the LAN. No role is operator.
+  for (const role of ["admin", "Operator", ""]) {
+    const bad = hdr({ "x-hark-role": role })
+    r = await fetch(BASE + "/api/v1/status", { headers: bad })
+    check(
+      `role "${role}": status -> 400 wrong_role`,
+      r.status === 400 && (await r.json()).error === "wrong_role",
+    )
+    r = await fetch(BASE + "/api/v1/events", { headers: bad })
+    check(
+      `role "${role}": events -> 400 wrong_role`,
+      r.status === 400 && (await r.json()).error === "wrong_role",
+    )
+    ;[s, b] = await post("/api/v1/control", { command: "next" }, bad)
+    check(`role "${role}": control -> 400 wrong_role`, s === 400 && b.error === "wrong_role")
+  }
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  check("no role at all still means operator (200)", r.status === 200)
 
   // host drops for a moment: streams stay, status 503, then it comes back
   hark.ws.close()
@@ -370,8 +441,7 @@ async function main() {
   await new Promise((r) => silent.addEventListener("open", r))
   silent.send(JSON.stringify({ type: "hello", host: H3, token: TOKEN, key_hash: sha(KEY) }))
   await sleep(300)
-  const code3 = "314159"
-  silent.send(JSON.stringify({ type: "code", code: code3, expires_at: Date.now() + 300000 }))
+  const code3 = (await askCode(silent)).code
   await sleep(300)
   const t0 = Date.now()
   ;[s, b] = await post("/api/v1/pair", { code: code3 }, { "cf-connecting-ip": "192.0.2.9" })
@@ -419,7 +489,6 @@ async function main() {
   // bye: phones are ended at once and told to pair again
   const H5 = randomBytes(16).toString("hex")
   const KEY5 = randomBytes(32).toString("hex")
-  const CODE5 = "424242"
   const h5 = connectHark(H5, TOKEN, sha(KEY5))
   await h5.opened
   h5.hello()
@@ -431,7 +500,7 @@ async function main() {
       operator: snap("operator", 1),
     }),
   )
-  h5.ws.send(JSON.stringify({ type: "code", code: CODE5, ttl_ms: 60000 }))
+  const CODE5 = (await askCode(h5.ws)).code
   await sleep(300)
   const h5hdr = { "x-hark-host": H5, "x-hark-key": KEY5 }
   const ev5b = await fetch(BASE + "/api/v1/events", {
@@ -497,7 +566,7 @@ async function main() {
   await h7.opened
   h7.hello()
   await sleep(500)
-  h7.ws.send(JSON.stringify({ type: "code", code: "271828", ttl_ms: 120000 }))
+  const CODE7 = (await askCode(h7.ws)).code
   await sleep(300)
   let tripped = -1
   for (let i = 0; i < 250 && tripped < 0; i++)
@@ -516,7 +585,7 @@ async function main() {
     tripped > 50 && tripped <= 110,
     String(tripped),
   )
-  ;[s, b] = await post("/api/v1/pair", { code: "271828" }, { "cf-connecting-ip": "172.16.9.9" })
+  ;[s, b] = await post("/api/v1/pair", { code: CODE7 }, { "cf-connecting-ip": "172.16.9.9" })
   check(
     "over the budget, even the right code from a new address -> 429 with retry_after",
     s === 429 && b.error === "too_many" && b.retry_after > 0 && b.retry_after <= 30,

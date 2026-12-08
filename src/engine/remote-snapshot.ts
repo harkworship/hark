@@ -43,6 +43,8 @@ export interface RemoteSnapshot {
   next: RemoteItem | null
   preview: RemoteItem | null
   can_show: boolean
+  /** Changes whenever Preview holds something else, so Show can tell a phone looked at the same thing. */
+  preview_rev: number
   heard: RemoteHeard | null
   stage_message: string | null
   schedule: { items: RemoteRow[]; index: number | null } | null
@@ -72,6 +74,46 @@ export function isBlanked(b: BroadcastNow): boolean {
 /** Preview holds something Show could put on screen. */
 export function previewHolds(b: BroadcastNow): boolean {
   return b.preview !== null || b.previewMedia !== null || b.previewSlide !== null
+}
+
+interface PreviewMark {
+  preview: unknown
+  media: unknown
+  slide: unknown
+  item: string | null
+  index: number | null
+}
+
+let previewMark: PreviewMark | null = null
+let previewCount = 0
+
+/**
+ * A number that goes up each time Preview holds another item or another
+ * slide. A phone sends the one it last saw with Show, and Hark refuses when
+ * Preview has moved on since.
+ */
+export function previewRevision(): number {
+  const b = useBroadcastStore.getState()
+  const s = useScheduleStore.getState()
+  const mark: PreviewMark = {
+    preview: b.preview,
+    media: b.previewMedia,
+    slide: b.previewSlide,
+    item: s.cuedItem?.id ?? null,
+    index: s.cuedIndex,
+  }
+  const same =
+    previewMark !== null &&
+    previewMark.preview === mark.preview &&
+    previewMark.media === mark.media &&
+    previewMark.slide === mark.slide &&
+    previewMark.item === mark.item &&
+    previewMark.index === mark.index
+  if (!same) {
+    previewMark = mark
+    previewCount += 1
+  }
+  return previewCount
 }
 
 interface Frame {
@@ -257,6 +299,7 @@ export function snapshot(): RemoteSnapshot {
     next: onAir || blanked ? nextItem() : null,
     preview,
     can_show: preview !== null && !blanked,
+    preview_rev: previewRevision(),
     heard: heardCard(),
     stage_message: orNull(useStageStore.getState().message),
     schedule: rows.length > 0 ? { items: rows, index: at === -1 ? null : at } : null,

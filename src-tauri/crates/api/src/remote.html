@@ -208,13 +208,21 @@ function paintCode(){
   $("#ce").innerHTML=C.err?'<p class="warn">'+esc(C.err)+'</p>':"";
   var g=$("#cgo");g.disabled=C.busy||cooling||C.digits.length<6;g.textContent=C.busy?"Connecting…":"Connect";
 }
+/* A phone on a bad connection can wait for ever, so each call has a deadline. */
+function deadline(ms){
+  var c=window.AbortController?new AbortController():null,o={signal:c&&c.signal,late:false,t:null};
+  if(c)o.t=setTimeout(function(){o.late=true;c.abort()},ms);
+  o.done=function(){clearTimeout(o.t)};
+  return o;
+}
 function submitCode(){
   if(C.busy||C.digits.length<6||C.until>Date.now())return;
   C.busy=true;C.err="";C.bad=false;paintCode();
-  fetch("/api/v1/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:C.digits}),cache:"no-store"}).then(function(r){
+  var dl=deadline(15000);
+  fetch("/api/v1/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:C.digits}),cache:"no-store",signal:dl.signal}).then(function(r){
     return r.json().catch(function(){return{}}).then(function(j){return{s:r.status,j:j}})
   }).then(function(x){
-    C.busy=false;
+    dl.done();C.busy=false;
     if(x.s===200&&x.j.key){S.key=x.j.key;S.host=x.j.host||null;S.role=null;save();startStream();route();return}
     C.bad=true;
     if(x.s===401)C.err="That code didn't match, or it has expired. Check Hark Settings for the current code.";
@@ -222,7 +230,7 @@ function submitCode(){
     else if(x.s===503)C.err="Remote is off in Hark. Turn it on in Hark Settings.";
     else{C.bad=false;C.err="Hark didn't accept that code. Try again."}
     paintCode();
-  }).catch(function(){C.busy=false;C.bad=false;C.err="Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
+  }).catch(function(){dl.done();C.busy=false;C.bad=false;C.err=dl.late?"Hark didn't answer. Check the phone's connection and try again.":"Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
 }
 function tooMany(sec){
   C.until=Date.now()+sec*1000;clearInterval(C.tm);
@@ -290,12 +298,14 @@ function send(cmd,val,after){
   S.lastK=k;S.lastT=now;
   S.busy[k]=1;S.note=null;render();
   var body={command:cmd};if(val!==undefined)body.value=val;
-  fetch("/api/v1/control",{method:"POST",headers:hdrs({"Content-Type":"application/json"}),body:JSON.stringify(body),cache:"no-store"}).then(function(r){
+  var dl=deadline(10000);
+  fetch("/api/v1/control",{method:"POST",headers:hdrs({"Content-Type":"application/json"}),body:JSON.stringify(body),cache:"no-store",signal:dl.signal}).then(function(r){
+    dl.done();
     if(r.status===401){lost401();return}
     if(r.ok){if(after)after();setTimeout(function(){if(S.busy[k]){delete S.busy[k];render()}},2500);return}
     delete S.busy[k];
     note(r.status===403?"The booth hasn't allowed this from the pulpit.":r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
-  }).catch(function(){delete S.busy[k];note("Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
+  }).catch(function(){dl.done();delete S.busy[k];note(dl.late?"No answer from Hark. Check the screen before you try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
 }
 function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
 
@@ -406,7 +416,8 @@ document.addEventListener("click",function(e){
   if(a==="role"){S.role=id;S.lastRole=id;save();startStream();S.screen="app";wake();render()}
   else if(a==="switch"){S.role=null;save();startStream();S.screen="role";S.sheet=false;render()}
   else if(a==="disc"){forget()}
-  else if(a==="prev"||a==="next"||a==="show")send(a);
+  else if(a==="show")send("show",S.snap?S.snap.preview_rev:undefined);
+  else if(a==="prev"||a==="next")send(a);
   else if(a==="blank")send("blank",!(S.snap&&S.snap.blanked));
   else if(a==="pvh")send("preview_heard",id);
   else if(a==="sh")send("show_heard",id);

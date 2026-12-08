@@ -11,7 +11,9 @@ use crate::error::CommandError;
 pub enum RemoteCommand {
     Next,
     Prev,
-    Show,
+    /// Carries the revision of the Preview a phone saw. Stream Deck and OSC
+    /// have none.
+    Show(Option<u64>),
     Hide,
     Theme(String),
     Confidence(f32),
@@ -109,7 +111,7 @@ impl RemoteCommand {
         Ok(match self {
             Self::Next => ("remote:next", "{}".into()),
             Self::Prev => ("remote:prev", "{}".into()),
-            Self::Show => ("remote:show", "{}".into()),
+            Self::Show(rev) => ("remote:show", serde_json::json!({ "preview_rev": rev }).to_string()),
             Self::Hide => ("remote:hide", "{}".into()),
             Self::Theme(name) => ("remote:theme", serde_json::json!({ "name": name }).to_string()),
             Self::OnAir(active) => {
@@ -156,7 +158,7 @@ pub trait CommandSink: Send + Sync {
         // log file. The rest are rare and change what the room sees.
         let frequent = match command {
             RemoteCommand::Next | RemoteCommand::Prev | RemoteCommand::Confidence(_) => true,
-            RemoteCommand::Show
+            RemoteCommand::Show(_)
             | RemoteCommand::Hide
             | RemoteCommand::OnAir(_)
             | RemoteCommand::Theme(_)
@@ -185,7 +187,8 @@ mod tests {
         let cases = [
             (RemoteCommand::Next, json!({"command": "next"})),
             (RemoteCommand::Prev, json!({"command": "prev"})),
-            (RemoteCommand::Show, json!({"command": "show"})),
+            (RemoteCommand::Show(None), json!({"command": "show", "value": null})),
+            (RemoteCommand::Show(Some(7)), json!({"command": "show", "value": 7})),
             (RemoteCommand::Hide, json!({"command": "hide"})),
             (RemoteCommand::Theme("Classic Dark".into()), json!({"command": "theme", "value": "Classic Dark"})),
             (RemoteCommand::Confidence(0.75), json!({"command": "confidence", "value": 0.75})),
@@ -227,7 +230,8 @@ mod tests {
         let cases = [
             (RemoteCommand::Next, "remote:next", "{}"),
             (RemoteCommand::Prev, "remote:prev", "{}"),
-            (RemoteCommand::Show, "remote:show", "{}"),
+            (RemoteCommand::Show(None), "remote:show", r#"{"preview_rev":null}"#),
+            (RemoteCommand::Show(Some(7)), "remote:show", r#"{"preview_rev":7}"#),
             (RemoteCommand::Hide, "remote:hide", "{}"),
             (RemoteCommand::Theme("Dark \"Mode\"".into()), "remote:theme", r#"{"name":"Dark \"Mode\""}"#),
             (RemoteCommand::OnAir(true), "remote:on_air", r#"{"active":true}"#),
@@ -267,7 +271,7 @@ mod tests {
         let all = [
             RemoteCommand::Next,
             RemoteCommand::Prev,
-            RemoteCommand::Show,
+            RemoteCommand::Show(None),
             RemoteCommand::Hide,
             RemoteCommand::Theme(String::new()),
             RemoteCommand::OnAir(true),
@@ -339,7 +343,7 @@ mod tests {
         for policy in [none, heard, blank] {
             assert!(preacher(policy, RemoteCommand::Next));
             assert!(preacher(policy, RemoteCommand::Prev));
-            assert!(!preacher(policy, RemoteCommand::Show));
+            assert!(!preacher(policy, RemoteCommand::Show(None)));
             assert!(!preacher(policy, RemoteCommand::Hide));
             assert!(!preacher(policy, RemoteCommand::Theme("x".into())));
             assert!(!preacher(policy, RemoteCommand::Confidence(0.5)));
@@ -359,7 +363,7 @@ mod tests {
     #[test]
     fn the_operator_may_send_everything() {
         for cmd in [
-            RemoteCommand::Show,
+            RemoteCommand::Show(None),
             RemoteCommand::Blank(None),
             RemoteCommand::CueItem("a".into()),
             RemoteCommand::PreviewHeard("a".into()),

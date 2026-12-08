@@ -90,6 +90,16 @@ impl CodeStore {
         info
     }
 
+    /// Use a code someone else chose, such as the relay. Tries start again at
+    /// zero. It lasts until `expires_unix_ms`, never longer than a local code.
+    pub fn install(&mut self, code: String, now: Instant, unix_ms: u64, expires_unix_ms: u64) -> CodeInfo {
+        let life = Duration::from_millis(expires_unix_ms.saturating_sub(unix_ms)).min(CODE_LIFE);
+        let info = CodeInfo { code: code.clone(), expires_at: unix_ms + u64::try_from(life.as_millis()).unwrap_or(0) };
+        self.last = Some(code);
+        self.active = Some(Active { info: info.clone(), expires: now + life, failures: 0 });
+        info
+    }
+
     /// Drop the code. Returns whether there was one.
     pub fn retire(&mut self) -> bool {
         self.active.take().is_some()
@@ -207,6 +217,22 @@ mod tests {
         assert_eq!(store.attempt(now + CODE_LIFE, "10.0.0.4", "000123"), Attempt::Wrong { retired: false });
         assert!(store.current(now + CODE_LIFE).is_none());
         assert!(store.current(almost).is_some());
+    }
+
+    #[test]
+    fn an_installed_code_works_resets_misses_and_is_capped_at_a_codes_life() {
+        let now = Instant::now();
+        let mut store = store_with("111111", now);
+        for _ in 0..3 {
+            store.attempt(now, "a", "000000");
+        }
+        let info = store.install("222222".into(), now, 1_000, 1_000 + 60_000);
+        assert_eq!(info.expires_at, 61_000);
+        assert_eq!(store.attempt(now, "b", "222222"), Attempt::Paired);
+        assert_eq!(store.attempt(now, "b", "111111"), Attempt::Wrong { retired: false });
+        let long = store.install("333333".into(), now, 1_000, 1_000 + 3_600_000);
+        assert_eq!(long.expires_at, 1_000 + 300_000);
+        assert!(store.current(now + CODE_LIFE).is_none());
     }
 
     #[test]

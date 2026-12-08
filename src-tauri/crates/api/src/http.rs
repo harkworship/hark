@@ -250,6 +250,11 @@ async fn control_handler(
     auth: Authed,
     Json(command): Json<RemoteCommand>,
 ) -> Response {
+    // The body can take a while to arrive. If Disconnect all changed the key
+    // meanwhile, this phone is no longer signed in and its command must not run.
+    if !Arc::ptr_eq(&auth.key, &hub.key_now()) {
+        return error_body(StatusCode::UNAUTHORIZED, "wrong_key");
+    }
     respond(hub.control(auth.role, &command))
 }
 
@@ -748,6 +753,35 @@ mod tests {
 
         assert!(response.contains("503"), "Expected 503, got: {response}");
         assert_eq!(sink.command_count(), 0, "Show must not run after Remote is off");
+    }
+
+    #[tokio::test]
+    async fn a_command_in_flight_when_disconnect_all_runs_is_refused_as_wrong_key() {
+        let sink = Arc::new(MockSink::new());
+        let result = start(sink.clone(), new_shared_status()).await;
+        let port = result.bound_port;
+        let hub = result.handle.hub();
+
+        // A phone with the old key sends Show, but the body is still on its way.
+        let body = r#"{"command":"show"}"#;
+        let (head, tail) = body.split_at(5);
+        let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).await.expect("connect");
+        let request = format!(
+            "POST /api/v1/control HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Hark-Key: {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{head}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.expect("write");
+        hub.admitted.notified().await;
+
+        // Disconnect all changes the key. Then the rest of the body arrives.
+        hub.disconnect_all();
+        stream.write_all(tail.as_bytes()).await.expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.expect("read");
+
+        assert!(response.starts_with("HTTP/1.1 401 "), "Expected 401, got: {response}");
+        assert!(response.contains(r#"{"error":"wrong_key"}"#), "{response}");
+        assert_eq!(sink.command_count(), 0, "the old key's command must not run");
     }
 
     #[tokio::test]
