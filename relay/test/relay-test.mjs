@@ -320,7 +320,7 @@ async function main() {
   const ctl = got.find((m) => m.type === "control")
   check(
     "Hark saw control with role and body",
-    ctl?.role === "preacher" && ctl.body.command === "next",
+    ctl?.role === "preacher" && ctl.body.command === "next" && ctl.key_hash === sha(KEY),
     JSON.stringify(ctl),
   )
   ;[s, b] = await post(
@@ -380,6 +380,39 @@ async function main() {
   check("key message ends the event stream", ended)
   r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
   check("old key now 401", r.status === 401)
+
+  // A command whose body is still arriving when the key changes is refused,
+  // and Hark never sees it.
+  {
+    let finish
+    const slow = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"command":'))
+        finish = () => {
+          c.enqueue(new TextEncoder().encode('"next"}'))
+          c.close()
+        }
+      },
+    })
+    const seen = got.filter((m) => m.type === "control").length
+    const pending = fetch(BASE + "/api/v1/control", {
+      method: "POST",
+      headers: { ...hdr(), "x-hark-key": NEWKEY, "content-type": "application/json" },
+      body: slow,
+      duplex: "half",
+    })
+    await sleep(500)
+    back.ws.send(JSON.stringify({ type: "key", key_hash: sha(randomBytes(32).toString("hex")) }))
+    await sleep(300)
+    finish()
+    const res = await pending
+    const after = got.filter((m) => m.type === "control").length
+    check(
+      "key changed while the body was arriving -> 401, Hark never asked",
+      res.status === 401 && after === seen,
+      `${res.status} ${after - seen}`,
+    )
+  }
 
   // hello with a new key also ends streams
   const ev4 = await openEvents("operator")

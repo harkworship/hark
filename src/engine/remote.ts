@@ -482,11 +482,17 @@ async function syncRelayNow(): Promise<void> {
 /** A code with less than this left is replaced when Settings is looking at it. */
 const CODE_MIN_MS = 30_000
 
+/*
+ * The backend tells us every code change, in order, through `remote:code` and
+ * `remote:code_retired`. Those events are the only thing that sets the code.
+ * A request's reply only says whether it worked.
+ */
 let codeBusy = false
+/** A code event came in while a request was out, so look again when it ends. */
+let codeDirty = false
 /**
- * Goes up whenever the code changes by any route: a newer request, a code or
- * retirement from the backend, Disconnect all, the server stopping. A reply
- * from a request that started before that is out of date and is dropped.
+ * Goes up on every code event and when the server stops. A failed request
+ * only marks the code failed if nothing newer came in while it was out.
  */
 let codeGeneration = 0
 let codeTimer: ReturnType<typeof setTimeout> | undefined
@@ -509,43 +515,34 @@ function ensureCode(): void {
   }
   if (codeBusy) return
   codeBusy = true
-  const mine = ++codeGeneration
+  codeDirty = false
+  const mine = codeGeneration
   invoke<RemoteCode>("new_remote_code")
-    .then(
-      (made) => {
-        if (mine !== codeGeneration) return
-        if (made && typeof made.code === "string") useRemoteStore.setState({ code: made })
-      },
-      () => {
-        if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
-      },
-    )
+    .catch(() => {
+      if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
+    })
     .finally(() => {
       codeBusy = false
+      // Disconnect all or a retirement while this was out left no code.
+      if (codeDirty) ensureCode()
     })
 }
 
 /** Make a new code now, for the New code button. */
 export async function newRemoteCode(): Promise<void> {
-  const mine = ++codeGeneration
+  const mine = codeGeneration
   try {
-    const made = await invoke<RemoteCode>("new_remote_code")
-    if (mine !== codeGeneration) return
-    if (made && typeof made.code === "string")
-      useRemoteStore.setState({ code: made, codeHold: null })
+    await invoke<RemoteCode>("new_remote_code")
   } catch (e) {
-    if (mine !== codeGeneration) return
-    useRemoteStore.setState({ codeHold: "failed" })
+    if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
     notify.error("Hark couldn't make a new code", { detail: String(e) })
   }
 }
 
 /** Sign every phone out. They pair again with a new code. */
 export async function disconnectAllPhones(): Promise<void> {
-  codeGeneration += 1
   try {
     await invoke("remote_disconnect_all")
-    codeGeneration += 1
   } catch (e) {
     notify.error("Hark couldn't disconnect the phones", { detail: String(e) })
     return
@@ -675,7 +672,9 @@ export function startRemote(): () => void {
     }),
     on<RemoteCode | null>("remote:code", (code) => {
       codeGeneration += 1
-      useRemoteStore.setState({ code: code && typeof code.code === "string" ? code : null })
+      if (codeBusy) codeDirty = true
+      if (code && typeof code.code === "string") useRemoteStore.setState({ code, codeHold: null })
+      else useRemoteStore.setState({ code: null })
     }),
     on<RelayStatus & { url?: string; run?: number }>("remote:relay", ({ state, error, run }) => {
       // A late notice from a run that a newer one replaced says nothing true.

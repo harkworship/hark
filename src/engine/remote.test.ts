@@ -1287,52 +1287,77 @@ describe("remote v2", () => {
     stop()
   })
 
-  it("drops a code reply that a newer code, retirement or Disconnect all overtook", async () => {
+  it("shows the code the backend announced last, whatever order replies come back in", async () => {
     const { stop } = await running()
     const base = mockInvoke.getMockImplementation()!
-    const pending: Array<(code: { code: string; expiresAt: number }) => void> = []
+    const pending: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = []
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "new_remote_code"
+        ? new Promise((resolve, reject) => pending.push({ resolve, reject }))
+        : base(cmd, ...rest),
+    )
+    const code = (digits: string) => ({ code: digits, expiresAt: Date.now() + 300_000 })
+    const announce = (c: unknown) => handlers.get("remote:code")!({ payload: c })
+
+    // An automatic relay code lands while New code is out. The backend
+    // announces New code's last, so that's the one Settings shows.
+    const pressed = newRemoteCode()
+    announce(code("111111"))
+    announce(code("222222"))
+    pending[0]!.resolve(code("222222"))
+    await pressed
+    expect(useRemoteStore.getState().code?.code).toBe("222222")
+
+    // A reply on its own sets nothing.
+    const quiet = newRemoteCode()
+    pending[1]!.resolve(code("333333"))
+    await quiet
+    expect(useRemoteStore.getState().code?.code).toBe("222222")
+
+    // A failure that a newer code overtook doesn't mark the code failed.
+    const failing = newRemoteCode()
+    announce(code("444444"))
+    pending[2]!.reject("busy")
+    await failing
+    expect(useRemoteStore.getState()).toMatchObject({ code: { code: "444444" }, codeHold: null })
+
+    // A retirement holds, and a late reply doesn't undo it.
+    const late = newRemoteCode()
+    handlers.get("remote:code_retired")!({ payload: null })
+    pending[3]!.resolve(code("555555"))
+    await late
+    expect(useRemoteStore.getState()).toMatchObject({ code: null, codeHold: "guessing" })
+    stop()
+  })
+
+  it("makes a new code when Disconnect all lands while a refresh is out", async () => {
+    const { stop } = await running()
+    const base = mockInvoke.getMockImplementation()!
+    const pending: Array<(v: unknown) => void> = []
     mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
       cmd === "new_remote_code"
         ? new Promise((resolve) => pending.push(resolve))
         : base(cmd, ...rest),
     )
     const code = (digits: string) => ({ code: digits, expiresAt: Date.now() + 300_000 })
+    const announce = (c: unknown) => handlers.get("remote:code")!({ payload: c })
 
-    // Two requests: the second answers first and the first is late.
-    const older = newRemoteCode()
-    const newer = newRemoteCode()
-    pending[1]!(code("222222"))
-    await newer
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(pending).toHaveLength(1)
+
+    // The refresh made a code, then Disconnect all retired it before the reply.
+    announce(code("111111"))
+    announce(null)
     pending[0]!(code("111111"))
-    await older
+    await flush()
+    expect(pending).toHaveLength(2)
+    announce(code("222222"))
+    pending[1]!(code("222222"))
+    await flush()
     expect(useRemoteStore.getState().code?.code).toBe("222222")
-
-    // A code the backend announced beats a request still out.
-    const slow = newRemoteCode()
-    handlers.get("remote:code")!({ payload: code("333333") })
-    pending[2]!(code("444444"))
-    await slow
-    expect(useRemoteStore.getState().code?.code).toBe("333333")
-
-    // A retirement beats it too, and a late failure doesn't set the hold.
-    const late = newRemoteCode()
-    handlers.get("remote:code_retired")!({ payload: null })
-    pending[3]!(code("555555"))
-    await late
-    expect(useRemoteStore.getState().code).toBeNull()
-    expect(useRemoteStore.getState().codeHold).toBe("guessing")
-
-    // Disconnect all while a request is out.
-    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
-      cmd === "new_remote_code"
-        ? new Promise((resolve) => pending.push(resolve))
-        : base(cmd, ...rest),
-    )
-    const before = newRemoteCode()
-    await disconnectAllPhones()
-    pending[4]!(code("666666"))
-    await before
-    expect(useRemoteStore.getState().code).toBeNull()
+    expect(pending).toHaveLength(2)
+    useSettingsDialogStore.setState({ isOpen: false })
     stop()
   })
 
@@ -1571,11 +1596,12 @@ describe("remote v2", () => {
     expect(calls("new_remote_code")).toHaveLength(asked)
     expect(island.get().notice?.id).toBe("remote-code-retired")
 
-    mockInvoke.mockImplementation((cmd: string) =>
-      cmd === "new_remote_code"
-        ? Promise.resolve({ code: "111222", expiresAt: Date.now() + 300_000 })
-        : Promise.resolve(undefined),
-    )
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd !== "new_remote_code") return Promise.resolve(undefined)
+      const made = { code: "111222", expiresAt: Date.now() + 300_000 }
+      handlers.get("remote:code")!({ payload: made })
+      return Promise.resolve(made)
+    })
     await newRemoteCode()
     expect(useRemoteStore.getState()).toMatchObject({ code: { code: "111222" }, codeHold: null })
     useSettingsDialogStore.setState({ isOpen: false })

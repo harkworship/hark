@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::command::{RemoteCommand, Role};
 use crate::error::CommandError;
-use crate::hub::{sha256_hex, unix_ms, ClientCounts, Gate, Hub, Notice, RelayState, Reply, Via};
+use crate::hub::{sha256_hex, unix_ms, ClientCounts, Gate, Hub, RelayState, Reply, Via};
 use crate::pairing::CodeInfo;
 use crate::status::StatusSnapshot;
 
@@ -110,7 +110,15 @@ enum In {
     /// this computer's clock may not agree with the relay's.
     Code { id: Option<u64>, code: Option<String>, ttl_ms: Option<u64> },
     Pair { id: u64, code: String, client: String },
-    Control { id: u64, role: Option<Role>, body: Value },
+    /// `key_hash` is the hash of the key the phone sent, so Hark can refuse a
+    /// command whose key Disconnect all replaced while it was on its way.
+    Control {
+        id: u64,
+        role: Option<Role>,
+        body: Value,
+        #[serde(default)]
+        key_hash: Option<String>,
+    },
     Clients { preacher: u32, operator: u32 },
     Pong,
     #[serde(other)]
@@ -169,7 +177,10 @@ struct Target {
 }
 
 /// The answer to a control request from the relay.
-fn control_reply(hub: &Hub, gate: &Gate, role: Option<Role>, body: Value) -> Reply {
+fn control_reply(hub: &Hub, gate: &Gate, key_hash: Option<&str>, role: Option<Role>, body: Value) -> Reply {
+    if key_hash != Some(sha256_hex(&hub.key()).as_str()) {
+        return Reply { status: 401, body: json!({ "error": "wrong_key" }) };
+    }
     let Ok(command) = serde_json::from_value::<RemoteCommand>(body) else {
         return Reply { status: 422, body: json!({ "success": false, "error": "bad_command" }) };
     };
@@ -476,30 +487,21 @@ where
                     }
                     Some(In::Code { id, code, ttl_ms }) => {
                         let Some(reply) = id.and_then(|id| waiting.remove(&id)) else { continue };
+                        // Installing it tells the frontend, so a late answer still shows in Settings.
                         let installed = code.and_then(|code| {
                             relay_code = Some(code.clone());
                             hub.install_code(code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
                         });
-                        match reply {
-                            Some(reply) => {
-                                // The person gave up waiting, but the code is in use now, so Settings must show it.
-                                if let Err(Some(info)) = reply.send(installed) {
-                                    hub.notify(Notice::Code(Some(info)));
-                                }
-                            }
-                            None => {
-                                if let Some(info) = installed {
-                                    hub.notify(Notice::Code(Some(info)));
-                                }
-                            }
+                        if let Some(reply) = reply {
+                            let _ = reply.send(installed);
                         }
                     }
                     Some(In::Pair { id, code, client }) => {
                         let reply = pair_reply(hub, gate, &code, &client);
                         send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
                     }
-                    Some(In::Control { id, role, body }) => {
-                        let reply = control_reply(hub, gate, role, body);
+                    Some(In::Control { id, role, body, key_hash }) => {
+                        let reply = control_reply(hub, gate, key_hash.as_deref(), role, body);
                         send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
                     }
                     Some(In::Clients { preacher, operator }) => {
@@ -558,7 +560,7 @@ where
 mod tests {
     use super::*;
     use crate::command::{CommandSink, Source};
-    use crate::hub::Notify;
+    use crate::hub::{Notice, Notify};
     use crate::status::new_shared_status;
     use std::sync::Mutex;
     use tokio::net::TcpListener;
@@ -644,11 +646,11 @@ mod tests {
         );
         assert_eq!(
             parse_in(r#"{"type":"control","id":5,"role":"preacher","body":{"command":"next"}}"#),
-            Some(In::Control { id: 5, role: Some(Role::Preacher), body: json!({ "command": "next" }) })
+            Some(In::Control { id: 5, role: Some(Role::Preacher), body: json!({ "command": "next" }), key_hash: None })
         );
         assert_eq!(
-            parse_in(r#"{"type":"control","id":6,"role":null,"body":{"command":"hide"}}"#),
-            Some(In::Control { id: 6, role: None, body: json!({ "command": "hide" }) })
+            parse_in(r#"{"type":"control","id":6,"role":null,"body":{"command":"hide"},"key_hash":"ab"}"#),
+            Some(In::Control { id: 6, role: None, body: json!({ "command": "hide" }), key_hash: Some("ab".into()) })
         );
         assert_eq!(parse_in(r#"{"type":"clients","preacher":1,"operator":2}"#), Some(In::Clients { preacher: 1, operator: 2 }));
         assert_eq!(parse_in(r#"{"type":"from_the_future"}"#), Some(In::Unknown));
@@ -700,6 +702,16 @@ mod tests {
                 .expect("no error");
             if let Message::Text(text) = message {
                 return serde_json::from_str(text.as_str()).unwrap();
+            }
+        }
+    }
+
+    /// The next message that passes `want`, skipping the rest.
+    async fn next_until(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
+        loop {
+            let message = next_json(ws).await;
+            if want(&message) {
+                return message;
             }
         }
     }
@@ -770,15 +782,26 @@ mod tests {
         assert!(notices.lock().unwrap().contains(&Notice::Paired(Via::Relay)));
 
         // Control: the preacher's policy applies here as on the LAN.
-        say(&mut ws, json!({ "type": "control", "id": 3, "role": "preacher", "body": { "command": "blank" } })).await;
+        say(&mut ws, json!({ "type": "control", "id": 3, "role": "preacher", "body": { "command": "blank" } , "key_hash": sha256_hex(&hub.key()) })).await;
         let reply = next_json(&mut ws).await;
         assert_eq!(reply["status"], 403);
         assert_eq!(reply["body"], json!({ "success": false, "error": "not_allowed" }));
-        say(&mut ws, json!({ "type": "control", "id": 4, "role": "preacher", "body": { "command": "next" } })).await;
+        say(&mut ws, json!({ "type": "control", "id": 4, "role": "preacher", "body": { "command": "next" } , "key_hash": sha256_hex(&hub.key()) })).await;
         assert_eq!(next_json(&mut ws).await["status"], 200);
-        say(&mut ws, json!({ "type": "control", "id": 5, "role": null, "body": { "command": "opacity" } })).await;
+        say(&mut ws, json!({ "type": "control", "id": 5, "role": null, "body": { "command": "opacity" } , "key_hash": sha256_hex(&hub.key()) })).await;
         assert_eq!(next_json(&mut ws).await["status"], 422);
         assert_eq!(*sink.0.lock().unwrap(), [("remote:next".to_string(), Source::Preacher)]);
+
+        // A command signed with a key Disconnect all has since replaced is refused,
+        // and so is one with no key at all.
+        let old = sha256_hex(&hub.key());
+        hub.disconnect_all();
+        say(&mut ws, json!({ "type": "control", "id": 6, "role": "preacher", "body": { "command": "next" }, "key_hash": old })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply").await;
+        assert_eq!((reply["status"].clone(), reply["body"].clone()), (json!(401), json!({ "error": "wrong_key" })));
+        say(&mut ws, json!({ "type": "control", "id": 7, "role": "preacher", "body": { "command": "next" } })).await;
+        assert_eq!(next_until(&mut ws, |m| m["type"] == "reply").await["status"], 401);
+        assert_eq!(sink.0.lock().unwrap().len(), 1, "an old key's command ran");
 
         // Phones on the relay count with the LAN's.
         say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 2 })).await;
@@ -1041,12 +1064,12 @@ mod tests {
         next_json(&mut ws).await;
 
         // A command is already on its way when stop is called.
-        say(&mut ws, json!({ "type": "control", "id": 1, "role": null, "body": { "command": "next" } })).await;
+        say(&mut ws, json!({ "type": "control", "id": 1, "role": null, "body": { "command": "next" } , "key_hash": sha256_hex(&hub.key()) })).await;
         link.stop().await;
         let ran = sink.0.lock().unwrap().len();
         assert!(ran <= 1);
         let _ = ws
-            .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } }).to_string().into()))
+            .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } , "key_hash": sha256_hex(&hub.key()) }).to_string().into()))
             .await;
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(sink.0.lock().unwrap().len(), ran, "a command ran after stop");
@@ -1062,7 +1085,7 @@ mod tests {
         hub.shut_down();
         until("the link to end", || hub.relay_state() == RelayState::Off).await;
         let _ = ws
-            .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } }).to_string().into()))
+            .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } , "key_hash": sha256_hex(&hub.key()) }).to_string().into()))
             .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(sink.0.lock().unwrap().is_empty());

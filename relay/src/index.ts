@@ -344,14 +344,14 @@ export class HostRoom extends DurableObject<Env> {
     if (url.pathname === "/pair") return this.pair(req)
     if (this.isGone()) return json({ error: "wrong_key" }, 401)
     if (!this.ws) return json({ error: "hark_offline" }, 503)
-    const key = req.headers.get("x-hark-key") ?? ""
-    if (!HEX64_RE.test(this.keyHash) || !sameText(await sha256Hex(key), this.keyHash)) {
+    const keyHash = await sha256Hex(req.headers.get("x-hark-key") ?? "")
+    if (!HEX64_RE.test(this.keyHash) || !sameText(keyHash, this.keyHash)) {
       return json({ error: "wrong_key" }, 401)
     }
     if (badRole(req)) return json({ error: "wrong_role" }, 400)
     if (url.pathname === "/api/v1/status") return this.statusReply(roleOf(req))
     if (url.pathname === "/api/v1/events") return this.events(roleOf(req))
-    return this.control(req)
+    return this.control(req, keyHash)
   }
 
   // ---- Hark side
@@ -581,10 +581,13 @@ export class HostRoom extends DurableObject<Env> {
     return json(snap)
   }
 
-  private async control(req: Request): Promise<Response> {
+  // The body can arrive after Disconnect all has changed the key, so the key is
+  // checked again here, and Hark checks it once more against its own.
+  private async control(req: Request, keyHash: string): Promise<Response> {
     const body = await readBody(req)
     if (body instanceof Response) return body
-    const r = await this.ask({ type: "control", role: roleOf(req), body })
+    if (!sameText(keyHash, this.keyHash)) return json({ error: "wrong_key" }, 401)
+    const r = await this.ask({ type: "control", role: roleOf(req), body, key_hash: keyHash })
     if (!r)
       return this.ws
         ? json({ error: "hark_unreachable" }, 504)

@@ -251,7 +251,8 @@ impl Hub {
         self.code.borrow().clone().filter(|c| c.expires_at > unix_ms())
     }
 
-    /// Make a new code, replacing any current one. The relay hears of it.
+    /// Make a new code, replacing any current one. The relay and the frontend
+    /// hear of it.
     ///
     /// # Errors
     ///
@@ -260,9 +261,18 @@ impl Hub {
         if self.gate.run(|| ()).is_none() {
             return Err(CommandError::Server("Remote is off".into()));
         }
-        let info = self.codes.lock().unwrap_or_else(PoisonError::into_inner).issue(Instant::now(), unix_ms());
-        self.code.send_replace(Some(info.clone()));
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        let info = codes.issue(Instant::now(), unix_ms());
+        self.publish_code(Some(&info));
         Ok(info)
+    }
+
+    /// Tell the relay and the frontend the code changed. Callers hold the
+    /// codes lock, so the frontend hears every change in the order it happened
+    /// and the last code it hears is the one phones must type.
+    fn publish_code(&self, code: Option<&CodeInfo>) {
+        self.code.send_replace(code.cloned());
+        self.notify(Notice::Code(code.cloned()));
     }
 
     /// Use a code the relay made. Returns it with the time it has left, or an
@@ -275,21 +285,17 @@ impl Hub {
         if self.gate.run(|| ()).is_none() {
             return Err(CommandError::Server("Remote is off".into()));
         }
-        let info = self
-            .codes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .install(code, Instant::now(), unix_ms(), expires_unix_ms);
-        self.code.send_replace(Some(info.clone()));
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        let info = codes.install(code, Instant::now(), unix_ms(), expires_unix_ms);
+        self.publish_code(Some(&info));
         Ok(info)
     }
 
     /// Drop the code and say so. Does nothing when there is none.
     pub fn retire_code(&self) {
-        let had = self.codes.lock().unwrap_or_else(PoisonError::into_inner).retire();
-        if had {
-            self.code.send_replace(None);
-            self.notify(Notice::Code(None));
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        if codes.retire() {
+            self.publish_code(None);
         }
     }
 
@@ -299,15 +305,12 @@ impl Hub {
         let key = new_key();
         // `pair` reads the key under this same lock, so a phone that pairs
         // gets the old key with the old code, or fails. Never the new key.
-        let had = {
+        {
             let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
-            let had = codes.retire();
+            if codes.retire() {
+                self.publish_code(None);
+            }
             self.key.send_replace(Arc::from(key.as_str()));
-            had
-        };
-        if had {
-            self.code.send_replace(None);
-            self.notify(Notice::Code(None));
         }
         self.zero_clients();
         key
@@ -426,7 +429,13 @@ impl Hub {
         // while it swaps the key, so a phone never gets a key newer than its code.
         let Some((attempt, key)) = self.gate.run(|| {
             let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
-            (codes.attempt(Instant::now(), address, code), self.key())
+            let attempt = codes.attempt(Instant::now(), address, code);
+            // Told under the lock, so it can't land after a newer code.
+            if matches!(attempt, Attempt::Wrong { retired: true }) {
+                self.code.send_replace(None);
+                self.notify(Notice::CodeRetired);
+            }
+            (attempt, self.key())
         }) else {
             return Reply::off();
         };
@@ -439,8 +448,6 @@ impl Hub {
             Attempt::Wrong { retired } => {
                 if retired {
                     log::warn!("The pairing code was retired after too many wrong tries");
-                    self.code.send_replace(None);
-                    self.notify(Notice::CodeRetired);
                 }
                 Reply::new(401, json!({ "error": "wrong_code" }))
             }
@@ -565,12 +572,13 @@ mod tests {
     #[test]
     fn pairing_gives_the_key_and_says_so() {
         let (hub, _, notices) = hub();
-        let code = hub.new_code().unwrap().code;
+        let info = hub.new_code().unwrap();
+        let code = info.code.clone();
         let wrong = hub.pair("000000x", "1.1.1.1", Via::Lan);
         assert_eq!((wrong.status, wrong.body), (401, json!({ "error": "wrong_code" })));
         let ok = hub.pair(&code, "1.1.1.1", Via::Relay);
         assert_eq!((ok.status, ok.body), (200, json!({ "key": "k".repeat(64) })));
-        assert_eq!(*notices.lock().unwrap(), [Notice::Paired(Via::Relay)]);
+        assert_eq!(*notices.lock().unwrap(), [Notice::Code(Some(info)), Notice::Paired(Via::Relay)]);
     }
 
     #[test]
@@ -589,11 +597,12 @@ mod tests {
     #[test]
     fn twenty_wrong_codes_retire_it_and_the_frontend_hears() {
         let (hub, _, notices) = hub();
-        let code = hub.new_code().unwrap().code;
+        let info = hub.new_code().unwrap();
+        let code = info.code.clone();
         for i in 0..20 {
             hub.pair("not-it", &format!("10.0.0.{i}"), Via::Lan);
         }
-        assert_eq!(*notices.lock().unwrap(), [Notice::CodeRetired]);
+        assert_eq!(*notices.lock().unwrap(), [Notice::Code(Some(info)), Notice::CodeRetired]);
         assert!(hub.code().is_none());
         assert_eq!(hub.pair(&code, "10.5.5.5", Via::Lan).status, 401);
     }

@@ -617,11 +617,12 @@ mod tests {
         assert!(none.starts_with("HTTP/1.1 401 "), "{none}");
         assert!(none.contains(r#"{"error":"wrong_code"}"#), "{none}");
 
-        let code = hub.new_code().unwrap().code;
+        let info = hub.new_code().unwrap();
+        let code = info.code.clone();
         let ok = pair(&code).await;
         assert!(ok.starts_with("HTTP/1.1 200 "), "{ok}");
         assert!(ok.contains(&format!(r#"{{"key":"{KEY}"}}"#)), "{ok}");
-        assert_eq!(*notices.lock().unwrap(), [Notice::Paired(Via::Lan)]);
+        assert_eq!(*notices.lock().unwrap(), [Notice::Code(Some(info)), Notice::Paired(Via::Lan)]);
 
         // A good code clears the address's misses. Five wrong ones lock it.
         for _ in 0..5 {
