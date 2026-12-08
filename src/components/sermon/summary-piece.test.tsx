@@ -816,6 +816,7 @@ describe("an earlier summary in the piece", () => {
   const earlier = {
     id: "earlier-1",
     generation: null,
+    title: "",
     startedAt: new Date(2026, 10, 15, 10, 30).getTime(),
     paragraphs: ["Grace comes first.", "Then we answer it."],
     mine: [null, null],
