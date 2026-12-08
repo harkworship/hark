@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 /**
  * The tour card and the veil behind it. The desk dims except the part the
  * card is about, which keeps a white ring. The tour ends when the island has a
- * warning (see `tour.start`), so it never competes with fixing it.
+ * standing problem (see `tour.start`), so it never competes with fixing it.
  */
 export function Tour() {
   const steps = useTour((s) => s.steps)

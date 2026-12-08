@@ -572,7 +572,7 @@ describe("SettingsDialog", () => {
 })
 
 describe("Help", () => {
-  it("holds the tour back while the island has a warning, and says why", () => {
+  it("holds the tour back while the island has a problem, and says why", () => {
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
@@ -581,7 +581,7 @@ describe("Help", () => {
     open("help")
     expect(button("Start tour").disabled).toBe(true)
     expect(dialog().textContent).toContain(
-      "The tour can start once the warning on the island is dealt with.",
+      "The tour can start once the problem on the island is fixed.",
     )
     act(() => island.setScreenLost(null))
     expect(button("Start tour").disabled).toBe(false)
