@@ -372,6 +372,9 @@ function FinderList({
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
   const nothing = q !== "" && rows.length === 0 && !loading && !failed
+  // The empty state's buttons go away once pressed, so typing carries on in the field.
+  const focusField = () =>
+    document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
 
   return (
     <>
@@ -443,14 +446,28 @@ function FinderList({
           }
           className="min-h-0 overflow-y-auto"
         >
-          <Button
-            onClick={() => {
-              search.setQuery("")
-              document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
-            }}
-          >
-            Clear search
-          </Button>
+          {/* In one scope the words may still be somewhere else, so looking in All comes first. */}
+          <div className="flex flex-wrap justify-center gap-2">
+            {scope !== "all" && (
+              <Button
+                onClick={() => {
+                  search.setScope("all")
+                  focusField()
+                }}
+              >
+                Look in All
+              </Button>
+            )}
+            <Button
+              variant={scope === "all" ? "default" : "secondary"}
+              onClick={() => {
+                search.setQuery("")
+                focusField()
+              }}
+            >
+              Clear search
+            </Button>
+          </div>
         </EmptyState>
       )}
       <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">

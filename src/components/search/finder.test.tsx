@@ -1134,9 +1134,21 @@ describe("Finder", () => {
     )!
     await act(async () => (songs as HTMLElement).click())
     await type("xyzzy")
-    expect(document.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain(
       "This looked in Songs only. Check the spelling, or look in All.",
     )
+    const buttons = [...empty.querySelectorAll("button")]
+    expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["Look in All", "default"],
+      ["Clear search", "secondary"],
+    ])
+
+    await act(async () => buttons[0].click())
+    await settle()
+    expect(search.get().scope).toBe("all")
+    expect(search.get().query).toBe("xyzzy")
+    expect(document.activeElement).toBe(field())
   })
 })
 
