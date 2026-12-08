@@ -20,6 +20,7 @@ import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "
 import { setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
+import { playable } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -241,7 +242,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     endHold()
     endEnding()
     endedWhilePaused = false
-    v.src = next.src
+    v.src = playable(next.src)
     applied = null
     finished = false
     setProgress({ currentTime: 0, duration: 0 })

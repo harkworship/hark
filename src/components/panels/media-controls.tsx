@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { stickyPatch } from "@/lib/media-patch"
+import { playable } from "@/lib/playable"
 import { FrameControls } from "./frame-controls"
 import { useMediaStore } from "@/stores/media-store"
 import { notify } from "@/engine/notify"
@@ -379,7 +380,7 @@ function TrimControls({
     // Mount the hidden video anyway so the duration can load.
     return (
       <video
-        src={media.src}
+        src={playable(media.src)}
         muted
         preload="metadata"
         className="hidden"
@@ -397,7 +398,7 @@ function TrimControls({
   return (
     <div className="flex flex-col gap-1">
       <video
-        src={media.src}
+        src={playable(media.src)}
         muted
         preload="metadata"
         className="hidden"

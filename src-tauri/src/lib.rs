@@ -1,5 +1,7 @@
 mod commands;
 mod events;
+#[cfg(target_os = "linux")]
+mod media_http;
 mod memstats;
 mod quit;
 mod state;
@@ -27,17 +29,20 @@ pub fn run() {
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    let builder = tauri::Builder::default();
+    // The log plugin goes first so later plugins' setup can log.
+    let builder = tauri::Builder::default().plugin(
+        tauri_plugin_log::Builder::new()
+            .level(tauri_plugin_log::log::LevelFilter::Info)
+            .build(),
+    );
     // Quit saves first, like closing the window (see quit.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.menu(quit::menu);
+    // WebKitGTK can't play video from asset:, so serve media on loopback.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(media_http::plugin());
     builder
         .on_menu_event(quit::on_menu_event)
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(tauri_plugin_log::log::LevelFilter::Info)
-                .build(),
-        )
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())

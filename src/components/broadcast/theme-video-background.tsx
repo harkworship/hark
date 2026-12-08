@@ -2,6 +2,7 @@ import { useRef } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
 import { adjustOf, filterOf, focusOf, objectPosition, videoFilter } from "@/lib/background-adjust"
+import { playable } from "@/lib/playable"
 import { isLayerHidden } from "@/lib/verse-renderer"
 
 /**
@@ -52,7 +53,7 @@ export function ThemeVideoBackground({
   const player = (
     <video
       ref={videoRef}
-      src={convertFileSrc(video.path)}
+      src={playable(convertFileSrc(video.path))}
       autoPlay
       loop={useNativeLoop}
       muted={video.mute}

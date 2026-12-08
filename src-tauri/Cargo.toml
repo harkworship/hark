@@ -100,3 +100,10 @@ sysinfo = { version = "0.33", default-features = false, features = ["system", "n
 [target.'cfg(unix)'.dependencies]
 # getifaddrs, for the remote address when there is no default route.
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The loopback media server WebKitGTK plays video from (see media_http.rs).
+# All three are already in the tree through hark-api and reqwest.
+axum = "0.8"
+percent-encoding = "2"
+tokio-util = { version = "0.7", features = ["io"] }

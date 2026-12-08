@@ -31,6 +31,7 @@ import {
   textEffectStyle,
   vignetteBackground,
 } from "@/lib/element-look"
+import { playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 
 const NEWLINE = String.fromCharCode(10)
@@ -328,7 +329,7 @@ export const ElementContent = memo(function ElementContent({
     const src = el.path ? convertFileSrc(el.path) : (el.src ?? "")
     return (
       <video
-        src={src}
+        src={playable(src)}
         autoPlay
         loop={el.loop}
         muted={el.mute}
@@ -642,7 +643,7 @@ export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackgr
   if (!src) return null
   return (
     <video
-      src={src}
+      src={playable(src)}
       autoPlay
       loop={video.loop}
       muted={video.mute}
