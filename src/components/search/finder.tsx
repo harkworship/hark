@@ -42,7 +42,7 @@ import {
 } from "@/search/data"
 import { bookLabel, referenceText, versesBetween } from "@/search/reference"
 import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
-import { search, useSearch, type Scope } from "@/search/store"
+import { search, searchesByMeaning, useSearch, type Scope } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -372,6 +372,14 @@ function FinderList({
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
   const nothing = q !== "" && rows.length === 0 && !loading && !failed
+  // Where to look next: a narrowed scope widens to All, and All, which matches
+  // words only, hands a paraphrase to the Bible scope, which also looks by meaning.
+  const wider: { scope: Scope; label: string } | undefined =
+    scope !== "all"
+      ? { scope: "all", label: "Look in All" }
+      : searchesByMeaning(q)
+        ? { scope: "bible", label: "Look in the Bible" }
+        : undefined
   // The empty state's buttons go away once pressed, so typing carries on in the field.
   const focusField = () =>
     document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
@@ -440,26 +448,28 @@ function FinderList({
           object="found"
           title={`Nothing found for “${q}”`}
           detail={
-            scope === "all"
-              ? "Check the spelling or try another search."
-              : `This looked in ${scopeName} only. Check the spelling, or look in All.`
+            scope !== "all"
+              ? `This looked in ${scopeName} only. Check the spelling, or look in All.`
+              : wider
+                ? "All looks for these exact words. The Bible search also finds a verse by its meaning."
+                : "Check the spelling or try another search."
           }
           className="min-h-0 overflow-y-auto"
         >
-          {/* In one scope the words may still be somewhere else, so looking in All comes first. */}
+          {/* The search may still find it somewhere else, so looking there comes first. */}
           <div className="flex flex-wrap justify-center gap-2">
-            {scope !== "all" && (
+            {wider && (
               <Button
                 onClick={() => {
-                  search.setScope("all")
+                  search.setScope(wider.scope)
                   focusField()
                 }}
               >
-                Look in All
+                {wider.label}
               </Button>
             )}
             <Button
-              variant={scope === "all" ? "default" : "secondary"}
+              variant={wider ? "secondary" : "default"}
               onClick={() => {
                 search.setQuery("")
                 focusField()
