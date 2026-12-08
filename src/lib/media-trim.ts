@@ -1,3 +1,4 @@
+import { nativeLoopWorks } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 
 /**
@@ -12,9 +13,13 @@ export function trimStart(media: MediaItem): number {
   return media.inPoint ?? 0
 }
 
-/** Use the native `loop` attribute only when the clip isn't trimmed. */
+/**
+ * Use the native `loop` attribute only when the clip isn't trimmed and native
+ * looping plays the whole clip (see {@link nativeLoopWorks}). Otherwise the
+ * players wrap it on `ended` or at the out-point.
+ */
 export function nativeLoop(media: MediaItem): boolean {
-  return media.loop && (media.inPoint ?? 0) === 0 && media.outPoint == null
+  return media.loop && (media.inPoint ?? 0) === 0 && media.outPoint == null && nativeLoopWorks()
 }
 
 /** Seek to the in-point if playback is before it (e.g. on metadata load). */

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { formatRemaining } from "@/lib/countdown"
-import { playable } from "@/lib/playable"
+import { loopProps, playable } from "@/lib/playable"
 import type { BroadcastTheme, CountdownState } from "@/types"
 
 /**
@@ -65,7 +65,7 @@ export function CountdownView({
         <video
           src={playable(convertFileSrc(bgPath))}
           autoPlay
-          loop
+          {...loopProps(true)}
           muted
           playsInline
           style={{

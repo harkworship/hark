@@ -30,6 +30,16 @@ describe("media-trim", () => {
     expect(nativeLoop(video({ loop: true, outPoint: 8 }))).toBe(false)
   })
 
+  it("nativeLoop is off when videos come from the Linux loopback server", () => {
+    // WebKitGTK's native loop cuts the end off an HTTP clip, so the players wrap on `ended`.
+    vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
+    try {
+      expect(nativeLoop(video({ loop: true }))).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it("reachedOut triggers at/after the out point only when one is set", () => {
     const fakeEl = (t: number) => ({ currentTime: t }) as HTMLVideoElement
     expect(reachedOut(fakeEl(5), video())).toBe(false) // no outPoint

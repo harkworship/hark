@@ -31,7 +31,7 @@ import {
   textEffectStyle,
   vignetteBackground,
 } from "@/lib/element-look"
-import { playable } from "@/lib/playable"
+import { loopProps, playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 
 const NEWLINE = String.fromCharCode(10)
@@ -331,7 +331,7 @@ export const ElementContent = memo(function ElementContent({
       <video
         src={playable(src)}
         autoPlay
-        loop={el.loop}
+        {...loopProps(el.loop)}
         muted={el.mute}
         playsInline
         style={{ width: "100%", height: "100%", objectFit: el.fit === "stretch" ? "fill" : el.fit }}
@@ -645,7 +645,7 @@ export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackgr
     <video
       src={playable(src)}
       autoPlay
-      loop={video.loop}
+      {...loopProps(video.loop)}
       muted={video.mute}
       playsInline
       style={{
