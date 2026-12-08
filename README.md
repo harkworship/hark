@@ -92,7 +92,7 @@ The database, models and embeddings are gitignored.
 bun run tauri dev           # development build with hot reload
 bun run build:bible:starter # KJV + hymnals starter DB for installers
 bun run build:installer     # installer with starter DB, model and embeddings
-bun run build:appimage      # Linux AppImage, repacked without host libwayland
+bun run build:appimage      # Linux AppImage, repacked without the host-bound Wayland and PipeWire libraries
 ```
 
 The first Rust build takes several minutes. Later ones are incremental. `build:installer` and `build:appimage` pass `src-tauri/tauri.bundle.conf.json`, so plain `tauri dev` and `cargo test` don't require the downloaded model or embeddings on disk.

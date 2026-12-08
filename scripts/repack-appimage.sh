@@ -1,12 +1,15 @@
-#!/usr/bin/env bash
-# Strip bundled libwayland-{client,egl,server,cursor}.so* from a Linux AppImage
-# and repack it with appimagetool.
+# Strip host-bound libraries from a Linux AppImage and repack it with
+# appimagetool.
 #
-# Tauri's linuxdeploy bundles the build host's libwayland-* into the AppImage.
-# On newer distros running Wayland (such as Arch/Hyprland), mixing Ubuntu's
-# libwayland with the host's EGL/Mesa stack fails with EGL_BAD_PARAMETER and
-# leaves a blank window. Removing those four libraries lets the AppImage use
-# the host's Wayland libraries instead.
+# Tauri's linuxdeploy bundles the build host's copies of libraries that must
+# match what the user's system runs. Ubuntu's copies break newer distros such
+# as Arch:
+# - libwayland-{client,egl,server,cursor}: mixed with the host's EGL/Mesa
+#   stack they fail with EGL_BAD_PARAMETER and leave a blank window.
+# - libpipewire-0.3: the host's ALSA PipeWire plugin (the "default" mic) and
+#   libjack load against it, miss newer symbols and fail, so the mic can't
+#   open. The client library must match the PipeWire daemon anyway.
+# Removing them makes the AppImage use the host's copies.
 #
 # Usage: bash scripts/repack-appimage.sh [path/to/Hark.AppImage]
 set -euo pipefail
@@ -68,31 +71,30 @@ if [ ! -d "${root}/usr/lib" ]; then
   exit 1
 fi
 
-removed="$(
-  find "${root}/usr/lib" -maxdepth 2 \
-    \( -name 'libwayland-client.so*' \
-    -o -name 'libwayland-egl.so*' \
-    -o -name 'libwayland-server.so*' \
-    -o -name 'libwayland-cursor.so*' \) \
-    -print -delete
-)"
+patterns=(
+  'libwayland-client.so*'
+  'libwayland-egl.so*'
+  'libwayland-server.so*'
+  'libwayland-cursor.so*'
+  'libpipewire-0.3.so*'
+)
+match=()
+for pattern in "${patterns[@]}"; do
+  [ "${#match[@]}" -gt 0 ] && match+=(-o)
+  match+=(-name "$pattern")
+done
 
+removed="$(find "${root}/usr/lib" -maxdepth 2 \( "${match[@]}" \) -print -delete)"
 if [ -n "$removed" ]; then
-  echo "Removed bundled Wayland libraries:"
+  echo "Removed bundled host-bound libraries:"
   printf '%s\n' "$removed" | sed "s|^${root}/|  |"
 else
-  echo "No bundled libwayland-{client,egl,server,cursor} libraries found."
+  echo "No bundled host-bound libraries found."
 fi
 
-leftover="$(
-  find "${root}/usr/lib" -maxdepth 2 \
-    \( -name 'libwayland-client.so*' \
-    -o -name 'libwayland-egl.so*' \
-    -o -name 'libwayland-server.so*' \
-    -o -name 'libwayland-cursor.so*' \)
-)"
+leftover="$(find "${root}/usr/lib" -maxdepth 2 \( "${match[@]}" \))"
 if [ -n "$leftover" ]; then
-  echo "Failed to remove all bundled Wayland libraries:" >&2
+  echo "Failed to remove all bundled host-bound libraries:" >&2
   printf '  %s\n' "$leftover" >&2
   exit 1
 fi
