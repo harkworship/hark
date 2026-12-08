@@ -43,7 +43,15 @@ afterEach(async () => {
   document.body.innerHTML = ""
 })
 
-const status = () => document.querySelector('[role="status"]')!.textContent
+const status = () => document.getElementById("remote-status")!.textContent
+
+/** The pad settings sit in a row that starts shut. */
+function openPads() {
+  const row = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Control pads"),
+  )!
+  if (row.getAttribute("aria-expanded") !== "true") act(() => row.click())
+}
 
 it("says it is finding the phone address, not that there is no network, while the lookup runs", async () => {
   let reply: (a: {
@@ -71,8 +79,8 @@ it("says it is finding the phone address, not that there is no network, while th
     qrSvg: "<svg/>",
   })
   await settle()
-  expect(status()).toBe("On. Scan the code below to connect a phone.")
-  expect(document.body.textContent).toContain("http://192.168.1.20:8080/#key=abc")
+  expect(status()).toBe("On. No phones connected yet. Turns off when Hark closes.")
+  expect(document.body.textContent).toContain("192.168.1.20:8080")
 })
 
 it("says phones can't reach the computer when the lookup finds no network", async () => {
@@ -105,8 +113,9 @@ it("says it is finding the address for control pads while their lookup runs", as
   })
   stopRemote = startRemote()
   act(() => root.render(<RemoteSection />))
-  const padStatus = () => document.querySelectorAll('[role="status"]')[1].textContent
+  const padStatus = () => document.getElementById("osc-status")!.textContent
 
+  openPads()
   act(() => useSettingsStore.getState().setOscControl(true))
   await settle()
   expect(padStatus()).toBe("Finding the address…")
@@ -127,8 +136,9 @@ it("says control pads can't reach the computer when the lookup finds no network"
   })
   stopRemote = startRemote()
   act(() => root.render(<RemoteSection />))
-  const padStatus = () => document.querySelectorAll('[role="status"]')[1].textContent
+  const padStatus = () => document.getElementById("osc-status")!.textContent
 
+  openPads()
   act(() => useSettingsStore.getState().setOscControl(true))
   await settle()
   expect(padStatus()).toBe("On, but control pads can't reach this computer yet.")
@@ -267,12 +277,13 @@ it("ignores a click or key on the pad switch while its stop is unconfirmed, even
 
   rust.reachable = true
   const from = invoke.mock.calls.length
+  openPads()
   const toggle = document.getElementById("osc-control")!
   clickAndPress(toggle, () => expect(useSettingsStore.getState().oscControl).toBe(false))
   await settle()
   expect(serverCalls(from)).toEqual([])
   expect(rust.osc).toBe(true)
-  expect(document.querySelectorAll('[role="status"]')[1].textContent).toContain(
+  expect(document.getElementById("osc-status")!.textContent).toContain(
     "Hark ignores control pads, but couldn't stop listening for them",
   )
 })
@@ -291,16 +302,76 @@ it("says the copy failed when the clipboard refuses, and clears its timer on unm
   act(() => root.render(<RemoteSection />))
   act(() => useSettingsStore.getState().setRemoteControl(true))
   await settle()
-  const copy = () =>
-    [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Copy"))!
+  act(() => useRemoteStore.setState({ code: { code: "482917", expiresAt: Date.now() + 120_000 } }))
+  const copy = () => document.querySelector<HTMLElement>("button[title]")!
   await act(async () => copy().click())
   await settle()
-  expect(writeText).toHaveBeenCalledWith("http://x/#key=a")
-  expect(document.body.textContent).toContain("Couldn't copy")
-  expect(document.body.textContent).not.toContain("Copied")
+  expect(writeText).toHaveBeenCalledWith("482917")
+  expect(copy().getAttribute("aria-label")).toBe("Couldn't copy")
 
   const clear = vi.spyOn(window, "clearTimeout")
   act(() => root.unmount())
   expect(clear).toHaveBeenCalled()
   root = createRoot(document.body.appendChild(document.createElement("div")))
+})
+
+it("says why there is no code when Hark stopped it or couldn't make one", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address")
+      return Promise.resolve({ ip: "192.168.1.20", phoneUrl: "http://x/#key=a", qrSvg: null })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  expect(document.body.textContent).toContain("Making a code…")
+
+  act(() => useRemoteStore.setState({ codeHold: "guessing" }))
+  expect(document.body.textContent).toContain(
+    "Code stopped after too many wrong tries. Press New code.",
+  )
+  act(() => useRemoteStore.setState({ codeHold: "failed" }))
+  expect(document.body.textContent).toContain(
+    "Hark couldn't make a code. Press New code to try again.",
+  )
+})
+
+it("names the relay Hark uses, and says why it failed in one sentence", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address")
+      return Promise.resolve({
+        ip: "192.168.1.20",
+        phoneUrl: "http://x/#key=a",
+        qrSvg: null,
+        relayHost: "relay.example.dev",
+      })
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() => useSettingsStore.setState({ remoteRelay: true }))
+  act(() => useRemoteStore.setState({ relay: { state: "connecting" } }))
+  expect(document.body.textContent).toContain("Connecting to relay.example.dev…")
+
+  act(() =>
+    useRemoteStore.setState({
+      relay: {
+        state: "failed",
+        error: "The relay turned Hark away. Phones on the same Wi-Fi still work.",
+      },
+    }),
+  )
+  expect(document.getElementById("relay-status")!.textContent).toBe(
+    "The relay turned Hark away. Phones on the same Wi-Fi still work. Hark keeps trying.",
+  )
+
+  act(() => useRemoteStore.setState({ relay: { state: "connected" } }))
+  expect(document.body.textContent).toContain(
+    "Scan with your camera, or type the code at relay.example.dev",
+  )
 })

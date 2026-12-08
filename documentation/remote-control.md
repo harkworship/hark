@@ -1,25 +1,46 @@
 # Remote control
 
-Hark can take commands from other devices on the network: a Stream Deck through Bitfocus Companion, TouchOSC on a tablet, a lighting desk, or a script. It listens for OSC over UDP and has a small HTTP API. Both accept the same seven commands.
+Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk or a script. Phones use the page Hark serves and pair with a 6-digit code. Pads send OSC over UDP. Scripts use the HTTP API. Every command takes the same path as the operator's own keys and buttons, and nothing gets past Blank.
 
-## Turning it on
+## Phones and tablets
 
-Open Settings, then Remote Control. Each server has its own switch. The ports are fixed, and if one is taken Hark uses a free one and shows it there.
+Open Settings, then Remote control, and turn on Phone & tablet remote. Hark shows a QR code and a 6-digit code. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. Then pick a view:
 
-| Server | Default port | Protocol |
-|---|---|---|
-| OSC | 8000 | UDP |
-| HTTP | 8080 | TCP |
+- **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse unless the booth allows it with the two switches under the code.
+- **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule.
 
-Both listen on every network interface, so other machines on the network can reach them. HTTP status and control need a key, sent in the `X-Hark-Key` header. The key is the part after `#key=` in the phone address on the Remote Control page, and it changes each time the server turns on. OSC has no key: while it's on, anything on the network can send it commands. HTTP isn't encrypted either. Turn them on only for a network you trust, and block the ports at the firewall if the network is shared. [SECURITY.md](../.github/SECURITY.md) has more on this.
+The view can be changed from the menu on the phone at any time. A phone stays paired across reloads until Hark closes, the phone server is turned off, or someone presses Disconnect all.
 
-To reach Hark from another device, use the Hark computer's local IP address, such as `192.168.1.40`. You'll find it with `ipconfig` on Windows, or `ipconfig getifaddr en0` on a Mac. If the connection fails, allow the port through the firewall on the Hark computer.
+The code lives 5 minutes, and many phones can use one code while it lives. New code makes another and the old one stops working. Disconnect all drops every phone at once, retires the code and changes the QR.
 
-The Remote Control page logs the last 50 commands it received, which is the quickest way to check a controller is set up right.
+### Same Wi-Fi or anywhere
+
+With only the phone server on, phones must be on the same network as the Hark computer. Guest Wi-Fi often stops devices from seeing each other, and 5G never can.
+
+Turn on Work on mobile data & guest Wi-Fi to fix that. Hark then opens one outgoing connection to a relay at `remote.hark.app`, and phones reach Hark through it over HTTPS from any network. The QR switches to the relay link and the address under the code becomes `remote.hark.app`. If the relay can't be reached, the switch says so and phones on the same Wi-Fi keep working. The switch turns itself off each time Hark starts.
+
+The relay passes status and commands between the phones and Hark. Hark gives it only a hash of the session key, but phones send the key through it over HTTPS, so whoever runs the relay could read the key and the status while the service runs.
+
+A code typed at the relay is looked up among every Hark that has a code up at that moment, and wrong codes never reach Hark, so the relay keeps its own limits. Each address gets 10 wrong codes every 10 minutes (IPv6 counts per /64 network), and everyone together gets 100. Past the second limit nobody can pair through the relay until the 10 minutes are up, even with the right code. Phones already connected, and phones on the same Wi-Fi, carry on as normal.
+
+## Pads and scripts
+
+Open the Control pads & scripts row at the bottom of Settings > Remote control.
+
+| Server | Default port | Protocol | Key |
+|---|---|---|---|
+| OSC | 8000 | UDP | none |
+| HTTP | 8080 | TCP | `X-Hark-Key` |
+
+If a port is taken, Hark uses a free one and shows it. Both servers listen on every network interface. OSC has no key, so while it's on anything on the network can send it commands. HTTP isn't encrypted on the local network. Turn these on only on a network you trust. [SECURITY.md](../.github/SECURITY.md) has more.
+
+To reach Hark from another device, use the Hark computer's local IP address, such as `192.168.1.40`. Settings shows it, or run `ipconfig` on Windows or `ipconfig getifaddr en0` on a Mac. If the connection fails, allow the port through the firewall on the Hark computer.
+
+The same row lists the last 50 commands from phones, pads and scripts, and says which were refused and why. It's the quickest way to check a controller is set up right.
 
 ## Commands
 
-Every OSC address starts with `/hark/`.
+Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v1/control`.
 
 | Command | OSC | HTTP body | What it does |
 |---|---|---|---|
@@ -27,27 +48,58 @@ Every OSC address starts with `/hark/`.
 | prev | `/hark/prev` | `{"command":"prev"}` | Moves the room back one part. It stops at the first. |
 | show | `/hark/show` | `{"command":"show"}` | Puts what's in Preview on screen, like pressing Enter. |
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
+| blank | `/hark/blank` or `/hark/blank 1` | `{"command":"blank"}` or `{"command":"blank","value":true}` | With no value, toggles Blank. `true` blanks and `false` brings the same item back. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
 | theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
 | confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
+| cue_item | | `{"command":"cue_item","value":"<id>"}` | Puts a schedule item in Preview. The ids are in the status `schedule`. |
+| preview_heard | | `{"command":"preview_heard","value":"<id>"}` | Puts the heard card in Preview. |
+| show_heard | | `{"command":"show_heard","value":"<id>"}` | Puts the heard card on screen, like Show on the heard card. Preview stays as it is. |
 
-Command names are lower case. Commands that need an argument fail without one.
+Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, so they're HTTP only.
+
+Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item` and the heard commands do nothing while the screen is blanked. `show` does nothing with an empty Preview. A heard id that isn't the current card, or a schedule id that isn't in the schedule, is ignored.
 
 ### OSC arguments
 
 Controllers disagree about types, so Hark is lenient.
 
-- `on_air` takes a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
+- `on_air` and `blank` take a bool, the ints 0 or 1, a float (0.5 and above means true), or the strings `true`, `false`, `on`, `off`, `1` and `0`.
 - `confidence` takes a float from 0 to 1. An int above 1 is read as a percentage, so `80` means 0.8. Hark keeps the setting between 0.8 and 1, so anything lower sets 0.8.
 - `theme` takes a string. Ints and floats are turned into strings.
 
 ## HTTP API
 
-All paths start with `/api/v1`. Responses are JSON.
+All paths start with `/api/v1`. Responses are JSON in snake_case. There are no CORS headers.
+
+### Getting a key
+
+Every call except health and pair needs the session key in `X-Hark-Key`. A script gets it the way a phone does, by trading the current code:
+
+```bash
+curl -X POST http://192.168.1.40:8080/api/v1/pair \
+  -H "Content-Type: application/json" -d '{"code":"482917"}'
+```
+
+```json
+{ "key": "9f2c…" }
+```
+
+The key lasts until the phone server is turned off, Hark closes, or someone presses Disconnect all. After that every call gets `401 {"error":"wrong_key"}` and the script needs a new code.
+
+A wrong or expired code gets `401 {"error":"wrong_code"}`. Five wrong codes from one address lock it out for 60 seconds with `429 {"error":"too_many","retry_after":60}`. Twenty wrong codes against one code retire it, and Settings shows no code until someone presses New code.
+
+### Roles
+
+Phones send `X-Hark-Role: preacher` or `X-Hark-Role: operator`. A call with a key and no role header is a script. It can do everything an operator can and shows as "API" in the log.
+
+A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`. Any other role value gets `400 {"error":"wrong_role"}`.
+
+The role keeps a pastor from blanking the room by accident. It isn't security: anyone who has the key can claim to be an operator.
 
 ### GET /api/v1/health
 
-Tells you the server is up.
+No key. Tells you the server is up.
 
 ```json
 { "status": "ok", "service": "hark", "version": "0.1.0" }
@@ -55,23 +107,51 @@ Tells you the server is up.
 
 ### GET /api/v1/status
 
-What Hark is doing right now. The app sends a new snapshot whenever it changes. Needs the key.
+What Hark is doing right now, cut down for the caller's role.
 
 ```json
 {
+  "service": null,
+  "blanked": false,
   "on_air": true,
+  "live": { "kind": "verse", "title": "John 3:16", "text": "For God so loved the world…", "slide_index": null, "slide_count": null },
+  "next": { "kind": "verse", "title": "John 3:17", "text": "…", "slide_index": null, "slide_count": null },
+  "preview": null,
+  "can_show": false,
+  "heard": { "id": "h-12", "kind": "verse", "title": "Romans 8:28", "text": "…" },
+  "stage_message": "Two minutes",
+  "schedule": {
+    "items": [{ "id": "a1", "kind": "song", "title": "Opening hymn", "state": "on_screen" }],
+    "index": 0
+  },
+  "policy": { "preacher_heard": false, "preacher_blank": false },
   "active_theme": "Classic Dark",
   "live_verse": "John 3:16",
   "queue_length": 12,
-  "confidence_threshold": 0.8
+  "confidence_threshold": 0.8,
+  "role": "operator"
 }
 ```
 
-`live_verse` is the reference of what's on screen, or `null`. `queue_length` is the number of items in the schedule.
+- `live` is what the room sees. While blanked it still holds the item Blank will bring back.
+- `next` is what `next` would put on screen. `slide_index` is 0-based.
+- `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
+- `state` on a schedule row is `on_screen`, `preview` or `null`.
+- Text fields are cut to 280 characters.
+- A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses.
+- `active_theme`, `live_verse`, `queue_length` and `confidence_threshold` are kept from the first version of the API.
+
+### GET /api/v1/events
+
+The same snapshot as a server-sent event stream. Hark sends `event: status` with the snapshot at once and again on every change, and `: ping` every 15 seconds. The stream ends when the phone server stops or the key changes. Read it with `fetch` and a stream reader, since `EventSource` can't send the key header. While a stream with a role header is open it counts as a connected phone in Settings and the top bar.
+
+```bash
+curl -N http://192.168.1.40:8080/api/v1/events -H "X-Hark-Key: YOUR_KEY"
+```
 
 ### POST /api/v1/control
 
-Runs one command. Send the key in `X-Hark-Key` and a JSON body with `Content-Type: application/json`. A missing or wrong key gets 401.
+Runs one command. Send the key and a JSON body with `Content-Type: application/json`.
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
@@ -80,13 +160,7 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
   -d '{"command":"next"}'
 ```
 
-A command that went through returns 200:
-
-```json
-{ "success": true }
-```
-
-If Hark couldn't pass the command on, it returns 500 with `"success": false` and an `error` message. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type is rejected with a 4xx status before it reaches Hark. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error` message. If remote control was turned off while the request was arriving, it returns 503 with the error "Remote is off".
+A command Hark took returns `200 {"success":true}`. Taking it means Hark received it. If the app then refuses it, for example because the screen is blanked, the log says so. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type gets a 4xx. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error`. If remote control was turned off while the request was arriving, it returns 503 with "Remote is off".
 
 ## Setting up a controller
 
@@ -94,7 +168,7 @@ If Hark couldn't pass the command on, it returns 500 with `"success": false` and
 
 1. In [Companion](https://bitfocus.io/companion), add a connection using the Generic OSC module.
 2. Set the target host to the Hark computer's IP address, or `127.0.0.1` if Companion runs on the same machine, and the port to 8000.
-3. On each button, add an OSC "Send message without arguments" action with a path such as `/hark/next`, `/hark/prev`, `/hark/show` or `/hark/hide`.
+3. On each button, add an OSC "Send message without arguments" action with a path such as `/hark/next`, `/hark/prev`, `/hark/show` or `/hark/blank`.
 4. For on air, use a boolean or integer action with `/hark/on_air` and the value `1` or `0`.
 
 ### TouchOSC
@@ -125,10 +199,10 @@ from pythonosc.udp_client import SimpleUDPClient
 
 hark = SimpleUDPClient("192.168.1.40", 8000)
 hark.send_message("/hark/next", [])
-hark.send_message("/hark/on_air", True)
+hark.send_message("/hark/blank", True)
 ```
 
-Or over HTTP from anything that can make a request:
+Or over HTTP, after getting a key with the code:
 
 ```bash
 curl -X POST http://192.168.1.40:8080/api/v1/control \
@@ -139,11 +213,17 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## When it doesn't work
 
-- Check the Remote Control page says the server is running, and on which port. If the port was taken, Hark uses a free one instead and shows that port there. To get your own port back, close whatever is using it (`lsof -i :8000` on a Mac or Linux, `netstat -ano | findstr :8000` on Windows) and turn the server off and on.
+- If a phone says "That code didn't match", check the code in Settings. It changes every 5 minutes and after New code.
+- If a phone says "This phone was disconnected from Hark", someone pressed Disconnect all, or Hark or the phone server restarted. Enter the new code.
+- If a phone can't reach Hark on the same Wi-Fi, the network may keep devices apart. Turn on Work on mobile data & guest Wi-Fi and scan the new QR.
+- Check Settings says the server is running, and on which port. If the port was taken, Hark uses a free one and shows that one. To get yours back, close whatever is using it (`lsof -i :8000` on a Mac or Linux, `netstat -ano | findstr :8000` on Windows) and turn the server off and on.
 - Try from the Hark computer first, with `curl http://127.0.0.1:8080/api/v1/health`. If that works and another device can't connect, the firewall or the network is the problem.
-- Both devices must be on the same network. Guest Wi-Fi often blocks devices from seeing each other.
-- If commands show in the Remote Control page's list but nothing changes, check there's something in Preview for `show`, or something on screen for `next` and `prev`.
+- If commands show in the log but nothing changes, the log says why. Usually the screen is blanked, Preview is empty, or nothing is on screen for `next` and `prev`.
 
 ## How it's built
 
-The servers live in the `hark-api` crate (`src-tauri/crates/api`). OSC uses `rosc` on a blocking std UDP socket on its own thread, and HTTP uses axum. Turning OSC off sends the socket an empty loopback packet to wake it at once, and a 1 second read timeout covers a wake that never arrives. Both parse into the same `RemoteCommand` type, and each one reaches the app as a Tauri event (`remote:next`, `remote:theme` and so on). The app applies the command and pushes the status snapshot back to the HTTP server through the `update_remote_status` command whenever it changes.
+The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
+
+The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status, the current code and a hash of the key. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
+
+Hark pings the relay every 25 seconds. If either side hears nothing for about a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. Codes are sent with the time they have left, so a laptop clock that's wrong doesn't matter.

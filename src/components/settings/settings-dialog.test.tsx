@@ -349,7 +349,16 @@ describe("SettingsDialog", () => {
     expect(invoke).toHaveBeenCalledWith("set_active_translation", { translationId: 2 })
   })
 
+  /** The pad settings sit in a row that starts shut. */
+  const openPads = () =>
+    act(() =>
+      [...dialog().querySelectorAll("button")]
+        .find((b) => b.textContent?.startsWith("Control pads"))!
+        .click(),
+    )
+
   it("shows the phone address and the ports the servers got", () => {
+    useSettingsStore.setState({ remoteControl: true, oscControl: true })
     useRemoteStore.setState({
       servers: {
         ...SERVERS_OFF,
@@ -362,17 +371,17 @@ describe("SettingsDialog", () => {
       },
     })
     open("remote")
-    expect(dialog().textContent).toContain("http://192.168.1.20:51234/#key=abc")
-    expect(dialog().textContent).toContain("Phone or tablet · port 51234")
-    expect(dialog().textContent).toContain("use it only on a network you trust")
-    expect(dialog().textContent).toContain("192.168.1.20 · port 51235")
+    expect(dialog().textContent).toContain("192.168.1.20:51234")
     expect(dialog().textContent).toContain("Turns off when Hark closes.")
+    openPads()
+    expect(dialog().textContent).toContain("192.168.1.20 · port 51235")
   })
 
   it("gives control pads their own switch that says they use no key", () => {
     useSettingsStore.setState({ remoteControl: false, oscControl: false })
     useRemoteStore.setState({ servers: { ...SERVERS_OFF, ip: "192.168.1.20" } })
     open("remote")
+    openPads()
     expect(dialog().textContent).toContain(
       "Control pads use no key. While this is on, anything on this network can send Hark commands, not only your pad.",
     )
@@ -389,7 +398,7 @@ describe("SettingsDialog", () => {
 
   it("says a remote Confidence command covers hymns too", () => {
     open("remote")
-    act(() => button("What can remote devices control?").click())
+    openPads()
     expect(dialog().textContent).toContain(
       "Change how sure Hark must be that it heard a verse or hymn.",
     )
@@ -397,6 +406,7 @@ describe("SettingsDialog", () => {
 
   it("reads the control pad warning with its switch", () => {
     open("remote")
+    openPads()
     expect(descriptionOf(document.getElementById("osc-control")!)).toContain(
       "anything on this network can send Hark commands",
     )

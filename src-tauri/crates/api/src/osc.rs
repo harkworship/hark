@@ -6,13 +6,16 @@ use std::time::{Duration, Instant};
 use rosc::{OscPacket, OscMessage};
 
 use crate::coerce::parse_osc;
-use crate::command::CommandSink;
+use crate::command::{CommandSink, Source};
 use crate::error::CommandError;
 
 /// How long the listener sleeps in `recv` before it checks whether it should
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
+/// How deep bundles may nest. Real controllers send one level, so this only
+/// stops a crafted packet from recursing until the stack is gone.
+const MAX_BUNDLE_DEPTH: usize = 8;
 /// A stop slower than this most likely means the wake never arrived, or the
 /// command in hand was slow. Half the fallback, so a busy laptop's slow but
 /// delivered wake doesn't trip it.
@@ -171,7 +174,7 @@ where
                     }
                 };
 
-                handle_packet(&packet, &*sink, &thread_active);
+                handle_packet(&packet, &*sink, &thread_active, 0);
             }
 
             log::info!("OSC listener on {local} stopped");
@@ -203,15 +206,19 @@ fn wake_ip(ip: IpAddr) -> IpAddr {
 
 /// Handle an OSC packet. Bundles recurse into their messages, and stop as
 /// soon as remote is turned off, so a Show late in a bundle can't run after.
-fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool) {
+/// A bundle nested deeper than `MAX_BUNDLE_DEPTH` is dropped.
+fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool, depth: usize) {
     match packet {
         OscPacket::Message(msg) => handle_message(msg, sink),
+        OscPacket::Bundle(_) if depth >= MAX_BUNDLE_DEPTH => {
+            log::debug!("OSC bundle nested too deep, dropped");
+        }
         OscPacket::Bundle(bundle) => {
             for content in &bundle.content {
                 if !active.load(Ordering::SeqCst) {
                     return;
                 }
-                handle_packet(content, sink, active);
+                handle_packet(content, sink, active, depth + 1);
             }
         }
     }
@@ -221,7 +228,7 @@ fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
-            if let Err(e) = sink.send(&cmd) {
+            if let Err(e) = sink.send(&cmd, Source::Pad) {
                 log::warn!("OSC command {} failed: {e}", msg.addr);
             }
         }
@@ -253,7 +260,7 @@ mod tests {
     }
 
     impl CommandSink for MockSink {
-        fn emit(&self, event: &str, _payload: &str) -> Result<(), CommandError> {
+        fn emit(&self, event: &str, _payload: &str, _source: Source) -> Result<(), CommandError> {
             self.commands.lock().unwrap().push(event.to_string());
             Ok(())
         }
@@ -338,7 +345,7 @@ mod tests {
     }
 
     impl CommandSink for OffOnFirst {
-        fn emit(&self, _event: &str, _payload: &str) -> Result<(), CommandError> {
+        fn emit(&self, _event: &str, _payload: &str, _source: Source) -> Result<(), CommandError> {
             *self.sent.lock().unwrap() += 1;
             self.active.store(false, Ordering::SeqCst);
             Ok(())
@@ -354,7 +361,7 @@ mod tests {
             timetag: rosc::OscTime { seconds: 0, fractional: 1 },
             content: vec![next(), next(), next()],
         });
-        handle_packet(&bundle, &sink, &active);
+        handle_packet(&bundle, &sink, &active, 0);
         assert_eq!(*sink.sent.lock().unwrap(), 1);
     }
 
@@ -476,7 +483,36 @@ mod tests {
                 }),
             ],
         });
-        handle_packet(&bundle, &sink, &AtomicBool::new(true));
+        handle_packet(&bundle, &sink, &AtomicBool::new(true), 0);
+        assert_eq!(sink.command_count(), 2);
+    }
+
+    #[test]
+    fn a_bundle_nested_too_deep_is_dropped() {
+        let sink = MockSink::new();
+        let mut packet = OscPacket::Message(OscMessage { addr: "/hark/next".into(), args: vec![] });
+        let wrap = |inner| {
+            OscPacket::Bundle(rosc::OscBundle {
+                timetag: rosc::OscTime { seconds: 0, fractional: 1 },
+                content: vec![inner],
+            })
+        };
+        for _ in 0..MAX_BUNDLE_DEPTH {
+            packet = wrap(packet);
+        }
+        handle_packet(&packet, &sink, &AtomicBool::new(true), 0);
+        assert_eq!(sink.command_count(), 1, "the deepest allowed bundle still runs");
+        handle_packet(&wrap(packet), &sink, &AtomicBool::new(true), 0);
+        assert_eq!(sink.command_count(), 1, "one level deeper is dropped");
+    }
+
+    #[test]
+    fn handle_message_sets_blank_from_its_argument() {
+        let sink = MockSink::new();
+        let toggle = OscMessage { addr: "/hark/blank".into(), args: vec![] };
+        handle_message(&toggle, &sink);
+        let set = OscMessage { addr: "/hark/blank".into(), args: vec![rosc::OscType::Bool(true)] };
+        handle_message(&set, &sink);
         assert_eq!(sink.command_count(), 2);
     }
 }

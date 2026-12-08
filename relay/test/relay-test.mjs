@@ -1,0 +1,536 @@
+// Plays Hark and a phone against `wrangler dev --local`. Run: node relay-test.mjs [base]
+//
+// Start the relay with short limits so the waits fit in a minute (see README):
+//   npx wrangler dev --port 8830 --var HARK_SILENT_MS:12000 --var HARK_GONE_MS:8000 \
+//     --var HARK_DELETE_MS:15000 --var HARK_MISS_WINDOW_MS:30000
+// The last check uses up the relay's whole wrong-code budget, so run the suite
+// again only after the miss window (30 s here) has passed.
+import { createHash, randomBytes } from "node:crypto"
+
+const BASE = process.argv[2] ?? "http://127.0.0.1:8787"
+const sha = (s) => createHash("sha256").update(s).digest("hex")
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let failed = 0
+function check(name, ok, extra = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`)
+  if (!ok) failed++
+}
+
+const H = randomBytes(16).toString("hex")
+const TOKEN = randomBytes(32).toString("hex")
+const KEY = randomBytes(32).toString("hex")
+const CODE = String(100000 + Math.floor(Math.random() * 899999))
+const snap = (role, n) => ({ role, service: "Sunday", n })
+
+// ---- fake Hark
+const got = []
+const waiters = []
+function connectHark(host, token, keyHash) {
+  const ws = new WebSocket(`${BASE.replace("http", "ws")}/host?host=${host}`)
+  ws.addEventListener("message", (e) => {
+    const m = JSON.parse(e.data)
+    got.push(m)
+    for (const w of [...waiters])
+      if (w.test(m)) {
+        waiters.splice(waiters.indexOf(w), 1)
+        w.resolve(m)
+      }
+    if (m.type === "pair") {
+      ws.send(
+        JSON.stringify({
+          type: "reply",
+          id: m.id,
+          status: m.code === CODE ? 200 : 401,
+          body: m.code === CODE ? { key: KEY } : { error: "wrong_code" },
+        }),
+      )
+    }
+    if (m.type === "control") {
+      ws.send(JSON.stringify({ type: "reply", id: m.id, status: 200, body: { success: true } }))
+    }
+  })
+  // Like the real Hark, ping now and then so the relay sees the link is alive.
+  ws.addEventListener("open", () => {
+    const t = setInterval(() => ws.readyState === 1 && ws.send('{"type":"ping"}'), 2000)
+    ws.addEventListener("close", () => clearInterval(t))
+  })
+  const opened = new Promise((res, rej) => {
+    ws.addEventListener("open", res)
+    ws.addEventListener("error", rej)
+  })
+  const closed = new Promise((res) => ws.addEventListener("close", (e) => res(e.code)))
+  return {
+    ws,
+    opened,
+    closed,
+    hello: () => ws.send(JSON.stringify({ type: "hello", host, token, key_hash: keyHash })),
+  }
+}
+function waitFor(test, ms = 3000) {
+  const hit = got.find(test)
+  if (hit) return Promise.resolve(hit)
+  return new Promise((resolve, reject) => {
+    const w = { test, resolve }
+    waiters.push(w)
+    setTimeout(() => reject(new Error("timeout waiting for message")), ms).unref?.()
+  })
+}
+
+// ---- phone helpers
+const hdr = (extra = {}) => ({ "x-hark-host": H, "x-hark-key": KEY, ...extra })
+async function post(path, body, headers = {}) {
+  const r = await fetch(BASE + path, { method: "POST", headers, body: JSON.stringify(body) })
+  return [r.status, await r.json().catch(() => null)]
+}
+async function openEvents(role) {
+  const r = await fetch(BASE + "/api/v1/events", {
+    headers: hdr(role ? { "x-hark-role": role } : {}),
+  })
+  const reader = r.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ""
+  const events = []
+  const done = (async () => {
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ done: true }))
+      if (done) return
+      buf += dec.decode(value)
+      let i
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        events.push(buf.slice(0, i))
+        buf = buf.slice(i + 2)
+      }
+    }
+  })()
+  return { r, events, done, cancel: () => reader.cancel() }
+}
+
+async function main() {
+  // page and health
+  const page = await fetch(BASE + "/")
+  check(
+    "GET / is html, no-store",
+    page.status === 200 &&
+      page.headers.get("content-type").startsWith("text/html") &&
+      page.headers.get("cache-control") === "no-store" &&
+      page.headers.get("referrer-policy") === "no-referrer",
+  )
+  const health = await fetch(BASE + "/api/v1/health")
+  check("health ok", (await health.json()).status === "ok")
+  check("no CORS header", page.headers.get("access-control-allow-origin") === null)
+
+  // offline host
+  let [s, b] = await (async () => {
+    const r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+    return [r.status, await r.json()]
+  })()
+  check("status before host connects -> 503 hark_offline", s === 503 && b.error === "hark_offline")
+
+  // host connects
+  const hark = connectHark(H, TOKEN, sha(KEY))
+  await hark.opened
+  hark.hello()
+  await waitFor((m) => m.type === "ready")
+  check("hello -> ready", true)
+  hark.ws.send(
+    JSON.stringify({
+      type: "status",
+      preacher: snap("preacher", 1),
+      operator: snap("operator", 1),
+    }),
+  )
+  // The relay uses ttl_ms and its own clock, so an expires_at far in the past must not matter.
+  hark.ws.send(
+    JSON.stringify({ type: "code", code: CODE, ttl_ms: 300000, expires_at: Date.now() - 3600000 }),
+  )
+  await sleep(300)
+  check(
+    "ping -> pong",
+    await waitFor((m) => m.type === "pong", 4000).then(
+      () => true,
+      () => false,
+    ),
+  )
+
+  // second host tries the same code
+  const H2 = randomBytes(16).toString("hex")
+  const hark2 = connectHark(H2, TOKEN, sha(KEY))
+  await hark2.opened
+  hark2.hello()
+  await sleep(300)
+  hark2.ws.send(JSON.stringify({ type: "code", code: CODE, expires_at: Date.now() + 300000 }))
+  const taken = await new Promise((res) => {
+    hark2.ws.addEventListener("message", (e) => {
+      if (JSON.parse(e.data).type === "code_taken") res(true)
+    })
+    setTimeout(() => res(false), 2000)
+  })
+  check("same code from another host -> code_taken", taken)
+  hark2.ws.close()
+
+  // same host id, different token
+  const evil = connectHark(H, randomBytes(32).toString("hex"), sha(KEY))
+  await evil.opened
+  evil.hello()
+  const evilCode = await evil.closed
+  check("hello with different token closed 4001", evilCode === 4001, `code=${evilCode}`)
+
+  // pair
+  const phoneHdr = { "cf-connecting-ip": "203.0.113.5" }
+  ;[s, b] = await post("/api/v1/pair", { code: "000000" }, phoneHdr)
+  check("pair wrong code -> 401 wrong_code", s === 401 && b.error === "wrong_code")
+  ;[s, b] = await post("/api/v1/pair", { code: CODE }, phoneHdr)
+  check(
+    "pair right code -> 200 {key, host}",
+    s === 200 && b.key === KEY && b.host === H,
+    JSON.stringify(b).slice(0, 40),
+  )
+  const pairMsg = got.find((m) => m.type === "pair")
+  check(
+    "Hark saw pair with code and client",
+    pairMsg?.code === CODE && typeof pairMsg.client === "string",
+    JSON.stringify(pairMsg),
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: "x".repeat(5000) }, phoneHdr)
+  check("pair body over 4 KB -> 413", s === 413)
+
+  // keyed calls
+  let r = await fetch(BASE + "/api/v1/status", {
+    headers: { ...hdr(), "x-hark-key": "0".repeat(64) },
+  })
+  check(
+    "status with wrong key -> 401 wrong_key",
+    r.status === 401 && (await r.json()).error === "wrong_key",
+  )
+  r = await fetch(BASE + "/api/v1/status", { headers: { "x-hark-host": H } })
+  check("status with no key -> 401", r.status === 401)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr({ "x-hark-role": "preacher" }) })
+  b = await r.json()
+  check("status preacher snapshot", r.status === 200 && b.role === "preacher")
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  b = await r.json()
+  check("status no role -> operator snapshot", b.role === "operator")
+
+  // events
+  const ev = await openEvents("preacher")
+  check(
+    "events content type",
+    ev.r.headers.get("content-type") === "text/event-stream" &&
+      ev.r.headers.get("cache-control") === "no-store",
+  )
+  await sleep(300)
+  check(
+    "events sends status at once",
+    ev.events[0]?.startsWith("event: status") && ev.events[0].includes('"role":"preacher"'),
+    ev.events[0],
+  )
+  const ev2 = await openEvents("operator")
+  const ev3 = await openEvents(null)
+  await sleep(300)
+  hark.ws.send(
+    JSON.stringify({
+      type: "status",
+      preacher: snap("preacher", 2),
+      operator: snap("operator", 2),
+    }),
+  )
+  await sleep(400)
+  check("events gets the update", ev.events[1]?.includes('"n":2'), ev.events[1])
+  check(
+    "operator stream gets operator snapshot",
+    ev2.events[1]?.includes('"role":"operator"') && ev2.events[1].includes('"n":2'),
+  )
+  const clients = [...got].reverse().find((m) => m.type === "clients")
+  check(
+    "clients message counts roles only",
+    clients?.preacher === 1 && clients?.operator === 1,
+    JSON.stringify(clients),
+  )
+  ev3.cancel()
+  await sleep(300)
+  ev2.cancel()
+  // The runtime only notices a gone phone when the next ping write fails (up to 15 s).
+  for (let i = 0; i < 40; i++) {
+    const c = [...got].reverse().find((m) => m.type === "clients")
+    if (c.operator === 0) break
+    await sleep(1000)
+  }
+  const last = [...got].reverse().find((m) => m.type === "clients")
+  check(
+    "clients drops when a stream closes",
+    last?.preacher === 1 && last?.operator === 0,
+    JSON.stringify(last),
+  )
+
+  // control
+  ;[s, b] = await post("/api/v1/control", { command: "next" }, hdr({ "x-hark-role": "preacher" }))
+  check("control round trip", s === 200 && b.success === true)
+  const ctl = got.find((m) => m.type === "control")
+  check(
+    "Hark saw control with role and body",
+    ctl?.role === "preacher" && ctl.body.command === "next",
+    JSON.stringify(ctl),
+  )
+  ;[s, b] = await post(
+    "/api/v1/control",
+    { command: "next" },
+    { ...hdr(), "x-hark-key": "1".repeat(64) },
+  )
+  check("control wrong key -> 401", s === 401)
+
+  // host drops for a moment: streams stay, status 503, then it comes back
+  hark.ws.close()
+  await sleep(500)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  check(
+    "host closed -> status 503 hark_offline",
+    r.status === 503 && (await r.json()).error === "hark_offline",
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: CODE }, phoneHdr)
+  check("host closed -> its code is gone (401)", s === 401)
+  const back = connectHark(H, TOKEN, sha(KEY))
+  await back.opened
+  back.hello()
+  await sleep(500)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  check(
+    "host back with same token, status answers again",
+    r.status === 200 || (r.status === 503 && (await r.json()).error === "no_status"),
+    String(r.status),
+  )
+  const stillOpen = await Promise.race([ev.done.then(() => false), sleep(200).then(() => true)])
+  check("stream stayed open across host reconnect", stillOpen)
+
+  // key change ends streams
+  const NEWKEY = randomBytes(32).toString("hex")
+  back.ws.send(JSON.stringify({ type: "key", key_hash: sha(NEWKEY) }))
+  await Promise.race([ev.done, sleep(2000)])
+  const ended = await Promise.race([ev.done.then(() => true), sleep(1000).then(() => false)])
+  check("key message ends the event stream", ended)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  check("old key now 401", r.status === 401)
+
+  // hello with a new key also ends streams
+  const ev4 = await openEvents("operator")
+  await sleep(200)
+  back.ws.send(JSON.stringify({ type: "hello", host: H, token: TOKEN, key_hash: sha(KEY) }))
+  // (a second hello on a live socket is ignored; reconnect for the real case)
+  back.ws.close()
+  await sleep(300)
+  const again = connectHark(H, TOKEN, sha(KEY))
+  await again.opened
+  again.hello()
+  const ended2 = await Promise.race([ev4.done.then(() => true), sleep(2000).then(() => false)])
+  check("new hello with a new key ends streams", ended2)
+
+  // host stays away: after 5 s the streams end, so phones stop showing a frozen status
+  const ev5 = await openEvents("preacher")
+  await sleep(200)
+  again.ws.close()
+  const early = await Promise.race([ev5.done.then(() => true), sleep(3000).then(() => false)])
+  check("host gone 3 s -> stream still open", !early)
+  const late = await Promise.race([ev5.done.then(() => true), sleep(4000).then(() => false)])
+  check("host gone over 5 s -> stream ended", late)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
+  check("host gone -> status 503 hark_offline", r.status === 503)
+
+  // rate limit: 10 misses then 429
+  const ip = "198.51.100." + (1 + Math.floor(Math.random() * 250))
+  const codes = []
+  for (let i = 0; i < 11; i++)
+    codes.push(
+      (await post("/api/v1/pair", { code: "99999" + (i % 10) }, { "cf-connecting-ip": ip }))[0],
+    )
+  check(
+    "10 wrong codes -> 401, the 11th -> 429",
+    codes.slice(0, 10).every((c) => c === 401) && codes[10] === 429,
+    codes.join(","),
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: CODE }, { "cf-connecting-ip": ip })
+  check(
+    "429 body has retry_after",
+    s === 429 && b.error === "too_many" && b.retry_after > 0 && b.retry_after <= 600,
+    JSON.stringify(b),
+  )
+  ;[s] = await post(
+    "/api/v1/pair",
+    { code: "000000" },
+    { "cf-connecting-ip": "203.0.113." + (1 + Math.floor(Math.random() * 250)) },
+  )
+  check("another IP is not limited", s === 401)
+
+  // 504 when Hark does not answer: a host that never replies
+  const H3 = randomBytes(16).toString("hex")
+  const mute = connectHark(H3, TOKEN, sha(KEY))
+  await mute.opened
+  mute.ws.addEventListener("message", (e) => e.stopImmediatePropagation?.())
+  // swap in a socket that ignores pair: simplest is a real silent client
+  mute.ws.close()
+  const silent = new WebSocket(`${BASE.replace("http", "ws")}/host?host=${H3}`)
+  await new Promise((r) => silent.addEventListener("open", r))
+  silent.send(JSON.stringify({ type: "hello", host: H3, token: TOKEN, key_hash: sha(KEY) }))
+  await sleep(300)
+  const code3 = "314159"
+  silent.send(JSON.stringify({ type: "code", code: code3, expires_at: Date.now() + 300000 }))
+  await sleep(300)
+  const t0 = Date.now()
+  ;[s, b] = await post("/api/v1/pair", { code: code3 }, { "cf-connecting-ip": "192.0.2.9" })
+  check(
+    "silent Hark -> 504 hark_unreachable after ~10 s",
+    s === 504 && b.error === "hark_unreachable" && Date.now() - t0 >= 9500,
+    `${Date.now() - t0}ms`,
+  )
+  const silentClosed = new Promise((res) => silent.addEventListener("close", (e) => res(e.code)))
+  const silentCode = await Promise.race([silentClosed, sleep(10000).then(() => "open")])
+  check(
+    "Hark silent past the limit -> relay closes its socket (4006)",
+    silentCode === 4006,
+    String(silentCode),
+  )
+  again.ws.close()
+
+  // IPv6 misses count per /64
+  const p64 = "2001:db8:" + Math.floor(Math.random() * 65535).toString(16) + ":1"
+  const v6 = []
+  for (let i = 0; i < 11; i++)
+    v6.push(
+      (
+        await post(
+          "/api/v1/pair",
+          { code: "88888" + (i % 10) },
+          { "cf-connecting-ip": `${p64}::${i + 1}` },
+        )
+      )[0],
+    )
+  check(
+    "IPv6: 10 misses from one /64 -> 401, the 11th from another address in it -> 429",
+    v6.slice(0, 10).every((c) => c === 401) && v6[10] === 429,
+    v6.join(","),
+  )
+  ;[s] = await post(
+    "/api/v1/pair",
+    { code: "000000" },
+    { "cf-connecting-ip": "2001:db8:ffff:2::1" },
+  )
+  check("IPv6: another /64 is not limited", s === 401)
+  ;[s] = await post("/api/v1/pair", { code: "000000" }, { "cf-connecting-ip": `${p64}:0:0:0:0:9` })
+  check("IPv6: the same /64 written in full is limited too", s === 429)
+
+  // bye: phones are ended at once and told to pair again
+  const H5 = randomBytes(16).toString("hex")
+  const KEY5 = randomBytes(32).toString("hex")
+  const CODE5 = "424242"
+  const h5 = connectHark(H5, TOKEN, sha(KEY5))
+  await h5.opened
+  h5.hello()
+  await waitFor((m) => m.type === "ready")
+  h5.ws.send(
+    JSON.stringify({
+      type: "status",
+      preacher: snap("preacher", 1),
+      operator: snap("operator", 1),
+    }),
+  )
+  h5.ws.send(JSON.stringify({ type: "code", code: CODE5, ttl_ms: 60000 }))
+  await sleep(300)
+  const h5hdr = { "x-hark-host": H5, "x-hark-key": KEY5 }
+  const ev5b = await fetch(BASE + "/api/v1/events", {
+    headers: { ...h5hdr, "x-hark-role": "operator" },
+  })
+  const reader5 = ev5b.body.getReader()
+  await reader5.read()
+  h5.ws.send('{"type":"bye"}')
+  const endedAtOnce = await Promise.race([
+    (async () => {
+      for (;;) if ((await reader5.read().catch(() => ({ done: true }))).done) return true
+    })(),
+    sleep(2000).then(() => false),
+  ])
+  check("bye ends the phone streams at once", endedAtOnce)
+  r = await fetch(BASE + "/api/v1/status", { headers: h5hdr })
+  check(
+    "after bye, status -> 401 wrong_key",
+    r.status === 401 && (await r.json()).error === "wrong_key",
+  )
+  ;[s, b] = await post("/api/v1/control", { command: "next" }, h5hdr)
+  check("after bye, control -> 401", s === 401)
+  ;[s] = await post("/api/v1/pair", { code: CODE5 }, { "cf-connecting-ip": "192.0.2.77" })
+  check("after bye, its code is gone", s === 401)
+  const h5b = connectHark(H5, TOKEN, sha(KEY5))
+  await h5b.opened
+  h5b.hello()
+  check("after bye, the host id refuses a new hello (4005)", (await h5b.closed) === 4005)
+
+  // Gone without bye: 503 first, then 401 after the gone limit, then deleted for good
+  const H6 = randomBytes(16).toString("hex")
+  const KEY6 = randomBytes(32).toString("hex")
+  const h6 = connectHark(H6, TOKEN, sha(KEY6))
+  await h6.opened
+  h6.hello()
+  await sleep(500)
+  h6.ws.close()
+  await sleep(6000)
+  const h6hdr = { "x-hark-host": H6, "x-hark-key": KEY6 }
+  r = await fetch(BASE + "/api/v1/status", { headers: h6hdr })
+  check(
+    "gone without bye, a while -> 503 hark_offline",
+    r.status === 503 && (await r.json()).error === "hark_offline",
+  )
+  await sleep(3500)
+  r = await fetch(BASE + "/api/v1/status", { headers: h6hdr })
+  check(
+    "gone past the limit -> 401 wrong_key",
+    r.status === 401 && (await r.json()).error === "wrong_key",
+  )
+  await sleep(7000)
+  const h6b = connectHark(H6, TOKEN, sha(KEY6))
+  await h6b.opened
+  h6b.hello()
+  check(
+    "gone past the delete time -> state deleted, host id refused (4005)",
+    (await h6b.closed) === 4005,
+  )
+
+  // Last: the directory-wide budget. It uses up every phone's tries for the miss window.
+  const H7 = randomBytes(16).toString("hex")
+  const h7 = connectHark(H7, TOKEN, sha(KEY))
+  await h7.opened
+  h7.hello()
+  await sleep(500)
+  h7.ws.send(JSON.stringify({ type: "code", code: "271828", ttl_ms: 120000 }))
+  await sleep(300)
+  let tripped = -1
+  for (let i = 0; i < 250 && tripped < 0; i++)
+    if (
+      (
+        await post(
+          "/api/v1/pair",
+          { code: "000001" },
+          { "cf-connecting-ip": `10.${i >> 8}.${i & 255}.1` },
+        )
+      )[0] === 429
+    )
+      tripped = i
+  check(
+    "many addresses, one wrong code each -> 429 after about 100 misses",
+    tripped > 50 && tripped <= 110,
+    String(tripped),
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: "271828" }, { "cf-connecting-ip": "172.16.9.9" })
+  check(
+    "over the budget, even the right code from a new address -> 429 with retry_after",
+    s === 429 && b.error === "too_many" && b.retry_after > 0 && b.retry_after <= 30,
+    JSON.stringify(b),
+  )
+  h7.ws.close()
+}
+
+main()
+  .catch((e) => {
+    console.log("ERROR", e)
+    failed++
+  })
+  .finally(() => {
+    console.log(failed ? `\n${failed} FAILED` : "\nALL PASSED")
+    process.exit(failed ? 1 : 0)
+  })

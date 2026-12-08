@@ -1,0 +1,272 @@
+import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
+import { isHeld, isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
+import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
+import { island } from "./island"
+
+/**
+ * What a phone sees: the snapshot Hark pushes to the backend, which filters it
+ * per role. The shape is fixed by the Remote v2 contract, in snake_case.
+ */
+
+export type RemoteKind = "verse" | "song" | "hymn" | "slide" | "media" | "countdown" | "other"
+
+export interface RemoteItem {
+  kind: RemoteKind
+  title: string
+  text: string | null
+  /** 0-based. */
+  slide_index: number | null
+  slide_count: number | null
+}
+
+export interface RemoteHeard {
+  id: string
+  kind: "verse" | "hymn" | "song"
+  title: string
+  text: string | null
+}
+
+export interface RemoteRow {
+  id: string
+  kind: RemoteKind
+  title: string
+  state: "on_screen" | "preview" | null
+}
+
+export interface RemoteSnapshot {
+  service: string | null
+  blanked: boolean
+  on_air: boolean
+  live: RemoteItem | null
+  next: RemoteItem | null
+  preview: RemoteItem | null
+  can_show: boolean
+  heard: RemoteHeard | null
+  stage_message: string | null
+  schedule: { items: RemoteRow[]; index: number | null } | null
+  policy: { preacher_heard: boolean; preacher_blank: boolean }
+  active_theme: string | null
+  live_verse: string | null
+  queue_length: number
+  confidence_threshold: number
+}
+
+/** A long passage must not bloat every push. */
+const MAX_TEXT = 280
+
+function trim(text: string): string {
+  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1).trimEnd()}…` : text
+}
+
+const orNull = (text: string): string | null => (text.trim() === "" ? null : trim(text))
+
+type BroadcastNow = ReturnType<typeof useBroadcastStore.getState>
+
+/** The screens are dark and Blank holds something to bring back. */
+export function isBlanked(b: BroadcastNow): boolean {
+  return !isOnAir(b) && isHeld(b)
+}
+
+/** Preview holds something Show could put on screen. */
+export function previewHolds(b: BroadcastNow): boolean {
+  return b.preview !== null || b.previewMedia !== null || b.previewSlide !== null
+}
+
+interface Frame {
+  verse: VerseRenderData | null
+  media: MediaItem | null
+  slide: Slide | null
+  countdown: CountdownState | null
+  source: string | null
+}
+
+/** What the room sees, or while Blank is on, what Blank holds. */
+function onScreenFrame(b: BroadcastNow): Frame | null {
+  if (isOnAir(b)) {
+    return {
+      verse: b.program,
+      media: b.programMedia,
+      slide: b.programSlide,
+      countdown: b.programCountdown,
+      source: b.programSource,
+    }
+  }
+  if (isHeld(b)) {
+    return {
+      verse: b.preBlackProgram,
+      media: b.preBlackMedia,
+      slide: b.preBlackSlide,
+      countdown: b.preBlackCountdown,
+      source: b.preBlackSource,
+    }
+  }
+  return null
+}
+
+const joinSegments = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
+
+function slideText(slide: Slide): string {
+  return slide.elements.flatMap((e) => (e.type === "text" && e.text ? [e.text] : [])).join("   ")
+}
+
+/** How many slides an item has, for "3 of 8". Single-slide items say nothing. */
+function placed(
+  kind: RemoteKind,
+  sched: ScheduleItem | null,
+  index: number,
+): Pick<RemoteItem, "slide_index" | "slide_count"> {
+  const none = { slide_index: null, slide_count: null }
+  if (!sched || kind === "media" || kind === "countdown" || kind === "other") return none
+  const count = itemSlides(sched).length
+  if (count === 0 || (kind === "verse" && count < 2)) return none
+  return { slide_index: index, slide_count: count }
+}
+
+/** An item as a phone shows it. `sched` is the schedule item the frame came from, if any. */
+function itemOf(f: Frame, sched: ScheduleItem | null, index: number): RemoteItem | null {
+  let kind: RemoteKind
+  let title: string
+  let text: string | null
+  if (f.countdown) {
+    kind = "countdown"
+    title = "Countdown"
+    text = orNull(f.countdown.message)
+  } else if (f.slide) {
+    kind = "slide"
+    title = sched?.kind === "presentation" ? sched.title : "Slide"
+    text = orNull(slideText(f.slide))
+  } else if (f.media && !(f.verse && f.verse.segments.length > 0)) {
+    kind = "media"
+    title = f.media.name
+    text = null
+  } else if (f.verse) {
+    const song = f.verse.song
+    kind = song ? (song.number !== null ? "hymn" : "song") : "verse"
+    title = song ? song.title : f.verse.reference
+    text = orNull(joinSegments(f.verse.segments))
+  } else {
+    return null
+  }
+  return { kind, title: trim(title), text, ...placed(kind, sched, index) }
+}
+
+/** The kind a schedule item shows as. */
+function kindOf(item: ScheduleItem): RemoteKind {
+  switch (item.kind) {
+    case "scripture":
+      return "verse"
+    case "song":
+      return item.number !== null ? "hymn" : "song"
+    case "media":
+      return "media"
+    case "presentation":
+      return "slide"
+    default:
+      return "other"
+  }
+}
+
+function titleOf(item: ScheduleItem): string {
+  switch (item.kind) {
+    case "scripture":
+      return item.reference
+    case "media":
+      return item.media.name
+    default:
+      return item.title
+  }
+}
+
+function nextItem(): RemoteItem | null {
+  const t = computeNextTarget()
+  if (!t) return null
+  const kind = kindOf(t.item)
+  const text = t.slide.slide ? slideText(t.slide.slide) : joinSegments(t.slide.render.segments)
+  return {
+    kind,
+    title: trim(titleOf(t.item)),
+    text: kind === "media" ? null : orNull(text),
+    ...placed(kind, t.item, t.index),
+  }
+}
+
+function heardCard(): RemoteHeard | null {
+  const { heard, page } = island.get()
+  const card = heard[page]
+  if (!card) return null
+  return {
+    id: card.key,
+    kind: card.kind,
+    title: trim(card.title),
+    text: orNull(card.text),
+  }
+}
+
+/** The id of the heard card the island shows now, if any. */
+export function currentHeardId(): string | null {
+  const { heard, page } = island.get()
+  return heard[page]?.key ?? null
+}
+
+export function snapshot(): RemoteSnapshot {
+  const b = useBroadcastStore.getState()
+  const s = useScheduleStore.getState()
+  const settings = useSettingsStore.getState()
+  const onAir = isOnAir(b)
+  const blanked = isBlanked(b)
+
+  const frame = onScreenFrame(b)
+  const liveSched =
+    frame && s.liveItem && frame.source?.startsWith(`${s.liveItem.id}|`) ? s.liveItem : null
+  const live = frame ? itemOf(frame, liveSched, s.liveSlideIndex) : null
+  const preview = previewHolds(b)
+    ? itemOf(
+        {
+          verse: b.preview,
+          media: b.previewMedia,
+          slide: b.previewSlide,
+          countdown: null,
+          source: null,
+        },
+        s.cuedItem,
+        s.cuedIndex,
+      )
+    : null
+
+  const rows: RemoteRow[] = s.items.map((item) => ({
+    id: item.id,
+    kind: kindOf(item),
+    title: trim(titleOf(item)),
+    state: frame?.source?.startsWith(`${item.id}|`)
+      ? "on_screen"
+      : preview && s.cuedItem?.id === item.id
+        ? "preview"
+        : null,
+  }))
+  const at = rows.findIndex((r) => r.state === "on_screen")
+
+  const theme = pickThemeForKind(b.themes, b.scriptureThemeId, b.songThemeId, b.programKind)
+  return {
+    service: null,
+    blanked,
+    on_air: onAir,
+    live,
+    // Next does nothing with nothing on screen to step from.
+    next: onAir || blanked ? nextItem() : null,
+    preview,
+    can_show: preview !== null && !blanked,
+    heard: heardCard(),
+    stage_message: orNull(useStageStore.getState().message),
+    schedule: rows.length > 0 ? { items: rows, index: at === -1 ? null : at } : null,
+    policy: {
+      preacher_heard: settings.preacherCanShowHeard,
+      preacher_blank: settings.preacherCanBlank,
+    },
+    active_theme: theme?.name ?? null,
+    live_verse: b.program?.reference ?? null,
+    queue_length: s.items.length,
+    confidence_threshold: settings.confidenceThreshold,
+  }
+}

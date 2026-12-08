@@ -6,7 +6,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { formatRemaining } from "@/lib/countdown"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
-import type { MediaItem, Slide, TextElement } from "@/types"
+import type { MediaItem, ScheduleItem, ScheduleSlide, Slide, TextElement } from "@/types"
 
 /**
  * Control-window side of the stage display. Works out the next slide from the
@@ -38,23 +38,37 @@ export interface StageData {
 
 const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
 
+/** The slide Next would put on screen, with the item it belongs to and its place in it. */
+export interface NextTarget {
+  item: ScheduleItem
+  index: number
+  slide: ScheduleSlide
+}
+
 /** The slide after the live one. That is the next slide in the live item, or
  *  else the first slide of the next schedule item. */
-export function computeNext(): StageNext | null {
+export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
   const bs = useBroadcastStore.getState()
   const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
   const songTheme = bs.themes.find((t) => t.id === bs.songThemeId)
 
-  const slides = slidesForItem(currentItem(s.liveItem), theme, songTheme)
+  const live = currentItem(s.liveItem)
+  const slides = slidesForItem(live, theme, songTheme)
   const within = slides[s.liveSlideIndex + 1]
-  if (within) return { label: within.label, text: textOf(within.render.segments) }
+  if (within) return { item: live, index: s.liveSlideIndex + 1, slide: within }
 
   // Next skips a deck with every slide hidden, so the stage does too.
   const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
-  const first = idx >= 0 ? neighborWithSlides(s.items, idx, 1)?.slides[0] : undefined
-  return first ? { label: first.label, text: textOf(first.render.segments) } : null
+  const neighbor = idx >= 0 ? neighborWithSlides(s.items, idx, 1) : null
+  const first = neighbor?.slides[0]
+  return neighbor && first ? { item: neighbor.item, index: 0, slide: first } : null
+}
+
+export function computeNext(): StageNext | null {
+  const next = computeNextTarget()
+  return next ? { label: next.slide.label, text: textOf(next.slide.render.segments) } : null
 }
 
 let started = false

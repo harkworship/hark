@@ -8,6 +8,7 @@ import {
   PaletteIcon,
   PlusIcon,
   SettingsIcon,
+  SmartphoneIcon,
   SunIcon,
   TimerIcon,
   TimerOffIcon,
@@ -38,6 +39,7 @@ import { openSettings } from "@/lib/settings-dialog"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { useRemoteStore } from "@/stores/remote-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { ARIA_OFF, Island } from "./island"
@@ -126,6 +128,7 @@ export function TopBar() {
         ) : (
           <>
             <MoreMenu trigger={more} onCountdown={() => setCountdownOpen(true)} />
+            <RemoteButton />
             <BlankButton />
             <ScreensButton />
             <Button
@@ -169,6 +172,37 @@ const ON_CANVAS = "border-canvas-edge"
  * Screen readers still get the label.
  */
 const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
+
+/**
+ * While the phone server runs: a Glacier pill that opens Settings > Remote
+ * control, with the number of phones connected. Narrow, it is the icon alone
+ * with the count as a small badge on its top corner. It is never red, because
+ * it says nothing about what the room sees.
+ */
+function RemoteButton() {
+  const running = useRemoteStore((s) => s.servers.running)
+  const phones = useRemoteStore((s) => s.clients.preacher + s.clients.operator)
+  if (!running) return null
+  return (
+    <Button
+      variant="secondary"
+      className={cn(ON_CANVAS, NARROW_CIRCLE, "relative border-action")}
+      title={phones > 0 ? `Remote: ${phones} connected` : "Remote"}
+      onClick={() => openSettings("remote")}
+    >
+      <SmartphoneIcon className="text-action" />
+      <Label>Remote</Label>
+      {phones > 0 && (
+        <span
+          className="grid h-5 min-w-5 place-items-center rounded-full bg-action px-1 text-xs font-semibold text-on-action tabular-nums max-[1439px]:absolute max-[1439px]:-top-1.5 max-[1439px]:-right-1.5 max-[1439px]:h-[18px] max-[1439px]:min-w-[18px] max-[1439px]:ring-2 max-[1439px]:ring-canvas"
+          aria-label={`${phones} connected`}
+        >
+          {phones}
+        </span>
+      )}
+    </Button>
+  )
+}
 
 /**
  * Off, Blank keeps its dark fill and dims only its icon and label. ARIA_OFF's

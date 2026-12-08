@@ -1,12 +1,24 @@
 import { invoke } from "@tauri-apps/api/core"
 import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
-import { isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
-import { useRemoteStore, type RemoteServers } from "@/stores/remote-store"
+import { useStageStore } from "@/lib/stage-sync"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import {
+  NO_CLIENTS,
+  RELAY_OFF,
+  useRemoteStore,
+  type RelayStatus,
+  type RemoteClients,
+  type RemoteCode,
+  type RemoteServers,
+  type RemoteSource,
+} from "@/stores/remote-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
 import { NOT_RUNNING } from "./not-running"
 import { notify } from "./notify"
+import { currentHeardId, isBlanked, previewHolds, snapshot } from "./remote-snapshot"
 import { all, on } from "./tauri"
 
 /** OSC and HTTP payloads arrive as JSON strings or objects. */
@@ -24,39 +36,79 @@ function parse(raw: unknown): Record<string, unknown> {
 
 const broadcast = () => useBroadcastStore.getState()
 
-const commands: Record<string, (p: Record<string, unknown>) => void> = {
-  next: () => scheduleActions.liveAdvance(1),
-  prev: () => scheduleActions.liveAdvance(-1),
-  show: () => scheduleActions.commitLive(),
-  hide: () => broadcast().clearProgram(),
+/** Why a command was refused, in words the operator can read, or null when it ran. */
+type Refusal = string | null
+
+const BLANKED = "Screen is blanked"
+
+/** Run `act` unless Blank is on. */
+function unlessBlanked(act: () => void): Refusal {
+  if (isBlanked(broadcast())) return BLANKED
+  act()
+  return null
+}
+
+function show(): Refusal {
+  if (isBlanked(broadcast())) return BLANKED
+  if (!previewHolds(broadcast())) return "Preview is empty"
+  scheduleActions.commitLive()
+  return null
+}
+
+/** The heard card is the one the island shows now, not an older one a phone remembers. */
+function withHeardCard(id: unknown, act: () => Refusal): Refusal {
+  if (isBlanked(broadcast())) return BLANKED
+  if (typeof id !== "string" || id !== currentHeardId()) return "That card has gone"
+  return act()
+}
+
+const commands: Record<string, (p: Record<string, unknown>) => Refusal> = {
+  next: () => unlessBlanked(() => scheduleActions.liveAdvance(1)),
+  prev: () => unlessBlanked(() => scheduleActions.liveAdvance(-1)),
+  show: () => show(),
+  hide: () => {
+    broadcast().clearProgram()
+    return null
+  },
   on_air: (p) => {
-    if (p.active === true) scheduleActions.commitLive()
-    else if (p.active === false) broadcast().clearProgram()
+    if (p.active === true) return show()
+    if (p.active === false) broadcast().clearProgram()
+    return null
   },
   theme: (p) => {
-    if (typeof p.name !== "string") return
+    if (typeof p.name !== "string") return null
     const name = p.name.toLowerCase()
     const theme = broadcast().themes.find((t) => t.name.toLowerCase() === name)
     if (theme) broadcast().setDefaultTheme("scripture", theme.id)
+    return null
   },
   // The store keeps it between 0.80 and 1.
   confidence: (p) => {
     if (typeof p.value === "number" && Number.isFinite(p.value)) {
       useSettingsStore.getState().setConfidenceThreshold(p.value)
     }
+    return null
   },
-}
-
-function snapshot() {
-  const b = broadcast()
-  const theme = pickThemeForKind(b.themes, b.scriptureThemeId, b.songThemeId, b.programKind)
-  return {
-    onAir: isOnAir(b),
-    activeTheme: theme?.name ?? null,
-    liveVerse: b.program?.reference ?? null,
-    queueLength: useScheduleStore.getState().items.length,
-    confidenceThreshold: useSettingsStore.getState().confidenceThreshold,
-  }
+  // True blanks, false brings the screen back, anything else toggles.
+  blank: (p) => {
+    const want = typeof p.value === "boolean" ? p.value : null
+    if (want === null || want !== isBlanked(broadcast())) broadcast().toggleBlack()
+    return null
+  },
+  cue_item: (p) => {
+    if (isBlanked(broadcast())) return BLANKED
+    const id = typeof p.id === "string" ? p.id : ""
+    if (!useScheduleStore.getState().items.some((i) => i.id === id)) return "Not in the schedule"
+    scheduleActions.selectItem(id)
+    return null
+  },
+  preview_heard: (p) =>
+    withHeardCard(p.id, () => {
+      island.previewHeard()
+      return null
+    }),
+  show_heard: (p) =>
+    withHeardCard(p.id, () => (island.showHeard() ? null : "That card just appeared. Try again.")),
 }
 
 /** The ports Hark asks for. When one is taken, the backend picks a free one. */
@@ -68,12 +120,23 @@ interface RemoteAddress {
   /** The phone page, with the key for this run of the server in it. */
   phoneUrl: string | null
   qrSvg: string | null
+  /** The phone link through the relay, while it is connected. */
+  relayUrl?: string | null
+  /** The relay's name, such as remote.hark.app. */
+  relayHost?: string
 }
 
 const setServers = (patch: Partial<RemoteServers>) =>
   useRemoteStore.setState((s) => ({ servers: { ...s.servers, ...patch } }))
 
-const PHONE_OFF = { running: false, httpPort: null, phoneUrl: null, qrSvg: null, finding: false }
+const PHONE_OFF = {
+  running: false,
+  httpPort: null,
+  phoneUrl: null,
+  qrSvg: null,
+  finding: false,
+  relayUrl: null,
+}
 
 export type Transport = "http" | "osc"
 
@@ -87,6 +150,7 @@ interface RemoteStart {
 interface RemoteEvent {
   transport: Transport
   generation: number
+  source?: RemoteSource
   data: unknown
 }
 
@@ -176,6 +240,7 @@ function applyHttp(on: boolean, launch = false): Promise<void> {
     setServers(on ? { busy: true, error: null } : { busy: true })
     const stopError = await stopServer("http")
     setServers({ ...PHONE_OFF, stopError })
+    phoneGone()
     if (stopError === null) stopsConfirmed()
     else if (launch) launchStopFailed(stopError)
     if (on && stopError !== null) {
@@ -186,11 +251,15 @@ function applyHttp(on: boolean, launch = false): Promise<void> {
         setServers({ running: true, httpPort: port })
         if (current()) {
           live.http = generation
+          relayAsked = false
+          void syncRelay()
+          ensureCode()
           setServers({ finding: true })
           lookUpPhoneAddress(req)
         }
       } catch (e) {
         setServers({ ...PHONE_OFF, stopError: await stopServer("http") })
+        phoneGone()
         // A newer change is already queued and decides the switch.
         if (current()) {
           setServers({ error: String(e) })
@@ -258,11 +327,13 @@ function newer(n: number, address: RemoteAddress, phone: boolean): Partial<Remot
   if (n > shown.ip) {
     shown.ip = n
     patch.ip = address.ip
+    if (address.relayHost) patch.relayHost = address.relayHost
   }
   if (phone && n > shown.phone) {
     shown.phone = n
     patch.phoneUrl = address.phoneUrl
     patch.qrSvg = address.qrSvg
+    patch.relayUrl = address.relayUrl ?? null
   }
   return patch
 }
@@ -343,15 +414,166 @@ const viewingRemote = () => {
   return d.isOpen && d.activeSection === "remote"
 }
 
+/** What a phone server run leaves behind goes with it. */
+function phoneGone(): void {
+  relayAsked = false
+  useRemoteStore.setState({ clients: NO_CLIENTS, code: null, codeHold: null, relay: RELAY_OFF })
+}
+
+/*
+ * The relay link lets phones off this network reach Hark. It belongs to a
+ * phone server run, so it starts only while that run is up and its switch is
+ * on. `relayAsked` is what the backend was last told for the current run.
+ */
+let relayAsked = false
+let relayChain: Promise<void> = Promise.resolve()
+/** The newest relay run Hark has heard from. Notices from older runs are stale. */
+let relayRun = 0
+
+/** One start or stop at a time, so a quick off and on lands in order. */
+function syncRelay(): Promise<void> {
+  relayChain = relayChain.then(syncRelayNow)
+  return relayChain
+}
+
+async function syncRelayNow(): Promise<void> {
+  const want =
+    useSettingsStore.getState().remoteRelay &&
+    useRemoteStore.getState().servers.running &&
+    live.http !== null
+  if (want === relayAsked) return
+  relayAsked = want
+  if (want) {
+    useRemoteStore.setState({ relay: { state: "connecting" } })
+    try {
+      await invoke("start_relay")
+    } catch (e) {
+      // Turned off, or the run ended, while the start was out.
+      if (!relayAsked) return
+      relayAsked = false
+      useRemoteStore.setState({ relay: { state: "failed", error: String(e) } })
+      useSettingsStore.getState().setRemoteRelay(false)
+    }
+  } else {
+    await invoke("stop_relay").catch(() => {})
+    useRemoteStore.setState({ relay: RELAY_OFF })
+  }
+}
+
+/** A code with less than this left is replaced when Settings is looking at it. */
+const CODE_MIN_MS = 30_000
+
+let codeBusy = false
+let codeTimer: ReturnType<typeof setTimeout> | undefined
+
 /**
- * Remote commands from the OSC and HTTP servers, and the status the HTTP
- * server reports at /api/v1/status. Status is pushed when it changes instead
- * of on a timer. Each server runs while its switch in Settings is on, and
- * both switches start off each time Hark opens.
+ * While Settings shows Remote control and the phone server runs, keep a code
+ * phones can type. Codes are never made while Settings is closed. The timer
+ * fires when the code runs out, so the card never shows a dead one.
+ */
+function ensureCode(): void {
+  clearTimeout(codeTimer)
+  const { servers, code, codeHold } = useRemoteStore.getState()
+  if (!viewingRemote() || !servers.running || live.http === null || codeHold) return
+  if (code) {
+    const left = code.expiresAt - Date.now()
+    if (left >= CODE_MIN_MS) {
+      codeTimer = setTimeout(ensureCode, left + 50)
+      return
+    }
+  }
+  if (codeBusy) return
+  codeBusy = true
+  invoke<RemoteCode>("new_remote_code")
+    .then(
+      (made) => {
+        if (made && typeof made.code === "string") useRemoteStore.setState({ code: made })
+      },
+      () => useRemoteStore.setState({ codeHold: "failed" }),
+    )
+    .finally(() => {
+      codeBusy = false
+    })
+}
+
+/** Make a new code now, for the New code button. */
+export async function newRemoteCode(): Promise<void> {
+  try {
+    const made = await invoke<RemoteCode>("new_remote_code")
+    if (made && typeof made.code === "string")
+      useRemoteStore.setState({ code: made, codeHold: null })
+  } catch (e) {
+    useRemoteStore.setState({ codeHold: "failed" })
+    notify.error("Hark couldn't make a new code", { detail: String(e) })
+  }
+}
+
+/** Sign every phone out. They pair again with a new code. */
+export async function disconnectAllPhones(): Promise<void> {
+  try {
+    await invoke("remote_disconnect_all")
+  } catch (e) {
+    notify.error("Hark couldn't disconnect the phones", { detail: String(e) })
+    return
+  }
+  notify.info("Phones disconnected", { detail: "They can connect again with a new code." })
+  // The key changed, so the QR and phone link did too.
+  refreshAddress()
+}
+
+/** Whether a snapshot input changed, so a push is worth working out. */
+function differs<T extends object>(now: T, before: T, keys: readonly (keyof T)[]): boolean {
+  return keys.some((k) => now[k] !== before[k])
+}
+
+const BROADCAST_INPUTS = [
+  "program",
+  "programMedia",
+  "programSlide",
+  "programCountdown",
+  "programSource",
+  "programKind",
+  "preBlackProgram",
+  "preBlackMedia",
+  "preBlackSlide",
+  "preBlackCountdown",
+  "preBlackSource",
+  "preview",
+  "previewMedia",
+  "previewSlide",
+  "themes",
+  "scriptureThemeId",
+  "songThemeId",
+] as const
+
+const SCHEDULE_INPUTS = [
+  "items",
+  "cuedItem",
+  "cuedIndex",
+  "liveItem",
+  "liveSlideIndex",
+  "liveGap",
+] as const
+
+const SETTINGS_INPUTS = ["confidenceThreshold", "preacherCanShowHeard", "preacherCanBlank"] as const
+
+/** The heard card the island shows is what the snapshot carries, not its timers. */
+const heardCardOf = () => {
+  const { heard, page } = island.get()
+  return heard[page]
+}
+
+/**
+ * Remote commands from the OSC and HTTP servers, the phone page's state and
+ * the events the backend sends about phones. Status is pushed when something
+ * it is built from changes, not on a timer. Each server runs while its switch
+ * in Settings is on, and every switch starts off each time Hark opens.
  */
 export function startRemote(): () => void {
   // Off at launch stops servers left over from before a window reload.
   const settings = useSettingsStore.getState()
+  // The relay belongs to a phone server run, so it starts off with it.
+  if (!settings.remoteControl && settings.remoteRelay) settings.setRemoteRelay(false)
   void applyHttp(settings.remoteControl, true)
   void applyOsc(settings.oscControl, true)
   let last = ""
@@ -363,10 +585,10 @@ export function startRemote(): () => void {
   const send = async () => {
     sending = true
     while (waiting) {
-      const next = waiting
+      const status = waiting
       waiting = null
       // The HTTP server may not be running.
-      await invoke("update_remote_status", next).catch(() => {})
+      await invoke("update_remote_status", { status }).catch(() => {})
     }
     sending = false
   }
@@ -375,6 +597,11 @@ export function startRemote(): () => void {
     queued = true
     queueMicrotask(() => {
       queued = false
+      // Nothing reads status while the phone server is off, so don't build it.
+      if (!useRemoteStore.getState().servers.running) {
+        last = ""
+        return
+      }
       const next = snapshot()
       const key = JSON.stringify(next)
       if (key === last) return
@@ -385,15 +612,21 @@ export function startRemote(): () => void {
   }
 
   const listeners = Object.entries(commands).map(([name, run]) =>
-    on<RemoteEvent>(`remote:${name}`, ({ transport, generation, data }) => {
+    on<RemoteEvent>(`remote:${name}`, ({ transport, generation, source, data }) => {
       // Sent by a server that has since been turned off or replaced.
       if (live[transport] !== generation) return
-      useRemoteStore.getState().record(name)
-      run(parse(data))
+      const reason = run(parse(data))
+      useRemoteStore.getState().record({
+        command: name,
+        source: source ?? (transport === "osc" ? "pad" : "api"),
+        outcome: reason === null ? "done" : "refused",
+        ...(reason !== null && { reason }),
+      })
     }),
   )
 
   push()
+  let shownCard = heardCardOf()
   let viewing = viewingRemote()
   // The network can come back while Hark has no address. Read it again when
   // the computer goes online or the operator comes back to Hark, not on a timer.
@@ -401,21 +634,80 @@ export function startRemote(): () => void {
   window.addEventListener("focus", refreshAddress)
   return all([
     ...listeners,
-    useBroadcastStore.subscribe(push),
-    useScheduleStore.subscribe(push),
+    on<RemoteClients>("remote:clients", (clients) => {
+      useRemoteStore.setState({
+        clients: { preacher: clients?.preacher ?? 0, operator: clients?.operator ?? 0 },
+      })
+    }),
+    on<RemoteCode | null>("remote:code", (code) => {
+      useRemoteStore.setState({ code: code && typeof code.code === "string" ? code : null })
+    }),
+    on<RelayStatus & { url?: string; run?: number }>("remote:relay", ({ state, error, run }) => {
+      // A late notice from a run that a newer one replaced says nothing true.
+      if (typeof run === "number") {
+        if (run < relayRun) return
+        relayRun = run
+      }
+      const before = useRemoteStore.getState().relay.state
+      useRemoteStore.setState({ relay: { state, ...(error ? { error } : {}) } })
+      // The QR and phone link switch between the relay and this network.
+      if (state === "connected" || before === "connected") refreshAddress()
+    }),
+    on("remote:code_retired", () => {
+      useRemoteStore.setState({ code: null, codeHold: "guessing" })
+      notify.warn("Hark stopped the phone code", {
+        id: "remote-code-retired",
+        detail: "Someone typed too many wrong codes. Press New code in Settings when you need one.",
+      })
+    }),
+    on("remote:paired", () => {
+      notify.info("A phone connected. It can pick Preacher or Operator.", {
+        id: "remote-paired",
+        ms: 5000,
+      })
+    }),
+    useBroadcastStore.subscribe((b, prev) => {
+      if (differs(b, prev, BROADCAST_INPUTS)) push()
+    }),
+    useScheduleStore.subscribe((s, prev) => {
+      if (differs(s, prev, SCHEDULE_INPUTS)) push()
+    }),
+    usePresentationStore.subscribe((p, prev) => {
+      if (p.items !== prev.items) push()
+    }),
+    useStageStore.subscribe((s, prev) => {
+      if (s.message !== prev.message) push()
+    }),
+    island.subscribe(() => {
+      const card = heardCardOf()
+      if (card !== shownCard) {
+        shownCard = card
+        push()
+      }
+    }),
     useSettingsStore.subscribe((s, prev) => {
-      if (s.remoteControl !== prev.remoteControl) void applyHttp(s.remoteControl)
+      if (s.remoteControl !== prev.remoteControl) {
+        void applyHttp(s.remoteControl)
+        if (!s.remoteControl && s.remoteRelay) s.setRemoteRelay(false)
+      }
       if (s.oscControl !== prev.oscControl) void applyOsc(s.oscControl)
-      push()
+      if (s.remoteRelay !== prev.remoteRelay) void syncRelay()
+      if (differs(s, prev, SETTINGS_INPUTS)) push()
     }),
     useSettingsDialogStore.subscribe(() => {
       const now = viewingRemote()
       if (now && !viewing) refreshAddress()
       viewing = now
+      ensureCode()
+    }),
+    useRemoteStore.subscribe((s, prev) => {
+      if (s.code !== prev.code || s.servers.running !== prev.servers.running) ensureCode()
+      if (s.servers.running && !prev.servers.running) push()
     }),
     () => {
       window.removeEventListener("online", refreshAddress)
       window.removeEventListener("focus", refreshAddress)
+      clearTimeout(codeTimer)
     },
     // Queued behind any start still in flight, so that start cannot leave a server on.
     () => {

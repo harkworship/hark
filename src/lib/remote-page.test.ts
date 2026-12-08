@@ -1,240 +1,410 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // The phone page Hark serves, from the API crate.
 const page = readFileSync(resolve(__dirname, "../../src-tauri/crates/api/src/remote.html"), "utf8")
+const body = page.slice(page.indexOf("<body>") + 6, page.indexOf("<script>"))
+const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
 
-afterEach(() => vi.useRealTimers())
+type Request = { url: string; headers: Record<string, string>; body?: string }
 
-it("keeps the newest status on the phone page when an older read replies last", async () => {
-  vi.useFakeTimers()
-  const replies: ((s: { on_air: boolean; live_verse: string | null }) => void)[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      () =>
-        new Promise((done) =>
-          replies.push((s) => done({ status: 200, ok: true, json: () => Promise.resolve(s) })),
-        ),
-    ),
-  )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
+/** An event stream the test writes to, as Hark would. */
+function stream() {
+  let ctl!: ReadableStreamDefaultController<Uint8Array>
+  const enc = new TextEncoder()
+  const res = new Response(new ReadableStream<Uint8Array>({ start: (c) => void (ctl = c) }), {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  })
+  return { res, write: (s: string) => ctl.enqueue(enc.encode(s)), close: () => ctl.close() }
+}
+
+const status = (snap: object) => `event: status\ndata: ${JSON.stringify(snap)}\n\n`
+
+const SNAP = {
+  service: null,
+  blanked: false,
+  on_air: true,
+  live: {
+    kind: "verse",
+    title: "John 3:16",
+    text: "For God so loved",
+    slide_index: null,
+    slide_count: null,
+  },
+  next: { kind: "verse", title: "John 3:17", text: null, slide_index: null, slide_count: null },
+  preview: null,
+  can_show: false,
+  heard: null,
+  stage_message: null,
+  schedule: null,
+  policy: { preacher_heard: false, preacher_blank: false },
+  role: "preacher",
+}
+
+let requests: Request[]
+let streams: ReturnType<typeof stream>[]
+/** What the next call to each path answers. Event streams answer with a new `stream()`. */
+let answers: Record<string, () => Response | Promise<Response>>
+const listeners: [string, EventListenerOrEventListenerObject][] = []
+
+const root = () => document.getElementById("root")!
+const text = () => root().textContent ?? ""
+const flush = () => vi.advanceTimersByTimeAsync(0)
+const stored = () => JSON.parse(localStorage.getItem("hark-remote") ?? "null")
+
+/** Open the page at `address`, as a phone would after scanning the code or reloading. */
+async function open(address: string) {
+  history.replaceState(null, "", address)
+  document.body.innerHTML = body
   new Function(script)()
-  const air = document.getElementById("air")!
-  const verse = document.getElementById("verse")!
+  await flush()
+}
 
-  // The first read is slow. A second one, two seconds on, replies first: Clear went out.
-  await vi.advanceTimersByTimeAsync(2000)
-  expect(replies).toHaveLength(2)
-  replies[1]({ on_air: false, live_verse: null })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Off air")
+function click(selector: string) {
+  const el = root().querySelector<HTMLElement>(selector)
+  if (!el) throw new Error(`no ${selector} in: ${root().innerHTML}`)
+  el.click()
+}
 
-  // The older read's On air and verse do not come back.
-  replies[0]({ on_air: true, live_verse: "John 3:16" })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Off air")
-  expect(verse.textContent).toBe("Nothing yet")
-  vi.unstubAllGlobals()
-})
+async function typeCode(code: string) {
+  const input = document.getElementById("ci") as HTMLInputElement
+  input.value = code
+  input.dispatchEvent(new Event("input"))
+  await flush()
+}
 
-it("keeps the newest status on the phone page when an older read's body arrives last", async () => {
+beforeEach(() => {
   vi.useFakeTimers()
-  type Status = { on_air: boolean; live_verse: string | null }
-  // Each read's headers and body come back when the test lets them.
-  const heads: (() => void)[] = []
-  const bodies: ((s: Status) => void)[] = []
+  localStorage.clear()
+  requests = []
+  streams = []
+  answers = {}
+  const add = document.addEventListener.bind(document)
+  vi.spyOn(document, "addEventListener").mockImplementation((type, fn, opts) => {
+    listeners.push([type, fn])
+    add(type, fn, opts)
+  })
   vi.stubGlobal(
     "fetch",
-    vi.fn(
-      () =>
-        new Promise((done) =>
-          heads.push(() =>
-            done({
-              status: 200,
-              ok: true,
-              json: () => new Promise<Status>((r) => bodies.push(r)),
-            }),
-          ),
-        ),
-    ),
-  )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
-  new Function(script)()
-  const air = document.getElementById("air")!
-  const verse = document.getElementById("verse")!
-
-  // The first read's headers come back while it is still the newest, but its body is slow.
-  heads[0]()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(bodies).toHaveLength(1)
-
-  // A second read, two seconds on, comes back whole first: Clear went out.
-  await vi.advanceTimersByTimeAsync(2000)
-  heads[1]()
-  await vi.advanceTimersByTimeAsync(0)
-  bodies[1]({ on_air: false, live_verse: null })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Off air")
-
-  // The older body's On air and verse do not come back.
-  bodies[0]({ on_air: true, live_verse: "John 3:16" })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Off air")
-  expect(verse.textContent).toBe("Nothing yet")
-  vi.unstubAllGlobals()
-})
-
-it("shows each read on the phone page when every reply is slower than the two second interval", async () => {
-  vi.useFakeTimers()
-  // Weak Wi-Fi: every reply takes 2.5 s, so the next read is always out first.
-  let hark: "on" | "off" | "gone" = "on"
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => {
-      const now = hark
-      return new Promise((done, fail) =>
-        setTimeout(
-          () =>
-            now === "gone"
-              ? fail(new TypeError("Failed to fetch"))
-              : done({
-                  status: 200,
-                  ok: true,
-                  json: () => Promise.resolve({ on_air: now === "on", live_verse: "John 3:16" }),
-                }),
-          2500,
-        ),
-      )
+    vi.fn((url: string, init: RequestInit = {}) => {
+      requests.push({
+        url,
+        headers: { ...(init.headers as Record<string, string>) },
+        body: init.body as string | undefined,
+      })
+      const answer = answers[url]
+      if (answer) return Promise.resolve().then(answer)
+      if (url === "/api/v1/events") {
+        const s = stream()
+        streams.push(s)
+        return Promise.resolve(s.res)
+      }
+      return Promise.resolve(Response.json({ success: true }))
     }),
   )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
-  new Function(script)()
-  const air = document.getElementById("air")!
+})
 
-  await vi.advanceTimersByTimeAsync(3000)
-  expect(air.textContent).toBe("On air")
-
-  // Clear goes out. A later read shows it.
-  hark = "off"
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(air.textContent).toBe("Off air")
-
-  // Hark goes away. The page says so.
-  hark = "gone"
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(air.textContent).toBe("Not connected")
+afterEach(() => {
+  // Park every old page's reconnect loop and drop its listeners.
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  for (const [type, fn] of listeners.splice(0)) document.removeEventListener(type, fn)
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-it("applies the read in flight when a button press starts another one", async () => {
-  vi.useFakeTimers()
-  const replies: ((s: { on_air: boolean; live_verse: string | null }) => void)[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((url: string) =>
-      url === "/api/v1/control"
-        ? Promise.resolve({ status: 200, ok: true })
-        : new Promise((done) =>
-            replies.push((s) => done({ status: 200, ok: true, json: () => Promise.resolve(s) })),
-          ),
-    ),
-  )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
-  new Function(script)()
-  const air = document.getElementById("air")!
+describe("phone page: pairing", () => {
+  it("moves a scanned key out of the address into storage and asks for a role", async () => {
+    await open("/#key=k3y")
 
-  // The first read is out when the operator presses a button, which reads again.
-  document.querySelector<HTMLButtonElement>("button[data-c]")!.click()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(replies).toHaveLength(2)
-  replies[0]({ on_air: true, live_verse: "John 3:16" })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("On air")
-  vi.unstubAllGlobals()
+    expect(location.href).not.toContain("k3y")
+    expect(location.hash).toBe("")
+    expect(stored()).toEqual({ key: "k3y", host: null, role: null })
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe("/api/v1/events")
+    expect(requests[0].headers["X-Hark-Key"]).toBe("k3y")
+    expect(requests[0].headers["X-Hark-Role"]).toBeUndefined()
+    expect(requests[0].headers["X-Hark-Host"]).toBeUndefined()
+    expect(text()).toContain("Choose your view")
+  })
+
+  it("keeps the relay host from a relay link and sends it on every call", async () => {
+    await open("/#host=h0st&key=k3y")
+
+    expect(location.hash).toBe("")
+    expect(stored()).toEqual({ key: "k3y", host: "h0st", role: null })
+    expect(requests[0].headers["X-Hark-Host"]).toBe("h0st")
+  })
+
+  it("goes straight back to the chosen view after a reload", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "preacher" }),
+    )
+    await open("/")
+
+    expect(requests[0].headers).toMatchObject({ "X-Hark-Key": "k3y", "X-Hark-Role": "preacher" })
+    expect(text()).not.toContain("Choose your view")
+  })
+
+  it("uses a newly scanned key over the one it kept, and asks for the role again", async () => {
+    localStorage.setItem("hark-remote", JSON.stringify({ key: "old", host: "h", role: "operator" }))
+    await open("/#key=new")
+
+    expect(stored()).toEqual({ key: "new", host: null, role: null })
+    expect(requests[0].headers["X-Hark-Key"]).toBe("new")
+    expect(text()).toContain("Choose your view")
+  })
+
+  it("shows the code screen with no key, and pairs when six digits are typed", async () => {
+    answers["/api/v1/pair"] = () => Response.json({ key: "k3y", host: "h0st" })
+    await open("/")
+    expect(text()).toContain("Connect to Hark")
+    expect(requests).toHaveLength(0)
+
+    await typeCode("48 29-17")
+
+    expect(requests[0]).toMatchObject({
+      url: "/api/v1/pair",
+      body: JSON.stringify({ code: "482917" }),
+    })
+    expect(stored()).toEqual({ key: "k3y", host: "h0st", role: null })
+    expect(requests[1].url).toBe("/api/v1/events")
+    expect(text()).toContain("Choose your view")
+  })
+
+  it("says a wrong code didn't match and keeps the phone unpaired", async () => {
+    answers["/api/v1/pair"] = () => Response.json({ error: "wrong_code" }, { status: 401 })
+    await open("/")
+    await typeCode("000000")
+
+    expect(text()).toContain("That code didn't match, or it has expired.")
+    expect(stored()).toBeNull()
+  })
+
+  it("counts down after too many wrong codes and keeps Connect off until then", async () => {
+    answers["/api/v1/pair"] = () =>
+      Response.json({ error: "too_many", retry_after: 3 }, { status: 429 })
+    await open("/")
+    await typeCode("000000")
+
+    const go = () => document.getElementById("cgo") as HTMLButtonElement
+    expect(text()).toContain("Wait 3 seconds")
+    expect(go().disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(text()).toContain("Wait 1 second and")
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(text()).not.toContain("Too many tries")
+    expect(go().disabled).toBe(false)
+  })
+
+  it("says it can't reach Hark when the pair request fails", async () => {
+    answers["/api/v1/pair"] = () => Promise.reject(new TypeError("offline"))
+    await open("/")
+    await typeCode("123456")
+
+    expect(text()).toContain("Can't reach Hark")
+  })
 })
 
-it("keeps the newest status on the phone page when an older read fails last", async () => {
-  vi.useFakeTimers()
-  const replies: {
-    ok: (s: { on_air: boolean; live_verse: string | null }) => void
-    fail: () => void
-  }[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      () =>
-        new Promise((done, fail) =>
-          replies.push({
-            ok: (s) => done({ status: 200, ok: true, json: () => Promise.resolve(s) }),
-            fail: () => fail(new TypeError("Failed to fetch")),
-          }),
-        ),
-    ),
-  )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
-  new Function(script)()
-  const air = document.getElementById("air")!
+describe("phone page: the event stream", () => {
+  beforeEach(() => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "preacher" }),
+    )
+  })
 
-  // The second read answers first, and the first one's dropped connection lands after it.
-  await vi.advanceTimersByTimeAsync(2000)
-  replies[1].ok({ on_air: true, live_verse: "John 3:16" })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("On air")
-  replies[0].fail()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("On air")
-  vi.unstubAllGlobals()
+  it("draws a status that arrives in pieces with CRLF line ends, and ignores pings", async () => {
+    await open("/")
+    const msg = status(SNAP).replace(/\n/g, "\r\n")
+    streams[0].write(": ping\r\n\r\n")
+    streams[0].write(msg.slice(0, 20))
+    await flush()
+    expect(text()).not.toContain("John 3:16")
+
+    streams[0].write(msg.slice(20))
+    await flush()
+    expect(text()).toContain("On air")
+    expect(text()).toContain("John 3:16")
+    expect(text()).toContain("John 3:17")
+  })
+
+  it("forgets the key and asks for a new code when Hark says the key is wrong", async () => {
+    answers["/api/v1/events"] = () => Response.json({ error: "wrong_key" }, { status: 401 })
+    await open("/")
+
+    expect(stored()).toBeNull()
+    expect(text()).toContain("This phone was disconnected from Hark. Enter a new code.")
+  })
+
+  it("reconnects after the stream ends, and greys out the controls meanwhile", async () => {
+    await open("/")
+    streams[0].write(status(SNAP))
+    await flush()
+    expect(root().querySelector<HTMLButtonElement>('[data-a="next"]')!.disabled).toBe(false)
+
+    // Hark restarts: the stream closes.
+    streams[0].close()
+    await flush()
+    expect(text()).toContain("Reconnecting")
+    expect(root().querySelector<HTMLButtonElement>('[data-a="next"]')!.disabled).toBe(true)
+
+    // The first retry waits a second.
+    await vi.advanceTimersByTimeAsync(999)
+    expect(streams).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(streams).toHaveLength(2)
+    streams[1].write(status(SNAP))
+    await flush()
+    expect(text()).not.toContain("Reconnecting")
+    expect(root().querySelector<HTMLButtonElement>('[data-a="next"]')!.disabled).toBe(false)
+  })
+
+  it("says it can't reach Hark after 20 seconds without a stream", async () => {
+    answers["/api/v1/events"] = () => Promise.reject(new TypeError("offline"))
+    await open("/")
+    await vi.advanceTimersByTimeAsync(19_000)
+    expect(text()).not.toContain("Can't reach Hark")
+    await vi.advanceTimersByTimeAsync(1_200)
+    expect(text()).toContain("Can't reach Hark")
+  })
+
+  it("does not draw a late status from a stream it already replaced", async () => {
+    await open("/")
+    streams[0].write(status(SNAP))
+    await flush()
+
+    // The preacher switches view: a new stream starts and the old one is dropped.
+    click('[data-a="menu"]')
+    click('[data-a="switch"]')
+    await flush()
+    expect(streams).toHaveLength(2)
+    expect(requests[1].headers["X-Hark-Role"]).toBeUndefined()
+
+    click('[data-a="role"][data-id="operator"]')
+    await flush()
+    expect(requests[2].headers["X-Hark-Role"]).toBe("operator")
+    streams[2].write(status({ ...SNAP, role: "operator", on_air: false, live: null }))
+    await flush()
+    expect(text()).toContain("Off air")
+
+    // A chunk from the first stream lands late. It must not bring On air back.
+    streams[0].write(status(SNAP))
+    await flush()
+    expect(text()).toContain("Off air")
+    expect(text()).not.toContain("John 3:16")
+  })
 })
 
-it("keeps the phone page locked when an older read's body arrives after a newer read was refused", async () => {
-  vi.useFakeTimers()
-  type Status = { on_air: boolean; live_verse: string | null }
-  const bodies: ((s: Status) => void)[] = []
-  const heads: ((status: number) => void)[] = []
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      () =>
-        new Promise((done) =>
-          heads.push((status) =>
-            done({
-              status,
-              ok: status === 200,
-              json: () => new Promise<Status>((r) => bodies.push(r)),
-            }),
-          ),
-        ),
-    ),
-  )
-  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script"))
-  const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"))
-  new Function(script)()
-  const air = document.getElementById("air")!
-  const msg = document.getElementById("msg")!
+describe("phone page: commands", () => {
+  beforeEach(() => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: "h0st", role: "preacher" }),
+    )
+  })
 
-  // The first read's headers come back, but its body is slow.
-  heads[0](200)
-  await vi.advanceTimersByTimeAsync(0)
-  // Hark restarted with a new key, so the second read is refused.
-  await vi.advanceTimersByTimeAsync(2000)
-  heads[1](401)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Not connected")
-  const refused = msg.textContent
-  expect(refused).not.toBe("")
+  async function ready(snap: object = SNAP) {
+    await open("/")
+    streams[0].write(status(snap))
+    await flush()
+  }
 
-  // The first read's body from before the restart does not unlock the page.
-  bodies[0]({ on_air: true, live_verse: "John 3:16" })
-  await vi.advanceTimersByTimeAsync(0)
-  expect(air.textContent).toBe("Not connected")
-  expect(msg.textContent).toBe(refused)
-  vi.unstubAllGlobals()
+  const controls = () => requests.filter((r) => r.url === "/api/v1/control")
+
+  it("sends Next with the key, role and host", async () => {
+    await ready()
+    click('[data-a="next"]')
+    await flush()
+
+    expect(controls()).toHaveLength(1)
+    expect(controls()[0].body).toBe(JSON.stringify({ command: "next" }))
+    expect(controls()[0].headers).toMatchObject({
+      "X-Hark-Key": "k3y",
+      "X-Hark-Role": "preacher",
+      "X-Hark-Host": "h0st",
+    })
+  })
+
+  it("sends a double tap on Next once", async () => {
+    await ready()
+    click('[data-a="next"]')
+    await vi.advanceTimersByTimeAsync(100)
+    click('[data-a="next"]')
+    await flush()
+
+    expect(controls()).toHaveLength(1)
+  })
+
+  it("keeps Next and Previous off while the screen is blanked", async () => {
+    await ready({ ...SNAP, blanked: true })
+    const next = root().querySelector<HTMLButtonElement>('[data-a="next"]')!
+    const prev = root().querySelector<HTMLButtonElement>('[data-a="prev"]')!
+
+    expect(next.disabled && prev.disabled).toBe(true)
+    expect(text()).toContain("Blanked by booth")
+  })
+
+  it("gives the preacher no Blank button unless the booth allows it", async () => {
+    await ready()
+    expect(root().querySelector('[data-a="blank"]')).toBeNull()
+  })
+
+  it("says the booth hasn't allowed it when Hark refuses", async () => {
+    answers["/api/v1/control"] = () =>
+      Response.json({ success: false, error: "not_allowed" }, { status: 403 })
+    await ready({ ...SNAP, policy: { preacher_heard: false, preacher_blank: true } })
+    click('[data-a="blank"]')
+    await flush()
+
+    expect(controls()[0].body).toBe(JSON.stringify({ command: "blank", value: true }))
+    expect(text()).toContain("The booth hasn't allowed this from the pulpit.")
+  })
+
+  it("marks the schedule item behind Blank without red while the screen is blanked", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    const schedule = {
+      items: [{ id: "a", kind: "song", title: "Opening", state: "on_screen" }],
+      index: 0,
+    }
+    await ready({ ...SNAP, role: "operator", schedule })
+    click('[data-a="sheet"]')
+    await flush()
+    expect(root().querySelector(".tag.air")?.textContent).toBe("On screen")
+
+    streams[0].write(status({ ...SNAP, role: "operator", schedule, blanked: true }))
+    await flush()
+    expect(root().querySelector(".tag.air")).toBeNull()
+    expect(text()).toContain("Behind Blank")
+  })
+
+  it("tells the preacher they can't blank only when the booth hasn't allowed it", async () => {
+    localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role: null }))
+    await open("/")
+    streams[0].write(status(SNAP))
+    await flush()
+    expect(text()).toContain("Can't blank the room.")
+
+    streams[0].write(status({ ...SNAP, policy: { preacher_heard: false, preacher_blank: true } }))
+    await flush()
+    expect(text()).toContain("Choose your view")
+    expect(text()).not.toContain("Can't blank the room.")
+  })
+
+  it("forgets the key when a command comes back 401", async () => {
+    answers["/api/v1/control"] = () => Response.json({ error: "wrong_key" }, { status: 401 })
+    await ready()
+    click('[data-a="next"]')
+    await flush()
+
+    expect(stored()).toBeNull()
+    expect(text()).toContain("This phone was disconnected from Hark.")
+  })
 })

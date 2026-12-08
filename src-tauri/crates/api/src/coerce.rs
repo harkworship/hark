@@ -89,8 +89,9 @@ pub fn coerce_string(arg: &OscType) -> Result<String, CommandError> {
 
 /// Parse an OSC address + arguments into a `RemoteCommand`.
 ///
-/// Handles all 7 Hark OSC addresses:
+/// Handles all 8 Hark OSC addresses:
 /// - `/hark/next`, `/hark/prev`, `/hark/show` and `/hark/hide` take no arguments.
+/// - `/hark/blank` toggles Blank with no argument, and sets it with a bool.
 /// - `/hark/theme` takes a string.
 /// - `/hark/confidence` takes a float, normalized to [0.0, 1.0].
 /// - `/hark/on_air` takes a bool.
@@ -100,6 +101,7 @@ pub fn parse_osc(address: &str, args: &[OscType]) -> Result<RemoteCommand, Comma
         "/hark/prev" => Ok(RemoteCommand::Prev),
         "/hark/show" => Ok(RemoteCommand::Show),
         "/hark/hide" => Ok(RemoteCommand::Hide),
+        "/hark/blank" => Ok(RemoteCommand::Blank(args.first().map(coerce_bool).transpose()?)),
         "/hark/theme" => {
             let arg = args.first().ok_or_else(|| CommandError::MissingArgument {
                 address: address.into(),
@@ -134,22 +136,22 @@ mod tests {
 
     #[test]
     fn coerce_bool_from_true() {
-        assert_eq!(coerce_bool(&OscType::Bool(true)).unwrap(), true);
+        assert!(coerce_bool(&OscType::Bool(true)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_false() {
-        assert_eq!(coerce_bool(&OscType::Bool(false)).unwrap(), false);
+        assert!(!coerce_bool(&OscType::Bool(false)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_int_1() {
-        assert_eq!(coerce_bool(&OscType::Int(1)).unwrap(), true);
+        assert!(coerce_bool(&OscType::Int(1)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_int_0() {
-        assert_eq!(coerce_bool(&OscType::Int(0)).unwrap(), false);
+        assert!(!coerce_bool(&OscType::Int(0)).unwrap());
     }
 
     #[test]
@@ -159,43 +161,37 @@ mod tests {
 
     #[test]
     fn coerce_bool_from_float_1_0() {
-        assert_eq!(coerce_bool(&OscType::Float(1.0)).unwrap(), true);
+        assert!(coerce_bool(&OscType::Float(1.0)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_float_0_0() {
-        assert_eq!(coerce_bool(&OscType::Float(0.0)).unwrap(), false);
+        assert!(!coerce_bool(&OscType::Float(0.0)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_float_0_7() {
-        assert_eq!(coerce_bool(&OscType::Float(0.7)).unwrap(), true);
+        assert!(coerce_bool(&OscType::Float(0.7)).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_string_true() {
-        assert_eq!(
-            coerce_bool(&OscType::String("true".into())).unwrap(),
-            true
-        );
+        assert!(coerce_bool(&OscType::String("true".into())).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_string_false() {
-        assert_eq!(
-            coerce_bool(&OscType::String("false".into())).unwrap(),
-            false
-        );
+        assert!(!coerce_bool(&OscType::String("false".into())).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_string_on() {
-        assert_eq!(coerce_bool(&OscType::String("on".into())).unwrap(), true);
+        assert!(coerce_bool(&OscType::String("on".into())).unwrap());
     }
 
     #[test]
     fn coerce_bool_from_string_off() {
-        assert_eq!(coerce_bool(&OscType::String("off".into())).unwrap(), false);
+        assert!(!coerce_bool(&OscType::String("off".into())).unwrap());
     }
 
     // --- coerce_f32_normalized tests ---
@@ -271,6 +267,24 @@ mod tests {
     #[test]
     fn parse_osc_hide() {
         assert_eq!(parse_osc("/hark/hide", &[]).unwrap(), RemoteCommand::Hide);
+    }
+
+    #[test]
+    fn parse_osc_blank_toggles_without_an_argument_and_sets_with_one() {
+        assert_eq!(parse_osc("/hark/blank", &[]).unwrap(), RemoteCommand::Blank(None));
+        assert_eq!(
+            parse_osc("/hark/blank", &[OscType::Bool(true)]).unwrap(),
+            RemoteCommand::Blank(Some(true))
+        );
+        assert_eq!(
+            parse_osc("/hark/blank", &[OscType::Int(0)]).unwrap(),
+            RemoteCommand::Blank(Some(false))
+        );
+        assert_eq!(
+            parse_osc("/hark/blank", &[OscType::Float(0.9)]).unwrap(),
+            RemoteCommand::Blank(Some(true))
+        );
+        assert!(parse_osc("/hark/blank", &[OscType::Int(7)]).is_err());
     }
 
     #[test]

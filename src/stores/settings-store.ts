@@ -57,6 +57,13 @@ interface SettingsState {
   /** Control pads on the network may run Hark (OSC), with no key.
    *  Not saved: it starts off each time Hark opens. */
   oscControl: boolean
+  /** Phones off this network may connect through the relay while the phone
+   *  server runs. Not saved: it starts off each time Hark opens. */
+  remoteRelay: boolean
+  /** A preacher phone may show the heard card. Saved. */
+  preacherCanShowHeard: boolean
+  /** A preacher phone may blank the screens. Saved. */
+  preacherCanBlank: boolean
   /** App-wide fallback transition for content with no theme/slide of its own (e.g. media). */
   defaultTransition: TransitionSpec
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
@@ -90,6 +97,9 @@ interface SettingsState {
   setSaveTranscripts: (save: boolean) => void
   setRemoteControl: (on: boolean) => void
   setOscControl: (on: boolean) => void
+  setRemoteRelay: (on: boolean) => void
+  setPreacherCanShowHeard: (on: boolean) => void
+  setPreacherCanBlank: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
@@ -112,6 +122,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   saveTranscripts: false,
   remoteControl: false,
   oscControl: false,
+  remoteRelay: false,
+  preacherCanShowHeard: false,
+  preacherCanBlank: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
@@ -135,6 +148,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSaveTranscripts: (saveTranscripts) => set({ saveTranscripts }),
   setRemoteControl: (remoteControl) => set({ remoteControl }),
   setOscControl: (oscControl) => set({ oscControl }),
+  setRemoteRelay: (remoteRelay) => set({ remoteRelay }),
+  setPreacherCanShowHeard: (preacherCanShowHeard) => set({ preacherCanShowHeard }),
+  setPreacherCanBlank: (preacherCanBlank) => set({ preacherCanBlank }),
   setDefaultTransition: (defaultTransition) => set({ defaultTransition }),
   setNumberHymnal: (numberHymnal) => {
     set({ numberHymnal })
@@ -163,6 +179,8 @@ const PERSISTED_KEYS = [
   "confidenceThreshold",
   "sttProvider",
   "saveTranscripts",
+  "preacherCanShowHeard",
+  "preacherCanBlank",
   "defaultTransition",
   "numberHymnal",
   "aiAcceleration",

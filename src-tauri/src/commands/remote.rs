@@ -4,8 +4,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use hark_api::{
-    CommandError, CommandSink, HttpConfig, HttpHandle, OscConfig, OscHandle, SharedStatus,
-    StatusSnapshot, new_shared_status, start_http_server, start_osc_listener,
+    CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
+    OscHandle, RelayHandle, RelayState, SharedStatus, Source, StatusSnapshot, new_key,
+    new_shared_status, push_status, relay_base, relay_link, start_http_server, start_osc_listener,
+    start_relay as open_relay,
 };
 
 /// Which server a remote command came through.
@@ -24,6 +26,8 @@ struct RemoteEvent {
     transport: Transport,
     generation: u64,
     data: String,
+    /// Who sent it: preacher, operator, api or pad.
+    source: &'static str,
 }
 
 /// What a server start returns: the port it listens on, and the number that
@@ -43,11 +47,12 @@ struct TauriSink {
 }
 
 impl CommandSink for TauriSink {
-    fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError> {
+    fn emit(&self, event: &str, payload: &str, source: Source) -> Result<(), CommandError> {
         let tagged = RemoteEvent {
             transport: self.transport,
             generation: self.generation,
             data: payload.to_string(),
+            source: source.as_str(),
         };
         self.app
             .emit(event, tagged)
@@ -171,9 +176,10 @@ pub struct OscStatus {
 pub struct HttpRuntime {
     handle: Option<HttpHandle>,
     bound_port: Option<u16>,
-    /// The key phones send to control Hark. A new one each time the server
-    /// starts, so a phone from an earlier run has to scan the code again.
-    key: Option<String>,
+    /// The link to the relay. Only runs while the phone server does. The
+    /// phone key lives in the server's hub, new for each start, so a phone
+    /// from an earlier run has to pair again.
+    relay: Option<RelayHandle>,
     status: SharedStatus,
     /// The start under way, by number. Claimed together with the running
     /// check, so two starts can't both get past it while the first is still
@@ -188,7 +194,7 @@ impl HttpRuntime {
         Self {
             handle: None,
             bound_port: None,
-            key: None,
+            relay: None,
             status: new_shared_status(),
             starting: None,
             starts: 0,
@@ -225,21 +231,17 @@ impl HttpRuntime {
     pub fn shared_status(&self) -> SharedStatus {
         self.status.clone()
     }
+
+    /// The running server's shared state, if it runs.
+    fn hub(&self) -> Option<Arc<Hub>> {
+        self.handle.as_ref().map(HttpHandle::hub)
+    }
 }
 
 impl Default for HttpRuntime {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// A fresh random key: two v4 UUIDs, 244 random bits, as 64 hex characters.
-fn new_key() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
 }
 
 /// Start the HTTP API server on the given port, or on a free port the OS
@@ -253,19 +255,27 @@ pub async fn start_http(
 ) -> Result<RemoteStart, String> {
     let (start, status) = state.lock().map_err(|e| e.to_string())?.reserve()?;
 
-    let key = new_key();
     let config = HttpConfig {
         port: port.unwrap_or(8080),
         host: "0.0.0.0".into(),
-        key: key.clone(),
+        key: new_key(),
     };
 
+    let notify: Notify = {
+        let app = app.clone();
+        Arc::new(move |notice: Notice| {
+            let (event, payload) = notice.event();
+            if let Err(e) = app.emit(event, payload) {
+                log::warn!("Could not send {event} to the window: {e}");
+            }
+        })
+    };
     let sink = Arc::new(TauriSink { app, transport: Transport::Http, generation: start });
-    let started = match start_http_server(config.clone(), sink.clone(), status.clone()).await {
+    let started = match start_http_server(config.clone(), sink.clone(), status.clone(), notify.clone()).await {
         Ok(result) => Ok(result),
         Err(e) if config.port != 0 => {
             log::warn!("{e}. Trying a free port instead.");
-            start_http_server(HttpConfig { port: 0, ..config }, sink, status)
+            start_http_server(HttpConfig { port: 0, ..config }, sink, status, notify)
                 .await
                 .map_err(|e| e.to_string())
         }
@@ -286,7 +296,6 @@ pub async fn start_http(
         let bound_port = result.bound_port;
         runtime.handle = Some(result.handle);
         runtime.bound_port = Some(bound_port);
-        runtime.key = Some(key);
         bound_port
     };
 
@@ -294,23 +303,82 @@ pub async fn start_http(
     Ok(RemoteStart { port: bound_port, generation: start })
 }
 
-/// Stop the HTTP API server.
+/// Stop the HTTP API server. This also ends the relay link and drops the
+/// pairing code. The server stops taking commands at once. The relay is
+/// awaited with the lock released, and no relay command runs after it returns.
 #[tauri::command]
 pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
-
-    match runtime.handle.take() {
-        Some(mut handle) => {
-            handle.stop();
-            runtime.bound_port = None;
-            runtime.key = None;
-            log::info!("HTTP API server stopped");
-            Ok(())
+    let relay = {
+        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        match runtime.handle.take() {
+            Some(mut handle) => {
+                handle.stop();
+                runtime.bound_port = None;
+                runtime.relay.take()
+            }
+            // The start still binding sees this when it finishes and drops its server.
+            None if runtime.cancel() => return Ok(()),
+            None => return Err("HTTP API server is not running".into()),
         }
-        // The start still binding sees this when it finishes and drops its server.
-        None if runtime.cancel() => Ok(()),
-        None => Err("HTTP API server is not running".into()),
+    };
+    // The link says bye and writes its own Off, tagged with its run.
+    if let Some(mut relay) = relay {
+        relay.stop().await;
     }
+    log::info!("HTTP API server stopped");
+    Ok(())
+}
+
+/// Open the link to the relay, so phones off this network can reach Hark.
+/// Needs the phone server. It connects in the background, and `remote:relay`
+/// says how it goes. Does nothing when it is already on.
+#[tauri::command]
+pub async fn start_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
+    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let Some(hub) = runtime.hub() else {
+        return Err("Turn on the phone remote first".into());
+    };
+    if runtime.relay.as_ref().is_some_and(RelayHandle::is_active) {
+        return Ok(());
+    }
+    runtime.relay = Some(open_relay(hub, &relay_base()).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+/// Close the link to the relay. The phone server keeps running. Does nothing
+/// when it is already off.
+#[tauri::command]
+pub async fn stop_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
+    let relay = state.lock().map_err(|e| e.to_string())?.relay.take();
+    // Waits for the link to say bye and end, then writes Off for its own run.
+    if let Some(mut relay) = relay {
+        relay.stop().await;
+    }
+    Ok(())
+}
+
+/// Make a new pairing code for phones to type in, replacing any current one.
+#[tauri::command]
+pub async fn new_remote_code(state: State<'_, Mutex<HttpRuntime>>) -> Result<CodeInfo, String> {
+    let hub = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .hub()
+        .ok_or("Turn on the phone remote first")?;
+    hub.new_code().map_err(|e| e.to_string())
+}
+
+/// Sign out every phone: a new key, the code dropped, open streams ended.
+/// Phones have to pair again.
+#[tauri::command]
+pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
+    let hub = state
+        .lock()
+        .map_err(|e| e.to_string())?
+        .hub()
+        .ok_or("Turn on the phone remote first")?;
+    hub.disconnect_all();
+    Ok(())
 }
 
 /// Get the current HTTP API server status.
@@ -328,29 +396,14 @@ pub async fn get_http_status(
 
 /// Replace the status snapshot with the one the frontend sends. Every field is
 /// sent each time, so a cleared verse reads as `null` instead of keeping the
-/// last one.
+/// last one. Streams and the relay wake only when it changed.
 #[tauri::command]
 pub async fn update_remote_status(
     state: State<'_, Mutex<HttpRuntime>>,
-    on_air: bool,
-    active_theme: Option<String>,
-    live_verse: Option<String>,
-    queue_length: usize,
-    confidence_threshold: f32,
+    status: StatusSnapshot,
 ) -> Result<(), String> {
-    let status = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
-        runtime.shared_status()
-    };
-
-    *status.write().await = StatusSnapshot {
-        on_air,
-        active_theme,
-        live_verse,
-        queue_length,
-        confidence_threshold,
-    };
-
+    let shared = state.lock().map_err(|e| e.to_string())?.shared_status();
+    push_status(&shared, status);
     Ok(())
 }
 
@@ -368,7 +421,12 @@ pub struct RemoteAddress {
     pub ip: Option<String>,
     /// The phone remote page, served by the HTTP server, with the key in it.
     pub phone_url: Option<String>,
-    /// A QR code for `phone_url` as an SVG document.
+    /// The phone link through the relay, while the relay is connected.
+    pub relay_url: Option<String>,
+    /// The relay's name, such as remote.hark.app, for Settings to show.
+    pub relay_host: String,
+    /// A QR code for the relay link while it is connected, else for `phone_url`,
+    /// as an SVG document.
     pub qr_svg: Option<String>,
 }
 
@@ -377,17 +435,23 @@ pub struct RemoteAddress {
 /// the address, so it comes back with the phone server off too.
 #[tauri::command]
 pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
-    let server = {
+    let (port, hub) = {
         let runtime = state.lock().map_err(|e| e.to_string())?;
-        runtime.bound_port.zip(runtime.key.clone())
+        (runtime.bound_port, runtime.hub())
     };
     let ip = local_ip();
     let phone_url = ip
         .as_deref()
-        .zip(server)
-        .map(|(ip, (port, key))| phone_url(ip, port, &key));
-    let qr_svg = phone_url.as_deref().and_then(qr_svg);
-    Ok(RemoteAddress { ip, phone_url, qr_svg })
+        .zip(port.zip(hub.as_ref()))
+        .map(|(ip, (port, hub))| phone_url(ip, port, &hub.key()));
+    // Built from the key now, since Disconnect all changes it.
+    let relay_url = hub
+        .filter(|h| matches!(h.relay_state(), RelayState::Connected { .. }))
+        .map(|h| relay_link(&relay_base(), h.host(), &h.key()));
+    let qr_svg = relay_url.as_deref().or(phone_url.as_deref()).and_then(qr_svg);
+    let base = relay_base();
+    let relay_host = base.split_once("://").map_or(base.as_str(), |(_, host)| host).to_string();
+    Ok(RemoteAddress { ip, phone_url, relay_url, relay_host, qr_svg })
 }
 
 /// The phone page link. The key goes after the `#`, so loading the page does
@@ -527,12 +591,12 @@ fn qr_svg(url: &str) -> Option<String> {
 #[cfg(test)]
 mod osc_stop_tests {
     use super::{stop_osc_runtime, OscRuntime};
-    use hark_api::{start_osc_listener, CommandError, CommandSink, OscConfig};
+    use hark_api::{start_osc_listener, CommandError, CommandSink, OscConfig, Source};
     use std::sync::{Arc, Mutex};
 
     struct Quiet;
     impl CommandSink for Quiet {
-        fn emit(&self, _: &str, _: &str) -> Result<(), CommandError> {
+        fn emit(&self, _: &str, _: &str, _: Source) -> Result<(), CommandError> {
             Ok(())
         }
     }
@@ -577,6 +641,7 @@ mod osc_stop_tests {
 #[cfg(test)]
 mod start_tests {
     use super::{HttpRuntime, RemoteEvent, RemoteStart, Transport};
+    use hark_api::Source;
 
     #[test]
     fn remote_events_carry_their_server_run() {
@@ -584,19 +649,24 @@ mod start_tests {
             transport: Transport::Http,
             generation: 3,
             data: "{}".into(),
+            source: Source::Preacher.as_str(),
         })
         .unwrap();
         assert_eq!(
             json,
-            serde_json::json!({ "transport": "http", "generation": 3, "data": "{}" })
+            serde_json::json!({
+                "transport": "http", "generation": 3, "data": "{}", "source": "preacher"
+            })
         );
         let osc = serde_json::to_value(RemoteEvent {
             transport: Transport::Osc,
             generation: 1,
             data: "{}".into(),
+            source: Source::Pad.as_str(),
         })
         .unwrap();
         assert_eq!(osc["transport"], "osc");
+        assert_eq!(osc["source"], "pad");
     }
 
     #[test]

@@ -16,6 +16,85 @@ pub enum RemoteCommand {
     Theme(String),
     Confidence(f32),
     OnAir(bool),
+    /// Missing or null toggles Blank, true blanks, false unblanks.
+    Blank(Option<bool>),
+    /// A schedule item id to put in Preview.
+    CueItem(String),
+    /// A heard card id to put in Preview.
+    PreviewHeard(String),
+    /// A heard card id to put on screen.
+    ShowHeard(String),
+}
+
+/// Where a command came from, for the command log and the frontend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Preacher,
+    Operator,
+    /// HTTP with a key and no role header, such as a script.
+    Api,
+    /// OSC.
+    Pad,
+}
+
+impl Source {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preacher => "preacher",
+            Self::Operator => "operator",
+            Self::Api => "api",
+            Self::Pad => "pad",
+        }
+    }
+}
+
+/// Who a phone says it is. An accident guard, not security: anyone with the
+/// key can claim operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Preacher,
+    Operator,
+}
+
+impl Role {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "preacher" => Some(Self::Preacher),
+            "operator" => Some(Self::Operator),
+            _ => None,
+        }
+    }
+
+    pub fn source(self) -> Source {
+        match self {
+            Self::Preacher => Source::Preacher,
+            Self::Operator => Source::Operator,
+        }
+    }
+}
+
+/// What a preacher phone may do beyond Next and Previous. The operator sets
+/// it and the frontend pushes it with every snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Policy {
+    pub preacher_heard: bool,
+    pub preacher_blank: bool,
+}
+
+/// Whether `role` may send `command` under `policy`. Operators may send all.
+pub fn allowed(role: Role, policy: Policy, command: &RemoteCommand) -> bool {
+    match role {
+        Role::Operator => true,
+        Role::Preacher => match command {
+            RemoteCommand::Next | RemoteCommand::Prev => true,
+            RemoteCommand::ShowHeard(_) => policy.preacher_heard,
+            RemoteCommand::Blank(_) => policy.preacher_blank,
+            _ => false,
+        },
+    }
 }
 
 impl RemoteCommand {
@@ -43,6 +122,12 @@ impl RemoteCommand {
             Self::Confidence(value) => {
                 return Err(CommandError::OutOfRange { value: *value, min: 0.0, max: 1.0 })
             }
+            Self::Blank(value) => ("remote:blank", serde_json::json!({ "value": value }).to_string()),
+            Self::CueItem(id) => ("remote:cue_item", serde_json::json!({ "id": id }).to_string()),
+            Self::PreviewHeard(id) => {
+                ("remote:preview_heard", serde_json::json!({ "id": id }).to_string())
+            }
+            Self::ShowHeard(id) => ("remote:show_heard", serde_json::json!({ "id": id }).to_string()),
         })
     }
 }
@@ -51,19 +136,19 @@ impl RemoteCommand {
 /// `hark-api` free of a `tauri` dependency, the same way `hark-stt` and
 /// `hark-detection` avoid it.
 pub trait CommandSink: Send + Sync {
-    /// Send one frontend event, with its payload as JSON.
+    /// Send one frontend event, with its payload as JSON and where it came from.
     ///
     /// # Errors
     ///
     /// The sink couldn't deliver the event.
-    fn emit(&self, event: &str, payload: &str) -> Result<(), CommandError>;
+    fn emit(&self, event: &str, payload: &str, source: Source) -> Result<(), CommandError>;
 
     /// Emit `command` as its frontend event.
     ///
     /// # Errors
     ///
     /// The command is invalid or the sink failed to emit.
-    fn send(&self, command: &RemoteCommand) -> Result<(), CommandError> {
+    fn send(&self, command: &RemoteCommand, source: Source) -> Result<(), CommandError> {
         let (event, payload) = command.event()?;
         // Next, Prev and Confidence go to debug for how often they arrive: a
         // fader sends about 50 a second and a song can take hundreds of next
@@ -74,14 +159,19 @@ pub trait CommandSink: Send + Sync {
             RemoteCommand::Show
             | RemoteCommand::Hide
             | RemoteCommand::OnAir(_)
-            | RemoteCommand::Theme(_) => false,
+            | RemoteCommand::Theme(_)
+            | RemoteCommand::Blank(_)
+            | RemoteCommand::CueItem(_)
+            | RemoteCommand::PreviewHeard(_)
+            | RemoteCommand::ShowHeard(_) => false,
         };
+        let from = source.as_str();
         if frequent {
-            log::debug!("Remote control: {command:?}");
+            log::debug!("Remote control ({from}): {command:?}");
         } else {
-            log::info!("Remote control: {command:?}");
+            log::info!("Remote control ({from}): {command:?}");
         }
-        self.emit(event, &payload)
+        self.emit(event, &payload, source)
     }
 }
 
@@ -100,11 +190,28 @@ mod tests {
             (RemoteCommand::Theme("Classic Dark".into()), json!({"command": "theme", "value": "Classic Dark"})),
             (RemoteCommand::Confidence(0.75), json!({"command": "confidence", "value": 0.75})),
             (RemoteCommand::OnAir(true), json!({"command": "on_air", "value": true})),
+            (RemoteCommand::Blank(Some(false)), json!({"command": "blank", "value": false})),
+            (RemoteCommand::Blank(None), json!({"command": "blank", "value": null})),
+            (RemoteCommand::CueItem("a1".into()), json!({"command": "cue_item", "value": "a1"})),
+            (RemoteCommand::PreviewHeard("h1".into()), json!({"command": "preview_heard", "value": "h1"})),
+            (RemoteCommand::ShowHeard("h1".into()), json!({"command": "show_heard", "value": "h1"})),
         ];
         for (cmd, wire) in cases {
             assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
             assert_eq!(serde_json::from_value::<RemoteCommand>(wire).unwrap(), cmd);
         }
+    }
+
+    #[test]
+    fn blank_with_no_value_toggles() {
+        let bare = serde_json::from_str::<RemoteCommand>(r#"{"command":"blank"}"#).unwrap();
+        assert_eq!(bare, RemoteCommand::Blank(None));
+        let null = serde_json::from_str::<RemoteCommand>(r#"{"command":"blank","value":null}"#).unwrap();
+        assert_eq!(null, RemoteCommand::Blank(None));
+        let set = serde_json::from_str::<RemoteCommand>(r#"{"command":"blank","value":true}"#).unwrap();
+        assert_eq!(set, RemoteCommand::Blank(Some(true)));
+        assert!(serde_json::from_str::<RemoteCommand>(r#"{"command":"cue_item"}"#).is_err());
+        assert!(serde_json::from_str::<RemoteCommand>(r#"{"command":"blank","value":"yes"}"#).is_err());
     }
 
     #[test]
@@ -125,6 +232,12 @@ mod tests {
             (RemoteCommand::Theme("Dark \"Mode\"".into()), "remote:theme", r#"{"name":"Dark \"Mode\""}"#),
             (RemoteCommand::OnAir(true), "remote:on_air", r#"{"active":true}"#),
             (RemoteCommand::Confidence(0.75), "remote:confidence", r#"{"value":0.75}"#),
+            (RemoteCommand::Blank(None), "remote:blank", r#"{"value":null}"#),
+            (RemoteCommand::Blank(Some(true)), "remote:blank", r#"{"value":true}"#),
+            (RemoteCommand::Blank(Some(false)), "remote:blank", r#"{"value":false}"#),
+            (RemoteCommand::CueItem("a1".into()), "remote:cue_item", r#"{"id":"a1"}"#),
+            (RemoteCommand::PreviewHeard("h1".into()), "remote:preview_heard", r#"{"id":"h1"}"#),
+            (RemoteCommand::ShowHeard("h1".into()), "remote:show_heard", r#"{"id":"h1"}"#),
         ];
         for (cmd, event, payload) in cases {
             assert_eq!(cmd.event().unwrap(), (event, payload.to_string()), "{cmd:?}");
@@ -159,6 +272,10 @@ mod tests {
             RemoteCommand::Theme(String::new()),
             RemoteCommand::OnAir(true),
             RemoteCommand::Confidence(0.9),
+            RemoteCommand::Blank(Some(true)),
+            RemoteCommand::CueItem(String::new()),
+            RemoteCommand::PreviewHeard(String::new()),
+            RemoteCommand::ShowHeard(String::new()),
         ];
         let mut events: Vec<&str> = all
             .iter()
@@ -201,14 +318,63 @@ mod tests {
 
     struct Failing;
     impl CommandSink for Failing {
-        fn emit(&self, _: &str, _: &str) -> Result<(), CommandError> {
+        fn emit(&self, _: &str, _: &str, _: Source) -> Result<(), CommandError> {
             Err(CommandError::Server("test error".into()))
         }
     }
 
     #[test]
     fn a_sink_error_reaches_the_caller() {
-        let err = Failing.send(&RemoteCommand::Next).unwrap_err();
+        let err = Failing.send(&RemoteCommand::Next, Source::Api).unwrap_err();
         assert!(err.to_string().contains("test error"));
+    }
+
+    #[test]
+    fn the_preacher_may_only_step_unless_the_policy_says_more() {
+        let none = Policy::default();
+        let heard = Policy { preacher_heard: true, preacher_blank: false };
+        let blank = Policy { preacher_heard: false, preacher_blank: true };
+        let id = || "h1".to_string();
+        let preacher = |policy, cmd: RemoteCommand| allowed(Role::Preacher, policy, &cmd);
+        for policy in [none, heard, blank] {
+            assert!(preacher(policy, RemoteCommand::Next));
+            assert!(preacher(policy, RemoteCommand::Prev));
+            assert!(!preacher(policy, RemoteCommand::Show));
+            assert!(!preacher(policy, RemoteCommand::Hide));
+            assert!(!preacher(policy, RemoteCommand::Theme("x".into())));
+            assert!(!preacher(policy, RemoteCommand::Confidence(0.5)));
+            assert!(!preacher(policy, RemoteCommand::OnAir(true)));
+            assert!(!preacher(policy, RemoteCommand::CueItem(id())));
+            assert!(!preacher(policy, RemoteCommand::PreviewHeard(id())));
+        }
+        assert!(!preacher(none, RemoteCommand::ShowHeard(id())));
+        assert!(!preacher(blank, RemoteCommand::ShowHeard(id())));
+        assert!(preacher(heard, RemoteCommand::ShowHeard(id())));
+        assert!(!preacher(none, RemoteCommand::Blank(None)));
+        assert!(!preacher(heard, RemoteCommand::Blank(Some(true))));
+        assert!(preacher(blank, RemoteCommand::Blank(None)));
+        assert!(preacher(blank, RemoteCommand::Blank(Some(false))));
+    }
+
+    #[test]
+    fn the_operator_may_send_everything() {
+        for cmd in [
+            RemoteCommand::Show,
+            RemoteCommand::Blank(None),
+            RemoteCommand::CueItem("a".into()),
+            RemoteCommand::PreviewHeard("a".into()),
+            RemoteCommand::ShowHeard("a".into()),
+        ] {
+            assert!(allowed(Role::Operator, Policy::default(), &cmd), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn roles_parse_from_their_header_words() {
+        assert_eq!(Role::parse("preacher"), Some(Role::Preacher));
+        assert_eq!(Role::parse("operator"), Some(Role::Operator));
+        assert_eq!(Role::parse("Operator"), None);
+        assert_eq!(Role::Preacher.source(), Source::Preacher);
+        assert_eq!(serde_json::to_string(&Source::Pad).unwrap(), "\"pad\"");
     }
 }

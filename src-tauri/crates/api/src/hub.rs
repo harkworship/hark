@@ -1,0 +1,746 @@
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+
+use crate::command::{allowed, CommandSink, RemoteCommand, Role, Source};
+use crate::error::CommandError;
+use crate::pairing::{Attempt, CodeInfo, CodeStore};
+use crate::status::{SharedStatus, StatusSnapshot};
+
+/// Whether the server may still act on requests. Graceful shutdown lets
+/// requests already in flight finish, so a stop closes this first. A request
+/// that got past the key check before the stop is then refused, not run.
+#[derive(Clone)]
+pub(crate) struct Gate(Arc<RwLock<bool>>);
+
+impl Gate {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(RwLock::new(true)))
+    }
+
+    /// Refuse every request from now on. Waits for a command being
+    /// sent right now, so none runs after this returns.
+    pub(crate) fn close(&self) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = false;
+    }
+
+    /// Run `act` only while the gate is open. Holds the gate while it runs.
+    pub(crate) fn run<T>(&self, act: impl FnOnce() -> T) -> Option<T> {
+        let open = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        open.then(act)
+    }
+}
+
+/// How a phone reached Hark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Lan,
+    Relay,
+}
+
+/// The state of the link to the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RelayState {
+    #[default]
+    Off,
+    Connecting,
+    /// `url` is the phone link through the relay at the time it connected.
+    Connected { url: String },
+    Failed { error: String },
+}
+
+/// Connected phones, by role: open event streams that sent a role.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ClientCounts {
+    pub preacher: u32,
+    pub operator: u32,
+}
+
+impl ClientCounts {
+    fn slot(&mut self, role: Role) -> &mut u32 {
+        match role {
+            Role::Preacher => &mut self.preacher,
+            Role::Operator => &mut self.operator,
+        }
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self {
+            preacher: self.preacher.saturating_add(other.preacher),
+            operator: self.operator.saturating_add(other.operator),
+        }
+    }
+}
+
+/// Something the app tells the frontend. `Notice::event` is its event name
+/// and payload.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    Clients(ClientCounts),
+    /// The code changed or went away outside `new_code`.
+    Code(Option<CodeInfo>),
+    /// The code was retired for too many wrong tries. The frontend must not
+    /// make a new one at once, or guessing would never end.
+    CodeRetired,
+    /// `run` numbers the relay link the state belongs to. A late notice from
+    /// an older run must not undo a newer one.
+    Relay { run: u64, state: RelayState },
+    Paired(Via),
+}
+
+impl Notice {
+    pub fn event(&self) -> (&'static str, Value) {
+        match self {
+            Self::Clients(counts) => ("remote:clients", json!(counts)),
+            Self::Code(code) => ("remote:code", json!(code)),
+            Self::CodeRetired => ("remote:code_retired", Value::Null),
+            Self::Relay { run, state } => {
+                let payload = match state {
+                    RelayState::Off => json!({ "state": "off", "run": run }),
+                    RelayState::Connecting => json!({ "state": "connecting", "run": run }),
+                    RelayState::Connected { url } => json!({ "state": "connected", "url": url, "run": run }),
+                    RelayState::Failed { error } => json!({ "state": "failed", "error": error, "run": run }),
+                };
+                ("remote:relay", payload)
+            }
+            Self::Paired(via) => {
+                let source = match via {
+                    Via::Lan => "lan",
+                    Via::Relay => "relay",
+                };
+                ("remote:paired", json!({ "source": source }))
+            }
+        }
+    }
+}
+
+/// Where notices go. The app turns them into Tauri events.
+pub type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
+
+/// A reply to a pair or control request, the same for LAN and relay.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+impl Reply {
+    fn new(status: u16, body: Value) -> Self {
+        Self { status, body }
+    }
+
+    fn off() -> Self {
+        Self::new(503, json!({ "success": false, "error": "Remote is off" }))
+    }
+}
+
+#[derive(Default)]
+struct Clients {
+    lan: ClientCounts,
+    relay: ClientCounts,
+    /// Bumped by Disconnect all, so the guards of streams it ended don't
+    /// take away counts that were already zeroed.
+    epoch: u64,
+}
+
+/// Everything one run of the phone server shares: the session key, the code,
+/// the snapshot, the connected phones. The LAN server and the relay link both
+/// work through it, so policy, pairing limits and logging are the same for each.
+pub struct Hub {
+    sink: Arc<dyn CommandSink>,
+    pub(crate) gate: Gate,
+    key: watch::Sender<Arc<str>>,
+    pub(crate) status: SharedStatus,
+    code: watch::Sender<Option<CodeInfo>>,
+    codes: Mutex<CodeStore>,
+    clients: Mutex<Clients>,
+    /// The newest relay run's number and state.
+    relay: Mutex<(u64, RelayState)>,
+    notify: Notify,
+    stopped: watch::Sender<bool>,
+    host: String,
+    token: String,
+    /// Tests wait on it for a request to get past the key check.
+    #[cfg(test)]
+    pub(crate) admitted: tokio::sync::Notify,
+}
+
+impl Hub {
+    pub(crate) fn new(
+        key: String,
+        sink: Arc<dyn CommandSink>,
+        status: SharedStatus,
+        notify: Notify,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            sink,
+            gate: Gate::new(),
+            key: watch::channel(Arc::from(key)).0,
+            status,
+            code: watch::channel(None).0,
+            codes: Mutex::new(CodeStore::new()),
+            clients: Mutex::new(Clients::default()),
+            relay: Mutex::new((0, RelayState::Off)),
+            notify,
+            stopped: watch::channel(false).0,
+            host: uuid::Uuid::new_v4().simple().to_string(),
+            token: new_key(),
+            #[cfg(test)]
+            admitted: tokio::sync::Notify::new(),
+        })
+    }
+
+    pub(crate) fn notify(&self, notice: Notice) {
+        (self.notify)(notice);
+    }
+
+    /// The session key phones send in `X-Hark-Key`.
+    pub fn key(&self) -> String {
+        self.key.borrow().to_string()
+    }
+
+    pub(crate) fn key_now(&self) -> Arc<str> {
+        self.key.borrow().clone()
+    }
+
+    pub(crate) fn watch_key(&self) -> watch::Receiver<Arc<str>> {
+        self.key.subscribe()
+    }
+
+    /// This run's id on the relay.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The secret that proves to the relay this is the run that made `host`.
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub(crate) fn watch_status(&self) -> watch::Receiver<StatusSnapshot> {
+        self.status.subscribe()
+    }
+
+    pub(crate) fn watch_code(&self) -> watch::Receiver<Option<CodeInfo>> {
+        self.code.subscribe()
+    }
+
+    pub(crate) fn watch_stopped(&self) -> watch::Receiver<bool> {
+        self.stopped.subscribe()
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.stopped.borrow()
+    }
+
+    /// The code now, if it still works.
+    pub fn code(&self) -> Option<CodeInfo> {
+        self.code.borrow().clone().filter(|c| c.expires_at > unix_ms())
+    }
+
+    /// Make a new code, replacing any current one. The relay hears of it.
+    ///
+    /// # Errors
+    ///
+    /// The phone server has stopped.
+    pub fn new_code(&self) -> Result<CodeInfo, CommandError> {
+        if self.gate.run(|| ()).is_none() {
+            return Err(CommandError::Server("Remote is off".into()));
+        }
+        let info = self.codes.lock().unwrap_or_else(PoisonError::into_inner).issue(Instant::now(), unix_ms());
+        self.code.send_replace(Some(info.clone()));
+        Ok(info)
+    }
+
+    /// Drop the code and say so. Does nothing when there is none.
+    pub fn retire_code(&self) {
+        let had = self.codes.lock().unwrap_or_else(PoisonError::into_inner).retire();
+        if had {
+            self.code.send_replace(None);
+            self.notify(Notice::Code(None));
+        }
+    }
+
+    /// New key, every open stream ends, the code is retired, and every phone
+    /// has to pair again. Returns the new key.
+    pub fn disconnect_all(&self) -> String {
+        let key = new_key();
+        // `pair` reads the key under this same lock, so a phone that pairs
+        // gets the old key with the old code, or fails. Never the new key.
+        let had = {
+            let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+            let had = codes.retire();
+            self.key.send_replace(Arc::from(key.as_str()));
+            had
+        };
+        if had {
+            self.code.send_replace(None);
+            self.notify(Notice::Code(None));
+        }
+        self.zero_clients();
+        key
+    }
+
+    fn zero_clients(&self) {
+        let before = {
+            let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = clients.lan.plus(clients.relay);
+            clients.epoch += 1;
+            clients.lan = ClientCounts::default();
+            clients.relay = ClientCounts::default();
+            before
+        };
+        if before != ClientCounts::default() {
+            self.notify(Notice::Clients(ClientCounts::default()));
+        }
+    }
+
+    /// Connected phones across LAN and relay.
+    pub fn clients(&self) -> ClientCounts {
+        let clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
+        clients.lan.plus(clients.relay)
+    }
+
+    /// Count an open event stream. The count drops when the guard does.
+    pub(crate) fn open_stream(self: &Arc<Self>, role: Role) -> ClientGuard {
+        let epoch = self.change_clients(|c| {
+            *c.lan.slot(role) += 1;
+            c.epoch
+        });
+        ClientGuard { hub: self.clone(), role, epoch }
+    }
+
+    /// The relay's own count of phones, replacing the last one.
+    pub(crate) fn set_relay_clients(&self, counts: ClientCounts) {
+        self.change_clients(|c| c.relay = counts);
+    }
+
+    fn change_clients<T>(&self, change: impl FnOnce(&mut Clients) -> T) -> T {
+        let (out, before, after) = {
+            let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = clients.lan.plus(clients.relay);
+            let out = change(&mut clients);
+            (out, before, clients.lan.plus(clients.relay))
+        };
+        if before != after {
+            self.notify(Notice::Clients(after));
+        }
+        out
+    }
+
+    pub fn relay_state(&self) -> RelayState {
+        self.relay.lock().unwrap_or_else(PoisonError::into_inner).1.clone()
+    }
+
+    /// Record the state of relay run `run` and say so. A run older than the
+    /// newest one is ignored, so a link that is closing can't overwrite the
+    /// one that replaced it.
+    pub fn set_relay_state(&self, run: u64, state: RelayState) {
+        {
+            let mut current = self.relay.lock().unwrap_or_else(PoisonError::into_inner);
+            if run < current.0 || (run == current.0 && current.1 == state) {
+                return;
+            }
+            *current = (run, state.clone());
+        }
+        self.notify(Notice::Relay { run, state });
+    }
+
+    /// The snapshot `role` may see. Callers with no role are API scripts and
+    /// see the operator's.
+    pub(crate) fn snapshot_for(&self, role: Option<Role>) -> StatusSnapshot {
+        self.status.borrow().for_role(role.unwrap_or(Role::Operator))
+    }
+
+    /// Stop acting on requests from now on, end every stream, and drop the
+    /// code and the phone counts. Safe to call again.
+    pub(crate) fn shut_down(&self) {
+        self.gate.close();
+        self.stopped.send_replace(true);
+        self.retire_code();
+        self.zero_clients();
+    }
+
+    /// Run a command from a phone, a script or the relay. A preacher is held
+    /// to the policy in the latest snapshot.
+    pub fn control(&self, role: Option<Role>, command: &RemoteCommand) -> Reply {
+        let source = role.map_or(Source::Api, Role::source);
+        if let Some(role) = role {
+            let policy = self.status.borrow().policy;
+            if !allowed(role, policy, command) {
+                log::info!("Remote control ({}) refused: {command:?}", source.as_str());
+                return Reply::new(403, json!({ "success": false, "error": "not_allowed" }));
+            }
+        }
+        // The body can take a while to arrive. Remote may have been turned off
+        // since the key check, and then the command must not run.
+        let Some(result) = self.gate.run(|| self.sink.send(command, source)) else {
+            return Reply::off();
+        };
+        match result {
+            Ok(()) => Reply::new(200, json!({ "success": true })),
+            // A bad value, such as a confidence of 1e39, is the caller's
+            // mistake. Anything else is Hark's.
+            Err(e) => {
+                let status = if matches!(e, CommandError::OutOfRange { .. }) { 400 } else { 500 };
+                Reply::new(status, json!({ "success": false, "error": e.to_string() }))
+            }
+        }
+    }
+
+    /// A phone tries a code. `address` is the phone's address, for the limits.
+    pub fn pair(&self, code: &str, address: &str, via: Via) -> Reply {
+        // The key is read under the codes lock, which Disconnect all also holds
+        // while it swaps the key, so a phone never gets a key newer than its code.
+        let Some((attempt, key)) = self.gate.run(|| {
+            let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+            (codes.attempt(Instant::now(), address, code), self.key())
+        }) else {
+            return Reply::off();
+        };
+        match attempt {
+            Attempt::Paired => {
+                log::info!("A phone paired with the code ({via:?})");
+                self.notify(Notice::Paired(via));
+                Reply::new(200, json!({ "key": key }))
+            }
+            Attempt::Wrong { retired } => {
+                if retired {
+                    log::warn!("The pairing code was retired after too many wrong tries");
+                    self.code.send_replace(None);
+                    self.notify(Notice::CodeRetired);
+                }
+                Reply::new(401, json!({ "error": "wrong_code" }))
+            }
+            Attempt::TooMany { retry_after } => {
+                Reply::new(429, json!({ "error": "too_many", "retry_after": retry_after }))
+            }
+        }
+    }
+}
+
+/// One open event stream with a role, counted as a connected phone.
+pub(crate) struct ClientGuard {
+    hub: Arc<Hub>,
+    role: Role,
+    epoch: u64,
+}
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        self.hub.change_clients(|c| {
+            if c.epoch == self.epoch {
+                let slot = c.lan.slot(self.role);
+                *slot = slot.saturating_sub(1);
+            }
+        });
+    }
+}
+
+/// A fresh random key: two v4 UUIDs, 244 random bits, as 64 hex characters.
+pub fn new_key() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+/// SHA-256 of `text` as lowercase hex, which is how the relay learns a key.
+pub fn sha256_hex(text: &str) -> String {
+    use std::fmt::Write;
+    Sha256::digest(text.as_bytes()).iter().fold(String::with_capacity(64), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+pub(crate) fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Compare two secrets in time that does not depend on where they differ.
+/// An empty secret never matches.
+pub(crate) fn same_secret(given: &[u8], key: &[u8]) -> bool {
+    if key.is_empty() || given.len() != key.len() {
+        return false;
+    }
+    given.iter().zip(key).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Policy;
+    use crate::status::new_shared_status;
+
+    #[derive(Default)]
+    struct Log(Mutex<Vec<(String, Source)>>);
+
+    impl CommandSink for Log {
+        fn emit(&self, event: &str, _: &str, source: Source) -> Result<(), CommandError> {
+            self.0.lock().unwrap().push((event.to_string(), source));
+            Ok(())
+        }
+    }
+
+    fn hub() -> (Arc<Hub>, Arc<Log>, Arc<Mutex<Vec<Notice>>>) {
+        let sink = Arc::new(Log::default());
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let seen = notices.clone();
+        let notify: Notify = Arc::new(move |n| seen.lock().unwrap().push(n));
+        (Hub::new("k".repeat(64), sink.clone(), new_shared_status(), notify), sink, notices)
+    }
+
+    fn allow(hub: &Hub, policy: Policy) {
+        hub.status.send_modify(|s| s.policy = policy);
+    }
+
+    #[test]
+    fn a_preacher_is_held_to_the_policy_and_the_source_travels() {
+        let (hub, sink, _) = hub();
+        let blank = RemoteCommand::Blank(None);
+        let refused = hub.control(Some(Role::Preacher), &blank);
+        assert_eq!(refused.status, 403);
+        assert_eq!(refused.body, json!({ "success": false, "error": "not_allowed" }));
+        assert!(sink.0.lock().unwrap().is_empty());
+
+        allow(&hub, Policy { preacher_blank: true, preacher_heard: false });
+        assert_eq!(hub.control(Some(Role::Preacher), &blank).status, 200);
+        assert_eq!(hub.control(Some(Role::Operator), &RemoteCommand::Show).status, 200);
+        assert_eq!(hub.control(None, &RemoteCommand::Hide).status, 200);
+        let seen = sink.0.lock().unwrap().iter().map(|(_, s)| *s).collect::<Vec<_>>();
+        assert_eq!(seen, [Source::Preacher, Source::Operator, Source::Api]);
+    }
+
+    #[test]
+    fn a_script_without_a_role_has_operator_rights() {
+        let (hub, sink, _) = hub();
+        assert_eq!(hub.control(None, &RemoteCommand::CueItem("a".into())).status, 200);
+        assert_eq!(sink.0.lock().unwrap()[0].0, "remote:cue_item");
+        assert_eq!(hub.snapshot_for(None).role, Some(Role::Operator));
+    }
+
+    #[test]
+    fn a_bad_value_is_a_400_and_a_stopped_hub_a_503() {
+        let (hub, sink, _) = hub();
+        assert_eq!(hub.control(None, &RemoteCommand::Confidence(f32::NAN)).status, 400);
+        hub.shut_down();
+        let off = hub.control(None, &RemoteCommand::Next);
+        assert_eq!(off.status, 503);
+        assert!(sink.0.lock().unwrap().is_empty());
+        assert!(hub.new_code().is_err());
+    }
+
+    #[test]
+    fn pairing_gives_the_key_and_says_so() {
+        let (hub, _, notices) = hub();
+        let code = hub.new_code().unwrap().code;
+        let wrong = hub.pair("000000x", "1.1.1.1", Via::Lan);
+        assert_eq!((wrong.status, wrong.body), (401, json!({ "error": "wrong_code" })));
+        let ok = hub.pair(&code, "1.1.1.1", Via::Relay);
+        assert_eq!((ok.status, ok.body), (200, json!({ "key": "k".repeat(64) })));
+        assert_eq!(*notices.lock().unwrap(), [Notice::Paired(Via::Relay)]);
+    }
+
+    #[test]
+    fn too_many_wrong_codes_from_one_address_say_when_to_retry() {
+        let (hub, _, _) = hub();
+        hub.new_code().unwrap();
+        for _ in 0..5 {
+            assert_eq!(hub.pair("not-it", "9.9.9.9", Via::Lan).status, 401);
+        }
+        let limited = hub.pair("not-it", "9.9.9.9", Via::Lan);
+        assert_eq!(limited.status, 429);
+        assert_eq!(limited.body["error"], "too_many");
+        assert!(limited.body["retry_after"].as_u64().unwrap() >= 60);
+    }
+
+    #[test]
+    fn twenty_wrong_codes_retire_it_and_the_frontend_hears() {
+        let (hub, _, notices) = hub();
+        let code = hub.new_code().unwrap().code;
+        for i in 0..20 {
+            hub.pair("not-it", &format!("10.0.0.{i}"), Via::Lan);
+        }
+        assert_eq!(*notices.lock().unwrap(), [Notice::CodeRetired]);
+        assert!(hub.code().is_none());
+        assert_eq!(hub.pair(&code, "10.5.5.5", Via::Lan).status, 401);
+    }
+
+    #[test]
+    fn a_retired_code_stays_retired_and_pairs_nobody_with_the_new_key() {
+        let (hub, _, _) = hub();
+        let code = hub.new_code().unwrap().code;
+        let old = hub.key();
+        let new = hub.disconnect_all();
+        assert_ne!(old, new);
+        let late = hub.pair(&code, "2.2.2.2", Via::Lan);
+        assert_eq!(late.status, 401);
+        assert!(late.body.get("key").is_none());
+        // A code made after the disconnect pairs with the key as it is then.
+        let fresh = hub.new_code().unwrap().code;
+        assert_eq!(hub.pair(&fresh, "2.2.2.2", Via::Lan).body, json!({ "key": new }));
+    }
+
+    #[test]
+    fn pairing_and_disconnecting_all_never_hand_out_the_new_key_with_the_old_code() {
+        for _ in 0..200 {
+            let (hub, _, _) = hub();
+            let code = hub.new_code().unwrap().code;
+            let old = hub.key();
+            let pairing = {
+                let hub = hub.clone();
+                std::thread::spawn(move || hub.pair(&code, "3.3.3.3", Via::Relay))
+            };
+            let new = hub.disconnect_all();
+            let reply = pairing.join().unwrap();
+            match reply.status {
+                200 => assert_eq!(reply.body, json!({ "key": old })),
+                _ => assert_ne!(reply.body, json!({ "key": new })),
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_code_replaces_the_old_one() {
+        let (hub, _, _) = hub();
+        let first = hub.new_code().unwrap();
+        let second = hub.new_code().unwrap();
+        assert_ne!(first.code, second.code);
+        assert_eq!(hub.pair(&first.code, "a", Via::Lan).status, 401);
+        assert_eq!(hub.pair(&second.code, "a", Via::Lan).status, 200);
+    }
+
+    #[test]
+    fn open_streams_count_by_role_and_report_changes() {
+        let (hub, _, notices) = hub();
+        let a = hub.open_stream(Role::Preacher);
+        let b = hub.open_stream(Role::Operator);
+        let c = hub.open_stream(Role::Operator);
+        assert_eq!(hub.clients(), ClientCounts { preacher: 1, operator: 2 });
+        hub.set_relay_clients(ClientCounts { preacher: 2, operator: 0 });
+        assert_eq!(hub.clients(), ClientCounts { preacher: 3, operator: 2 });
+        drop(a);
+        drop(b);
+        assert_eq!(hub.clients(), ClientCounts { preacher: 2, operator: 1 });
+        // Setting the same relay count again says nothing.
+        let before = notices.lock().unwrap().len();
+        hub.set_relay_clients(ClientCounts { preacher: 2, operator: 0 });
+        assert_eq!(notices.lock().unwrap().len(), before);
+        drop(c);
+        assert_eq!(notices.lock().unwrap().last(), Some(&Notice::Clients(ClientCounts { preacher: 2, operator: 0 })));
+    }
+
+    #[test]
+    fn disconnect_all_changes_the_key_retires_the_code_and_zeroes_the_count() {
+        let (hub, _, notices) = hub();
+        let old = hub.key();
+        hub.new_code().unwrap();
+        let guard = hub.open_stream(Role::Operator);
+        let mut key_rx = hub.watch_key();
+        notices.lock().unwrap().clear();
+
+        let new = hub.disconnect_all();
+        assert_ne!(new, old);
+        assert_eq!(hub.key(), new);
+        assert_eq!(new.len(), 64);
+        assert!(key_rx.has_changed().unwrap());
+        key_rx.borrow_and_update();
+        assert!(hub.code().is_none());
+        assert_eq!(hub.clients(), ClientCounts::default());
+        assert_eq!(
+            *notices.lock().unwrap(),
+            [Notice::Code(None), Notice::Clients(ClientCounts::default())]
+        );
+
+        // The ended stream's guard drops late and must not undercount a new phone.
+        let fresh = hub.open_stream(Role::Operator);
+        drop(guard);
+        assert_eq!(hub.clients(), ClientCounts { preacher: 0, operator: 1 });
+        drop(fresh);
+        assert_eq!(hub.clients(), ClientCounts::default());
+    }
+
+    #[test]
+    fn shutting_down_clears_the_code_and_the_count_once() {
+        let (hub, _, notices) = hub();
+        hub.new_code().unwrap();
+        let _guard = hub.open_stream(Role::Preacher);
+        notices.lock().unwrap().clear();
+        hub.shut_down();
+        hub.shut_down();
+        assert!(hub.is_stopped());
+        assert_eq!(
+            *notices.lock().unwrap(),
+            [Notice::Code(None), Notice::Clients(ClientCounts::default())]
+        );
+    }
+
+    #[test]
+    fn notices_become_the_contracts_events() {
+        let counts = Notice::Clients(ClientCounts { preacher: 1, operator: 2 });
+        assert_eq!(counts.event(), ("remote:clients", json!({ "preacher": 1, "operator": 2 })));
+        let code = Notice::Code(Some(CodeInfo { code: "000123".into(), expires_at: 5 }));
+        assert_eq!(code.event(), ("remote:code", json!({ "code": "000123", "expiresAt": 5 })));
+        assert_eq!(Notice::Code(None).event(), ("remote:code", Value::Null));
+        assert_eq!(
+            Notice::Relay { run: 2, state: RelayState::Failed { error: "x".into() } }.event(),
+            ("remote:relay", json!({ "state": "failed", "error": "x", "run": 2 }))
+        );
+        assert_eq!(Notice::Relay { run: 1, state: RelayState::Off }.event().1, json!({ "state": "off", "run": 1 }));
+        assert_eq!(
+            Notice::Relay { run: 1, state: RelayState::Connecting }.event().1,
+            json!({ "state": "connecting", "run": 1 })
+        );
+        assert_eq!(
+            Notice::Relay { run: 3, state: RelayState::Connected { url: "u".into() } }.event().1,
+            json!({ "state": "connected", "url": "u", "run": 3 })
+        );
+        assert_eq!(Notice::CodeRetired.event(), ("remote:code_retired", Value::Null));
+        assert_eq!(Notice::Paired(Via::Lan).event(), ("remote:paired", json!({ "source": "lan" })));
+    }
+
+    #[test]
+    fn a_relay_run_older_than_the_newest_is_ignored() {
+        let (hub, _, notices) = hub();
+        hub.set_relay_state(2, RelayState::Connecting);
+        hub.set_relay_state(1, RelayState::Off);
+        assert_eq!(hub.relay_state(), RelayState::Connecting);
+        hub.set_relay_state(2, RelayState::Connecting);
+        hub.set_relay_state(3, RelayState::Connecting);
+        let runs: Vec<u64> = notices
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|n| match n {
+                Notice::Relay { run, .. } => Some(*run),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs, [2, 3]);
+    }
+
+    #[test]
+    fn keys_are_new_long_and_hashed_as_the_relay_expects() {
+        let (a, b) = (new_key(), new_key());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn an_empty_key_lets_nobody_in() {
+        assert!(!same_secret(b"", b""));
+        assert!(!same_secret(b"abc", b""));
+        assert!(!same_secret(b"abd", b"abc"));
+        assert!(!same_secret(b"ab", b"abc"));
+        assert!(same_secret(b"abc", b"abc"));
+    }
+}

@@ -217,7 +217,7 @@ Settings opens over the live screen with a list of pages down the left. The sele
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
 - **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.
 - **Bible version.** Installed Bibles and the one in use.
-- **Remote control.** On or off, address and port, Copy address, and what a remote device is allowed to do. See [remote-control.md](remote-control.md).
+- **Remote control.** The phone server switch, the relay switch for mobile data and guest Wi-Fi, a QR and 6-digit code with New code and Disconnect all, how many phones are connected by role, and what the preacher may do. Control pads and scripts sit in a row below with their own switch and the recent commands. See [remote-control.md](remote-control.md).
 - **Video feed.** NDI picture size, frame rate and background.
 - **Help.** Keyboard shortcuts and About.
 

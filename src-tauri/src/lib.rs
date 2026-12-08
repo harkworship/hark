@@ -143,6 +143,10 @@ pub fn run() {
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
             commands::remote::get_remote_address,
+            commands::remote::new_remote_code,
+            commands::remote::remote_disconnect_all,
+            commands::remote::start_relay,
+            commands::remote::stop_relay,
         ]))
         .setup(|app| {
             use tauri::Manager;

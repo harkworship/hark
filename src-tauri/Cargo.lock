@@ -1972,12 +1972,17 @@ name = "hark-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "fastrand",
+ "futures-util",
  "log",
  "rosc",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]
