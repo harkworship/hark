@@ -33,6 +33,7 @@ import type {
   ImageElement,
   Presentation,
   Slide,
+  SlideGradient,
   SlideElement,
   TextEffectType,
   TextElement,
@@ -53,15 +54,24 @@ import { Chip, Helper, Section, SidePanel as PanelFrame } from "../shell"
 import { NumberField, SliderRow, Stepper, SwitchRow, Tile } from "../fields"
 import { ColourPicker, Swatch } from "../colour-picker"
 import { documentColours } from "../colour"
+import { GradientEditor } from "../gradient-editor"
+import { gradientFrom } from "../gradient"
 import { normalizeDeg } from "../geometry"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, alignItems, transitionName } from "./menus"
 import { useActiveSlide, useCurrentElements, useOneStep, useSelected, useThemeMode } from "./hooks"
 import { DefaultsPanel } from "../pres-theme/defaults-panel"
-import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
+import { studioUi, useStudioUi, type ColourTarget, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 const sliderStart = () => ps().snapshot()
+
+const COLOUR_TITLES: Record<ColourTarget, string> = {
+  text: "Text colour",
+  fill: "Fill colour",
+  stroke: "Border colour",
+  background: "Background",
+}
 
 const TITLES: Record<SidePanel, string> = {
   effects: "Effects",
@@ -78,6 +88,7 @@ const TITLES: Record<SidePanel, string> = {
 /** The open side panel, or nothing. */
 export function StudioSidePanel() {
   const panel = useStudioUi((s) => s.panel)
+  const target = useStudioUi((s) => s.colourTarget)
   const sel = useSelected()
   if (!panel) return null
   const close = () => {
@@ -85,6 +96,12 @@ export function StudioSidePanel() {
     refocusIfLost()
   }
   const first = sel[0]
+  const title =
+    panel === "colour"
+      ? target === "stroke" && first?.type === "shape" && first.shape === "line"
+        ? "Line colour"
+        : COLOUR_TITLES[target]
+      : TITLES[panel]
 
   let body: React.ReactNode = null
   if (panel === "transition") body = <TransitionPanel />
@@ -100,7 +117,7 @@ export function StudioSidePanel() {
   else body = <Helper>This setting isn't for the selected item.</Helper>
 
   return (
-    <PanelFrame title={TITLES[panel]} onClose={close}>
+    <PanelFrame title={title} onClose={close}>
       {body}
     </PanelFrame>
   )
@@ -509,13 +526,6 @@ function deckColours(d: Presentation | null): string[] {
   return documentColours(out)
 }
 
-const COLOUR_TITLES = {
-  text: "Text colour",
-  fill: "Fill",
-  stroke: "Border",
-  background: "Background",
-}
-
 function ColourPanel() {
   const target = useStudioUi((s) => s.colourTarget)
   const sel = useSelected()
@@ -536,6 +546,35 @@ function ColourPanel() {
   else if (target === "fill" && first?.type === "shape") value = first.fill
   else if (target === "stroke" && first?.type === "shape") value = first.stroke
   else return <Helper>Pick an item that has this colour first.</Helper>
+
+  const gradient: SlideGradient | null =
+    target === "background"
+      ? bg?.type === "gradient" && bg.gradient
+        ? bg.gradient
+        : null
+      : target === "fill" && first?.type === "shape" && first.fillType === "gradient"
+        ? (first.fillGradient ?? null)
+        : null
+  const canGradient = target === "background" || target === "fill"
+
+  const setGradient = (g: SlideGradient, final: boolean) => {
+    const history = step(final)
+    if (target === "background") {
+      if (bg)
+        ps().setSlideBackground(
+          { ...bg, type: "gradient", gradient: g, color: g.stops[0].color },
+          history,
+        )
+      return
+    }
+    patchSelected(
+      (e) =>
+        e.type === "shape"
+          ? { fillType: "gradient", fillGradient: g, fill: g.stops[0].color }
+          : null,
+      history,
+    )
+  }
 
   const onChange = (hex: string, final: boolean) => {
     if (target === "background") {
@@ -558,8 +597,31 @@ function ColourPanel() {
 
   return (
     <>
-      <p className="mb-2 text-[14px] text-text-2">{COLOUR_TITLES[target]}</p>
-      <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
+      {canGradient && (
+        <div className="mb-2 flex gap-2">
+          <Chip
+            on={!gradient}
+            onClick={() => {
+              if (gradient) onChange(gradient.stops[0].color, true)
+            }}
+          >
+            Solid
+          </Chip>
+          <Chip
+            on={!!gradient}
+            onClick={() => {
+              if (!gradient) setGradient(gradientFrom(value), true)
+            }}
+          >
+            Gradient
+          </Chip>
+        </div>
+      )}
+      {gradient ? (
+        <GradientEditor value={gradient} onChange={setGradient} documentColours={docColours} />
+      ) : (
+        <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
+      )}
     </>
   )
 }

@@ -15,6 +15,7 @@ import {
   PaletteIcon,
   PlusIcon,
   ShapesIcon,
+  SlidersHorizontalIcon,
   TypeIcon,
   UploadIcon,
 } from "lucide-react"
@@ -37,6 +38,7 @@ import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Helper, Section, StudioDrawer, Tip } from "../shell"
 import { Swatch } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
+import { gradientFrom, sameGradient } from "../gradient"
 import { act, select } from "./actions"
 import { elementLabel, moveLayer, toggleLockEls } from "./ops"
 import { useActiveSlide, useCurrentElements, useThemeMode } from "./hooks"
@@ -447,6 +449,12 @@ function BackgroundTab() {
   const bg = masterMode ? master?.background : slide?.background
   if (!bg) return null
   const set = (patch: Partial<SlideBackground>) => ps().setSlideBackground({ ...bg, ...patch })
+  const current = bg.type === "gradient" && bg.gradient ? bg.gradient : null
+  const gradientBackground = (g: SlideGradient): Partial<SlideBackground> => ({
+    type: "gradient",
+    gradient: g,
+    color: g.stops[0].color,
+  })
   const images = items.filter((m) => m.kind === "image")
   const videos = items.filter((m) => m.kind === "video")
 
@@ -474,15 +482,36 @@ function BackgroundTab() {
           ))}
         </div>
       </Section>
-      <Section title="Gradients">
+      <Section
+        title="Gradients"
+        action={
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => {
+              if (!current) set(gradientBackground(gradientFrom(bg.color)))
+              studioUi.openColour("background")
+            }}
+          >
+            {current ? <SlidersHorizontalIcon /> : <PlusIcon />}
+            {current ? "Edit" : "Make your own"}
+          </Button>
+        }
+      >
         <div className="grid grid-cols-3 gap-2">
           {GRADIENTS.map((g, i) => (
             <button
               key={i}
               type="button"
               aria-label={`Gradient ${i + 1}`}
-              onClick={() => set({ type: "gradient", gradient: g, color: g.stops[0].color })}
-              className="aspect-video rounded-sm outline-none focus-visible:shadow-focus"
+              aria-pressed={!!current && sameGradient(current, g)}
+              onClick={() => set(gradientBackground(g))}
+              className={cn(
+                "aspect-video rounded-sm outline-none focus-visible:shadow-focus",
+                current &&
+                  sameGradient(current, g) &&
+                  "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
+              )}
               style={slideBackgroundStyle({
                 type: "gradient",
                 color: g.stops[0].color,

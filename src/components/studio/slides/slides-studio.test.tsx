@@ -3244,3 +3244,73 @@ describe("the on air sign", () => {
     expect(sign()).toBeNull()
   })
 })
+
+describe("colour panel", () => {
+  const panelTitle = () => document.querySelector("aside h2")?.textContent
+  const slideBackground = () =>
+    ps().draft!.slides.find((s) => s.id === ps().activeSlideId)!.background
+
+  it("names what it colours in its title", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    expect(panelTitle()).toBe("Fill colour")
+    click(get("button", "Border colour"))
+    expect(panelTitle()).toBe("Border colour")
+    act(() => ps().setSelection([]))
+    click(get("button", "Background colour"))
+    expect(panelTitle()).toBe("Background")
+  })
+
+  it("calls a line's border a line colour", () => {
+    act(() =>
+      ps().addElements([
+        ELEMENTS.find((e) => e.id === "line")!.make(ps().draft!.master.shapeDefaults),
+      ]),
+    )
+    click(get("button", "Line colour"))
+    expect(panelTitle()).toBe("Line colour")
+  })
+
+  it("turns a shape's fill into a gradient in one undo step, and back", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    const steps = ps().past.length
+    click(get("button", "Gradient"))
+    const el = shape()
+    expect(el.type === "shape" && el.fillType).toBe("gradient")
+    expect(el.type === "shape" && el.fillGradient?.stops).toHaveLength(2)
+    expect(ps().past).toHaveLength(steps + 1)
+    act(() => ps().undo())
+    expect(shape().type === "shape" && (shape() as { fillType?: string }).fillType).not.toBe(
+      "gradient",
+    )
+    act(() => ps().redo())
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Solid"))
+    expect((shape() as { fillType?: string }).fillType).toBe("solid")
+    expect(ps().past).toHaveLength(steps + 2)
+  })
+
+  it("edits a gradient background's angle", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    expect(slideBackground().type).toBe("gradient")
+    expect(slideBackground().gradient?.angle).toBe(180)
+    const steps = ps().past.length
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(181)
+    expect(ps().past).toHaveLength(steps + 1)
+  })
+
+  it("moves a stop from its handle with the keyboard", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    key(get("button", "Stop 1, 0%"), "ArrowRight", { shiftKey: true })
+    expect(slideBackground().gradient?.stops[0].position).toBe(10)
+    expect(get("button", "Remove stop").hasAttribute("disabled")).toBe(true)
+  })
+})

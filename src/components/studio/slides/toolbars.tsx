@@ -9,7 +9,6 @@ import {
   AlignJustifyIcon,
   AlignLeftIcon,
   AlignRightIcon,
-  BaselineIcon,
   BlendIcon,
   BoldIcon,
   CheckIcon,
@@ -51,6 +50,7 @@ import type {
   VideoElement,
 } from "@/types/presentation"
 import { flipPatch } from "@/lib/element-look"
+import { gradientCss } from "@/lib/slide-style"
 import { cn } from "@/lib/utils"
 import {
   BarDivider,
@@ -230,11 +230,14 @@ function Tail({ panels = [] }: { panels?: FoldPanel[] }) {
 function ColourButton({
   label,
   colour,
+  background,
   onClick,
   icon: Icon,
 }: {
   label: string
   colour: string
+  /** A CSS background for the bar, such as a gradient. It wins over `colour`. */
+  background?: string
   onClick: () => void
   icon: LucideIcon
 }) {
@@ -244,8 +247,39 @@ function ColourButton({
       <span
         aria-hidden
         className="h-[4px] w-5 rounded-full border border-control-line"
-        style={{ background: colour }}
+        style={{ background: background ?? colour }}
       />
+    </ToolButton>
+  )
+}
+
+/** A button whose glyph is the border or line itself, in its own colour. */
+function StrokeButton({
+  label,
+  colour,
+  line,
+  onClick,
+}: {
+  label: string
+  colour: string
+  line: boolean
+  onClick: () => void
+}) {
+  return (
+    <ToolButton label={label} onClick={onClick} className="w-10 px-0">
+      {line ? (
+        <span
+          aria-hidden
+          className="h-[3px] w-5 -rotate-45 rounded-full outline outline-1 outline-control-line"
+          style={{ background: colour }}
+        />
+      ) : (
+        <span
+          aria-hidden
+          className="size-[18px] border-[3px] outline outline-1 outline-control-line"
+          style={{ borderColor: colour, borderRadius: 4 }}
+        />
+      )}
     </ToolButton>
   )
 }
@@ -712,12 +746,15 @@ function ShapeBar({ el }: { el: ShapeElement }) {
           label="Fill colour"
           icon={PaintBucketIcon}
           colour={el.fill}
+          background={
+            el.fillType === "gradient" && el.fillGradient ? gradientCss(el.fillGradient) : undefined
+          }
           onClick={() => studioUi.openColour("fill")}
         />
       )}
-      <ColourButton
+      <StrokeButton
         label={line ? "Line colour" : "Border colour"}
-        icon={BaselineIcon}
+        line={line}
         colour={el.stroke}
         onClick={() => studioUi.openColour("stroke")}
       />
