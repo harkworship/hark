@@ -55,13 +55,13 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .role>svg:last-child{color:var(--dim)}
 /* app */
 .top{display:flex;align-items:center;gap:8px;padding:12px 0 8px;min-height:64px}
-.pill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:0 14px;min-height:40px;font-weight:700;font-size:16px;white-space:nowrap;min-width:0}
-.pill small{font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.pill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:0 14px;min-height:40px;font-weight:700;font-size:16px;white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}
+.pill span{overflow:hidden;text-overflow:ellipsis}
 .pill.air{background:var(--red);color:var(--ink)}
 .pill.air:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ink)}
-.pill.off{flex:0 1 auto;overflow:hidden;border:1.5px solid #3a3a3a;background:var(--raise)}
+.pill.off{border:1.5px solid #3a3a3a;background:var(--raise)}
 .pill.off svg{width:16px;height:16px}
-.meta{margin-left:auto;display:flex;align-items:center;gap:2px;color:var(--dim);font-size:14px;min-width:0}
+.meta{margin-left:auto;display:flex;align-items:center;gap:2px;color:var(--dim);font-size:14px;flex:none}
 .meta>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .meta svg{width:16px;height:16px}
 .meta .dot{width:7px;height:7px;border-radius:50%;background:var(--glacier)}
@@ -130,6 +130,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .big{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;color:var(--dim)}
 .big b{color:#fff;font-size:20px}
 @media (max-height:480px){.logo{display:none}.nav .btn{min-height:56px}.card h2{font-size:22px}.card .tx{font-size:18px}.top{min-height:52px;padding:6px 0}h1{font-size:26px}}
+@media (max-width:380px){.row2 .btn{font-size:16px;padding:0 10px;gap:6px}}
 @media (max-width:340px){.code b{width:40px;height:56px}.code b:nth-child(3){margin-right:12px}.pill{font-size:14px;padding:0 10px}}
 @media (prefers-reduced-motion:no-preference){.btn,.scroll,.role{transition:opacity .2s,background-color .2s,border-color .2s}}
 </style>
@@ -331,10 +332,11 @@ function renderRole(){
 }
 function topBar(isOp){
   var s=S.snap||{},pill;
-  if(s.blanked)pill='<span class="pill off">'+ic("sq")+(isOp?"Blank. The room sees nothing":"Blanked by booth")+'</span>';
-  else if(s.on_air)pill='<span class="pill air">On air'+(isOp&&s.live_verse?' <small>'+esc(s.live_verse)+'</small>':"")+'</span>';
+  // The pill only says the state. What's on screen has its own card, so a long reference can't push the menu off.
+  if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
+  else if(s.on_air)pill='<span class="pill air">On air</span>';
   else pill='<span class="pill off">Off air</span>';
-  var meta=isOp?'<span><i class="dot"></i>'+(s.blanked?'<span class="sr">Operator</span>':'Operator')+'</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
+  var meta=isOp?'<span><i class="dot"></i>Operator</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
   return '<div class="top">'+pill+'<div class="meta">'+meta+'<button class="menu" data-a="menu" aria-label="Menu" aria-expanded="'+(S.menu?"true":"false")+'">'+ic("dots")+'</button></div></div>'+
   (S.menu?'<div class="pop" role="menu"><button role="menuitem" data-a="switch">Switch view</button><button role="menuitem" data-a="disc">Disconnect</button></div>':"");
 }
@@ -382,7 +384,7 @@ function bigWait(){var st=stat();return '<div class="big"><b>'+(st==="offline"?"
 function card(label,it,kind){
   if(!it)return '<section class="card small"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
   var c=it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"";
-  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air?'<i></i>':"")+label+'<em>'+c+'</em></div><h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+'</section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+'<em>'+c+'</em></div><h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+'</section>';
 }
 function operatorView(){
   var s=S.snap,h=topBar(true);
