@@ -62,7 +62,7 @@ export interface RemoteServers {
   oscFinding: boolean
   /** The relay link, when the phone server has turned it on and it is up. */
   relayUrl: string | null
-  /** The relay's name, such as remote.hark.app, once Hark has said which one it uses. */
+  /** The relay's name, such as remote-hark.jtechinnovations.tech, once Hark has said which one it uses. */
   relayHost: string | null
 }
 

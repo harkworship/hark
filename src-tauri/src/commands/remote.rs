@@ -431,7 +431,7 @@ pub struct RemoteAddress {
     pub phone_url: Option<String>,
     /// The phone link through the relay, while the relay is connected.
     pub relay_url: Option<String>,
-    /// The relay's name, such as remote.hark.app, for Settings to show.
+    /// The relay's name, such as remote-hark.jtechinnovations.tech, for Settings to show.
     pub relay_host: String,
     /// A QR code for the relay link while it is connected, else for `phone_url`,
     /// as an SVG document.

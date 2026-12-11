@@ -140,7 +140,7 @@ interface RemoteAddress {
   qrSvg: string | null
   /** The phone link through the relay, while it is connected. */
   relayUrl?: string | null
-  /** The relay's name, such as remote.hark.app. */
+  /** The relay's name, such as remote-hark.jtechinnovations.tech. */
   relayHost?: string
 }
 

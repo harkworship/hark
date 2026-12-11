@@ -1163,7 +1163,7 @@ describe("remote v2", () => {
           ip: "192.168.1.20",
           phoneUrl: "http://192.168.1.20:8080/",
           qrSvg: "<svg/>",
-          relayUrl: "https://remote.hark.app/#a",
+          relayUrl: "https://remote-hark.jtechinnovations.tech/#a",
         })
       }
       if (cmd === "new_remote_code") return Promise.resolve(undefined)
@@ -1574,7 +1574,7 @@ describe("remote v2", () => {
   it("ignores a relay notice from a run a newer one replaced", async () => {
     const { stop } = await running()
     const relay = (payload: object) => handlers.get("remote:relay")!({ payload })
-    relay({ state: "connected", url: "https://remote.hark.app/#a", run: 7 })
+    relay({ state: "connected", url: "https://remote-hark.jtechinnovations.tech/#a", run: 7 })
     relay({ state: "off", run: 6 })
     expect(useRemoteStore.getState().relay.state).toBe("connected")
     relay({ state: "off", run: 7 })

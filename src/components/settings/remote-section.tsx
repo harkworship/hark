@@ -21,7 +21,7 @@ import { useRemoteStore, type RemoteLogEntry } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, Rule, SectionHead, SwitchRow } from "./parts"
 
-const RELAY_HOST = "remote.hark.app"
+const RELAY_HOST = "remote-hark.jtechinnovations.tech"
 
 /** The relay's name as Hark reported it, so a test relay shows its own. */
 const useRelayHost = () => useRemoteStore((s) => s.servers.relayHost) ?? RELAY_HOST

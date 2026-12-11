@@ -2,6 +2,9 @@ name = "hark-remote-relay"
 main = "src/index.ts"
 compatibility_date = "2025-11-01"
 
+# Hark connects here by default (RELAY_URL in src-tauri/crates/api/src/relay.rs).
+routes = [{ pattern = "remote-hark.jtechinnovations.tech", custom_domain = true }]
+
 # The phone page is imported as a string.
 [[rules]]
 type = "Text"

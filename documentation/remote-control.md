@@ -17,7 +17,7 @@ The code lives 5 minutes, and many phones can use one code while it lives. New c
 
 With only the phone server on, phones must be on the same network as the Hark computer. Guest Wi-Fi often stops devices from seeing each other, and 5G never can.
 
-Turn on Work on mobile data & guest Wi-Fi to fix that. Hark then opens one outgoing connection to a relay at `remote.hark.app`, and phones reach Hark through it over HTTPS from any network. The QR switches to the relay link and the address under the code becomes `remote.hark.app`. If the relay can't be reached, the switch says so and phones on the same Wi-Fi keep working. The switch turns itself off each time Hark starts.
+Turn on Work on mobile data & guest Wi-Fi to fix that. Hark then opens one outgoing connection to a relay at `remote-hark.jtechinnovations.tech`, and phones reach Hark through it over HTTPS from any network. The QR switches to the relay link and the address under the code becomes `remote-hark.jtechinnovations.tech`. If the relay can't be reached, the switch says so and phones on the same Wi-Fi keep working. The switch turns itself off each time Hark starts.
 
 The relay passes status and commands between the phones and Hark. Hark gives it only a hash of the session key, but phones send the key through it over HTTPS, so whoever runs the relay could read the key and the status while the service runs.
 

@@ -22,7 +22,7 @@ use crate::pairing::CodeInfo;
 use crate::status::StatusSnapshot;
 
 /// Where the relay lives. `HARK_RELAY_URL` overrides it, for `wrangler dev`.
-pub const RELAY_URL: &str = "https://remote.hark.app";
+pub const RELAY_URL: &str = "https://remote-hark.jtechinnovations.tech";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -568,14 +568,14 @@ mod tests {
 
     #[test]
     fn the_relay_base_comes_from_the_environment_or_the_built_in_address() {
-        assert_eq!(base_from(None), "https://remote.hark.app");
-        assert_eq!(base_from(Some("  ")), "https://remote.hark.app");
+        assert_eq!(base_from(None), "https://remote-hark.jtechinnovations.tech");
+        assert_eq!(base_from(Some("  ")), "https://remote-hark.jtechinnovations.tech");
         assert_eq!(base_from(Some("http://127.0.0.1:8787/")), "http://127.0.0.1:8787");
     }
 
     #[test]
     fn the_host_address_is_a_websocket_with_the_host_id() {
-        assert_eq!(host_url("https://remote.hark.app", "abc").unwrap(), "wss://remote.hark.app/host?host=abc");
+        assert_eq!(host_url("https://remote-hark.jtechinnovations.tech", "abc").unwrap(), "wss://remote-hark.jtechinnovations.tech/host?host=abc");
         assert_eq!(host_url("http://127.0.0.1:8787", "abc").unwrap(), "ws://127.0.0.1:8787/host?host=abc");
         assert!(host_url("ftp://x", "abc").is_err());
         assert_eq!(relay_link("https://r.app", "H", "K"), "https://r.app/#host=H&key=K");

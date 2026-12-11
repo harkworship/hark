@@ -11,7 +11,7 @@ cd relay
 npx wrangler dev --port 8787
 ```
 
-Point a dev build of Hark at it with `HARK_RELAY_URL=http://127.0.0.1:8787`. Without that, Hark uses `https://remote.hark.app`.
+Point a dev build of Hark at it with `HARK_RELAY_URL=http://127.0.0.1:8787`. Without that, Hark uses `https://remote-hark.jtechinnovations.tech`.
 
 ## Testing
 
@@ -40,6 +40,6 @@ It plays Hark's side of the socket itself, so it needs no Hark build. It takes a
 npx wrangler deploy
 ```
 
-Then add the custom domain in the Cloudflare dashboard. If it isn't `remote.hark.app`, change `RELAY_URL` in `src-tauri/crates/api/src/relay.rs` to match.
+The `routes` entry in `wrangler.toml` puts it on the custom domain `remote-hark.jtechinnovations.tech`, so the token needs Workers Scripts and Workers Custom Domains rights on the account. If you move it to another domain, change it there and in `RELAY_URL` in `src-tauri/crates/api/src/relay.rs`.
 
 `npx tsc --noEmit -p relay` typechecks it. Run `npx wrangler types` first to make `worker-configuration.d.ts`.
