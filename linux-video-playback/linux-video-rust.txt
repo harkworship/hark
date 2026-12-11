@@ -1,0 +1,5 @@
+test media_http::tests::takes_only_absolute_paths_behind_the_token ... ok
+test media_http::tests::reads_ranges ... ok
+test media_http::tests::turns_off_the_buffer_time_cap_unless_set ... ok
+test media_http::tests::serves_ranges_and_refuses_files_outside_the_scope ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 292 filtered out; finished in 0.15s

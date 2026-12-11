@@ -1,0 +1,4 @@
+test songs::integration::opens_a_bundled_db_it_cannot_write ... FAILED
+thread 'songs::integration::opens_a_bundled_db_it_cannot_write' (830929) panicked at crates/bible/src/songs.rs:972:27:
+called `Result::unwrap()` on an `Err` value: DatabaseError(SqliteFailure(Error { code: ReadOnly, extended_code: 8 }, Some("attempt to write a readonly database")))
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 121 filtered out; finished in 0.23s
