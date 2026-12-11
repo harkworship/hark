@@ -1,7 +1,8 @@
-/** The side panels: Fonts, Effects, Filters and Adjust photo. */
+/** The side panels: Fonts, Effects, Filters, Adjust photo and Background colour. */
 import { useState } from "react"
 import { SearchIcon } from "lucide-react"
 import type { TextEffectKind, ThemeTextEffect } from "@/types/broadcast"
+import type { SlideGradient } from "@/types/presentation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore } from "@/stores"
@@ -18,11 +19,28 @@ import {
 } from "@/lib/text-effects"
 import { Chip, Helper, Section, SidePanel } from "../shell"
 import { SliderRow, SwitchRow } from "../fields"
-import { Swatch } from "../colour-picker"
+import { ColourPicker, Swatch } from "../colour-picker"
+import { GradientEditor } from "../gradient-editor"
+import { gradientFrom } from "../gradient"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { BUNDLED_FONTS, fontKind, type FontInfo } from "./fonts"
 import { EffectThumb } from "./thumb"
-import { edit, editWords, setAdjust, setFilter, setRole, step, type TextRole } from "./actions"
+import { MoreColours } from "./more-colours"
+import {
+  colourEdit,
+  draft,
+  edit,
+  editorGradient,
+  editWords,
+  setAdjust,
+  setBackground,
+  setBackgroundGradient,
+  setFilter,
+  setRole,
+  step,
+  themeColours,
+  type TextRole,
+} from "./actions"
 import { useSongMode, useTextEffect, useVerseName, useVerseText } from "./words"
 
 const close = () => themeUi.set({ panel: null })
@@ -278,7 +296,7 @@ function EffectsPanel() {
                   ? "Plate colour"
                   : `${EFFECT_LABELS[kind]} colour`}
               </p>
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 {SHADOW_COLOURS.map((c) => (
                   <Swatch
                     key={c.hex}
@@ -288,6 +306,11 @@ function EffectsPanel() {
                     onPick={() => setEffect({ color: c.hex })}
                   />
                 ))}
+                <MoreColours
+                  value={fx.color}
+                  listed={SHADOW_COLOURS.map((c) => c.hex)}
+                  onChange={colourEdit((color) => setEffect({ color }, false))}
+                />
               </div>
             </div>
           )}
@@ -444,11 +467,67 @@ function AdjustPanel() {
   )
 }
 
+// Background colour
+
+/** A plain colour or a gradient you can edit, for the background. */
+function ColourPanel() {
+  const bg = useBroadcastStore((s) => s.draftTheme?.background)
+  if (!bg) return null
+  const gradient = bg.type === "gradient" && bg.gradient ? editorGradient(bg.gradient) : null
+  const picture = bg.type === "image" || bg.type === "video"
+  return (
+    <SidePanel title="Background" onClose={close}>
+      <div className="mb-1 flex gap-2" role="group" aria-label="Fill">
+        <Chip
+          on={bg.type === "solid"}
+          onClick={() => {
+            if (bg.type !== "solid")
+              setBackground({ type: "solid", color: gradient?.stops[0].color ?? bg.color })
+          }}
+        >
+          Solid
+        </Chip>
+        <Chip
+          on={!!gradient}
+          onClick={() => {
+            if (!gradient) setBackgroundGradient(gradientFrom(bg.color))
+          }}
+        >
+          Gradient
+        </Chip>
+      </div>
+      {(picture || bg.type === "transparent") && (
+        <Helper>
+          {picture
+            ? "A colour or gradient takes the place of the photo. Undo puts it back."
+            : "A colour or gradient covers the camera. Undo puts it back."}
+        </Helper>
+      )}
+      {gradient ? (
+        <GradientEditor
+          value={gradient}
+          onChange={colourEdit<SlideGradient>((g) => setBackgroundGradient(g, false))}
+          documentColours={themeColours(draft())}
+        />
+      ) : (
+        <Section title="Colour">
+          <ColourPicker
+            value={bg.color}
+            onChange={colourEdit((color) => setBackground({ type: "solid", color }, false))}
+            documentColours={themeColours(draft())}
+          />
+        </Section>
+      )}
+    </SidePanel>
+  )
+}
+
 export function ThemeSidePanel() {
   const panel = useThemeUi((s) => s.panel)
   if (panel === "fonts") return <FontsPanel />
   if (panel === "effects") return <EffectsPanel />
   if (panel === "adjust") return <AdjustPanel />
   if (panel === "filters") return <FiltersPanel />
+  if (panel === "colour") return <ColourPanel />
   return null
 }

@@ -17,6 +17,7 @@ import type {
   ThemeTextEffect,
 } from "@/types/broadcast"
 import type { Song } from "@/types"
+import type { SlideGradient } from "@/types/presentation"
 import type { TransitionSpec } from "@/types/transition"
 import { useBroadcastStore } from "@/stores"
 import { saveBroadcastThemes } from "@/stores/broadcast-store"
@@ -24,6 +25,7 @@ import { notify } from "@/engine/notify"
 import { useSettingsStore } from "@/stores/settings-store"
 import { brandKit, isKitEmpty, useBrandStore } from "@/stores/brand-store"
 import { NO_ADJUST } from "@/lib/background-adjust"
+import { gradientCss } from "@/lib/slide-style"
 import {
   animatePresenceMode,
   FOREGROUND_DELAY_RATIO,
@@ -199,6 +201,40 @@ export function setBackground(patch: Partial<BroadcastTheme["background"]>, reco
   edit((t) => ({ ...t, background: { ...t.background, ...patch } }), record)
 }
 
+type ThemeGradient = NonNullable<BroadcastTheme["background"]["gradient"]>
+
+/*
+ * The canvas that draws a theme turns a gradient's angle from the right,
+ * clockwise. The gradient editor and CSS turn it from the top, so a theme's 0
+ * is the editor's 90.
+ */
+
+/** A theme's gradient as the gradient editor and CSS read it. */
+export function editorGradient(g: ThemeGradient): SlideGradient {
+  return { type: g.type, angle: (g.angle + 90) % 360, stops: g.stops }
+}
+
+/** A gradient from the editor, in the theme's terms. */
+export function themeGradient(g: SlideGradient): ThemeGradient {
+  return { type: g.type, angle: (g.angle + 270) % 360, stops: g.stops }
+}
+
+/** CSS that draws a gradient, in the editor's terms, the way the theme canvas does. */
+export function themeGradientCss(g: SlideGradient): string {
+  if (g.type !== "radial") return gradientCss(g)
+  // The canvas draws a centred circle as wide as the slide's longer side.
+  const stops = g.stops.map((s) => `${s.color} ${s.position}%`).join(", ")
+  return `radial-gradient(circle farthest-side, ${stops})`
+}
+
+/** Use a gradient, in the editor's terms, as the background. */
+export function setBackgroundGradient(g: SlideGradient, record = true): void {
+  setBackground(
+    { type: "gradient", gradient: themeGradient(g), color: g.stops[g.stops.length - 1].color },
+    record,
+  )
+}
+
 export function setAdjust(patch: Partial<ThemeBackgroundAdjust>, record = true): void {
   edit(
     (t) => ({
@@ -264,17 +300,17 @@ function endDragOnRelease() {
 }
 
 /**
- * A colour change handler for ColourPicker that takes one undo step per
- * drag, not one per pointer move.
+ * A change handler for ColourPicker or GradientEditor that takes one undo
+ * step per drag, not one per pointer move.
  */
-export function colourEdit(apply: (hex: string) => void) {
-  return (hex: string, final: boolean) => {
+export function colourEdit<T = string>(apply: (value: T) => void) {
+  return (value: T, final: boolean) => {
     if (!colourDrag) {
       step()
       if (!final) endDragOnRelease()
     }
     colourDrag = !final
-    apply(hex)
+    apply(value)
   }
 }
 

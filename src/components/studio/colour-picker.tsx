@@ -1,7 +1,8 @@
 /**
  * The Studio colour picker: document and default swatches, a
  * saturation-brightness square, a hue strip and a hex field. Pick from slide
- * shows only where the webview has an eyedropper.
+ * uses the webview's eyedropper where there is one, and else reads the
+ * Studio's own slide.
  */
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { PipetteIcon, PlusIcon } from "lucide-react"
@@ -9,6 +10,8 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { DEFAULT_SWATCHES, hexToHsv, hsvToHex, normalizeHex, type Hsv } from "./colour"
 import { Section } from "./shell"
+import { canSampleSlide } from "./dropper"
+import { DropperOverlay } from "./dropper-overlay"
 
 interface EyeDropperLike {
   open: () => Promise<{ sRGBHex: string }>
@@ -68,7 +71,9 @@ export function ColourPicker({
     setHsv(next.s === 0 ? { ...next, h: hsv.h } : next)
   }
   const [mine, setMine] = useState<string[]>([])
+  const [picking, setPicking] = useState(false)
   const Dropper = eyeDropper()
+  const canPick = !!Dropper || canSampleSlide()
 
   const set = (next: Hsv, final: boolean) => {
     setHsv(next)
@@ -116,11 +121,13 @@ export function ColourPicker({
             aria-hidden
           />
           <HexField value={current} onCommit={pick} />
-          {Dropper && (
+          {canPick && (
             <Button
               variant="secondary"
               size="sm"
+              aria-pressed={picking}
               onClick={() => {
+                if (!Dropper) return setPicking(true)
                 void new Dropper()
                   .open()
                   .then((r) => {
@@ -134,6 +141,7 @@ export function ColourPicker({
               Pick from slide
             </Button>
           )}
+          {picking && <DropperOverlay onPick={pick} onDone={() => setPicking(false)} />}
         </div>
       </Section>
     </div>

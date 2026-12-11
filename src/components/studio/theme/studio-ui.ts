@@ -22,7 +22,7 @@ export interface StudioHymn {
   song: Song
 }
 
-export type ThemePanel = "fonts" | "effects" | "adjust" | "filters"
+export type ThemePanel = "fonts" | "effects" | "adjust" | "filters" | "colour"
 
 /**
  * What is picked on the slide: a text role, the background, the shade or an

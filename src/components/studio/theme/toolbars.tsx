@@ -9,6 +9,7 @@ import {
   FlipHorizontal2Icon,
   ItalicIcon,
   MoveIcon,
+  PaletteIcon,
   RefreshCwIcon,
   WandSparklesIcon,
   SlidersHorizontalIcon,
@@ -45,6 +46,7 @@ import {
   colourEdit,
   draft,
   edit,
+  editorGradient,
   keepLook,
   leaveLook,
   logoOf,
@@ -60,6 +62,7 @@ import {
   showPart,
   step,
   themeColours,
+  themeGradientCss,
   updateOverlay,
   withLogo,
   type TextRole,
@@ -393,13 +396,40 @@ function TextBar({ role }: { role: TextRole }) {
   )
 }
 
+/** What the background colour button shows: the gradient, the colour, or nothing for a photo. */
+function useBackgroundFill(): string | null {
+  return useBroadcastStore((s) => {
+    const bg = s.draftTheme?.background
+    if (!bg) return null
+    if (bg.type === "gradient" && bg.gradient) return themeGradientCss(editorGradient(bg.gradient))
+    return bg.type === "solid" ? bg.color : null
+  })
+}
+
 function BackgroundBar() {
   const type = useBroadcastStore((s) => s.draftTheme?.background.type)
+  const fill = useBackgroundFill()
   const panel = useThemeUi((s) => s.panel)
   const compare = useThemeUi((s) => s.compare)
   const picture = type === "image" || type === "video"
   return (
     <FloatingBar label="Background tools">
+      <ToolButton
+        label="Background colour"
+        tip="Colour or gradient"
+        pressed={panel === "colour"}
+        onClick={() => themeUi.togglePanel("colour")}
+      >
+        {fill ? (
+          <span
+            aria-hidden
+            className="size-5 rounded-full border border-control-line"
+            style={{ background: fill }}
+          />
+        ) : (
+          <PaletteIcon className="size-[18px]" aria-hidden />
+        )}
+      </ToolButton>
       <ToolButton
         label={type === "image" ? "Replace photo" : "Add a photo"}
         icon={RefreshCwIcon}

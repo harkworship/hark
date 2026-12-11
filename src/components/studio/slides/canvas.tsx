@@ -6,6 +6,7 @@
  */
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -60,6 +61,8 @@ import { elementLabel, focusStops, withGroups } from "./ops"
 import { studioUi, useStudioUi } from "./studio-ui"
 import { TextEditor } from "./text-editor"
 import { CropLayer } from "./crop-layer"
+import { setSlideSampler } from "../dropper"
+import { sampleSlide } from "./sample"
 
 /** Room around the page when it fits the stage, in screen pixels. */
 const PAD = 40
@@ -163,6 +166,9 @@ export function SlidesCanvas() {
         : null,
     [trial, master, masterMode, activeSlideId],
   )
+
+  // Pick from slide reads this page while the designer is open.
+  useEffect(() => setSlideSampler(sampleSlide), [])
 
   // Stage size, measured by an observer that lives as long as the stage node.
   const [size, setSize] = useState({ w: 0, h: 0 })

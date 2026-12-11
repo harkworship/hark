@@ -49,6 +49,7 @@ import {
   stepForDrag,
   updateOverlay,
 } from "./actions"
+import { canvasHexAt, setSlideSampler } from "../dropper"
 
 /** Space around the slide inside the stage. */
 const PAD = 32
@@ -242,6 +243,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       }
       prime()
       draw()
+      const stopSampling = setSlideSampler((x, y) => canvasHexAt(canvas, x, y))
       const unsubDraft = useBroadcastStore.subscribe((s, prev) => {
         if (s.draftTheme === prev.draftTheme) return
         prime()
@@ -265,6 +267,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         if (redrawStage === redraw) redrawStage = null
         if (drawStageNow === drawNow) drawStageNow = null
         if (frame) cancelAnimationFrame(frame)
+        stopSampling()
         unsubDraft()
         unsubUi()
       }

@@ -433,6 +433,88 @@ describe("Theme Studio", () => {
     expect(d().background.adjust?.darken ?? 0).toBeLessThan(3)
   })
 
+  describe("background colour", () => {
+    it("draws a gradient tile the way the output draws it", () => {
+      click(get("button", "Background"))
+      click(get("button", "Gradient Ember"))
+      // The tile runs top to bottom, and the canvas turns from the right, so down is 90.
+      expect(d().background.type).toBe("gradient")
+      expect(d().background.gradient?.angle).toBe(90)
+      expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
+      expect(get("button", "Gradient Ember").style.background).toContain("180deg")
+    })
+
+    it("makes a gradient of its own, edits it, and goes back to a solid colour", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      expect(d().background.type).toBe("gradient")
+      expect(get("complementary", "Background")).toBeTruthy()
+      expect(get("button", "Background colour").getAttribute("aria-pressed")).toBe("true")
+      const made = d().background.gradient!
+      expect(made.stops).toHaveLength(2)
+
+      click(get("button", "Reverse"))
+      expect(d().background.gradient?.stops.map((x) => x.color)).toEqual(
+        [...made.stops].reverse().map((x) => x.color),
+      )
+      // One undo step takes the reverse back and keeps the gradient.
+      click(get("button", "Undo"))
+      expect(d().background.gradient?.stops).toEqual(made.stops)
+
+      click(get("button", "Radial"))
+      expect(d().background.gradient?.type).toBe("radial")
+
+      click(get("button", "Solid"))
+      expect(d().background.type).toBe("solid")
+      expect(d().background.color).toBe(made.stops[0].color)
+      expect(all("button", "Reverse")).toHaveLength(0)
+    })
+
+    it("offers Edit on the gradient already in use", () => {
+      click(get("button", "Background"))
+      click(get("button", "Gradient Plum"))
+      click(get("button", "Edit"))
+      expect(get("complementary", "Background")).toBeTruthy()
+      expect(d().background.gradient?.type).toBe("radial")
+    })
+
+    it("swaps a photo for a colour, and undo brings the photo back", async () => {
+      picked.image = PHOTO
+      click(get("button", "Background"))
+      await act(async () => {
+        get("button", "Photo").click()
+        await Promise.resolve()
+      })
+      act(() => themeUi.set({ sel: "background" }))
+      click(get("button", "Background colour"))
+      expect(get("complementary", "Background").textContent).toContain(
+        "takes the place of the photo",
+      )
+      click(get("button", "Gradient"))
+      expect(d().background.type).toBe("gradient")
+      click(get("button", "Undo"))
+      expect(d().background.type).toBe("image")
+      expect(d().background.image?.url).toBe(PHOTO)
+    })
+  })
+
+  it("picks any shadow colour from More colours", () => {
+    click(get("button", "Verse text"))
+    click(get("button", "Effects"))
+    click(get("button", "Glow"))
+    click(get("button", "More colours"))
+    const hex = get("textbox", "Hex colour") as HTMLInputElement
+    typeInto(hex, "#12AB34")
+    key(hex, "Enter")
+    expect(d().textEffect?.color?.toLowerCase()).toBe("#12ab34")
+    expect(all("button", /^More colours, now #12ab34$/i)).toHaveLength(1)
+  })
+
   describe("readability", () => {
     it("says easy to read on the dark default", async () => {
       await settle()
