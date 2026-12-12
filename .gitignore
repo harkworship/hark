@@ -26,6 +26,7 @@ dist-ssr
 # Build artifacts
 build
 data/hark.db
+data/hark-starter.db
 data/*.db-shm
 data/*.db-wal
 data/sources/*.json
