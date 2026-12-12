@@ -1935,6 +1935,7 @@ dependencies = [
 name = "hark"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "cairo-rs",
  "crossbeam-channel",
@@ -1951,6 +1952,7 @@ dependencies = [
  "libc",
  "log",
  "open",
+ "percent-encoding",
  "qrcode",
  "quick-xml 0.36.2",
  "reqwest 0.12.28",
@@ -1966,6 +1968,7 @@ dependencies = [
  "tauri-plugin-store",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-util",
  "uuid",
  "webkit2gtk",
  "zip",

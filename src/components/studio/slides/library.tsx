@@ -32,6 +32,7 @@ import type { MediaItem, PresentationTheme } from "@/types"
 import { notify } from "@/engine/notify"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
+import { playable } from "@/lib/playable"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Helper, Section, StudioDrawer, Tip } from "../shell"
 import { Swatch } from "../colour-picker"
@@ -273,7 +274,12 @@ function MediaGrid({
               className="size-full object-cover"
             />
           ) : (
-            <video src={m.src} muted preload="metadata" className="size-full object-cover" />
+            <video
+              src={playable(m.src)}
+              muted
+              preload="metadata"
+              className="size-full object-cover"
+            />
           )}
           {m.kind === "video" && (
             <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-xs text-text">

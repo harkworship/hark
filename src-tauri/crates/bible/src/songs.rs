@@ -940,6 +940,39 @@ mod integration {
         drop(user);
     }
 
+    /// An installed Hark can't write its bundled DB: an AppImage is mounted
+    /// read-only and a system install belongs to root. It must still open,
+    /// and the user DB beside it must still take writes.
+    #[cfg(unix)]
+    #[test]
+    fn opens_a_bundled_db_it_cannot_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hark-bible-test-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let bundled = dir.join("hark.db");
+        seed_bundled(&bundled);
+        let user = TempDb::new("user");
+        let lock = |mode| {
+            std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(mode & 0o666)).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        lock(0o555);
+
+        let opened = BibleDb::open_with_user_db(&bundled, user.path()).map(|db| {
+            let bundled_songs = db.list_songs(None, 100).unwrap().len();
+            drop(db);
+            seed_user(user.path());
+            bundled_songs
+        });
+        let plain = BibleDb::open(&bundled).map(|db| db.list_hymnals().unwrap().len());
+
+        lock(0o755);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(opened.unwrap(), 3);
+        assert_eq!(plain.unwrap(), 2);
+    }
+
     #[test]
     fn plain_open_has_empty_user_corpus() {
         // open() attaches an in-memory userdb so every songs and hymnals query works
