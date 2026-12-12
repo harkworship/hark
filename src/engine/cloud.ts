@@ -272,8 +272,10 @@ export async function signOut(): Promise<void> {
     await invoke("cloud_sign_out")
   } catch (e) {
     notify.error("Couldn't sign out of Hark Cloud", { detail: asCloudError(e).message })
-    // Still signed in. A press or read that was out was left behind, so let go of it.
+    // Still signed in. A press or read that was out was left behind, so let go
+    // of it and read the account again, since a church switch may have gone through.
     put({ busy: null, refreshing: false })
+    await refreshAccount()
     return
   }
   markSignedOut()

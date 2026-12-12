@@ -194,6 +194,11 @@ mod tests {
                 "{status}"
             );
         }
+        // Any call can get this, so it says nothing about summaries.
+        assert_eq!(
+            CloudError::from_response(502, "<html>").message,
+            "Hark Cloud had a problem answering. Try again in a minute."
+        );
     }
 
     #[test]

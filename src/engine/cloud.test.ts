@@ -232,19 +232,42 @@ describe("signOut", () => {
     expect(state()).toMatchObject({ phase: "signedOut", email: null, account: null })
   })
 
-  it("lets go of a press that was out when signing out fails, so the card works again", async () => {
+  const locked = { kind: "internal", message: "The sign-in store is locked.", resets_at: null }
+
+  it("lets go of a press that was out when signing out fails, and shows where it left the account", async () => {
+    const hope = { ...GRACE, id: "6f1c4e1e-0000-4000-8000-000000000009", name: "Hope Hall" }
     useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
-    rust.change = accountOf()
-    rust.signOutError = {
-      kind: "internal",
-      message: "The sign-in store is locked.",
-      resets_at: null,
-    }
-    const switched = switchChurch(GRACE.id)
+    rust.status = { signed_in: true, email: "ama@example.org" }
+    // The switch goes through, but the sign-out leaves its answer behind.
+    rust.change = accountOf({ church: hope, churches: [GRACE, hope] })
+    rust.account = accountOf({ church: hope, churches: [GRACE, hope] })
+    rust.signOutError = locked
+    const switched = switchChurch(hope.id)
     await signOut()
     await switched
     expect(state()).toMatchObject({ phase: "signedIn", busy: null, refreshing: false })
+    expect(state().account?.church?.name).toBe("Hope Hall")
     expect(island.get().errors[0]?.title).toBe("Couldn't sign out of Hark Cloud")
+  })
+
+  it("ends a read that was out when signing out fails, and reads again", async () => {
+    useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
+    rust.status = { signed_in: true, email: "ama@example.org" }
+    let release: (a: unknown) => void = () => {}
+    rust.account = new Promise((done) => {
+      release = done
+    })
+    const read = refreshAccount()
+    await tick()
+    expect(state().refreshing).toBe(true)
+    rust.account = accountOf({ email: "ama@example.org", invites: [] })
+    rust.signOutError = locked
+    await signOut()
+    expect(state()).toMatchObject({ phase: "signedIn", refreshing: false })
+    expect(rust.calls.filter((c) => c === "cloud_account")).toHaveLength(2)
+    release(accountOf())
+    await read
+    expect(state().refreshing).toBe(false)
   })
 })
 
@@ -337,6 +360,16 @@ describe("switching church and answering invites", () => {
     rust.change = accountOf()
     await switchChurch(GRACE.id)
     expect(state().actionError).toBeNull()
+  })
+
+  it("reads the invites again when a decline fails", async () => {
+    rust.change = { kind: "not_found", message: "This invite has gone.", resets_at: null }
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = accountOf({ churches: [GRACE, other], invites: [] })
+    await declineInvite(invite.id)
+    expect(state()).toMatchObject({ busy: null, actionError: "This invite has gone." })
+    expect(rust.calls).toContain("cloud_account")
+    expect(state().account?.invites).toEqual([])
   })
 
   it("signs out when the server no longer accepts the sign-in", async () => {

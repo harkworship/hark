@@ -109,7 +109,7 @@ const INVITE = {
   church_name: "Hope Hall",
   role: "operator" as const,
   invited_by: "kofi@example.com",
-  expires_at: "2026-12-19T09:00:00Z",
+  expires_at: noonOn(2026, 12, 19),
 }
 
 describe("signed out and signing in", () => {
@@ -404,7 +404,7 @@ describe("offline", () => {
     await flush()
     expect(badge()).toBe("Plan")
     expect(text()).not.toContain("Hark can't reach Hark Cloud.")
-    expect(text()).toContain("Hark Cloud couldn't load your account.")
+    expect(text()).toContain("Hark couldn't load your Hark Cloud account.")
     expect(text()).toContain("Hark Cloud had a problem answering. Try again in a minute.")
     expect(text()).toMatch(/Last checked at \d\d:\d\d/)
     expect(button("Try now")).toBeDefined()

@@ -184,13 +184,13 @@ describe("what the island says when Hark Cloud says no", () => {
     expect(cloud.requests).toHaveLength(1)
   })
 
-  it("says next month when the server gives no day", async () => {
+  it("gives the server's words alone when it gives no day, since a pause has no month", async () => {
     cloud.error = fail("allowance_used")
     preaching()
     await sermon.refresh()
     expect(shown()[0]).toMatchObject({
       title: "Summaries have stopped for your church",
-      detail: "server said allowance_used It comes back next month.",
+      detail: "server said allowance_used",
     })
     expect(summary().capped).toBe(true)
   })

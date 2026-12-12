@@ -176,7 +176,7 @@ function Offline({ account }: { account: CloudAccount | null }) {
           <TriangleAlertIcon className="size-4 shrink-0" aria-hidden />
           {readError === null
             ? "Hark can't reach Hark Cloud."
-            : "Hark Cloud couldn't load your account."}
+            : "Hark couldn't load your Hark Cloud account."}
         </span>
         <span className="text-compact text-text-2">
           {readError ?? "Summaries pause and the points you have stay."}

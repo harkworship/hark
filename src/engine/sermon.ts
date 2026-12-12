@@ -151,6 +151,12 @@ const sermonState = {
    * as going off after that sermon's stop.
    */
   refusedOff: false,
+  /**
+   * The sermon loop is running. A busy answer only waits to try the last
+   * rewrite again while it is, since the loop's cleanup can't cancel a wait
+   * that starts after it.
+   */
+  looping: false,
   /** The wait for final words after Sermon off. The loop's cleanup cancels it. */
   graceTimer: undefined as ReturnType<typeof setTimeout> | undefined,
   /** The Sermon toggle is turning Sermon off and stopping the mic it started. */
@@ -184,6 +190,7 @@ export function resetSermonState(): void {
   sermonState.refusedOff = false
   sermonState.graceTimer = undefined
   sermonState.stoppingBySermon = false
+  sermonState.looping = false
   sermonState.ended.clear()
   sermonState.saved.clear()
 }
@@ -301,18 +308,20 @@ function reportFailure(err: CloudError, ended: boolean) {
     case "free_hour_used":
     case "allowance_used": {
       const day = resetDay(err.resets_at)
-      const back = day ? `It comes back on ${day}.` : "It comes back next month."
       notify.error(
         err.kind === "free_hour_used"
           ? "This month's free hour of summaries is used"
           : "Summaries have stopped for your church",
         {
           id: FAILED_ID,
-          // A church's summaries can also be paused, and the server's words say what to do then.
+          // A church's summaries can also be paused, and the server's words say
+          // what to do then. With no day, they stand alone: a pause has no month.
           detail:
             err.kind === "free_hour_used"
-              ? `${back} The summary keeps its last version.`
-              : `${err.message} ${back}`,
+              ? `${day ? `It comes back on ${day}.` : "It comes back next month."} The summary keeps its last version.`
+              : day
+                ? `${err.message} It comes back on ${day}.`
+                : err.message,
         },
       )
       return
@@ -455,7 +464,7 @@ async function summarize(force: boolean): Promise<void> {
       const e = sermonState.ended.get(generation)
       // A rewrite sent before the stop isn't the last one. That goes out as this one settles.
       if (e && !e.points && !stopped) return
-      if (e && !e.points && !e.retried && e.retry === null) {
+      if (e && !e.points && !e.retried && e.retry === null && sermonState.looping) {
         // The last rewrite has no next pass, so it tries once more soon.
         e.retried = true
         e.retry = setTimeout(() => retryFinal(e), RETRY_FINAL_MS)
@@ -1139,6 +1148,7 @@ function beginSermon() {
  * is not the service, so it does none of this.
  */
 export function startSermonLoop(): () => void {
+  sermonState.looping = true
   let timer: ReturnType<typeof setInterval> | undefined
   let hearing: Hearing = "off"
   /**
@@ -1289,6 +1299,7 @@ export function startSermonLoop(): () => void {
 
   return () => {
     alive = false
+    sermonState.looping = false
     stopResume()
     clearTimeout(sermonState.graceTimer)
     for (const e of sermonState.ended.values()) cancelRetry(e)

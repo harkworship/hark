@@ -176,6 +176,18 @@ describe("the last rewrite when Hark Cloud is busy", () => {
     expect(offered()).toBe(true)
   })
 
+  it("starts no wait when the sermon loop stopped while the last rewrite was out", async () => {
+    cloud.hold = true
+    useTranscriptStore.setState({ isTranscribing: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.sent).toBe(1)
+    stop()
+    stop = () => {}
+    cloud.release()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(cloud.sent).toBe(1)
+  })
+
   it("is dropped when the sermon loop stops", async () => {
     await stopAndGetBusy()
     cloud.answers = ["ok"]
