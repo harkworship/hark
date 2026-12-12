@@ -81,6 +81,59 @@ impl ClientCounts {
     }
 }
 
+/// The biggest picture the hub keeps. A 720 px wide JPEG is far smaller; this
+/// only guards the relay, which refuses messages over 1 MiB.
+pub const MAX_PICTURE_BYTES: usize = 768 * 1024;
+
+/// What the live picture is right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureState {
+    /// There is a JPEG to fetch.
+    Ok,
+    /// The main screen is not open in Hark.
+    Closed,
+    /// Hark could not capture the main screen.
+    Failed,
+}
+
+impl PictureState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Closed => "closed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// The small part of the picture phones hear about: which one it is, and
+/// whether there is one. Phones fetch the bytes only when `seq` is new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct PictureInfo {
+    pub seq: u64,
+    pub state: PictureState,
+}
+
+/// What the capture loop hands the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PictureUpdate {
+    /// A new JPEG.
+    Frame(Vec<u8>),
+    Closed,
+    Failed,
+}
+
+/// The latest picture, kept apart from the status snapshot so a JPEG never
+/// rides along with every status change.
+#[derive(Default)]
+struct PictureSlot {
+    /// Counts up across the whole run, also over a clear, so a phone that
+    /// saw seq 5 never mistakes a later picture for the same one.
+    seq: u64,
+    current: Option<(PictureInfo, Option<Arc<Vec<u8>>>)>,
+}
+
 /// Something the app tells the frontend. `Notice::event` is its event name
 /// and payload.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +218,10 @@ pub struct Hub {
     code: watch::Sender<ByRole<Option<CodeInfo>>>,
     codes: Mutex<CodeStore>,
     clients: Mutex<Clients>,
+    /// Operator phones, LAN and relay together. The capture loop waits on it.
+    operators: watch::Sender<u32>,
+    picture: Mutex<PictureSlot>,
+    picture_info: watch::Sender<Option<PictureInfo>>,
     /// The newest relay run's number and state.
     relay: Mutex<(u64, RelayState)>,
     notify: Notify,
@@ -197,6 +254,9 @@ impl Hub {
             code: watch::channel(ByRole::default()).0,
             codes: Mutex::new(CodeStore::new()),
             clients: Mutex::new(Clients::default()),
+            operators: watch::channel(0).0,
+            picture: Mutex::new(PictureSlot::default()),
+            picture_info: watch::channel(None).0,
             relay: Mutex::new((0, RelayState::Off)),
             notify,
             stopped: watch::channel(false).0,
@@ -380,6 +440,7 @@ impl Hub {
             clients.epoch += 1;
             clients.lan = ClientCounts::default();
             clients.relay = ClientCounts::default();
+            self.operators.send_replace(0);
             before
         };
         if before != ClientCounts::default() {
@@ -412,12 +473,70 @@ impl Hub {
             let mut clients = self.clients.lock().unwrap_or_else(PoisonError::into_inner);
             let before = clients.lan.plus(clients.relay);
             let out = change(&mut clients);
-            (out, before, clients.lan.plus(clients.relay))
+            let after = clients.lan.plus(clients.relay);
+            self.operators.send_if_modified(|n| {
+                let changed = *n != after.operator;
+                *n = after.operator;
+                changed
+            });
+            (out, before, after)
         };
         if before != after {
             self.notify(Notice::Clients(after));
         }
         out
+    }
+
+    /// Operator phones through the relay only.
+    pub(crate) fn relay_operators(&self) -> u32 {
+        self.clients.lock().unwrap_or_else(PoisonError::into_inner).relay.operator
+    }
+
+    /// The number of operator phones, LAN and relay together. Changes as
+    /// phones come and go; the capture loop runs only while it is above zero.
+    pub fn watch_operators(&self) -> watch::Receiver<u32> {
+        self.operators.subscribe()
+    }
+
+    /// Record what the capture loop saw. Returns whether phones need to hear
+    /// of it: a repeat of the same closed or failed state is not news.
+    pub fn set_picture(&self, update: PictureUpdate) -> bool {
+        let (state, bytes) = match update {
+            PictureUpdate::Frame(bytes) if bytes.len() > MAX_PICTURE_BYTES => {
+                log::warn!("Live picture of {} bytes is over the limit, not sent", bytes.len());
+                (PictureState::Failed, None)
+            }
+            PictureUpdate::Frame(bytes) => (PictureState::Ok, Some(Arc::new(bytes))),
+            PictureUpdate::Closed => (PictureState::Closed, None),
+            PictureUpdate::Failed => (PictureState::Failed, None),
+        };
+        let mut slot = self.picture.lock().unwrap_or_else(PoisonError::into_inner);
+        if state != PictureState::Ok && slot.current.as_ref().is_some_and(|(info, _)| info.state == state) {
+            return false;
+        }
+        slot.seq += 1;
+        let info = PictureInfo { seq: slot.seq, state };
+        slot.current = Some((info, bytes));
+        self.picture_info.send_replace(Some(info));
+        true
+    }
+
+    /// Forget the picture, because nobody is watching. The next phone to
+    /// look gets nothing until the capture loop makes a new one.
+    pub fn clear_picture(&self) {
+        let mut slot = self.picture.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.current.take().is_some() {
+            self.picture_info.send_replace(None);
+        }
+    }
+
+    /// The latest picture and its bytes, both from the same moment.
+    pub fn picture(&self) -> Option<(PictureInfo, Option<Arc<Vec<u8>>>)> {
+        self.picture.lock().unwrap_or_else(PoisonError::into_inner).current.clone()
+    }
+
+    pub(crate) fn watch_picture(&self) -> watch::Receiver<Option<PictureInfo>> {
+        self.picture_info.subscribe()
     }
 
     pub fn relay_state(&self) -> RelayState {
@@ -453,6 +572,7 @@ impl Hub {
             self.retire_code(role);
         }
         self.zero_clients();
+        self.clear_picture();
     }
 
     /// Run a command from a phone, a script or the relay. A preacher is held
@@ -697,6 +817,63 @@ mod tests {
         assert!(sink.0.lock().unwrap().is_empty());
         assert!(hub.new_code(Role::Operator).is_err());
         assert!(hub.new_code(Role::Preacher).is_err());
+    }
+
+    #[test]
+    fn the_picture_is_kept_apart_from_the_status_and_counts_up() {
+        let (hub, _, _) = hub();
+        let heard = hub.watch_picture();
+        assert!(hub.picture().is_none());
+
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![1, 2, 3])));
+        let (info, bytes) = hub.picture().unwrap();
+        assert_eq!((info.seq, info.state), (1, PictureState::Ok));
+        assert_eq!(bytes.as_deref().map(Vec::as_slice), Some(&[1, 2, 3][..]));
+        assert!(heard.has_changed().unwrap());
+        assert_eq!(hub.snapshot_for(None), hub.status.borrow().for_role(Role::Operator), "the status carries no picture");
+
+        // Closed and failed carry no bytes, and the same one twice is no news.
+        assert!(hub.set_picture(PictureUpdate::Closed));
+        assert!(!hub.set_picture(PictureUpdate::Closed));
+        let (info, bytes) = hub.picture().unwrap();
+        assert_eq!((info.seq, info.state, bytes.is_none()), (2, PictureState::Closed, true));
+        assert!(hub.set_picture(PictureUpdate::Failed));
+
+        // Clearing forgets it but the count goes on, so a phone that saw seq 3
+        // never takes the next picture for the same one.
+        hub.clear_picture();
+        assert!(hub.picture().is_none());
+        assert_eq!(*hub.watch_picture().borrow(), None);
+        hub.set_picture(PictureUpdate::Frame(vec![4]));
+        assert_eq!(hub.picture().unwrap().0.seq, 4);
+    }
+
+    #[test]
+    fn a_picture_over_the_limit_is_a_failure_not_a_send() {
+        let (hub, _, _) = hub();
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES + 1])));
+        let (info, bytes) = hub.picture().unwrap();
+        assert_eq!(info.state, PictureState::Failed);
+        assert!(bytes.is_none());
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES])));
+    }
+
+    #[test]
+    fn stopping_the_hub_drops_the_picture_and_the_operator_count_follows_the_phones() {
+        let (hub, _, _) = hub();
+        let operators = hub.watch_operators();
+        let one = hub.open_stream(Role::Operator);
+        let preacher = hub.open_stream(Role::Preacher);
+        assert_eq!(*operators.borrow(), 1, "a preacher is not an operator");
+        hub.set_relay_clients(ClientCounts { preacher: 0, operator: 2 });
+        assert_eq!(*operators.borrow(), 3);
+        drop(one);
+        assert_eq!(*operators.borrow(), 2);
+        hub.set_picture(PictureUpdate::Frame(vec![1]));
+        hub.shut_down();
+        assert_eq!(*operators.borrow(), 0);
+        assert!(hub.picture().is_none());
+        drop(preacher);
     }
 
     #[test]

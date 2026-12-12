@@ -46,6 +46,9 @@ const ROOM_DELETE_MS = 24 * 60 * 60_000
 const CODE_TTL_MS = 5 * 60_000
 // Tries at a free code before giving up. A million codes, so a miss is rare.
 const CODE_TRIES = 8
+// The biggest picture kept, in bytes. Matches Hark's own limit, and sits well
+// under the 1 MiB a Worker may receive in one WebSocket message.
+const MAX_PICTURE = 768 * 1024
 
 // The limits above, unless a test overrides them with `wrangler dev --var NAME:ms`.
 function tune(env: Env, name: string, fallback: number): number {
@@ -104,6 +107,11 @@ async function readBody(req: Request): Promise<Record<string, unknown> | Respons
   return json({ error: "bad_request" }, 400)
 }
 
+// What phones hear about a picture. The bytes are fetched, never pushed.
+function pictureEvent(p: Picture): string {
+  return `event: picture\ndata:${JSON.stringify({ seq: p.seq, state: p.state })}\n\n`
+}
+
 function roleOf(req: Request): Role | null {
   const r = req.headers.get("x-hark-role")
   return r === "preacher" || r === "operator" ? r : null
@@ -146,7 +154,7 @@ export default {
           "x-content-type-options": "nosniff",
           "content-security-policy":
             "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-            "img-src 'self' data:; font-src data:; connect-src 'self'; " +
+            "img-src 'self' data: blob:; font-src data:; connect-src 'self'; " +
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         },
       })
@@ -173,6 +181,7 @@ export default {
     if (
       path === "/api/v1/status" ||
       path === "/api/v1/events" ||
+      path === "/api/v1/picture" ||
       path === "/api/v1/control" ||
       path === "/api/v1/search"
     ) {
@@ -334,6 +343,10 @@ export class CodeDirectory extends DurableObject<Env> {
 
 type Stream = { role: Role | null; send: (text: string) => void; close: () => void }
 
+// The latest picture of Hark's main screen. Only the newest is kept, in memory,
+// and only while an operator phone is connected.
+type Picture = { seq: number; state: "ok" | "closed" | "failed"; bytes: ArrayBuffer | null }
+
 export class HostRoom extends DurableObject<Env> {
   private hostId = ""
   private ws: WebSocket | null = null
@@ -342,6 +355,7 @@ export class HostRoom extends DurableObject<Env> {
   private keyHash = ""
   private preacherKeyHash = ""
   private status: Partial<Record<Role, unknown>> = {}
+  private picture: Picture | null = null
   private streams = new Set<Stream>()
   private pending = new Map<number, (r: Reply | null) => void>()
   private nextId = 1
@@ -380,14 +394,14 @@ export class HostRoom extends DurableObject<Env> {
     const role = keyRole === "preacher" ? "preacher" : roleOf(req)
     if (url.pathname === "/api/v1/status") return this.statusReply(role)
     if (url.pathname === "/api/v1/events") return this.events(role)
+    if (url.pathname === "/api/v1/picture") return this.pictureReply(role)
     if (url.pathname === "/api/v1/search") return this.search(url, keyHash, role)
     return this.control(req, keyHash, role)
   }
 
   // Which role's key this is, or null. Both are compared whatever the answer.
   private keyRole(hash: string): Role | null {
-    const preacher =
-      HEX64_RE.test(this.preacherKeyHash) && sameText(hash, this.preacherKeyHash)
+    const preacher = HEX64_RE.test(this.preacherKeyHash) && sameText(hash, this.preacherKeyHash)
     const operator = HEX64_RE.test(this.keyHash) && sameText(hash, this.keyHash)
     return preacher ? "preacher" : operator ? "operator" : null
   }
@@ -417,6 +431,12 @@ export class HostRoom extends DurableObject<Env> {
 
     server.addEventListener("message", async (ev) => {
       heard = Date.now()
+      // Binary is a picture. Everything else Hark says is JSON text.
+      if (typeof ev.data !== "string") {
+        if (hello && this.ws === server && ev.data instanceof ArrayBuffer)
+          this.pictureFrame(ev.data)
+        return
+      }
       let msg: HarkMsg
       try {
         msg = JSON.parse(String(ev.data))
@@ -458,6 +478,7 @@ export class HostRoom extends DurableObject<Env> {
       this.graceTimer = null
       if (this.ws) return
       this.status = {}
+      this.picture = null
       this.endStreams()
     }, HOST_GRACE_MS)
     void directory(this.env).unregister(this.hostId)
@@ -478,6 +499,7 @@ export class HostRoom extends DurableObject<Env> {
     for (const done of [...this.pending.values()]) done(null)
     this.pending.clear()
     this.status = {}
+    this.picture = null
     this.keyHash = ""
     this.preacherKeyHash = ""
     this.endStreams()
@@ -552,6 +574,10 @@ export class HostRoom extends DurableObject<Env> {
           for (const s of this.streams) if ((s.role ?? "operator") === role) s.send(text)
         }
         break
+      case "picture":
+        if (msg.state === "closed" || msg.state === "failed")
+          this.keepPicture(msg.seq, msg.state, null)
+        break
       // Hark can clear a code but never choose one. A chosen code would let
       // a fake Hark learn which codes are live from the answer.
       case "code": {
@@ -597,6 +623,29 @@ export class HostRoom extends DurableObject<Env> {
     }
   }
 
+  // A picture from Hark: eight bytes of sequence number, then the JPEG.
+  private pictureFrame(data: ArrayBuffer) {
+    if (data.byteLength <= 8 || data.byteLength > 8 + MAX_PICTURE) return
+    const seq = new DataView(data).getBigUint64(0)
+    if (seq > BigInt(Number.MAX_SAFE_INTEGER)) return
+    this.keepPicture(Number(seq), "ok", data.slice(8))
+  }
+
+  // Keep the newest picture and tell operator phones it changed. Nothing is
+  // kept while no operator is connected, so a still room costs nothing here.
+  private keepPicture(seq: unknown, state: Picture["state"], bytes: ArrayBuffer | null) {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return
+    if (!this.hasOperator()) return
+    this.picture = { seq, state, bytes }
+    const text = pictureEvent(this.picture)
+    for (const s of this.streams) if ((s.role ?? "operator") === "operator") s.send(text)
+  }
+
+  private hasOperator(): boolean {
+    for (const s of this.streams) if ((s.role ?? "operator") === "operator") return true
+    return false
+  }
+
   // Send a request to Hark and wait for its reply. Null means no answer.
   private ask(msg: Record<string, unknown>): Promise<Reply | null> {
     const ws = this.ws
@@ -630,6 +679,22 @@ export class HostRoom extends DurableObject<Env> {
       return json({ ...reply, role }, 200)
     }
     return json(r.body, r.status)
+  }
+
+  // The picture bytes, for an operator or a script. 204 when there is none.
+  private pictureReply(role: Role | null): Response {
+    if (role === "preacher") return json({ error: "not_allowed" }, 403)
+    const bytes = this.picture?.bytes
+    if (!this.picture || !bytes)
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } })
+    // The number says which picture this is, so a phone told about 7 that gets 8 does not fetch 8 again.
+    return new Response(bytes, {
+      headers: {
+        "content-type": "image/jpeg",
+        "cache-control": "no-store",
+        "x-hark-picture": String(this.picture.seq),
+      },
+    })
   }
 
   private statusReply(role: Role | null): Response {
@@ -691,6 +756,7 @@ export class HostRoom extends DurableObject<Env> {
         this.streams.add(stream)
         const snap = this.status[role ?? "operator"]
         if (snap !== undefined) stream.send(`event: status\ndata:${JSON.stringify(snap)}\n\n`)
+        if (this.picture && role !== "preacher") stream.send(pictureEvent(this.picture))
         this.pingTimer ??= setInterval(() => {
           for (const s of this.streams) s.send(": ping\n\n")
         }, PING_MS)
@@ -705,6 +771,7 @@ export class HostRoom extends DurableObject<Env> {
 
   private dropStream(s: Stream) {
     if (!this.streams.delete(s)) return
+    if (!this.hasOperator()) this.picture = null
     if (this.streams.size === 0 && this.pingTimer) {
       clearInterval(this.pingTimer)
       this.pingTimer = null
@@ -715,6 +782,7 @@ export class HostRoom extends DurableObject<Env> {
   private endStreams() {
     const all = [...this.streams]
     this.streams.clear()
+    this.picture = null
     if (this.pingTimer) clearInterval(this.pingTimer)
     this.pingTimer = null
     for (const s of all) s.close()

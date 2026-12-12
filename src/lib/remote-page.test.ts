@@ -118,7 +118,7 @@ afterEach(() => {
 })
 
 describe("phone page: pairing", () => {
-  it("moves a scanned key out of the address into storage and asks for a role", async () => {
+  it("moves a scanned key out of the address into storage and waits for Hark to name the view", async () => {
     await open("/#key=k3y")
 
     expect(location.href).not.toContain("k3y")
@@ -129,7 +129,7 @@ describe("phone page: pairing", () => {
     expect(requests[0].headers["X-Hark-Key"]).toBe("k3y")
     expect(requests[0].headers["X-Hark-Role"]).toBeUndefined()
     expect(requests[0].headers["X-Hark-Host"]).toBeUndefined()
-    expect(text()).toContain("Choose your view")
+    expect(text()).toContain("Waiting for Hark")
   })
 
   it("keeps the relay host from a relay link and sends it on every call", async () => {
@@ -148,20 +148,21 @@ describe("phone page: pairing", () => {
     await open("/")
 
     expect(requests[0].headers).toMatchObject({ "X-Hark-Key": "k3y", "X-Hark-Role": "preacher" })
-    expect(text()).not.toContain("Choose your view")
+    expect(text()).not.toContain("Connect to Hark")
   })
 
-  it("uses a newly scanned key over the one it kept, and asks for the role again", async () => {
+  it("uses a newly scanned key over the one it kept, and waits for Hark to name the view", async () => {
     localStorage.setItem("hark-remote", JSON.stringify({ key: "old", host: "h", role: "operator" }))
     await open("/#key=new")
 
     expect(stored()).toEqual({ key: "new", host: null, role: null })
     expect(requests[0].headers["X-Hark-Key"]).toBe("new")
-    expect(text()).toContain("Choose your view")
+    expect(requests[0].headers["X-Hark-Role"]).toBeUndefined()
+    expect(text()).toContain("Waiting for Hark")
   })
 
   it("shows the code screen with no key, and pairs when six digits are typed", async () => {
-    answers["/api/v1/pair"] = () => Response.json({ key: "k3y", host: "h0st" })
+    answers["/api/v1/pair"] = () => Response.json({ key: "k3y", host: "h0st", role: "operator" })
     await open("/")
     expect(text()).toContain("Connect to Hark")
     expect(requests).toHaveLength(0)
@@ -172,9 +173,9 @@ describe("phone page: pairing", () => {
       url: "/api/v1/pair",
       body: JSON.stringify({ code: "482917" }),
     })
-    expect(stored()).toEqual({ key: "k3y", host: "h0st", role: null })
+    expect(stored()).toEqual({ key: "k3y", host: "h0st", role: "operator" })
     expect(requests[1].url).toBe("/api/v1/events")
-    expect(text()).toContain("Choose your view")
+    expect(requests[1].headers["X-Hark-Role"]).toBe("operator")
   })
 
   it("says a wrong code didn't match and keeps the phone unpaired", async () => {
@@ -299,20 +300,14 @@ describe("phone page: the event stream", () => {
 
   it("does not draw a late status from a stream it already replaced", async () => {
     await open("/")
-    streams[0].write(status(SNAP))
-    await flush()
-
-    // The preacher switches view: a new stream starts and the old one is dropped.
-    click('[data-a="menu"]')
-    click('[data-a="switch"]')
+    // The phone kept "preacher", but its key is an Operator key. Hark's word wins and the
+    // stream starts again with the right role, dropping the old one.
+    streams[0].write(status({ ...SNAP, role: "operator" }))
     await flush()
     expect(streams).toHaveLength(2)
-    expect(requests[1].headers["X-Hark-Role"]).toBeUndefined()
-
-    click('[data-a="role"][data-id="operator"]')
-    await flush()
-    expect(requests[2].headers["X-Hark-Role"]).toBe("operator")
-    streams[2].write(status({ ...SNAP, role: "operator", on_air: false, live: null }))
+    expect(requests[1].headers["X-Hark-Role"]).toBe("operator")
+    expect(stored()).toMatchObject({ role: "operator" })
+    streams[1].write(status({ ...SNAP, role: "operator", on_air: false, live: null }))
     await flush()
     expect(text()).toContain("Off air")
 
@@ -455,17 +450,19 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Behind Blank")
   })
 
-  it("tells the preacher they can't blank only when the booth hasn't allowed it", async () => {
+  it("takes its view from Hark when it kept none, and sends that role from then on", async () => {
     localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role: null }))
     await open("/")
+    expect(requests[0].headers["X-Hark-Role"]).toBeUndefined()
     streams[0].write(status(SNAP))
     await flush()
-    expect(text()).toContain("Can't blank the room.")
 
-    streams[0].write(status({ ...SNAP, policy: { preacher_heard: false, preacher_blank: true } }))
-    await flush()
-    expect(text()).toContain("Choose your view")
-    expect(text()).not.toContain("Can't blank the room.")
+    expect(stored()).toMatchObject({ role: "preacher" })
+    expect(requests.at(-1)!.headers["X-Hark-Role"]).toBe("preacher")
+    expect(text()).toContain("John 3:16")
+    click('[data-a="menu"]')
+    expect(text()).toContain("This code opens Preacher only.")
+    expect(root().querySelector('[data-a="switch"]')).toBeNull()
   })
 
   it("forgets the key when a command comes back 401", async () => {

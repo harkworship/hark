@@ -1936,9 +1936,11 @@ name = "hark"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cairo-rs",
  "crossbeam-channel",
  "dotenvy",
  "fontdb",
+ "gdk-pixbuf",
  "hark-api",
  "hark-audio",
  "hark-bible",
@@ -1962,8 +1964,10 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-log",
  "tauri-plugin-store",
+ "thiserror 2.0.18",
  "tokio",
  "uuid",
+ "webkit2gtk",
  "zip",
 ]
 

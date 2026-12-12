@@ -7,7 +7,7 @@ Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk
 Open Settings, then Remote control, and turn on Phone & tablet remote. Above the QR code, choose who the code is for:
 
 - **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse unless the booth allows it with the two switches under the code.
-- **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule.
+- **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule, and a small live picture of the main screen.
 
 Hark shows the QR code and the 6-digit code for that role only. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. The code sets the view: a phone that pairs with a Preacher code is a Preacher phone, and one that pairs with an Operator code is an Operator phone. The phone has no way to switch. Its menu shows which view it has, a line saying how to get the other one, and Disconnect. To change a phone's view, press Disconnect on it and pair again with the other code.
 
@@ -26,6 +26,12 @@ The relay passes status and commands between the phones and Hark. Hark gives it 
 The relay knows which role a phone has from its key: Hark gives it a hash of the Preacher key and a hash of the Operator key. Deploy the relay before the Hark that uses two roles. A new Hark refuses a code from a relay that doesn't say which role it is for, so an old relay can't hand out a Preacher code by mistake.
 
 A code typed at the relay is looked up among every Hark that has a code up at that moment, and wrong codes never reach Hark, so the relay keeps its own limits. Each address gets 10 wrong codes every 10 minutes (IPv6 counts per /64 network), and everyone together gets 100. Past the second limit nobody can pair through the relay until the 10 minutes are up, even with the right code. Phones already connected, and phones on the same Wi-Fi, carry on as normal.
+
+### The picture of the main screen
+
+While an operator phone is connected, Hark takes a picture of the main screen about once a second and sends it to the phone. It is a small JPEG (about 720 pixels wide, roughly 20 to 25 KB), sent only when the screen has changed. The picture has a red outline while the screen is on air. The button at its bottom right opens it full screen, in landscape with Previous and Next at the sides. When the screen is blanked the phone keeps the last picture, dimmed, and says it is held behind Blank, because the room is seeing black. If the main screen window is closed, or Hark can't take the picture, the phone says so and shows the words of the slide instead.
+
+Nothing is captured when no operator phone is connected, and the preacher view never asks for a picture. Pictures are made on Linux. On Windows and macOS the phone shows the words instead until a capture method is added there.
 
 ## Pads and scripts
 
@@ -107,17 +113,13 @@ Hark has two keys, one for each role, and the key sets the role. Phones send `X-
 - An Operator key with no role header is a script. It can do everything an operator can and shows as "API" in the log.
 - Any other role value gets `400 {"error":"wrong_role"}`.
 
-<<<<<<< HEAD
 On the relay, a Preacher key is always a Preacher phone whatever the header says, and the relay doesn't return a 403.
 
 A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
 
 The Preacher key keeps a pastor from blanking the room, because a phone that paired with the Preacher code can't ask for more. Anyone who has the Operator key can still do everything, so don't give out the Operator code freely.
-=======
-A preacher can't search. `GET /api/v1/search` and the two cue commands are for operators and scripts, and a preacher gets the same `403 not_allowed`.
 
-The role keeps a pastor from blanking the room by accident. It isn't security: anyone who has the key can claim to be an operator.
->>>>>>> origin/remote-v2-search
+A preacher can't search. `GET /api/v1/search` and the two cue commands are for operators and scripts, and a preacher gets the same `403 not_allowed`.
 
 ### GET /api/v1/health
 
@@ -171,6 +173,16 @@ The same snapshot as a server-sent event stream. Hark sends `event: status` with
 
 ```bash
 curl -N http://192.168.1.40:8080/api/v1/events -H "X-Hark-Key: YOUR_KEY"
+```
+
+### GET /api/v1/picture
+
+The latest picture of the main screen as `image/jpeg`, with `Cache-Control: no-store` and the picture's number in `X-Hark-Picture`. Operator keys and keys with no role (scripts) can read it. A preacher key gets 403. It returns 204 when there is no picture: the main screen is closed, nothing has been captured yet, or no operator phone is connected so Hark isn't capturing.
+
+The event stream tells you when there is a new one. For operator streams Hark sends `event: picture` with `{"seq":12,"state":"ok"}` whenever the picture changes. `state` is `ok`, `closed` (the main screen window isn't open) or `failed` (Hark couldn't take it). Fetch `/api/v1/picture` only when you see a new `seq`. Preacher streams never get this event.
+
+```bash
+curl http://192.168.1.40:8080/api/v1/picture -H "X-Hark-Key: YOUR_KEY" -o screen.jpg
 ```
 
 ### POST /api/v1/control
@@ -278,12 +290,10 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
 
-<<<<<<< HEAD
-The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of each key. The relay makes the pairing codes: Hark asks with `new_code` for one role at a time and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
-=======
 Search goes through a `SearchProvider` that the app gives `hark-api`, so the crate has no database code. The app's provider asks the same song and Bible database the app's own Search uses, in the Bible the operator has chosen. The lookup runs on a blocking thread, four at a time, and a phone's replies for older text are dropped on the phone. Through the relay, Search is passed on to Hark like `control`.
 
-The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of the key. The relay makes the pairing codes: Hark asks with `new_code` and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
->>>>>>> origin/remote-v2-search
+The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of each key. The relay makes the pairing codes: Hark asks with `new_code` for one role at a time and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
+
+The picture of the main screen is taken by `src-tauri/src/commands/picture.rs`. A loop runs only while the phone server is on and an operator is connected (LAN and relay together). It asks the main screen's webview for a snapshot, scales it to 720 pixels wide, encodes a JPEG at quality 60, and gives it to the hub only if its hash differs from the last one. A capture that hasn't finished in 5 seconds counts as failed, and the loop stops within a second of the last operator leaving. The hub keeps only the newest picture. Through the relay, Hark sends it as one binary WebSocket message (8 bytes of picture number, then the JPEG) and only when a relay operator is connected. `closed` and `failed` go as small text messages. The Durable Object holds the newest picture in memory, never on disk, and serves `GET /api/v1/picture` and `event: picture` itself. A picture over 768 KiB is dropped, to stay under the 1 MiB WebSocket message limit.
 
 Hark pings the relay every 25 seconds. If either side hears nothing for about a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. The relay sends each code with the time it has left, so a laptop clock that's wrong doesn't matter. Every time the relay starts, Hark uses a new host id and token, because the relay closes an id for good once Hark says bye.

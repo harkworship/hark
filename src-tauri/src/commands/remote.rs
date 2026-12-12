@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, State};
 
+use crate::commands::picture;
+
 use hark_api::{
     CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
     OscHandle, RelayHandle, RelayState, Role, SharedStatus, Source, StatusSnapshot, new_key,
@@ -182,6 +184,9 @@ pub struct HttpRuntime {
     /// phone key lives in the server's hub, new for each start, so a phone
     /// from an earlier run has to pair again.
     relay: Option<RelayHandle>,
+    /// The loop that takes the live picture for operator phones. It idles
+    /// until one is connected.
+    picture: Option<tauri::async_runtime::JoinHandle<()>>,
     status: SharedStatus,
     /// The start under way, by number. Claimed together with the running
     /// check, so two starts can't both get past it while the first is still
@@ -197,6 +202,7 @@ impl HttpRuntime {
             handle: None,
             bound_port: None,
             relay: None,
+            picture: None,
             status: new_shared_status(),
             starting: None,
             starts: 0,
@@ -273,6 +279,7 @@ pub async fn start_http(
             }
         })
     };
+    let screen = app.clone();
     let sink = Arc::new(TauriSink { app, transport: Transport::Http, generation: start });
     let started = match start_http_server(config.clone(), sink.clone(), status.clone(), notify.clone()).await {
         Ok(result) => Ok(result),
@@ -297,6 +304,13 @@ pub async fn start_http(
             return Err("HTTP API server was stopped while starting".into());
         }
         let bound_port = result.bound_port;
+        let hub = result.handle.hub();
+        runtime.picture = Some(tauri::async_runtime::spawn(picture::run(
+            hub.watch_operators(),
+            hub,
+            picture::screen_capturer(screen),
+            picture::EVERY,
+        )));
         runtime.handle = Some(result.handle);
         runtime.bound_port = Some(bound_port);
         bound_port
@@ -316,6 +330,9 @@ pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Strin
         match runtime.handle.take() {
             Some(mut handle) => {
                 handle.stop();
+                if let Some(picture) = runtime.picture.take() {
+                    picture.abort();
+                }
                 runtime.bound_port = None;
                 runtime.relay.take()
             }
