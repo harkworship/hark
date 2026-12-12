@@ -4,6 +4,7 @@ pub mod broadcast;
 pub mod decks;
 pub mod detection;
 pub mod fonts;
+pub mod harkpres;
 pub mod hymnal_import;
 pub mod keys;
 pub mod latest_only;

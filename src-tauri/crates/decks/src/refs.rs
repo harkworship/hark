@@ -60,6 +60,15 @@ mod tests {
     }
 
     #[test]
+    fn videos_are_refs_too() {
+        for ext in ["mp4", "webm", "mov", "m4v", "mkv", "ogv"] {
+            let name = format!("deck-media/0123456789abcdef.{ext}");
+            assert!(is_media_ref(&name), "{name}");
+            assert!(named_refs(&format!(r#"{{"path":"{name}"}}"#)).contains(&name));
+        }
+    }
+
+    #[test]
     fn ref_names_are_strict() {
         assert!(is_media_ref("deck-media/0123456789abcdef.webp"));
         assert!(!is_media_ref("deck-media/0123456789ABCDEF.webp"));

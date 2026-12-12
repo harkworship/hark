@@ -137,6 +137,17 @@ mod tests {
     }
 
     #[test]
+    fn keeps_videos_a_deck_names() {
+        let dir = setup();
+        let video = "fedcba9876543210.mp4";
+        fs::write(dir.path().join("deck-media").join(video), "v").unwrap();
+        fs::write(dir.path().join("decks/d1/deck.json"), format!(r#"{{"background":{{"video":{{"path":"deck-media/{video}"}}}}}}"#)).unwrap();
+        let swept = sweep_at(dir.path(), &[], &[], DAY, later());
+        assert!(dir.path().join("deck-media").join(video).exists());
+        assert_eq!(swept.removed, 2, "the two pictures nothing names now go, the video stays");
+    }
+
+    #[test]
     fn keeps_young_files() {
         let dir = setup();
         let swept = sweep_media(dir.path(), &[], &[], DAY);

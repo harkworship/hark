@@ -2,6 +2,7 @@
 //! characters of the SHA-256 of the bytes.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -22,14 +23,14 @@ pub fn media_dir(root: &Path) -> PathBuf {
 }
 
 /// A temp name no other writer shares, so two threads storing the same bytes never collide.
-fn unique_tmp(dest: &Path) -> PathBuf {
+pub(crate) fn unique_tmp(dest: &Path) -> PathBuf {
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut name = dest.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}-{n}.tmp", std::process::id()));
     dest.with_file_name(name)
 }
 
-fn clean_ext(ext: &str) -> Result<String> {
+pub(crate) fn clean_ext(ext: &str) -> Result<String> {
     let ext = ext.trim_start_matches('.').to_ascii_lowercase();
     let ok = !ext.is_empty()
         && ext.len() <= 5
@@ -55,6 +56,70 @@ pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
         write_atomic_via(&dest, &unique_tmp(&dest), bytes)?;
     }
     Ok(format!("{MEDIA_FOLDER}/{name}"))
+}
+
+/// Copy `reader` into `dir` as `<hash>.<ext>`, named by the SHA-256 of what
+/// came out, without holding the bytes in memory. It stops with an error as
+/// soon as more than `max` bytes arrive, whatever the file's header claimed.
+/// `head_ok` sees the first bytes and can refuse the file before anything is
+/// written. Returns the file name and how many bytes it holds.
+pub(crate) fn put_stream(
+    dir: &Path,
+    reader: &mut dyn Read,
+    ext: &str,
+    max: u64,
+    head_ok: &dyn Fn(&[u8]) -> bool,
+) -> Result<(String, u64)> {
+    use std::io::Write;
+    let ext = clean_ext(ext)?;
+    let mut head = Vec::with_capacity(4);
+    (&mut *reader)
+        .take(4)
+        .read_to_end(&mut head)
+        .map_err(|e| DeckError::BadFile(e.to_string()))?;
+    if !head_ok(&head) {
+        return Err(DeckError::BadFile("a file inside it is not what it says".into()));
+    }
+    fs::create_dir_all(dir).map_err(|e| DeckError::io("create a folder", e))?;
+    let tmp = unique_tmp(&dir.join(format!("incoming.{ext}")));
+    let copied = (|| -> Result<(String, u64)> {
+        let mut out = fs::File::create(&tmp).map_err(|e| DeckError::io("write a picture", e))?;
+        let mut hasher = Sha256::new();
+        let mut count = head.len() as u64;
+        hasher.update(&head);
+        out.write_all(&head).map_err(|e| DeckError::io("write a picture", e))?;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| DeckError::BadFile(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            count += n as u64;
+            if count > max {
+                return Err(DeckError::BadFile("a file inside it is bigger than it says".into()));
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| DeckError::io("write a picture", e))?;
+        }
+        out.sync_all().map_err(|e| DeckError::io("write a picture", e))?;
+        Ok((format!("{}.{ext}", hex16(&hasher.finalize())), count))
+    })();
+    match copied {
+        Ok((name, count)) => {
+            let dest = dir.join(&name);
+            if dest.is_file() {
+                let _ = fs::remove_file(&tmp);
+            } else if let Err(e) = fs::rename(&tmp, &dest) {
+                let _ = fs::remove_file(&tmp);
+                return Err(DeckError::io("write a picture", e));
+            }
+            Ok((name, count))
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 fn ext_for_mime(mime: &str) -> Option<&'static str> {
@@ -85,7 +150,7 @@ fn mime_for_ext(ext: &str) -> Option<&'static str> {
     })
 }
 
-fn percent_decode(text: &str) -> Vec<u8> {
+pub(crate) fn percent_decode(text: &str) -> Vec<u8> {
     let b = text.as_bytes();
     let hex = |c: u8| char::from(c).to_digit(16);
     let mut out = Vec::with_capacity(b.len());

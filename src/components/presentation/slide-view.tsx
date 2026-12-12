@@ -7,7 +7,6 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { convertFileSrc } from "@tauri-apps/api/core"
 import { motion, useReducedMotion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
 import type {
@@ -33,7 +32,7 @@ import {
 } from "@/lib/element-look"
 import { loopProps, playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
-import { mediaUrl } from "@/lib/media-ref"
+import { fileUrl, mediaUrl } from "@/lib/media-ref"
 
 const NEWLINE = String.fromCharCode(10)
 const BULLET = "•  "
@@ -327,7 +326,7 @@ export const ElementContent = memo(function ElementContent({
 
   if (el.type === "video") {
     // Prefer `path` because asset URLs change between sessions.
-    const src = el.path ? convertFileSrc(el.path) : (el.src ?? "")
+    const src = el.path ? fileUrl(el.path) : (el.src ?? "")
     return (
       <video
         src={playable(src)}
@@ -640,7 +639,7 @@ function ClickBuildElementView({
 
 /** Looping motion background for a slide or master, drawn behind the elements. */
 export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackground["video"]> }) {
-  const src = video.path ? convertFileSrc(video.path) : (video.src ?? "")
+  const src = video.path ? fileUrl(video.path) : (video.src ?? "")
   if (!src) return null
   return (
     <video

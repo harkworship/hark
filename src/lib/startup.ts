@@ -16,6 +16,7 @@ import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
 import { initStageSync } from "@/lib/stage-sync"
 import { initMediaRoot } from "@/lib/media-root"
+import { initDeckFonts } from "@/lib/deck-fonts"
 import { invoke } from "@tauri-apps/api/core"
 
 const BIBLE = "Bible translation"
@@ -51,6 +52,8 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
 export async function loadSavedData(): Promise<string[]> {
   // Decks name their pictures by ref, so every window needs to know where they live.
   await initMediaRoot()
+  // Fonts that came with decks. Text redraws by itself when each one loads.
+  initDeckFonts()
   const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
   const failed: string[] = []
   results.forEach((result, i) => {
