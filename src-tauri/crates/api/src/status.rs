@@ -108,6 +108,9 @@ pub struct StatusSnapshot {
     pub can_show: bool,
     /// Changes whenever Preview holds something else. A phone sends it with Show.
     pub preview_rev: u64,
+    /// Changes whenever the screen changes, Blank included. A phone sends it
+    /// with an unblank.
+    pub screen_rev: u64,
     pub heard: Option<Heard>,
     pub stage_message: Option<String>,
     pub schedule: Option<Schedule>,

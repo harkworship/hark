@@ -15,6 +15,7 @@ import {
   stopRemoteAgain,
 } from "./remote"
 import { NOT_RUNNING } from "./not-running"
+import { forgetChapters } from "@/lib/chapters"
 import { currentHeardId, snapshot } from "./remote-snapshot"
 import { setProgramEnded, setProgress } from "./program-progress"
 import type { MediaItem, Presentation } from "@/types"
@@ -1307,6 +1308,39 @@ describe("remote v2", () => {
     stop()
   })
 
+  it("refuses a phone's late unblank once the booth changed the screen behind Blank", async () => {
+    const { stop, send } = await running()
+    const b0 = useBroadcastStore.getState()
+    onTestFinished(() => useBroadcastStore.setState(b0, true))
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    send("blank", '{"value":true}', "preacher")
+    await flush()
+    const rev = () => (lastStatus() as unknown as { screen_rev: number }).screen_rev
+    const seen = rev()
+
+    // Meanwhile the booth brings the screen back, puts up a psalm and blanks that.
+    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.setState({ program: verse("Psalm 23:1") })
+    useBroadcastStore.getState().toggleBlack()
+    await flush()
+    expect(rev()).not.toBe(seen)
+
+    send("blank", JSON.stringify({ value: false, screen_rev: seen }), "preacher")
+    expect(lastLog()).toMatchObject({
+      outcome: "refused",
+      reason: "The screen changed. Check what Blank is holding, then try again.",
+    })
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    // Blanking needs no check, and an unblank for the screen it saw goes through.
+    send("blank", JSON.stringify({ value: true, screen_rev: seen }), "operator")
+    expect(lastLog()).toMatchObject({ outcome: "done" })
+    send("blank", JSON.stringify({ value: false, screen_rev: rev() }), "operator")
+    expect(lastLog()).toMatchObject({ outcome: "done" })
+    expect(useBroadcastStore.getState().program?.reference).toBe("Psalm 23:1")
+    stop()
+  })
+
   it("refuses Next, Show and Preview while blanked, and Show with nothing in Preview", async () => {
     const { stop, send } = await running()
     send("show", "{}", "operator")
@@ -1538,6 +1572,43 @@ describe("remote v2", () => {
     ])
     stop()
     await flush()
+  })
+
+  it("names the next verse once its chapter loads, not the last slide", async () => {
+    const { stop } = await running()
+    const [b0, s0] = [useBroadcastStore.getState(), useScheduleStore.getState()]
+    onTestFinished(() => {
+      useBroadcastStore.setState(b0, true)
+      useScheduleStore.setState(s0, true)
+      forgetChapters()
+    })
+    forgetChapters()
+    const at = (n: number) => ({
+      id: n,
+      translation_id: 1,
+      book_number: 43,
+      book_name: "John",
+      book_abbreviation: "Joh",
+      chapter: 7,
+      verse: n,
+      text: `verse ${n}`,
+    })
+    let answer: (verses: unknown) => void = () => {}
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, args: unknown) =>
+      cmd === "get_chapter" ? new Promise((done) => (answer = done)) : base(cmd, args),
+    )
+    scheduleActions.cueVerse(at(16), "John 7:16")
+    scheduleActions.commitLive()
+    await flush()
+    expect(lastStatus()).toMatchObject({ live: { title: "John 7:16 (KJV)" }, next: null })
+    expect(mockInvoke).toHaveBeenCalledWith("get_chapter", expect.anything())
+
+    answer([at(16), at(17)])
+    await flush()
+    await flush()
+    expect(lastStatus()).toMatchObject({ next: { title: "John 7:17", text: "verse 17" } })
+    stop()
   })
 
   it("offers as Up next only what the phone's Next reaches", () => {

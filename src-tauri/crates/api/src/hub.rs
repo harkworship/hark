@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::command::{allowed, ByRole, CommandSink, RemoteCommand, Role, Source};
+use crate::command::{allowed, Asked, ByRole, CommandSink, RemoteCommand, Role, Source};
 use crate::error::CommandError;
 use crate::pairing::{Attempt, CodeInfo, CodeStore};
 use crate::search::{clean_query, SearchKind, Searcher};
@@ -577,8 +577,8 @@ impl Hub {
 
     /// Run a command from a phone, a script or the relay. A preacher is held
     /// to the policy in the latest snapshot. A 200 means Hark took the
-    /// command; whether it ran comes back in the status under `request`.
-    pub fn control(&self, role: Option<Role>, command: &RemoteCommand, request: Option<&str>) -> Reply {
+    /// command; whether it ran comes back in the status under its request id.
+    pub fn control(&self, role: Option<Role>, command: &RemoteCommand, asked: &Asked) -> Reply {
         let source = role.map_or(Source::Api, Role::source);
         if let Some(role) = role {
             let policy = self.status.borrow().policy;
@@ -589,7 +589,7 @@ impl Hub {
         }
         // The body can take a while to arrive. Remote may have been turned off
         // since the key check, and then the command must not run.
-        let Some(result) = self.gate.run(|| self.sink.send_with_request(command, source, request)) else {
+        let Some(result) = self.gate.run(|| self.sink.send_with_request(command, source, asked)) else {
             return Reply::off();
         };
         match result {
@@ -787,15 +787,15 @@ mod tests {
     fn a_preacher_is_held_to_the_policy_and_the_source_travels() {
         let (hub, sink, _) = hub();
         let blank = RemoteCommand::Blank(None);
-        let refused = hub.control(Some(Role::Preacher), &blank, None);
+        let refused = hub.control(Some(Role::Preacher), &blank, &Asked::default());
         assert_eq!(refused.status, 403);
         assert_eq!(refused.body, json!({ "success": false, "error": "not_allowed" }));
         assert!(sink.0.lock().unwrap().is_empty());
 
         allow(&hub, Policy { preacher_blank: true, preacher_heard: false });
-        assert_eq!(hub.control(Some(Role::Preacher), &blank, None).status, 200);
-        assert_eq!(hub.control(Some(Role::Operator), &RemoteCommand::Show(None), None).status, 200);
-        assert_eq!(hub.control(None, &RemoteCommand::Hide, None).status, 200);
+        assert_eq!(hub.control(Some(Role::Preacher), &blank, &Asked::default()).status, 200);
+        assert_eq!(hub.control(Some(Role::Operator), &RemoteCommand::Show(None), &Asked::default()).status, 200);
+        assert_eq!(hub.control(None, &RemoteCommand::Hide, &Asked::default()).status, 200);
         let seen = sink.0.lock().unwrap().iter().map(|(_, s)| *s).collect::<Vec<_>>();
         assert_eq!(seen, [Source::Preacher, Source::Operator, Source::Api]);
     }
@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn a_script_without_a_role_has_operator_rights() {
         let (hub, sink, _) = hub();
-        assert_eq!(hub.control(None, &RemoteCommand::CueItem("a".into()), None).status, 200);
+        assert_eq!(hub.control(None, &RemoteCommand::CueItem("a".into()), &Asked::default()).status, 200);
         assert_eq!(sink.0.lock().unwrap()[0].0, "remote:cue_item");
         assert_eq!(hub.snapshot_for(None).role, Some(Role::Operator));
     }
@@ -811,9 +811,9 @@ mod tests {
     #[test]
     fn a_bad_value_is_a_400_and_a_stopped_hub_a_503() {
         let (hub, sink, _) = hub();
-        assert_eq!(hub.control(None, &RemoteCommand::Confidence(f32::NAN), None).status, 400);
+        assert_eq!(hub.control(None, &RemoteCommand::Confidence(f32::NAN), &Asked::default()).status, 400);
         hub.shut_down();
-        let off = hub.control(None, &RemoteCommand::Next, None);
+        let off = hub.control(None, &RemoteCommand::Next, &Asked::default());
         assert_eq!(off.status, 503);
         assert!(sink.0.lock().unwrap().is_empty());
         assert!(hub.new_code(Role::Operator).is_err());

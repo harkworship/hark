@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core"
+import { onChapterLoaded } from "@/lib/chapters"
 import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useStageStore } from "@/lib/stage-sync"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { currentProgramRevision, useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
   NO_CLIENTS,
@@ -57,6 +58,7 @@ const broadcast = () => useBroadcastStore.getState()
 type Refusal = string | null
 
 const BLANKED = "Screen is blanked"
+const SCREEN_MOVED = "The screen changed. Check what Blank is holding, then try again."
 
 /** Run `act` unless Blank is on. */
 function unlessBlanked(act: () => void): Refusal {
@@ -186,10 +188,16 @@ const commands: Record<
     }
     return null
   },
-  // True blanks, false brings the screen back, anything else toggles.
-  blank: (p) => {
+  // True blanks, false brings the screen back, anything else toggles. A
+  // phone's unblank carries the screen it saw, so one that arrives late can't
+  // bring back something the booth put up and hid meanwhile.
+  blank: (p, source) => {
     const want = typeof p.value === "boolean" ? p.value : null
-    if (want === null || want !== isBlanked(broadcast())) broadcast().toggleBlack()
+    const blanked = isBlanked(broadcast())
+    if (want !== null && want === blanked) return null
+    const phone = source === "operator" || source === "preacher"
+    if (blanked && phone && p.screen_rev !== currentProgramRevision()) return SCREEN_MOVED
+    broadcast().toggleBlack()
     return null
   },
   cue_item: (p) => {
@@ -684,6 +692,8 @@ function differs<T extends object>(now: T, before: T, keys: readonly (keyof T)[]
 }
 
 const BROADCAST_INPUTS = [
+  // Phones send it back with an unblank, so a change must reach them.
+  "programRev",
   "program",
   "programMedia",
   "programSlide",
@@ -870,6 +880,7 @@ export function startRemote(): () => void {
     useStageStore.subscribe((s, prev) => {
       if (s.message !== prev.message) push()
     }),
+    onChapterLoaded(push),
     island.subscribe(() => {
       const card = heardCardOf()
       if (card !== shownCard) {

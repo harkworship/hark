@@ -1,5 +1,12 @@
 import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
-import { isHeld, isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
+import { fetchChapter } from "@/lib/chapters"
+import {
+  currentProgramRevision,
+  isHeld,
+  isOnAir,
+  pickThemeForKind,
+  useBroadcastStore,
+} from "@/stores/broadcast-store"
 import { chapterOf, itemSlides, singleVerse, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
@@ -57,6 +64,8 @@ export interface RemoteSnapshot {
   can_show: boolean
   /** Changes whenever Preview holds something else, so Show can tell a phone looked at the same thing. */
   preview_rev: number
+  /** Changes whenever the screen changes, Blank included. A phone sends it with an unblank. */
+  screen_rev: number
   heard: RemoteHeard | null
   stage_message: string | null
   schedule: { items: RemoteRow[]; index: number | null } | null
@@ -251,7 +260,8 @@ function titleOf(item: ScheduleItem): string {
 /**
  * What the phone's Next would put up. Next stays inside the item on screen,
  * so the next schedule row is not shown here: only the booth's Show reaches
- * it. A single verse steps on through its chapter, when Hark has it loaded.
+ * it. A single verse steps on through its chapter. Until that has loaded
+ * there is none, and the remote sends the status again once it has.
  */
 function nextItem(): RemoteItem | null {
   const live = useScheduleStore.getState().liveItem
@@ -270,7 +280,12 @@ function nextItem(): RemoteItem | null {
 function nextVerse(item: ScheduleItem | null): RemoteItem | null {
   const verse = singleVerse(item)
   if (!verse || item?.kind !== "scripture") return null
-  const chapter = chapterOf(verse) ?? []
+  const chapter = chapterOf(verse)
+  if (!chapter) {
+    // The phone would otherwise say this is the last slide while Next reads on.
+    fetchChapter(verse.translation_id, verse.book_number, verse.chapter).catch(() => {})
+    return null
+  }
   const at = chapter.findIndex((v) => v.verse === verse.verse)
   const after = at === -1 ? undefined : chapter[at + 1]
   if (!after) return null
@@ -409,6 +424,7 @@ export function snapshot(): RemoteSnapshot {
     preview,
     can_show: preview !== null && !blanked,
     preview_rev: previewRevision(),
+    screen_rev: currentProgramRevision(),
     heard: heardCard(),
     stage_message: orNull(useStageStore.getState().message),
     schedule: rows.length > 0 ? { items: rows, index: at === -1 ? null : at } : null,

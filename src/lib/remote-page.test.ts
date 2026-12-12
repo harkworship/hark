@@ -309,6 +309,25 @@ describe("phone page: the event stream", () => {
     expect(text()).toContain("Can't reach Hark")
   })
 
+  it("drops a connect that gets no answer for 15 seconds and tries again", async () => {
+    answers["/api/v1/events"] = (init) =>
+      new Promise((_, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        )
+      })
+    await open("/")
+    const tries = () => requests.filter((r) => r.url === "/api/v1/events").length
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(tries()).toBe(1)
+    delete answers["/api/v1/events"]
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(tries()).toBe(2)
+    streams[0].write(status(SNAP))
+    await flush()
+    expect(text()).toContain("John 3:16")
+  })
+
   it("says Hark isn't connected, not the phone's Wi-Fi, when Hark answers that it is away", async () => {
     answers["/api/v1/events"] = () => Response.json({ error: "hark_offline" }, { status: 503 })
     await open("/")
@@ -448,6 +467,18 @@ describe("phone page: commands", () => {
 
     expect(command(controls()[0])).toEqual({ command: "blank", value: true })
     expect(text()).toContain("The booth hasn't allowed this from the pulpit.")
+  })
+
+  it("sends the screen it saw with an unblank, so Hark can refuse a late one", async () => {
+    await ready({
+      ...SNAP,
+      blanked: true,
+      screen_rev: 7,
+      policy: { preacher_heard: false, preacher_blank: true },
+    })
+    click('[data-a="blank"]')
+    await flush()
+    expect(command(controls()[0])).toEqual({ command: "blank", value: false, screen_rev: 7 })
   })
 
   it("marks the schedule item behind Blank without red while the screen is blanked", async () => {
@@ -998,6 +1029,35 @@ describe("phone page: the live picture", () => {
     await vi.advanceTimersByTimeAsync(400)
     expect(document.querySelector(".pic.stale")).not.toBeNull()
     expect(text()).toContain("Last picture")
+  })
+
+  it("keeps the newer picture when an older one finishes decoding last", async () => {
+    // The first picture takes longer to decode than the one fetched after it.
+    const waits = [500, 10]
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null
+        set src(_: string) {
+          setTimeout(() => this.onload?.(), waits.shift() ?? 0)
+        }
+      },
+    )
+    let made = 0
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:p${++made}`)
+    const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    await as("operator")
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": String(made + 1) } })
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(5)
+    streams[0].write(picture(2))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(made).toBe(2)
+    expect(document.querySelector<HTMLImageElement>(".pic img.pimg")?.getAttribute("src")).toBe(
+      "blob:p2",
+    )
+    expect(revoked).toHaveBeenCalledWith("blob:p1")
   })
 
   it("drops the red outline from the picture once it loses touch with Hark", async () => {

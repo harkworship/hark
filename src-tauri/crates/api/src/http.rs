@@ -17,7 +17,7 @@ use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::command::{request_id, ByRole, CommandSink, RemoteCommand, Role};
+use crate::command::{Asked, ByRole, CommandSink, RemoteCommand, Role};
 use crate::error::CommandError;
 use crate::hub::{Hub, Notify, PictureInfo, Reply, Via};
 use crate::search::Searcher;
@@ -263,7 +263,7 @@ async fn control_handler(
     auth: Authed,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let request = request_id(&body);
+    let asked = Asked::of(&body);
     let Ok(command) = serde_json::from_value::<RemoteCommand>(body) else {
         return error_body(StatusCode::UNPROCESSABLE_ENTITY, "bad_command");
     };
@@ -272,7 +272,7 @@ async fn control_handler(
     if !Arc::ptr_eq(&auth.key, &hub.key_now(auth.key_role)) {
         return error_body(StatusCode::UNAUTHORIZED, "wrong_key");
     }
-    respond(hub.control(auth.role, &command, request.as_deref()))
+    respond(hub.control(auth.role, &command, &asked))
 }
 
 #[derive(Deserialize)]

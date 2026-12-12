@@ -41,6 +41,21 @@ pub fn request_id(body: &serde_json::Value) -> Option<String> {
     plain.then(|| id.to_string())
 }
 
+/// What a phone sends beside a command: an id, so the status can say what came
+/// of it, and the revision of the screen it showed, so a late unblank can't
+/// bring back something the booth hid meanwhile. Scripts send neither.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub req: Option<String>,
+    pub screen_rev: Option<u64>,
+}
+
+impl Asked {
+    pub fn of(body: &serde_json::Value) -> Self {
+        Self { req: request_id(body), screen_rev: body.get("screen_rev").and_then(serde_json::Value::as_u64) }
+    }
+}
+
 /// Where a command came from, for the command log and the frontend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -209,11 +224,11 @@ pub trait CommandSink: Send + Sync {
     ///
     /// The command is invalid or the sink failed to emit.
     fn send(&self, command: &RemoteCommand, source: Source) -> Result<(), CommandError> {
-        self.send_with_request(command, source, None)
+        self.send_with_request(command, source, &Asked::default())
     }
 
-    /// Emit `command` with the id a phone gave it, so the frontend can say
-    /// what came of it in the status the phone reads next.
+    /// Emit `command` with what the phone sent beside it, so the frontend can
+    /// say what came of it in the status the phone reads next.
     ///
     /// # Errors
     ///
@@ -222,12 +237,17 @@ pub trait CommandSink: Send + Sync {
         &self,
         command: &RemoteCommand,
         source: Source,
-        request: Option<&str>,
+        asked: &Asked,
     ) -> Result<(), CommandError> {
         let (event, mut payload) = command.event()?;
-        if let Some(request) = request {
+        if asked.req.is_some() || asked.screen_rev.is_some() {
             if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&payload) {
-                fields.insert("req".into(), request.into());
+                if let Some(req) = &asked.req {
+                    fields.insert("req".into(), req.as_str().into());
+                }
+                if let Some(rev) = asked.screen_rev {
+                    fields.insert("screen_rev".into(), rev.into());
+                }
                 payload = serde_json::Value::Object(fields).to_string();
             }
         }
@@ -273,13 +293,20 @@ mod tests {
             }
         }
         let sink = Keep(std::sync::Mutex::new(Vec::new()));
-        sink.send_with_request(&RemoteCommand::CueSong("sda:108".into()), Source::Operator, Some("a1")).unwrap();
-        sink.send_with_request(&RemoteCommand::Next, Source::Operator, Some("b2")).unwrap();
+        let asked = |req: &str| Asked { req: Some(req.into()), screen_rev: None };
+        sink.send_with_request(&RemoteCommand::CueSong("sda:108".into()), Source::Operator, &asked("a1")).unwrap();
+        sink.send_with_request(&RemoteCommand::Next, Source::Operator, &asked("b2")).unwrap();
+        let unblank = Asked::of(&json!({"command": "blank", "value": false, "req": "c3", "screen_rev": 9}));
+        sink.send_with_request(&RemoteCommand::Blank(Some(false)), Source::Operator, &unblank).unwrap();
         sink.send(&RemoteCommand::Next, Source::Api).unwrap();
         let sent = sink.0.lock().unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(&sent[0]).unwrap(), json!({"id": "sda:108", "req": "a1"}));
         assert_eq!(serde_json::from_str::<serde_json::Value>(&sent[1]).unwrap(), json!({"req": "b2"}));
-        assert_eq!(sent[2], "{}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent[2]).unwrap(),
+            json!({"value": false, "req": "c3", "screen_rev": 9})
+        );
+        assert_eq!(sent[3], "{}");
 
         assert_eq!(request_id(&json!({"command": "next", "req": "abc123"})).as_deref(), Some("abc123"));
         for bad in [json!({"command": "next"}), json!({"req": ""}), json!({"req": "a b"}), json!({"req": 7}), json!({"req": "x".repeat(25)})] {
