@@ -137,6 +137,17 @@ describe("program video", () => {
     expect(programEnded()).toBe(true)
   })
 
+  it("keeps a held clip ended when Loop goes on after its out-point moved, since nothing plays", () => {
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 5 }) })
+    playTo(5)
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(true)
+    // Play again still clears it.
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    expect(programEnded()).toBe(false)
+  })
+
   it("clears the end when Loop goes on, even with this copy short of its end", () => {
     useBroadcastStore.setState({ programMedia: clip() })
     el().dispatchEvent(new Event("ended"))

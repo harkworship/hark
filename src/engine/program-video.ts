@@ -17,7 +17,7 @@ import {
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
-import { setProgramEnded, setProgress } from "./program-progress"
+import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
 import { playable } from "@/lib/playable"
@@ -85,6 +85,12 @@ let ending: ReturnType<typeof setTimeout> | null = null
  * clears it.
  */
 let endedWhilePaused = false
+/**
+ * The clip ended, then its out-point moved later. Both players stay stopped
+ * at the old out-point, so turning Loop on does not start it and the button
+ * keeps offering Play again.
+ */
+let stoppedShort = false
 
 function endHold() {
   if (hold !== null) clearTimeout(hold)
@@ -213,6 +219,7 @@ function onLoadedMetadata() {
  */
 function onSeeking() {
   finished = false
+  stoppedShort = false
   setProgramEnded(false)
   endedWhilePaused = false
   endEnding()
@@ -236,6 +243,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     media = null
     applied = null
     finished = false
+    stoppedShort = false
     setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     return
@@ -248,6 +256,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     v.src = playable(next.src)
     applied = null
     finished = false
+    stoppedShort = false
     setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     if (useOutputStore.getState().outputOpen) {
@@ -261,6 +270,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   // The button offers Pause again at once, since the clip plays from there.
   if (jumped) {
     endedWhilePaused = false
+    stoppedShort = false
     setProgramEnded(false)
   }
   // The out-point moved later or went away. A player stopped at the old one
@@ -272,6 +282,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     finished = false
     // A clip whose end behavior already ran stays on its frame, so the
     // button keeps offering Play again.
+    if (programEnded()) stoppedShort = true
     // This copy stopped at the old out-point to wait for the output's end,
     // and the output plays on. Play on with it.
     if (ending !== null) {
@@ -281,7 +292,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   }
   if (next.paused || next.loop) endEnding()
   // A looping clip never ends, so it plays on from wherever the players are.
-  if (next.loop) {
+  if (next.loop && !stoppedShort) {
     finished = false
     setProgramEnded(false)
   }
