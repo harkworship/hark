@@ -1971,6 +1971,8 @@ dependencies = [
  "tokio-util",
  "uuid",
  "webkit2gtk",
+ "webview2-com",
+ "windows 0.61.3",
  "zip",
 ]
 
