@@ -18,6 +18,7 @@ import {
   zoomLabel,
   mediaStyle,
 } from "@/lib/media-frame"
+import { playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import type { MediaFrame, MediaItem } from "@/types"
 
@@ -282,7 +283,7 @@ function FramePad({
         <img src={media.src} alt="" draggable={false} className="h-full w-full" style={look} />
       ) : (
         <video
-          src={media.src}
+          src={playable(media.src)}
           muted
           playsInline
           preload="metadata"
