@@ -46,7 +46,7 @@ export function programEnded(): boolean {
 }
 
 export function useProgramEnded(): boolean {
-  return useSyncExternalStore(subscribe, programEnded)
+  return useSyncExternalStore(subscribeProgress, programEnded)
 }
 
 export function useProgramProgress(): Progress {
