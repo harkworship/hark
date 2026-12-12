@@ -258,7 +258,11 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   // fired. An end from before it no longer holds.
   const jumped =
     moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
-  if (jumped) endedWhilePaused = false
+  // The button offers Pause again at once, since the clip plays from there.
+  if (jumped) {
+    endedWhilePaused = false
+    setProgramEnded(false)
+  }
   // The out-point moved later or went away. A player stopped at the old one
   // has more to play, so an end from there no longer holds.
   const extended = (next.outPoint ?? Infinity) > (media?.outPoint ?? Infinity)
@@ -266,7 +270,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (extended && !atEnd(v, next)) {
     endedWhilePaused = false
     finished = false
-    setProgramEnded(false)
+    // A clip whose end behavior already ran stays on its frame, so the
+    // button keeps offering Play again.
     // This copy stopped at the old out-point to wait for the output's end,
     // and the output plays on. Play on with it.
     if (ending !== null) {
@@ -275,6 +280,11 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     }
   }
   if (next.paused || next.loop) endEnding()
+  // A looping clip never ends, so it plays on from wherever the players are.
+  if (next.loop) {
+    finished = false
+    setProgramEnded(false)
+  }
   v.loop = nativeLoop(next)
   Object.assign(v.style, mediaStyle(next))
   sync(v, next)

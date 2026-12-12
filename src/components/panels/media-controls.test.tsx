@@ -65,7 +65,7 @@ describe("media controls scrubber", () => {
     act(() => root.unmount())
     host.remove()
     setProgress({ currentTime: 0, duration: 0 })
-    act(() => setProgramEnded(false))
+    setProgramEnded(false)
     vi.unstubAllGlobals()
   })
 

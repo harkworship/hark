@@ -121,6 +121,30 @@ describe("program video", () => {
     expect(programEnded()).toBe(false)
   })
 
+  it("offers Pause again as soon as Play again restarts a held clip", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    el().dispatchEvent(new Event("ended"))
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    expect(programEnded()).toBe(false)
+  })
+
+  it("keeps a held clip ended when its out-point moves later, since nothing plays", () => {
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 5 }) })
+    playTo(5)
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    expect(programEnded()).toBe(true)
+  })
+
+  it("clears the end when Loop goes on, even with this copy short of its end", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    el().dispatchEvent(new Event("ended"))
+    playTo(4)
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(false)
+  })
+
   it("runs the end behavior again after a seek back", () => {
     const advance = vi.spyOn(scheduleActions, "liveNextItem").mockImplementation(() => {})
     useBroadcastStore.setState({ programMedia: clip({ onEnd: "next" }) })
