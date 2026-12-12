@@ -7,8 +7,15 @@
 import type { SlideGradient } from "@/types/presentation"
 import { colourAt } from "./gradient"
 
-/** Reads the colour on the slide at a point in the window, or null when there is none to read. */
-export type SlideSampler = (x: number, y: number) => string | null
+/**
+ * What a look at one point found: a colour, `null` when nothing is drawn
+ * there, or `false` when something is there whose colour Hark can't read,
+ * such as a picture still loading or one another site won't share.
+ */
+export type Sample = string | null | false
+
+/** Reads the colour on the slide at a point in the window. */
+export type SlideSampler = (x: number, y: number) => Sample
 
 let sampler: SlideSampler | null = null
 
@@ -24,9 +31,9 @@ export function canSampleSlide(): boolean {
   return sampler !== null
 }
 
-/** The slide's colour at a point in the window, or null. */
-export function sampleSlideAt(x: number, y: number): string | null {
-  return sampler?.(x, y) ?? null
+/** The slide's colour at a point in the window. */
+export function sampleSlideAt(x: number, y: number): Sample {
+  return sampler ? sampler(x, y) : null
 }
 
 const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
@@ -71,92 +78,195 @@ export function gradientHexAt(
   return colourAt(g, t * 100)
 }
 
-/** Pixels of pictures read so far, drawn at most this wide or tall. */
-const PIXEL_MAX = 1024
-const pixels = new Map<string, { ctx: CanvasRenderingContext2D; k: number } | null>()
+type Box = { left: number; top: number; width: number; height: number }
+type Flip = { x?: boolean; y?: boolean }
 
-function pixelsOf(img: HTMLImageElement) {
-  const src = img.currentSrc || img.src
-  if (pixels.has(src)) return pixels.get(src)!
-  let out: { ctx: CanvasRenderingContext2D; k: number } | null = null
-  const k = Math.min(1, PIXEL_MAX / Math.max(img.naturalWidth, img.naturalHeight))
-  const canvas = document.createElement("canvas")
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * k))
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * k))
-  const ctx = canvas.getContext("2d", { willReadFrequently: true })
-  if (ctx) {
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-    try {
-      ctx.getImageData(0, 0, 1, 1)
-      out = { ctx, k }
-    } catch {
-      // A picture from another origin can't be read. Remember that too.
-    }
-  }
-  if (pixels.size >= 6) pixels.delete(pixels.keys().next().value!)
-  pixels.set(src, out)
-  return out
+/** One side of a computed object-position, as a share of the free space or in px. */
+function along(token: string | undefined, free: number) {
+  if (!token) return free / 2
+  return token.endsWith("%") ? (parseFloat(token) / 100) * free : parseFloat(token) || 0
 }
 
 /**
- * The picture's colour under (x, y) in the window, through its object-fit and
- * a flip. Null when the point misses the picture or it can't be read.
+ * Where (x, y) in the window lands on a picture nw by nh that CSS laid into box
+ * r with object-fit and object-position. Null when the point misses it.
  */
-export function imageHexAt(
-  img: HTMLImageElement,
-  x: number,
-  y: number,
-  flip: { x?: boolean; y?: boolean } = {},
-): string | null {
-  return pictureHexAt(img, img.getBoundingClientRect(), getComputedStyle(img).objectFit, x, y, flip)
-}
-
-/**
- * The colour of a picture laid into a box in the window. `fit` is an
- * object-fit value. The picture needn't be on the page.
- */
-export function pictureHexAt(
-  img: HTMLImageElement,
-  r: DOMRect,
+export function fitPoint(
+  nw: number,
+  nh: number,
+  r: Box,
   fit: string,
+  position: string,
   x: number,
   y: number,
-  flip: { x?: boolean; y?: boolean } = {},
-): string | null {
-  if (!img.complete || img.naturalWidth === 0) return null
-  const nw = img.naturalWidth
-  const nh = img.naturalHeight
+  flip: Flip = {},
+): { u: number; v: number } | null {
+  if (!nw || !nh) return null
   let sx = r.width / nw
   let sy = r.height / nh
-  if (fit === "cover" || fit === "contain") {
-    sx = sy = fit === "cover" ? Math.max(sx, sy) : Math.min(sx, sy)
-  } else if (fit === "none") {
-    sx = sy = 1
-  }
-  let u = (x - r.left - (r.width - nw * sx) / 2) / sx
-  let v = (y - r.top - (r.height - nh * sy) / 2) / sy
+  if (fit === "cover") sx = sy = Math.max(sx, sy)
+  else if (fit === "contain") sx = sy = Math.min(sx, sy)
+  else if (fit === "scale-down") sx = sy = Math.min(1, sx, sy)
+  else if (fit === "none") sx = sy = 1
+  const [px, py] = position.trim().split(/\s+/)
+  let u = (x - r.left - along(px, r.width - nw * sx)) / sx
+  let v = (y - r.top - along(py, r.height - nh * sy)) / sy
   if (flip.x) u = nw - u
   if (flip.y) v = nh - v
   if (u < 0 || v < 0 || u >= nw || v >= nh) return null
-  const p = pixelsOf(img)
-  if (!p) return null
-  const [R, G, B, A] = p.ctx.getImageData(Math.floor(u * p.k), Math.floor(v * p.k), 1, 1).data
-  return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
+  return { u, v }
 }
 
-/** Reads a canvas's colour under (x, y) in the window. */
-export function canvasHexAt(canvas: HTMLCanvasElement, x: number, y: number): string | null {
+let dot: CanvasRenderingContext2D | null = null
+
+/**
+ * The colour of one pixel of a picture or video frame, through the filters
+ * that change each pixel on its own (brightness, contrast and the like). A
+ * blur is left out, because one pixel can't show it.
+ */
+function dotHex(source: CanvasImageSource, u: number, v: number, filter = "none"): Sample {
+  if (!dot) {
+    const c = document.createElement("canvas")
+    c.width = c.height = 1
+    dot = c.getContext("2d", { willReadFrequently: true })
+    if (!dot) return false
+    dot.imageSmoothingEnabled = false
+  }
+  dot.clearRect(0, 0, 1, 1)
+  dot.filter = filter.replace(/(blur|drop-shadow)\([^)]*\)/g, "").trim() || "none"
+  try {
+    dot.drawImage(source, Math.floor(u), Math.floor(v), 1, 1, 0, 0, 1, 1)
+    const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data
+    return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
+  } catch {
+    // A picture another origin sent without leave to read it.
+    return false
+  }
+}
+
+/**
+ * Pictures are read through copies of their own. The one on the page came from
+ * asset: without asking for leave to be read, so WebKit won't hand over its
+ * pixels. A copy that asks with crossOrigin gets them.
+ */
+const copies = new Map<string, HTMLImageElement>()
+
+function copyOf(src: string): HTMLImageElement | null {
+  let img = copies.get(src)
+  if (!img) {
+    img = new Image()
+    img.crossOrigin = "anonymous"
+    img.src = src
+    if (copies.size >= 6) copies.delete(copies.keys().next().value!)
+    copies.set(src, img)
+  }
+  // Still loading: the loupe asks again on the next move.
+  return img.complete && img.naturalWidth > 0 ? img : null
+}
+
+/** The picture's colour under (x, y) in the window, through its object-fit, object-position, filters and a flip. */
+export function imageHexAt(img: HTMLImageElement, x: number, y: number, flip: Flip = {}): Sample {
+  const css = getComputedStyle(img)
+  const src = img.currentSrc || img.src
+  return pictureHexAt(src, img.getBoundingClientRect(), css.objectFit, x, y, {
+    flip,
+    position: css.objectPosition,
+    filter: css.filter,
+  })
+}
+
+/** The colour of a picture laid into a box in the window. `fit` is an object-fit value. */
+export function pictureHexAt(
+  src: string,
+  r: Box,
+  fit: string,
+  x: number,
+  y: number,
+  { flip = {}, position = "", filter }: { flip?: Flip; position?: string; filter?: string } = {},
+): Sample {
+  const img = src ? copyOf(src) : null
+  if (!img) return false
+  const p = fitPoint(img.naturalWidth, img.naturalHeight, r, fit, position, x, y, flip)
+  return p && dotHex(img, p.u, p.v, filter)
+}
+
+/** A copy of the video being read, kept with the clip on show. */
+let clip: { src: string; video: HTMLVideoElement } | null = null
+
+/**
+ * The video's colour under (x, y) in the window. It reads a copy that asks
+ * for leave to be read, as photos do. The copy plays along with the clip on
+ * show and jumps to it when they drift apart, so a moving clip reads within
+ * a frame or so. A video still seeking has no frame to give, so it isn't
+ * sent after the clip on every look.
+ */
+export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: Flip = {}): Sample {
+  const src = shown.currentSrc || shown.src
+  if (!src) return null
+  if (clip?.src !== src) {
+    stopReadingVideo()
+    const video = document.createElement("video")
+    video.crossOrigin = "anonymous"
+    video.muted = true
+    video.loop = true
+    video.preload = "auto"
+    video.src = src
+    clip = { src, video }
+  }
+  const v = clip.video
+  v.playbackRate = shown.playbackRate
+  if (shown.paused !== v.paused) {
+    if (shown.paused) v.pause()
+    else void v.play().catch(() => {})
+  }
+  const drift = Math.abs(v.currentTime - shown.currentTime)
+  if (!v.seeking && drift > (shown.paused ? 0.04 : 0.3)) v.currentTime = shown.currentTime
+  // HAVE_CURRENT_DATA: a frame is there to draw.
+  if (v.readyState < 2) return false
+  const css = getComputedStyle(shown)
+  const r = shown.getBoundingClientRect()
+  const p = fitPoint(v.videoWidth, v.videoHeight, r, css.objectFit, css.objectPosition, x, y, flip)
+  return p && dotHex(v, p.u, p.v, css.filter)
+}
+
+/** Lets go of the video copy, so it stops holding a decoder once picking ends. */
+export function stopReadingVideo() {
+  if (!clip) return
+  clip.video.removeAttribute("src")
+  clip.video.load()
+  clip = null
+}
+
+/**
+ * Reads a canvas's colour under (x, y) in the window. Where the canvas is
+ * see-through, `under` gives what shows beneath it, and the two are mixed.
+ */
+export function canvasHexAt(
+  canvas: HTMLCanvasElement,
+  x: number,
+  y: number,
+  under?: () => Sample,
+): Sample {
   const r = canvas.getBoundingClientRect()
   if (x < r.left || y < r.top || x >= r.right || y >= r.bottom) return null
   const ctx = canvas.getContext("2d")
-  if (!ctx) return null
+  if (!ctx) return false
+  let px: Uint8ClampedArray
   try {
-    const px = Math.floor(((x - r.left) / r.width) * canvas.width)
-    const py = Math.floor(((y - r.top) / r.height) * canvas.height)
-    const [R, G, B, A] = ctx.getImageData(px, py, 1, 1).data
-    return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
+    const cx = Math.floor(((x - r.left) / r.width) * canvas.width)
+    const cy = Math.floor(((y - r.top) / r.height) * canvas.height)
+    px = ctx.getImageData(cx, cy, 1, 1).data
   } catch {
     // A canvas that drew a picture from another origin can't be read.
-    return null
+    return false
   }
+  const [R, G, B, A] = px
+  const below = A < 255 && under ? under() : null
+  // What shows through can't be read, so neither can the mix.
+  if (below === false) return false
+  if (!below) return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
+  const a = A / 255
+  const mix = (top: number, i: number) =>
+    top * a + parseInt(below.slice(1 + i * 2, 3 + i * 2), 16) * (1 - a)
+  return `#${hex2(mix(R, 0))}${hex2(mix(G, 1))}${hex2(mix(B, 2))}`
 }

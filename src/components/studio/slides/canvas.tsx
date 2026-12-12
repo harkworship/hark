@@ -636,7 +636,11 @@ export function SlidesCanvas() {
                   <SlideBackgroundVideo video={editing.background.video} />
                 )}
                 {masterEls.map((el) => (
-                  <div key={el.id} style={{ ...wrapperStyle(el), pointerEvents: "none" }}>
+                  <div
+                    key={el.id}
+                    data-master-eid={el.id}
+                    style={{ ...wrapperStyle(el), pointerEvents: "none" }}
+                  >
                     <ElementContent el={el} />
                   </div>
                 ))}

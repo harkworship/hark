@@ -24,12 +24,18 @@ export function collectThemeImageUrls(
  * started, so the caller can re-render. Passing the same `onReady` again
  * adds nothing. Returns true when everything is already loaded. Safe to call
  * on every render.
+ *
+ * `readable` asks for Hark's own files (the `asset:` scheme) with crossOrigin,
+ * so a canvas that draws them can still be read. WebKit won't read a canvas
+ * after it draws one that didn't ask. Pictures from the web are left as they
+ * are, since most don't allow it and would fail to load.
  */
 export function ensureThemeImages(
   theme: BroadcastTheme,
   cache: Map<string, HTMLImageElement>,
   onReady?: () => void,
   layer: "all" | "foreground" = "all",
+  readable = false,
 ): boolean {
   let allReady = true
   for (const url of collectThemeImageUrls(theme, layer)) {
@@ -42,6 +48,9 @@ export function ensureThemeImages(
     const fresh = !img
     if (!img) {
       img = new Image()
+      if (readable && /^(asset:|https?:\/\/asset\.localhost\/)/.test(url)) {
+        img.crossOrigin = "anonymous"
+      }
       cache.set(url, img)
     }
     if (onReady) {

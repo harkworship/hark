@@ -113,6 +113,18 @@ describe("Pick from slide", () => {
     expect(overlay()).toBeNull()
   })
 
+  it("says so when the colour there can't be read", () => {
+    stop = setSlideSampler(() => false)
+    const onChange = vi.fn()
+    act(() =>
+      root.render(<ColourPicker value="#000000" onChange={onChange} documentColours={[]} />),
+    )
+    act(() => pickButton()!.click())
+    press(overlay()!)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(overlay()!.textContent).toContain("Hark can't read the colour of that picture or video")
+  })
+
   it("stops on Esc without picking", () => {
     stop = setSlideSampler(() => "#38d6ff")
     const onChange = vi.fn()

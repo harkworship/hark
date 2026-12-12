@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { sampleSlideAt as read } from "./dropper"
+import { sampleSlideAt as read, stopReadingVideo } from "./dropper"
 
 /**
  * Covers the window while you pick a colour off the slide. Click to pick, Esc
@@ -14,8 +14,10 @@ export function DropperOverlay({
   onPick: (hex: string) => void
   onDone: () => void
 }) {
-  const [hover, setHover] = useState<{ x: number; y: number; hex: string | null } | null>(null)
-  const [missed, setMissed] = useState(false)
+  const [hover, setHover] = useState<{ x: number; y: number; hex: string | false | null } | null>(
+    null,
+  )
+  const [missed, setMissed] = useState<"nothing" | "unreadable" | null>(null)
   const frame = useRef(0)
   const done = useRef(onDone)
   useEffect(() => {
@@ -33,6 +35,7 @@ export function DropperOverlay({
     return () => {
       window.removeEventListener("keydown", key, true)
       cancelAnimationFrame(frame.current)
+      stopReadingVideo()
     }
   }, [])
 
@@ -46,7 +49,7 @@ export function DropperOverlay({
         e.stopPropagation()
         if (e.button !== 0) return done.current()
         const hex = read(e.clientX, e.clientY)
-        if (!hex) return setMissed(true)
+        if (!hex) return setMissed(hex === false ? "unreadable" : "nothing")
         onPick(hex)
         done.current()
       }}
@@ -61,9 +64,11 @@ export function DropperOverlay({
         role="status"
         className="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-control px-4 py-2 text-compact text-text shadow-lifted"
       >
-        {missed
+        {missed === "nothing"
           ? "There's no colour to pick there. Click on the slide, or press Esc."
-          : "Click a colour on the slide. Esc stops."}
+          : missed === "unreadable"
+            ? "Hark can't read the colour of that picture or video. Try another spot, or press Esc."
+            : "Click a colour on the slide. Esc stops."}
       </p>
       {hover?.hex && (
         <span

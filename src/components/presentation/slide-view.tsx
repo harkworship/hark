@@ -643,6 +643,7 @@ export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackgr
   if (!src) return null
   return (
     <video
+      data-background-video=""
       src={playable(src)}
       autoPlay
       {...loopProps(video.loop)}

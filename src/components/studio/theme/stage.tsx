@@ -49,7 +49,7 @@ import {
   stepForDrag,
   updateOverlay,
 } from "./actions"
-import { canvasHexAt, setSlideSampler } from "../dropper"
+import { canvasHexAt, setSlideSampler, videoHexAt } from "../dropper"
 
 /** Space around the slide inside the stage. */
 const PAD = 32
@@ -235,7 +235,8 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const prime = () => {
         const t = onStage()
         if (!t) return
-        ensureThemeImages(t, stageImages, redraw)
+        // Where Pick from slide reads this canvas itself, its photos must be readable.
+        ensureThemeImages(t, stageImages, redraw, "all", !("EyeDropper" in window))
         const now = themeFaces(t).join("|")
         if (now === faces) return
         faces = now
@@ -243,7 +244,13 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       }
       prime()
       draw()
-      const stopSampling = setSlideSampler((x, y) => canvasHexAt(canvas, x, y))
+      // Where the canvas is see-through, the video background shows below it.
+      const stopSampling = setSlideSampler((x, y) =>
+        canvasHexAt(canvas, x, y, () => {
+          const video = canvas.parentElement?.querySelector<HTMLVideoElement>("[data-theme-video]")
+          return video ? videoHexAt(video, x, y) : null
+        }),
+      )
       const unsubDraft = useBroadcastStore.subscribe((s, prev) => {
         if (s.draftTheme === prev.draftTheme) return
         prime()
