@@ -30,6 +30,9 @@ pub struct SummaryRequest {
 pub struct SummaryReply {
     pub title: String,
     pub points: Vec<String>,
+    /// The server always sends a number now. `null` still reads, so an older
+    /// server doesn't break the summary.
+    #[serde(default)]
     pub minutes_left: Option<u32>,
 }
 
@@ -47,6 +50,16 @@ pub enum ErrorKind {
     Refused,
     BadRequest,
     Internal,
+    BillingUnavailable,
+    NoSubscription,
+    OwnerOnly,
+    NoChurch,
+    NotFound,
+    LastOwner,
+    /// A kind a newer server added. It reads as a plain failure with the
+    /// server's own message, never as a parse error.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,23 +114,77 @@ impl fmt::Debug for TokenReply {
 pub enum PlanKind {
     Free,
     Active,
+    /// The last payment failed. Paid access carries on until `grace_until`.
+    PastDue,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Plan {
     pub kind: PlanKind,
-    #[serde(default)]
+    /// When the paid period ends. `null` on the free plan.
     pub period_end: Option<String>,
+    /// When paid access stops if the payment isn't put right. Only on `past_due`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_until: Option<String>,
+    /// Whether the plan renews by itself at `period_end`.
+    #[serde(default)]
+    pub renews: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Owner,
+    Operator,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Church {
+    pub id: Uuid,
+    /// `null` until the owner names the church.
+    pub name: Option<String>,
+    pub role: Role,
+}
+
+/// Summary minutes in the current window.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Allowance {
+    pub used_minutes: u32,
+    pub total_minutes: u32,
+    pub resets_at: String,
+}
+
+/// A live invite waiting for the signed-in email.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InviteForYou {
+    pub id: Uuid,
+    pub church_id: Uuid,
+    pub church_name: String,
+    pub role: Role,
+    pub invited_by: Option<String>,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AccountReply {
     pub email: String,
-    pub plan: Plan,
-    pub free_minutes_used: u32,
-    pub free_minutes_left: u32,
+    /// The church this session acts for, or `null` when the account has none.
     #[serde(default)]
-    pub paid_allowance_used: Option<f64>,
+    pub church: Option<Church>,
+    #[serde(default)]
+    pub churches: Vec<Church>,
+    #[serde(default)]
+    pub invites: Vec<InviteForYou>,
+    pub plan: Plan,
+    pub summaries: Allowance,
+    /// When the server worked this out, so Settings can say when it last checked.
+    pub checked_at: String,
+}
+
+/// Body of `POST /v1/session/church`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SwitchChurch {
+    pub church_id: Uuid,
 }
 
 #[cfg(test)]
@@ -167,5 +234,93 @@ mod tests {
         let json = format!(r#"{{"sermon_id":"{id}","transcript":"t","spoken_seconds":3}}"#);
         let r: SummaryRequest = serde_json::from_str(&json).unwrap();
         assert!(r.heard.is_empty() && r.points.is_empty() && r.title.is_none());
+    }
+
+    #[test]
+    fn a_kind_from_a_newer_server_reads_as_other() {
+        let a: ApiError =
+            serde_json::from_str(r#"{"kind":"church_frozen","message":"Paused."}"#).unwrap();
+        assert_eq!(a.kind, ErrorKind::Other);
+        assert_eq!(a.message, "Paused.");
+        for (name, kind) in [
+            ("billing_unavailable", ErrorKind::BillingUnavailable),
+            ("no_subscription", ErrorKind::NoSubscription),
+            ("owner_only", ErrorKind::OwnerOnly),
+            ("no_church", ErrorKind::NoChurch),
+            ("not_found", ErrorKind::NotFound),
+            ("last_owner", ErrorKind::LastOwner),
+        ] {
+            let json = format!("\"{name}\"");
+            assert_eq!(serde_json::from_str::<ErrorKind>(&json).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn minutes_left_reads_a_number_or_null() {
+        let n: SummaryReply =
+            serde_json::from_str(r#"{"title":"T","points":[],"minutes_left":12}"#).unwrap();
+        assert_eq!(n.minutes_left, Some(12));
+        let z: SummaryReply =
+            serde_json::from_str(r#"{"title":"T","points":[],"minutes_left":null}"#).unwrap();
+        assert_eq!(z.minutes_left, None);
+    }
+
+    #[test]
+    fn plans_read_past_due_and_older_replies() {
+        let late: Plan = serde_json::from_str(
+            r#"{"kind":"past_due","period_end":"2026-12-01T00:00:00Z","grace_until":"2026-12-08T00:00:00Z","renews":true}"#,
+        )
+        .unwrap();
+        assert_eq!(late.kind, PlanKind::PastDue);
+        assert_eq!(late.grace_until.as_deref(), Some("2026-12-08T00:00:00Z"));
+        let old: Plan = serde_json::from_str(r#"{"kind":"active","period_end":null}"#).unwrap();
+        assert!(old.grace_until.is_none() && !old.renews);
+    }
+
+    #[test]
+    fn the_account_reply_round_trips_with_the_agreed_shape() {
+        // The same example the server tests, so both sides agree on it.
+        let json = r#"{
+            "email": "ama@example.com",
+            "church": { "id": "6f1c4e1e-0000-4000-8000-000000000001", "name": null, "role": "owner" },
+            "plan": { "kind": "active", "period_end": "2027-01-12T09:00:00Z", "renews": true },
+            "summaries": { "used_minutes": 120, "total_minutes": 780, "resets_at": "2027-01-12T09:00:00Z" },
+            "checked_at": "2026-12-12T09:00:00Z"
+        }"#;
+        let reply: AccountReply = serde_json::from_str(json).unwrap();
+        let church = reply.church.as_ref().unwrap();
+        assert_eq!(church.name, None);
+        assert_eq!(church.role, Role::Owner);
+        assert!(reply.churches.is_empty() && reply.invites.is_empty());
+        assert_eq!(reply.summaries.total_minutes, 780);
+        assert!(reply.plan.renews);
+        let again: AccountReply =
+            serde_json::from_str(&serde_json::to_string(&reply).unwrap()).unwrap();
+        assert_eq!(again, reply);
+        let text = serde_json::to_string(&reply).unwrap();
+        for gone in [
+            "free_minutes_used",
+            "free_minutes_left",
+            "paid_allowance_used",
+        ] {
+            assert!(!text.contains(gone), "{gone}");
+        }
+    }
+
+    #[test]
+    fn invites_and_church_switches_read_and_write() {
+        let invite: InviteForYou = serde_json::from_str(
+            r#"{"id":"6f1c4e1e-0000-4000-8000-000000000002","church_id":"6f1c4e1e-0000-4000-8000-000000000001","church_name":"Grace Chapel","role":"operator","invited_by":null,"expires_at":"2026-12-19T09:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(invite.role, Role::Operator);
+        assert!(invite.invited_by.is_none());
+        let switch = SwitchChurch {
+            church_id: invite.church_id,
+        };
+        assert_eq!(
+            serde_json::to_string(&switch).unwrap(),
+            r#"{"church_id":"6f1c4e1e-0000-4000-8000-000000000001"}"#
+        );
     }
 }

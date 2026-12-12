@@ -13,11 +13,13 @@ use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 use crate::error::{CloudError, Kind};
 use crate::pkce;
 use crate::protocol::{
-    AccountReply, SummaryReply, SummaryRequest, TokenReply, TokenRequest, MAX_TRANSCRIPT_CHARS,
+    AccountReply, SummaryReply, SummaryRequest, SwitchChurch, TokenReply, TokenRequest,
+    MAX_TRANSCRIPT_CHARS,
 };
 use crate::signin;
 use crate::store::{Session, StoreError, TokenStore};
@@ -182,6 +184,12 @@ impl CloudClient {
     async fn read<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, CloudError> {
         let status = resp.status();
         if status.is_success() {
+            if status == reqwest::StatusCode::NO_CONTENT {
+                // No body to read, so only `()` can be asked for.
+                return serde_json::from_str("null").map_err(|e| {
+                    CloudError::internal(format!("Hark expected a reply with content: {e}"))
+                });
+            }
             return resp.json().await.map_err(|e| unreadable(&e));
         }
         let body = resp.text().await.unwrap_or_default();
@@ -384,6 +392,47 @@ impl CloudClient {
             .await?;
         self.remember_email(&account.email);
         Ok(account)
+    }
+
+    /// Move this computer to another church the account belongs to.
+    pub async fn switch_church(&self, church_id: Uuid) -> Result<AccountReply, CloudError> {
+        let body = serde_json::to_value(SwitchChurch { church_id })
+            .map_err(|e| CloudError::internal(e.to_string()))?;
+        let account: AccountReply = self
+            .authed(
+                Method::POST,
+                "/v1/session/church",
+                Some(&body),
+                self.timeouts.call,
+            )
+            .await?;
+        self.remember_email(&account.email);
+        Ok(account)
+    }
+
+    /// Join the church that invited this email.
+    pub async fn accept_invite(&self, id: Uuid) -> Result<AccountReply, CloudError> {
+        let account: AccountReply = self
+            .authed(
+                Method::POST,
+                &format!("/v1/invites/{id}/accept"),
+                None,
+                self.timeouts.call,
+            )
+            .await?;
+        self.remember_email(&account.email);
+        Ok(account)
+    }
+
+    /// Turn an invite down. The server answers with no body.
+    pub async fn decline_invite(&self, id: Uuid) -> Result<(), CloudError> {
+        self.authed(
+            Method::POST,
+            &format!("/v1/invites/{id}/decline"),
+            None,
+            self.timeouts.call,
+        )
+        .await
     }
 
     /// Kept so Settings can name the account before the next call.
@@ -782,22 +831,27 @@ mod tests {
         client(&stub.url, &dir).summarize(&big).await.unwrap();
     }
 
+    fn account_json(email: &str) -> serde_json::Value {
+        json!({
+            "email": email,
+            "church": {"id": "6f1c4e1e-0000-4000-8000-000000000001", "name": "Grace Chapel", "role": "operator"},
+            "churches": [{"id": "6f1c4e1e-0000-4000-8000-000000000001", "name": "Grace Chapel", "role": "operator"}],
+            "invites": [],
+            "plan": {"kind": "active", "period_end": "2027-01-12T09:00:00Z", "renews": true},
+            "summaries": {"used_minutes": 120, "total_minutes": 780, "resets_at": "2027-01-12T09:00:00Z"},
+            "checked_at": "2026-12-12T09:00:00Z"
+        })
+    }
+
     #[tokio::test]
     async fn the_account_is_read_and_its_email_remembered() {
-        let stub = Stub::start(|_| {
-            Reply::json(
-                200,
-                &json!({"email": "ama@example.com", "plan": {"kind": "free", "period_end": null},
-                        "free_minutes_used": 20, "free_minutes_left": 40, "paid_allowance_used": null}),
-            )
-        })
-        .await;
+        let stub = Stub::start(|_| Reply::json(200, &account_json("ama@example.com"))).await;
         let dir = TempDir::new();
         seed(&dir, "a1", "r1", 900);
         let c = client(&stub.url, &dir);
         assert_eq!(c.status().email, None);
         let account = c.account().await.unwrap();
-        assert_eq!(account.free_minutes_left, 40);
+        assert_eq!(account.summaries.total_minutes, 780);
         assert_eq!(stub.requests()[0].method, "GET");
         assert_eq!(c.status().email.as_deref(), Some("ama@example.com"));
         assert_eq!(
@@ -805,6 +859,75 @@ mod tests {
             Some("ama@example.com")
         );
         assert_eq!(stored(&dir).unwrap().refresh_token, "r1");
+    }
+
+    #[tokio::test]
+    async fn switching_church_posts_the_id_and_returns_the_account() {
+        let stub = Stub::start(|_| Reply::json(200, &account_json("ama@example.com"))).await;
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", 900);
+        let id = Uuid::new_v4();
+        let account = client(&stub.url, &dir).switch_church(id).await.unwrap();
+        assert_eq!(account.email, "ama@example.com");
+        let seen = stub.requests();
+        assert_eq!(
+            (seen[0].method.as_str(), seen[0].path.as_str()),
+            ("POST", "/v1/session/church")
+        );
+        assert_eq!(seen[0].bearer.as_deref(), Some("a1"));
+        assert_eq!(body_of(&seen[0])["church_id"], id.to_string());
+    }
+
+    #[tokio::test]
+    async fn accepting_an_invite_posts_to_its_path_and_returns_the_account() {
+        let stub = Stub::start(|_| Reply::json(200, &account_json("ama@example.com"))).await;
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", 900);
+        let id = Uuid::new_v4();
+        let account = client(&stub.url, &dir).accept_invite(id).await.unwrap();
+        assert_eq!(account.church.unwrap().role, crate::protocol::Role::Operator);
+        let seen = stub.requests();
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].path, format!("/v1/invites/{id}/accept"));
+    }
+
+    #[tokio::test]
+    async fn declining_an_invite_accepts_an_empty_204() {
+        let stub = Stub::start(|_| Reply::text(204, "")).await;
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", 900);
+        let id = Uuid::new_v4();
+        client(&stub.url, &dir).decline_invite(id).await.unwrap();
+        assert_eq!(stub.requests()[0].path, format!("/v1/invites/{id}/decline"));
+    }
+
+    #[tokio::test]
+    async fn church_calls_pass_on_the_servers_failure() {
+        let stub = Stub::start(|_| {
+            Reply::json(
+                404,
+                &json!({"kind": "not_found", "message": "This invite has run out. Ask Kofi to send a new one."}),
+            )
+        })
+        .await;
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", 900);
+        let err = client(&stub.url, &dir)
+            .accept_invite(Uuid::new_v4())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, Kind::NotFound);
+        assert!(err.message.contains("run out"));
+        // A kind this version doesn't know still carries the message.
+        let stub = Stub::start(|_| {
+            Reply::json(409, &json!({"kind": "church_frozen", "message": "Paused."}))
+        })
+        .await;
+        let err = client(&stub.url, &dir)
+            .switch_church(Uuid::new_v4())
+            .await
+            .unwrap_err();
+        assert_eq!((err.kind, err.message.as_str()), (Kind::Other, "Paused."));
     }
 
     #[tokio::test]

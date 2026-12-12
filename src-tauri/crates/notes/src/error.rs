@@ -19,6 +19,14 @@ pub enum Kind {
     Refused,
     BadRequest,
     Internal,
+    BillingUnavailable,
+    NoSubscription,
+    OwnerOnly,
+    NoChurch,
+    NotFound,
+    LastOwner,
+    /// A kind this version of Hark doesn't know. The message says what happened.
+    Other,
     /// No answer: the network is down, or the server took too long.
     Offline,
     /// The operator cancelled sign-in.
@@ -41,6 +49,13 @@ impl From<ErrorKind> for Kind {
             ErrorKind::Refused => Self::Refused,
             ErrorKind::BadRequest => Self::BadRequest,
             ErrorKind::Internal => Self::Internal,
+            ErrorKind::BillingUnavailable => Self::BillingUnavailable,
+            ErrorKind::NoSubscription => Self::NoSubscription,
+            ErrorKind::OwnerOnly => Self::OwnerOnly,
+            ErrorKind::NoChurch => Self::NoChurch,
+            ErrorKind::NotFound => Self::NotFound,
+            ErrorKind::LastOwner => Self::LastOwner,
+            ErrorKind::Other => Self::Other,
         }
     }
 }
@@ -144,6 +159,13 @@ mod tests {
             ("refused", Kind::Refused),
             ("bad_request", Kind::BadRequest),
             ("internal", Kind::Internal),
+            ("billing_unavailable", Kind::BillingUnavailable),
+            ("no_subscription", Kind::NoSubscription),
+            ("owner_only", Kind::OwnerOnly),
+            ("no_church", Kind::NoChurch),
+            ("not_found", Kind::NotFound),
+            ("last_owner", Kind::LastOwner),
+            ("something_new", Kind::Other),
         ];
         for (name, kind) in pairs {
             let body = format!(r#"{{"kind":"{name}","message":"m"}}"#);

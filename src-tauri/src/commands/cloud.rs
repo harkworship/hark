@@ -17,6 +17,7 @@ use hark_notes::{
 };
 use tauri::State;
 use tokio::sync::oneshot;
+use uuid::Uuid;
 
 /// How long the browser has to come back before sign-in gives up.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -115,6 +116,31 @@ pub async fn cloud_sign_out(state: State<'_, CloudState>) -> Result<(), CloudErr
 #[tauri::command]
 pub async fn cloud_account(state: State<'_, CloudState>) -> Result<AccountReply, CloudError> {
     state.client.account().await
+}
+
+/// Move this computer to another church the account belongs to.
+#[tauri::command]
+pub async fn cloud_switch_church(
+    state: State<'_, CloudState>,
+    church_id: Uuid,
+) -> Result<AccountReply, CloudError> {
+    state.client.switch_church(church_id).await
+}
+
+#[tauri::command]
+pub async fn cloud_accept_invite(
+    state: State<'_, CloudState>,
+    id: Uuid,
+) -> Result<AccountReply, CloudError> {
+    state.client.accept_invite(id).await
+}
+
+#[tauri::command]
+pub async fn cloud_decline_invite(
+    state: State<'_, CloudState>,
+    id: Uuid,
+) -> Result<(), CloudError> {
+    state.client.decline_invite(id).await
 }
 
 #[tauri::command]
