@@ -12,9 +12,15 @@ import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/
 export function SpeechModel({
   autoCheck,
   onUseDeepgram,
+  verdict = true,
 }: {
   autoCheck: boolean
   onUseDeepgram: () => void
+  /**
+   * Say the speed check's verdict. Setup says it in a card of its own, which
+   * also keeps the model's status fresh, so this one leaves that to it.
+   */
+  verdict?: boolean
 }) {
   const check = useSpeechModel((s) => s.check)
   const checking = useSpeechModel((s) => s.checking)
@@ -22,17 +28,18 @@ export function SpeechModel({
   const downloading = useSpeechModel((s) => s.received !== null)
 
   useEffect(() => {
+    if (!verdict) return
     void speechModel.refresh()
     const s = useSpeechModel.getState()
     if (autoCheck && s.check === null && !s.checking) void speechModel.checkSpeed()
-  }, [autoCheck])
+  }, [autoCheck, verdict])
 
   const warn = check !== null && check.verdict !== "good" && check.verdict !== "slow"
   // While the model downloads, Cancel is the one action. The Deepgram card is right below.
   const decided = check !== null && !checking && !downloading
   return (
     <div data-slot="speech-model" className="flex flex-col gap-2 text-compact">
-      {checking ? (
+      {!verdict ? null : checking ? (
         <p className="text-text-2">Checking how fast this computer is…</p>
       ) : check ? (
         <p

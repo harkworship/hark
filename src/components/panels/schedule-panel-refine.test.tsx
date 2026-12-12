@@ -39,7 +39,8 @@ describe("schedule row on air", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""
-    useSettingsStore.setState({ autoTake: false })
+    // Set up, so first launch isn't showing and heard verses reach the schedule.
+    useSettingsStore.setState({ autoTake: false, setupDone: true })
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, highlightedId: null })
     root = createRoot(document.body.appendChild(document.createElement("div")))

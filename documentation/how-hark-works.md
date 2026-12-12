@@ -225,7 +225,7 @@ Smaller dialogs follow the same style: Manage hymnals, Countdown, the Deepgram k
 
 ## First run, empty and error states
 
-- **First launch.** The live screen with a three-step path: choose a microphone, connect speech recognition, then start. Step 3 stays locked until 1 and 2 are done.
+- **First launch.** A welcome, then five steps: choose a microphone, choose how Hark hears (on this computer or with a Deepgram key), see the Bibles and hymnals it has, practise the keys on a practice screen, and say a verse to try it. Nothing in setup reaches a real output. Opening Hark goes straight into a six-stop tour, which is also in Help.
 - **Empty service.** Each piece says what to do next ("Add item" is the one Glacier action).
 - **Empty library and no results.** Import hymnal, Add song and Clear search, depending on the case.
 - **Something went wrong.** A calm amber screen with Reload Hark and Copy details. It tells the operator to press Start listening again after reloading.

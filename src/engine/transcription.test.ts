@@ -82,6 +82,7 @@ describe("transcription.start", () => {
       logTranscripts: false,
       session: expect.any(Number),
       test: false,
+      practice: false,
     })
   })
 
@@ -642,6 +643,30 @@ describe("transcription.ready", () => {
     emit("audio_source_lost", null)
     expect(island.get().problem?.title).toBe("Hark can't hear the sermon")
   })
+
+  it("drops a saved early speech error once the provider connects or falls back to late words", async () => {
+    const { transcription } = await listening(true)
+    // Error arrives before ready() is called, then Deepgram falls back to REST.
+    emit("stt_error", "WebSocket closed")
+    emit("stt_late", "Using backup connection")
+    emit("audio_level", loud)
+
+    expect(await settled(transcription.ready())).toBeNull()
+    transcription.releaseErrors()
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("drops a saved early mic-lost error once the mic recovers", async () => {
+    const { transcription } = await listening(true)
+    emit("stt_connected", null)
+    emit("audio_source_lost", null)
+    emit("audio_source_recovered", null)
+    emit("audio_level", loud)
+
+    expect(await settled(transcription.ready())).toBeNull()
+    transcription.releaseErrors()
+    expect(mockError).not.toHaveBeenCalled()
+  })
 })
 
 describe("transcription.stopAll", () => {
@@ -820,6 +845,71 @@ describe("a stop the backend never answers", () => {
     answer.fail("bridge closed")
     await vi.advanceTimersByTimeAsync(0)
     expect(transcription.unconfirmed()).toBe(true)
+  })
+})
+
+describe("transcription practice", () => {
+  const practiceSent = () =>
+    (mockInvoke.mock.calls as [string, { practice?: boolean }][])
+      .filter(([c]) => c === "start_transcription")
+      .map(([, a]) => a.practice)
+
+  it("carries practice through a mic restart until it ends", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { transcription } = await load()
+    await transcription.start({ practice: true })
+    await transcription.stopToRestart()
+    await transcription.resume()
+    transcription.endPractice()
+    await transcription.stopToRestart()
+    await transcription.resume()
+    expect(practiceSent()).toEqual([true, true, false])
+  })
+
+  it("never saves practice words as a sermon transcript", async () => {
+    mockInvoke.mockResolvedValue(undefined)
+    const { settings, transcription } = await load()
+    settings.setState({ saveTranscripts: true })
+    await transcription.start({ practice: true })
+    await transcription.stop()
+    await transcription.start()
+    const logged = (mockInvoke.mock.calls as [string, { logTranscripts?: boolean }][])
+      .filter(([c]) => c === "start_transcription")
+      .map(([, a]) => a.logTranscripts)
+    expect(logged).toEqual([false, true])
+  })
+
+  it("leaves marking setup done to Try it for a practice session", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { settings, transcription, startEvents } = await load()
+    startEvents()
+    settings.setState({ setupDone: false })
+    await transcription.start({ practice: true })
+    emit("stt_connected", null)
+    emit("audio_level", { rms: 0.2, peak: 0.4 })
+    expect(await transcription.ready()).toBeNull()
+    expect(settings.getState().setupDone).toBe(false)
+  })
+
+  it("drops late finals and missed-speech warnings from a retired practice session", async () => {
+    mockInvoke.mockResolvedValue(kjv)
+    const { transcript, transcription, startEvents } = await load()
+    startEvents()
+    await transcription.start({ practice: true })
+    const practice = transcription.session()
+    await transcription.stopToRestart()
+    transcription.endPractice()
+    await transcription.start()
+
+    emit(
+      "transcript_final",
+      { text: "practice words after handover", is_final: true, confidence: 0.9 },
+      practice,
+    )
+    emit("stt_missed", "3 seconds of speech were lost.", practice)
+
+    expect(transcript.getState().segments).toEqual([])
+    expect(mockWarn).not.toHaveBeenCalled()
   })
 })
 
