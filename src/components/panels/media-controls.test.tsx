@@ -19,7 +19,7 @@ vi.mock("@/components/ui/button", async () => {
   }
 })
 
-import { setProgress } from "@/engine/program-progress"
+import { setProgramEnded, setProgress } from "@/engine/program-progress"
 import { MediaControls } from "./media-controls"
 import type { MediaItem } from "@/types"
 
@@ -65,7 +65,17 @@ describe("media controls scrubber", () => {
     act(() => root.unmount())
     host.remove()
     setProgress({ currentTime: 0, duration: 0 })
+    act(() => setProgramEnded(false))
     vi.unstubAllGlobals()
+  })
+
+  it("offers Play again once the clip has ended, and restarts it", () => {
+    expect(host.querySelector('[title="Pause"]')).not.toBeNull()
+    act(() => setProgramEnded(true))
+    expect(host.querySelector('[title="Pause"]')).toBeNull()
+    const again = host.querySelector<HTMLButtonElement>('[title="Play again"]')!
+    act(() => again.click())
+    expect(onPatch).toHaveBeenLastCalledWith({ restartToken: 1, paused: false })
   })
 
   /** Click the bar at a fraction of its width. The bar spans the whole file. */

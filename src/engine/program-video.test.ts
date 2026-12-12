@@ -17,7 +17,7 @@ import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
-import { getProgress } from "./program-progress"
+import { getProgress, programEnded } from "./program-progress"
 import { setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
@@ -110,6 +110,15 @@ describe("program video", () => {
     playTo(5.2)
     expect(advance).toHaveBeenCalledTimes(1)
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
+  })
+
+  it("marks a held clip ended at its end, and clears it on a seek back", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    expect(programEnded()).toBe(false)
+    el().dispatchEvent(new Event("ended"))
+    expect(programEnded()).toBe(true)
+    el().dispatchEvent(new Event("seeking"))
+    expect(programEnded()).toBe(false)
   })
 
   it("runs the end behavior again after a seek back", () => {

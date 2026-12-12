@@ -17,7 +17,7 @@ import {
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
-import { setProgress } from "./program-progress"
+import { setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
 import { playable } from "@/lib/playable"
@@ -152,6 +152,7 @@ function holdCeilingSeconds(outgoing: TransitionSpec | null): number {
 function runOnEnd() {
   if (finished || !media || media.loop) return
   finished = true
+  setProgramEnded(true)
   switch (media.onEnd) {
     case "next":
       scheduleActions.liveNextItem()
@@ -212,6 +213,7 @@ function onLoadedMetadata() {
  */
 function onSeeking() {
   finished = false
+  setProgramEnded(false)
   endedWhilePaused = false
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
@@ -234,6 +236,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     media = null
     applied = null
     finished = false
+    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     return
   }
@@ -245,6 +248,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     v.src = playable(next.src)
     applied = null
     finished = false
+    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     if (useOutputStore.getState().outputOpen) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
@@ -262,6 +266,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (extended && !atEnd(v, next)) {
     endedWhilePaused = false
     finished = false
+    setProgramEnded(false)
     // This copy stopped at the old out-point to wait for the output's end,
     // and the output plays on. Play on with it.
     if (ending !== null) {
