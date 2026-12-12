@@ -271,9 +271,12 @@ export async function signOut(): Promise<void> {
   try {
     await invoke("cloud_sign_out")
   } catch (e) {
-    notify.error("Couldn't sign out of Hark Cloud", { detail: asCloudError(e).message })
-    // Still signed in. A press or read that was out was left behind, so let go
-    // of it and read the account again, since a church switch may have gone through.
+    // Rust lets go of the sign-in before it removes the saved copy, so Hark is
+    // signed out for now, but may find the copy when it next opens.
+    notify.error("Hark Cloud sign-in is still saved", {
+      detail: `${asCloudError(e).message} Hark is signed out for now, but may sign in again next time it opens. If it does, sign out again.`,
+    })
+    // A press or read that was out was left behind. Rust says where things stand.
     put({ busy: null, refreshing: false })
     await refreshAccount()
     return

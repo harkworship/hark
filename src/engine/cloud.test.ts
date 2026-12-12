@@ -232,25 +232,35 @@ describe("signOut", () => {
     expect(state()).toMatchObject({ phase: "signedOut", email: null, account: null })
   })
 
-  const locked = { kind: "internal", message: "The sign-in store is locked.", resets_at: null }
+  const locked = {
+    kind: "internal",
+    message: "Hark could not remove your sign-in from this computer (Permission denied).",
+    resets_at: null,
+  }
 
-  it("lets go of a press that was out when signing out fails, and shows where it left the account", async () => {
+  it("is signed out for now when the saved sign-in can't be removed, and says it may come back", async () => {
     const hope = { ...GRACE, id: "6f1c4e1e-0000-4000-8000-000000000009", name: "Hope Hall" }
     useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
-    rust.status = { signed_in: true, email: "ama@example.org" }
-    // The switch goes through, but the sign-out leaves its answer behind.
+    // Rust lets go of the sign-in before it fails to remove the saved copy.
+    rust.status = { signed_in: false, email: null }
     rust.change = accountOf({ church: hope, churches: [GRACE, hope] })
-    rust.account = accountOf({ church: hope, churches: [GRACE, hope] })
     rust.signOutError = locked
     const switched = switchChurch(hope.id)
     await signOut()
     await switched
-    expect(state()).toMatchObject({ phase: "signedIn", busy: null, refreshing: false })
-    expect(state().account?.church?.name).toBe("Hope Hall")
-    expect(island.get().errors[0]?.title).toBe("Couldn't sign out of Hark Cloud")
+    expect(state()).toMatchObject({
+      phase: "signedOut",
+      account: null,
+      busy: null,
+      refreshing: false,
+    })
+    expect(island.get().errors[0]).toMatchObject({
+      title: "Hark Cloud sign-in is still saved",
+      detail: expect.stringContaining("If it does, sign out again."),
+    })
   })
 
-  it("ends a read that was out when signing out fails, and reads again", async () => {
+  it("ends a read that was out when the saved sign-in can't be removed", async () => {
     useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
     rust.status = { signed_in: true, email: "ama@example.org" }
     let release: (a: unknown) => void = () => {}
@@ -260,14 +270,14 @@ describe("signOut", () => {
     const read = refreshAccount()
     await tick()
     expect(state().refreshing).toBe(true)
-    rust.account = accountOf({ email: "ama@example.org", invites: [] })
+    rust.status = { signed_in: false, email: null }
     rust.signOutError = locked
     await signOut()
-    expect(state()).toMatchObject({ phase: "signedIn", refreshing: false })
-    expect(rust.calls.filter((c) => c === "cloud_account")).toHaveLength(2)
+    expect(state()).toMatchObject({ phase: "signedOut", refreshing: false })
+    // The read that was out lands after, and is left out.
     release(accountOf())
     await read
-    expect(state().refreshing).toBe(false)
+    expect(state()).toMatchObject({ phase: "signedOut", account: null, refreshing: false })
   })
 })
 
