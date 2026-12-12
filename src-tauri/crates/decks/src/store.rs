@@ -185,7 +185,10 @@ pub fn load_all(root: &Path) -> Result<Loaded> {
     let mut found: Vec<(String, IndexEntry)> = Vec::new();
     for dir in dirs {
         let name = dir.file_name().to_string_lossy().into_owned();
-        if !dir.path().is_dir() {
+        // A folder with no deck.json never held a saved deck. A first save cut
+        // short leaves one with only deck.json.tmp. It isn't a deck that failed
+        // to load, so it doesn't block saving or count as skipped.
+        if !dir.path().is_dir() || !dir.path().join("deck.json").exists() {
             continue;
         }
         let parsed = fs::read_to_string(dir.path().join("deck.json"))
@@ -339,6 +342,18 @@ mod tests {
         // Saving another deck leaves the broken one alone.
         write_deck(dir.path(), "b", &deck("b", "B", 1)).unwrap();
         assert_eq!(fs::read_to_string(broken.join("deck.json")).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn a_first_save_cut_short_is_not_a_skipped_deck() {
+        let dir = tempfile::tempdir().unwrap();
+        write_deck(dir.path(), "a", &deck("a", "A", 1)).unwrap();
+        let half = decks_dir(dir.path()).join("half");
+        fs::create_dir_all(&half).unwrap();
+        fs::write(half.join("deck.json.tmp"), "{\"id\":\"ha").unwrap();
+        let loaded = load_all(dir.path()).unwrap();
+        assert_eq!(loaded.decks.len(), 1);
+        assert_eq!(loaded.skipped, Vec::<String>::new());
     }
 
     #[test]
