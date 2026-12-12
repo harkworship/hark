@@ -17,7 +17,7 @@ import {
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
-import { setProgress } from "./program-progress"
+import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
 import { playable } from "@/lib/playable"
@@ -85,6 +85,12 @@ let ending: ReturnType<typeof setTimeout> | null = null
  * clears it.
  */
 let endedWhilePaused = false
+/**
+ * The clip ended, then its out-point moved later. Both players stay stopped
+ * at the old out-point, so turning Loop on does not start it and the button
+ * keeps offering Play again.
+ */
+let stoppedShort = false
 
 function endHold() {
   if (hold !== null) clearTimeout(hold)
@@ -152,6 +158,7 @@ function holdCeilingSeconds(outgoing: TransitionSpec | null): number {
 function runOnEnd() {
   if (finished || !media || media.loop) return
   finished = true
+  setProgramEnded(true)
   switch (media.onEnd) {
     case "next":
       scheduleActions.liveNextItem()
@@ -212,6 +219,8 @@ function onLoadedMetadata() {
  */
 function onSeeking() {
   finished = false
+  stoppedShort = false
+  setProgramEnded(false)
   endedWhilePaused = false
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
@@ -234,6 +243,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     media = null
     applied = null
     finished = false
+    stoppedShort = false
+    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     return
   }
@@ -245,6 +256,8 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     v.src = playable(next.src)
     applied = null
     finished = false
+    stoppedShort = false
+    setProgramEnded(false)
     setProgress({ currentTime: 0, duration: 0 })
     if (useOutputStore.getState().outputOpen) {
       hold = setTimeout(release, holdCeilingSeconds(outgoing) * 1000)
@@ -254,7 +267,12 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   // fired. An end from before it no longer holds.
   const jumped =
     moved(next.seekToken, media?.seekToken) || moved(next.restartToken, media?.restartToken)
-  if (jumped) endedWhilePaused = false
+  // The button offers Pause again at once, since the clip plays from there.
+  if (jumped) {
+    endedWhilePaused = false
+    stoppedShort = false
+    setProgramEnded(false)
+  }
   // The out-point moved later or went away. A player stopped at the old one
   // has more to play, so an end from there no longer holds.
   const extended = (next.outPoint ?? Infinity) > (media?.outPoint ?? Infinity)
@@ -262,6 +280,9 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   if (extended && !atEnd(v, next)) {
     endedWhilePaused = false
     finished = false
+    // A clip whose end behavior already ran stays on its frame, so the
+    // button keeps offering Play again.
+    if (programEnded()) stoppedShort = true
     // This copy stopped at the old out-point to wait for the output's end,
     // and the output plays on. Play on with it.
     if (ending !== null) {
@@ -270,6 +291,11 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
     }
   }
   if (next.paused || next.loop) endEnding()
+  // A looping clip never ends, so it plays on from wherever the players are.
+  if (next.loop && !stoppedShort) {
+    finished = false
+    setProgramEnded(false)
+  }
   v.loop = nativeLoop(next)
   Object.assign(v.style, mediaStyle(next))
   sync(v, next)
