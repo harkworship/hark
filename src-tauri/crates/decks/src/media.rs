@@ -1,4 +1,4 @@
-//! The shared media store: `media/<hash>.<ext>`, named by the first 16 hex
+//! The shared media store: `deck-media/<hash>.<ext>`, named by the first 16 hex
 //! characters of the SHA-256 of the bytes.
 
 use std::fs;
