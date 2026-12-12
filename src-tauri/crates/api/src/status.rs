@@ -31,6 +31,19 @@ pub struct Item {
     /// 0-based.
     pub slide_index: Option<u32>,
     pub slide_count: Option<u32>,
+    /// Only on a video on screen, so the operator phone can count its time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<Video>,
+}
+
+/// Where the live clip is, in seconds. The phone counts on from `pos` while
+/// `playing`, so the app sends it again only when the time jumps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Video {
+    pub pos: f64,
+    pub dur: f64,
+    pub playing: bool,
 }
 
 /// The newest heard card in the island.
@@ -220,6 +233,16 @@ mod tests {
         assert!(old.live.is_none() && !old.policy.preacher_blank);
         let odd: Item = serde_json::from_str(r#"{"kind":"poem","title":"x"}"#).unwrap();
         assert_eq!(odd.kind, Kind::Other);
+    }
+
+    #[test]
+    fn a_video_on_screen_carries_its_time_and_other_items_carry_none() {
+        let pushed = r#"{"live":{"kind":"media","title":"Choir anthem","video":{"pos":134.2,"dur":270,"playing":true}}}"#;
+        let snap: StatusSnapshot = serde_json::from_str(pushed).unwrap();
+        let wire = serde_json::to_value(snap.for_role(Role::Operator)).unwrap();
+        assert_eq!(wire["live"]["video"], json!({"pos": 134.2, "dur": 270.0, "playing": true}));
+        let verse = serde_json::to_value(full().for_role(Role::Operator)).unwrap();
+        assert!(verse["live"].get("video").is_none());
     }
 
     #[test]

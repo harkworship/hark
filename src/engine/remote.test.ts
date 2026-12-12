@@ -14,6 +14,8 @@ import {
   stopRemoteAgain,
 } from "./remote"
 import { NOT_RUNNING } from "./not-running"
+import { setProgress } from "./program-progress"
+import type { MediaItem } from "@/types"
 
 const mockInvoke = vi.fn()
 
@@ -113,6 +115,39 @@ describe("remote status", () => {
     await flush()
     expect(sent()).toHaveLength(2)
     expect(lastStatus()).toMatchObject({ live_verse: "John 3:18" })
+    stop()
+  })
+
+  it("sends a live video's time when it starts and when it jumps, not on every tick", async () => {
+    const clip = { id: "v1", kind: "video", name: "Choir anthem", paused: false } as MediaItem
+    const stop = startRemote()
+    await phonesOn()
+    onTestFinished(() => {
+      setProgress({ currentTime: 0, duration: 0 })
+      useBroadcastStore.setState({ programMedia: null, program: null })
+    })
+    useBroadcastStore.setState({ program: null, programCountdown: null, programMedia: clip })
+    setProgress({ currentTime: 0, duration: 270 })
+    await flush()
+    const sent = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === "update_remote_status")
+    const video = () => (lastStatus() as unknown as { live: { video?: unknown } }).live.video
+    expect(video()).toEqual({ pos: 0, dur: 270, playing: true })
+    const before = sent().length
+
+    // Normal ticks: the phone counts these itself.
+    setProgress({ currentTime: 0.25, duration: 270 })
+    setProgress({ currentTime: 0.5, duration: 270 })
+    await flush()
+    expect(sent()).toHaveLength(before)
+
+    // A seek is a jump.
+    setProgress({ currentTime: 60, duration: 270 })
+    await flush()
+    expect(video()).toEqual({ pos: 60, dur: 270, playing: true })
+
+    useBroadcastStore.setState({ programMedia: { ...clip, paused: true } })
+    await flush()
+    expect(video()).toMatchObject({ playing: false })
     stop()
   })
 

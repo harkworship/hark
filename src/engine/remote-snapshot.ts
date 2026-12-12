@@ -4,6 +4,7 @@ import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
 import { island } from "./island"
+import { getProgress } from "./program-progress"
 
 /**
  * What a phone sees: the snapshot Hark pushes to the backend, which filters it
@@ -19,6 +20,15 @@ export interface RemoteItem {
   /** 0-based. */
   slide_index: number | null
   slide_count: number | null
+  /** Only on a video on screen, so the operator phone can count its time itself. */
+  video?: RemoteVideo
+}
+
+/** Seconds. The phone counts on from `pos` while `playing`, so this is sent only when it jumps. */
+export interface RemoteVideo {
+  pos: number
+  dur: number
+  playing: boolean
 }
 
 export interface RemoteHeard {
@@ -252,6 +262,28 @@ export function currentHeardId(): string | null {
   return heard[page]?.key ?? null
 }
 
+let sentVideo: (RemoteVideo & { at: number }) | null = null
+
+const tenths = (n: number) => Math.round(n * 10) / 10
+
+function videoOf(media: MediaItem, onAir: boolean): RemoteVideo {
+  const p = getProgress()
+  return { pos: tenths(p.currentTime), dur: tenths(p.duration), playing: onAir && !media.paused }
+}
+
+/**
+ * The live clip's time moved in a way a phone counting on its own would miss:
+ * a seek, a loop, a stall, or the length becoming known. Ticks that run as
+ * expected say no, so a playing clip doesn't resend the status every second.
+ */
+export function videoJumped(): boolean {
+  if (!sentVideo) return false
+  const p = getProgress()
+  if (Math.abs(p.duration - sentVideo.dur) > 0.5) return true
+  const ran = sentVideo.playing ? (performance.now() - sentVideo.at) / 1000 : 0
+  return Math.abs(p.currentTime - (sentVideo.pos + ran)) > 1.5
+}
+
 export function snapshot(): RemoteSnapshot {
   const b = useBroadcastStore.getState()
   const s = useScheduleStore.getState()
@@ -262,7 +294,11 @@ export function snapshot(): RemoteSnapshot {
   const frame = onScreenFrame(b)
   const liveSched =
     frame && s.liveItem && frame.source?.startsWith(`${s.liveItem.id}|`) ? s.liveItem : null
-  const live = frame ? itemOf(frame, liveSched, s.liveSlideIndex) : null
+  const shown = frame ? itemOf(frame, liveSched, s.liveSlideIndex) : null
+  const clip =
+    shown?.kind === "media" && frame?.media?.kind === "video" ? videoOf(frame.media, onAir) : null
+  sentVideo = clip ? { ...clip, at: performance.now() } : null
+  const live = shown && clip ? { ...shown, video: clip } : shown
   const preview = previewHolds(b)
     ? itemOf(
         {

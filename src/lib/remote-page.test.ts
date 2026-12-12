@@ -752,3 +752,88 @@ describe("phone page: search", () => {
     expect((root() as HTMLElement & { inert: boolean }).inert).toBe(false)
   })
 })
+
+describe("phone page: a video on screen", () => {
+  const clip = (video: object) => ({
+    ...SNAP,
+    role: "operator",
+    live: {
+      kind: "media",
+      title: "Choir anthem",
+      text: null,
+      slide_index: null,
+      slide_count: null,
+      video,
+    },
+  })
+
+  beforeEach(() => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+  })
+
+  it("counts the time on by itself while the clip plays, and stops at its end", async () => {
+    await open("/")
+    streams[0].write(status(clip({ pos: 134, dur: 136, playing: true })))
+    await flush()
+    expect(text()).toContain("2:14 / 2:16")
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(text()).toContain("2:15 / 2:16")
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(text()).toContain("2:16 / 2:16")
+    expect(requests).toHaveLength(1)
+  })
+
+  it("holds the time while the clip is paused", async () => {
+    await open("/")
+    streams[0].write(status(clip({ pos: 61, dur: 270, playing: false })))
+    await flush()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(text()).toContain("1:01 / 4:30")
+  })
+})
+
+describe("phone page: the live picture", () => {
+  const picture = (seq: number, state = "ok") =>
+    `event: picture\ndata: ${JSON.stringify({ seq, state })}\n\n`
+  const fetched = () => requests.filter((r) => r.url === "/api/v1/picture")
+
+  async function as(role: string) {
+    localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role }))
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "1" } })
+    await open("/")
+    streams[0].write(status({ ...SNAP, role }))
+    await flush()
+  }
+
+  it("fetches the picture once when Hark says there is a new one, and never polls", async () => {
+    await as("operator")
+    streams[0].write(picture(1))
+    await flush()
+    expect(fetched()).toHaveLength(1)
+    expect(fetched()[0].headers["X-Hark-Key"]).toBe("k3y")
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetched()).toHaveLength(1)
+  })
+
+  it("never fetches a picture for a preacher", async () => {
+    await as("preacher")
+    streams[0].write(picture(1))
+    await flush()
+    expect(fetched()).toHaveLength(0)
+  })
+
+  it("says the main screen is closed and keeps the words", async () => {
+    await as("operator")
+    streams[0].write(picture(0, "closed"))
+    await flush()
+    expect(text()).toContain("No picture. The main screen is closed in Hark.")
+    expect(text()).toContain("John 3:16")
+    expect(fetched()).toHaveLength(0)
+  })
+})

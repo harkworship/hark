@@ -32,7 +32,9 @@ import {
   previewHolds,
   previewRevision,
   snapshot,
+  videoJumped,
 } from "./remote-snapshot"
+import { subscribeProgress } from "./program-progress"
 import { all, on } from "./tauri"
 
 /** OSC and HTTP payloads arrive as JSON strings or objects. */
@@ -803,6 +805,9 @@ export function startRemote(): () => void {
     }),
     useBroadcastStore.subscribe((b, prev) => {
       if (differs(b, prev, BROADCAST_INPUTS)) push()
+    }),
+    subscribeProgress(() => {
+      if (videoJumped()) push()
     }),
     useScheduleStore.subscribe((s, prev) => {
       if (differs(s, prev, SCHEDULE_INPUTS)) push()
