@@ -158,99 +158,35 @@ impl BibleDb {
         meta: NewHymnal,
         songs: &[NewSong],
     ) -> Result<HymnalInfo, BibleError> {
-        if slug.is_empty() {
+        let mut added = self.create_user_hymnals(&[(slug, &meta, songs)])?;
+        added
+            .pop()
+            .ok_or_else(|| BibleError::Internal("no hymnal written".to_string()))
+    }
+
+    /// Create several user hymnals in one transaction, so either all of them
+    /// are added or none are. A downloaded pack uses this for a book that comes
+    /// in more than one language. Each slug follows [`Self::create_user_hymnal`]'s
+    /// rules, and the hymnals take sort orders in the order given.
+    pub fn create_user_hymnals(
+        &self,
+        hymnals: &[(&str, &NewHymnal, &[NewSong])],
+    ) -> Result<Vec<HymnalInfo>, BibleError> {
+        if hymnals.iter().any(|(slug, _, _)| slug.is_empty()) {
             return Err(BibleError::InvalidReference(
                 "hymnal slug must not be empty".to_string(),
             ));
         }
-
         // Writers queue on this lock, not on SQLite's 5 s busy wait.
         let _write = self.write_lock();
         let mut conn = self.long_conn();
         let tx = begin_user_write(&mut conn)?;
-
-        // Reject a slug that exists in either database before writing anything.
-        if hymnal_exists(&tx, "main", slug)? || hymnal_exists(&tx, USER_DB_SCHEMA, slug)? {
-            return Err(BibleError::InvalidReference(format!(
-                "hymnal slug already exists: {slug}"
-            )));
+        let mut added = Vec::with_capacity(hymnals.len());
+        for &(slug, meta, songs) in hymnals {
+            added.push(insert_user_hymnal(&tx, slug, meta, songs)?);
         }
-
-        // One past the highest user-hymnal sort_order, starting at 2. Builtins use 0
-        // and 1 in main and don't share this counter.
-        let sort_order: i64 = tx.query_row(
-            &format!(
-                "SELECT COALESCE(MAX(sort_order) + 1, 2) FROM {USER_DB_SCHEMA}.hymnals"
-            ),
-            [],
-            |row| row.get(0),
-        )?;
-
-        tx.execute(
-            &format!(
-                "INSERT INTO {USER_DB_SCHEMA}.hymnals \
-                     (slug, name, language, family, license, builtin, sort_order) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)"
-            ),
-            rusqlite::params![
-                slug,
-                meta.name,
-                meta.language,
-                meta.family,
-                meta.license,
-                sort_order
-            ],
-        )?;
-
-        for song in songs {
-            tx.execute(
-                &format!(
-                    "INSERT INTO {USER_DB_SCHEMA}.songs (hymnal_slug, number, title, collection) \
-                     VALUES (?1, ?2, ?3, ?4)"
-                ),
-                rusqlite::params![slug, song.number, song.title, meta.name],
-            )?;
-            let song_id = tx.last_insert_rowid();
-
-            for (idx, section) in song.sections.iter().enumerate() {
-                tx.execute(
-                    &format!(
-                        "INSERT INTO {USER_DB_SCHEMA}.song_sections \
-                             (song_id, position, label, kind, text) \
-                         VALUES (?1, ?2, ?3, ?4, ?5)"
-                    ),
-                    rusqlite::params![
-                        song_id,
-                        i64::try_from(idx).map_err(|e| BibleError::Internal(e.to_string()))?,
-                        section.label,
-                        section.kind,
-                        section.text
-                    ],
-                )?;
-            }
-
-            // The FTS rowid must equal songs.id. See `fts_body` for the body format.
-            tx.execute(
-                &format!(
-                    "INSERT INTO {USER_DB_SCHEMA}.songs_fts (rowid, title, body) \
-                     VALUES (?1, ?2, ?3)"
-                ),
-                rusqlite::params![song_id, song.title, fts_body(&song.sections)],
-            )?;
-        }
-
         tx.commit()?;
-
-        Ok(HymnalInfo {
-            slug: slug.to_string(),
-            name: meta.name,
-            language: meta.language,
-            family: meta.family,
-            builtin: false,
-            sort_order,
-            song_count: i64::try_from(songs.len())
-                .map_err(|e| BibleError::Internal(e.to_string()))?,
-        })
+        Ok(added)
     }
 
     /// Delete a user-imported hymnal and all its songs in one transaction.
@@ -380,6 +316,96 @@ fn guard_user_hymnal(conn: &rusqlite::Connection, slug: &str) -> Result<(), Bibl
         return Err(BibleError::NotFound(format!("hymnal not found: {slug}")));
     }
     Ok(())
+}
+
+/// Write one user hymnal and its songs inside the caller's transaction.
+fn insert_user_hymnal(
+    tx: &rusqlite::Transaction<'_>,
+    slug: &str,
+    meta: &NewHymnal,
+    songs: &[NewSong],
+) -> Result<HymnalInfo, BibleError> {
+    // A slug in either database fails the call, and the caller's transaction
+    // takes back anything already written.
+    if hymnal_exists(tx, "main", slug)? || hymnal_exists(tx, USER_DB_SCHEMA, slug)? {
+        return Err(BibleError::InvalidReference(format!(
+            "hymnal slug already exists: {slug}"
+        )));
+    }
+
+    // One past the highest user-hymnal sort_order, starting at 2. Builtins use 0
+    // and 1 in main and don't share this counter.
+    let sort_order: i64 = tx.query_row(
+        &format!(
+            "SELECT COALESCE(MAX(sort_order) + 1, 2) FROM {USER_DB_SCHEMA}.hymnals"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+
+    tx.execute(
+        &format!(
+            "INSERT INTO {USER_DB_SCHEMA}.hymnals \
+                 (slug, name, language, family, license, builtin, sort_order) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)"
+        ),
+        rusqlite::params![
+            slug,
+            meta.name,
+            meta.language,
+            meta.family,
+            meta.license,
+            sort_order
+        ],
+    )?;
+
+    for song in songs {
+        tx.execute(
+            &format!(
+                "INSERT INTO {USER_DB_SCHEMA}.songs (hymnal_slug, number, title, collection) \
+                 VALUES (?1, ?2, ?3, ?4)"
+            ),
+            rusqlite::params![slug, song.number, song.title, meta.name],
+        )?;
+        let song_id = tx.last_insert_rowid();
+
+        for (idx, section) in song.sections.iter().enumerate() {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {USER_DB_SCHEMA}.song_sections \
+                         (song_id, position, label, kind, text) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)"
+                ),
+                rusqlite::params![
+                    song_id,
+                    i64::try_from(idx).map_err(|e| BibleError::Internal(e.to_string()))?,
+                    section.label,
+                    section.kind,
+                    section.text
+                ],
+            )?;
+        }
+
+        // The FTS rowid must equal songs.id. See `fts_body` for the body format.
+        tx.execute(
+            &format!(
+                "INSERT INTO {USER_DB_SCHEMA}.songs_fts (rowid, title, body) \
+                 VALUES (?1, ?2, ?3)"
+            ),
+            rusqlite::params![song_id, song.title, fts_body(&song.sections)],
+        )?;
+    }
+
+    Ok(HymnalInfo {
+        slug: slug.to_string(),
+        name: meta.name.clone(),
+        language: meta.language.clone(),
+        family: meta.family.clone(),
+        builtin: false,
+        sort_order,
+        song_count: i64::try_from(songs.len())
+            .map_err(|e| BibleError::Internal(e.to_string()))?,
+    })
 }
 
 #[cfg(test)]
@@ -671,6 +697,42 @@ mod write_tests {
         assert_eq!(count_all(&db, "hymnals"), before_hymnals);
         assert_eq!(count_all(&db, "songs"), before_songs);
         assert_eq!(count_fts(&db), before_fts);
+        drop(db);
+    }
+
+    #[test]
+    fn a_book_in_two_languages_goes_in_together() {
+        let (db, _b, _u) = fixture();
+        let songs = sample_songs();
+        let en = NewHymnal { family: Some("pcg".into()), ..sample_meta("Presbyterian Hymnal") };
+        let tw = NewHymnal { language: "tw".into(), ..en.clone() };
+        let added = db
+            .create_user_hymnals(&[("pcg", &en, &songs), ("pcg-twi", &tw, &songs)])
+            .unwrap();
+        assert_eq!(added.iter().map(|h| h.sort_order).collect::<Vec<_>>(), [2, 3]);
+        let listed = db.list_hymnals().unwrap();
+        let slugs: Vec<_> = listed.iter().filter(|h| !h.builtin).map(|h| h.slug.as_str()).collect();
+        assert_eq!(slugs, ["pcg", "pcg-twi"]);
+        assert_eq!(count_songs(&db, "pcg-twi"), 2);
+        drop(db);
+    }
+
+    #[test]
+    fn a_book_whose_second_language_fails_leaves_nothing() {
+        let (db, _b, _u) = fixture();
+        db.create_user_hymnal("pcg-twi", sample_meta("Already here"), &sample_songs())
+            .unwrap();
+        let before = (count_all(&db, "hymnals"), count_all(&db, "songs"), count_fts(&db));
+
+        let songs = sample_songs();
+        let meta = sample_meta("Presbyterian Hymnal");
+        let err = db
+            .create_user_hymnals(&[("pcg", &meta, &songs), ("pcg-twi", &meta, &songs)])
+            .unwrap_err();
+        assert!(matches!(err, BibleError::InvalidReference(_)));
+        // The first one was written, then taken back with the second.
+        assert_eq!((count_all(&db, "hymnals"), count_all(&db, "songs"), count_fts(&db)), before);
+        assert_eq!(count_where(&db, "hymnals", "slug", "pcg"), 0);
         drop(db);
     }
 

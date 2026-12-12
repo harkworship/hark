@@ -10,10 +10,10 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { chooseTranslation } from "@/engine/translation"
-import { biblePacks, languageName, useBiblePacks } from "@/lib/bible-packs"
+import { languageName, packs, usePacks } from "@/lib/packs"
 import { cn } from "@/lib/utils"
 import { useBibleStore } from "@/stores/bible-store"
-import { AddBibleRows } from "./add-bibles"
+import { AddBibleRows } from "./add-packs"
 import { Card, CardHead, SectionHead } from "./parts"
 
 const EFFECTS: [LucideIcon, string][] = [
@@ -27,7 +27,7 @@ export function BibleSection() {
   const translations = useBibleStore((s) => s.translations)
   const active = useBibleStore((s) => s.activeTranslationId)
   const count = translations.length
-  const removing = useBiblePacks((s) => s.removing)
+  const removing = usePacks((s) => s.removing)
 
   return (
     <>
@@ -75,7 +75,7 @@ export function BibleSection() {
                         size="sm"
                         aria-label={`Remove ${t.abbreviation}`}
                         disabled={removing !== null}
-                        onClick={() => void biblePacks.remove(t)}
+                        onClick={() => void packs.remove(t)}
                       >
                         <Trash2Icon aria-hidden />
                         {removing === t.id ? "Removing…" : "Remove"}
