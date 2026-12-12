@@ -25,6 +25,35 @@ function stopOldSession(): Promise<void> {
   })
 }
 
+/** How long the startup logo takes to ease out, matching index.html. */
+const BOOT_EXIT_MS = 200
+/** Long enough for the last piece to finish rising in (index.css). */
+const ENTER_MS = 700
+
+/**
+ * Hand over from the startup loader in index.html to the app. The logo eases
+ * out on the plain canvas, then the screen goes and the top bar and pieces
+ * rise in (index.css). The canvas never fades over the pieces, which turned
+ * them grey. If the app is ready before the logo has shown (300 ms), the logo
+ * has nothing to leave and the pieces come in at once. Timers, not
+ * transitionend, because reduced motion skips the transition.
+ */
+function hideBootScreen() {
+  const screen = document.getElementById("boot")
+  if (!screen) return
+  const root = document.documentElement
+  const enter = () => {
+    screen.remove()
+    root.dataset.entering = ""
+    setTimeout(() => delete root.dataset.entering, ENTER_MS)
+  }
+  if (performance.now() < 300) return enter()
+  requestAnimationFrame(() => {
+    screen.dataset.leaving = ""
+    setTimeout(enter, BOOT_EXIT_MS)
+  })
+}
+
 /**
  * Start the main window. A webview reload doesn't restart the Rust backend,
  * so an STT pipeline left running from the previous webview session still has
@@ -62,6 +91,7 @@ export function boot(root: Root): Promise<void> {
           </StrictMode>,
         ),
       )
+      hideBootScreen()
       // The finder and the Bible picker name translations by abbreviation.
       bibleActions.loadTranslations().catch(console.error)
       if (!failed) {

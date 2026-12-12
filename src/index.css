@@ -500,18 +500,19 @@
 
 /* The loader (components/ui/loader.tsx). Each ray fades up and back in turn,
    from the one by the cross outward: negative delays put each ray 110 ms
-   ahead of the one above it. It shows after 300 ms, so a quick answer never
-   flashes it. Only opacity moves. index.html has its own copy for the window
-   before this stylesheet loads. */
+   ahead of the one above it. After 300 ms it eases in, fading up from a
+   slightly smaller size, so a quick answer never flashes it and a slow one
+   never pops. Only opacity and transform move. index.html has its own copy
+   for the window before this stylesheet loads. */
 .hark-loader {
   fill: currentColor;
-  animation: hark-loader-in 0s 300ms both;
+  animation: hark-loader-in var(--duration-slow) var(--ease-enter) 300ms both;
 }
 .hark-loader-cross {
   fill: var(--color-action);
 }
 .hark-loader > path:not(.hark-loader-cross) {
-  animation: hark-wave 1.4s ease-in-out infinite;
+  animation: hark-wave 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 .hark-loader > path:nth-child(2) {
   animation-delay: -110ms;
@@ -532,6 +533,13 @@
 @keyframes hark-loader-in {
   from {
     opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes hark-loader-fade {
+  from {
+    opacity: 0;
   }
 }
 
@@ -546,6 +554,41 @@
   }
 }
 
+/* The app's entrance after the startup loader (lib/boot.tsx): the top bar,
+   then each piece, rises a few pixels into place. It runs once, at startup. */
+:root[data-entering] [data-slot="top-bar"],
+:root[data-entering] [data-piece],
+:root[data-entering] [data-slot="first-launch"] > * {
+  animation: hark-enter 420ms var(--ease-enter) both;
+}
+:root[data-entering] [data-piece]:nth-of-type(1) {
+  animation-delay: 40ms;
+}
+:root[data-entering] [data-piece]:nth-of-type(2) {
+  animation-delay: 70ms;
+}
+:root[data-entering] [data-piece]:nth-of-type(3) {
+  animation-delay: 100ms;
+}
+:root[data-entering] [data-piece]:nth-of-type(4) {
+  animation-delay: 130ms;
+}
+:root[data-entering] [data-piece]:nth-of-type(n + 5) {
+  animation-delay: 160ms;
+}
+
+/* Opacity finishes in the first third, so a black piece spends little time
+   grey on the canvas; the rise carries the rest. */
+@keyframes hark-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
 /* Less motion: the rays stop travelling and breathe together. */
 @keyframes hark-breathe {
   50% {
@@ -554,6 +597,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hark-loader,
+  :root[data-entering] [data-slot="top-bar"],
+  :root[data-entering] [data-piece],
+  :root[data-entering] [data-slot="first-launch"] > * {
+    animation-name: hark-loader-fade;
+  }
   .hark-loader > path:not(.hark-loader-cross) {
     animation: hark-breathe 2s ease-in-out infinite;
   }

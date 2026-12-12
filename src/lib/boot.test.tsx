@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { order, stopAll, load, saveOnClose, translations, engine, error, render } = vi.hoisted(
   () => {
@@ -79,6 +79,45 @@ describe("boot", () => {
     expect(saveOnClose).toHaveBeenCalledTimes(1)
     expect(translations).toHaveBeenCalledTimes(1)
     expect(error).not.toHaveBeenCalled()
+  })
+
+  describe("startup loader", () => {
+    let screen: HTMLElement
+    beforeEach(() => {
+      vi.useFakeTimers()
+      screen = document.createElement("div")
+      screen.id = "boot"
+      document.body.append(screen)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+      screen.remove()
+      delete document.documentElement.dataset.entering
+    })
+
+    it("eases the logo out, then removes the screen and lets the pieces rise in", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(2000)
+      await boot(root)
+
+      expect(screen.isConnected).toBe(true)
+      vi.advanceTimersToNextFrame()
+      expect(screen.dataset.leaving).toBe("")
+      expect(document.documentElement.dataset.entering).toBeUndefined()
+      vi.advanceTimersByTime(200)
+      expect(screen.isConnected).toBe(false)
+      expect(document.documentElement.dataset.entering).toBe("")
+      vi.advanceTimersByTime(700)
+      expect(document.documentElement.dataset.entering).toBeUndefined()
+    })
+
+    it("skips the logo's exit when the app is ready before the logo shows", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(120)
+      await boot(root)
+
+      expect(screen.isConnected).toBe(false)
+      expect(document.documentElement.dataset.entering).toBe("")
+    })
   })
 
   it("still renders when loading rejects, says so, and sets up no save on close", async () => {
