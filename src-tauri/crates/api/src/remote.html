@@ -191,8 +191,8 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .pill.amb:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--amber)}
 /* full screen picture */
 .full{position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center;justify-content:center}
-.full .pic{margin:0;width:min(calc(100vw - 168px),calc((100dvh - 24px)*16/9));max-height:calc(100dvh - 24px)}
-.full .side{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));width:84px}
+.full .pic{margin:0;width:min(calc(100vw - 208px),calc((100dvh - 24px)*16/9));max-height:calc(100dvh - 24px)}
+.full .side{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:max(14px,env(safe-area-inset-top)) 8px max(14px,env(safe-area-inset-bottom));width:104px}
 .full .side.l{left:0}.full .side.r{right:0}
 .full .rb{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;color:#ddd}
 .full .rb i{width:56px;height:56px;border-radius:50%;background:var(--raise);border:1.5px solid #3a3a3a;display:flex;align-items:center;justify-content:center;color:#fff;font-style:normal}
@@ -214,7 +214,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picBusy:false,picWant:0,full:false,vAt:0,vT:0};
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picBusy:false,picWant:0,full:false,vAt:0,vT:0};
 var DELAYS=[1000,2000,5000,10000];
 
 /* storage */
@@ -304,7 +304,7 @@ function submitCode(){
     C.bad=true;
     if(x.s===401)C.err="That code didn't match, or it has expired. Check Hark Settings for the current code.";
     else if(x.s===429){tooMany(+x.j.retry_after||60);return}
-    else if(x.s===503)C.err="Remote is off in Hark. Turn it on in Hark Settings.";
+    else if(x.s===503)C.err="Hark isn't connected. Check Hark is open with the phone remote on.";
     else{C.bad=false;C.err="Hark didn't accept that code. Try again."}
     paintCode();
   }).catch(function(){dl.done();C.busy=false;C.bad=false;C.err=dl.late?"Hark didn't answer. Check the phone's connection and try again.":"Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
@@ -332,6 +332,7 @@ async function run(gen){
       if(gen!==S.gen)return;
       if(r.status===401){lost401();return}
       if(r.status===403){wrongRole();return}
+      S.away=r.status===503;
       if(!r.ok||!r.body)throw 0;
       S.picSeq=0;
       var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
@@ -439,7 +440,7 @@ function send(cmd,val,after,fail){
       if(j&&j.error==="wrong_role"){wrongRole();return}
       delete S.busy[k];tell("The booth hasn't allowed this from the pulpit.")});
     delete S.busy[k];
-    tell(r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
+    tell(r.status===503?"Hark isn't connected. "+AWAY:r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
   }).catch(function(){dl.done();delete S.busy[k];tell(dl.late?"No answer from Hark. Check the screen before you try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
   function tell(m){if(fail){render();fail(m)}else note(m)}
 }
@@ -461,6 +462,8 @@ function topBar(isOp){
   // The pill only says the state. What's on screen has its own card, so a long reference can't push the menu off.
   if(isOp&&S.picState==="closed")pill='<span class="pill amb">Main screen closed</span>';
   else if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
+  // Red only while Hark says the room can see it. Out of touch, we only know what was up.
+  else if(s.on_air&&!S.ok)pill='<span class="pill off">Was on air</span>';
   else if(s.on_air)pill='<span class="pill air">On air</span>';
   else pill='<span class="pill off">Off air</span>';
   var meta=isOp?'<span><i class="dot"></i>Operator</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
@@ -476,7 +479,7 @@ function whoAmI(){
 function banner(){
   var st=stat(),h="";
   if(st==="retry")h='<p class="note calm">Reconnecting…</p>';
-  else if(st==="offline")h='<p class="note">Can\'t reach Hark. Check this phone\'s Wi-Fi or data.</p>';
+  else if(st==="offline")h='<p class="note">'+esc(lostWhy())+'</p>';
   if(S.note)h+='<p class="note'+(S.note.calm?" calm":"")+'">'+esc(S.note.t)+'</p>';
   return h;
 }
@@ -513,7 +516,10 @@ function preacherView(){
   return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>';
 }
 function blankBtn(bl){return btn(bl?"sel sm":"out sm","blank",null,bl?"Show screens":"Blank screen",false,bl?"eye":"sq","blank",!bl)}
-function bigWait(){var st=stat();return '<div class="big"><b>'+(st==="offline"?"Can't reach Hark":"Connecting…")+'</b><span>'+(st==="offline"?"Check this phone's Wi-Fi or data.":"Waiting for Hark.")+'</span></div>'}
+function bigWait(){var st=stat();return '<div class="big"><b>'+(st!=="offline"?"Connecting…":S.away?"Hark isn't connected":"Can't reach Hark")+'</b><span>'+(st!=="offline"?"Waiting for Hark.":S.away?AWAY:"Check this phone's Wi-Fi or data.")+'</span></div>'}
+/* Hark answers 503 when its remote is off, or through the relay when Hark is closed or restarted. A restart needs a new code. */
+var AWAY="Check Hark is open with the phone remote on. If Hark was restarted, ask the booth for a new code.";
+function lostWhy(){return S.away?"Hark isn't connected. "+AWAY:"Can't reach Hark. Check this phone's Wi-Fi or data."}
 function card(label,it,kind,note){
   if(!it)return '<section class="card small'+(kind==="pv"?" pv dash":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
   return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
@@ -527,8 +533,8 @@ function liveCard(s){
   return '<section class="card" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(air?'<i></i>':"")+'On screen')+count(it)+'</div>'+
     picBox(air,bl,it)+'<h2 class="ptitle'+(bl?" held":"")+'">'+esc(it.title)+'</h2>'+segs(it)+vbar(it)+'</section>';
 }
-/* A video's time counts on here between statuses. Hark sends the time again only when it jumps. */
-function vpos(v){var t=v.playing?v.pos+(Date.now()-S.vAt)/1000:v.pos;return v.dur>0?Math.min(t,v.dur):t}
+/* A video's time counts on here between statuses. Hark sends the time again only when it jumps. Out of touch, it stops where Hark was last heard. */
+function vpos(v){var now=S.ok?Date.now():Math.max(S.vAt,S.lostAt||S.vAt),t=v.playing?v.pos+(now-S.vAt)/1000:v.pos;return v.dur>0?Math.min(t,v.dur):t}
 function mmss(t){t=Math.max(0,Math.floor(t));var h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=t%60;return(h?h+":"+(m<10?"0":""):"")+m+":"+(x<10?"0":"")+x}
 function vtime(v){return mmss(vpos(v))+(v.dur>0?" / "+mmss(v.dur):"")}
 function count(it){
@@ -657,7 +663,8 @@ function inPreview(e){
   var s=S.snap,p=s&&s.preview;if(!p)return false;
   if(e.act==="cue_item"){var its=s.schedule&&s.schedule.items||[];for(var i=0;i<its.length;i++)if(its[i].id===e.id)return its[i].state==="preview";return false}
   if(e.kind==="verse"){var t=p.title||"";return p.kind==="verse"&&t.indexOf(e.title)===0&&!/^[\d–-]/.test(t.slice(e.title.length))}
-  return (p.kind==="song"||p.kind==="hymn")&&p.title===e.title;
+  if(p.kind!=="song"&&p.kind!=="hymn")return false;
+  return p.song_id?p.song_id===e.id:p.title===e.title;
 }
 function rowOf(e,dis,big){
   var i=F.items.push(e)-1,pv=inPreview(e),busy=isBusy(e.act,e.id);

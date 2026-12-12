@@ -298,6 +298,15 @@ describe("phone page: the event stream", () => {
     expect(text()).toContain("Can't reach Hark")
   })
 
+  it("says Hark isn't connected, not the phone's Wi-Fi, when Hark answers that it is away", async () => {
+    answers["/api/v1/events"] = () => Response.json({ error: "hark_offline" }, { status: 503 })
+    await open("/")
+    await vi.advanceTimersByTimeAsync(20_200)
+    expect(text()).toContain("Hark isn't connected")
+    expect(text()).toContain("If Hark was restarted, ask the booth for a new code.")
+    expect(text()).not.toContain("Wi-Fi")
+  })
+
   it("does not draw a late status from a stream it already replaced", async () => {
     await open("/")
     // The phone kept "preacher", but its key is an Operator key. Hark's word wins and the
@@ -592,6 +601,18 @@ describe("phone page: search", () => {
     expect(rows()[0].classList.contains("prev")).toBe(false)
   })
 
+  it("marks only the hymn Hark has in Preview when two share a title", async () => {
+    const POPULAR = { ...HYMN, id: "popular:14", detail: "Popular Hymns 14 · Amazing grace!" }
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([POPULAR, HYMN])
+    await opened({ ...OP, preview: { ...OP.preview, kind: "hymn", song_id: "sda:108" } })
+    await type("amazing")
+    await settle()
+
+    const rows = sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')
+    expect(rows[0].classList.contains("prev")).toBe(false)
+    expect(rows[1].classList.contains("prev")).toBe(true)
+  })
+
   it("keeps the field and its text when Hark sends a new status", async () => {
     answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN])
     await opened()
@@ -729,7 +750,7 @@ describe("phone page: search", () => {
     sheet()!.querySelector<HTMLElement>('[data-a="hit"]')!.click()
     await flush()
 
-    expect(sheet()!.textContent).toContain("Remote is off in Hark.")
+    expect(sheet()!.textContent).toContain("Hark isn't connected.")
   })
 
   it("shows what is in today's schedule when the field is empty, and cues it by its schedule id", async () => {
@@ -793,6 +814,30 @@ describe("phone page: a video on screen", () => {
     await flush()
     await vi.advanceTimersByTimeAsync(3_000)
     expect(text()).toContain("1:01 / 4:30")
+  })
+
+  it("stops counting where Hark was last heard when the stream drops", async () => {
+    await open("/")
+    streams[0].write(status(clip({ pos: 10, dur: 270, playing: true })))
+    await flush()
+    await vi.advanceTimersByTimeAsync(2_000)
+    answers["/api/v1/events"] = () => Promise.reject(new TypeError("offline"))
+    streams[0].close()
+    await flush()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(text()).toContain("0:12 / 4:30")
+  })
+
+  it("stops showing red On air once it loses touch with Hark", async () => {
+    await open("/")
+    streams[0].write(status(clip({ pos: 10, dur: 270, playing: true })))
+    await flush()
+    expect(document.querySelector(".pill.air")).not.toBeNull()
+    answers["/api/v1/events"] = () => Promise.reject(new TypeError("offline"))
+    streams[0].close()
+    await flush()
+    expect(document.querySelector(".pill.air")).toBeNull()
+    expect(text()).toContain("Was on air")
   })
 })
 

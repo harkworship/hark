@@ -22,6 +22,8 @@ export interface RemoteItem {
   slide_count: number | null
   /** Only on a video on screen, so the operator phone can count its time itself. */
   video?: RemoteVideo
+  /** Only on a song in Preview: its search id, "<hymnal>:<song>". */
+  song_id?: string
 }
 
 /** Seconds. The phone counts on from `pos` while `playing`, so this is sent only when it jumps. */
@@ -299,7 +301,8 @@ export function snapshot(): RemoteSnapshot {
     shown?.kind === "media" && frame?.media?.kind === "video" ? videoOf(frame.media, onAir) : null
   sentVideo = clip ? { ...clip, at: performance.now() } : null
   const live = shown && clip ? { ...shown, video: clip } : shown
-  const preview = previewHolds(b)
+  const cuedSong = s.cuedItem?.kind === "song" ? s.cuedItem : null
+  const staged = previewHolds(b)
     ? itemOf(
         {
           verse: b.preview,
@@ -312,6 +315,10 @@ export function snapshot(): RemoteSnapshot {
         s.cuedIndex,
       )
     : null
+  const preview =
+    staged && cuedSong && (staged.kind === "song" || staged.kind === "hymn")
+      ? { ...staged, song_id: `${cuedSong.hymnalSlug ?? "sda"}:${cuedSong.songId}` }
+      : staged
 
   const rows: RemoteRow[] = s.items.map((item) => ({
     id: item.id,

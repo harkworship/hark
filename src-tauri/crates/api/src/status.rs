@@ -34,6 +34,10 @@ pub struct Item {
     /// Only on a video on screen, so the operator phone can count its time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<Video>,
+    /// Only on a song in Preview: its search id ("<hymnal>:<song>"), so Search
+    /// marks that one hymn and not every hymn with the same title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub song_id: Option<String>,
 }
 
 /// Where the live clip is, in seconds. The phone counts on from `pos` while
@@ -243,6 +247,16 @@ mod tests {
         assert_eq!(wire["live"]["video"], json!({"pos": 134.2, "dur": 270.0, "playing": true}));
         let verse = serde_json::to_value(full().for_role(Role::Operator)).unwrap();
         assert!(verse["live"].get("video").is_none());
+    }
+
+    #[test]
+    fn a_song_in_preview_keeps_its_search_id() {
+        let pushed = r#"{"preview":{"kind":"hymn","title":"Amazing Grace","song_id":"sda:108"}}"#;
+        let snap: StatusSnapshot = serde_json::from_str(pushed).unwrap();
+        let wire = serde_json::to_value(snap.for_role(Role::Operator)).unwrap();
+        assert_eq!(wire["preview"]["song_id"], "sda:108");
+        let verse = serde_json::to_value(full().for_role(Role::Operator)).unwrap();
+        assert!(verse["live"].get("song_id").is_none());
     }
 
     #[test]

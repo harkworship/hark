@@ -14,6 +14,7 @@ import {
   stopRemoteAgain,
 } from "./remote"
 import { NOT_RUNNING } from "./not-running"
+import { snapshot } from "./remote-snapshot"
 import { setProgress } from "./program-progress"
 import type { MediaItem } from "@/types"
 
@@ -1337,6 +1338,8 @@ describe("remote v2", () => {
     expect(calls("get_song")[0]![1]).toEqual({ hymnal: "sda", id: 108 })
     expect(useBroadcastStore.getState().preview).not.toBeNull()
     expect(useBroadcastStore.getState().program).toBeNull()
+    // Search marks this hymn by its id, not every hymn titled Amazing Grace.
+    expect(snapshot().preview).toMatchObject({ kind: "hymn", song_id: "sda:108" })
     stop()
   })
 
