@@ -40,6 +40,18 @@ export function heardEntries(
   return entries.sort((a, b) => b.at - a.at)
 }
 
+/** When Try it last heard something. Rows heard by then are practice. */
+let practiceUntil = 0
+
+/**
+ * Try it just heard something. Its rows stay in Heard today for the operator
+ * to look at, but the key that shows the newest row passes over them, so a
+ * press early in the service can't put the practice verse on screen.
+ */
+export function markPracticeHeard(): void {
+  practiceUntil = Date.now()
+}
+
 /** Heard today's rows as the stores hold them now. */
 export function currentHeardEntries(): HeardEntry[] {
   const verses = useDetectionStore.getState()
@@ -116,7 +128,7 @@ export async function showHeardSong(detection: SongDetectionResult): Promise<voi
  * comes in does not show the new one by mistake.
  */
 export function showTopHeard(): boolean {
-  const top = currentHeardEntries()[0]
+  const top = currentHeardEntries().find((e) => e.at > practiceUntil)
   if (!top) {
     notify.info("Nothing heard yet", {
       id: "heard-top",

@@ -158,6 +158,43 @@ export function useTourBlocked(): string | null {
 
 let returnTo: HTMLElement | null = null
 let stopWatching: (() => void) | null = null
+let releaseArrows: (() => void) | null = null
+
+/** How long after an automatic end a fresh arrow press is still taken as a tour key. */
+export const ARROW_HOLD_MS = 1000
+
+/**
+ * The tour ended under the operator, who may be holding → for Next or about
+ * to press it. The arrows step Preview and, if bound there, On screen, so for
+ * a moment they do nothing: a held key until it's let go, and a fresh press
+ * for ARROW_HOLD_MS.
+ */
+function holdArrows(): void {
+  releaseArrows?.()
+  const until = Date.now() + ARROW_HOLD_MS
+  const swallow = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return
+    if (!e.repeat && Date.now() > until) {
+      release()
+      return
+    }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  const release = () => {
+    window.removeEventListener("keydown", swallow, true)
+    releaseArrows = null
+  }
+  window.addEventListener("keydown", swallow, true)
+  releaseArrows = release
+}
+
+/** Ended because something went on air or a problem came up, see `end`. */
+function endItself(): void {
+  if (!useTour.getState().steps) return
+  tour.end(true)
+  holdArrows()
+}
 
 export const tour = {
   /**
@@ -173,16 +210,17 @@ export const tour = {
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
     stopWatching?.()
+    releaseArrows?.()
     // Ended from here, the operator didn't end it and may be pressing Space
-    // for Next right now, so Space and Enter must not reach Take.
+    // or → for Next right now, so those keys must not reach the desk.
     const offAir = useBroadcastStore.subscribe(() => {
-      if (roomBusy()) tour.end(true)
+      if (roomBusy()) endItself()
     })
     const offRoom = useOutputStore.subscribe(() => {
-      if (roomBusy()) tour.end(true)
+      if (roomBusy()) endItself()
     })
     const offIsland = island.subscribe(() => {
-      if (urgent()) tour.end(true)
+      if (urgent()) endItself()
     })
     stopWatching = () => {
       offAir()

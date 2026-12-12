@@ -8,6 +8,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
+import { markPracticeHeard } from "./heard-today"
 import { island } from "./island"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
@@ -426,10 +427,12 @@ export function startDetectionEvents(): () => void {
   return all([
     onDetection<DetectionResult[]>("verse_detections", (detections) => {
       useDetectionStore.getState().addDetections(detections)
+      if (practicing()) markPracticeHeard()
       void handleDetections(detections)
     }),
     onDetection<SongDetectionResult[]>("song_detections", (detections) => {
       useSongDetectionStore.getState().addSongDetections(detections)
+      if (practicing()) markPracticeHeard()
       void handleSongDetections(detections)
     }),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),

@@ -15,8 +15,9 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startOutputEvents } from "@/engine/outputs"
-import { placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/lib/tour"
+import { ARROW_HOLD_MS, placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/lib/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { scheduleActions } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"
 import type { VerseRenderData } from "@/types"
 import { Tour } from "./tour"
@@ -481,6 +482,45 @@ describe("the tour and the operator keys", () => {
     expect(document.activeElement).toBe(settings())
     enterAndSpace()
     expect(useBroadcastStore.getState().program).toEqual(remote)
+  })
+
+  it("never steps Preview with an arrow held or pressed just after an automatic end", () => {
+    const step = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
+    const now = vi.spyOn(Date, "now")
+    try {
+      now.mockReturnValue(1_000_000)
+      act(() => void tour.start(settings()))
+      key("ArrowRight")
+      act(() => useBroadcastStore.setState({ program: verse("Psalm 23:1") }))
+      expect(useTour.getState().steps).toBeNull()
+      // → held down from the tour, then pressed again for Next.
+      key("ArrowRight", { repeat: true })
+      key("ArrowRight")
+      key("ArrowLeft")
+      expect(step).not.toHaveBeenCalled()
+      // Still held after the moment has passed.
+      now.mockReturnValue(1_000_000 + ARROW_HOLD_MS + 1)
+      key("ArrowRight", { repeat: true })
+      expect(step).not.toHaveBeenCalled()
+      // A fresh press after that steps Preview as usual.
+      key("ArrowRight")
+      expect(step).toHaveBeenCalledWith(1)
+    } finally {
+      step.mockRestore()
+      now.mockRestore()
+    }
+  })
+
+  it("lets the arrows step Preview straight after Skip tour", () => {
+    const step = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
+    try {
+      act(() => void tour.start(settings()))
+      key("Escape")
+      key("ArrowRight")
+      expect(step).toHaveBeenCalledWith(1)
+    } finally {
+      step.mockRestore()
+    }
   })
 
   it("follows the click rule after Skip tour is clicked: Space Takes", () => {
