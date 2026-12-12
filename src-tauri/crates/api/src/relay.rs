@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::command::{ByRole, RemoteCommand, Role};
+use crate::command::{request_id, ByRole, RemoteCommand, Role};
 use crate::error::CommandError;
 use crate::hub::{unix_ms, ClientCounts, Gate, Hub, PictureInfo, PictureState, RelayState, Reply, Via};
 use crate::pairing::CodeInfo;
@@ -229,10 +229,11 @@ fn control_reply(hub: &Hub, gate: &Gate, key_hash: Option<&str>, role: Option<Ro
         return Reply { status: 401, body: json!({ "error": "wrong_key" }) };
     };
     let role = if key_role == Role::Preacher { Some(Role::Preacher) } else { role };
+    let request = request_id(&body);
     let Ok(command) = serde_json::from_value::<RemoteCommand>(body) else {
         return Reply { status: 422, body: json!({ "success": false, "error": "bad_command" }) };
     };
-    gate.run(|| hub.control(role, &command)).unwrap_or_else(|| Reply {
+    gate.run(|| hub.control(role, &command, request.as_deref())).unwrap_or_else(|| Reply {
         status: 503,
         body: json!({ "success": false, "error": "Remote is off" }),
     })

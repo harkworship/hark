@@ -17,7 +17,7 @@ use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::command::{ByRole, CommandSink, RemoteCommand, Role};
+use crate::command::{request_id, ByRole, CommandSink, RemoteCommand, Role};
 use crate::error::CommandError;
 use crate::hub::{Hub, Notify, PictureInfo, Reply, Via};
 use crate::search::Searcher;
@@ -261,14 +261,18 @@ async fn status_handler(AxumState(hub): AxumState<Arc<Hub>>, auth: Authed) -> Re
 async fn control_handler(
     AxumState(hub): AxumState<Arc<Hub>>,
     auth: Authed,
-    Json(command): Json<RemoteCommand>,
+    Json(body): Json<serde_json::Value>,
 ) -> Response {
+    let request = request_id(&body);
+    let Ok(command) = serde_json::from_value::<RemoteCommand>(body) else {
+        return error_body(StatusCode::UNPROCESSABLE_ENTITY, "bad_command");
+    };
     // The body can take a while to arrive. If Disconnect all changed the key
     // meanwhile, this phone is no longer signed in and its command must not run.
     if !Arc::ptr_eq(&auth.key, &hub.key_now(auth.key_role)) {
         return error_body(StatusCode::UNAUTHORIZED, "wrong_key");
     }
-    respond(hub.control(auth.role, &command))
+    respond(hub.control(auth.role, &command, request.as_deref()))
 }
 
 #[derive(Deserialize)]

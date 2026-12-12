@@ -84,6 +84,15 @@ pub struct Schedule {
     pub index: Option<u32>,
 }
 
+/// What came of a phone's command: `why` is empty when it ran, or says why
+/// Hark refused it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Outcome {
+    pub req: String,
+    pub why: Option<String>,
+}
+
 /// Snapshot of the current application state. The frontend pushes the full
 /// operator version. `GET /api/v1/status` and the event stream send the
 /// version for the caller's role.
@@ -108,6 +117,9 @@ pub struct StatusSnapshot {
     pub live_verse: Option<String>,
     pub queue_length: usize,
     pub confidence_threshold: f32,
+    /// What came of the last few phone commands that carried an id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<Outcome>,
     /// Who this copy was made for. Filled on output, ignored on input.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
@@ -260,6 +272,18 @@ mod tests {
     }
 
     #[test]
+    fn both_roles_hear_what_came_of_their_commands() {
+        let pushed = r#"{"outcomes":[{"req":"a1","why":null},{"req":"b2","why":"Screen is blanked"}]}"#;
+        let snap: StatusSnapshot = serde_json::from_str(pushed).unwrap();
+        for role in Role::BOTH {
+            let wire = serde_json::to_value(snap.for_role(role)).unwrap();
+            assert_eq!(wire["outcomes"], json!([{"req":"a1","why":null},{"req":"b2","why":"Screen is blanked"}]));
+        }
+        let none = serde_json::to_value(full().for_role(Role::Operator)).unwrap();
+        assert!(none.get("outcomes").is_none());
+    }
+
+        #[test]
     fn pushing_the_same_snapshot_does_not_wake_anyone() {
         let status = new_shared_status();
         let mut rx = status.subscribe();

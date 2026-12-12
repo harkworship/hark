@@ -55,6 +55,17 @@ const root = () => document.getElementById("root")!
 const text = () => root().textContent ?? ""
 const flush = () => vi.advanceTimersByTimeAsync(0)
 const stored = () => JSON.parse(localStorage.getItem("hark-remote") ?? "null")
+/** A command the page sent, without the request id it makes up for each. */
+function command(r: Request) {
+  const sent = JSON.parse(r.body ?? "{}")
+  expect(sent.req).toMatch(/^[a-z0-9]{1,24}$/)
+  delete sent.req
+  return sent
+}
+/** The request id the page sent with a command. */
+const reqOf = (r: Request): string => JSON.parse(r.body ?? "{}").req
+/** What the page last said to a screen reader. */
+const announced = () => document.getElementById("live")?.textContent ?? ""
 
 /** Open the page at `address`, as a phone would after scanning the code or reloading. */
 async function open(address: string) {
@@ -350,7 +361,7 @@ describe("phone page: commands", () => {
     await flush()
 
     expect(controls()).toHaveLength(1)
-    expect(controls()[0].body).toBe(JSON.stringify({ command: "next" }))
+    expect(command(controls()[0])).toEqual({ command: "next" })
     expect(controls()[0].headers).toMatchObject({
       "X-Hark-Key": "k3y",
       "X-Hark-Role": "preacher",
@@ -378,7 +389,7 @@ describe("phone page: commands", () => {
     })
     click('[data-a="show"]')
     await flush()
-    expect(controls()[0].body).toBe(JSON.stringify({ command: "show", value: 9 }))
+    expect(command(controls()[0])).toEqual({ command: "show", value: 9 })
   })
 
   it("gives up on a command that gets no answer, says so, and works again", async () => {
@@ -435,7 +446,7 @@ describe("phone page: commands", () => {
     click('[data-a="blank"]')
     await flush()
 
-    expect(controls()[0].body).toBe(JSON.stringify({ command: "blank", value: true }))
+    expect(command(controls()[0])).toEqual({ command: "blank", value: true })
     expect(text()).toContain("The booth hasn't allowed this from the pulpit.")
   })
 
@@ -588,17 +599,54 @@ describe("phone page: search", () => {
 
     rows()[1].click()
     await flush()
-    expect(controls().map((r) => r.body)).toEqual([
-      JSON.stringify({ command: "cue_song", value: "user:7" }),
-    ])
+    expect(controls().map(command)).toEqual([{ command: "cue_song", value: "user:7" }])
     expect(sheet()).not.toBeNull()
 
+    // Hark took it, but hasn't said yet what came of it.
+    await vi.advanceTimersByTimeAsync(100)
+    expect(announced()).not.toContain("is in Preview")
+
     streams[0].write(
-      status({ ...OP, preview: { kind: "song", title: "Amazing Love", text: null } }),
+      status({
+        ...OP,
+        preview: { kind: "song", title: "Amazing Love", text: null },
+        outcomes: [{ req: reqOf(controls()[0]), why: null }],
+      }),
     )
-    await flush()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(announced()).toBe("Amazing Love is in Preview")
     expect(rows()[1].classList.contains("prev")).toBe(true)
     expect(rows()[0].classList.contains("prev")).toBe(false)
+  })
+
+  it("shows why Hark didn't put a pick in Preview, and never says it did", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, SONG])
+    await opened()
+    await type("amazing")
+    await settle()
+    sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')[1].click()
+    await flush()
+
+    const why = "Preview changed while that loaded. Pick it again if you still want it."
+    streams[0].write(status({ ...OP, outcomes: [{ req: reqOf(controls()[0]), why }] }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(sheet()!.textContent).toContain(why)
+    expect(announced()).not.toContain("is in Preview")
+  })
+
+  it("says so when Hark never tells it what came of a pick", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, SONG])
+    await opened()
+    await type("amazing")
+    await settle()
+    sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')[1].click()
+    await flush()
+
+    await vi.advanceTimersByTimeAsync(10_100)
+    expect(sheet()!.textContent).toContain(
+      "No answer from Hark. Check the screen before you try again.",
+    )
+    expect(announced()).not.toContain("is in Preview")
   })
 
   it("marks only the hymn Hark has in Preview when two share a title", async () => {
@@ -724,7 +772,7 @@ describe("phone page: search", () => {
     expect(t).toContain("John 3:17")
     sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')[1].click()
     await flush()
-    expect(controls()[0].body).toBe(JSON.stringify({ command: "cue_verse", value: "1:43:3:17" }))
+    expect(command(controls()[0])).toEqual({ command: "cue_verse", value: "1:43:3:17" })
   })
 
   it("dims results and sends nothing while the screen is blanked", async () => {
@@ -761,7 +809,7 @@ describe("phone page: search", () => {
 
     sheet()!.querySelector<HTMLElement>('[data-a="hit"]')!.click()
     await flush()
-    expect(controls()[0].body).toBe(JSON.stringify({ command: "cue_item", value: "s1" }))
+    expect(command(controls()[0])).toEqual({ command: "cue_item", value: "s1" })
   })
 
   it("says what to type when there is nothing recent, and closes on Escape", async () => {
@@ -871,6 +919,60 @@ describe("phone page: the live picture", () => {
     streams[0].write(picture(1))
     await flush()
     expect(fetched()).toHaveLength(0)
+  })
+
+  /** Pictures that load, as a phone's browser would, so the page shows them. */
+  function loadable() {
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null
+        set src(_: string) {
+          setTimeout(() => this.onload?.(), 0)
+        }
+      },
+    )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:picture")
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+  }
+
+  it("tries a picture that won't load twice more, then marks the old one with its time", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic img.pimg")).not.toBeNull()
+    expect(document.querySelector(".pic.stale")).toBeNull()
+
+    answers["/api/v1/picture"] = () => new Response(null, { status: 500 })
+    streams[0].write(picture(2))
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(fetched()).toHaveLength(4)
+    expect(document.querySelector(".pic.stale")).not.toBeNull()
+    expect(text()).toContain("Last picture")
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetched()).toHaveLength(4)
+
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "3" } })
+    streams[0].write(picture(3))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic.stale")).toBeNull()
+  })
+
+  it("drops the red outline from the picture once it loses touch with Hark", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic.air")).not.toBeNull()
+
+    answers["/api/v1/events"] = () => Promise.reject(new TypeError("offline"))
+    streams[0].close()
+    await flush()
+    expect(document.querySelector(".pic.air")).toBeNull()
+    expect(document.querySelector(".pic.stale")).not.toBeNull()
   })
 
   it("says the main screen is closed and keeps the words", async () => {

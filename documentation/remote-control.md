@@ -29,9 +29,9 @@ A code typed at the relay is looked up among every Hark that has a code up at th
 
 ### The picture of the main screen
 
-While an operator phone is connected, Hark takes a picture of the main screen about once a second and sends it to the phone. It is a small JPEG (about 720 pixels wide, roughly 20 to 25 KB), sent only when the screen has changed. The picture has a red outline while the screen is on air. The button at its bottom right opens it full screen, in landscape with Previous and Next at the sides. When the screen is blanked the phone keeps the last picture, dimmed, and says it is held behind Blank, because the room is seeing black. If the main screen window is closed, or Hark can't take the picture, the phone says so and shows the words of the slide instead.
+While an operator phone is connected, Hark takes a picture of the main screen about once a second and sends it to the phone. It is a small JPEG (about 720 pixels wide, roughly 10 to 25 KB), sent only when the screen has changed. The picture has a red outline while the screen is on air. The button at its bottom right opens it full screen, in landscape with Previous and Next at the sides. When the screen is blanked the phone keeps the last picture, dimmed, and says it is held behind Blank, because the room is seeing black. If the main screen window is closed, or Hark can't take the picture, the phone says so and shows the words of the slide instead. If pictures stop arriving, or the phone loses touch with Hark, the picture loses its red outline and is marked with the time it was taken.
 
-Nothing is captured when no operator phone is connected, and the preacher view never asks for a picture. Pictures are made on Linux. On Windows and macOS the phone shows the words instead until a capture method is added there.
+Nothing is captured when no operator phone is connected, and the preacher view never asks for a picture. Pictures are made on Windows and Linux. On macOS the phone shows the words instead until a capture method is added there.
 
 ## Pads and scripts
 
@@ -196,7 +196,7 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
   -d '{"command":"next"}'
 ```
 
-A command Hark took returns `200 {"success":true}`. Taking it means Hark received it. If the app then refuses it, for example because the screen is blanked, the log says so. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type gets a 4xx. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error`. If remote control was turned off while the request was arriving, it returns 503 with "Remote is off".
+A command Hark took returns `200 {"success":true}`. Taking it means Hark received it. If the app then refuses it, for example because the screen is blanked, the log says so. To hear the result, add `"req"` to the body, 1 to 24 letters and digits of your choice. The next status then lists it under `outcomes` as `{"req":"…","why":null}` when it worked, or with the reason in `why` when it was refused. Status keeps the last four. The phone page uses this to say "in Preview" only once it is. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type gets a 4xx. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error`. If remote control was turned off while the request was arriving, it returns 503 with "Remote is off".
 
 ### GET /api/v1/search
 

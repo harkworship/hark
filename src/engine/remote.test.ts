@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
-import { useScheduleStore } from "@/stores/schedule-store"
+import { usePresentationStore } from "@/stores/presentation-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
 import {
@@ -15,8 +16,8 @@ import {
 } from "./remote"
 import { NOT_RUNNING } from "./not-running"
 import { snapshot } from "./remote-snapshot"
-import { setProgress } from "./program-progress"
-import type { MediaItem } from "@/types"
+import { setProgramEnded, setProgress } from "./program-progress"
+import type { MediaItem, Presentation } from "@/types"
 
 const mockInvoke = vi.fn()
 
@@ -145,6 +146,15 @@ describe("remote status", () => {
     setProgress({ currentTime: 60, duration: 270 })
     await flush()
     expect(video()).toEqual({ pos: 60, dur: 270, playing: true })
+
+    // A clip that played to its end sits on its last frame and stops the phone's clock.
+    onTestFinished(() => setProgramEnded(false))
+    setProgramEnded(true)
+    await flush()
+    expect(video()).toMatchObject({ playing: false })
+    setProgramEnded(false)
+    await flush()
+    expect(video()).toMatchObject({ playing: true })
 
     useBroadcastStore.setState({ programMedia: { ...clip, paused: true } })
     await flush()
@@ -1333,8 +1343,8 @@ describe("remote v2", () => {
     const { stop, send } = await running()
     loads({ get_song: HYMN, list_hymnals: [] })
     send("cue_song", '{"id":"sda:108"}', "operator")
-    expect(lastLog()).toMatchObject({ command: "cue_song", outcome: "done", source: "operator" })
     await flush()
+    expect(lastLog()).toMatchObject({ command: "cue_song", outcome: "done", source: "operator" })
     expect(calls("get_song")[0]![1]).toEqual({ hymnal: "sda", id: 108 })
     expect(useBroadcastStore.getState().preview).not.toBeNull()
     expect(useBroadcastStore.getState().program).toBeNull()
@@ -1357,8 +1367,8 @@ describe("remote v2", () => {
     })
     loads({ get_chapter: [at(16), at(17), at(18)] })
     send("cue_verse", '{"id":"1:43:7:17"}', "operator")
-    expect(lastLog()).toMatchObject({ command: "cue_verse", outcome: "done" })
     await flush()
+    expect(lastLog()).toMatchObject({ command: "cue_verse", outcome: "done" })
     expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 7:17\b/)
     send("cue_verse", '{"id":"1:43:7:16-18"}', "operator")
     await flush()
@@ -1407,6 +1417,95 @@ describe("remote v2", () => {
     await flush()
     expect(useBroadcastStore.getState().preview).toBeNull()
     stop()
+  })
+
+  it("tells the phone that sent a command what came of it", async () => {
+    const { stop, send } = await running()
+    useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
+    await flush()
+    const outcomes = () => (lastStatus() as unknown as { outcomes?: unknown[] }).outcomes
+    expect(outcomes()).toBeUndefined()
+    send("show", JSON.stringify({ preview_rev: 1, req: "a1" }), "operator")
+    await flush()
+    expect(outcomes()).toEqual([
+      { req: "a1", why: "Preview changed. Check it and press Show again." },
+    ])
+    send("blank", JSON.stringify({ value: true, req: "a2" }), "operator")
+    await flush()
+    expect(outcomes()).toEqual([
+      { req: "a2", why: null },
+      { req: "a1", why: "Preview changed. Check it and press Show again." },
+    ])
+    stop()
+  })
+
+  it("drops a Search pick when Preview changed while it loaded", async () => {
+    const { stop, send } = await running()
+    let release: (song: unknown) => void = () => {}
+    loads({ list_hymnals: [] })
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, args: unknown) =>
+      cmd === "get_song" ? new Promise((r) => (release = r)) : base(cmd, args),
+    )
+    send("cue_song", '{"id":"sda:108","req":"b1"}', "operator")
+    await flush()
+    // The booth puts a verse in Preview while the hymn is still loading.
+    useBroadcastStore.setState({ preview: verse("John 3:18") })
+    release(HYMN)
+    await flush()
+    expect(useBroadcastStore.getState().preview?.reference).toBe("John 3:18")
+    expect(lastLog()).toMatchObject({ command: "cue_song", outcome: "refused" })
+    expect((lastStatus() as unknown as { outcomes: unknown[] }).outcomes[0]).toEqual({
+      req: "b1",
+      why: "Preview changed while that loaded. Pick it again if you still want it.",
+    })
+    stop()
+  })
+
+  it("offers as Up next only what the phone's Next reaches", () => {
+    const slide = (id: string) => ({
+      id,
+      background: { type: "solid" as const, color: "#000", gradient: null, image: null },
+      elements: [],
+    })
+    const deck = (id: string, slides: string[]): Presentation => ({
+      id,
+      title: id,
+      size: { w: 1920, h: 1080 },
+      master: {
+        background: { type: "solid", color: "#000", gradient: null, image: null },
+        elements: [],
+        textDefaults: {},
+        shapeDefaults: {},
+      },
+      slides: slides.map(slide),
+      createdAt: 0,
+      updatedAt: 0,
+    })
+    const [b0, s0, p0] = [
+      useBroadcastStore.getState(),
+      useScheduleStore.getState(),
+      usePresentationStore.getState(),
+    ]
+    onTestFinished(() => {
+      useBroadcastStore.setState(b0, true)
+      useScheduleStore.setState(s0, true)
+      usePresentationStore.setState(p0, true)
+    })
+    const a = deck("Opening", ["a1", "a2"])
+    const b = deck("Sermon", ["b1"])
+    for (const d of [a, b]) {
+      usePresentationStore.getState().upsert(d)
+      useScheduleStore.getState().addPresentation(d)
+    }
+    scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+    expect(snapshot().next).toMatchObject({ title: "Opening", slide_index: 1 })
+    // On the last slide, Next stays put, so the sermon is not offered.
+    scheduleActions.nextSlide()
+    expect(useBroadcastStore.getState().programSlide?.id).toBe("a2")
+    expect(snapshot().next).toBeNull()
+    scheduleActions.nextSlide()
+    expect(useBroadcastStore.getState().programSlide?.id).toBe("a2")
   })
 
   it("only shows what the phone saw: a stale or missing preview revision is refused", async () => {

@@ -357,6 +357,8 @@ mod platform {
 mod platform {
     use std::cell::Cell;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Instant;
 
     use tauri::{AppHandle, Manager};
@@ -381,13 +383,38 @@ mod platform {
 
     type Reply = tokio::sync::oneshot::Sender<Result<Vec<u8>, String>>;
 
+    /// What the `WebView2` callback answers: where the bytes go, and the claim on
+    /// the screen that is let go once it has answered.
+    type Pending = (Reply, InFlight);
+
     pub struct Screen {
         app: AppHandle,
+        /// Set from asking `WebView2` until its callback has run. The loop's
+        /// timeout drops only the wait, not the native capture, so a slow one
+        /// must finish before the next is asked for.
+        busy: Arc<AtomicBool>,
     }
 
     impl Screen {
         pub fn new(app: AppHandle) -> Self {
-            Self { app }
+            Self { app, busy: Arc::new(AtomicBool::new(false)) }
+        }
+    }
+
+    /// One capture under way. Dropping it frees the screen for the next.
+    struct InFlight(Arc<AtomicBool>);
+
+    impl InFlight {
+        fn claim(busy: &Arc<AtomicBool>) -> Option<Self> {
+            busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+                .then(|| Self(busy.clone()))
+        }
+    }
+
+    impl Drop for InFlight {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
         }
     }
 
@@ -400,6 +427,10 @@ mod platform {
                 let Some(window) = self.app.get_webview_window(SCREEN) else {
                     return Ok(Capture::Closed);
                 };
+                // The loop has said this failed already when it gave up on
+                // the last one, so phones hear nothing new.
+                let claim = InFlight::claim(&self.busy)
+                    .ok_or_else(|| CaptureError::Window("the last picture is still being taken".into()))?;
                 let started = Instant::now();
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 // WebView2 is asked on the UI thread and answers there. Only
@@ -407,9 +438,9 @@ mod platform {
                 // scaling waits for a worker thread.
                 window
                     .with_webview(move |webview| {
-                        let reply = Rc::new(Cell::new(Some(tx)));
+                        let reply = Rc::new(Cell::new(Some((tx, claim))));
                         if let Err(e) = unsafe { ask(&webview.controller(), reply.clone()) } {
-                            send(&reply, Err(e.to_string()));
+                            send(&reply, || Err(e.to_string()));
                         }
                     })
                     .map_err(|e| CaptureError::Window(e.to_string()))?;
@@ -433,21 +464,23 @@ mod platform {
         }
     }
 
-    /// Answer once. A failed ask and a late callback can't both reply.
-    fn send(reply: &Cell<Option<Reply>>, result: Result<Vec<u8>, String>) {
-        if let Some(tx) = reply.take() {
-            // The loop may have given up on this one already.
-            let _ = tx.send(result);
+    /// Answer once and free the screen. A failed ask and a late callback
+    /// can't both reply. When the loop has given up on this one already, the
+    /// bytes are never copied.
+    fn send(reply: &Cell<Option<Pending>>, result: impl FnOnce() -> Result<Vec<u8>, String>) {
+        if let Some((tx, _claim)) = reply.take() {
+            if !tx.is_closed() {
+                let _ = tx.send(result());
+            }
         }
     }
 
-    unsafe fn ask(controller: &ICoreWebView2Controller, reply: Rc<Cell<Option<Reply>>>) -> windows::core::Result<()> {
+    unsafe fn ask(controller: &ICoreWebView2Controller, reply: Rc<Cell<Option<Pending>>>) -> windows::core::Result<()> {
         let webview = controller.CoreWebView2()?;
         let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
         let filled = stream.clone();
         let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
-            let bytes = result.and_then(|()| unsafe { read_all(&filled) });
-            send(&reply, bytes.map_err(|e| e.to_string()));
+            send(&reply, || result.and_then(|()| unsafe { read_all(&filled) }).map_err(|e| e.to_string()));
             Ok(())
         }));
         webview.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler)

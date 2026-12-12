@@ -1,10 +1,10 @@
 import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
 import { isHeld, isOnAir, pickThemeForKind, useBroadcastStore } from "@/stores/broadcast-store"
-import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
+import { chapterOf, itemSlides, singleVerse, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
 import { island } from "./island"
-import { getProgress } from "./program-progress"
+import { getProgress, programEnded } from "./program-progress"
 
 /**
  * What a phone sees: the snapshot Hark pushes to the backend, which filters it
@@ -65,6 +65,21 @@ export interface RemoteSnapshot {
   live_verse: string | null
   queue_length: number
   confidence_threshold: number
+  /** What came of the last few phone commands that carried an id. */
+  outcomes?: RemoteOutcome[]
+}
+
+/** A phone's command by its id: ran (`why` null) or refused and why. */
+export interface RemoteOutcome {
+  req: string
+  why: string | null
+}
+
+let outcomes: RemoteOutcome[] = []
+
+/** Keep what came of a phone's command, so its next status tells it. */
+export function recordOutcome(req: string, why: string | null) {
+  outcomes = [{ req, why }, ...outcomes.filter((o) => o.req !== req)].slice(0, 4)
 }
 
 /** A long passage must not bloat every push. */
@@ -233,9 +248,15 @@ function titleOf(item: ScheduleItem): string {
   }
 }
 
+/**
+ * What the phone's Next would put up. Next stays inside the item on screen,
+ * so the next schedule row is not shown here: only the booth's Show reaches
+ * it. A single verse steps on through its chapter, when Hark has it loaded.
+ */
 function nextItem(): RemoteItem | null {
+  const live = useScheduleStore.getState().liveItem
   const t = computeNextTarget()
-  if (!t) return null
+  if (!live || !t || t.item.id !== live.id) return nextVerse(live)
   const kind = kindOf(t.item)
   const text = t.slide.slide ? slideText(t.slide.slide) : joinSegments(t.slide.render.segments)
   return {
@@ -243,6 +264,23 @@ function nextItem(): RemoteItem | null {
     title: trim(titleOf(t.item)),
     text: kind === "media" ? null : orNull(text),
     ...placed(kind, t.item, t.index),
+  }
+}
+
+function nextVerse(item: ScheduleItem | null): RemoteItem | null {
+  const verse = singleVerse(item)
+  if (!verse || item?.kind !== "scripture") return null
+  const chapter = chapterOf(verse) ?? []
+  const at = chapter.findIndex((v) => v.verse === verse.verse)
+  const after = at === -1 ? undefined : chapter[at + 1]
+  if (!after) return null
+  const book = /^(.*\S)\s+\d+:\d+/.exec(item.reference)?.[1] ?? after.book_name
+  return {
+    kind: "verse",
+    title: `${book} ${after.chapter}:${after.verse}`,
+    text: orNull(after.text),
+    slide_index: null,
+    slide_count: null,
   }
 }
 
@@ -264,22 +302,34 @@ export function currentHeardId(): string | null {
   return heard[page]?.key ?? null
 }
 
-let sentVideo: (RemoteVideo & { at: number }) | null = null
+let sentVideo: (RemoteVideo & { at: number; ended: boolean }) | null = null
 
 const tenths = (n: number) => Math.round(n * 10) / 10
 
 function videoOf(media: MediaItem, onAir: boolean): RemoteVideo {
   const p = getProgress()
-  return { pos: tenths(p.currentTime), dur: tenths(p.duration), playing: onAir && !media.paused }
+  // A clip that played to its end sits on its last frame, even though its
+  // settings still say it plays.
+  return {
+    pos: tenths(p.currentTime),
+    dur: tenths(p.duration),
+    playing: onAir && !media.paused && !programEnded(),
+  }
 }
+
+/** A phone that joins mid-clip gets the cached status, so its time is renewed this often. */
+const VIDEO_REFRESH_MS = 10_000
 
 /**
  * The live clip's time moved in a way a phone counting on its own would miss:
- * a seek, a loop, a stall, or the length becoming known. Ticks that run as
- * expected say no, so a playing clip doesn't resend the status every second.
+ * a seek, a loop, a stall, the end, or the length becoming known. Ticks that
+ * run as expected say no, so a playing clip resends the status only every
+ * ten seconds, for phones that joined since.
  */
 export function videoJumped(): boolean {
   if (!sentVideo) return false
+  if (sentVideo.ended !== programEnded()) return true
+  if (sentVideo.playing && performance.now() - sentVideo.at > VIDEO_REFRESH_MS) return true
   const p = getProgress()
   if (Math.abs(p.duration - sentVideo.dur) > 0.5) return true
   const ran = sentVideo.playing ? (performance.now() - sentVideo.at) / 1000 : 0
@@ -299,7 +349,7 @@ export function snapshot(): RemoteSnapshot {
   const shown = frame ? itemOf(frame, liveSched, s.liveSlideIndex) : null
   const clip =
     shown?.kind === "media" && frame?.media?.kind === "video" ? videoOf(frame.media, onAir) : null
-  sentVideo = clip ? { ...clip, at: performance.now() } : null
+  sentVideo = clip ? { ...clip, at: performance.now(), ended: programEnded() } : null
   const live = shown && clip ? { ...shown, video: clip } : shown
   const cuedSong = s.cuedItem?.kind === "song" ? s.cuedItem : null
   const staged = previewHolds(b)
@@ -354,5 +404,6 @@ export function snapshot(): RemoteSnapshot {
     live_verse: b.program?.reference ?? null,
     queue_length: s.items.length,
     confidence_threshold: settings.confidenceThreshold,
+    ...(outcomes.length > 0 && { outcomes }),
   }
 }

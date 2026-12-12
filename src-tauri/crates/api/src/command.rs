@@ -33,6 +33,14 @@ pub enum RemoteCommand {
     CueVerse(String),
 }
 
+/// The id a phone sent with a command, when it is a short plain one. Anything
+/// else is dropped rather than refused, so scripts that send none still work.
+pub fn request_id(body: &serde_json::Value) -> Option<String> {
+    let id = body.get("req")?.as_str()?;
+    let plain = (1..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric());
+    plain.then(|| id.to_string())
+}
+
 /// Where a command came from, for the command log and the frontend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -201,7 +209,28 @@ pub trait CommandSink: Send + Sync {
     ///
     /// The command is invalid or the sink failed to emit.
     fn send(&self, command: &RemoteCommand, source: Source) -> Result<(), CommandError> {
-        let (event, payload) = command.event()?;
+        self.send_with_request(command, source, None)
+    }
+
+    /// Emit `command` with the id a phone gave it, so the frontend can say
+    /// what came of it in the status the phone reads next.
+    ///
+    /// # Errors
+    ///
+    /// The command is invalid or the sink failed to emit.
+    fn send_with_request(
+        &self,
+        command: &RemoteCommand,
+        source: Source,
+        request: Option<&str>,
+    ) -> Result<(), CommandError> {
+        let (event, mut payload) = command.event()?;
+        if let Some(request) = request {
+            if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&payload) {
+                fields.insert("req".into(), request.into());
+                payload = serde_json::Value::Object(fields).to_string();
+            }
+        }
         // Next, Prev and Confidence go to debug for how often they arrive: a
         // fader sends about 50 a second and a song can take hundreds of next
         // presses, which would rotate the service's errors out of the small
@@ -235,6 +264,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_phone_request_id_rides_along_in_the_event() {
+        struct Keep(std::sync::Mutex<Vec<String>>);
+        impl CommandSink for Keep {
+            fn emit(&self, _event: &str, payload: &str, _source: Source) -> Result<(), CommandError> {
+                self.0.lock().unwrap().push(payload.to_string());
+                Ok(())
+            }
+        }
+        let sink = Keep(std::sync::Mutex::new(Vec::new()));
+        sink.send_with_request(&RemoteCommand::CueSong("sda:108".into()), Source::Operator, Some("a1")).unwrap();
+        sink.send_with_request(&RemoteCommand::Next, Source::Operator, Some("b2")).unwrap();
+        sink.send(&RemoteCommand::Next, Source::Api).unwrap();
+        let sent = sink.0.lock().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&sent[0]).unwrap(), json!({"id": "sda:108", "req": "a1"}));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&sent[1]).unwrap(), json!({"req": "b2"}));
+        assert_eq!(sent[2], "{}");
+
+        assert_eq!(request_id(&json!({"command": "next", "req": "abc123"})).as_deref(), Some("abc123"));
+        for bad in [json!({"command": "next"}), json!({"req": ""}), json!({"req": "a b"}), json!({"req": 7}), json!({"req": "x".repeat(25)})] {
+            assert_eq!(request_id(&bad), None, "{bad}");
+        }
+    }
+
+        #[test]
     fn json_shape_is_command_and_value() {
         let cases = [
             (RemoteCommand::Next, json!({"command": "next"})),

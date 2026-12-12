@@ -31,6 +31,7 @@ import {
   isBlanked,
   previewHolds,
   previewRevision,
+  recordOutcome,
   snapshot,
   videoJumped,
 } from "./remote-snapshot"
@@ -86,15 +87,37 @@ function verseOfId(raw: unknown) {
   return { translationId, book, chapter, from, to: m[5] === undefined ? from : Number(m[5]) }
 }
 
-async function cueVerse(place: NonNullable<ReturnType<typeof verseOfId>>) {
+const LOADING_MOVED = "Preview changed while that loaded. Pick it again if you still want it."
+
+/**
+ * Whether a Search pick may still land in Preview once it has loaded. Blank
+ * may have gone on, the booth or another phone may have put something else
+ * in Preview, or the server that sent it may have gone.
+ */
+function stillWanted(rev: number, sent: () => boolean): () => Refusal | undefined {
+  return () => {
+    if (!sent()) return "Remote was turned off"
+    if (isBlanked(broadcast())) return BLANKED
+    if (previewRevision() !== rev) return LOADING_MOVED
+    return undefined
+  }
+}
+
+async function cueVerse(
+  place: NonNullable<ReturnType<typeof verseOfId>>,
+  check: () => Refusal | undefined,
+): Promise<Refusal> {
   const verses = (await chapterOf(place.translationId, place.book, place.chapter)).filter(
     (v) => v.verse >= place.from && v.verse <= place.to,
   )
+  const late = check()
+  if (late !== undefined) return late
   if (verses.length === 0) {
     island.notify({ tone: "error", title: "Couldn't open that verse" })
-  } else if (!isBlanked(broadcast())) {
-    sendVerses(verses)
+    return "Couldn't open that verse"
   }
+  sendVerses(verses)
+  return null
 }
 
 const PREVIEW_MOVED = "Preview changed. Check it and press Show again."
@@ -122,7 +145,13 @@ function withHeardCard(id: unknown, act: () => Refusal): Refusal {
   return act()
 }
 
-const commands: Record<string, (p: Record<string, unknown>, source?: RemoteSource) => Refusal> = {
+/** Whether the server run a command came through is still the current one. */
+type Sent = () => boolean
+
+const commands: Record<
+  string,
+  (p: Record<string, unknown>, source: RemoteSource, sent: Sent) => Refusal | Promise<Refusal>
+> = {
   next: () => unlessBlanked(() => scheduleActions.liveAdvance(1)),
   prev: () => unlessBlanked(() => scheduleActions.liveAdvance(-1)),
   show: (p, source) => show(source, p.preview_rev),
@@ -163,20 +192,20 @@ const commands: Record<string, (p: Record<string, unknown>, source?: RemoteSourc
     scheduleActions.selectItem(id)
     return null
   },
-  cue_song: (p) => {
+  cue_song: (p, _source, sent) => {
     if (isBlanked(broadcast())) return BLANKED
     const hit = songOfId(p.id)
     if (!hit) return "Not a song Hark knows"
-    // Blank may go on while the song loads. Then it is left where it is.
-    void sendSong(hit, undefined, () => !isBlanked(broadcast()))
-    return null
+    const check = stillWanted(previewRevision(), sent)
+    return sendSong(hit, undefined, () => check() === undefined).then((cued) =>
+      cued ? null : (check() ?? "Couldn't open that song"),
+    )
   },
-  cue_verse: (p) => {
+  cue_verse: (p, _source, sent) => {
     if (isBlanked(broadcast())) return BLANKED
     const place = verseOfId(p.id)
     if (!place) return "Not a verse Hark knows"
-    void cueVerse(place)
-    return null
+    return cueVerse(place, stillWanted(previewRevision(), sent))
   },
   preview_heard: (p) =>
     withHeardCard(p.id, () => {
@@ -737,13 +766,30 @@ export function startRemote(): () => void {
     on<RemoteEvent>(`remote:${name}`, ({ transport, generation, source, data }) => {
       // Sent by a server that has since been turned off or replaced.
       if (live[transport] !== generation) return
-      const reason = run(parse(data), source ?? (transport === "osc" ? "pad" : "api"))
-      useRemoteStore.getState().record({
-        command: name,
-        source: source ?? (transport === "osc" ? "pad" : "api"),
-        outcome: reason === null ? "done" : "refused",
-        ...(reason !== null && { reason }),
-      })
+      const from = source ?? (transport === "osc" ? "pad" : "api")
+      const payload = parse(data)
+      const req = typeof payload.req === "string" ? payload.req : null
+      const done = (reason: Refusal) => {
+        useRemoteStore.getState().record({
+          command: name,
+          source: from,
+          outcome: reason === null ? "done" : "refused",
+          ...(reason !== null && { reason }),
+        })
+        // The phone that sent it reads what came of it in its next status.
+        if (req !== null) {
+          recordOutcome(req, reason)
+          push()
+        }
+      }
+      const sent = () => live[transport] === generation
+      const result = run(payload, from, sent)
+      if (result instanceof Promise) {
+        void result.then(done, (e: unknown) => {
+          console.warn(`[remote] ${name} failed`, e)
+          done("Hark couldn't do that")
+        })
+      } else done(result)
     }),
   )
 
