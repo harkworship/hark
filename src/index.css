@@ -499,11 +499,14 @@
 }
 
 /* The loader (components/ui/loader.tsx). Each ray fades up and back in turn,
-   from the one by the cross outward: negative delays put each ray 110 ms
-   ahead of the one above it. After 300 ms it eases in, fading up from a
+   from the one by the cross outward. The wave moves in 87.5 ms ticks (16 per
+   cycle) instead of every frame: every keyframe, step and delay sits on that
+   grid, so WebKitGTK repaints about 11 times a second. Smooth, it repainted
+   at 60 and took about 30% of a core on an i3-8145U; stepped, about 7%.
+   Keep any change on the grid. After 300 ms it eases in, fading up from a
    slightly smaller size, so a quick answer never flashes it and a slow one
-   never pops. Only opacity and transform move. index.html has its own copy
-   for the window before this stylesheet loads. */
+   never pops. index.html has its own copy for the window before this
+   stylesheet loads. */
 .hark-loader {
   fill: currentColor;
   animation: hark-loader-in var(--duration-slow) var(--ease-enter) 300ms both;
@@ -512,22 +515,22 @@
   fill: var(--color-action);
 }
 .hark-loader > path:not(.hark-loader-cross) {
-  animation: hark-wave 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  animation: hark-wave 1.4s steps(6) infinite;
 }
 .hark-loader > path:nth-child(2) {
-  animation-delay: -110ms;
+  animation-delay: -87.5ms;
 }
 .hark-loader > path:nth-child(3) {
-  animation-delay: -220ms;
+  animation-delay: -175ms;
 }
 .hark-loader > path:nth-child(4) {
-  animation-delay: -330ms;
+  animation-delay: -262.5ms;
 }
 .hark-loader > path:nth-child(5) {
-  animation-delay: -440ms;
+  animation-delay: -350ms;
 }
 .hark-loader > path:nth-child(6) {
-  animation-delay: -550ms;
+  animation-delay: -437.5ms;
 }
 
 @keyframes hark-loader-in {
@@ -545,11 +548,11 @@
 
 @keyframes hark-wave {
   0%,
-  70%,
+  75%,
   100% {
     opacity: 0.18;
   }
-  35% {
+  37.5% {
     opacity: 1;
   }
 }
@@ -604,6 +607,6 @@
     animation-name: hark-loader-fade;
   }
   .hark-loader > path:not(.hark-loader-cross) {
-    animation: hark-breathe 2s ease-in-out infinite;
+    animation: hark-breathe 2s steps(10) infinite;
   }
 }
