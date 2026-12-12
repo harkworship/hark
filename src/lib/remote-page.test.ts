@@ -478,3 +478,280 @@ describe("phone page: commands", () => {
     expect(text()).toContain("This phone was disconnected from Hark.")
   })
 })
+
+describe("phone page: search", () => {
+  const HYMN = {
+    id: "sda:108",
+    kind: "hymn",
+    title: "Amazing Grace",
+    detail: "SDA Hymnal 108 · Amazing grace!",
+  }
+  const SONG = { id: "user:7", kind: "song", title: "Amazing Love", detail: "Song · I'm forgiven" }
+  const OP = {
+    ...SNAP,
+    role: "operator",
+    can_show: true,
+    preview: { kind: "song", title: "Amazing Grace", text: null, slide_index: 0, slide_count: 5 },
+    schedule: {
+      items: [
+        { id: "s1", kind: "song", title: "Opening hymn", state: "none" },
+        { id: "v1", kind: "verse", title: "John 3:16", state: "none" },
+      ],
+      index: 0,
+    },
+  }
+  const sheet = () => document.getElementById("fnd")
+  const field = () => document.getElementById("qi") as HTMLInputElement
+  const searches = () => requests.filter((r) => r.url.startsWith("/api/v1/search"))
+  const controls = () => requests.filter((r) => r.url === "/api/v1/control")
+  const asSearch = (results: object[], extra: object = {}) =>
+    Response.json({ results, next: [], ...extra })
+
+  async function opened(snap: object = OP) {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    await open("/")
+    streams[0].write(status(snap))
+    await flush()
+    click('[data-a="find"]')
+  }
+
+  async function type(value: string) {
+    field().value = value
+    field().dispatchEvent(new Event("input"))
+    await flush()
+  }
+
+  const settle = () => vi.advanceTimersByTimeAsync(200)
+
+  it("gives the preacher no Search button", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "preacher" }),
+    )
+    await open("/")
+    streams[0].write(status(SNAP))
+    await flush()
+    expect(root().querySelector('[data-a="find"]')).toBeNull()
+    expect(text()).not.toContain("Search")
+  })
+
+  it("puts Search beside the schedule for the operator", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    await open("/")
+    streams[0].write(status(OP))
+    await flush()
+    const dock = root().querySelector(".docks")!
+    expect(dock.textContent).toContain("Schedule")
+    expect(dock.textContent).toContain("1 of 2")
+    expect(dock.textContent).toContain("Search")
+  })
+
+  it("opens without focusing the field, and sends one search after typing stops", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, SONG])
+    await opened()
+    expect(sheet()).not.toBeNull()
+    expect(document.activeElement).not.toBe(field())
+
+    await type("am")
+    await type("amazing")
+    expect(searches()).toHaveLength(0)
+    await settle()
+
+    expect(searches().map((r) => r.url)).toEqual(["/api/v1/search?kind=songs&q=amazing"])
+    expect(searches()[0].headers["X-Hark-Role"]).toBe("operator")
+    expect(sheet()!.textContent).toContain("2 songs")
+    expect(sheet()!.textContent).toContain("SDA Hymnal 108")
+  })
+
+  it("puts a tapped result in Preview through its command, and marks it when Hark says so", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, SONG])
+    await opened()
+    await type("amazing")
+    await settle()
+
+    const rows = () => sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')
+    expect(rows()[0].classList.contains("prev")).toBe(true)
+    expect(rows()[0].textContent).toContain("In Preview")
+    expect(rows()[1].classList.contains("prev")).toBe(false)
+
+    rows()[1].click()
+    await flush()
+    expect(controls().map((r) => r.body)).toEqual([
+      JSON.stringify({ command: "cue_song", value: "user:7" }),
+    ])
+    expect(sheet()).not.toBeNull()
+
+    streams[0].write(
+      status({ ...OP, preview: { kind: "song", title: "Amazing Love", text: null } }),
+    )
+    await flush()
+    expect(rows()[1].classList.contains("prev")).toBe(true)
+    expect(rows()[0].classList.contains("prev")).toBe(false)
+  })
+
+  it("keeps the field and its text when Hark sends a new status", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN])
+    await opened()
+    const before = field()
+    await type("amazing")
+    await settle()
+
+    streams[0].write(status({ ...OP, on_air: false }))
+    await flush()
+    expect(field()).toBe(before)
+    expect(field().value).toBe("amazing")
+  })
+
+  it("drops an old answer that lands after a newer one", async () => {
+    let late!: (r: Response) => void
+    answers["/api/v1/search?kind=songs&q=a"] = () => new Promise<Response>((r) => (late = r))
+    answers["/api/v1/search?kind=songs&q=ab"] = () => asSearch([SONG])
+    await opened()
+    await type("a")
+    await settle()
+    await type("ab")
+    await settle()
+    expect(sheet()!.textContent).toContain("Amazing Love")
+
+    late(asSearch([HYMN]))
+    await flush()
+    expect(sheet()!.textContent).toContain("Amazing Love")
+    expect(sheet()!.textContent).not.toContain("SDA Hymnal 108")
+  })
+
+  it("says nothing matched only when the search worked", async () => {
+    answers["/api/v1/search?kind=songs&q=xyz"] = () => asSearch([])
+    await opened()
+    await type("xyz")
+    await settle()
+
+    expect(sheet()!.textContent).toContain("No songs match “xyz”.")
+    expect(sheet()!.textContent).not.toContain("Search didn't work.")
+  })
+
+  it("says the search failed, never nothing found, and tries again on request", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () =>
+      Response.json({ error: "search_failed" }, { status: 500 })
+    await opened()
+    await type("amazing")
+    await settle()
+
+    expect(sheet()!.textContent).toContain("Search didn't work.")
+    expect(sheet()!.textContent).toContain("Try again")
+    expect(sheet()!.textContent).not.toContain("No songs match")
+
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN])
+    sheet()!.querySelector<HTMLElement>('[data-a="fretry"]')!.click()
+    await flush()
+    expect(searches()).toHaveLength(2)
+    expect(sheet()!.textContent).toContain("1 song")
+    expect(sheet()!.textContent).not.toContain("Search didn't work.")
+  })
+
+  it("gives up on a search that Hark never answers", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = (init) =>
+      new Promise<Response>((_, reject) =>
+        init.signal?.addEventListener("abort", () => reject(new DOMException("x", "AbortError"))),
+      )
+    await opened()
+    await type("amazing")
+    await settle()
+    expect(sheet()!.textContent).toContain("Searching")
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sheet()!.textContent).toContain("Search didn't work.")
+    expect(sheet()!.textContent).toContain("Hark didn't answer.")
+  })
+
+  it("reads the Bible tab as a verse with the verses after it", async () => {
+    answers["/api/v1/search?kind=bible&q=john%203%3A16"] = () =>
+      asSearch(
+        [
+          {
+            id: "1:43:3:16",
+            kind: "verse",
+            title: "John 3:16",
+            detail: "Scripture · KJV",
+            text: "For God so loved",
+          },
+        ],
+        {
+          version: "KJV",
+          next: [
+            {
+              id: "1:43:3:17",
+              kind: "verse",
+              title: "John 3:17",
+              detail: "Scripture · KJV",
+              text: "For God sent not",
+            },
+          ],
+        },
+      )
+    await opened()
+    sheet()!.querySelector<HTMLElement>("#t-bible")!.click()
+    await type("john 3:16")
+    await settle()
+
+    const t = sheet()!.textContent!
+    expect(t).toContain("Bible version: KJV")
+    expect(t).toContain("For God so loved")
+    expect(t).toContain("Next verses")
+    expect(t).toContain("John 3:17")
+    sheet()!.querySelectorAll<HTMLElement>('[data-a="hit"]')[1].click()
+    await flush()
+    expect(controls()[0].body).toBe(JSON.stringify({ command: "cue_verse", value: "1:43:3:17" }))
+  })
+
+  it("dims results and sends nothing while the screen is blanked", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([HYMN, SONG])
+    await opened({ ...OP, blanked: true })
+    await type("amazing")
+    await settle()
+
+    expect(sheet()!.textContent).toContain("Items wait while the screen is blanked.")
+    const rows = sheet()!.querySelectorAll<HTMLButtonElement>('[data-a="hit"]')
+    expect([...rows].every((r) => r.disabled)).toBe(true)
+    rows[1].click()
+    await flush()
+    expect(controls()).toHaveLength(0)
+  })
+
+  it("shows why Hark refused a tap, inside the sheet", async () => {
+    answers["/api/v1/search?kind=songs&q=amazing"] = () => asSearch([SONG])
+    answers["/api/v1/control"] = () => Response.json({ error: "gate_closed" }, { status: 503 })
+    await opened()
+    await type("amazing")
+    await settle()
+    sheet()!.querySelector<HTMLElement>('[data-a="hit"]')!.click()
+    await flush()
+
+    expect(sheet()!.textContent).toContain("Remote is off in Hark.")
+  })
+
+  it("shows what is in today's schedule when the field is empty, and cues it by its schedule id", async () => {
+    await opened()
+    expect(sheet()!.textContent).toContain("Recent")
+    expect(sheet()!.textContent).toContain("Opening hymn")
+    expect(sheet()!.textContent).not.toContain("John 3:16")
+
+    sheet()!.querySelector<HTMLElement>('[data-a="hit"]')!.click()
+    await flush()
+    expect(controls()[0].body).toBe(JSON.stringify({ command: "cue_item", value: "s1" }))
+  })
+
+  it("says what to type when there is nothing recent, and closes on Escape", async () => {
+    await opened({ ...OP, schedule: null })
+    expect(sheet()!.textContent).toContain("Type a song title")
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+    expect(sheet()).toBeNull()
+    expect((root() as HTMLElement & { inert: boolean }).inert).toBe(false)
+  })
+})

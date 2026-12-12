@@ -91,7 +91,7 @@ fn bible(db: &BibleDb, translation: i64, query: &str) -> Result<Found, SearchErr
         .get_verse_range(translation, place.book.book_number, place.chapter, start, end)
         .map_err(|e| SearchError(e.to_string()))?;
     // A range has to begin on a verse the translation has.
-    if asked.first().is_none_or(|v| v.verse != start) {
+    if asked.first().map_or(true, |v| v.verse != start) {
         return Ok(Found::default());
     }
     let after = db

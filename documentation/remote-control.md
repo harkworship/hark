@@ -55,10 +55,12 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 | cue_item | | `{"command":"cue_item","value":"<id>"}` | Puts a schedule item in Preview. The ids are in the status `schedule`. |
 | preview_heard | | `{"command":"preview_heard","value":"<id>"}` | Puts the heard card in Preview. |
 | show_heard | | `{"command":"show_heard","value":"<id>"}` | Puts the heard card on screen, like Show on the heard card. Preview stays as it is. |
+| cue_song | | `{"command":"cue_song","value":"<id>"}` | Puts a song or hymn from Search in Preview, never on screen. The ids come from `GET /api/v1/search`. Operators and scripts only. |
+| cue_verse | | `{"command":"cue_verse","value":"<id>"}` | Puts a verse or a run of verses from Search in Preview, never on screen. Operators and scripts only. |
 
-Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, so they're HTTP only.
+Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, and `cue_song` and `cue_verse` take ids from Search, so they're HTTP only.
 
-Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item` and the heard commands do nothing while the screen is blanked. `show` does nothing with an empty Preview. A heard id that isn't the current card, or a schedule id that isn't in the schedule, is ignored.
+Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item`, `cue_song`, `cue_verse` and the heard commands do nothing while the screen is blanked. `show` does nothing with an empty Preview. A heard id that isn't the current card, a schedule id that isn't in the schedule, or a song or verse id Hark can't find, is ignored.
 
 ### OSC arguments
 
@@ -94,6 +96,8 @@ A wrong or expired code gets `401 {"error":"wrong_code"}`. Five wrong codes from
 Phones send `X-Hark-Role: preacher` or `X-Hark-Role: operator`. A call with a key and no role header is a script. It can do everything an operator can and shows as "API" in the log.
 
 A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`. Any other role value gets `400 {"error":"wrong_role"}`.
+
+A preacher can't search. `GET /api/v1/search` and the two cue commands are for operators and scripts, and a preacher gets the same `403 not_allowed`.
 
 The role keeps a pastor from blanking the room by accident. It isn't security: anyone who has the key can claim to be an operator.
 
@@ -164,6 +168,35 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 A command Hark took returns `200 {"success":true}`. Taking it means Hark received it. If the app then refuses it, for example because the screen is blanked, the log says so. A body that isn't valid JSON, names an unknown command, or has a value of the wrong type gets a 4xx. A number Hark can't use, such as a confidence of 1e39, gets 400 with an `error`. If remote control was turned off while the request was arriving, it returns 503 with "Remote is off".
 
+### GET /api/v1/search
+
+Finds songs, hymns and Bible verses for the phone's Search sheet. Operators and scripts only. `kind` is `songs` or `bible`, and `q` is what was typed. Hark trims `q` and reads at most 80 characters of it.
+
+```bash
+curl "http://192.168.1.40:8080/api/v1/search?kind=songs&q=100" -H "X-Hark-Key: YOUR_KEY"
+```
+
+```json
+{
+  "kind": "songs",
+  "query": "100",
+  "results": [
+    { "id": "sda:100", "kind": "hymn", "title": "Great Is Thy Faithfulness", "detail": "SDA Hymnal 100 · Great is Thy faithfulness, O God my Father" }
+  ],
+  "next": []
+}
+```
+
+- `songs` matches the title, the hymn number and the first line, and sends at most 20 results. A hymn number finds the hymn, and `detail` says which book it is in.
+- `bible` takes a reference such as `john 3:16`, `jn 3.16` or `john 3:16-18`, and finds it in the Bible the operator has chosen. `results` holds the passage, with its `text`, and `next` holds the three verses after it. `version` says which Bible answered. Words that aren't a reference find nothing.
+- `kind` on a result is `song`, `hymn` or `verse`.
+- An empty `q` returns empty lists. A search that finds nothing is `200` with empty lists. A search that failed is `500 {"error":"search_failed"}`, so a phone can tell the two apart.
+- Errors: `400 bad_kind`, `401 wrong_key`, `403 not_allowed` for a preacher, `429 busy` when four searches are already running, and `503` when remote control is off or Hark can't search yet.
+
+The ids work with the cue commands. A song id is `<hymnal>:<song>`, for example `sda:100`. A verse id is `<bible>:<book>:<chapter>:<verse>`, or `...:<first>-<last>` for a run, for example `1:43:3:16`.
+
+The phone's Search sheet shows Recent while the field is empty. It's the songs and verses this phone has put in Preview during the visit, then today's songs and verses from the schedule. Hark keeps no list, and a phone that reloads starts it again.
+
 ## Setting up a controller
 
 ### Stream Deck with Bitfocus Companion
@@ -225,6 +258,8 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 ## How it's built
 
 The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
+
+Search goes through a `SearchProvider` that the app gives `hark-api`, so the crate has no database code. The app's provider asks the same song and Bible database the app's own Search uses, in the Bible the operator has chosen. The lookup runs on a blocking thread, four at a time, and a phone's replies for older text are dropped on the phone. Through the relay, Search is passed on to Hark like `control`.
 
 The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of the key. The relay makes the pairing codes: Hark asks with `new_code` and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
 

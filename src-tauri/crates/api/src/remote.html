@@ -108,7 +108,10 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .note.calm{background:var(--raise);color:#ddd;border-color:var(--line)}
 .dock{padding:12px 0 12px;flex:none}
 .sched{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;margin-top:10px;padding:0 16px;background:var(--raise);border-radius:18px;font-weight:600}
-.sched em{margin-left:auto;font:normal 13px var(--mono);color:var(--dim)}
+.sched em{margin-left:auto;font:normal 13px var(--mono);color:var(--dim);white-space:nowrap}
+.docks{display:flex;gap:12px;margin-top:10px}
+.docks .sched{width:auto;margin:0;flex:1.6 1 0;min-width:0;overflow:hidden}
+.docks .sched.find{flex:1 1 0;justify-content:center}
 .back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:8}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;max-height:82dvh;background:#0d0d0d;border:1px solid #2a2a2a;border-bottom:0;border-radius:28px 28px 0 0;z-index:9;display:flex;flex-direction:column;padding:10px 12px env(safe-area-inset-bottom)}
 .grab{width:44px;height:5px;border-radius:3px;background:#444;margin:0 auto 10px}
@@ -124,11 +127,46 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .item .ic{width:40px;height:40px;border-radius:10px;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none;color:#ccc}
 .item .t{flex:1;min-width:0}
 .item b{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.item small{color:var(--dim);font-size:13px}
+.item small{display:block;color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tag{font-size:13px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .tag.air:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red)}
 .big{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;color:var(--dim)}
 .big b{color:#fff;font-size:20px}
+/* search sheet */
+.sheet.find{height:82dvh;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.find .list{flex:1;min-height:0;overscroll-behavior:contain}
+.frow{display:flex;gap:10px;align-items:center;margin:0 0 12px}
+.field{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:56px;padding:0 8px 0 16px;background:#121212;border:1.5px solid var(--line);border-radius:20px;color:var(--dim)}
+.field:focus-within{border-color:#fff;box-shadow:0 0 0 1px #fff}
+.field input{flex:1;min-width:0;height:52px;padding:0;border:0;background:none;color:#fff;font:18px var(--sans);outline:none;-webkit-appearance:none;appearance:none}
+.field input::placeholder{color:#8a8a8a}
+.field input::-webkit-search-cancel-button{display:none}
+.field .clr{width:40px;height:40px;border-radius:50%;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none;color:#ddd}
+.field .clr[hidden]{display:none}
+.frow .x2{display:none;width:48px;height:48px;border-radius:50%;border:1.5px solid #333;background:var(--raise);align-items:center;justify-content:center;flex:none}
+.tabs{display:flex;background:var(--raise);border-radius:999px;padding:4px;margin:0 0 12px;flex:none}
+.tabs button{flex:1;min-height:48px;border-radius:999px;font-weight:700;font-size:17px;color:var(--dim)}
+.tabs button[aria-selected=true]{background:#f4f4f4;color:var(--ink)}
+.lab{color:var(--dim);font-size:14px;margin:4px 6px 6px}
+.fmsg{font-size:18px;line-height:1.4;color:#ddd;margin:14px 6px}
+.list.wait{opacity:.6}
+.fail{border:1px solid #5a4210;background:var(--raise);border-radius:18px;padding:14px 16px}
+.fail b{display:flex;gap:10px;align-items:center;color:var(--amber);font-size:18px}
+.fail p{margin:4px 0 12px 30px;font-size:18px}
+.fail .btn{display:inline-flex;width:auto;min-height:48px;margin-left:30px;background:#222;border-color:#222}
+.vc{display:block;width:100%;text-align:left;background:var(--raise);border:2px solid var(--line);border-radius:18px;padding:12px 14px}
+.vc.prev{border-color:#fff}
+.vc .ic{width:40px;height:40px;border-radius:10px;background:#222;display:flex;align-items:center;justify-content:center;flex:none;color:#ccc}
+.vc .top2{display:flex;align-items:center;gap:12px}
+.vc .tx{font-family:var(--serif);font-size:20px;line-height:1.45;margin:10px 0 0;color:#eee}
+.vc:disabled{opacity:.45}
+.sheet.tight{padding-top:8px}
+.sheet.tight .grab{margin-bottom:6px}
+.sheet.tight header,.sheet.tight .lab{display:none}
+.sheet.tight .frow .x2{display:flex}
+.sheet.tight .field{min-height:52px}
+@media (max-height:680px){.scroll.hh .card.pv{display:none}}
+@media (max-width:400px){.docks .sched{gap:8px;padding:0 12px}.docks .sched:not(.find)>svg:last-child{display:none}}
 @media (max-height:480px){.logo{display:none}.nav .btn{min-height:56px}.card h2{font-size:22px}.card .tx{font-size:18px}.top{min-height:52px;padding:6px 0}h1{font-size:26px}}
 @media (max-width:380px){.row2 .btn{font-size:16px;padding:0 10px;gap:6px}}
 @media (max-width:340px){.code b{width:40px;height:56px}.code b:nth-child(3){margin-right:12px}.pill{font-size:14px;padding:0 10px}}
@@ -163,7 +201,9 @@ mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14
 sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/>',
 sq:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
 l:'<path d="M15 18l-6-6 6-6"/>',r:'<path d="M9 6l6 6-6 6"/>',up:'<path d="M6 15l6-6 6 6"/>',down:'<path d="M6 9l6 6 6-6"/>',
-dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'};
+dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+warn:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>'};
 function ic(n){return '<svg viewBox="0 0 24 24" aria-hidden="true">'+P[n]+'</svg>'}
 var KIND={verse:"book",song:"note",hymn:"note",slide:"screen",media:"img",countdown:"timer",other:"list"};
 var LOGO='<svg class="logo" viewBox="0 0 80 80" aria-hidden="true" style="stroke:none"><g fill="#8a8a8a"><path d="M40 6l10 3-5 24z" fill="#bbb"/><path d="M24 12l6-3 8 24z"/><path d="M12 24l4-4 18 18z" fill="#777"/><path d="M6 38l1-6 24 6z" fill="#666"/><path d="M8 50l-1-5 22 0z" fill="#555"/><path d="M16 62l-3-4 17-10z" fill="#444"/><path d="M30 72l-4-5 10-14z" fill="#333"/></g><path d="M52 40h6v-5h5v5h6v5h-6v14h-5V45h-6z" fill="#38d6ff"/></svg>';
@@ -185,7 +225,7 @@ function route(){
 /* ---------- code entry ---------- */
 var C={digits:"",busy:false,err:"",bad:false,until:0,tm:0};
 function showCode(notice){
-  stopStream();S.screen="code";S.snap=null;S.sheet=S.menu=false;
+  closeFind();stopStream();S.screen="code";S.snap=null;S.sheet=S.menu=false;
   C.digits="";C.busy=false;C.err=notice||"";C.bad=false;C.until=0;clearInterval(C.tm);
   root.innerHTML='<div class="center"><span class="chip mono">'+esc(location.host||"hark")+'</span></div>'+
   '<div style="padding-top:34px">'+LOGO+'<h1>Connect to Hark</h1><p class="sub">Enter the 6-digit code from Hark Settings</p></div>'+
@@ -292,7 +332,8 @@ function forget(msg){S.key=null;S.host=null;S.role=null;save();showCode(msg)}
 
 /* ---------- commands ---------- */
 function note(t,calm){clearTimeout(S.noteT);S.note={t:t,calm:calm};render();S.noteT=setTimeout(function(){S.note=null;render()},6000)}
-function send(cmd,val,after){
+/* `fail` takes the reason when the caller shows it itself, as the search sheet does. */
+function send(cmd,val,after,fail){
   if(!S.ok)return;
   var k=cmd+JSON.stringify(val==null?null:val),now=Date.now();
   if(k===S.lastK&&now-S.lastT<300)return;
@@ -305,8 +346,9 @@ function send(cmd,val,after){
     if(r.status===401){lost401();return}
     if(r.ok){if(after)after();setTimeout(function(){if(S.busy[k]){delete S.busy[k];render()}},2500);return}
     delete S.busy[k];
-    note(r.status===403?"The booth hasn't allowed this from the pulpit.":r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
-  }).catch(function(){dl.done();delete S.busy[k];note(dl.late?"No answer from Hark. Check the screen before you try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
+    tell(r.status===403?"The booth hasn't allowed this from the pulpit.":r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
+  }).catch(function(){dl.done();delete S.busy[k];tell(dl.late?"No answer from Hark. Check the screen before you try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
+  function tell(m){if(fail){render();fail(m)}else note(m)}
 }
 function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
 
@@ -318,7 +360,8 @@ function render(){
   var a=document.activeElement,key=a&&a.dataset&&a.dataset.a?a.dataset.a+"|"+(a.dataset.id||""):"",sc=$(".scroll"),top=sc?sc.scrollTop:0;
   root.innerHTML=S.role==="operator"?operatorView():preacherView();
   sc=$(".scroll");if(sc)sc.scrollTop=top;
-  if(key){var els=document.querySelectorAll("[data-a]");for(var i=0;i<els.length;i++)if(els[i].dataset.a+"|"+(els[i].dataset.id||"")===key&&!els[i].disabled){els[i].focus();break}}
+  if(key){var els=document.querySelectorAll("#root [data-a]");for(var i=0;i<els.length;i++)if(els[i].dataset.a+"|"+(els[i].dataset.id||"")===key&&!els[i].disabled){els[i].focus();break}}
+  paintFind();
 }
 function renderRole(){
   var sn=S.snap,svc=sn&&sn.service?sn.service:"Hark",on=S.ok;
@@ -382,22 +425,24 @@ function preacherView(){
 function blankBtn(bl){return btn(bl?"sel sm":"out sm","blank",null,bl?"Show screens":"Blank screen",false,bl?"eye":"sq","blank",!bl)}
 function bigWait(){var st=stat();return '<div class="big"><b>'+(st==="offline"?"Can't reach Hark":"Connecting…")+'</b><span>'+(st==="offline"?"Check this phone's Wi-Fi or data.":"Waiting for Hark.")+'</span></div>'}
 function card(label,it,kind){
-  if(!it)return '<section class="card small"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
+  if(!it)return '<section class="card small'+(kind==="pv"?" pv":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
   var c=it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"";
-  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+'<em>'+c+'</em></div><h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+'</section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+'<em>'+c+'</em></div><h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+'</section>';
 }
 function operatorView(){
   var s=S.snap,h=topBar(true);
   if(!s)return h+bigWait();
   var bl=s.blanked,sc=s.schedule,items=sc&&sc.items||[],b="";
-  b+=heardCard(true);
+  var hc=heardCard(true);
+  b+=hc;
   b+=card(bl?"On screen · held behind Blank":"On screen",s.live,"live");
   b+=card("Preview",s.preview,"pv");
   var foot='<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("out n","next",null,"Next",bl,"r","next")+'</div>'+
    '<div class="row2">'+blankBtn(bl)+btn("go","show",null,"Show",bl||!s.can_show,"screen","show")+'</div>'+
    (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
-   (items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Service schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"");
-  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"");
+   '<div class="docks">'+(items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"")+
+   '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+(hc?" hh":"")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"");
 }
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
@@ -408,11 +453,150 @@ function sheet(items,bl){
   return h+'</div></div>';
 }
 
+/* ---------- search ---------- */
+/* The sheet sits outside #root, which render() rebuilds on every status, so the field keeps its focus and the keyboard stays up. */
+var F={open:false,tab:"songs",q:"",qs:"",st:"idle",rows:[],next:[],ver:"",seq:0,tm:0,tapped:[],note:"",err:"",items:[],last:""};
+function findHtml(){
+  return '<div class="back" data-a="fx"></div><div class="sheet find" role="dialog" aria-modal="true" aria-label="Search">'+
+  '<div class="grab"></div><header><div><h2>Search</h2><p id="fsub"></p></div><button data-a="fx" aria-label="Close search">'+ic("down")+'</button></header>'+
+  '<div class="frow"><div class="field">'+ic("search")+'<input id="qi" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="80" aria-label="Search">'+
+  '<button class="clr" id="qc" data-a="fclr" aria-label="Clear search" hidden>'+ic("x")+'</button></div>'+
+  '<button class="x2" data-a="fx" aria-label="Close search">'+ic("down")+'</button></div>'+
+  '<div class="tabs" role="tablist"><button role="tab" id="t-songs" data-a="ftab" data-id="songs">Songs</button><button role="tab" id="t-bible" data-a="ftab" data-id="bible">Bible</button></div>'+
+  '<div class="list" id="fr" aria-live="polite"></div></div>';
+}
+function openFind(){
+  if(F.open||S.role!=="operator")return;
+  F.open=true;S.sheet=S.menu=false;F.note="";F.last="";
+  var d=document.createElement("div");d.id="fnd";d.innerHTML=findHtml();document.body.appendChild(d);
+  root.inert=true;
+  var qi=$("#qi");qi.value=F.q;
+  qi.addEventListener("input",function(){
+    F.q=qi.value;F.note="";F.seq++;clearTimeout(F.tm);
+    if(!F.q.trim()){F.st="idle";F.rows=[];F.next=[];paintFind();return}
+    F.tm=setTimeout(runFind,200);paintFind();
+  });
+  qi.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();runFind();qi.blur()}});
+  fit();render();
+  if(F.q.trim())runFind();
+}
+function closeFind(){
+  if(!F.open)return;
+  F.open=false;F.seq++;clearTimeout(F.tm);
+  var d=$("#fnd");if(d)d.remove();
+  root.inert=false;
+  if(S.screen==="app"){render();var q=$('[data-a="find"]');if(q)q.focus()}
+}
+function fit(){
+  var sh=$("#fnd .sheet"),v=window.visualViewport;if(!sh||!v)return;
+  var tight=v.height<480,h=Math.round(v.height*(tight?.97:.82));
+  sh.classList.toggle("tight",tight);
+  sh.style.bottom=Math.max(0,Math.round(window.innerHeight-v.height-v.offsetTop))+"px";
+  sh.style.height=sh.style.maxHeight=h+"px";
+}
+function runFind(){
+  clearTimeout(F.tm);
+  var q=F.q.trim(),n=++F.seq;
+  if(!q){F.st="idle";F.rows=[];F.next=[];paintFind();return}
+  F.st="loading";F.err="";paintFind();
+  var dl=deadline(10000);
+  fetch("/api/v1/search?kind="+F.tab+"&q="+encodeURIComponent(q),{headers:hdrs(),cache:"no-store",signal:dl.signal}).then(function(r){
+    dl.done();
+    if(r.status===401){if(n===F.seq)lost401();return}
+    if(!r.ok)throw r.status;
+    return r.json().then(function(j){
+      if(n!==F.seq)return;
+      F.rows=j.results||[];F.next=j.next||[];F.ver=j.version||"";F.qs=q;F.st=F.rows.length?"ok":"none";paintFind();
+    });
+  }).catch(function(e){
+    dl.done();if(n!==F.seq)return;
+    F.st="failed";
+    F.err=typeof e==="number"?(e===403?"Only the operator view can search.":e===429?"Hark is busy with other searches. Try again.":"Hark couldn't look that up. Try again."):dl.late?"Hark didn't answer. Try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.";
+    paintFind();
+  });
+}
+/* What shows with an empty field: what this phone has put in Preview, then today's schedule. Nothing is kept past this visit. */
+function recents(){
+  var out=[],seen={},want=F.tab==="songs"?{song:1,hymn:1}:{verse:1},sc=S.snap&&S.snap.schedule;
+  F.tapped.forEach(function(t){if(want[t.kind]&&!seen[t.title]){seen[t.title]=1;out.push(t)}});
+  (sc&&sc.items||[]).forEach(function(x){if(want[x.kind]&&!seen[x.title]){seen[x.title]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:"In today's schedule"})}});
+  return out.slice(0,6);
+}
+function inPreview(e){
+  var s=S.snap,p=s&&s.preview;if(!p)return false;
+  if(e.act==="cue_item"){var its=s.schedule&&s.schedule.items||[];for(var i=0;i<its.length;i++)if(its[i].id===e.id)return its[i].state==="preview";return false}
+  if(e.kind==="verse"){var t=p.title||"";return p.kind==="verse"&&t.indexOf(e.title)===0&&!/^[\d–-]/.test(t.slice(e.title.length))}
+  return (p.kind==="song"||p.kind==="hymn")&&p.title===e.title;
+}
+function rowOf(e,dis,big){
+  var i=F.items.push(e)-1,pv=inPreview(e),busy=isBusy(e.act,e.id);
+  var tag=pv?'<span class="tag">In Preview</span>':"";
+  if(big&&e.kind==="verse"&&e.text)return '<button class="vc'+(pv?" prev":"")+(busy?" busy":"")+'" data-a="hit" data-id="'+i+'"'+(dis?" disabled":"")+'><span class="top2"><span class="ic">'+ic("book")+'</span><span class="t" style="flex:1;min-width:0"><b style="display:block;font-size:17px">'+esc(e.title)+'</b><small style="color:var(--dim);font-size:13px">'+esc(e.detail)+'</small></span>'+tag+'</span><p class="tx">'+esc(e.text)+'</p></button>';
+  return '<button class="item'+(pv?" prev":"")+(busy?" busy":"")+'" data-a="hit" data-id="'+i+'"'+(dis?" disabled":"")+'><span class="ic">'+ic(e.kind==="verse"?"book":"note")+'</span><span class="t"><b>'+esc(e.title)+'</b><small>'+esc(e.text&&e.kind==="verse"?e.text:e.detail)+'</small></span>'+tag+'</button>';
+}
+function hits(list,act){return list.map(function(h){return{act:act,id:h.id,kind:h.kind,title:h.title,detail:h.detail,text:h.text}})}
+function paintFind(){
+  if(!F.open||S.role!=="operator")return;
+  var bl=!!(S.snap&&S.snap.blanked),dis=bl||!S.ok,songs=F.tab==="songs",h="";
+  F.items=[];
+  if(F.note)h+='<p class="note" role="alert">'+esc(F.note)+'</p>';
+  var typed=!!F.q.trim();
+  if(!typed){
+    var rc=recents();
+    h+=rc.length?'<p class="lab">Recent</p>'+rc.map(function(e){return rowOf(e,dis)}).join(""):
+      '<p class="fmsg">'+(songs?"Type a song title, a hymn number or the first line.":"Type a book, chapter and verse, such as John 3:16.")+'</p>';
+  }else if(F.st==="failed"){
+    h+='<div class="fail" role="alert"><b>'+ic("warn")+'Search didn\'t work.</b><p>'+esc(F.err)+'</p><button class="btn sm" data-a="fretry">Try again</button></div>';
+  }else if(F.st==="none"&&F.qs){
+    h+='<p class="fmsg">'+(songs?"No songs match “"+esc(F.qs)+"”. Check the spelling or try the hymn number.":"No verse matches “"+esc(F.qs)+"”. Try a book, chapter and verse, such as John 3:16.")+'</p>';
+  }else if(!F.rows.length){
+    h+='<p class="fmsg">Searching…</p>';
+  }else if(songs){
+    h+='<p class="lab">'+F.rows.length+(F.rows.length===1?" song":" songs")+'</p>'+hits(F.rows,"cue_song").map(function(e){return rowOf(e,dis)}).join("");
+  }else{
+    h+='<p class="lab">Bible version: '+esc(F.ver||"Bible")+'</p>'+hits(F.rows,"cue_verse").map(function(e){return rowOf(e,dis,true)}).join("");
+    if(F.next.length)h+='<p class="lab" style="margin-top:14px">Next verses</p>'+hits(F.next,"cue_verse").map(function(e){return rowOf(e,dis)}).join("");
+  }
+  var qi=$("#qi"),fr=$("#fr");
+  qi.placeholder=songs?"Title, hymn number or first line":"Book, chapter and verse";
+  $("#qc").hidden=!F.q;
+  $("#fsub").textContent=bl?"Items wait while the screen is blanked.":"Tap a result to put it in Preview.";
+  ["songs","bible"].forEach(function(k){$("#t-"+k).setAttribute("aria-selected",F.tab===k?"true":"false")});
+  fr.classList.toggle("wait",F.st==="loading"&&typed&&F.rows.length>0);
+  if(h===F.last)return;
+  F.last=h;
+  var a=document.activeElement,keep=a&&a.dataset&&a.dataset.a==="hit"&&fr.contains(a)?a.dataset.id:null;
+  fr.innerHTML=h;
+  if(keep!==null){var b=fr.querySelector('[data-id="'+keep+'"]');if(b&&!b.disabled)b.focus()}
+}
+function cueHit(i){
+  var e=F.items[i];
+  if(!e||!S.ok||(S.snap&&S.snap.blanked))return;
+  F.note="";
+  send(e.act,e.id,function(){
+    if(e.act!=="cue_item"){F.tapped=[e].concat(F.tapped.filter(function(t){return t.id!==e.id})).slice(0,5)}
+    say(e.title+" is in Preview");paintFind();
+  },function(m){F.note=m;paintFind()});
+}
+function findClick(a,id){
+  if(a==="find"){openFind();return true}
+  if(!F.open)return false;
+  if(a==="fx")closeFind();
+  else if(a==="fclr"){F.q="";F.seq++;clearTimeout(F.tm);F.st="idle";F.rows=[];F.next=[];F.note="";paintFind();$("#qi").value="";$("#qi").focus()}
+  else if(a==="ftab"){if(F.tab!==id){F.tab=id;F.rows=[];F.next=[];F.st="idle";F.note="";F.seq++;clearTimeout(F.tm);if(F.q.trim())runFind();else paintFind()}}
+  else if(a==="fretry")runFind();
+  else if(a==="hit")cueHit(+id);
+  else return false;
+  return true;
+}
+if(window.visualViewport){window.visualViewport.addEventListener("resize",fit);window.visualViewport.addEventListener("scroll",fit)}
+
 /* ---------- events ---------- */
 document.addEventListener("click",function(e){
   var t=e.target.closest?e.target.closest("[data-a]"):null;
   if(!t){if(S.menu){S.menu=false;render()}return}
   var a=t.dataset.a,id=t.dataset.id;
+  if(findClick(a,id))return;
   if(a==="menu"){S.menu=!S.menu;render();return}
   if(S.menu){S.menu=false}
   if(a==="role"){S.role=id;S.lastRole=id;save();startStream();S.screen="app";wake();render()}
@@ -431,9 +615,10 @@ document.addEventListener("click",function(e){
 });
 document.addEventListener("keydown",function(e){
   var tg=e.target,tn=tg&&tg.tagName;
+  if(e.key==="Escape"&&F.open){closeFind();return}
   if(e.key==="Escape"&&(S.sheet||S.menu)){S.sheet=S.menu=false;render();return}
   if(S.screen!=="app"||!S.snap||!S.ok||e.ctrlKey||e.metaKey||e.altKey)return;
-  if(tn==="INPUT"||tn==="TEXTAREA"||S.sheet)return;
+  if(tn==="INPUT"||tn==="TEXTAREA"||S.sheet||F.open)return;
   var k=e.key,btnFocus=tn==="BUTTON",bl=S.snap.blanked;
   if(k==="ArrowRight"||k==="PageDown"||(k===" "&&!btnFocus)){e.preventDefault();if(!bl)send("next")}
   else if(k==="ArrowLeft"||k==="PageUp"){e.preventDefault();if(!bl)send("prev")}
