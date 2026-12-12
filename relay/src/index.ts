@@ -22,6 +22,9 @@ const HEX64_RE = /^[0-9a-f]{64}$/
 const CODE_RE = /^\d{6}$/
 const MAX_BODY = 4096
 const REPLY_TIMEOUT_MS = 10_000
+// A search goes over the link as typed, cut to this much. Hark cuts it again.
+const SEARCH_KIND_MAX = 16
+const SEARCH_Q_MAX = 200
 const HELLO_TIMEOUT_MS = 10_000
 const PING_MS = 15_000
 // How long phone streams wait for Hark to come back before they are ended.
@@ -155,7 +158,12 @@ export default {
       return pair(req, env)
     }
 
-    if (path === "/api/v1/status" || path === "/api/v1/events" || path === "/api/v1/control") {
+    if (
+      path === "/api/v1/status" ||
+      path === "/api/v1/events" ||
+      path === "/api/v1/control" ||
+      path === "/api/v1/search"
+    ) {
       const want = path === "/api/v1/control" ? "POST" : "GET"
       if (method !== want) return json({ error: "method_not_allowed" }, 405)
       const host = req.headers.get("x-hark-host") ?? ""
@@ -351,6 +359,7 @@ export class HostRoom extends DurableObject<Env> {
     if (badRole(req)) return json({ error: "wrong_role" }, 400)
     if (url.pathname === "/api/v1/status") return this.statusReply(roleOf(req))
     if (url.pathname === "/api/v1/events") return this.events(roleOf(req))
+    if (url.pathname === "/api/v1/search") return this.search(req, url, keyHash)
     return this.control(req, keyHash)
   }
 
@@ -588,6 +597,20 @@ export class HostRoom extends DurableObject<Env> {
     if (body instanceof Response) return body
     if (!sameText(keyHash, this.keyHash)) return json({ error: "wrong_key" }, 401)
     const r = await this.ask({ type: "control", role: roleOf(req), body, key_hash: keyHash })
+    if (!r)
+      return this.ws
+        ? json({ error: "hark_unreachable" }, 504)
+        : json({ error: "hark_offline" }, 503)
+    return json(r.body, r.status)
+  }
+
+  // Hark runs the lookup and decides who may ask, so a preacher's search comes
+  // back as Hark's own 403. Only the length is capped here, so a pasted page
+  // is not carried over the link.
+  private async search(req: Request, url: URL, keyHash: string): Promise<Response> {
+    const kind = (url.searchParams.get("kind") ?? "").slice(0, SEARCH_KIND_MAX)
+    const q = (url.searchParams.get("q") ?? "").slice(0, SEARCH_Q_MAX)
+    const r = await this.ask({ type: "search", role: roleOf(req), kind, q, key_hash: keyHash })
     if (!r)
       return this.ws
         ? json({ error: "hark_unreachable" }, 504)

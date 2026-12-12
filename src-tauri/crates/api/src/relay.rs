@@ -119,6 +119,17 @@ enum In {
         #[serde(default)]
         key_hash: Option<String>,
     },
+    /// A phone's search. `kind` and `q` are as the phone sent them.
+    Search {
+        id: u64,
+        role: Option<Role>,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        q: String,
+        #[serde(default)]
+        key_hash: Option<String>,
+    },
     Clients { preacher: u32, operator: u32 },
     Pong,
     #[serde(other)]
@@ -188,6 +199,25 @@ fn control_reply(hub: &Hub, gate: &Gate, key_hash: Option<&str>, role: Option<Ro
         status: 503,
         body: json!({ "success": false, "error": "Remote is off" }),
     })
+}
+
+/// The answer to a search request from the relay. It runs on its own task,
+/// so a slow lookup never holds up the link.
+async fn search_reply(
+    hub: Arc<Hub>,
+    gate: Gate,
+    key_hash: Option<String>,
+    role: Option<Role>,
+    kind: String,
+    q: String,
+) -> Reply {
+    if key_hash.as_deref() != Some(sha256_hex(&hub.key()).as_str()) {
+        return Reply { status: 401, body: json!({ "error": "wrong_key" }) };
+    }
+    if gate.run(|| ()).is_none() {
+        return Reply { status: 503, body: json!({ "success": false, "error": "Remote is off" }) };
+    }
+    hub.search(role, &kind, &q).await
 }
 
 fn pair_reply(hub: &Hub, gate: &Gate, code: &str, client: &str) -> Reply {
@@ -436,6 +466,8 @@ where
     // Codes asked for and not yet answered, by id. `None` is Hark's own ask.
     let mut waiting: HashMap<u64, Option<CodeReply>> = HashMap::new();
     let mut next_id = 1_u64;
+    // Searches that finished, to be sent from here, since only this loop owns `write`.
+    let (found_tx, mut found_rx) = mpsc::unbounded_channel::<(u64, Reply)>();
     // The code the relay last gave this link. A code on the watch that isn't
     // this one was made some other way and gets swapped for a relay code.
     let mut relay_code: Option<String> = None;
@@ -504,6 +536,13 @@ where
                         let reply = control_reply(hub, gate, key_hash.as_deref(), role, body);
                         send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
                     }
+                    Some(In::Search { id, role, kind, q, key_hash }) => {
+                        let (hub, gate, found_tx) = (hub.clone(), gate.clone(), found_tx.clone());
+                        tokio::spawn(async move {
+                            let reply = search_reply(hub, gate, key_hash, role, kind, q).await;
+                            let _ = found_tx.send((id, reply));
+                        });
+                    }
                     Some(In::Clients { preacher, operator }) => {
                         hub.set_relay_clients(ClientCounts { preacher, operator });
                     }
@@ -516,6 +555,9 @@ where
                 }
                 Some(Ok(_)) => {}
                 }
+            }
+            Some((id, reply)) = found_rx.recv() => {
+                send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
             }
             Ok(()) = status_rx.changed(), if ready => {
                 let text = status_message(&status_rx.borrow_and_update());
@@ -561,6 +603,7 @@ mod tests {
     use super::*;
     use crate::command::{CommandSink, Source};
     use crate::hub::{Notice, Notify};
+    use crate::search::{Found, Hit, HitKind, SearchError, SearchKind, SearchProvider, Searcher};
     use crate::status::new_shared_status;
     use std::sync::Mutex;
     use tokio::net::TcpListener;
@@ -653,6 +696,21 @@ mod tests {
             Some(In::Control { id: 6, role: None, body: json!({ "command": "hide" }), key_hash: Some("ab".into()) })
         );
         assert_eq!(parse_in(r#"{"type":"clients","preacher":1,"operator":2}"#), Some(In::Clients { preacher: 1, operator: 2 }));
+        assert_eq!(
+            parse_in(r#"{"type":"search","id":8,"role":"operator","kind":"songs","q":"100","key_hash":"ab"}"#),
+            Some(In::Search {
+                id: 8,
+                role: Some(Role::Operator),
+                kind: "songs".into(),
+                q: "100".into(),
+                key_hash: Some("ab".into())
+            })
+        );
+        // A search with nothing but an id still parses, and is then refused as a bad kind.
+        assert_eq!(
+            parse_in(r#"{"type":"search","id":9,"role":null}"#),
+            Some(In::Search { id: 9, role: None, kind: String::new(), q: String::new(), key_hash: None })
+        );
         assert_eq!(parse_in(r#"{"type":"from_the_future"}"#), Some(In::Unknown));
         assert_eq!(parse_in("not json"), None);
         assert_eq!(parse_in(r#"{"type":"pair","id":"x"}"#), None);
@@ -677,7 +735,7 @@ mod tests {
         let notices: Notices = Arc::default();
         let seen = notices.clone();
         let notify: Notify = Arc::new(move |n| seen.lock().unwrap().push(n));
-        (Hub::new("k".repeat(64), sink.clone(), new_shared_status(), notify), sink, notices)
+        (Hub::new("k".repeat(64), sink.clone(), new_shared_status(), notify, None), sink, notices)
     }
 
     async fn relay_listener() -> (TcpListener, String) {
@@ -847,6 +905,86 @@ mod tests {
         // Retiring it tells the relay to forget it.
         hub.retire_code();
         assert_eq!(next_json(&mut ws).await, json!({ "type": "code", "code": null }));
+        link.stop().await;
+    }
+
+    /// Answers one search, but only once the test lets it, so a lookup can be
+    /// held in flight while the link does other things.
+    struct Held {
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+        asked: Mutex<Vec<(SearchKind, String)>>,
+    }
+
+    impl SearchProvider for Held {
+        fn search(&self, kind: SearchKind, query: &str) -> Result<Found, SearchError> {
+            self.asked.lock().unwrap().push((kind, query.to_string()));
+            if query == "slow" {
+                self.release.lock().unwrap().recv().unwrap();
+            }
+            Ok(Found {
+                results: vec![Hit {
+                    id: "sda:100".into(),
+                    kind: HitKind::Hymn,
+                    title: query.to_string(),
+                    detail: "SDA Hymnal 100".into(),
+                    text: None,
+                }],
+                ..Found::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_over_the_link_is_answered_for_an_operator_and_refused_for_a_preacher() {
+        let (release, wait) = std::sync::mpsc::channel();
+        let provider = Arc::new(Held { release: Mutex::new(wait), asked: Mutex::default() });
+        let sink = Arc::new(Count::default());
+        let hub = Hub::new(
+            "k".repeat(64),
+            sink.clone(),
+            new_shared_status(),
+            Arc::new(|_| {}),
+            Some(Searcher(provider.clone())),
+        );
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = connected(&listener, &hub).await;
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+        until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
+        let key_hash = sha256_hex(&hub.key());
+
+        // The relay passes the role it knows; a preacher is refused before any lookup.
+        say(&mut ws, json!({ "type": "search", "id": 1, "role": "preacher", "kind": "songs", "q": "100", "key_hash": key_hash })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply").await;
+        assert_eq!((reply["id"].clone(), reply["status"].clone()), (json!(1), json!(403)));
+        assert_eq!(reply["body"], json!({ "success": false, "error": "not_allowed" }));
+        assert!(provider.asked.lock().unwrap().is_empty());
+
+        // A key Disconnect all has replaced, or none at all, is refused too.
+        say(&mut ws, json!({ "type": "search", "id": 2, "role": "operator", "kind": "songs", "q": "100", "key_hash": "old" })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 2).await;
+        assert_eq!((reply["status"].clone(), reply["body"].clone()), (json!(401), json!({ "error": "wrong_key" })));
+        say(&mut ws, json!({ "type": "search", "id": 3, "role": "operator", "kind": "songs", "q": "100" })).await;
+        assert_eq!(next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 3).await["status"], 401);
+        assert!(provider.asked.lock().unwrap().is_empty());
+
+        // An operator gets results.
+        say(&mut ws, json!({ "type": "search", "id": 4, "role": "operator", "kind": "songs", "q": "100", "key_hash": key_hash })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 4).await;
+        assert_eq!(reply["status"], 200);
+        assert_eq!(reply["body"]["results"][0]["id"], "sda:100");
+        assert_eq!(reply["body"]["kind"], "songs");
+
+        // A lookup that is still running doesn't hold up the link: a command
+        // sent after it is answered first, then the lookup's reply arrives.
+        say(&mut ws, json!({ "type": "search", "id": 5, "role": "operator", "kind": "songs", "q": "slow", "key_hash": key_hash })).await;
+        say(&mut ws, json!({ "type": "control", "id": 6, "role": "operator", "body": { "command": "next" }, "key_hash": key_hash })).await;
+        let first = next_until(&mut ws, |m| m["type"] == "reply").await;
+        assert_eq!((first["id"].clone(), first["status"].clone()), (json!(6), json!(200)));
+        release.send(()).unwrap();
+        let second = next_until(&mut ws, |m| m["type"] == "reply").await;
+        assert_eq!((second["id"].clone(), second["status"].clone()), (json!(5), json!(200)));
+
         link.stop().await;
     }
 
