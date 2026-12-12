@@ -2,11 +2,17 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
+import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
-import { disconnectAllPhones, newRemoteCode, startRemote, stopRemoteAgain } from "./remote"
+import {
+  chooseRemoteRole,
+  disconnectAllPhones,
+  newRemoteCode,
+  startRemote,
+  stopRemoteAgain,
+} from "./remote"
 import { NOT_RUNNING } from "./not-running"
 
 const mockInvoke = vi.fn()
@@ -1188,7 +1194,12 @@ describe("remote v2", () => {
       preacherCanShowHeard: false,
       preacherCanBlank: false,
     })
-    useRemoteStore.setState({ servers: SERVERS_OFF })
+    useRemoteStore.setState({
+      servers: SERVERS_OFF,
+      role: "preacher",
+      codes: NO_CODES,
+      codeHold: NO_HOLD,
+    })
     useRemoteStore.getState().clear()
     useSettingsDialogStore.setState({ isOpen: false, activeSection: "audio" })
     useBroadcastStore.setState({
@@ -1297,36 +1308,43 @@ describe("remote v2", () => {
         : base(cmd, ...rest),
     )
     const code = (digits: string) => ({ code: digits, expiresAt: Date.now() + 300_000 })
-    const announce = (c: unknown) => handlers.get("remote:code")!({ payload: c })
+    const announce = (c: unknown, role = "operator") =>
+      handlers.get("remote:code")!({ payload: { role, code: c } })
 
     // An automatic relay code lands while New code is out. The backend
     // announces New code's last, so that's the one Settings shows.
-    const pressed = newRemoteCode()
+    const pressed = newRemoteCode("operator")
     announce(code("111111"))
     announce(code("222222"))
     pending[0]!.resolve(code("222222"))
     await pressed
-    expect(useRemoteStore.getState().code?.code).toBe("222222")
+    expect(useRemoteStore.getState().codes.operator?.code).toBe("222222")
 
     // A reply on its own sets nothing.
-    const quiet = newRemoteCode()
+    const quiet = newRemoteCode("operator")
     pending[1]!.resolve(code("333333"))
     await quiet
-    expect(useRemoteStore.getState().code?.code).toBe("222222")
+    expect(useRemoteStore.getState().codes.operator?.code).toBe("222222")
 
     // A failure that a newer code overtook doesn't mark the code failed.
-    const failing = newRemoteCode()
+    const failing = newRemoteCode("operator")
     announce(code("444444"))
     pending[2]!.reject("busy")
     await failing
-    expect(useRemoteStore.getState()).toMatchObject({ code: { code: "444444" }, codeHold: null })
+    expect(useRemoteStore.getState()).toMatchObject({
+      codes: { operator: { code: "444444" } },
+      codeHold: { operator: null },
+    })
 
     // A retirement holds, and a late reply doesn't undo it.
-    const late = newRemoteCode()
-    handlers.get("remote:code_retired")!({ payload: null })
+    const late = newRemoteCode("operator")
+    handlers.get("remote:code_retired")!({ payload: { role: "operator" } })
     pending[3]!.resolve(code("555555"))
     await late
-    expect(useRemoteStore.getState()).toMatchObject({ code: null, codeHold: "guessing" })
+    expect(useRemoteStore.getState()).toMatchObject({
+      codes: { operator: null },
+      codeHold: { operator: "guessing" },
+    })
     stop()
   })
 
@@ -1340,7 +1358,8 @@ describe("remote v2", () => {
         : base(cmd, ...rest),
     )
     const code = (digits: string) => ({ code: digits, expiresAt: Date.now() + 300_000 })
-    const announce = (c: unknown) => handlers.get("remote:code")!({ payload: c })
+    const announce = (c: unknown) =>
+      handlers.get("remote:code")!({ payload: { role: "preacher", code: c } })
 
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
@@ -1355,7 +1374,7 @@ describe("remote v2", () => {
     announce(code("222222"))
     pending[1]!(code("222222"))
     await flush()
-    expect(useRemoteStore.getState().code?.code).toBe("222222")
+    expect(useRemoteStore.getState().codes.preacher?.code).toBe("222222")
     expect(pending).toHaveLength(2)
     useSettingsDialogStore.setState({ isOpen: false })
     stop()
@@ -1479,15 +1498,79 @@ describe("remote v2", () => {
     await flush()
     expect(calls("new_remote_code")).toHaveLength(1)
 
-    useRemoteStore.setState({ code: { code: "482917", expiresAt: Date.now() + 120_000 } })
+    expect(calls("new_remote_code")[0]).toEqual(["new_remote_code", { role: "preacher" }])
+
+    useRemoteStore.setState((s) => ({
+      codes: { ...s.codes, preacher: { code: "482917", expiresAt: Date.now() + 120_000 } },
+    }))
     await flush()
     // A code with time left is kept.
     expect(calls("new_remote_code")).toHaveLength(1)
 
     useSettingsDialogStore.setState({ isOpen: false })
-    useRemoteStore.setState({ code: null })
+    useRemoteStore.setState({ codes: { preacher: null, operator: null } })
     await flush()
     expect(calls("new_remote_code")).toHaveLength(1)
+    stop()
+  })
+
+  it("keeps a code for the role Settings shows, and starts on Preacher each time it opens", async () => {
+    const { stop } = await running()
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(useRemoteStore.getState().role).toBe("preacher")
+    expect(calls("new_remote_code")).toEqual([["new_remote_code", { role: "preacher" }]])
+
+    // Choosing Operator makes that role's code and leaves the Preacher one alone.
+    chooseRemoteRole("operator")
+    await flush()
+    expect(calls("new_remote_code")).toEqual([
+      ["new_remote_code", { role: "preacher" }],
+      ["new_remote_code", { role: "operator" }],
+    ])
+
+    // Closing and opening Settings starts on Preacher again.
+    useSettingsDialogStore.setState({ isOpen: false })
+    useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
+    await flush()
+    expect(useRemoteStore.getState().role).toBe("preacher")
+    useSettingsDialogStore.setState({ isOpen: false })
+    stop()
+  })
+
+  it("makes only the chosen role's code for New code and keeps the other's hold", async () => {
+    const { stop } = await running()
+    useRemoteStore.setState({ codeHold: { preacher: "guessing", operator: null } })
+    await newRemoteCode("operator")
+    expect(calls("new_remote_code")).toEqual([["new_remote_code", { role: "operator" }]])
+    expect(useRemoteStore.getState().codeHold).toEqual({ preacher: "guessing", operator: null })
+    stop()
+  })
+
+  it("keeps each role's phone link from the address", async () => {
+    const { stop } = await running()
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, ...rest: unknown[]) =>
+      cmd === "get_remote_address"
+        ? Promise.resolve({
+            ip: "192.168.1.20",
+            phoneUrl: "http://192.168.1.20:8080/#key=op&role=operator",
+            qrSvg: "<svg id='op'/>",
+            relayUrl: null,
+            preacher: {
+              phoneUrl: "http://192.168.1.20:8080/#key=pr&role=preacher",
+              qrSvg: "<svg id='pr'/>",
+              relayUrl: null,
+            },
+          })
+        : base(cmd, ...rest),
+    )
+    await disconnectAllPhones()
+    await flush()
+    expect(useRemoteStore.getState().servers).toMatchObject({
+      phoneUrl: "http://192.168.1.20:8080/#key=op&role=operator",
+      preacher: { phoneUrl: "http://192.168.1.20:8080/#key=pr&role=preacher" },
+    })
     stop()
   })
 
@@ -1495,14 +1578,30 @@ describe("remote v2", () => {
     const { stop } = await running()
     handlers.get("remote:clients")!({ payload: { preacher: 1, operator: 2 } })
     expect(useRemoteStore.getState().clients).toEqual({ preacher: 1, operator: 2 })
-    handlers.get("remote:code")!({ payload: { code: "123456", expiresAt: 5 } })
-    expect(useRemoteStore.getState().code).toEqual({ code: "123456", expiresAt: 5 })
-    handlers.get("remote:code")!({ payload: null })
-    expect(useRemoteStore.getState().code).toBeNull()
+    handlers.get("remote:code")!({
+      payload: { role: "preacher", code: { code: "123456", expiresAt: 5 } },
+    })
+    expect(useRemoteStore.getState().codes).toEqual({
+      preacher: { code: "123456", expiresAt: 5 },
+      operator: null,
+    })
+    handlers.get("remote:code")!({
+      payload: { role: "operator", code: { code: "654321", expiresAt: 6 } },
+    })
+    handlers.get("remote:code")!({ payload: { role: "preacher", code: null } })
+    expect(useRemoteStore.getState().codes).toEqual({
+      preacher: null,
+      operator: { code: "654321", expiresAt: 6 },
+    })
     handlers.get("remote:relay")!({ payload: { state: "failed", error: "no route" } })
     expect(useRemoteStore.getState().relay).toMatchObject({ state: "failed", error: "no route" })
-    handlers.get("remote:paired")!({ payload: null })
-    expect(island.get().notice?.id === "remote-paired").toBe(true)
+    handlers.get("remote:paired")!({ payload: { source: "lan", role: "preacher" } })
+    expect(island.get().notice).toMatchObject({
+      id: "remote-paired",
+      title: "A Preacher phone connected.",
+    })
+    handlers.get("remote:paired")!({ payload: { source: "relay", role: "operator" } })
+    expect(island.get().notice?.title).toBe("An Operator phone connected.")
     stop()
   })
 
@@ -1586,24 +1685,37 @@ describe("remote v2", () => {
     const { stop } = await running()
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
-    useRemoteStore.setState({ code: { code: "482917", expiresAt: Date.now() + 120_000 } })
+    const kept = { code: "654321", expiresAt: Date.now() + 120_000 }
+    useRemoteStore.setState({
+      codes: { preacher: { code: "482917", expiresAt: Date.now() + 120_000 }, operator: kept },
+    })
     await flush()
     const asked = calls("new_remote_code").length
 
-    handlers.get("remote:code_retired")!({ payload: null })
+    handlers.get("remote:code_retired")!({ payload: { role: "preacher" } })
     await flush()
-    expect(useRemoteStore.getState()).toMatchObject({ code: null, codeHold: "guessing" })
+    // Only the retired role's code goes. The other one stays.
+    expect(useRemoteStore.getState()).toMatchObject({
+      codes: { preacher: null, operator: kept },
+      codeHold: { preacher: "guessing", operator: null },
+    })
     expect(calls("new_remote_code")).toHaveLength(asked)
-    expect(island.get().notice?.id).toBe("remote-code-retired")
+    expect(island.get().notice).toMatchObject({
+      id: "remote-code-retired-preacher",
+      title: "Hark stopped the Preacher phone code",
+    })
 
     mockInvoke.mockImplementation((cmd: string) => {
       if (cmd !== "new_remote_code") return Promise.resolve(undefined)
       const made = { code: "111222", expiresAt: Date.now() + 300_000 }
-      handlers.get("remote:code")!({ payload: made })
+      handlers.get("remote:code")!({ payload: { role: "preacher", code: made } })
       return Promise.resolve(made)
     })
-    await newRemoteCode()
-    expect(useRemoteStore.getState()).toMatchObject({ code: { code: "111222" }, codeHold: null })
+    await newRemoteCode("preacher")
+    expect(useRemoteStore.getState()).toMatchObject({
+      codes: { preacher: { code: "111222" }, operator: kept },
+      codeHold: { preacher: null, operator: null },
+    })
     useSettingsDialogStore.setState({ isOpen: false })
     stop()
   })
@@ -1617,7 +1729,7 @@ describe("remote v2", () => {
     useSettingsDialogStore.setState({ isOpen: true, activeSection: "remote" })
     await flush()
     await flush()
-    expect(useRemoteStore.getState().codeHold).toBe("failed")
+    expect(useRemoteStore.getState().codeHold).toEqual({ preacher: "failed", operator: null })
     // It doesn't keep asking on its own.
     const asked = calls("new_remote_code").length
     useRemoteStore.setState({ clients: { preacher: 0, operator: 0 } })

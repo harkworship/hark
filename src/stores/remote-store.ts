@@ -12,7 +12,7 @@ export interface RemoteLogEntry {
   reason?: string
 }
 
-/** Phones with an open event stream, by the role they chose. */
+/** Phones with an open event stream, by the role their code gave them. */
 export interface RemoteClients {
   preacher: number
   operator: number
@@ -24,6 +24,18 @@ export interface RemoteCode {
   expiresAt: number
 }
 
+/** What a phone may do. Each role has its own code and its own key. */
+export type RemoteRole = "preacher" | "operator"
+
+export const REMOTE_ROLES: readonly RemoteRole[] = ["preacher", "operator"]
+
+export interface ByRole<T> {
+  preacher: T
+  operator: T
+}
+
+export type CodeHold = "guessing" | "failed" | null
+
 export type RelayState = "off" | "connecting" | "connected" | "failed"
 
 export interface RelayStatus {
@@ -32,6 +44,13 @@ export interface RelayStatus {
 }
 
 const LOG_LIMIT = 50
+
+/** A phone link for one role: on this network, through the relay, and as a QR code. */
+export interface PhoneLink {
+  phoneUrl: string | null
+  relayUrl: string | null
+  qrSvg: string | null
+}
 
 /** The phone (HTTP) and control pad (OSC) servers, as Settings shows them. */
 export interface RemoteServers {
@@ -49,6 +68,8 @@ export interface RemoteServers {
   ip: string | null
   phoneUrl: string | null
   qrSvg: string | null
+  /** The same link and QR for a Preacher phone. The flat ones above are for Operator. */
+  preacher: PhoneLink | null
   /** The phone server runs and its link is still being read. */
   finding: boolean
   /** The control pad server is being started or stopped. */
@@ -75,6 +96,7 @@ export const SERVERS_OFF: RemoteServers = {
   ip: null,
   phoneUrl: null,
   qrSvg: null,
+  preacher: null,
   finding: false,
   oscBusy: false,
   oscPort: null,
@@ -90,13 +112,15 @@ interface RemoteState {
   /** Newest first. */
   log: RemoteLogEntry[]
   clients: RemoteClients
-  code: RemoteCode | null
+  /** The role whose code and QR Settings shows. It is Preacher each time the section opens. */
+  role: RemoteRole
+  codes: ByRole<RemoteCode | null>
   /**
-   * Why Hark stopped making codes on its own: "guessing" after a code was
+   * Why Hark stopped making a role's code on its own: "guessing" after it was
    * retired for too many wrong tries, "failed" when making one failed. New
    * code clears it.
    */
-  codeHold: "guessing" | "failed" | null
+  codeHold: ByRole<CodeHold>
   relay: RelayStatus
   record: (entry: Omit<RemoteLogEntry, "id" | "time">) => void
   clear: () => void
@@ -104,6 +128,8 @@ interface RemoteState {
 
 export const NO_CLIENTS: RemoteClients = { preacher: 0, operator: 0 }
 export const RELAY_OFF: RelayStatus = { state: "off" }
+export const NO_CODES: ByRole<RemoteCode | null> = { preacher: null, operator: null }
+export const NO_HOLD: ByRole<CodeHold> = { preacher: null, operator: null }
 
 let nextId = 0
 
@@ -111,8 +137,9 @@ export const useRemoteStore = create<RemoteState>((set) => ({
   servers: SERVERS_OFF,
   log: [],
   clients: NO_CLIENTS,
-  code: null,
-  codeHold: null,
+  role: "preacher",
+  codes: NO_CODES,
+  codeHold: NO_HOLD,
   relay: RELAY_OFF,
   record: (entry) =>
     set((s) => ({

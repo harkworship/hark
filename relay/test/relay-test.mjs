@@ -18,14 +18,17 @@ function check(name, ok, extra = "") {
 
 const H = randomBytes(16).toString("hex")
 const TOKEN = randomBytes(32).toString("hex")
-const KEY = randomBytes(32).toString("hex")
-let CODE = "" // the relay makes it, see askCode
+const KEY = randomBytes(32).toString("hex") // the operator's key
+const PKEY = randomBytes(32).toString("hex") // the preacher's key
+let CODE = "" // the operator's code. The relay makes it, see askCode
+let PCODE = "" // the preacher's code
+let LIAR = "" // a preacher code that Hark answers with a preacher key but the word "operator"
 const snap = (role, n) => ({ role, service: "Sunday", n })
 
 // ---- fake Hark
 const got = []
 const waiters = []
-function connectHark(host, token, keyHash) {
+function connectHark(host, token, keyHash, preacherKeyHash) {
   const ws = new WebSocket(`${BASE.replace("http", "ws")}/host?host=${host}`)
   ws.addEventListener("message", (e) => {
     const m = JSON.parse(e.data)
@@ -36,12 +39,20 @@ function connectHark(host, token, keyHash) {
         w.resolve(m)
       }
     if (m.type === "pair") {
+      const body =
+        m.code === CODE
+          ? { key: KEY, role: "operator" }
+          : m.code === PCODE
+            ? { key: PKEY, role: "preacher" }
+            : m.code === LIAR
+              ? { key: PKEY, role: "operator" }
+              : null
       ws.send(
         JSON.stringify({
           type: "reply",
           id: m.id,
-          status: m.code === CODE ? 200 : 401,
-          body: m.code === CODE ? { key: KEY } : { error: "wrong_code" },
+          status: body ? 200 : 401,
+          body: body ?? { error: "wrong_code" },
         }),
       )
     }
@@ -63,7 +74,16 @@ function connectHark(host, token, keyHash) {
     ws,
     opened,
     closed,
-    hello: () => ws.send(JSON.stringify({ type: "hello", host, token, key_hash: keyHash })),
+    hello: () =>
+      ws.send(
+        JSON.stringify({
+          type: "hello",
+          host,
+          token,
+          key_hash: keyHash,
+          ...(preacherKeyHash ? { preacher_key_hash: preacherKeyHash } : {}),
+        }),
+      ),
   }
 }
 function waitFor(test, ms = 3000) {
@@ -77,8 +97,9 @@ function waitFor(test, ms = 3000) {
 }
 
 // Ask the relay for a code, as the real Hark does. Returns the whole reply.
+// With no role the message has none, as an older Hark's has.
 let askId = 1
-function askCode(ws, ms = 3000) {
+function askCode(ws, role, ms = 3000) {
   const id = askId++
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("no code reply")), ms)
@@ -91,7 +112,7 @@ function askCode(ws, ms = 3000) {
       }
     }
     ws.addEventListener("message", on)
-    ws.send(JSON.stringify({ type: "new_code", id }))
+    ws.send(JSON.stringify({ type: "new_code", id, ...(role ? { role } : {}) }))
   })
 }
 
@@ -101,9 +122,9 @@ async function post(path, body, headers = {}) {
   const r = await fetch(BASE + path, { method: "POST", headers, body: JSON.stringify(body) })
   return [r.status, await r.json().catch(() => null)]
 }
-async function openEvents(role) {
+async function openEvents(role, key = KEY) {
   const r = await fetch(BASE + "/api/v1/events", {
-    headers: hdr(role ? { "x-hark-role": role } : {}),
+    headers: hdr({ "x-hark-key": key, ...(role ? { "x-hark-role": role } : {}) }),
   })
   const reader = r.body.getReader()
   const dec = new TextDecoder()
@@ -146,7 +167,7 @@ async function main() {
   check("status before host connects -> 503 hark_offline", s === 503 && b.error === "hark_offline")
 
   // host connects
-  const hark = connectHark(H, TOKEN, sha(KEY))
+  const hark = connectHark(H, TOKEN, sha(KEY), sha(PKEY))
   await hark.opened
   hark.hello()
   await waitFor((m) => m.type === "ready")
@@ -166,6 +187,50 @@ async function main() {
     /^\d{6}$/.test(made.code) && made.ttl_ms > 0 && made.ttl_ms <= 600000 && made.id === askId - 1,
     JSON.stringify(made),
   )
+  check("new_code with no role is the operator's, and says so", made.role === "operator")
+
+  // Two roles, two codes. Each new_code replaces only its own role's code.
+  const madeP = await askCode(hark.ws, "preacher")
+  PCODE = madeP.code
+  check(
+    "new_code for the preacher -> its own code, role echoed",
+    /^\d{6}$/.test(PCODE) && PCODE !== CODE && madeP.role === "preacher",
+    JSON.stringify(madeP),
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: PCODE }, { "cf-connecting-ip": "203.0.113.20" })
+  check(
+    "the preacher code pairs with the preacher key and says preacher",
+    s === 200 && b.key === PKEY && b.role === "preacher" && b.host === H,
+    JSON.stringify(b).slice(0, 80),
+  )
+  ;[s, b] = await post("/api/v1/pair", { code: CODE }, { "cf-connecting-ip": "203.0.113.20" })
+  check(
+    "the operator code still pairs after the preacher's was made",
+    s === 200 && b.key === KEY && b.role === "operator",
+    JSON.stringify(b).slice(0, 80),
+  )
+  const madeP2 = await askCode(hark.ws, "preacher")
+  ;[s] = await post("/api/v1/pair", { code: PCODE }, { "cf-connecting-ip": "203.0.113.21" })
+  check("a second preacher code replaces the first (old one 401)", s === 401 && madeP2.code !== PCODE)
+  ;[s] = await post("/api/v1/pair", { code: CODE }, { "cf-connecting-ip": "203.0.113.21" })
+  check("... and leaves the operator's code alone", s === 200)
+  PCODE = madeP2.code
+  // Hark names the wrong role for a key, and the key wins.
+  const madeL = await askCode(hark.ws, "preacher")
+  LIAR = madeL.code
+  ;[s, b] = await post("/api/v1/pair", { code: LIAR }, { "cf-connecting-ip": "203.0.113.22" })
+  check(
+    "the key decides the role: a preacher key Hark calls operator pairs as preacher",
+    s === 200 && b.key === PKEY && b.role === "preacher",
+    JSON.stringify(b).slice(0, 80),
+  )
+  PCODE = LIAR
+  hark.ws.send(JSON.stringify({ type: "code", role: "preacher", code: null }))
+  await sleep(300)
+  ;[s] = await post("/api/v1/pair", { code: PCODE }, { "cf-connecting-ip": "203.0.113.23" })
+  check("code null for the preacher clears only the preacher's code", s === 401)
+  ;[s] = await post("/api/v1/pair", { code: CODE }, { "cf-connecting-ip": "203.0.113.23" })
+  check("... the operator's still pairs", s === 200)
   await sleep(300)
   check(
     "ping -> pong",
@@ -211,7 +276,7 @@ async function main() {
     s === 401 && third.code !== second.code,
   )
   // null clears.
-  hark2.ws.send(JSON.stringify({ type: "code", code: null }))
+  hark2.ws.send(JSON.stringify({ type: "code", role: "operator", code: null }))
   await sleep(300)
   ;[s] = await post("/api/v1/pair", { code: third.code }, { "cf-connecting-ip": "203.0.113.9" })
   check(
@@ -233,8 +298,8 @@ async function main() {
   check("pair wrong code -> 401 wrong_code", s === 401 && b.error === "wrong_code")
   ;[s, b] = await post("/api/v1/pair", { code: CODE }, phoneHdr)
   check(
-    "pair right code -> 200 {key, host}",
-    s === 200 && b.key === KEY && b.host === H,
+    "pair right code -> 200 {key, role, host}",
+    s === 200 && b.key === KEY && b.role === "operator" && b.host === H,
     JSON.stringify(b).slice(0, 40),
   )
   const pairMsg = got.find((m) => m.type === "pair" && m.code === CODE)
@@ -263,8 +328,50 @@ async function main() {
   b = await r.json()
   check("status no role -> operator snapshot", b.role === "operator")
 
-  // events
-  const ev = await openEvents("preacher")
+  // The preacher key is a preacher whatever the header says, and a script's
+  // operator key with no header is told apart from a phone.
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr({ "x-hark-key": PKEY }) })
+  b = await r.json()
+  check("preacher key, no role -> preacher snapshot", r.status === 200 && b.role === "preacher")
+  r = await fetch(BASE + "/api/v1/status", {
+    headers: hdr({ "x-hark-key": PKEY, "x-hark-role": "operator" }),
+  })
+  b = await r.json()
+  check(
+    "preacher key claiming operator still gets the preacher snapshot",
+    r.status === 200 && b.role === "preacher",
+    JSON.stringify(b),
+  )
+  r = await fetch(BASE + "/api/v1/status", {
+    headers: hdr({ "x-hark-key": PKEY, "x-hark-role": "admin" }),
+  })
+  check("preacher key with a role that isn't one -> 400 wrong_role", r.status === 400)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr({ "x-hark-key": "2".repeat(64) }) })
+  check("a key that is neither -> 401", r.status === 401)
+  let sent = got.filter((m) => m.type === "control").length
+  ;[s] = await post(
+    "/api/v1/control",
+    { command: "show" },
+    hdr({ "x-hark-key": PKEY, "x-hark-role": "operator" }),
+  )
+  let ctl2 = got.filter((m) => m.type === "control")[sent]
+  check(
+    "control with the preacher key claiming operator reaches Hark as a preacher",
+    s === 200 && ctl2?.role === "preacher" && ctl2.key_hash === sha(PKEY),
+    JSON.stringify(ctl2),
+  )
+  sent = got.filter((m) => m.type === "control").length
+  await post("/api/v1/control", { command: "next" }, hdr())
+  await post("/api/v1/control", { command: "next" }, hdr({ "x-hark-role": "operator" }))
+  const [asScript, asPhone] = got.filter((m) => m.type === "control").slice(sent)
+  check(
+    "operator key: no role is a script (null), a role is kept",
+    asScript?.role === null && asScript.key_hash === sha(KEY) && asPhone?.role === "operator",
+    JSON.stringify([asScript, asPhone]),
+  )
+
+  // events. This stream is the preacher key's, with no role header.
+  const ev = await openEvents(null, PKEY)
   check(
     "events content type",
     ev.r.headers.get("content-type") === "text/event-stream" &&
@@ -317,7 +424,9 @@ async function main() {
   // control
   ;[s, b] = await post("/api/v1/control", { command: "next" }, hdr({ "x-hark-role": "preacher" }))
   check("control round trip", s === 200 && b.success === true)
-  const ctl = got.find((m) => m.type === "control")
+  const ctl = got.find(
+    (m) => m.type === "control" && m.body.command === "next" && m.role === "preacher",
+  )
   check(
     "Hark saw control with role and body",
     ctl?.role === "preacher" && ctl.body.command === "next" && ctl.key_hash === sha(KEY),
@@ -359,7 +468,7 @@ async function main() {
   )
   ;[s, b] = await post("/api/v1/pair", { code: CODE }, phoneHdr)
   check("host closed -> its code is gone (401)", s === 401)
-  const back = connectHark(H, TOKEN, sha(KEY))
+  const back = connectHark(H, TOKEN, sha(KEY), sha(PKEY))
   await back.opened
   back.hello()
   await sleep(500)
@@ -380,6 +489,8 @@ async function main() {
   check("key message ends the event stream", ended)
   r = await fetch(BASE + "/api/v1/status", { headers: hdr() })
   check("old key now 401", r.status === 401)
+  r = await fetch(BASE + "/api/v1/status", { headers: hdr({ "x-hark-key": PKEY }) })
+  check("a key message with no preacher hash leaves no preacher key (401)", r.status === 401)
 
   // A command whose body is still arriving when the key changes is refused,
   // and Hark never sees it.

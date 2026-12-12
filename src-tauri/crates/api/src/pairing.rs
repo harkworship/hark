@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::command::{ByRole, Role};
+
 /// How long a code works.
 pub const CODE_LIFE: Duration = Duration::from_mins(5);
 /// Wrong codes from one address before it is locked out.
@@ -25,10 +27,11 @@ pub struct CodeInfo {
 /// What one try at pairing came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Attempt {
-    Paired,
+    /// The code was this role's.
+    Paired(Role),
     /// Wrong, or the code has run out, which looks the same to the phone.
-    /// `retired` is set when this miss used up the code's tries.
-    Wrong { retired: bool },
+    /// `retired` names the codes whose tries this miss used up.
+    Wrong { retired: ByRole<bool> },
     TooMany { retry_after: u64 },
 }
 
@@ -39,17 +42,22 @@ struct Active {
 }
 
 #[derive(Default)]
+struct Slot {
+    active: Option<Active>,
+    last: Option<String>,
+}
+
+#[derive(Default)]
 struct Address {
     fails: u32,
     locked_until: Option<Instant>,
 }
 
-/// The current code and the pairing limits. Pure state with the clock passed
-/// in, so the rules can be tested without waiting.
+/// The two codes, one for each role, and the pairing limits they share. Pure
+/// state with the clock passed in, so the rules can be tested without waiting.
 #[derive(Default)]
 pub struct CodeStore {
-    active: Option<Active>,
-    last: Option<String>,
+    slots: ByRole<Slot>,
     addresses: HashMap<String, Address>,
 }
 
@@ -58,59 +66,69 @@ impl CodeStore {
         Self::default()
     }
 
-    /// Make a new code from the system's random source, replacing any current one.
-    pub fn issue(&mut self, now: Instant, unix_ms: u64) -> CodeInfo {
-        self.issue_from(now, unix_ms, random_code)
+    /// Make a new code for `role` from the system's random source, replacing
+    /// that role's current one.
+    pub fn issue(&mut self, role: Role, now: Instant, unix_ms: u64) -> CodeInfo {
+        self.issue_from(role, now, unix_ms, random_code)
     }
 
     /// Like `issue`, with the digits from `generate`. A code equal to the
-    /// previous one is never used.
+    /// role's previous one, or to the other role's working one, is never used.
     pub fn issue_from(
         &mut self,
+        role: Role,
         now: Instant,
         unix_ms: u64,
         mut generate: impl FnMut() -> String,
     ) -> CodeInfo {
         let mut code = generate();
         for _ in 0..16 {
-            if self.last.as_deref() != Some(code.as_str()) {
+            if !self.taken(role, &code, now) {
                 break;
             }
             code = generate();
         }
-        if self.last.as_deref() == Some(code.as_str()) {
+        while self.taken(role, &code, now) {
             code = next_after(&code);
         }
         let info = CodeInfo {
             code: code.clone(),
             expires_at: unix_ms + u64::try_from(CODE_LIFE.as_millis()).unwrap_or(0),
         };
-        self.last = Some(code);
-        self.active = Some(Active { info: info.clone(), expires: now + CODE_LIFE, failures: 0 });
+        let slot = self.slots.get_mut(role);
+        slot.last = Some(code);
+        slot.active = Some(Active { info: info.clone(), expires: now + CODE_LIFE, failures: 0 });
         info
+    }
+
+    fn taken(&self, role: Role, code: &str, now: Instant) -> bool {
+        let other = self.slots.get(role.other()).active.as_ref().filter(|a| now < a.expires);
+        self.slots.get(role).last.as_deref() == Some(code) || other.is_some_and(|a| a.info.code == code)
     }
 
     /// Use a code someone else chose, such as the relay. Tries start again at
     /// zero. It lasts until `expires_unix_ms`, never longer than a local code.
-    pub fn install(&mut self, code: String, now: Instant, unix_ms: u64, expires_unix_ms: u64) -> CodeInfo {
+    pub fn install(&mut self, role: Role, code: String, now: Instant, unix_ms: u64, expires_unix_ms: u64) -> CodeInfo {
         let life = Duration::from_millis(expires_unix_ms.saturating_sub(unix_ms)).min(CODE_LIFE);
         let info = CodeInfo { code: code.clone(), expires_at: unix_ms + u64::try_from(life.as_millis()).unwrap_or(0) };
-        self.last = Some(code);
-        self.active = Some(Active { info: info.clone(), expires: now + life, failures: 0 });
+        let slot = self.slots.get_mut(role);
+        slot.last = Some(code);
+        slot.active = Some(Active { info: info.clone(), expires: now + life, failures: 0 });
         info
     }
 
-    /// Drop the code. Returns whether there was one.
-    pub fn retire(&mut self) -> bool {
-        self.active.take().is_some()
+    /// Drop `role`'s code. Returns whether there was one.
+    pub fn retire(&mut self, role: Role) -> bool {
+        self.slots.get_mut(role).active.take().is_some()
     }
 
-    /// The code, while it still works.
-    pub fn current(&self, now: Instant) -> Option<&CodeInfo> {
-        self.active.as_ref().filter(|a| now < a.expires).map(|a| &a.info)
+    /// `role`'s code, while it still works.
+    pub fn current(&self, role: Role, now: Instant) -> Option<&CodeInfo> {
+        self.slots.get(role).active.as_ref().filter(|a| now < a.expires).map(|a| &a.info)
     }
 
-    /// One try with `given` from `address`.
+    /// One try with `given` from `address`. A wrong try counts against the
+    /// address and against both codes.
     pub fn attempt(&mut self, now: Instant, address: &str, given: &str) -> Attempt {
         if self.addresses.len() >= MAX_ADDRESSES && !self.addresses.contains_key(address) {
             self.addresses.retain(|_, a| a.locked_until.is_some_and(|until| until > now));
@@ -126,10 +144,21 @@ impl CodeStore {
             *entry = Address::default();
         }
 
-        let hit = self.active.as_ref().is_some_and(|a| now < a.expires && same_digits(&a.info.code, given));
-        if hit {
+        // Both codes are always compared, so the time taken doesn't say which one is live.
+        let matches = |slot: &Slot| {
+            slot.active.as_ref().is_some_and(|a| now < a.expires && same_digits(&a.info.code, given))
+        };
+        let (preacher, operator) = (matches(&self.slots.preacher), matches(&self.slots.operator));
+        let paired = if preacher {
+            Some(Role::Preacher)
+        } else if operator {
+            Some(Role::Operator)
+        } else {
+            None
+        };
+        if let Some(role) = paired {
             self.addresses.remove(address);
-            return Attempt::Paired;
+            return Attempt::Paired(role);
         }
 
         entry.fails += 1;
@@ -137,12 +166,15 @@ impl CodeStore {
             entry.fails = 0;
             entry.locked_until = Some(now + LOCKOUT);
         }
-        let mut retired = false;
-        if let Some(active) = self.active.as_mut().filter(|a| now < a.expires) {
-            active.failures += 1;
-            if active.failures >= CODE_FAILS {
-                self.active = None;
-                retired = true;
+        let mut retired = ByRole::default();
+        for role in Role::BOTH {
+            let slot = self.slots.get_mut(role);
+            if let Some(active) = slot.active.as_mut().filter(|a| now < a.expires) {
+                active.failures += 1;
+                if active.failures >= CODE_FAILS {
+                    slot.active = None;
+                    *retired.get_mut(role) = true;
+                }
             }
         }
         Attempt::Wrong { retired }
@@ -172,11 +204,17 @@ mod tests {
     use super::*;
 
     const T0: Duration = Duration::from_secs(1);
+    const OP: Role = Role::Operator;
+    const PR: Role = Role::Preacher;
 
     fn store_with(code: &str, now: Instant) -> CodeStore {
         let mut store = CodeStore::new();
-        store.issue_from(now, 1_000, || code.to_string());
+        store.issue_from(OP, now, 1_000, || code.to_string());
         store
+    }
+
+    fn wrong() -> Attempt {
+        Attempt::Wrong { retired: ByRole::default() }
     }
 
     #[test]
@@ -195,14 +233,14 @@ mod tests {
         let now = Instant::now();
         let mut store = store_with("123456", now);
         let mut answers = ["123456", "123456", "654321"].into_iter();
-        let info = store.issue_from(now, 0, || answers.next().unwrap().to_string());
+        let info = store.issue_from(OP, now, 0, || answers.next().unwrap().to_string());
         assert_eq!(info.code, "654321");
         // A generator stuck on the old value still gets a different one.
-        let info = store.issue_from(now, 0, || "654321".to_string());
+        let info = store.issue_from(OP, now, 0, || "654321".to_string());
         assert_eq!(info.code, "654322");
         // Even a retired code can't come straight back.
-        store.retire();
-        let info = store.issue_from(now, 0, || "654322".to_string());
+        store.retire(OP);
+        let info = store.issue_from(OP, now, 0, || "654322".to_string());
         assert_eq!(info.code, "654323");
     }
 
@@ -210,13 +248,13 @@ mod tests {
     fn a_code_works_for_many_phones_until_it_expires() {
         let now = Instant::now();
         let mut store = store_with("000123", now);
-        assert_eq!(store.attempt(now, "10.0.0.1", "000123"), Attempt::Paired);
-        assert_eq!(store.attempt(now + T0, "10.0.0.2", "000123"), Attempt::Paired);
+        assert_eq!(store.attempt(now, "10.0.0.1", "000123"), Attempt::Paired(OP));
+        assert_eq!(store.attempt(now + T0, "10.0.0.2", "000123"), Attempt::Paired(OP));
         let almost = now + CODE_LIFE.checked_sub(T0).unwrap();
-        assert_eq!(store.attempt(almost, "10.0.0.3", "000123"), Attempt::Paired);
-        assert_eq!(store.attempt(now + CODE_LIFE, "10.0.0.4", "000123"), Attempt::Wrong { retired: false });
-        assert!(store.current(now + CODE_LIFE).is_none());
-        assert!(store.current(almost).is_some());
+        assert_eq!(store.attempt(almost, "10.0.0.3", "000123"), Attempt::Paired(OP));
+        assert_eq!(store.attempt(now + CODE_LIFE, "10.0.0.4", "000123"), wrong());
+        assert!(store.current(OP, now + CODE_LIFE).is_none());
+        assert!(store.current(OP, almost).is_some());
     }
 
     #[test]
@@ -226,19 +264,19 @@ mod tests {
         for _ in 0..3 {
             store.attempt(now, "a", "000000");
         }
-        let info = store.install("222222".into(), now, 1_000, 1_000 + 60_000);
+        let info = store.install(OP, "222222".into(), now, 1_000, 1_000 + 60_000);
         assert_eq!(info.expires_at, 61_000);
-        assert_eq!(store.attempt(now, "b", "222222"), Attempt::Paired);
-        assert_eq!(store.attempt(now, "b", "111111"), Attempt::Wrong { retired: false });
-        let long = store.install("333333".into(), now, 1_000, 1_000 + 3_600_000);
+        assert_eq!(store.attempt(now, "b", "222222"), Attempt::Paired(OP));
+        assert_eq!(store.attempt(now, "b", "111111"), wrong());
+        let long = store.install(OP, "333333".into(), now, 1_000, 1_000 + 3_600_000);
         assert_eq!(long.expires_at, 1_000 + 300_000);
-        assert!(store.current(now + CODE_LIFE).is_none());
+        assert!(store.current(OP, now + CODE_LIFE).is_none());
     }
 
     #[test]
     fn expiry_time_is_in_unix_ms() {
         let mut store = CodeStore::new();
-        let info = store.issue(Instant::now(), 1_700_000_000_000);
+        let info = store.issue(PR, Instant::now(), 1_700_000_000_000);
         assert_eq!(info.expires_at, 1_700_000_300_000);
     }
 
@@ -246,14 +284,14 @@ mod tests {
     fn wrong_and_expired_look_the_same_and_no_code_is_wrong() {
         let now = Instant::now();
         let mut store = store_with("111111", now);
-        let wrong = store.attempt(now, "a", "222222");
+        let miss = store.attempt(now, "a", "222222");
         let expired = store.attempt(now + CODE_LIFE + T0, "b", "111111");
-        assert_eq!(wrong, expired);
+        assert_eq!(miss, expired);
         let mut none = CodeStore::new();
-        assert_eq!(none.attempt(now, "a", "111111"), wrong);
+        assert_eq!(none.attempt(now, "a", "111111"), miss);
         // A short or long guess is just wrong.
-        assert_eq!(store.attempt(now, "c", "11111"), wrong);
-        assert_eq!(store.attempt(now, "c", "1111111"), wrong);
+        assert_eq!(store.attempt(now, "c", "11111"), miss);
+        assert_eq!(store.attempt(now, "c", "1111111"), miss);
     }
 
     #[test]
@@ -261,14 +299,14 @@ mod tests {
         let now = Instant::now();
         let mut store = store_with("111111", now);
         for _ in 0..5 {
-            assert_eq!(store.attempt(now, "a", "000000"), Attempt::Wrong { retired: false });
+            assert_eq!(store.attempt(now, "a", "000000"), wrong());
         }
         // Even the right code waits out the lockout.
         assert_eq!(store.attempt(now + T0, "a", "111111"), Attempt::TooMany { retry_after: 60 });
         assert_eq!(store.attempt(now, "a", "111111"), Attempt::TooMany { retry_after: 61 });
         // Another address is not affected.
-        assert_eq!(store.attempt(now + T0, "b", "111111"), Attempt::Paired);
-        assert_eq!(store.attempt(now + LOCKOUT, "a", "111111"), Attempt::Paired);
+        assert_eq!(store.attempt(now + T0, "b", "111111"), Attempt::Paired(OP));
+        assert_eq!(store.attempt(now + LOCKOUT, "a", "111111"), Attempt::Paired(OP));
     }
 
     #[test]
@@ -278,9 +316,9 @@ mod tests {
         for _ in 0..4 {
             store.attempt(now, "a", "000000");
         }
-        assert_eq!(store.attempt(now, "a", "111111"), Attempt::Paired);
+        assert_eq!(store.attempt(now, "a", "111111"), Attempt::Paired(OP));
         for _ in 0..4 {
-            assert_eq!(store.attempt(now, "a", "000000"), Attempt::Wrong { retired: false });
+            assert_eq!(store.attempt(now, "a", "000000"), wrong());
         }
     }
 
@@ -288,15 +326,15 @@ mod tests {
     fn twenty_wrong_codes_retire_the_code() {
         let now = Instant::now();
         let mut store = store_with("111111", now);
-        let mut last = Attempt::Paired;
+        let mut last = Attempt::Paired(OP);
         for i in 0..20 {
             last = store.attempt(now, &format!("10.0.0.{i}"), "000000");
         }
-        assert_eq!(last, Attempt::Wrong { retired: true });
-        assert!(store.current(now).is_none());
+        assert_eq!(last, Attempt::Wrong { retired: ByRole { preacher: false, operator: true } });
+        assert!(store.current(OP, now).is_none());
         // The right code no longer works, and a retire has nothing left to drop.
-        assert_eq!(store.attempt(now, "10.9.9.9", "111111"), Attempt::Wrong { retired: false });
-        assert!(!store.retire());
+        assert_eq!(store.attempt(now, "10.9.9.9", "111111"), wrong());
+        assert!(!store.retire(OP));
     }
 
     #[test]
@@ -306,9 +344,9 @@ mod tests {
         for i in 0..19 {
             store.attempt(now, &format!("10.0.0.{i}"), "000000");
         }
-        store.issue_from(now, 0, || "222222".to_string());
-        assert_eq!(store.attempt(now, "10.1.1.1", "000000"), Attempt::Wrong { retired: false });
-        assert_eq!(store.attempt(now, "10.1.1.2", "222222"), Attempt::Paired);
+        store.issue_from(OP, now, 0, || "222222".to_string());
+        assert_eq!(store.attempt(now, "10.1.1.1", "000000"), wrong());
+        assert_eq!(store.attempt(now, "10.1.1.2", "222222"), Attempt::Paired(OP));
     }
 
     #[test]
@@ -316,10 +354,66 @@ mod tests {
         let now = Instant::now();
         let mut store = store_with("111111", now);
         // Retire after 20 would end this early, so use no code at all.
-        store.retire();
+        store.retire(OP);
         for i in 0..2000 {
             store.attempt(now, &format!("flood-{i}"), "000000");
         }
         assert!(store.addresses.len() <= MAX_ADDRESSES);
+    }
+
+    #[test]
+    fn each_code_pairs_only_its_own_role_and_the_other_stays_valid() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        store.issue_from(PR, now, 0, || "111111".into());
+        store.issue_from(OP, now, 0, || "222222".into());
+        assert_eq!(store.attempt(now, "a", "111111"), Attempt::Paired(PR));
+        assert_eq!(store.attempt(now, "a", "222222"), Attempt::Paired(OP));
+        // A new code for one role leaves the other's alone.
+        store.issue_from(PR, now, 0, || "333333".into());
+        assert_eq!(store.attempt(now, "a", "111111"), wrong());
+        assert_eq!(store.attempt(now, "b", "222222"), Attempt::Paired(OP));
+        assert_eq!(store.attempt(now, "b", "333333"), Attempt::Paired(PR));
+        assert!(store.retire(PR));
+        assert!(store.current(PR, now).is_none());
+        assert_eq!(store.current(OP, now).map(|c| c.code.as_str()), Some("222222"));
+    }
+
+    #[test]
+    fn the_two_roles_never_share_a_code() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        store.issue_from(OP, now, 0, || "444444".into());
+        let info = store.issue_from(PR, now, 0, || "444444".into());
+        assert_eq!(info.code, "444445");
+        assert_eq!(store.attempt(now, "a", "444444"), Attempt::Paired(OP));
+    }
+
+    #[test]
+    fn wrong_tries_from_one_address_count_across_both_codes() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        store.issue_from(PR, now, 0, || "111111".into());
+        store.issue_from(OP, now, 0, || "222222".into());
+        for _ in 0..5 {
+            assert_eq!(store.attempt(now, "a", "000000"), wrong());
+        }
+        // Both right codes wait out the same lockout.
+        assert_eq!(store.attempt(now + T0, "a", "111111"), Attempt::TooMany { retry_after: 60 });
+        assert_eq!(store.attempt(now + T0, "a", "222222"), Attempt::TooMany { retry_after: 60 });
+    }
+
+    #[test]
+    fn twenty_wrong_tries_retire_both_codes_and_say_so() {
+        let now = Instant::now();
+        let mut store = CodeStore::new();
+        store.issue_from(PR, now, 0, || "111111".into());
+        store.issue_from(OP, now, 0, || "222222".into());
+        let mut last = Attempt::Paired(OP);
+        for i in 0..20 {
+            last = store.attempt(now, &format!("10.0.0.{i}"), "000000");
+        }
+        assert_eq!(last, Attempt::Wrong { retired: ByRole { preacher: true, operator: true } });
+        assert!(store.current(PR, now).is_none() && store.current(OP, now).is_none());
     }
 }

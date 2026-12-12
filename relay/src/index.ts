@@ -113,6 +113,18 @@ function badRole(req: Request): boolean {
   return r !== null && r !== "preacher" && r !== "operator"
 }
 
+// A role in a message from Hark. A message with none is from a Hark that has
+// only an operator code, so it means operator.
+function msgRole(value: unknown): Role | null {
+  if (value === undefined) return "operator"
+  return value === "preacher" || value === "operator" ? value : null
+}
+
+// A key hash from Hark, or "" when it sent none or a bad one.
+function keyHashOf(value: unknown): string {
+  return typeof value === "string" && HEX64_RE.test(value) ? value : ""
+}
+
 // ---------------------------------------------------------------- Worker
 
 export default {
@@ -195,8 +207,8 @@ async function pair(req: Request, env: Env): Promise<Response> {
     body: JSON.stringify({ code, client: ip }),
   })
   if (r.status === 200) {
-    const reply = (await r.json()) as { key?: string }
-    return json({ key: reply.key, host: found.host })
+    const reply = (await r.json()) as { key?: string; role?: Role }
+    return json({ key: reply.key, role: reply.role ?? found.role, host: found.host })
   }
   // Hark said no (wrong code on its side). That counts as a miss too.
   if (r.status === 401) await dir.miss(ip)
@@ -215,10 +227,10 @@ function randomCode(): string {
   return String(buf[0]! % 1_000_000).padStart(6, "0")
 }
 
-type Entry = { host: string; expires_at: number }
+type Entry = { host: string; role: Role; expires_at: number }
 type Misses = { n: number; until: number }
 type Lookup =
-  | { kind: "found"; host: string }
+  | { kind: "found"; host: string; role: Role }
   | { kind: "unknown" }
   | { kind: "limited"; retry_after: number }
 
@@ -245,7 +257,7 @@ export class CodeDirectory extends DurableObject<Env> {
       return { kind: "limited", retry_after: Math.ceil((m.until - now) / 1000) }
     }
     const e = code ? kv.get<Entry>("c:" + code) : undefined
-    if (e && e.expires_at > now) return { kind: "found", host: e.host }
+    if (e && e.expires_at > now) return { kind: "found", host: e.host, role: e.role ?? "operator" }
     this.miss(ip)
     return { kind: "unknown" }
   }
@@ -260,10 +272,11 @@ export class CodeDirectory extends DurableObject<Env> {
     }
   }
 
-  // Make a code for a host: six random digits nobody else holds, with leading
-  // zeros kept. The host's old code is dropped. Null if every try was taken.
-  // Hark never picks a code, so it can't use this to find out which are live.
-  assign(host: string, ttl_ms: number): string | null {
+  // Make a code for one of a host's roles: six random digits nobody else
+  // holds, with leading zeros kept. That role's old code is dropped and the
+  // other role's stays. Null if every try was taken. Hark never picks a code,
+  // so it can't use this to find out which are live.
+  assign(host: string, role: Role, ttl_ms: number): string | null {
     const now = Date.now()
     this.purge(now)
     const kv = this.ctx.storage.kv
@@ -271,21 +284,24 @@ export class CodeDirectory extends DurableObject<Env> {
       const code = randomCode()
       const taken = kv.get<Entry>("c:" + code)
       if (taken && taken.expires_at > now) continue
-      this.unregister(host)
-      kv.put("c:" + code, { host, expires_at: now + ttl_ms })
-      kv.put("h:" + host, code)
+      this.unregister(host, role)
+      kv.put("c:" + code, { host, role, expires_at: now + ttl_ms })
+      kv.put(`h:${host}:${role}`, code)
       return code
     }
     return null
   }
 
-  unregister(host: string): void {
+  // Drop a host's code for one role, or for both when no role is given.
+  unregister(host: string, role?: Role): void {
     const kv = this.ctx.storage.kv
-    const old = kv.get<string>("h:" + host)
-    if (old === undefined) return
-    const e = kv.get<Entry>("c:" + old)
-    if (e && e.host === host) kv.delete("c:" + old)
-    kv.delete("h:" + host)
+    for (const r of role ? [role] : (["preacher", "operator"] as const)) {
+      const old = kv.get<string>(`h:${host}:${r}`)
+      if (old === undefined) continue
+      const e = kv.get<Entry>("c:" + old)
+      if (e && e.host === host && e.role === r) kv.delete("c:" + old)
+      kv.delete(`h:${host}:${r}`)
+    }
   }
 
   // Drop dead entries, at most once a minute.
@@ -313,7 +329,10 @@ type Stream = { role: Role | null; send: (text: string) => void; close: () => vo
 export class HostRoom extends DurableObject<Env> {
   private hostId = ""
   private ws: WebSocket | null = null
+  // The hash of each role's key. A phone's role is the one its key matches.
+  // A Hark with no preacher key leaves the preacher's empty, so no key opens it.
   private keyHash = ""
+  private preacherKeyHash = ""
   private status: Partial<Record<Role, unknown>> = {}
   private streams = new Set<Stream>()
   private pending = new Map<number, (r: Reply | null) => void>()
@@ -345,13 +364,23 @@ export class HostRoom extends DurableObject<Env> {
     if (this.isGone()) return json({ error: "wrong_key" }, 401)
     if (!this.ws) return json({ error: "hark_offline" }, 503)
     const keyHash = await sha256Hex(req.headers.get("x-hark-key") ?? "")
-    if (!HEX64_RE.test(this.keyHash) || !sameText(keyHash, this.keyHash)) {
-      return json({ error: "wrong_key" }, 401)
-    }
+    const keyRole = this.keyRole(keyHash)
+    if (!keyRole) return json({ error: "wrong_key" }, 401)
     if (badRole(req)) return json({ error: "wrong_role" }, 400)
-    if (url.pathname === "/api/v1/status") return this.statusReply(roleOf(req))
-    if (url.pathname === "/api/v1/events") return this.events(roleOf(req))
-    return this.control(req, keyHash)
+    // The key decides. A preacher key is a preacher whatever the header says.
+    // An operator key may say it is a preacher, or nothing, as a script does.
+    const role = keyRole === "preacher" ? "preacher" : roleOf(req)
+    if (url.pathname === "/api/v1/status") return this.statusReply(role)
+    if (url.pathname === "/api/v1/events") return this.events(role)
+    return this.control(req, keyHash, role)
+  }
+
+  // Which role's key this is, or null. Both are compared whatever the answer.
+  private keyRole(hash: string): Role | null {
+    const preacher =
+      HEX64_RE.test(this.preacherKeyHash) && sameText(hash, this.preacherKeyHash)
+    const operator = HEX64_RE.test(this.keyHash) && sameText(hash, this.keyHash)
+    return preacher ? "preacher" : operator ? "operator" : null
   }
 
   // ---- Hark side
@@ -441,6 +470,7 @@ export class HostRoom extends DurableObject<Env> {
     this.pending.clear()
     this.status = {}
     this.keyHash = ""
+    this.preacherKeyHash = ""
     this.endStreams()
     await directory(this.env).unregister(this.hostId)
     await this.ctx.storage.deleteAll()
@@ -489,8 +519,15 @@ export class HostRoom extends DurableObject<Env> {
     this.ws = ws
     if (this.graceTimer) clearTimeout(this.graceTimer)
     this.graceTimer = null
-    if (this.keyHash && this.keyHash !== msg.key_hash) this.endStreams()
+    const preacherHash = keyHashOf(msg.preacher_key_hash)
+    if (
+      (this.keyHash && this.keyHash !== msg.key_hash) ||
+      (this.preacherKeyHash && this.preacherKeyHash !== preacherHash)
+    ) {
+      this.endStreams()
+    }
     this.keyHash = msg.key_hash
+    this.preacherKeyHash = preacherHash
     ws.send(JSON.stringify({ type: "ready" }))
     this.sendClients()
     return true
@@ -506,20 +543,23 @@ export class HostRoom extends DurableObject<Env> {
           for (const s of this.streams) if ((s.role ?? "operator") === role) s.send(text)
         }
         break
-      // Hark can clear its code but never choose one. A chosen code would let
+      // Hark can clear a code but never choose one. A chosen code would let
       // a fake Hark learn which codes are live from the answer.
-      case "code":
-        if (msg.code === null) await directory(this.env).unregister(this.hostId)
+      case "code": {
+        const role = msgRole(msg.role)
+        if (msg.code === null && role) await directory(this.env).unregister(this.hostId, role)
         break
+      }
       case "new_code": {
         const id = msg.id
-        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0) return
-        const code = await directory(this.env).assign(this.hostId, CODE_TTL_MS)
+        const role = msgRole(msg.role)
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0 || !role) return
+        const code = await directory(this.env).assign(this.hostId, role, CODE_TTL_MS)
         this.ws?.send(
           JSON.stringify(
             code === null
-              ? { type: "code", id, code: null }
-              : { type: "code", id, code, ttl_ms: CODE_TTL_MS },
+              ? { type: "code", id, role, code: null }
+              : { type: "code", id, role, code, ttl_ms: CODE_TTL_MS },
           ),
         )
         break
@@ -533,6 +573,7 @@ export class HostRoom extends DurableObject<Env> {
       case "key":
         if (typeof msg.key_hash === "string" && HEX64_RE.test(msg.key_hash)) {
           this.keyHash = msg.key_hash
+          this.preacherKeyHash = keyHashOf(msg.preacher_key_hash)
           this.endStreams()
         }
         break
@@ -572,6 +613,13 @@ export class HostRoom extends DurableObject<Env> {
     const { code, client } = (await req.json()) as { code: string; client: string }
     const r = await this.ask({ type: "pair", code, client })
     if (!r) return json({ error: "hark_unreachable" }, 504)
+    // The key Hark hands out says which role it opens. If Hark's word and the
+    // key disagree, the key wins.
+    const reply = r.body as { key?: unknown; role?: unknown } | null
+    if (r.status === 200 && reply && typeof reply.key === "string") {
+      const role = this.keyRole(await sha256Hex(reply.key)) ?? msgRole(reply.role)
+      return json({ ...reply, role }, 200)
+    }
     return json(r.body, r.status)
   }
 
@@ -583,11 +631,11 @@ export class HostRoom extends DurableObject<Env> {
 
   // The body can arrive after Disconnect all has changed the key, so the key is
   // checked again here, and Hark checks it once more against its own.
-  private async control(req: Request, keyHash: string): Promise<Response> {
+  private async control(req: Request, keyHash: string, role: Role | null): Promise<Response> {
     const body = await readBody(req)
     if (body instanceof Response) return body
-    if (!sameText(keyHash, this.keyHash)) return json({ error: "wrong_key" }, 401)
-    const r = await this.ask({ type: "control", role: roleOf(req), body, key_hash: keyHash })
+    if (!this.keyRole(keyHash)) return json({ error: "wrong_key" }, 401)
+    const r = await this.ask({ type: "control", role, body, key_hash: keyHash })
     if (!r)
       return this.ws
         ? json({ error: "hark_unreachable" }, 504)

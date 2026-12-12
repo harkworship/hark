@@ -45,14 +45,6 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .warn:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--amber);margin-top:7px;flex:none}
 .foot{margin-top:auto;padding:16px 0 18px;text-align:center}
 .foot p{color:var(--dim);font-size:13px;margin:12px 0 0}
-/* role */
-.role{display:flex;align-items:center;gap:14px;width:100%;text-align:left;border:1.5px solid var(--line);background:var(--card);border-radius:28px;padding:18px;margin-top:14px;min-height:96px}
-.role.pick,.role:hover{border-color:var(--glacier)}
-.role .ic{width:52px;height:52px;border-radius:14px;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none}
-.role.pick .ic{background:#0e2a33;color:var(--glacier)}
-.role b{display:block;font-size:22px;letter-spacing:-.01em}
-.role span{display:block;color:var(--dim);font-size:15px;margin-top:2px}
-.role>svg:last-child{color:var(--dim)}
 /* app */
 .top{display:flex;align-items:center;gap:8px;padding:12px 0 8px;min-height:64px}
 .pill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:0 14px;min-height:40px;font-weight:700;font-size:16px;white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}
@@ -66,7 +58,9 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .meta svg{width:16px;height:16px}
 .meta .dot{width:7px;height:7px;border-radius:50%;background:var(--glacier)}
 .menu{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--dim);border-radius:50%}
-.pop{position:absolute;right:16px;top:60px;background:var(--raise);border:1px solid #333;border-radius:16px;padding:6px;z-index:5;min-width:180px}
+.pop{position:absolute;right:16px;top:60px;background:var(--raise);border:1px solid #333;border-radius:16px;padding:6px;z-index:5;width:min(300px,calc(100vw - 32px))}
+.pop .who{padding:10px 14px 0;font-weight:700;font-size:16px}
+.pop .why{margin:2px 0 6px;padding:0 14px 8px;color:var(--dim);font-size:14px;border-bottom:1px solid #2a2a2a}
 .pop button{display:block;width:100%;text-align:left;padding:0 14px;min-height:48px;border-radius:10px;font-size:16px}
 .pop button:hover{background:#222}
 .scroll{flex:1;overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:12px;padding-bottom:8px;-webkit-overflow-scrolling:touch}
@@ -132,7 +126,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 @media (max-height:480px){.logo{display:none}.nav .btn{min-height:56px}.card h2{font-size:22px}.card .tx{font-size:18px}.top{min-height:52px;padding:6px 0}h1{font-size:26px}}
 @media (max-width:380px){.row2 .btn{font-size:16px;padding:0 10px;gap:6px}}
 @media (max-width:340px){.code b{width:40px;height:56px}.code b:nth-child(3){margin-right:12px}.pill{font-size:14px;padding:0 10px}}
-@media (prefers-reduced-motion:no-preference){.btn,.scroll,.role{transition:opacity .2s,background-color .2s,border-color .2s}}
+@media (prefers-reduced-motion:no-preference){.btn,.scroll{transition:opacity .2s,background-color .2s,border-color .2s}}
 </style>
 </head>
 <body>
@@ -142,11 +136,12 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",serverService:null};
+var S={key:null,host:null,role:null,snap:null,ok:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:""};
 var DELAYS=[1000,2000,5000,10000];
 
 /* storage */
-function load(){try{var o=JSON.parse(localStorage.getItem("hark-remote")||"null");if(o&&typeof o.key==="string"&&o.key){S.key=o.key;S.host=o.host||null;S.role=o.role==="preacher"||o.role==="operator"?o.role:null}}catch(e){}}
+function roleOf(v){return v==="preacher"||v==="operator"?v:null}
+function load(){try{var o=JSON.parse(localStorage.getItem("hark-remote")||"null");if(o&&typeof o.key==="string"&&o.key){S.key=o.key;S.host=o.host||null;S.role=roleOf(o.role)}}catch(e){}}
 function save(){try{if(S.key)localStorage.setItem("hark-remote",JSON.stringify({key:S.key,host:S.host,role:S.role}));else localStorage.removeItem("hark-remote")}catch(e){}}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function say(t){liveEl.textContent="";setTimeout(function(){liveEl.textContent=t},30)}
@@ -173,13 +168,13 @@ function boot(){
   load();
   var h=location.hash.replace(/^#/,"");
   if(h){var q=new URLSearchParams(h),k=q.get("key");
-    if(k){S.key=k;S.host=q.get("host")||null;S.role=null;save()}
+    if(k){S.key=k;S.host=q.get("host")||null;S.role=roleOf(q.get("role"));save()}
     try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}
   if(S.key){startStream();route()}else showCode();
 }
 function route(){
   if(!S.key){showCode();return}
-  S.screen=S.role?"app":"role";render();wake()
+  S.screen="app";render();wake()
 }
 
 /* ---------- code entry ---------- */
@@ -224,7 +219,7 @@ function submitCode(){
     return r.json().catch(function(){return{}}).then(function(j){return{s:r.status,j:j}})
   }).then(function(x){
     dl.done();C.busy=false;
-    if(x.s===200&&x.j.key){S.key=x.j.key;S.host=x.j.host||null;S.role=null;save();startStream();route();return}
+    if(x.s===200&&x.j.key){S.key=x.j.key;S.host=x.j.host||null;S.role=roleOf(x.j.role);save();startStream();route();return}
     C.bad=true;
     if(x.s===401)C.err="That code didn't match, or it has expired. Check Hark Settings for the current code.";
     else if(x.s===429){tooMany(+x.j.retry_after||60);return}
@@ -255,6 +250,7 @@ async function run(gen){
       var r=await fetch("/api/v1/events",{headers:hdrs({Accept:"text/event-stream"}),signal:ac.signal,cache:"no-store"});
       if(gen!==S.gen)return;
       if(r.status===401){lost401();return}
+      if(r.status===403){wrongRole();return}
       if(!r.ok||!r.body)throw 0;
       var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
       watch(ac);
@@ -275,19 +271,23 @@ function onBlock(b){
     if(f==="event")ev=v;else if(f==="data")data.push(v)});
   if(ev!=="status"||!data.length)return false;
   var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
-  var old=S.snap;S.snap=j;S.busy={};setOk(true,true);
+  var old=S.snap,re=roleOf(j.role);S.snap=j;S.busy={};setOk(true,true);
+  // The server says which view this phone has. A phone that asked for none gets it from its key.
+  if(re&&re!==S.role){S.role=re;save()}else re=null;
   if(j.heard&&S.hidden.id&&S.hidden.id!==j.heard.id)S.hidden={};
   if(old&&(old.on_air!==j.on_air||old.blanked!==j.blanked))say(j.blanked?"Screen blanked":j.on_air?"On air":"Off air");
-  if(S.screen==="role"||S.screen==="app")render();
+  if(S.screen==="app")render();
+  if(re)startStream();
   return true;
 }
 function setOk(v,noRender){
   var was=S.ok;S.ok=v;
   if(v){S.lostAt=0;clearTimeout(S.lostT)}
   else if(!S.lostAt){S.lostAt=Date.now();clearTimeout(S.lostT);S.lostT=setTimeout(function(){if(!S.ok)render()},20100)}
-  if(was!==v){say(v?"Connected":"Reconnecting");if(!noRender&&(S.screen==="role"||S.screen==="app"))render()}
+  if(was!==v){say(v?"Connected":"Reconnecting");if(!noRender&&S.screen==="app")render()}
 }
 function lost401(){forget("This phone was disconnected from Hark. Enter a new code.")}
+function wrongRole(){forget("This phone can't open the view it asked for. Enter a new code from the booth.")}
 function forget(msg){S.key=null;S.host=null;S.role=null;save();showCode(msg)}
 
 /* ---------- commands ---------- */
@@ -304,8 +304,11 @@ function send(cmd,val,after){
     dl.done();
     if(r.status===401){lost401();return}
     if(r.ok){if(after)after();setTimeout(function(){if(S.busy[k]){delete S.busy[k];render()}},2500);return}
+    if(r.status===403)return r.json().catch(function(){return{}}).then(function(j){
+      if(j&&j.error==="wrong_role"){wrongRole();return}
+      delete S.busy[k];note("The booth hasn't allowed this from the pulpit.")});
     delete S.busy[k];
-    note(r.status===403?"The booth hasn't allowed this from the pulpit.":r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
+    note(r.status===503?"Remote is off in Hark.":r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
   }).catch(function(){dl.done();delete S.busy[k];note(dl.late?"No answer from Hark. Check the screen before you try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
 }
 function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
@@ -313,22 +316,11 @@ function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
 /* ---------- views ---------- */
 function stat(){return !S.ok?(Date.now()-S.lostAt>=20000?"offline":"retry"):"ok"}
 function render(){
-  if(S.screen==="role")return renderRole();
   if(S.screen!=="app")return;
   var a=document.activeElement,key=a&&a.dataset&&a.dataset.a?a.dataset.a+"|"+(a.dataset.id||""):"",sc=$(".scroll"),top=sc?sc.scrollTop:0;
   root.innerHTML=S.role==="operator"?operatorView():preacherView();
   sc=$(".scroll");if(sc)sc.scrollTop=top;
   if(key){var els=document.querySelectorAll("[data-a]");for(var i=0;i<els.length;i++)if(els[i].dataset.a+"|"+(els[i].dataset.id||"")===key&&!els[i].disabled){els[i].focus();break}}
-}
-function renderRole(){
-  var sn=S.snap,svc=sn&&sn.service?sn.service:"Hark",on=S.ok;
-  var pk=S.lastRole||"preacher";
-  root.innerHTML='<div class="center"><span class="chip'+(on?"":" off")+'"><i></i><span>'+(on?"Connected to "+esc(svc):stat()==="offline"?"Can't reach Hark":"Reconnecting…")+'</span></span></div>'+
-  '<div style="padding-top:30px">'+LOGO+'<h1>Choose your view</h1><p class="sub">You can switch any time from the menu.</p></div>'+
-  '<div role="group" aria-label="View">'+
-  '<button class="role'+(pk==="preacher"?" pick":"")+'" data-a="role" data-id="preacher"><span class="ic">'+ic("book")+'</span><span><b>Preacher</b><span>Pulpit view. Step through slides, see what\'s next and keep your screen awake.'+(sn&&sn.policy&&sn.policy.preacher_blank?"":" Can\'t blank the room.")+'</span></span>'+ic("r")+'</button>'+
-  '<button class="role'+(pk==="operator"?" pick":"")+'" data-a="role" data-id="operator"><span class="ic">'+ic("screen")+'</span><span><b>Operator</b><span>Booth view. Full control of Preview, On screen, Blank and the service schedule.</span></span>'+ic("r")+'</button></div>'+
-  '<div class="foot"><button class="link" data-a="disc">Disconnect</button></div>';
 }
 function topBar(isOp){
   var s=S.snap||{},pill;
@@ -338,7 +330,13 @@ function topBar(isOp){
   else pill='<span class="pill off">Off air</span>';
   var meta=isOp?'<span><i class="dot"></i>Operator</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
   return '<div class="top">'+pill+'<div class="meta">'+meta+'<button class="menu" data-a="menu" aria-label="Menu" aria-expanded="'+(S.menu?"true":"false")+'">'+ic("dots")+'</button></div></div>'+
-  (S.menu?'<div class="pop" role="menu"><button role="menuitem" data-a="switch">Switch view</button><button role="menuitem" data-a="disc">Disconnect</button></div>':"");
+  (S.menu?'<div class="pop" role="menu">'+whoAmI()+'<button role="menuitem" data-a="disc">Disconnect</button></div>':"");
+}
+/* The code sets the view. This says which one this phone has, and how to get the other. */
+function whoAmI(){
+  var r=S.role;if(!r)return"";
+  var me=r==="operator"?"Operator":"Preacher",other=r==="operator"?"Preacher":"Operator";
+  return '<p class="who">'+me+'</p><p class="why">This code opens '+me+' only. For '+other+', ask the booth for '+(other==="Operator"?"an":"a")+' '+other+' code.</p>';
 }
 function banner(){
   var st=stat(),h="";
@@ -415,9 +413,7 @@ document.addEventListener("click",function(e){
   var a=t.dataset.a,id=t.dataset.id;
   if(a==="menu"){S.menu=!S.menu;render();return}
   if(S.menu){S.menu=false}
-  if(a==="role"){S.role=id;S.lastRole=id;save();startStream();S.screen="app";wake();render()}
-  else if(a==="switch"){S.role=null;save();startStream();S.screen="role";S.sheet=false;render()}
-  else if(a==="disc"){forget()}
+  if(a==="disc"){forget()}
   else if(a==="show")send("show",S.snap?S.snap.preview_rev:undefined);
   else if(a==="prev"||a==="next")send(a);
   else if(a==="blank")send("blank",!(S.snap&&S.snap.blanked));

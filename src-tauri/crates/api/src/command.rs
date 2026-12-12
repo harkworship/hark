@@ -51,8 +51,8 @@ impl Source {
     }
 }
 
-/// Who a phone says it is. An accident guard, not security: anyone with the
-/// key can claim operator.
+/// What a phone may do. Each role has its own key, so a phone's role is the
+/// one its key opens. An operator key may ask for a lower role, never the reverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -69,12 +69,55 @@ impl Role {
         }
     }
 
+    /// The other role.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::Preacher => Self::Operator,
+            Self::Operator => Self::Preacher,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preacher => "preacher",
+            Self::Operator => "operator",
+        }
+    }
+
     pub fn source(self) -> Source {
         match self {
             Self::Preacher => Source::Preacher,
             Self::Operator => Source::Operator,
         }
     }
+}
+
+/// One value for each role.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ByRole<T> {
+    pub preacher: T,
+    pub operator: T,
+}
+
+impl<T> ByRole<T> {
+    pub fn get(&self, role: Role) -> &T {
+        match role {
+            Role::Preacher => &self.preacher,
+            Role::Operator => &self.operator,
+        }
+    }
+
+    pub fn get_mut(&mut self, role: Role) -> &mut T {
+        match role {
+            Role::Preacher => &mut self.preacher,
+            Role::Operator => &mut self.operator,
+        }
+    }
+}
+
+impl Role {
+    pub const BOTH: [Self; 2] = [Self::Preacher, Self::Operator];
 }
 
 /// What a preacher phone may do beyond Next and Previous. The operator sets

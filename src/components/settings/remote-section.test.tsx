@@ -10,9 +10,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { startRemote } from "@/engine/remote"
+import { chooseRemoteRole, startRemote } from "@/engine/remote"
 import { NOT_RUNNING } from "@/engine/not-running"
-import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
+import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { RemoteSection } from "./remote-section"
 
@@ -31,7 +31,12 @@ beforeAll(() => {
 
 beforeEach(() => {
   useSettingsStore.setState({ remoteControl: false, oscControl: false })
-  useRemoteStore.setState({ servers: SERVERS_OFF })
+  useRemoteStore.setState({
+    servers: SERVERS_OFF,
+    role: "preacher",
+    codes: NO_CODES,
+    codeHold: NO_HOLD,
+  })
   root = createRoot(document.body.appendChild(document.createElement("div")))
 })
 
@@ -302,7 +307,11 @@ it("says the copy failed when the clipboard refuses, and clears its timer on unm
   act(() => root.render(<RemoteSection />))
   act(() => useSettingsStore.getState().setRemoteControl(true))
   await settle()
-  act(() => useRemoteStore.setState({ code: { code: "482917", expiresAt: Date.now() + 120_000 } }))
+  act(() =>
+    useRemoteStore.setState({
+      codes: { preacher: { code: "482917", expiresAt: Date.now() + 120_000 }, operator: null },
+    }),
+  )
   const copy = () => document.querySelector<HTMLElement>("button[title]")!
   await act(async () => copy().click())
   await settle()
@@ -328,11 +337,11 @@ it("says why there is no code when Hark stopped it or couldn't make one", async 
   await settle()
   expect(document.body.textContent).toContain("Making a code…")
 
-  act(() => useRemoteStore.setState({ codeHold: "guessing" }))
+  act(() => useRemoteStore.setState({ codeHold: { preacher: "guessing", operator: null } }))
   expect(document.body.textContent).toContain(
     "Code stopped after too many wrong tries. Press New code.",
   )
-  act(() => useRemoteStore.setState({ codeHold: "failed" }))
+  act(() => useRemoteStore.setState({ codeHold: { preacher: "failed", operator: null } }))
   expect(document.body.textContent).toContain(
     "Hark couldn't make a code. Press New code to try again.",
   )
@@ -372,6 +381,94 @@ it("names the relay Hark uses, and says why it failed in one sentence", async ()
 
   act(() => useRemoteStore.setState({ relay: { state: "connected" } }))
   expect(document.body.textContent).toContain(
-    "Scan with your camera, or type the code at relay.example.dev",
+    "Scan it, or type this Preacher code at the address below",
   )
+})
+
+const tab = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>("[role=tab]")].find((t) => t.textContent === name)!
+
+const shown = (role: "preacher" | "operator") =>
+  ({
+    preacher: { code: "111222", expiresAt: Date.now() + 120_000 },
+    operator: { code: "333444", expiresAt: Date.now() + 120_000 },
+  })[role]
+
+async function withRoles() {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_http") return Promise.resolve({ port: 8080, generation: 1 })
+    if (cmd === "get_remote_address") {
+      return Promise.resolve({
+        ip: "192.168.1.20",
+        phoneUrl: "http://192.168.1.20:8080/#key=op&role=operator",
+        qrSvg: "<svg id='op'/>",
+        preacher: {
+          phoneUrl: "http://192.168.1.20:8080/#key=pr&role=preacher",
+          qrSvg: "<svg id='pr'/>",
+          relayUrl: null,
+        },
+      })
+    }
+    return Promise.resolve()
+  })
+  stopRemote = startRemote()
+  act(() => root.render(<RemoteSection />))
+  act(() => useSettingsStore.getState().setRemoteControl(true))
+  await settle()
+  act(() =>
+    useRemoteStore.setState({
+      codes: { preacher: shown("preacher"), operator: shown("operator") },
+    }),
+  )
+}
+
+it("shows the Preacher code first, and each role's own code, QR and words when chosen", async () => {
+  await withRoles()
+  const alt = () => document.querySelector("img")!.getAttribute("alt")
+  expect(tab("Preacher").getAttribute("aria-selected")).toBe("true")
+  expect(document.body.textContent).toContain("111 222")
+  expect(document.body.textContent).not.toContain("333 444")
+  expect(document.body.textContent).toContain("Sees On screen and what's next")
+  expect(document.body.textContent).toContain("Scan it, or type this Preacher code")
+  expect(alt()).toContain("Preacher phones")
+  expect(alt()).toContain("key=pr&role=preacher")
+
+  act(() => chooseRemoteRole("operator"))
+  expect(tab("Operator").getAttribute("aria-selected")).toBe("true")
+  expect(document.body.textContent).toContain("333 444")
+  expect(document.body.textContent).not.toContain("111 222")
+  expect(document.body.textContent).toContain("Full control: Preview, Show, Blank")
+  expect(document.body.textContent).toContain("Give this code only to whoever runs the screens.")
+  expect(document.body.textContent).toContain("Scan it, or type this Operator code")
+  expect(alt()).toContain("key=op&role=operator")
+})
+
+it("picks the role from the control, and New code asks for that role only", async () => {
+  await withRoles()
+  invoke.mockClear()
+  const newCode = () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "New code")!
+  await act(async () => newCode().click())
+  expect(invoke).toHaveBeenCalledWith("new_remote_code", { role: "preacher" })
+
+  // Radix tabs choose on a mouse press.
+  await act(async () => {
+    tab("Operator").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }))
+  })
+  expect(useRemoteStore.getState().role).toBe("operator")
+  invoke.mockClear()
+  await act(async () => newCode().click())
+  expect(invoke).toHaveBeenCalledWith("new_remote_code", { role: "operator" })
+  expect(invoke).not.toHaveBeenCalledWith("new_remote_code", { role: "preacher" })
+})
+
+it("says how many phones of each role are connected, and keeps the preacher switches on both tabs", async () => {
+  await withRoles()
+  act(() => useRemoteStore.setState({ clients: { preacher: 1, operator: 1 } }))
+  expect(document.body.textContent).toContain("2 phones connected · 1 Preacher, 1 Operator")
+  for (const role of ["preacher", "operator"] as const) {
+    act(() => chooseRemoteRole(role))
+    expect(document.getElementById("preacher-heard")).not.toBeNull()
+    expect(document.getElementById("preacher-blank")).not.toBeNull()
+  }
 })
