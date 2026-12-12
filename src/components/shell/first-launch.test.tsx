@@ -69,7 +69,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { handleReadingAdvance, startDetectionEvents } from "@/engine/detection"
-import { island } from "@/engine/island"
+import { island, SETTLE_MS } from "@/engine/island"
+import { showTopHeard } from "@/engine/heard-today"
 import { startKeymap } from "@/engine/keymap"
 import { startMicWatch, useMicCheck } from "@/engine/mic"
 import { resetSermonState, sermon, startSermonLoop } from "@/engine/sermon"
@@ -1480,6 +1481,11 @@ describe("first launch setup", () => {
         expect(useDetectionStore.getState().detections).toHaveLength(1)
         expect(island.get().heard).toEqual([])
         expect(useBroadcastStore.getState().program).toBeNull()
+        // The key that shows Heard today's newest row passes over it too.
+        const later = Date.now() + SETTLE_MS
+        vi.spyOn(Date, "now").mockReturnValue(later)
+        expect(showTopHeard()).toBe(false)
+        vi.mocked(Date.now).mockRestore()
       } finally {
         await act(async () => answer())
         stopDetect()

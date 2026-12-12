@@ -10,7 +10,8 @@ const Setup = lazy(() =>
 /**
  * First launch setup and the tour offer after it. Most launches need neither,
  * so their code loads only when one is due, as with the Studio in lazy.tsx.
- * While it loads, a plain cover keeps the desk out of sight, as the screens will.
+ * While it loads, a plain cover keeps the desk out of sight, as the screens
+ * will. It is modal as they are, so the app's shortcuts stay quiet under it.
  */
 export function FirstLaunch() {
   const covering = useSetupCovers()
@@ -22,8 +23,21 @@ export function FirstLaunch() {
   if (open && !wanted) setWanted(true)
   if (!wanted) return null
   return (
-    <Suspense fallback={covering ? <div className="absolute inset-0 z-50 bg-canvas" /> : null}>
+    <Suspense fallback={covering ? <Cover /> : null}>
       <Setup />
     </Suspense>
+  )
+}
+
+function Cover() {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Setup"
+      aria-busy="true"
+      data-slot="first-launch-cover"
+      className="absolute inset-0 z-50 bg-canvas"
+    />
   )
 }
