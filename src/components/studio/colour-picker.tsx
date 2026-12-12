@@ -114,7 +114,7 @@ export function ColourPicker({
       <Section title="Custom colour">
         <SvSquare hsv={hsv} onChange={set} />
         <HueStrip hsv={hsv} onChange={set} />
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <span
             className="size-9 shrink-0 rounded-full border border-control-line"
             style={{ background: current }}
@@ -159,7 +159,7 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   // What Enter sent, so the blur that follows does not send it again.
   const sent = useRef<string | null>(null)
   return (
-    <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-control px-3">
+    <label className="flex min-w-32 flex-1 items-center gap-2 rounded-full bg-control px-3">
       <span className="text-compact text-text-3">Hex</span>
       <input
         value={draft.toUpperCase()}

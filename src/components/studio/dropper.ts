@@ -199,6 +199,10 @@ let clip: { src: string; video: HTMLVideoElement } | null = null
  * show and jumps to it when they drift apart, so a moving clip reads within
  * a frame or so. A video still seeking has no frame to give, so it isn't
  * sent after the clip on every look.
+ *
+ * The copy sits in the page as one invisible pixel. WebKitGTK never plays a
+ * video outside the page and draws it as clear, and it also draws one hidden
+ * with visibility or display, or placed off screen, as clear.
  */
 export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: Flip = {}): Sample {
   const src = shown.currentSrc || shown.src
@@ -210,7 +214,11 @@ export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: 
     video.muted = true
     video.loop = true
     video.preload = "auto"
+    video.setAttribute("aria-hidden", "true")
+    video.style.cssText =
+      "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
     video.src = src
+    document.body.appendChild(video)
     clip = { src, video }
   }
   const v = clip.video
@@ -234,6 +242,7 @@ export function stopReadingVideo() {
   if (!clip) return
   clip.video.removeAttribute("src")
   clip.video.load()
+  clip.video.remove()
   clip = null
 }
 

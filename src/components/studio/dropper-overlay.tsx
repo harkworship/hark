@@ -2,6 +2,10 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { createPortal } from "react-dom"
 import { sampleSlideAt as read, stopReadingVideo } from "./dropper"
 
+/** How long a click or the loupe waits for a picture or video copy to load: 30 looks, 100 ms apart. */
+const RETRIES = 30
+const RETRY_MS = 100
+
 /**
  * Covers the window while you pick a colour off the slide. Click to pick, Esc
  * or a right-click to stop. It renders through a portal but stays inside the
@@ -19,10 +23,37 @@ export function DropperOverlay({
   )
   const [missed, setMissed] = useState<"nothing" | "unreadable" | null>(null)
   const frame = useRef(0)
+  const looking = useRef(0)
+  const picking = useRef(0)
   const done = useRef(onDone)
+  const pick = useRef(onPick)
   useEffect(() => {
     done.current = onDone
+    pick.current = onPick
   })
+
+  // A picture or video is read through a copy, and a copy still loading reads
+  // as false. Both the loupe and a click look again for a moment before
+  // calling it unreadable.
+  const look = (x: number, y: number, tries = 0) => {
+    const hex = read(x, y)
+    setHover({ x, y, hex })
+    if (hex === false && tries < RETRIES) {
+      looking.current = window.setTimeout(() => look(x, y, tries + 1), RETRY_MS)
+    }
+  }
+  const take = (x: number, y: number, tries = 0) => {
+    const hex = read(x, y)
+    if (hex) {
+      pick.current(hex)
+      return done.current()
+    }
+    if (hex === false && tries < RETRIES) {
+      picking.current = window.setTimeout(() => take(x, y, tries + 1), RETRY_MS)
+      return
+    }
+    setMissed(hex === false ? "unreadable" : "nothing")
+  }
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -35,6 +66,8 @@ export function DropperOverlay({
     return () => {
       window.removeEventListener("keydown", key, true)
       cancelAnimationFrame(frame.current)
+      window.clearTimeout(looking.current)
+      window.clearTimeout(picking.current)
       stopReadingVideo()
     }
   }, [])
@@ -48,15 +81,14 @@ export function DropperOverlay({
         e.preventDefault()
         e.stopPropagation()
         if (e.button !== 0) return done.current()
-        const hex = read(e.clientX, e.clientY)
-        if (!hex) return setMissed(hex === false ? "unreadable" : "nothing")
-        onPick(hex)
-        done.current()
+        window.clearTimeout(picking.current)
+        take(e.clientX, e.clientY)
       }}
       onPointerMove={(e: ReactPointerEvent) => {
         const { clientX: x, clientY: y } = e
         cancelAnimationFrame(frame.current)
-        frame.current = requestAnimationFrame(() => setHover({ x, y, hex: read(x, y) }))
+        window.clearTimeout(looking.current)
+        frame.current = requestAnimationFrame(() => look(x, y))
       }}
       onContextMenu={(e) => e.preventDefault()}
     >

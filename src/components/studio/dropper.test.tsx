@@ -3,7 +3,13 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SlideGradient } from "@/types/presentation"
-import { cssColourHex, gradientHexAt, setSlideSampler } from "./dropper"
+import {
+  cssColourHex,
+  gradientHexAt,
+  setSlideSampler,
+  stopReadingVideo,
+  videoHexAt,
+} from "./dropper"
 import { ColourPicker } from "./colour-picker"
 import { editorGradient, themeGradient } from "./theme/actions"
 
@@ -114,15 +120,64 @@ describe("Pick from slide", () => {
   })
 
   it("says so when the colour there can't be read", () => {
-    stop = setSlideSampler(() => false)
-    const onChange = vi.fn()
-    act(() =>
-      root.render(<ColourPicker value="#000000" onChange={onChange} documentColours={[]} />),
-    )
-    act(() => pickButton()!.click())
-    press(overlay()!)
-    expect(onChange).not.toHaveBeenCalled()
-    expect(overlay()!.textContent).toContain("Hark can't read the colour of that picture or video")
+    vi.useFakeTimers()
+    try {
+      stop = setSlideSampler(() => false)
+      const onChange = vi.fn()
+      act(() =>
+        root.render(<ColourPicker value="#000000" onChange={onChange} documentColours={[]} />),
+      )
+      act(() => pickButton()!.click())
+      press(overlay()!)
+      // It waits a moment in case the picture is still loading.
+      expect(overlay()!.textContent).not.toContain("can't read")
+      act(() => vi.advanceTimersByTime(2000))
+      expect(overlay()!.textContent).not.toContain("can't read")
+      act(() => vi.advanceTimersByTime(1500))
+      expect(onChange).not.toHaveBeenCalled()
+      expect(overlay()!.textContent).toContain(
+        "Hark can't read the colour of that picture or video",
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("picks a picture's colour once its copy has loaded", () => {
+    vi.useFakeTimers()
+    try {
+      const sample = vi.fn<() => string | false>(() => false)
+      stop = setSlideSampler(sample)
+      const onChange = vi.fn()
+      act(() =>
+        root.render(<ColourPicker value="#000000" onChange={onChange} documentColours={[]} />),
+      )
+      act(() => pickButton()!.click())
+      press(overlay()!)
+      act(() => vi.advanceTimersByTime(300))
+      expect(onChange).not.toHaveBeenCalled()
+      sample.mockReturnValue("#00c000")
+      act(() => vi.advanceTimersByTime(100))
+      expect(onChange).toHaveBeenCalledWith("#00c000", true)
+      expect(overlay()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("reads a video through a copy in the page, and takes it out when done", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+    const shown = document.createElement("video")
+    shown.src = "http://127.0.0.1:1/clip.ogv"
+    // jsdom has no frames, which is how a copy still loading looks.
+    expect(videoHexAt(shown, 0, 0)).toBe(false)
+    const copy = [...document.querySelectorAll("video")].find((v) => v !== shown)
+    expect(copy?.isConnected).toBe(true)
+    expect(copy?.crossOrigin).toBe("anonymous")
+    expect(copy?.style.opacity).toBe("0")
+    stopReadingVideo()
+    expect(copy?.isConnected).toBe(false)
+    vi.restoreAllMocks()
   })
 
   it("stops on Esc without picking", () => {
