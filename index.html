@@ -6,9 +6,115 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hark</title>
     <script src="/mode-boot.js"></script>
+    <!-- The startup loader. React replaces it on first render. Inline because
+         the stylesheet loads with the app; colours match the Mono canvas. -->
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 16px;
+        background: #e7e7e7;
+        color: #0b0b0b;
+        font:
+          500 14px system-ui,
+          sans-serif;
+      }
+      [data-mode="booth"] #boot {
+        background: #2a2a2a;
+        color: #f5f5f5;
+      }
+      #boot svg {
+        width: 64px;
+        height: 64px;
+        fill: currentColor;
+        animation: boot-in 0s 300ms both;
+      }
+      #boot .cross {
+        fill: #38d6ff;
+      }
+      #boot path:not(.cross) {
+        animation: boot-wave 1.4s ease-in-out infinite;
+      }
+      #boot path:nth-child(2) {
+        animation-delay: -110ms;
+      }
+      #boot path:nth-child(3) {
+        animation-delay: -220ms;
+      }
+      #boot path:nth-child(4) {
+        animation-delay: -330ms;
+      }
+      #boot path:nth-child(5) {
+        animation-delay: -440ms;
+      }
+      #boot path:nth-child(6) {
+        animation-delay: -550ms;
+      }
+      #boot p {
+        margin: 0;
+        opacity: 0.7;
+        animation: boot-in 0s 2s both;
+      }
+      @keyframes boot-in {
+        from {
+          opacity: 0;
+        }
+      }
+      @keyframes boot-wave {
+        0%,
+        70%,
+        100% {
+          opacity: 0.18;
+        }
+        35% {
+          opacity: 1;
+        }
+      }
+      @keyframes boot-breathe {
+        50% {
+          opacity: 0.45;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot path:not(.cross) {
+          animation: boot-breathe 2s ease-in-out infinite;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot" role="status">
+        <svg viewBox="4 -1 30 38" aria-hidden="true">
+          <path
+            d="M23.3699 15.5412C23.6392 15.9863 24.325 15.7635 24.2812 15.2451L23.0434 0.618105C23.0167 0.302254 22.7026 0.0937356 22.4012 0.191688L16.0427 2.25768C15.7412 2.35563 15.6097 2.70893 15.7737 2.98017L23.3699 15.5412Z"
+          />
+          <path
+            d="M19.8567 18.4098C20.3003 18.6435 20.7683 18.1416 20.5042 17.7154L13.2916 6.07687C13.1208 5.80126 12.7347 5.76337 12.5136 6.00051L7.61293 11.2558C7.39179 11.4929 7.45652 11.8754 7.74338 12.0266L19.8567 18.4098Z"
+          />
+          <path
+            d="M17.9374 22.4158C18.4397 22.4061 18.6061 21.7384 18.1672 21.4941L7.95304 15.8067C7.67007 15.6491 7.31469 15.8032 7.23633 16.1175L5.76186 22.0313C5.68351 22.3455 5.92494 22.6484 6.24876 22.6422L17.9374 22.4158Z"
+          />
+          <path
+            d="M18.3045 26.9875C18.7304 26.727 18.5423 26.071 18.043 26.0758L9.69485 26.1565C9.36979 26.1596 9.13708 26.4716 9.22668 26.784L10.4525 31.0588C10.5421 31.3713 10.9047 31.5125 11.182 31.3429L18.3045 26.9875Z"
+          />
+          <path
+            d="M20.7504 30.2814C20.9507 29.9665 20.5922 29.5952 20.2704 29.7844L15.3887 32.6559C15.1906 32.7724 15.1536 33.0436 15.3133 33.2089L17.1549 35.116C17.3146 35.2814 17.5869 35.2539 17.7103 35.0599L20.7504 30.2814Z"
+          />
+          <path
+            d="M24.5515 31.8791C24.5586 31.6022 24.1967 31.4916 24.0478 31.7251L22.0248 34.8976C21.9277 35.05 22.0025 35.2531 22.1754 35.3059L24.1014 35.8947C24.2743 35.9476 24.4499 35.8211 24.4546 35.6404L24.5515 31.8791Z"
+          />
+          <path
+            class="cross"
+            d="M25.277 20.8528C25.277 20.6898 25.4091 20.5576 25.5722 20.5576H27.7369C27.8999 20.5576 28.0321 20.6898 28.0321 20.8528V22.4271C28.0321 22.5902 28.1642 22.7223 28.3272 22.7223H30.0984C30.2614 22.7223 30.3936 22.8545 30.3936 23.0175V25.1822C30.3936 25.3452 30.2614 25.4774 30.0984 25.4774H28.3272C28.1642 25.4774 28.0321 25.6096 28.0321 25.7726V30.102C28.0321 30.265 27.8999 30.3972 27.7369 30.3972H25.5722C25.4091 30.3972 25.277 30.265 25.277 30.102V25.7726C25.277 25.6096 25.1448 25.4774 24.9818 25.4774H23.2107C23.0476 25.4774 22.9155 25.3452 22.9155 25.1822V23.0175C22.9155 22.8545 23.0476 22.7223 23.2107 22.7223H24.9818C25.1448 22.7223 25.277 22.5902 25.277 22.4271V20.8528Z"
+          />
+        </svg>
+        <p>Opening Hark…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -497,3 +497,64 @@
     transform: scaleX(0);
   }
 }
+
+/* The loader (components/ui/loader.tsx). Each ray fades up and back in turn,
+   from the one by the cross outward: negative delays put each ray 110 ms
+   ahead of the one above it. It shows after 300 ms, so a quick answer never
+   flashes it. Only opacity moves. index.html has its own copy for the window
+   before this stylesheet loads. */
+.hark-loader {
+  fill: currentColor;
+  animation: hark-loader-in 0s 300ms both;
+}
+.hark-loader-cross {
+  fill: var(--color-action);
+}
+.hark-loader > path:not(.hark-loader-cross) {
+  animation: hark-wave 1.4s ease-in-out infinite;
+}
+.hark-loader > path:nth-child(2) {
+  animation-delay: -110ms;
+}
+.hark-loader > path:nth-child(3) {
+  animation-delay: -220ms;
+}
+.hark-loader > path:nth-child(4) {
+  animation-delay: -330ms;
+}
+.hark-loader > path:nth-child(5) {
+  animation-delay: -440ms;
+}
+.hark-loader > path:nth-child(6) {
+  animation-delay: -550ms;
+}
+
+@keyframes hark-loader-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes hark-wave {
+  0%,
+  70%,
+  100% {
+    opacity: 0.18;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
+/* Less motion: the rays stop travelling and breathe together. */
+@keyframes hark-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hark-loader > path:not(.hark-loader-cross) {
+    animation: hark-breathe 2s ease-in-out infinite;
+  }
+}

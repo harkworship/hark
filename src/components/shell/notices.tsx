@@ -1,5 +1,6 @@
-import { AlertCircleIcon, CheckIcon, InfoIcon, LoaderIcon, XIcon } from "lucide-react"
+import { AlertCircleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Loader } from "@/components/ui/loader"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { island, useIsland, type Notice } from "@/engine/island"
 import { cn } from "@/lib/utils"
@@ -9,7 +10,7 @@ const NOTICE_ICON = {
   success: CheckIcon,
   warn: AlertCircleIcon,
   error: AlertCircleIcon,
-  busy: LoaderIcon,
+  busy: Loader,
 } satisfies Record<Notice["tone"], unknown>
 
 /** Errors show this many at a time. Older ones wait behind "Dismiss all". */
@@ -115,14 +116,11 @@ function NoticeLine({ notice }: { notice: Notice }) {
   return (
     // The island's live lines read notices out, so this one stays quiet.
     <div data-slot="notice" className="mx-4 flex items-start gap-3 border-t border-hairline py-3">
-      <Icon
-        aria-hidden
-        className={cn(
-          "mt-0.5 size-4 shrink-0",
-          alarm && "text-warning",
-          notice.tone === "busy" && "animate-spin",
-        )}
-      />
+      {notice.tone === "busy" ? (
+        <Loader className="mt-0.5" />
+      ) : (
+        <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
+      )}
       <div className="min-w-0 flex-1 select-text">
         <p className={cn("text-sm font-semibold break-words", alarm && "text-warning")}>
           {notice.title}

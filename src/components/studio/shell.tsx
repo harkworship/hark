@@ -11,7 +11,6 @@ import {
   ChevronRightIcon,
   CircleDashedIcon,
   EyeIcon,
-  LoaderIcon,
   RedoIcon,
   TriangleAlertIcon,
   UndoIcon,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { Loader } from "@/components/ui/loader"
 
 // Tooltips
 
@@ -220,7 +220,7 @@ export function StudioTopBar({
           {saveState === "saved" ? (
             <CheckIcon className="size-4" />
           ) : saveState === "saving" ? (
-            <LoaderIcon className="size-4 animate-spin" />
+            <Loader />
           ) : saveState === "failed" ? (
             <TriangleAlertIcon className="size-4 text-warning" />
           ) : (
