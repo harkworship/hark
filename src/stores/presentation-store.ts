@@ -27,7 +27,7 @@ import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
-import { DEFAULT_TRANSITION } from "@/types/transition"
+import { useSettingsStore } from "@/stores/settings-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -697,7 +697,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
           ...draft,
           master: {
             ...draft.master,
-            transition: { ...(draft.master.transition ?? DEFAULT_TRANSITION), ...patch },
+            transition: {
+              ...(draft.master.transition ?? useSettingsStore.getState().defaultTransition),
+              ...patch,
+            },
           },
         },
       })
@@ -711,7 +714,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
             ? {
                 ...s,
                 transition: {
-                  ...(s.transition ?? draft.master.transition ?? DEFAULT_TRANSITION),
+                  ...(s.transition ??
+                    draft.master.transition ??
+                    useSettingsStore.getState().defaultTransition),
                   ...patch,
                 },
               }
