@@ -110,7 +110,10 @@ impl CloudError {
             413 => (Kind::TooLong, "The sermon is too long to summarise."),
             429 => (Kind::Busy, "Hark Cloud is busy. Try again in a moment."),
             500 => (Kind::Internal, "Hark Cloud had a problem."),
-            _ => (Kind::Upstream, "Hark Cloud could not finish the summary."),
+            _ => (
+                Kind::Upstream,
+                "Hark Cloud had a problem answering. Try again in a minute.",
+            ),
         };
         Self::new(kind, message)
     }

@@ -98,6 +98,7 @@ export function markSignedOut() {
     email: null,
     account: null,
     offline: false,
+    readError: null,
     refreshing: false,
     busy: null,
     actionError: null,
@@ -135,7 +136,7 @@ export async function refreshAccount(): Promise<void> {
   // Take the turn before the first await, so a change made while this runs wins.
   const read = ++turn
   const status = await invoke<Status>("cloud_status")
-  if (mine !== attempt || useCloudStore.getState().phase === "signingIn") return
+  if (mine !== attempt || read !== turn || useCloudStore.getState().phase === "signingIn") return
   if (!status.signed_in) {
     markSignedOut()
     return
@@ -144,39 +145,62 @@ export async function refreshAccount(): Promise<void> {
   try {
     const account = await invoke<CloudAccount>("cloud_account")
     if (mine !== attempt || read !== turn) return
-    put({ phase: "signedIn", email: account.email, account, offline: false, refreshing: false })
+    put({
+      phase: "signedIn",
+      email: account.email,
+      account,
+      offline: false,
+      readError: null,
+      refreshing: false,
+    })
   } catch (e) {
     if (mine !== attempt || read !== turn) return
-    if (asCloudError(e).kind === "unauthorized") markSignedOut()
-    else put({ offline: true, refreshing: false })
+    const err = asCloudError(e)
+    if (err.kind === "unauthorized") markSignedOut()
+    else
+      put({
+        offline: true,
+        readError: err.kind === "offline" ? null : err.message,
+        refreshing: false,
+      })
   }
 }
+
+/**
+ * How a change ended: it worked, the server said no (the card says why), or
+ * it was left behind by a sign-out or another press.
+ */
+type Outcome = "done" | "failed" | "dropped"
 
 /**
  * Run a call that changes the account and returns the new one (or nothing).
  * It is one at a time, and says what went wrong in the card.
  */
-async function change(key: string, call: () => Promise<CloudAccount | null>): Promise<boolean> {
-  if (useCloudStore.getState().busy !== null) return false
+async function change(key: string, call: () => Promise<CloudAccount | null>): Promise<Outcome> {
+  if (useCloudStore.getState().busy !== null) return "dropped"
   const mine = attempt
   put({ busy: key, actionError: null, refreshing: false })
   const read = ++turn
   try {
     const account = await call()
     // Signing out while this was out already reset the card.
-    if (mine !== attempt || read !== turn) return false
-    put(account ? { email: account.email, account, offline: false, busy: null } : { busy: null })
+    if (mine !== attempt || read !== turn) return "dropped"
+    put(
+      account
+        ? { email: account.email, account, offline: false, readError: null, busy: null }
+        : { busy: null },
+    )
   } catch (e) {
-    if (mine !== attempt || read !== turn) return false
+    if (mine !== attempt || read !== turn) return "dropped"
     const err = asCloudError(e)
     if (err.kind === "unauthorized") {
       markSignedOut()
-    } else {
-      put({ busy: null, actionError: err.message })
+      return "dropped"
     }
-    return false
+    put({ busy: null, actionError: err.message })
+    return "failed"
   }
-  return true
+  return "done"
 }
 
 /** Use another church the account belongs to on this computer. */
@@ -184,9 +208,15 @@ export async function switchChurch(churchId: string): Promise<void> {
   await change("switch", () => invoke<CloudAccount>("cloud_switch_church", { churchId }))
 }
 
-/** Join the church that invited this email. */
+/**
+ * Join the church that invited this email. If that fails, the invite may have
+ * run out or been taken back, so the list is read again.
+ */
 export async function acceptInvite(id: string): Promise<void> {
-  await change(`accept:${id}`, () => invoke<CloudAccount>("cloud_accept_invite", { id }))
+  const outcome = await change(`accept:${id}`, () =>
+    invoke<CloudAccount>("cloud_accept_invite", { id }),
+  )
+  if (outcome === "failed") await refreshAccount()
 }
 
 /**
@@ -194,12 +224,12 @@ export async function acceptInvite(id: string): Promise<void> {
  * while the account is read again.
  */
 export async function declineInvite(id: string): Promise<void> {
-  const done = await change(`decline:${id}`, async () => {
+  const outcome = await change(`decline:${id}`, async () => {
     await invoke("cloud_decline_invite", { id })
     const { account } = useCloudStore.getState()
     return account && { ...account, invites: account.invites.filter((i) => i.id !== id) }
   })
-  if (done) await refreshAccount()
+  if (outcome !== "dropped") await refreshAccount()
 }
 
 /** Open the browser to sign in. Resolves when it ends, however it ends. */
@@ -242,6 +272,8 @@ export async function signOut(): Promise<void> {
     await invoke("cloud_sign_out")
   } catch (e) {
     notify.error("Couldn't sign out of Hark Cloud", { detail: asCloudError(e).message })
+    // Still signed in. A press or read that was out was left behind, so let go of it.
+    put({ busy: null, refreshing: false })
     return
   }
   markSignedOut()

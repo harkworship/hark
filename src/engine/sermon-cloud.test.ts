@@ -5,7 +5,7 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
-import { accountOf, GRACE } from "@/test/cloud-account"
+import { accountOf, GRACE, noonOn } from "@/test/cloud-account"
 import { sermon, startSermonLoop } from "./sermon"
 
 type Reply = { title: string; points: string[]; minutes_left: number | null }
@@ -171,7 +171,7 @@ describe("what the island says when Hark Cloud says no", () => {
   })
 
   it("says the free hour is used, with the day it comes back, and stops asking", async () => {
-    cloud.error = fail("free_hour_used", { resets_at: "2026-12-01T00:00:00Z" })
+    cloud.error = fail("free_hour_used", { resets_at: noonOn(2026, 12, 1) })
     preaching()
     await sermon.refresh()
     expect(shown()[0]).toMatchObject({
@@ -189,8 +189,21 @@ describe("what the island says when Hark Cloud says no", () => {
     preaching()
     await sermon.refresh()
     expect(shown()[0]).toMatchObject({
-      title: "Your church's summary time is used",
-      detail: expect.stringContaining("It comes back next month."),
+      title: "Summaries have stopped for your church",
+      detail: "server said allowance_used It comes back next month.",
+    })
+    expect(summary().capped).toBe(true)
+  })
+
+  it("passes on the server's words when it pauses a church", async () => {
+    const paused =
+      "Summaries are paused for this church while we check its use. Write to support and we'll sort it out."
+    cloud.error = fail("allowance_used", { message: paused, resets_at: noonOn(2026, 12, 20) })
+    preaching()
+    await sermon.refresh()
+    expect(shown()[0]).toMatchObject({
+      title: "Summaries have stopped for your church",
+      detail: `${paused} It comes back on 20 December.`,
     })
     expect(summary().capped).toBe(true)
   })
@@ -267,7 +280,7 @@ describe("what the island says when Hark Cloud says no", () => {
 })
 
 describe("while signed out", () => {
-  beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null }))
+  beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, account: null }))
 
   it("opens the sign-in prompt once when Sermon is turned on, and never calls Hark Cloud", async () => {
     sermon.toggle()

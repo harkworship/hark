@@ -8,6 +8,8 @@ const rust = vi.hoisted(() => ({
   account: null as unknown,
   /** What the next switch, accept and decline calls answer. */
   change: null as unknown,
+  /** What `cloud_sign_out` fails with, or null when it works. */
+  signOutError: null as unknown,
   signIn: null as null | { done: () => void; fail: (e: unknown) => void },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
@@ -26,6 +28,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       return rust.account instanceof Error || (rust.account as { kind?: string })?.kind
         ? Promise.reject(rust.account)
         : Promise.resolve(rust.account)
+    if (cmd === "cloud_sign_out")
+      return rust.signOutError ? Promise.reject(rust.signOutError) : Promise.resolve()
     if (cmd === "cloud_sign_in")
       return new Promise<void>((done, fail) => {
         rust.signIn = { done, fail }
@@ -56,6 +60,7 @@ beforeEach(() => {
   rust.status = { signed_in: false, email: null }
   rust.account = accountOf({ email: "ama@example.org" })
   rust.change = null
+  rust.signOutError = null
   rust.signIn = null
   island.reset()
   useCloudStore.setState({
@@ -63,6 +68,7 @@ beforeEach(() => {
     email: null,
     account: null,
     offline: false,
+    readError: null,
     refreshing: false,
     busy: null,
     actionError: null,
@@ -116,9 +122,24 @@ describe("refreshAccount", () => {
     await refreshAccount()
     rust.account = { kind: "offline", message: "No connection.", resets_at: null }
     await refreshAccount()
-    expect(state()).toMatchObject({ phase: "signedIn", offline: true, refreshing: false })
+    expect(state()).toMatchObject({
+      phase: "signedIn",
+      offline: true,
+      readError: null,
+      refreshing: false,
+    })
     expect(state().account?.plan.kind).toBe("active")
     expect(state().account?.church?.name).toBe("Grace Chapel")
+  })
+
+  it("keeps what Hark Cloud said when it answered, but not with the account", async () => {
+    rust.status = { signed_in: true, email: "kept@example.org" }
+    rust.account = { kind: "upstream", message: "Hark Cloud had a problem.", resets_at: null }
+    await refreshAccount()
+    expect(state()).toMatchObject({ offline: true, readError: "Hark Cloud had a problem." })
+    rust.account = accountOf()
+    await refreshAccount()
+    expect(state()).toMatchObject({ offline: false, readError: null })
   })
 
   it("never turns a paid church into Free on any failure but unauthorized", async () => {
@@ -128,7 +149,7 @@ describe("refreshAccount", () => {
       rust.account = { kind, message: "x", resets_at: null }
       await refreshAccount()
       expect(state().account?.plan.kind).toBe("active")
-      expect(state().offline).toBe(true)
+      expect(state()).toMatchObject({ offline: true, readError: "x" })
     }
   })
 
@@ -210,6 +231,21 @@ describe("signOut", () => {
     expect(rust.calls).toContain("cloud_sign_out")
     expect(state()).toMatchObject({ phase: "signedOut", email: null, account: null })
   })
+
+  it("lets go of a press that was out when signing out fails, so the card works again", async () => {
+    useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
+    rust.change = accountOf()
+    rust.signOutError = {
+      kind: "internal",
+      message: "The sign-in store is locked.",
+      resets_at: null,
+    }
+    const switched = switchChurch(GRACE.id)
+    await signOut()
+    await switched
+    expect(state()).toMatchObject({ phase: "signedIn", busy: null, refreshing: false })
+    expect(island.get().errors[0]?.title).toBe("Couldn't sign out of Hark Cloud")
+  })
 })
 
 describe("noteMinutesLeft", () => {
@@ -288,11 +324,15 @@ describe("switching church and answering invites", () => {
     expect(state().busy).toBeNull()
   })
 
-  it("says what went wrong in the server's words and keeps the account", async () => {
+  it("says what went wrong in the server's words, and reads the invites again", async () => {
     rust.change = { kind: "not_found", message: "This invite has run out.", resets_at: null }
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = accountOf({ churches: [GRACE, other], invites: [] })
     await acceptInvite(invite.id)
     expect(state()).toMatchObject({ busy: null, actionError: "This invite has run out." })
-    expect(state().account?.invites).toHaveLength(1)
+    // The invite ran out, so it leaves the list instead of failing again on the next press.
+    expect(state().account?.invites).toEqual([])
+    expect(state().account?.church?.name).toBe("Grace Chapel")
     // The next press clears the old message.
     rust.change = accountOf()
     await switchChurch(GRACE.id)
@@ -351,5 +391,17 @@ describe("switching church and answering invites", () => {
     await switchChurch(other.id)
     await read
     expect(state().account?.church?.name).toBe("Hope Hall")
+    // The older read stops, so Try now doesn't spin on.
+    expect(state().refreshing).toBe(false)
+  })
+
+  it("stays signed out when a summary signs out while a read waits on Rust", async () => {
+    useCloudStore.setState({ phase: "signedIn", account: accountOf() })
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    const read = refreshAccount()
+    markSignedOut()
+    await read
+    expect(state()).toMatchObject({ phase: "signedOut", account: null, refreshing: false })
+    expect(rust.calls).not.toContain("cloud_account")
   })
 })

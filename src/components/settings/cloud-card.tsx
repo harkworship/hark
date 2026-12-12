@@ -13,7 +13,12 @@ import {
   switchChurch,
 } from "@/engine/cloud"
 import { clockTime, hoursAndMinutes, longDate, shortDate } from "@/lib/cloud-plan"
-import { minutesLeftOf, useCloudStore, type CloudAccount } from "@/stores/cloud-store"
+import {
+  minutesLeftOf,
+  useCloudStore,
+  type CloudAccount,
+  type CloudRole,
+} from "@/stores/cloud-store"
 import { Card } from "./parts"
 
 /** What a church is called when its owner has not named it. */
@@ -25,6 +30,7 @@ export function CloudCard() {
   const email = useCloudStore((s) => s.email)
   const account = useCloudStore((s) => s.account)
   const offline = useCloudStore((s) => s.offline)
+  const readError = useCloudStore((s) => s.readError)
   const error = useCloudStore((s) => s.signInError)
   const signedIn = phase === "signedIn"
 
@@ -39,7 +45,7 @@ export function CloudCard() {
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-semibold text-text">Hark Cloud</h3>
-            {signedIn && <PlanBadge account={account} offline={offline} />}
+            {signedIn && <PlanBadge account={account} offline={offline && readError === null} />}
           </div>
           <p className="text-compact text-text-2">
             {signedIn
@@ -94,7 +100,13 @@ function whoLine(account: CloudAccount | null, email: string | null): string {
   const who = account?.email ?? email ?? ""
   const church = account?.church
   if (!church) return who
-  return `${church.name ?? UNNAMED} · ${who}, ${church.role}`
+  const role = roleWord(church.role)
+  return `${church.name ?? UNNAMED} · ${who}${role ? `, ${role}` : ""}`
+}
+
+/** The role as the card says it. A role this version doesn't know goes unsaid. */
+function roleWord(role: CloudRole): string | null {
+  return role === "other" ? null : role
 }
 
 function PlanBadge({ account, offline }: { account: CloudAccount | null; offline: boolean }) {
@@ -152,18 +164,22 @@ function SignedIn({
   )
 }
 
+/** The last read failed: no answer at all, or an answer that wasn't the account. */
 function Offline({ account }: { account: CloudAccount | null }) {
   const refreshing = useCloudStore((s) => s.refreshing)
+  const readError = useCloudStore((s) => s.readError)
   const at = clockTime(account?.checked_at)
   return (
     <div className="flex items-start justify-between gap-4 rounded-2xl bg-inset px-4 py-3 short:py-2.5">
       <div role="status" className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-center gap-2 text-sm font-semibold text-warning">
           <TriangleAlertIcon className="size-4 shrink-0" aria-hidden />
-          Hark can&apos;t reach Hark Cloud.
+          {readError === null
+            ? "Hark can't reach Hark Cloud."
+            : "Hark Cloud couldn't load your account."}
         </span>
         <span className="text-compact text-text-2">
-          Summaries pause and the points you have stay.
+          {readError ?? "Summaries pause and the points you have stay."}
           {at ? ` Last checked at ${at}.` : ""}
         </span>
       </div>
@@ -247,7 +263,8 @@ function Invites({ account, busy }: { account: CloudAccount; busy: string | null
           >
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-sm font-semibold text-text">
-                {invite.church_name} invited you as {invite.role}
+                {invite.church_name} invited you
+                {roleWord(invite.role) ? ` as ${invite.role}` : ""}
               </span>
               <span className="text-compact text-text-2">
                 {invite.invited_by ? `From ${invite.invited_by}` : "Sent by the church"}
@@ -305,7 +322,7 @@ function Picker({ account, busy }: { account: CloudAccount; busy: string | null 
           >
             <RadioGroupItem id={`church-${church.id}`} value={church.id} />
             <span className="min-w-0 truncate">{church.name ?? UNNAMED}</span>
-            <span className="text-text-2">{church.role}</span>
+            <span className="text-text-2">{roleWord(church.role)}</span>
           </label>
         ))}
       </RadioGroup>

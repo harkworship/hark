@@ -1,7 +1,7 @@
 import { create } from "zustand"
 
-/** What a person can do in a church. */
-export type CloudRole = "owner" | "operator"
+/** What a person can do in a church. `other` is a role a newer Hark Cloud added. */
+export type CloudRole = "owner" | "operator" | "other"
 
 export interface CloudChurch {
   id: string
@@ -21,7 +21,8 @@ export interface CloudInvite {
 }
 
 export interface CloudPlan {
-  kind: "free" | "active" | "past_due"
+  /** `other` is a kind a newer Hark Cloud added. */
+  kind: "free" | "active" | "past_due" | "other"
   period_end: string | null
   /** When paid access stops if the payment isn't put right. Only on past_due. */
   grace_until?: string | null
@@ -59,8 +60,13 @@ interface CloudState {
   email: string | null
   /** The last good account. A failed refresh leaves it as it was. */
   account: CloudAccount | null
-  /** The last refresh got no answer. The account above is from before. */
+  /** The last refresh failed. The account above is from before. */
   offline: boolean
+  /**
+   * What went wrong when Hark Cloud answered the refresh, but not with the
+   * account. Null when it gave no answer at all.
+   */
+  readError: string | null
   /** An account read is out. */
   refreshing: boolean
   /** The button that is working: "switch", "accept:<id>" or "decline:<id>". */
@@ -78,6 +84,7 @@ export const useCloudStore = create<CloudState>((set) => ({
   email: null,
   account: null,
   offline: false,
+  readError: null,
   refreshing: false,
   busy: null,
   actionError: null,

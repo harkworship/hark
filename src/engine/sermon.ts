@@ -301,13 +301,18 @@ function reportFailure(err: CloudError, ended: boolean) {
     case "free_hour_used":
     case "allowance_used": {
       const day = resetDay(err.resets_at)
+      const back = day ? `It comes back on ${day}.` : "It comes back next month."
       notify.error(
         err.kind === "free_hour_used"
           ? "This month's free hour of summaries is used"
-          : "Your church's summary time is used",
+          : "Summaries have stopped for your church",
         {
           id: FAILED_ID,
-          detail: `${day ? `It comes back on ${day}.` : "It comes back next month."} The summary keeps its last version.`,
+          // A church's summaries can also be paused, and the server's words say what to do then.
+          detail:
+            err.kind === "free_hour_used"
+              ? `${back} The summary keeps its last version.`
+              : `${err.message} ${back}`,
         },
       )
       return
@@ -448,6 +453,8 @@ async function summarize(force: boolean): Promise<void> {
       // Hark Cloud is busy. The next pass, a minute on, tries again.
       useSermonSummaryStore.setState({ ...quiet, failedAt: Date.now() })
       const e = sermonState.ended.get(generation)
+      // A rewrite sent before the stop isn't the last one. That goes out as this one settles.
+      if (e && !e.points && !stopped) return
       if (e && !e.points && !e.retried && e.retry === null) {
         // The last rewrite has no next pass, so it tries once more soon.
         e.retried = true
@@ -1284,6 +1291,7 @@ export function startSermonLoop(): () => void {
     alive = false
     stopResume()
     clearTimeout(sermonState.graceTimer)
+    for (const e of sermonState.ended.values()) cancelRetry(e)
     offTranscript()
     offSermon()
     offAudio()

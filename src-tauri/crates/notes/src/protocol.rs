@@ -116,6 +116,9 @@ pub enum PlanKind {
     Active,
     /// The last payment failed. Paid access carries on until `grace_until`.
     PastDue,
+    /// A kind a newer server added. The account still reads.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -136,6 +139,9 @@ pub struct Plan {
 pub enum Role {
     Owner,
     Operator,
+    /// A role a newer server added. The account still reads.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -275,6 +281,21 @@ mod tests {
         assert_eq!(late.grace_until.as_deref(), Some("2026-12-08T00:00:00Z"));
         let old: Plan = serde_json::from_str(r#"{"kind":"active","period_end":null}"#).unwrap();
         assert!(old.grace_until.is_none() && !old.renews);
+    }
+
+    #[test]
+    fn a_plan_kind_or_role_from_a_newer_server_still_reads() {
+        // Otherwise one new word on the server would fail every account read.
+        let plan: Plan =
+            serde_json::from_str(r#"{"kind":"trial","period_end":null,"renews":false}"#).unwrap();
+        assert_eq!(plan.kind, PlanKind::Other);
+        let church: Church = serde_json::from_str(
+            r#"{"id":"6f1c4e1e-0000-4000-8000-000000000001","name":"Grace Chapel","role":"viewer"}"#,
+        )
+        .unwrap();
+        assert_eq!(church.role, Role::Other);
+        // The app reads them back as "other".
+        assert_eq!(serde_json::to_string(&church.role).unwrap(), r#""other""#);
     }
 
     #[test]

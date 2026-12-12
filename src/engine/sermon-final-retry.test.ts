@@ -18,16 +18,26 @@ const cloud = vi.hoisted(() => ({
   sent: 0,
   /** What the next summary calls answer, in order. The last one repeats. */
   answers: [] as ("busy" | "ok")[],
+  /** The next summary call waits for `release` before it answers. */
+  hold: false,
+  release: () => {},
   startDone: () => {},
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     if (cmd === "cloud_summarize") {
       cloud.sent++
-      const answer = cloud.answers.length > 1 ? cloud.answers.shift()! : cloud.answers[0]!
-      return answer === "busy"
-        ? Promise.reject({ kind: "busy", message: "Hark Cloud is busy.", resets_at: null })
-        : Promise.resolve({ title: "Grace", points: ["Grace, in full."], minutes_left: 30 })
+      const answer = () => {
+        const next = cloud.answers.length > 1 ? cloud.answers.shift()! : cloud.answers[0]!
+        return next === "busy"
+          ? Promise.reject({ kind: "busy", message: "Hark Cloud is busy.", resets_at: null })
+          : Promise.resolve({ title: "Grace", points: ["Grace, in full."], minutes_left: 30 })
+      }
+      if (!cloud.hold) return answer()
+      cloud.hold = false
+      return new Promise((done) => {
+        cloud.release = () => done(answer())
+      })
     }
     if (cmd === "start_transcription")
       return new Promise<void>((resolve) => {
@@ -41,6 +51,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(()
 const segment = (text: string) => useTranscriptStore.getState().addSegment({ text } as never)
 const store = () => useSermonSummaryStore.getState()
 const failed = () => island.get().errors.find((n) => n.id === "sermon-summary-failed")
+const offered = () => island.get().notice?.title === "Sermon summary misses the end"
 let stop: () => void
 
 beforeEach(async () => {
@@ -49,6 +60,7 @@ beforeEach(async () => {
   island.reset()
   cloud.sent = 0
   cloud.answers = ["busy"]
+  cloud.hold = false
   saveDialog.mockReset().mockResolvedValue("/tmp/summary.md")
   writeTextFile.mockReset().mockResolvedValue(undefined)
   useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
@@ -107,10 +119,33 @@ describe("the last rewrite when Hark Cloud is busy", () => {
     await stopAndGetBusy()
     await vi.advanceTimersByTimeAsync(5_100)
     expect(cloud.sent).toBe(2)
+    // What it has goes to the save offer at once, as a draft.
+    expect(offered()).toBe(true)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(cloud.sent).toBe(2)
     expect(store().paragraphs).toEqual(["Grace."])
     expect(failed()?.action?.label).toBe("Retry")
+  })
+
+  it("still gets its own retry when a rewrite sent before the stop comes back busy", async () => {
+    // A rewrite goes out mid-sermon and waits on Hark Cloud past the stop.
+    cloud.hold = true
+    cloud.answers = ["busy", "busy", "ok"]
+    void sermon.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    useTranscriptStore.setState({ isTranscribing: false })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.sent).toBe(1)
+    cloud.release()
+    // Its busy isn't the last rewrite's, so the last rewrite goes out at once, quietly.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.sent).toBe(2)
+    expect(failed()).toBeUndefined()
+    // That one is busy too, and is tried once more.
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(cloud.sent).toBe(3)
+    expect(store().paragraphs).toEqual(["Grace, in full."])
+    expect(failed()).toBeUndefined()
   })
 
   it("is dropped when listening starts again", async () => {
@@ -133,9 +168,19 @@ describe("the last rewrite when Hark Cloud is busy", () => {
     expect(cloud.sent).toBe(1)
   })
 
-  it("is dropped when the operator signs out", async () => {
+  it("is dropped when the operator signs out, and the save offer comes up", async () => {
     await stopAndGetBusy()
     useCloudStore.setState({ phase: "signedOut" })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(cloud.sent).toBe(1)
+    expect(offered()).toBe(true)
+  })
+
+  it("is dropped when the sermon loop stops", async () => {
+    await stopAndGetBusy()
+    cloud.answers = ["ok"]
+    stop()
+    stop = () => {}
     await vi.advanceTimersByTimeAsync(10_000)
     expect(cloud.sent).toBe(1)
   })
