@@ -94,13 +94,19 @@ describe("boot", () => {
       vi.useFakeTimers()
       screen = document.createElement("div")
       screen.id = "boot"
-      const make = (attr: string, name: string) => {
+      const make = (attr: string, value: string, name: string) => {
         const el = document.createElement("div")
-        el.setAttribute(attr, attr === "data-slot" ? "top-bar" : "")
+        el.setAttribute(attr, value)
         el.dataset.name = name
         return el
       }
-      parts = [make("data-slot", "bar"), make("data-piece", "a"), make("data-piece", "b")]
+      parts = [
+        make("data-slot", "top-bar", "bar"),
+        make("data-piece", "", "a"),
+        make("data-piece", "", "b"),
+        // Portaled out of the top bar, so it has to be named on its own.
+        make("data-slot", "island", "island"),
+      ]
       document.body.append(screen, ...parts)
       animate = vi.fn()
       Element.prototype.animate = animate as unknown as Element["animate"]
@@ -123,7 +129,7 @@ describe("boot", () => {
       expect(animate).not.toHaveBeenCalled()
       vi.advanceTimersByTime(200)
       expect(screen.isConnected).toBe(false)
-      // Opacity and movement for each: the top bar first, then the pieces in turn.
+      // Opacity and movement for each: the top bar and island at once, then the pieces in turn.
       expect(delays()).toEqual([
         ["bar", 0],
         ["bar", 0],
@@ -131,6 +137,8 @@ describe("boot", () => {
         ["a", 40],
         ["b", 70],
         ["b", 70],
+        ["island", 0],
+        ["island", 0],
       ])
     })
 
@@ -139,7 +147,7 @@ describe("boot", () => {
       await boot(root)
 
       expect(screen.isConnected).toBe(false)
-      expect(animate).toHaveBeenCalledTimes(6)
+      expect(animate).toHaveBeenCalledTimes(8)
     })
 
     it("only fades, with no movement, when the system asks for less motion", async () => {
@@ -147,7 +155,7 @@ describe("boot", () => {
       vi.spyOn(performance, "now").mockReturnValue(120)
       await boot(root)
 
-      expect(animate).toHaveBeenCalledTimes(3)
+      expect(animate).toHaveBeenCalledTimes(4)
       for (const [frames] of animate.mock.calls) {
         expect(frames).toEqual([{ opacity: 0 }, { opacity: 1 }])
       }

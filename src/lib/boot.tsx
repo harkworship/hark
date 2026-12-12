@@ -34,7 +34,8 @@ const FADE_MS = 147
 const EASE_ENTER = "cubic-bezier(0, 0, 0, 1)"
 
 /**
- * The top bar, then each piece, rises a few pixels into place. Only the
+ * The top bar and the island (portaled out of the bar, so named here), then
+ * each piece, rise a few pixels into place. Only the
  * elements on screen at handover animate, each to its own end: a piece that
  * mounts again partway through just appears, instead of restarting from
  * invisible. Less motion: a fade with no movement.
@@ -42,7 +43,7 @@ const EASE_ENTER = "cubic-bezier(0, 0, 0, 1)"
 function riseIn() {
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   const parts = document.querySelectorAll<HTMLElement>(
-    '[data-slot="top-bar"], [data-piece], [data-slot="first-launch"] > *',
+    '[data-slot="top-bar"], [data-slot="island"], [data-piece], [data-slot="first-launch"] > *',
   )
   let piece = 0
   for (const el of parts) {
