@@ -216,6 +216,7 @@ var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#l
 var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0};
 var DELAYS=[1000,2000,5000,10000];
 var NO_ANSWER="No answer from Hark. Check the screen before you try again.";
+var NO_PAIR="Hark didn't answer. Check the phone's connection and try again.";
 
 /* storage */
 function roleOf(v){return v==="preacher"||v==="operator"?v:null}
@@ -301,13 +302,15 @@ function submitCode(){
   }).then(function(x){
     dl.done();C.busy=false;
     if(x.s===200&&x.j.key){S.key=x.j.key;S.host=x.j.host||null;S.role=roleOf(x.j.role);save();startStream();route();return}
+    /* 504: the relay heard nothing back from Hark. The code may be fine. */
+    if(x.s===504){C.bad=false;C.err=NO_PAIR;paintCode();return}
     C.bad=true;
     if(x.s===401)C.err="That code didn't match, or it has expired. Check Hark Settings for the current code.";
     else if(x.s===429){tooMany(+x.j.retry_after||60);return}
     else if(x.s===503)C.err="Hark isn't connected. Check Hark is open with the phone remote on.";
     else{C.bad=false;C.err="Hark didn't accept that code. Try again."}
     paintCode();
-  }).catch(function(){dl.done();C.busy=false;C.bad=false;C.err=dl.late?"Hark didn't answer. Check the phone's connection and try again.":"Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
+  }).catch(function(){dl.done();C.busy=false;C.bad=false;C.err=dl.late?NO_PAIR:"Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
 }
 function tooMany(sec){
   C.until=Date.now()+sec*1000;clearInterval(C.tm);

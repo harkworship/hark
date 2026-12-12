@@ -214,6 +214,16 @@ describe("phone page: pairing", () => {
     expect(go().disabled).toBe(false)
   })
 
+  it("doesn't call the code wrong when the relay heard nothing back from Hark", async () => {
+    answers["/api/v1/pair"] = () => Response.json({ error: "hark_unreachable" }, { status: 504 })
+    await open("/")
+    await typeCode("123456")
+
+    expect(text()).toContain("Hark didn't answer. Check the phone's connection and try again.")
+    expect(text()).not.toContain("didn't accept")
+    expect(stored()).toBeNull()
+  })
+
   it("says it can't reach Hark when the pair request fails", async () => {
     answers["/api/v1/pair"] = () => Promise.reject(new TypeError("offline"))
     await open("/")
