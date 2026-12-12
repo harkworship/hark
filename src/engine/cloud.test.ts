@@ -313,6 +313,35 @@ describe("switching church and answering invites", () => {
     expect(rust.calls.filter((c) => c.startsWith("cloud_switch_church"))).toHaveLength(1)
   })
 
+  it("keeps a change's account when a refresh starts while it is out", async () => {
+    rust.change = accountOf({ church: other, churches: [GRACE, other] })
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = accountOf({ churches: [GRACE, other] })
+    const switched = switchChurch(other.id)
+    const read = refreshAccount()
+    await switched
+    await read
+    expect(state().account?.church?.name).toBe("Hope Hall")
+    expect(rust.calls).not.toContain("cloud_account")
+  })
+
+  it("takes a declined invite off the card at once, even if the refresh after fails", async () => {
+    rust.change = null
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = { kind: "offline", message: "No answer.", resets_at: null }
+    await declineInvite(invite.id)
+    expect(state().account?.invites).toEqual([])
+    expect(state()).toMatchObject({ offline: true, busy: null, actionError: null })
+  })
+
+  it("says nothing about a change that fails after the operator signed out", async () => {
+    rust.change = { kind: "not_found", message: "This invite has run out.", resets_at: null }
+    const accepted = acceptInvite(invite.id)
+    markSignedOut()
+    await accepted
+    expect(state()).toMatchObject({ phase: "signedOut", busy: null, actionError: null })
+  })
+
   it("lets an older account read lose to a change made after it", async () => {
     markSignedOut()
     useCloudStore.setState({ phase: "signedIn", account: accountOf() })

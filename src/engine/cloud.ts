@@ -129,6 +129,8 @@ export function noteMinutesLeft(minutes: number | null | undefined, church: stri
  * sign-in is dropped.
  */
 export async function refreshAccount(): Promise<void> {
+  // A change that is out answers with a newer account than this read would.
+  if (useCloudStore.getState().busy !== null) return
   const mine = attempt
   // Take the turn before the first await, so a change made while this runs wins.
   const read = ++turn
@@ -161,14 +163,11 @@ async function change(key: string, call: () => Promise<CloudAccount | null>): Pr
   const read = ++turn
   try {
     const account = await call()
-    if (mine !== attempt) return false
-    if (account && read === turn) {
-      put({ email: account.email, account, offline: false, busy: null })
-    } else {
-      put({ busy: null })
-    }
+    // Signing out while this was out already reset the card.
+    if (mine !== attempt || read !== turn) return false
+    put(account ? { email: account.email, account, offline: false, busy: null } : { busy: null })
   } catch (e) {
-    if (mine !== attempt) return false
+    if (mine !== attempt || read !== turn) return false
     const err = asCloudError(e)
     if (err.kind === "unauthorized") {
       markSignedOut()
@@ -190,11 +189,15 @@ export async function acceptInvite(id: string): Promise<void> {
   await change(`accept:${id}`, () => invoke<CloudAccount>("cloud_accept_invite", { id }))
 }
 
-/** Turn an invite down, then read the account again so it leaves the list. */
+/**
+ * Turn an invite down. It leaves the list at once, so it can't be accepted
+ * while the account is read again.
+ */
 export async function declineInvite(id: string): Promise<void> {
   const done = await change(`decline:${id}`, async () => {
     await invoke("cloud_decline_invite", { id })
-    return null
+    const { account } = useCloudStore.getState()
+    return account && { ...account, invites: account.invites.filter((i) => i.id !== id) }
   })
   if (done) await refreshAccount()
 }
