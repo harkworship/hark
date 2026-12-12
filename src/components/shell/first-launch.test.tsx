@@ -1061,6 +1061,27 @@ describe("first launch setup", () => {
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
 
+    it("gives a guess from meaning way to a reference said after it", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore.getState().addDetection({
+          ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
+          source: "vector",
+        }),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:1")
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+      // Another guess after the reference changes nothing.
+      await act(async () =>
+        useDetectionStore.getState().addDetection({
+          ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
+          source: "vector",
+        }),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
     it("gives a verse found without words way to the same verse with them", async () => {
       await toTry()
       await act(async () =>
@@ -1365,7 +1386,7 @@ describe("first launch setup", () => {
       expect(practicing()).toBe(false)
     })
 
-    it("offers a reading-mode verse instead of showing it after Back then Skip while a start is out", async () => {
+    it("neither shows nor offers a reading-mode verse after Back then Skip while a start is out", async () => {
       act(() => useSettingsStore.setState({ autoTake: true }))
       let answer: () => void = () => {}
       starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
@@ -1384,9 +1405,9 @@ describe("first launch setup", () => {
           confidence: 1,
         }),
       )
-      expect(useBibleStore.getState().selectedVerse).toBeNull()
-      expect(island.get().heard).toHaveLength(1)
       await act(async () => answer())
+      expect(useBibleStore.getState().selectedVerse).toBeNull()
+      expect(island.get().heard).toEqual([])
     })
 
     it("lets go of Try it's session as practice when a mic change stopped it before Skip's swap", async () => {
@@ -1431,6 +1452,38 @@ describe("first launch setup", () => {
       await act(async () => Promise.resolve())
       expect(practicing()).toBe(false)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("never puts a verse heard in Try it on the island after Skip while its start was out", async () => {
+      // The island's heard card outlives setup, and its Show reaches the room.
+      const stopDetect = startDetectionEvents()
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      try {
+        toKeys()
+        await act(async () => button("Continue")!.click())
+        await act(async () => button("Skip setup for now")!.click())
+        // Words already flow while the start has yet to reply.
+        act(() => listening())
+        expect(practicing()).toBe(true)
+        const heard = {
+          ...detection("John 3:16"),
+          translation_id: useBibleStore.getState().activeTranslationId,
+        }
+        await act(async () => emit("verse_detections", [heard]))
+        expect(useDetectionStore.getState().detections).toHaveLength(1)
+        expect(island.get().heard).toEqual([])
+        expect(useBroadcastStore.getState().program).toBeNull()
+      } finally {
+        await act(async () => answer())
+        stopDetect()
+      }
     })
 
     it("leaves setup undone when Back comes before a start that was already listening", async () => {

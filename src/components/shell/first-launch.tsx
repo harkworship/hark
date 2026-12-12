@@ -78,12 +78,9 @@ export function FirstLaunch() {
   return <Setup />
 }
 
-/**
- * Starts the tour from a setup button. Taking it counts as the one offer. A
- * button pressed with Enter or Space clicks with detail 0.
- */
-function startTour(e: { detail: number }) {
-  if (tour.start(null, e.detail === 0)) useSettingsStore.getState().setTourOffered(true)
+/** Starts the tour from a setup button. Taking it counts as the one offer. */
+function startTour() {
+  if (tour.start(null)) useSettingsStore.getState().setTourOffered(true)
 }
 
 /**
@@ -122,11 +119,11 @@ function closeCard(close: () => void) {
  * instead and focus moves to its Not now. Focus never drops to the page,
  * where the next Space is Take.
  */
-function openHark(e: { detail: number }) {
+function openHark() {
   const held = focusHoldsKeys()
   flushSync(() => setup.open())
   const settings = useSettingsStore.getState()
-  if (!settings.tourOffered && tour.start(focusHome(), e.detail === 0)) {
+  if (!settings.tourOffered && tour.start(focusHome())) {
     settings.setTourOffered(true)
     return
   }

@@ -9,9 +9,11 @@ import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
 /**
  * The tour: a short walk around the live screen, one card per part. It only
- * runs while nothing is on air and the island has nothing urgent, such as a
- * lost mic or screen. It ends if either changes midway, so it never sits over
- * the dialog the operator opens to fix things.
+ * runs while nothing is on air and the island has no standing problem, a lost
+ * mic or screen. It ends if either changes midway, so it never sits over the
+ * dialog the operator opens to fix things. Short warnings and errors don't end
+ * it: they show in the island above the veil, and on a slow computer one such
+ * as "Some speech wasn't transcribed" can come every minute.
  */
 export interface TourStep {
   id: string
@@ -135,57 +137,52 @@ function roomBusy(): boolean {
 }
 
 /**
- * The island has something the operator must see to: a lost mic or screen, an
- * error, or a warning. The offer, the start and a running tour all ask this.
+ * The island has a problem the operator must fix, a lost mic or screen. The
+ * offer, the start and a running tour all ask this.
  */
-function warns(s: IslandState): boolean {
-  return (
-    s.problem !== null || s.screenLost !== null || s.errors.length > 0 || s.notice?.tone === "warn"
-  )
+function standing(s: IslandState): boolean {
+  return s.problem !== null || s.screenLost !== null
 }
 
-const urgent = () => warns(island.get())
+const urgent = () => standing(island.get())
 
 /** Why the tour can't start now, or null when it can. */
 export function useTourBlocked(): string | null {
   const onAir = useBroadcastStore(isOnAir)
   const retained = useOutputStore(roomShowsRetained)
-  const busy = useIsland(warns)
+  const busy = useIsland(standing)
   if (onAir || retained) return "The tour can start once nothing is on air."
-  if (busy) return "The tour can start once the warning on the island is dealt with."
+  if (busy) return "The tour can start once the problem on the island is fixed."
   return null
 }
 
 let returnTo: HTMLElement | null = null
 let stopWatching: (() => void) | null = null
-/** The tour was started or stepped from the keyboard, so its end hands keys back too. */
-let byKeyboard = false
 
 export const tour = {
   /**
    * Start from the first step. Refuses while something is on air or the
-   * island has a warning, since the operator needs the whole screen then.
+   * island has a standing problem, since the operator needs the whole screen then.
    * Focus goes back to `from`, or to what had it, when the tour ends. Setup's
    * mic list closes, so its mic check doesn't keep capturing under the tour.
-   * `byKey`: started from the keyboard, see `end`.
    */
-  start(from?: HTMLElement | null, byKey = false): boolean {
+  start(from?: HTMLElement | null): boolean {
     if (roomBusy() || urgent()) return false
     const steps = TOUR_STEPS.filter((s) => s.keep || stepShown(s))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
-    byKeyboard = byKey
     stopWatching?.()
-    // Ended from here, focus goes back the way the operator was working.
+    // Ended from here, the operator didn't end it and may be pressing Space
+    // for Next right now, so Space and Enter must not reach Take.
     const offAir = useBroadcastStore.subscribe(() => {
-      if (roomBusy()) tour.end(byKeyboard)
+      if (roomBusy()) tour.end(true)
     })
     const offRoom = useOutputStore.subscribe(() => {
-      if (roomBusy()) tour.end(byKeyboard)
+      if (roomBusy()) tour.end(true)
     })
     const offIsland = island.subscribe(() => {
-      if (urgent()) tour.end(byKeyboard)
+      if (urgent()) tour.end(true)
     })
     stopWatching = () => {
       offAir()
@@ -201,14 +198,12 @@ export const tour = {
   next(byKey = false) {
     const { steps, at } = useTour.getState()
     if (!steps) return
-    if (byKey) byKeyboard = true
     if (at >= steps.length - 1) tour.end(byKey)
     else useTour.setState({ at: at + 1 })
   },
 
-  back(byKey = false) {
+  back() {
     const { steps, at } = useTour.getState()
-    if (steps && byKey) byKeyboard = true
     if (steps && at > 0) useTour.setState({ at: at - 1 })
   },
 
@@ -216,15 +211,14 @@ export const tour = {
    * Finish or skip. Either way focus goes back where it was. Ended from the
    * keyboard, that control keeps Space and Enter, so the next key presses it
    * rather than Take. Ended by a click, it follows the click rule in keymap.ts.
-   * Ended because something went on air or the island warned, it goes back
-   * as the keyboard does if the tour was started or stepped from the keyboard.
+   * Ended because something went on air or a problem came up, it goes back as
+   * the keyboard does, however the tour was run.
    */
   end(byKey = false) {
     if (!useTour.getState().steps) return
     stopWatching?.()
     stopWatching = null
     useTour.setState({ steps: null, at: 0 })
-    byKeyboard = false
     const el = returnTo
     returnTo = null
     const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
@@ -329,7 +323,8 @@ const OVERLAP = 48
 /**
  * No side has room, as with a wide part on a short screen. Below or above,
  * pushed in from the window's edge, if that only covers a strip of the part's
- * edge. The middle of the screen would cover the part itself.
+ * edge. Failing that, below over the part's lower half, which keeps its
+ * heading and first lines in view. The middle of the screen would cover both.
  */
 function nearly(
   target: Box,
@@ -347,5 +342,6 @@ function nearly(
   const over = above + card.height - target.top
   if (under <= OVERLAP && under <= over) return { left, top: below, side: "below", arrow }
   if (over <= OVERLAP) return { left, top: above, side: "above", arrow }
+  if (under <= target.height / 2) return { left, top: below, side: "below", arrow }
   return null
 }

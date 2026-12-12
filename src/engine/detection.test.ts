@@ -424,27 +424,26 @@ describe("handleDetections", () => {
     expect(island.get().heard).toEqual([])
   })
 
-  it("never takes live during setup's Try it, even in hands-off mode", async () => {
+  it("never takes live or opens a heard card during setup's Try it, even in hands-off mode", async () => {
+    // A heard card would outlive setup, and its Show reaches the room.
     const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
-    const done = handleDetections([detection(16)])
-    pending.get(16)!(verse(16))
-    await done
+    await handleDetections([detection(16)])
 
+    expect(pending.has(16)).toBe(false)
     expect(take).not.toHaveBeenCalled()
-    expect(heardTitles()).toEqual(["John 3:16"])
+    expect(heardTitles()).toEqual([])
   })
 
-  it("keeps a verse heard in Try it off the screen when its lookup lands after Open Hark", async () => {
+  it("keeps a verse heard in Try it off the screen and the island after Open Hark", async () => {
     const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
     const done = handleDetections([detection(16)])
     useSettingsStore.setState({ setupDone: true })
-    pending.get(16)!(verse(16))
     await done
 
     expect(take).not.toHaveBeenCalled()
-    expect(heardTitles()).toEqual(["John 3:16"])
+    expect(heardTitles()).toEqual([])
   })
 
   it("asks about a hit hands-off mode may not take on its own", async () => {
@@ -478,13 +477,13 @@ describe("detection settings", () => {
     expect(scheduled()).toEqual([])
   })
 
-  it("keeps a verse heard in setup's Try it out of the saved schedule", async () => {
+  it("keeps a verse heard in setup's Try it off the island and out of the saved schedule", async () => {
     await hear(detection(16))
     expect(scheduled()).toHaveLength(1)
     useScheduleStore.setState({ items: [] })
     useSettingsStore.setState({ setupDone: false })
-    await hear(detection(17))
-    expect(heardTitles()).toContain("John 3:17")
+    await handleDetections([detection(17)])
+    expect(heardTitles()).not.toContain("John 3:17")
     expect(scheduled()).toEqual([])
   })
 
@@ -791,10 +790,10 @@ describe("handleSongDetections", () => {
     })
   })
 
-  it("keeps a song heard in setup's Try it out of the saved schedule", async () => {
+  it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {
     useSettingsStore.setState({ setupDone: false })
     await handleSongDetections([song({})])
-    expect(island.get().heard[0]?.title).toBe("Hymn 250")
+    expect(island.get().heard).toEqual([])
     expect(useScheduleStore.getState().items).toEqual([])
   })
 
@@ -938,6 +937,7 @@ describe("reading mode", () => {
     await readOn(17)
 
     expect(take).not.toHaveBeenCalled()
+    expect(island.get().heard).toEqual([])
   })
 })
 

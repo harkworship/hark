@@ -296,7 +296,7 @@ describe("the tour", () => {
     expect(document.activeElement).toBe(from)
   })
 
-  it("ends when the island has a warning, and stays ended once it clears", () => {
+  it("ends when the island has a problem, and stays ended once it clears", () => {
     // The operator goes to fix the mic or screen in a dialog. The tour must not
     // come back over that dialog and pull focus from it.
     const { from } = startFrom("Settings")
@@ -323,20 +323,20 @@ describe("the tour", () => {
     expect(useTour.getState().steps).toBeNull()
   })
 
-  it("won't start over an island error or warning, and ends when one arrives", () => {
-    act(() => void island.notify({ tone: "error", title: "Search failed" }))
-    expect(startFrom("Settings").started).toBe(false)
-    act(() => island.reset())
-    act(() => void island.notify({ tone: "warn", title: "Deepgram is slow" }))
-    expect(startFrom("Settings").started).toBe(false)
-    act(() => island.reset())
-
+  it("starts and keeps going through island warnings and errors, which show above it", () => {
+    // On a slow computer Whisper warns that some speech wasn't transcribed
+    // about once a minute. That used to end the tour with no word why.
+    act(() => void island.notify({ tone: "warn", title: "Some speech wasn't transcribed" }))
     expect(startFrom("Settings").started).toBe(true)
+    key("ArrowRight")
     act(() => void island.notify({ tone: "error", title: "Search failed" }))
-    expect(useTour.getState().steps).toBeNull()
+    act(() => void island.notify({ tone: "warn", title: "Deepgram is slow" }))
+    expect(useTour.getState().steps).not.toBeNull()
+    expect(useTour.getState().at).toBe(1)
+    expect(card()).not.toBeNull()
   })
 
-  it("won't start while the island has a warning", () => {
+  it("won't start while the island has a problem", () => {
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
@@ -442,8 +442,8 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
-  it("never Takes after an automatic end when the tour was started by keyboard", () => {
-    act(() => void tour.start(settings(), true))
+  it("never Takes after an automatic end of a tour started by keyboard", () => {
+    act(() => void tour.start(settings()))
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
@@ -455,7 +455,8 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
-  it("follows the click rule after an automatic end of a tour run by mouse: Space Takes", () => {
+  it("never Takes after an automatic end of a tour run by mouse", () => {
+    // The operator may be pressing Space for Next as the tour ends under them.
     act(() => void tour.start(settings()))
     act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
     act(() =>
@@ -467,7 +468,19 @@ describe("the tour and the operator keys", () => {
     )
     expect(document.activeElement).toBe(settings())
     key(" ", { code: "Space" })
-    expect(useBroadcastStore.getState().program).toEqual(next)
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never replaces what went on air when that ends a tour run by mouse", () => {
+    const remote = verse("Psalm 23:1")
+    act(() => void tour.start(settings()))
+    act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+    // A take from the phone remote, say, while the operator reaches for Space.
+    act(() => useBroadcastStore.setState({ program: remote }))
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toEqual(remote)
   })
 
   it("follows the click rule after Skip tour is clicked: Space Takes", () => {
@@ -533,6 +546,19 @@ describe("placeCard", () => {
     expect(p.top + card.height).toBeLessThanOrEqual(768 - 16)
   })
 
+  it("keeps Preview and On screen's headings clear on a maximized 1366x768 window", () => {
+    // Measured on a real 1366x768 laptop: the window's page is 1337x674, the
+    // ring is 230 high and the card 327. Neither edge strip has room, and the
+    // middle of the screen hid On screen's heading and its words.
+    const small = { width: 1337, height: 674, top: 118 }
+    const card = { width: 380, height: 327 }
+    const ring = { left: 281, top: 199, width: 774, height: 232 }
+    const p = placeCard(ring, card, small)
+    expect(p.side).toBe("below")
+    expect(p.top).toBe(674 - 16 - 327)
+    expect(p.top).toBeGreaterThan(ring.top + ring.height / 2)
+  })
+
   it("keeps the card under the top bar, clear of the island", () => {
     // Search on a maximized 1342x720 window, where the top bar ends at 118.
     const small = { width: 1342, height: 720, top: 118 }
@@ -549,14 +575,27 @@ describe("placeCard", () => {
     ).toBeLessThan(118)
   })
 
-  it("sits in the middle when there is no part or no room", () => {
+  it("sits in the middle when there is no part", () => {
     expect(placeCard(null, size, view)).toEqual({
       left: (1600 - 370) / 2,
       top: (900 - 220) / 2,
       side: null,
       arrow: 0,
     })
+  })
+
+  it("covers only the lower half of a part that fills the window", () => {
     const p = placeCard({ left: 0, top: 0, width: 1600, height: 900 }, size, view)
+    expect(p.side).toBe("below")
+    expect(p.top).toBe(900 - 16 - 220)
+  })
+
+  it("sits in the middle when even the lower half has no room", () => {
+    const p = placeCard(
+      { left: 0, top: 100, width: 1600, height: 700 },
+      { width: 370, height: 600 },
+      view,
+    )
     expect(p.side).toBeNull()
   })
 })
