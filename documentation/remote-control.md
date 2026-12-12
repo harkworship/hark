@@ -4,14 +4,16 @@ Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk
 
 ## Phones and tablets
 
-Open Settings, then Remote control, and turn on Phone & tablet remote. Hark shows a QR code and a 6-digit code. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. Then pick a view:
+Open Settings, then Remote control, and turn on Phone & tablet remote. Above the QR code, choose who the code is for:
 
 - **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse unless the booth allows it with the two switches under the code.
 - **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule.
 
-The view can be changed from the menu on the phone at any time. A phone stays paired across reloads until Hark closes, the phone server is turned off, or someone presses Disconnect all.
+Hark shows the QR code and the 6-digit code for that role only. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. The code sets the view: a phone that pairs with a Preacher code is a Preacher phone, and one that pairs with an Operator code is an Operator phone. The phone has no way to switch. Its menu shows which view it has, a line saying how to get the other one, and Disconnect. To change a phone's view, press Disconnect on it and pair again with the other code.
 
-The code lives 5 minutes, and many phones can use one code while it lives. New code makes another and the old one stops working. Disconnect all drops every phone at once, retires the code and changes the QR.
+Preacher is chosen each time the section opens, so the code on screen is the safer one unless the booth picks Operator. Each role has its own code, its own New code button and its own phones count. A phone stays paired across reloads until Hark closes, the phone server is turned off, or someone presses Disconnect all.
+
+Each code lives 5 minutes, and many phones can use one code while it lives. New code makes another for the role shown and the old one stops working. Disconnect all drops every phone at once, retires both codes and changes both QR codes. Hark says "A Preacher phone connected." or "An Operator phone connected." when a phone pairs.
 
 ### Same Wi-Fi or anywhere
 
@@ -20,6 +22,8 @@ With only the phone server on, phones must be on the same network as the Hark co
 Turn on Work on mobile data & guest Wi-Fi to fix that. Hark then opens one outgoing connection to a relay at `remote-hark.jtechinnovations.tech`, and phones reach Hark through it over HTTPS from any network. The QR switches to the relay link and the address under the code becomes `remote-hark.jtechinnovations.tech`. If the relay can't be reached, the switch says so and phones on the same Wi-Fi keep working. The switch turns itself off each time Hark starts.
 
 The relay passes status and commands between the phones and Hark. Hark gives it only a hash of the session key, but phones send the key through it over HTTPS, so whoever runs the relay could read the key and the status while the service runs.
+
+The relay knows which role a phone has from its key: Hark gives it a hash of the Preacher key and a hash of the Operator key. Deploy the relay before the Hark that uses two roles. A new Hark refuses a code from a relay that doesn't say which role it is for, so an old relay can't hand out a Preacher code by mistake.
 
 A code typed at the relay is looked up among every Hark that has a code up at that moment, and wrong codes never reach Hark, so the relay keeps its own limits. Each address gets 10 wrong codes every 10 minutes (IPv6 counts per /64 network), and everyone together gets 100. Past the second limit nobody can pair through the relay until the 10 minutes are up, even with the right code. Phones already connected, and phones on the same Wi-Fi, carry on as normal.
 
@@ -82,20 +86,30 @@ curl -X POST http://192.168.1.40:8080/api/v1/pair \
 ```
 
 ```json
-{ "key": "9f2c…" }
+{ "key": "9f2c…", "role": "operator" }
 ```
+
+The reply says which role the code gave. Scripts want an Operator code, which is the one they have always used: the Operator key is the key scripts, Stream Deck and the Control pads & scripts row work with, and it needs no role header.
 
 The key lasts until the phone server is turned off, Hark closes, or someone presses Disconnect all. After that every call gets `401 {"error":"wrong_key"}` and the script needs a new code.
 
-A wrong or expired code gets `401 {"error":"wrong_code"}`. Five wrong codes from one address lock it out for 60 seconds with `429 {"error":"too_many","retry_after":60}`. Twenty wrong codes against one code retire it, and Settings shows no code until someone presses New code.
+A wrong or expired code gets `401 {"error":"wrong_code"}`. Five wrong codes from one address lock it out for 60 seconds with `429 {"error":"too_many","retry_after":60}`. The count covers both codes, so trying the Preacher code and the Operator code doesn't give an address more tries. Twenty wrong codes retire the codes, and Settings shows no code until someone presses New code.
 
 ### Roles
 
-Phones send `X-Hark-Role: preacher` or `X-Hark-Role: operator`. A call with a key and no role header is a script. It can do everything an operator can and shows as "API" in the log.
+Hark has two keys, one for each role, and the key sets the role. Phones send `X-Hark-Role: preacher` or `X-Hark-Role: operator`, but that header can only say what the key already allows:
 
-A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`. Any other role value gets `400 {"error":"wrong_role"}`.
+- A Preacher key with `X-Hark-Role: operator` gets `403 {"error":"wrong_role"}`. The phone page forgets its key and asks for a new code.
+- An Operator key with `X-Hark-Role: operator` is an Operator phone.
+- An Operator key with `X-Hark-Role: preacher` is allowed and gets the Preacher view, since it only gives up rights.
+- An Operator key with no role header is a script. It can do everything an operator can and shows as "API" in the log.
+- Any other role value gets `400 {"error":"wrong_role"}`.
 
-The role keeps a pastor from blanking the room by accident. It isn't security: anyone who has the key can claim to be an operator.
+On the relay, a Preacher key is always a Preacher phone whatever the header says, and the relay doesn't return a 403.
+
+A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
+
+The Preacher key keeps a pastor from blanking the room, because a phone that paired with the Preacher code can't ask for more. Anyone who has the Operator key can still do everything, so don't give out the Operator code freely.
 
 ### GET /api/v1/health
 
@@ -145,7 +159,7 @@ What Hark is doing right now, cut down for the caller's role.
 
 ### GET /api/v1/events
 
-The same snapshot as a server-sent event stream. Hark sends `event: status` with the snapshot at once and again on every change, and `: ping` every 15 seconds. The stream ends when the phone server stops or the key changes. Read it with `fetch` and a stream reader, since `EventSource` can't send the key header. While a stream with a role header is open it counts as a connected phone in Settings and the top bar.
+The same snapshot as a server-sent event stream. Hark sends `event: status` with the snapshot at once and again on every change, and `: ping` every 15 seconds. The stream ends when the phone server stops or the key it used changes. Read it with `fetch` and a stream reader, since `EventSource` can't send the key header. While a stream with a role header is open it counts as a connected phone in Settings and the top bar.
 
 ```bash
 curl -N http://192.168.1.40:8080/api/v1/events -H "X-Hark-Key: YOUR_KEY"
@@ -215,7 +229,8 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## When it doesn't work
 
-- If a phone says "That code didn't match", check the code in Settings. It changes every 5 minutes and after New code.
+- If a phone says "That code didn't match", check the code in Settings and that the Preacher or Operator choice above the QR is the one you meant. Each role has its own code, and they change every 5 minutes and after New code.
+- If a phone needs the other view, it has to pair again with the other role's code. Its menu says so.
 - If a phone says "This phone was disconnected from Hark", someone pressed Disconnect all, or Hark or the phone server restarted. Enter the new code.
 - If a phone can't reach Hark on the same Wi-Fi, the network may keep devices apart. Turn on Work on mobile data & guest Wi-Fi and scan the new QR.
 - Check Settings says the server is running, and on which port. If the port was taken, Hark uses a free one and shows that one. To get yours back, close whatever is using it (`lsof -i :8000` on a Mac or Linux, `netstat -ano | findstr :8000` on Windows) and turn the server off and on.
@@ -226,6 +241,6 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
 
-The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of the key. The relay makes the pairing codes: Hark asks with `new_code` and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
+The relay is a Cloudflare Worker in `relay/`. Hark keeps one outgoing WebSocket to it and sends it each status and a hash of each key. The relay makes the pairing codes: Hark asks with `new_code` for one role at a time and the relay answers with six random digits and the time they have left, so Hark never picks a code and can't use the relay to find out which codes are taken. The Worker answers status and event streams itself, checks keys against the hash, and passes pair and control requests to Hark, which decides as it would for a phone on the Wi-Fi. A phone that leaves the relay is noticed at the next ping, so the phone count in Settings can lag by up to 30 seconds.
 
 Hark pings the relay every 25 seconds. If either side hears nothing for about a minute, it drops the link. Hark then tries again, and the relay ends its phone streams 5 seconds later so no phone sits on a status that will never change. When Hark stops the relay on purpose (the switch, the phone server or Hark closing), it tells the relay, which deletes that run's token and asks its phones for a new code. After a drop without that, phones say they can't reach Hark, and after 30 minutes they ask for a new code too. The relay sends each code with the time it has left, so a laptop clock that's wrong doesn't matter. Every time the relay starts, Hark uses a new host id and token, because the relay closes an id for good once Hark says bye.

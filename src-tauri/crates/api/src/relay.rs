@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::command::{RemoteCommand, Role};
+use crate::command::{ByRole, RemoteCommand, Role};
 use crate::error::CommandError;
-use crate::hub::{sha256_hex, unix_ms, ClientCounts, Gate, Hub, RelayState, Reply, Via};
+use crate::hub::{unix_ms, ClientCounts, Gate, Hub, RelayState, Reply, Via};
 use crate::pairing::CodeInfo;
 use crate::status::StatusSnapshot;
 
@@ -61,9 +61,10 @@ fn base_from(env: Option<&str>) -> String {
     url.trim_end_matches('/').to_string()
 }
 
-/// The link a phone opens to reach this run through the relay.
-pub fn relay_link(base: &str, host: &str, key: &str) -> String {
-    format!("{base}/#host={host}&key={key}")
+/// The link a phone opens to reach this run through the relay. `key` is the
+/// key of `role`, and the link says which role it is for.
+pub fn relay_link(base: &str, host: &str, key: &str, role: Role) -> String {
+    format!("{base}/#host={host}&key={key}&role={}", role.as_str())
 }
 
 /// The WebSocket address Hark connects to.
@@ -87,17 +88,19 @@ fn backoff(tries: usize) -> Duration {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Out<'a> {
-    Hello { host: &'a str, token: &'a str, key_hash: &'a str },
+    /// `key_hash` is the operator's key. The relay learns the preacher's from
+    /// `preacher_key_hash`, and works out a phone's role from the key it sends.
+    Hello { host: &'a str, token: &'a str, key_hash: &'a str, preacher_key_hash: &'a str },
     Status { preacher: &'a StatusSnapshot, operator: &'a StatusSnapshot },
-    /// Ask for a code. The relay makes it, so Hark never picks one and can't
-    /// use the relay to find out which codes are taken.
-    NewCode { id: u64 },
-    /// Hark has no code any more. Always `null`.
-    Code { code: Option<&'a str> },
+    /// Ask for a code for `role`. The relay makes it, so Hark never picks one
+    /// and can't use the relay to find out which codes are taken.
+    NewCode { id: u64, role: Role },
+    /// Hark has no code for `role` any more. `code` is always `null`.
+    Code { role: Role, code: Option<&'a str> },
     Ping,
     /// Hark is leaving on purpose, so the relay can stop answering for it.
     Bye,
-    Key { key_hash: &'a str },
+    Key { key_hash: &'a str, preacher_key_hash: &'a str },
     Reply { id: u64, status: u16, body: &'a Value },
 }
 
@@ -107,8 +110,10 @@ enum Out<'a> {
 enum In {
     Ready,
     /// The answer to `new_code`. `ttl_ms` is the time the code has left, since
-    /// this computer's clock may not agree with the relay's.
-    Code { id: Option<u64>, code: Option<String>, ttl_ms: Option<u64> },
+    /// this computer's clock may not agree with the relay's. `role` is the
+    /// role the relay made the code for. A relay that sends none has only the
+    /// operator's code, and must not be taken for making a preacher's.
+    Code { id: Option<u64>, role: Option<Role>, code: Option<String>, ttl_ms: Option<u64> },
     Pair { id: u64, code: String, client: String },
     /// `key_hash` is the hash of the key the phone sent, so Hark can refuse a
     /// command whose key Disconnect all replaced while it was on its way.
@@ -143,23 +148,26 @@ fn status_message(snapshot: &StatusSnapshot) -> Option<String> {
 /// by itself.
 type CodeReply = oneshot::Sender<Option<CodeInfo>>;
 
+/// A person's ask for `Role`'s code, and where to send the answer.
+type Ask = (Role, CodeReply);
+
 /// How long a person waits for the relay to make a code.
 const CODE_WAIT: Duration = Duration::from_secs(5);
 
 /// Asks the running link for a code. Cheap to clone.
 #[derive(Clone)]
-pub struct CodeAsk(mpsc::UnboundedSender<CodeReply>);
+pub struct CodeAsk(mpsc::UnboundedSender<Ask>);
 
 impl CodeAsk {
-    /// A code from the relay, already in use on Hark.
+    /// A code for `role` from the relay, already in use on Hark.
     ///
     /// # Errors
     ///
     /// The relay didn't answer in time, said no, or the link has gone.
-    pub async fn ask(&self) -> Result<CodeInfo, CommandError> {
+    pub async fn ask(&self, role: Role) -> Result<CodeInfo, CommandError> {
         let (reply, answer) = oneshot::channel();
         let failed = || CommandError::Server("The relay didn't give a code. Try again in a moment.".into());
-        self.0.send(reply).map_err(|_| failed())?;
+        self.0.send((role, reply)).map_err(|_| failed())?;
         match tokio::time::timeout(CODE_WAIT, answer).await {
             Ok(Ok(Some(info))) => Ok(info),
             _ => Err(failed()),
@@ -176,11 +184,15 @@ struct Target {
     token: String,
 }
 
-/// The answer to a control request from the relay.
+/// The answer to a control request from the relay. The role comes from the
+/// key the phone sent, which `key_hash` stands for. The relay already forwards
+/// no role other than the key's, and a preacher key is held to Preacher here
+/// too, whatever `role` says.
 fn control_reply(hub: &Hub, gate: &Gate, key_hash: Option<&str>, role: Option<Role>, body: Value) -> Reply {
-    if key_hash != Some(sha256_hex(&hub.key()).as_str()) {
+    let Some(key_role) = key_hash.and_then(|hash| hub.key_role_of_hash(hash)) else {
         return Reply { status: 401, body: json!({ "error": "wrong_key" }) };
-    }
+    };
+    let role = if key_role == Role::Preacher { Some(Role::Preacher) } else { role };
     let Ok(command) = serde_json::from_value::<RemoteCommand>(body) else {
         return Reply { status: 422, body: json!({ "success": false, "error": "bad_command" }) };
     };
@@ -205,7 +217,7 @@ pub struct RelayHandle {
     gate: Gate,
     stop: watch::Sender<bool>,
     task: Option<tokio::task::JoinHandle<()>>,
-    asks: mpsc::UnboundedSender<CodeReply>,
+    asks: mpsc::UnboundedSender<Ask>,
 }
 
 impl RelayHandle {
@@ -291,7 +303,7 @@ async fn run(
     target: Target,
     gate: Gate,
     stop: watch::Receiver<bool>,
-    mut asks: mpsc::UnboundedReceiver<CodeReply>,
+    mut asks: mpsc::UnboundedReceiver<Ask>,
     timing: Timing,
 ) {
     let mut halt = Halt { stop, hub: hub.watch_stopped() };
@@ -369,7 +381,7 @@ async fn session(
     target: &Target,
     gate: &Gate,
     halt: &mut Halt,
-    asks: &mut mpsc::UnboundedReceiver<CodeReply>,
+    asks: &mut mpsc::UnboundedReceiver<Ask>,
     timing: Timing,
 ) -> End {
     let connect = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(target.url.as_str()));
@@ -411,7 +423,7 @@ async fn talk<W, R>(
     target: &Target,
     gate: &Gate,
     halt: &mut Halt,
-    asks: &mut mpsc::UnboundedReceiver<CodeReply>,
+    asks: &mut mpsc::UnboundedReceiver<Ask>,
     write: &mut W,
     mut read: R,
     timing: Timing,
@@ -420,25 +432,35 @@ where
     W: Sink<Message> + Unpin,
     R: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    let mut key_hash = sha256_hex(&hub.key());
+    let mut key_hash = hub.key_hashes();
     let mut status_rx = hub.watch_status();
     let mut code_rx = hub.watch_code();
     let mut key_rx = hub.watch_key();
     // The hello carries the key as it is now, so a change after this one is seen.
     key_rx.borrow_and_update();
-    let hello = encode(&Out::Hello { host: &target.host, token: &target.token, key_hash: &key_hash });
+    let hello = encode(&Out::Hello {
+        host: &target.host,
+        token: &target.token,
+        key_hash: &key_hash.operator,
+        preacher_key_hash: &key_hash.preacher,
+    });
     if !send(write, hello).await {
         return End::Lost { ready: false, error: UNREACHABLE };
     }
     let mut ping = tokio::time::interval(timing.ping_every);
     ping.tick().await;
     let mut ready = false;
-    // Codes asked for and not yet answered, by id. `None` is Hark's own ask.
-    let mut waiting: HashMap<u64, Option<CodeReply>> = HashMap::new();
+    // Codes asked for and not yet answered, by id, with the role they are for.
+    // `None` is Hark's own ask.
+    let mut waiting: HashMap<u64, (Role, Option<CodeReply>)> = HashMap::new();
     let mut next_id = 1_u64;
-    // The code the relay last gave this link. A code on the watch that isn't
-    // this one was made some other way and gets swapped for a relay code.
-    let mut relay_code: Option<String> = None;
+    // The code the relay last gave this link for each role. A code on the
+    // watch that isn't this one was made some other way and gets swapped for a
+    // relay code.
+    let mut relay_code: ByRole<Option<String>> = ByRole::default();
+    // The codes as of the last time this link looked, so a change to one role
+    // doesn't send the other's again.
+    let mut seen: ByRole<Option<CodeInfo>> = ByRole::default();
     // Anything from the relay, a pong included, moves this on.
     let mut deadline = tokio::time::Instant::now() + timing.silent_after;
 
@@ -451,11 +473,12 @@ where
     }
 
     macro_rules! ask_relay {
-        ($reply:expr) => {{
+        ($role:expr, $reply:expr) => {{
             let id = next_id;
             next_id += 1;
-            waiting.insert(id, $reply);
-            send_or_lost!(encode(&Out::NewCode { id }));
+            let role: Role = $role;
+            waiting.insert(id, (role, $reply));
+            send_or_lost!(encode(&Out::NewCode { id, role }));
         }};
     }
 
@@ -470,27 +493,32 @@ where
                     Some(In::Ready) => {
                         ready = true;
                         hub.set_relay_state(run_id, RelayState::Connected {
-                            url: relay_link(&target.base, &target.host, &hub.key()),
+                            url: relay_link(&target.base, &target.host, &hub.key(), Role::Operator),
                         });
                         let text = status_message(&status_rx.borrow_and_update());
                         send_or_lost!(text);
-                        let code = code_rx.borrow_and_update().clone();
-                        if code.is_some() {
-                            ask_relay!(None);
+                        seen = code_rx.borrow_and_update().clone();
+                        for role in Role::BOTH {
+                            if seen.get(role).is_some() {
+                                ask_relay!(role, None);
+                            }
                         }
-                        let now = sha256_hex(&hub.key());
+                        let now = hub.key_hashes();
                         key_rx.borrow_and_update();
                         if now != key_hash {
-                            send_or_lost!(encode(&Out::Key { key_hash: &now }));
+                            send_or_lost!(encode(&Out::Key {
+                                key_hash: &now.operator,
+                                preacher_key_hash: &now.preacher,
+                            }));
                             key_hash = now;
                         }
                     }
-                    Some(In::Code { id, code, ttl_ms }) => {
-                        let Some(reply) = id.and_then(|id| waiting.remove(&id)) else { continue };
+                    Some(In::Code { id, role: made_for, code, ttl_ms }) => {
+                        let Some((role, reply)) = id.and_then(|id| waiting.remove(&id)) else { continue };
                         // Installing it tells the frontend, so a late answer still shows in Settings.
-                        let installed = code.and_then(|code| {
-                            relay_code = Some(code.clone());
-                            hub.install_code(code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
+                        let installed = code.filter(|_| made_for.unwrap_or(Role::Operator) == role).and_then(|code| {
+                            *relay_code.get_mut(role) = Some(code.clone());
+                            hub.install_code(role, code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
                         });
                         if let Some(reply) = reply {
                             let _ = reply.send(installed);
@@ -522,27 +550,38 @@ where
                 send_or_lost!(text);
             }
             Ok(()) = code_rx.changed(), if ready => {
-                let code = code_rx.borrow_and_update().clone();
-                match code {
-                    None => {
-                        relay_code = None;
-                        send_or_lost!(encode(&Out::Code { code: None }));
+                let now = code_rx.borrow_and_update().clone();
+                for role in Role::BOTH {
+                    if now.get(role) == seen.get(role) {
+                        continue;
                     }
-                    Some(info) if relay_code.as_deref() != Some(info.code.as_str()) => ask_relay!(None),
-                    Some(_) => {}
+                    seen.get_mut(role).clone_from(now.get(role));
+                    match now.get(role) {
+                        None => {
+                            *relay_code.get_mut(role) = None;
+                            send_or_lost!(encode(&Out::Code { role, code: None }));
+                        }
+                        Some(info) if relay_code.get(role).as_deref() != Some(info.code.as_str()) => {
+                            ask_relay!(role, None);
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
-            Some(reply) = asks.recv() => {
+            Some((role, reply)) = asks.recv() => {
                 if ready && !reply.is_closed() {
-                    ask_relay!(Some(reply));
+                    ask_relay!(role, Some(reply));
                 } else {
                     let _ = reply.send(None);
                 }
             }
             Ok(()) = key_rx.changed(), if ready => {
                 key_rx.borrow_and_update();
-                key_hash = sha256_hex(&hub.key());
-                send_or_lost!(encode(&Out::Key { key_hash: &key_hash }));
+                key_hash = hub.key_hashes();
+                send_or_lost!(encode(&Out::Key {
+                    key_hash: &key_hash.operator,
+                    preacher_key_hash: &key_hash.preacher,
+                }));
             }
             _ = ping.tick() => {
                 // A text message, since the relay's code can't see protocol pings.
@@ -560,7 +599,7 @@ where
 mod tests {
     use super::*;
     use crate::command::{CommandSink, Source};
-    use crate::hub::{Notice, Notify};
+    use crate::hub::{sha256_hex, Notice, Notify};
     use crate::status::new_shared_status;
     use std::sync::Mutex;
     use tokio::net::TcpListener;
@@ -578,7 +617,7 @@ mod tests {
         assert_eq!(host_url("https://remote-hark.jtechinnovations.tech", "abc").unwrap(), "wss://remote-hark.jtechinnovations.tech/host?host=abc");
         assert_eq!(host_url("http://127.0.0.1:8787", "abc").unwrap(), "ws://127.0.0.1:8787/host?host=abc");
         assert!(host_url("ftp://x", "abc").is_err());
-        assert_eq!(relay_link("https://r.app", "H", "K"), "https://r.app/#host=H&key=K");
+        assert_eq!(relay_link("https://r.app", "H", "K", Role::Preacher), "https://r.app/#host=H&key=K&role=preacher");
     }
 
     #[test]
@@ -589,24 +628,24 @@ mod tests {
 
     #[test]
     fn messages_to_the_relay_have_the_contracts_shape() {
-        let hello = encode(&Out::Hello { host: "H", token: "T", key_hash: "KH" }).unwrap();
+        let hello = encode(&Out::Hello { host: "H", token: "T", key_hash: "KH", preacher_key_hash: "PH" }).unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&hello).unwrap(),
-            json!({ "type": "hello", "host": "H", "token": "T", "key_hash": "KH" })
+            json!({ "type": "hello", "host": "H", "token": "T", "key_hash": "KH", "preacher_key_hash": "PH" })
         );
         assert_eq!(
-            serde_json::from_str::<Value>(&encode(&Out::NewCode { id: 7 }).unwrap()).unwrap(),
-            json!({ "type": "new_code", "id": 7 })
+            serde_json::from_str::<Value>(&encode(&Out::NewCode { id: 7, role: Role::Preacher }).unwrap()).unwrap(),
+            json!({ "type": "new_code", "id": 7, "role": "preacher" })
         );
         assert_eq!(serde_json::from_str::<Value>(&encode(&Out::Bye).unwrap()).unwrap(), json!({ "type": "bye" }));
         assert_eq!(serde_json::from_str::<Value>(&encode(&Out::Ping).unwrap()).unwrap(), json!({ "type": "ping" }));
         assert_eq!(
-            serde_json::from_str::<Value>(&encode(&Out::Code { code: None }).unwrap()).unwrap(),
-            json!({ "type": "code", "code": null })
+            serde_json::from_str::<Value>(&encode(&Out::Code { role: Role::Operator, code: None }).unwrap()).unwrap(),
+            json!({ "type": "code", "role": "operator", "code": null })
         );
         assert_eq!(
-            serde_json::from_str::<Value>(&encode(&Out::Key { key_hash: "x" }).unwrap()).unwrap(),
-            json!({ "type": "key", "key_hash": "x" })
+            serde_json::from_str::<Value>(&encode(&Out::Key { key_hash: "x", preacher_key_hash: "y" }).unwrap()).unwrap(),
+            json!({ "type": "key", "key_hash": "x", "preacher_key_hash": "y" })
         );
         let body = json!({ "key": "K" });
         assert_eq!(
@@ -632,11 +671,15 @@ mod tests {
         assert_eq!(parse_in(r#"{"type":"ready"}"#), Some(In::Ready));
         assert_eq!(
             parse_in(r#"{"type":"code","id":2,"code":"000123","ttl_ms":300000}"#),
-            Some(In::Code { id: Some(2), code: Some("000123".into()), ttl_ms: Some(300_000) })
+            Some(In::Code { id: Some(2), role: None, code: Some("000123".into()), ttl_ms: Some(300_000) })
+        );
+        assert_eq!(
+            parse_in(r#"{"type":"code","id":2,"role":"preacher","code":"000124","ttl_ms":5}"#),
+            Some(In::Code { id: Some(2), role: Some(Role::Preacher), code: Some("000124".into()), ttl_ms: Some(5) })
         );
         assert_eq!(
             parse_in(r#"{"type":"code","id":2,"code":null}"#),
-            Some(In::Code { id: Some(2), code: None, ttl_ms: None })
+            Some(In::Code { id: Some(2), role: None, code: None, ttl_ms: None })
         );
         // The old message is gone, so a relay that still sends it is ignored.
         assert_eq!(parse_in(r#"{"type":"code_taken"}"#), Some(In::Unknown));
@@ -738,6 +781,8 @@ mod tests {
         assert_eq!(hello["host"], hub.host());
         assert_eq!(hello["token"], hub.token());
         assert_eq!(hello["key_hash"], sha256_hex(&hub.key()));
+        assert_eq!(hello["preacher_key_hash"], sha256_hex(&hub.key_for(Role::Preacher)));
+        assert_ne!(hello["key_hash"], hello["preacher_key_hash"]);
         say(&mut ws, json!({ "type": "ready" })).await;
         ws
     }
@@ -745,7 +790,7 @@ mod tests {
     #[tokio::test]
     async fn the_link_says_hello_sends_status_and_answers_pair_and_control() {
         let (hub, sink, notices) = hub();
-        hub.new_code().unwrap();
+        hub.new_code(Role::Operator).unwrap();
         let (listener, base) = relay_listener().await;
         let mut link = start_relay(hub.clone(), &base).unwrap();
         assert!(link.is_active());
@@ -757,13 +802,18 @@ mod tests {
         // Hark has a local code, so it asks the relay for one and takes the answer.
         let ask = next_json(&mut ws).await;
         assert_eq!(ask["type"], "new_code");
+        assert_eq!(ask["role"], "operator");
         say(&mut ws, json!({ "type": "code", "id": ask["id"], "code": "424242", "ttl_ms": 300_000 })).await;
-        until("the relay's code", || hub.code().is_some_and(|c| c.code == "424242")).await;
-        assert!(notices.lock().unwrap().iter().any(|n| matches!(n, Notice::Code(Some(c)) if c.code == "424242")));
-        let code = hub.code().unwrap();
+        until("the relay's code", || hub.code(Role::Operator).is_some_and(|c| c.code == "424242")).await;
+        assert!(notices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| matches!(n, Notice::Code(Role::Operator, Some(c)) if c.code == "424242")));
+        let code = hub.code(Role::Operator).unwrap();
         until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
         let RelayState::Connected { url } = hub.relay_state() else { unreachable!() };
-        assert_eq!(url, format!("{base}/#host={}&key={}", hub.host(), hub.key()));
+        assert_eq!(url, format!("{base}/#host={}&key={}&role=operator", hub.host(), hub.key()));
 
         // A status change goes out for both roles.
         hub.status.send_modify(|s| s.blanked = true);
@@ -779,7 +829,8 @@ mod tests {
         let reply = next_json(&mut ws).await;
         assert_eq!(reply["status"], 200);
         assert_eq!(reply["body"]["key"], hub.key());
-        assert!(notices.lock().unwrap().contains(&Notice::Paired(Via::Relay)));
+        assert_eq!(reply["body"]["role"], "operator");
+        assert!(notices.lock().unwrap().contains(&Notice::Paired(Via::Relay, Role::Operator)));
 
         // Control: the preacher's policy applies here as on the LAN.
         say(&mut ws, json!({ "type": "control", "id": 3, "role": "preacher", "body": { "command": "blank" } , "key_hash": sha256_hex(&hub.key()) })).await;
@@ -813,11 +864,12 @@ mod tests {
         assert_eq!(hub.clients(), ClientCounts::default());
     }
 
-    /// Answer the `new_code` a connected link sends after ready, if it has a code.
-    async fn give_code(ws: &mut Ws, code: &str) {
+    /// Answer the `new_code` for `role` that a connected link sends after ready, if it has a code.
+    async fn give_code(ws: &mut Ws, role: Role, code: &str) {
         let ask = next_json(ws).await;
         assert_eq!(ask["type"], "new_code");
-        say(ws, json!({ "type": "code", "id": ask["id"], "code": code, "ttl_ms": 300_000 })).await;
+        assert_eq!(ask["role"], role.as_str());
+        say(ws, json!({ "type": "code", "id": ask["id"], "role": role.as_str(), "code": code, "ttl_ms": 300_000 })).await;
     }
 
     #[tokio::test]
@@ -830,23 +882,23 @@ mod tests {
         assert_eq!(next_json(&mut ws).await["type"], "status");
         until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
 
-        let asked = tokio::spawn(async move { ask.ask().await });
-        give_code(&mut ws, "000987").await;
+        let asked = tokio::spawn(async move { ask.ask(Role::Operator).await });
+        give_code(&mut ws, Role::Operator, "000987").await;
         let info = asked.await.unwrap().unwrap();
         assert_eq!(info.code, "000987");
-        assert_eq!(hub.code().unwrap().code, "000987");
+        assert_eq!(hub.code(Role::Operator).unwrap().code, "000987");
         // Installing it doesn't make Hark ask again.
         assert!(tokio::time::timeout(Duration::from_millis(300), next_json(&mut ws)).await.is_err());
 
         // A code made on this computer is swapped for one from the relay.
-        let local = hub.new_code().unwrap();
-        give_code(&mut ws, "555555").await;
-        until("swap", || hub.code().is_some_and(|c| c.code == "555555")).await;
+        let local = hub.new_code(Role::Operator).unwrap();
+        give_code(&mut ws, Role::Operator, "555555").await;
+        until("swap", || hub.code(Role::Operator).is_some_and(|c| c.code == "555555")).await;
         assert_ne!(local.code, "555555");
 
         // Retiring it tells the relay to forget it.
-        hub.retire_code();
-        assert_eq!(next_json(&mut ws).await, json!({ "type": "code", "code": null }));
+        hub.retire_code(Role::Operator);
+        assert_eq!(next_json(&mut ws).await, json!({ "type": "code", "role": "operator", "code": null }));
         link.stop().await;
     }
 
@@ -859,12 +911,12 @@ mod tests {
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
         until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
-        let asked = tokio::spawn(async move { ask.ask().await });
+        let asked = tokio::spawn(async move { ask.ask(Role::Operator).await });
         let request = next_json(&mut ws).await;
         say(&mut ws, json!({ "type": "code", "id": request["id"], "code": null })).await;
         let error = asked.await.unwrap().unwrap_err().to_string();
         assert!(error.contains("didn't give a code"), "{error}");
-        assert!(hub.code().is_none());
+        assert!(hub.code(Role::Operator).is_none());
         link.stop().await;
     }
 
@@ -886,23 +938,113 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disconnect_all_sends_the_new_key_and_drops_the_code() {
+    async fn disconnect_all_sends_both_new_keys_and_drops_both_codes() {
         let (hub, _, _) = hub();
-        hub.new_code().unwrap();
+        hub.new_code(Role::Operator).unwrap();
+        hub.new_code(Role::Preacher).unwrap();
         let (listener, base) = relay_listener().await;
         let mut link = start_relay(hub.clone(), &base).unwrap();
         let mut ws = connected(&listener, &hub).await;
         next_json(&mut ws).await;
-        give_code(&mut ws, "111222").await;
-        until("code", || hub.code().is_some()).await;
+        for _ in 0..2 {
+            let ask = next_json(&mut ws).await;
+            let code = if ask["role"] == "preacher" { "111222" } else { "333444" };
+            say(&mut ws, json!({ "type": "code", "id": ask["id"], "role": ask["role"], "code": code, "ttl_ms": 300_000 })).await;
+        }
+        until("codes", || hub.code(Role::Operator).is_some() && hub.code(Role::Preacher).is_some()).await;
 
         let new = hub.disconnect_all();
-        let first = next_json(&mut ws).await;
-        let second = next_json(&mut ws).await;
-        let kinds = [first["type"].clone(), second["type"].clone()];
-        assert!(kinds.contains(&json!("code")) && kinds.contains(&json!("key")), "{first} {second}");
-        let key = [first, second].into_iter().find(|m| m["type"] == "key").unwrap();
+        let mut seen = Vec::new();
+        while seen.iter().filter(|m: &&Value| m["type"] == "code").count() < 2 || !seen.iter().any(|m| m["type"] == "key") {
+            seen.push(next_json(&mut ws).await);
+        }
+        let key = seen.iter().find(|m| m["type"] == "key").unwrap();
         assert_eq!(key["key_hash"], sha256_hex(&new));
+        assert_eq!(key["preacher_key_hash"], sha256_hex(&hub.key_for(Role::Preacher)));
+        assert_ne!(key["key_hash"], key["preacher_key_hash"]);
+        let mut roles: Vec<_> = seen.iter().filter(|m| m["type"] == "code").map(|m| (m["role"].clone(), m["code"].clone())).collect();
+        roles.sort_by_key(|(role, _)| role.to_string());
+        assert_eq!(roles, [(json!("operator"), Value::Null), (json!("preacher"), Value::Null)]);
+        link.stop().await;
+    }
+
+    #[tokio::test]
+    async fn each_role_gets_its_own_relay_code_and_pairs_with_its_own_key() {
+        let (hub, _, notices) = hub();
+        hub.new_code(Role::Preacher).unwrap();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = connected(&listener, &hub).await;
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+        // Only the preacher has a code, so only that one is asked for.
+        give_code(&mut ws, Role::Preacher, "246810").await;
+        until("the preacher's relay code", || hub.code(Role::Preacher).is_some_and(|c| c.code == "246810")).await;
+        assert!(hub.code(Role::Operator).is_none());
+
+        say(&mut ws, json!({ "type": "pair", "id": 1, "code": "246810", "client": "6.6.6.6" })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply").await;
+        assert_eq!(reply["body"]["role"], "preacher");
+        assert_eq!(reply["body"]["key"], hub.key_for(Role::Preacher));
+        assert_ne!(reply["body"]["key"], hub.key());
+        assert!(notices.lock().unwrap().contains(&Notice::Paired(Via::Relay, Role::Preacher)));
+
+        // Asking for the operator's code leaves the preacher's alone.
+        let ask = link.code_ask();
+        let asked = tokio::spawn(async move { ask.ask(Role::Operator).await });
+        give_code(&mut ws, Role::Operator, "135790").await;
+        assert_eq!(asked.await.unwrap().unwrap().code, "135790");
+        assert_eq!(hub.code(Role::Preacher).unwrap().code, "246810");
+        say(&mut ws, json!({ "type": "pair", "id": 2, "code": "135790", "client": "6.6.6.7" })).await;
+        let reply = next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 2).await;
+        assert_eq!((reply["body"]["role"].clone(), reply["body"]["key"].clone()), (json!("operator"), json!(hub.key())));
+        link.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_does_not_name_the_role_cannot_make_a_preacher_code() {
+        let (hub, _, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = connected(&listener, &hub).await;
+        next_json(&mut ws).await;
+        let ask = link.code_ask();
+        let asked = tokio::spawn(async move { ask.ask(Role::Preacher).await });
+        let request = next_json(&mut ws).await;
+        assert_eq!(request["role"], "preacher");
+        // An older relay has one code per host and says nothing of roles.
+        say(&mut ws, json!({ "type": "code", "id": request["id"], "code": "777777", "ttl_ms": 300_000 })).await;
+        assert!(asked.await.unwrap().is_err());
+        assert!(hub.code(Role::Preacher).is_none() && hub.code(Role::Operator).is_none());
+        link.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_command_takes_its_role_from_the_key_not_from_what_the_relay_says() {
+        let (hub, sink, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = connected(&listener, &hub).await;
+        next_json(&mut ws).await;
+        let preacher = sha256_hex(&hub.key_for(Role::Preacher));
+        let operator = sha256_hex(&hub.key());
+
+        // The preacher key is a preacher whatever role comes with it.
+        for (id, role) in [(1, json!("operator")), (2, json!(null))] {
+            say(&mut ws, json!({ "type": "control", "id": id, "role": role, "body": { "command": "blank" }, "key_hash": preacher })).await;
+            let reply = next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == id).await;
+            assert_eq!((reply["status"].clone(), reply["body"]["error"].clone()), (json!(403), json!("not_allowed")));
+        }
+        say(&mut ws, json!({ "type": "control", "id": 3, "role": "operator", "body": { "command": "next" }, "key_hash": preacher })).await;
+        assert_eq!(next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 3).await["status"], 200);
+        assert_eq!(*sink.0.lock().unwrap(), [("remote:next".to_string(), Source::Preacher)]);
+
+        // The operator key keeps the role it was sent with, and none is a script.
+        say(&mut ws, json!({ "type": "control", "id": 4, "role": "operator", "body": { "command": "blank" }, "key_hash": operator })).await;
+        assert_eq!(next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 4).await["status"], 200);
+        say(&mut ws, json!({ "type": "control", "id": 5, "role": null, "body": { "command": "next" }, "key_hash": operator })).await;
+        assert_eq!(next_until(&mut ws, |m| m["type"] == "reply" && m["id"] == 5).await["status"], 200);
+        let sources: Vec<_> = sink.0.lock().unwrap().iter().map(|(_, s)| *s).collect();
+        assert_eq!(sources, [Source::Preacher, Source::Operator, Source::Api]);
         link.stop().await;
     }
 

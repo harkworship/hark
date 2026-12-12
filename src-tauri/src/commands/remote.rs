@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use hark_api::{
     CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
-    OscHandle, RelayHandle, RelayState, SharedStatus, Source, StatusSnapshot, new_key,
+    OscHandle, RelayHandle, RelayState, Role, SharedStatus, Source, StatusSnapshot, new_key,
     new_shared_status, push_status, relay_base, relay_link, start_http_server, start_osc_listener,
     start_relay as open_relay,
 };
@@ -357,9 +357,13 @@ pub async fn stop_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Stri
     Ok(())
 }
 
-/// Make a new pairing code for phones to type in, replacing any current one.
+/// Make a new pairing code for `role`'s phones to type in, replacing that
+/// role's current one and leaving the other role's alone.
 #[tauri::command]
-pub async fn new_remote_code(state: State<'_, Mutex<HttpRuntime>>) -> Result<CodeInfo, String> {
+pub async fn new_remote_code(
+    state: State<'_, Mutex<HttpRuntime>>,
+    role: Role,
+) -> Result<CodeInfo, String> {
     let (hub, ask) = {
         let runtime = state.lock().map_err(|e| e.to_string())?;
         let hub = runtime.hub().ok_or("Turn on the phone remote first")?;
@@ -370,13 +374,14 @@ pub async fn new_remote_code(state: State<'_, Mutex<HttpRuntime>>) -> Result<Cod
     // both routes. Otherwise a local code is enough.
     match ask {
         Some(ask) if matches!(hub.relay_state(), RelayState::Connected { .. }) => {
-            ask.ask().await.map_err(|e| e.to_string())
+            ask.ask(role).await.map_err(|e| e.to_string())
         }
-        _ => hub.new_code().map_err(|e| e.to_string()),
+        _ => hub.new_code(role).map_err(|e| e.to_string()),
     }
 }
 
-/// Sign out every phone: a new key, the code dropped, open streams ended.
+/// Sign out every phone: new keys for both roles, both codes dropped, open
+/// streams ended.
 /// Phones have to pair again.
 #[tauri::command]
 pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
@@ -421,26 +426,42 @@ pub struct HttpStatus {
     pub port: Option<u16>,
 }
 
-/// Where phones and control pads on this network reach Hark.
+/// How one role's phones reach Hark: the links carry that role's key, so
+/// scanning one gives that role and nothing more.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RemoteAddress {
-    /// This computer's address on the local network, if it has one.
-    pub ip: Option<String>,
+pub struct RoleLink {
     /// The phone remote page, served by the HTTP server, with the key in it.
     pub phone_url: Option<String>,
     /// The phone link through the relay, while the relay is connected.
     pub relay_url: Option<String>,
-    /// The relay's name, such as remote-hark.jtechinnovations.tech, for Settings to show.
-    pub relay_host: String,
     /// A QR code for the relay link while it is connected, else for `phone_url`,
     /// as an SVG document.
     pub qr_svg: Option<String>,
 }
 
-/// Find the local network address and, while the HTTP server runs, build the
-/// phone link with its port and key, and its QR code. Control pads need only
-/// the address, so it comes back with the phone server off too.
+/// Where phones and control pads on this network reach Hark. The flat links
+/// are the operator's. The preacher's are in `preacher`.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteAddress {
+    /// This computer's address on the local network, if it has one.
+    pub ip: Option<String>,
+    /// The operator's phone remote link.
+    pub phone_url: Option<String>,
+    /// The operator's link through the relay, while the relay is connected.
+    pub relay_url: Option<String>,
+    /// The relay's name, such as remote-hark.jtechinnovations.tech, for Settings to show.
+    pub relay_host: String,
+    /// The operator's QR code, as an SVG document.
+    pub qr_svg: Option<String>,
+    /// The preacher's links, while the phone server runs.
+    pub preacher: Option<RoleLink>,
+}
+
+/// Find the local network address and, while the HTTP server runs, build each
+/// role's phone link with its port and key, and its QR code. Control pads need
+/// only the address, so it comes back with the phone server off too.
 #[tauri::command]
 pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
     let (port, hub) = {
@@ -448,25 +469,37 @@ pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<Remote
         (runtime.bound_port, runtime.hub())
     };
     let ip = local_ip();
-    let phone_url = ip
-        .as_deref()
-        .zip(port.zip(hub.as_ref()))
-        .map(|(ip, (port, hub))| phone_url(ip, port, &hub.key()));
-    // Built from the key now, since Disconnect all changes it.
-    let relay_url = hub
-        .filter(|h| matches!(h.relay_state(), RelayState::Connected { .. }))
-        .map(|h| relay_link(&relay_base(), &h.host(), &h.key()));
-    let qr_svg = relay_url.as_deref().or(phone_url.as_deref()).and_then(qr_svg);
+    let link = |role| role_link(ip.as_deref(), port, hub.as_deref(), role);
+    let operator = link(Role::Operator);
+    let preacher = hub.is_some().then(|| link(Role::Preacher));
     let base = relay_base();
     let relay_host = base.split_once("://").map_or(base.as_str(), |(_, host)| host).to_string();
-    Ok(RemoteAddress { ip, phone_url, relay_url, relay_host, qr_svg })
+    Ok(RemoteAddress {
+        ip,
+        phone_url: operator.phone_url,
+        relay_url: operator.relay_url,
+        relay_host,
+        qr_svg: operator.qr_svg,
+        preacher,
+    })
+}
+
+/// `role`'s links, built from its key now, since Disconnect all changes it.
+fn role_link(ip: Option<&str>, port: Option<u16>, hub: Option<&Hub>, role: Role) -> RoleLink {
+    let phone_url = ip.zip(port.zip(hub)).map(|(ip, (port, hub))| phone_url(ip, port, &hub.key_for(role), role));
+    let relay_url = hub
+        .filter(|h| matches!(h.relay_state(), RelayState::Connected { .. }))
+        .map(|h| relay_link(&relay_base(), &h.host(), &h.key_for(role), role));
+    let qr_svg = relay_url.as_deref().or(phone_url.as_deref()).and_then(qr_svg);
+    RoleLink { phone_url, relay_url, qr_svg }
 }
 
 /// The phone page link. The key goes after the `#`, so loading the page does
 /// not send it. The page moves it into the tab's storage, takes it out of
-/// the address and sends it back only in the `X-Hark-Key` header.
-fn phone_url(ip: &str, port: u16, key: &str) -> String {
-    format!("http://{ip}:{port}/#key={key}")
+/// the address and sends it back only in the `X-Hark-Key` header. The role
+/// travels with it so the page can name it before the first answer.
+fn phone_url(ip: &str, port: u16, key: &str, role: Role) -> String {
+    format!("http://{ip}:{port}/#key={key}&role={}", role.as_str())
 }
 
 /// The address phones and pads can reach this computer on.
@@ -715,7 +748,7 @@ mod start_tests {
 #[cfg(test)]
 mod address_tests {
     use super::{
-        by_adapter, first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr,
+        by_adapter, first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr, Role,
     };
     use std::net::{IpAddr, Ipv4Addr};
 
@@ -823,8 +856,12 @@ mod address_tests {
     #[test]
     fn phone_link_carries_the_key() {
         assert_eq!(
-            phone_url("192.168.1.42", 8080, "abc123"),
-            "http://192.168.1.42:8080/#key=abc123"
+            phone_url("192.168.1.42", 8080, "abc123", Role::Operator),
+            "http://192.168.1.42:8080/#key=abc123&role=operator"
+        );
+        assert_eq!(
+            phone_url("192.168.1.42", 8080, "abc123", Role::Preacher),
+            "http://192.168.1.42:8080/#key=abc123&role=preacher"
         );
     }
 
@@ -838,7 +875,7 @@ mod address_tests {
 
     #[test]
     fn qr_code_holds_a_link_with_a_key() {
-        let url = phone_url("192.168.1.42", 8080, &new_key());
+        let url = phone_url("192.168.1.42", 8080, &new_key(), Role::Preacher);
         assert!(qr_svg(&url).is_some());
     }
 

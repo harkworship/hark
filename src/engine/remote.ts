@@ -5,11 +5,17 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
   NO_CLIENTS,
+  NO_CODES,
+  NO_HOLD,
+  REMOTE_ROLES,
   RELAY_OFF,
   useRemoteStore,
+  type CodeHold,
+  type PhoneLink,
   type RelayStatus,
   type RemoteClients,
   type RemoteCode,
+  type RemoteRole,
   type RemoteServers,
   type RemoteSource,
 } from "@/stores/remote-store"
@@ -135,11 +141,13 @@ const OSC_PORT = 8000
 
 interface RemoteAddress {
   ip: string | null
-  /** The phone page, with the key for this run of the server in it. */
+  /** The Operator phone page, with that role's key for this run of the server in it. */
   phoneUrl: string | null
   qrSvg: string | null
-  /** The phone link through the relay, while it is connected. */
+  /** The Operator phone link through the relay, while it is connected. */
   relayUrl?: string | null
+  /** The same three for a Preacher phone. */
+  preacher?: PhoneLink | null
   /** The relay's name, such as remote-hark.jtechinnovations.tech. */
   relayHost?: string
 }
@@ -152,6 +160,7 @@ const PHONE_OFF = {
   httpPort: null,
   phoneUrl: null,
   qrSvg: null,
+  preacher: null,
   finding: false,
   relayUrl: null,
 }
@@ -352,6 +361,7 @@ function newer(n: number, address: RemoteAddress, phone: boolean): Partial<Remot
     patch.phoneUrl = address.phoneUrl
     patch.qrSvg = address.qrSvg
     patch.relayUrl = address.relayUrl ?? null
+    patch.preacher = address.preacher ?? null
   }
   return patch
 }
@@ -434,9 +444,14 @@ const viewingRemote = () => {
 
 /** What a phone server run leaves behind goes with it. */
 function phoneGone(): void {
-  codeGeneration += 1
+  for (const role of REMOTE_ROLES) codeWork[role].generation += 1
   relayAsked = false
-  useRemoteStore.setState({ clients: NO_CLIENTS, code: null, codeHold: null, relay: RELAY_OFF })
+  useRemoteStore.setState({
+    clients: NO_CLIENTS,
+    codes: NO_CODES,
+    codeHold: NO_HOLD,
+    relay: RELAY_OFF,
+  })
 }
 
 /*
@@ -479,33 +494,56 @@ async function syncRelayNow(): Promise<void> {
   }
 }
 
+const ROLE_NAME: Record<RemoteRole, string> = { preacher: "Preacher", operator: "Operator" }
+
 /** A code with less than this left is replaced when Settings is looking at it. */
 const CODE_MIN_MS = 30_000
 
 /*
  * The backend tells us every code change, in order, through `remote:code` and
- * `remote:code_retired`. Those events are the only thing that sets the code.
- * A request's reply only says whether it worked.
+ * `remote:code_retired`. Those events are the only thing that sets a code.
+ * A request's reply only says whether it worked. Each role has its own code,
+ * so each keeps its own bookkeeping.
  */
-let codeBusy = false
-/** A code event came in while a request was out, so look again when it ends. */
-let codeDirty = false
-/**
- * Goes up on every code event and when the server stops. A failed request
- * only marks the code failed if nothing newer came in while it was out.
- */
-let codeGeneration = 0
+interface CodeWork {
+  busy: boolean
+  /** A code event came in while a request was out, so look again when it ends. */
+  dirty: boolean
+  /**
+   * Goes up on every code event and when the server stops. A failed request
+   * only marks the code failed if nothing newer came in while it was out.
+   */
+  generation: number
+}
+
+const codeWork: Record<RemoteRole, CodeWork> = {
+  preacher: { busy: false, dirty: false, generation: 0 },
+  operator: { busy: false, dirty: false, generation: 0 },
+}
 let codeTimer: ReturnType<typeof setTimeout> | undefined
+
+const setCode = (role: RemoteRole, code: RemoteCode | null) =>
+  useRemoteStore.setState((s) => ({ codes: { ...s.codes, [role]: code } }))
+
+const setHold = (role: RemoteRole, hold: CodeHold) =>
+  useRemoteStore.setState((s) => ({ codeHold: { ...s.codeHold, [role]: hold } }))
+
+/** Choose which role's code and QR Settings shows. Only that role's code is kept fresh. */
+export function chooseRemoteRole(role: RemoteRole): void {
+  useRemoteStore.setState({ role })
+}
 
 /**
  * While Settings shows Remote control and the phone server runs, keep a code
- * phones can type. Codes are never made while Settings is closed. The timer
- * fires when the code runs out, so the card never shows a dead one.
+ * phones can type for the role Settings shows. Codes are never made while
+ * Settings is closed. The timer fires when the code runs out, so the card
+ * never shows a dead one.
  */
 function ensureCode(): void {
   clearTimeout(codeTimer)
-  const { servers, code, codeHold } = useRemoteStore.getState()
-  if (!viewingRemote() || !servers.running || live.http === null || codeHold) return
+  const { servers, role, codes, codeHold } = useRemoteStore.getState()
+  if (!viewingRemote() || !servers.running || live.http === null || codeHold[role]) return
+  const code = codes[role]
   if (code) {
     const left = code.expiresAt - Date.now()
     if (left >= CODE_MIN_MS) {
@@ -513,28 +551,29 @@ function ensureCode(): void {
       return
     }
   }
-  if (codeBusy) return
-  codeBusy = true
-  codeDirty = false
-  const mine = codeGeneration
-  invoke<RemoteCode>("new_remote_code")
+  const work = codeWork[role]
+  if (work.busy) return
+  work.busy = true
+  work.dirty = false
+  const mine = work.generation
+  invoke<RemoteCode>("new_remote_code", { role })
     .catch(() => {
-      if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
+      if (mine === work.generation) setHold(role, "failed")
     })
     .finally(() => {
-      codeBusy = false
+      work.busy = false
       // Disconnect all or a retirement while this was out left no code.
-      if (codeDirty) ensureCode()
+      if (work.dirty) ensureCode()
     })
 }
 
-/** Make a new code now, for the New code button. */
-export async function newRemoteCode(): Promise<void> {
-  const mine = codeGeneration
+/** Make a new code for one role now, for the New code button. The other role's code stays. */
+export async function newRemoteCode(role: RemoteRole): Promise<void> {
+  const mine = codeWork[role].generation
   try {
-    await invoke<RemoteCode>("new_remote_code")
+    await invoke<RemoteCode>("new_remote_code", { role })
   } catch (e) {
-    if (mine === codeGeneration) useRemoteStore.setState({ codeHold: "failed" })
+    if (mine === codeWork[role].generation) setHold(role, "failed")
     notify.error("Hark couldn't make a new code", { detail: String(e) })
   }
 }
@@ -670,11 +709,17 @@ export function startRemote(): () => void {
         clients: { preacher: clients?.preacher ?? 0, operator: clients?.operator ?? 0 },
       })
     }),
-    on<RemoteCode | null>("remote:code", (code) => {
-      codeGeneration += 1
-      if (codeBusy) codeDirty = true
-      if (code && typeof code.code === "string") useRemoteStore.setState({ code, codeHold: null })
-      else useRemoteStore.setState({ code: null })
+    on<{ role?: RemoteRole; code: RemoteCode | null }>("remote:code", ({ role, code }) => {
+      if (role !== "preacher" && role !== "operator") return
+      const work = codeWork[role]
+      work.generation += 1
+      if (work.busy) work.dirty = true
+      if (code && typeof code.code === "string") {
+        useRemoteStore.setState((s) => ({
+          codes: { ...s.codes, [role]: code },
+          codeHold: { ...s.codeHold, [role]: null },
+        }))
+      } else setCode(role, null)
     }),
     on<RelayStatus & { url?: string; run?: number }>("remote:relay", ({ state, error, run }) => {
       // A late notice from a run that a newer one replaced says nothing true.
@@ -687,16 +732,21 @@ export function startRemote(): () => void {
       // The QR and phone link switch between the relay and this network.
       if (state === "connected" || before === "connected") refreshAddress()
     }),
-    on("remote:code_retired", () => {
-      codeGeneration += 1
-      useRemoteStore.setState({ code: null, codeHold: "guessing" })
-      notify.warn("Hark stopped the phone code", {
-        id: "remote-code-retired",
+    on<{ role?: RemoteRole }>("remote:code_retired", ({ role }) => {
+      if (role !== "preacher" && role !== "operator") return
+      codeWork[role].generation += 1
+      useRemoteStore.setState((s) => ({
+        codes: { ...s.codes, [role]: null },
+        codeHold: { ...s.codeHold, [role]: "guessing" },
+      }))
+      notify.warn(`Hark stopped the ${ROLE_NAME[role]} phone code`, {
+        id: `remote-code-retired-${role}`,
         detail: "Someone typed too many wrong codes. Press New code in Settings when you need one.",
       })
     }),
-    on("remote:paired", () => {
-      notify.info("A phone connected. It can pick Preacher or Operator.", {
+    on<{ role?: RemoteRole }>("remote:paired", ({ role }) => {
+      if (role !== "preacher" && role !== "operator") return
+      notify.info(`${role === "operator" ? "An" : "A"} ${ROLE_NAME[role]} phone connected.`, {
         id: "remote-paired",
         ms: 5000,
       })
@@ -731,12 +781,22 @@ export function startRemote(): () => void {
     }),
     useSettingsDialogStore.subscribe(() => {
       const now = viewingRemote()
-      if (now && !viewing) refreshAddress()
+      if (now && !viewing) {
+        // Each visit starts on Preacher, the role most phones need.
+        chooseRemoteRole("preacher")
+        refreshAddress()
+      }
       viewing = now
       ensureCode()
     }),
     useRemoteStore.subscribe((s, prev) => {
-      if (s.code !== prev.code || s.servers.running !== prev.servers.running) ensureCode()
+      if (
+        s.codes !== prev.codes ||
+        s.role !== prev.role ||
+        s.servers.running !== prev.servers.running
+      ) {
+        ensureCode()
+      }
       if (s.servers.running && !prev.servers.running) push()
     }),
     () => {

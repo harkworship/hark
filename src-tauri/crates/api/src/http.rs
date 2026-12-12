@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, State as AxumState},
-    http::{request::Parts, HeaderMap, StatusCode},
+    http::{request::Parts, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -17,9 +17,9 @@ use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::command::{CommandSink, RemoteCommand, Role};
+use crate::command::{ByRole, CommandSink, RemoteCommand, Role};
 use crate::error::CommandError;
-use crate::hub::{same_secret, Hub, Notify, Reply, Via};
+use crate::hub::{Hub, Notify, Reply, Via};
 use crate::status::SharedStatus;
 
 /// The header that carries the key on every call except pairing and health.
@@ -36,8 +36,9 @@ const PING_EVERY: Duration = Duration::from_secs(15);
 pub struct HttpConfig {
     pub port: u16,
     pub host: String,
-    /// The session key a caller sends in `X-Hark-Key`. The phone page, the
-    /// health check and pairing need no key. An empty key lets nobody in.
+    /// The operator's session key, which a caller sends in `X-Hark-Key`. The
+    /// phone page, the health check and pairing need no key. An empty key lets
+    /// nobody in. The preacher's key is made when the server starts.
     pub key: String,
 }
 
@@ -153,10 +154,14 @@ where
 
 // --- Route handlers ---
 
-/// A caller that passed the key check: the key it matched, and its role, if
-/// it sent one.
+/// A caller that passed the key check: the key it matched, whose key that is,
+/// and the role it acts as. The key sets the role. A preacher key is always a
+/// preacher. The operator key with no role header is a script (`None`), with
+/// `operator` an operator phone, and with `preacher` a preacher, which only
+/// lowers what it may do.
 struct Authed {
     key: Arc<str>,
+    key_role: Role,
     role: Option<Role>,
 }
 
@@ -179,27 +184,29 @@ impl FromRequestParts<Arc<Hub>> for Authed {
         if hub.gate.run(|| ()).is_none() {
             return Err(error_body(StatusCode::SERVICE_UNAVAILABLE, "Remote is off"));
         }
-        let key = hub.key_now();
-        if !key_matches(&parts.headers, &key) {
+        let Some((key_role, key)) =
+            parts.headers.get(KEY_HEADER).and_then(|given| hub.key_role(given.as_bytes()))
+        else {
             return Err(error_body(StatusCode::UNAUTHORIZED, "wrong_key"));
-        }
-        let role = match parts.headers.get(ROLE_HEADER) {
+        };
+        let claimed = match parts.headers.get(ROLE_HEADER) {
             None => None,
             Some(given) => match given.to_str().ok().and_then(Role::parse) {
                 Some(role) => Some(role),
                 None => return Err(error_body(StatusCode::BAD_REQUEST, "wrong_role")),
             },
         };
+        let role = match (key_role, claimed) {
+            (Role::Preacher, None | Some(Role::Preacher)) => Some(Role::Preacher),
+            (Role::Preacher, Some(Role::Operator)) => {
+                return Err(error_body(StatusCode::FORBIDDEN, "wrong_role"));
+            }
+            (Role::Operator, claimed) => claimed,
+        };
         #[cfg(test)]
         hub.admitted.notify_one();
-        Ok(Self { key, role })
+        Ok(Self { key, key_role, role })
     }
-}
-
-fn key_matches(headers: &HeaderMap, key: &str) -> bool {
-    headers
-        .get(KEY_HEADER)
-        .is_some_and(|given| same_secret(given.as_bytes(), key.as_bytes()))
 }
 
 #[derive(Serialize)]
@@ -252,7 +259,7 @@ async fn control_handler(
 ) -> Response {
     // The body can take a while to arrive. If Disconnect all changed the key
     // meanwhile, this phone is no longer signed in and its command must not run.
-    if !Arc::ptr_eq(&auth.key, &hub.key_now()) {
+    if !Arc::ptr_eq(&auth.key, &hub.key_now(auth.key_role)) {
         return error_body(StatusCode::UNAUTHORIZED, "wrong_key");
     }
     respond(hub.control(auth.role, &command))
@@ -262,9 +269,10 @@ async fn control_handler(
 struct Stream {
     role: Role,
     status: tokio::sync::watch::Receiver<crate::status::StatusSnapshot>,
-    key: tokio::sync::watch::Receiver<Arc<str>>,
-    /// The key this stream was opened with.
+    key: tokio::sync::watch::Receiver<ByRole<Arc<str>>>,
+    /// The key this stream was opened with, and whose it is.
     own: Arc<str>,
+    key_role: Role,
     stopped: tokio::sync::watch::Receiver<bool>,
     last: String,
     first: bool,
@@ -276,7 +284,7 @@ struct Stream {
 async fn events_handler(AxumState(hub): AxumState<Arc<Hub>>, auth: Authed) -> Response {
     let key = hub.watch_key();
     // The key may have changed between the check and the subscription.
-    if !Arc::ptr_eq(&auth.key, &key.borrow()) {
+    if !Arc::ptr_eq(&auth.key, key.borrow().get(auth.key_role)) {
         return error_body(StatusCode::UNAUTHORIZED, "wrong_key");
     }
     let role = auth.role.unwrap_or(Role::Operator);
@@ -284,6 +292,7 @@ async fn events_handler(AxumState(hub): AxumState<Arc<Hub>>, auth: Authed) -> Re
         status: hub.watch_status(),
         key,
         own: auth.key,
+        key_role: auth.key_role,
         stopped: hub.watch_stopped(),
         last: String::new(),
         first: true,
@@ -302,7 +311,7 @@ async fn events_handler(AxumState(hub): AxumState<Arc<Hub>>, auth: Authed) -> Re
                     _ = s.status.changed() => {}
                 }
             }
-            if *s.stopped.borrow() || !Arc::ptr_eq(&s.own, &s.key.borrow()) {
+            if *s.stopped.borrow() || !Arc::ptr_eq(&s.own, s.key.borrow().get(s.key_role)) {
                 return None;
             }
             let snapshot = s.status.borrow_and_update().for_role(s.role);
@@ -535,6 +544,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_preacher_key_is_a_preacher_and_cannot_claim_to_be_an_operator() {
+        let sink = Arc::new(MockSink::new());
+        let notices = Arc::new(Mutex::new(Vec::new()));
+        let seen = notices.clone();
+        let notify: Notify = Arc::new(move |n| seen.lock().unwrap().push(n));
+        let result = start_http_server(local_config(0), sink.clone(), new_shared_status(), notify)
+            .await
+            .expect("should bind");
+        let port = result.bound_port;
+        let hub = result.handle.hub();
+        let key = hub.key_for(Role::Preacher);
+        assert_ne!(key, KEY);
+
+        // With no header, or its own role, the key is a preacher's.
+        let status = request(port, "GET", "/api/v1/status", None, &[("X-Hark-Key", &key)]).await;
+        assert!(status.contains("\"role\":\"preacher\""), "{status}");
+        let blank = request(port, "POST", "/api/v1/control", Some(r#"{"command":"blank"}"#), &[("X-Hark-Key", &key)]).await;
+        assert!(blank.starts_with("HTTP/1.1 403 ") && blank.contains("not_allowed"), "{blank}");
+        let step = request(port, "POST", "/api/v1/control", Some(r#"{"command":"next"}"#), &[("X-Hark-Key", &key), ("X-Hark-Role", "preacher")]).await;
+        assert!(step.contains("200 OK"), "{step}");
+        assert_eq!(*sink.commands.lock().unwrap(), [("remote:next".to_string(), Source::Preacher)]);
+
+        // Claiming to be an operator is refused, for every call.
+        let claim = [("X-Hark-Key", key.as_str()), ("X-Hark-Role", "operator")];
+        for (method, path, body) in [
+            ("POST", "/api/v1/control", Some(r#"{"command":"show"}"#)),
+            ("GET", "/api/v1/status", None),
+            ("GET", "/api/v1/events", None),
+        ] {
+            let refused = request(port, method, path, body, &claim).await;
+            assert!(refused.starts_with("HTTP/1.1 403 "), "{path}: {refused}");
+            assert!(refused.contains(r#""error":"wrong_role""#), "{path}: {refused}");
+        }
+        assert_eq!(sink.command_count(), 1, "the refused Show must not run");
+
+        // A stream with the preacher key counts as a preacher phone.
+        let mut stream = connect(port, "GET", "/api/v1/events", None, &[("X-Hark-Key", &key)]).await;
+        let mut got = String::new();
+        read_until(&mut stream, &mut got, "event: status").await;
+        assert!(got.contains("\"role\":\"preacher\""), "{got}");
+        assert_eq!(hub.clients(), ClientCounts { preacher: 1, operator: 0 });
+        assert_eq!(*notices.lock().unwrap(), [Notice::Clients(ClientCounts { preacher: 1, operator: 0 })]);
+    }
+
+    #[tokio::test]
+    async fn the_operator_key_is_a_script_without_a_role_and_may_choose_a_lower_one() {
+        let sink = Arc::new(MockSink::new());
+        let result = start(sink.clone(), new_shared_status()).await;
+        let port = result.bound_port;
+
+        let bare = raw_http_request(port, "POST", "/api/v1/control", Some(r#"{"command":"show"}"#)).await;
+        assert!(bare.contains("200 OK"), "{bare}");
+        let low = request(port, "POST", "/api/v1/control", Some(r#"{"command":"show"}"#), &[("X-Hark-Key", KEY), ("X-Hark-Role", "preacher")]).await;
+        assert!(low.starts_with("HTTP/1.1 403 "), "an operator key acting as a preacher has a preacher's rights: {low}");
+        assert_eq!(*sink.commands.lock().unwrap(), [("remote:show".to_string(), Source::Api)]);
+    }
+
+    #[tokio::test]
     async fn control_refuses_opacity_and_unknown_roles() {
         let sink = Arc::new(MockSink::new());
         let result = start(sink.clone(), new_shared_status()).await;
@@ -617,12 +684,15 @@ mod tests {
         assert!(none.starts_with("HTTP/1.1 401 "), "{none}");
         assert!(none.contains(r#"{"error":"wrong_code"}"#), "{none}");
 
-        let info = hub.new_code().unwrap();
+        let info = hub.new_code(Role::Operator).unwrap();
         let code = info.code.clone();
         let ok = pair(&code).await;
         assert!(ok.starts_with("HTTP/1.1 200 "), "{ok}");
-        assert!(ok.contains(&format!(r#"{{"key":"{KEY}"}}"#)), "{ok}");
-        assert_eq!(*notices.lock().unwrap(), [Notice::Code(Some(info)), Notice::Paired(Via::Lan)]);
+        assert!(ok.contains(&format!(r#"{{"key":"{KEY}","role":"operator"}}"#)), "{ok}");
+        assert_eq!(
+            *notices.lock().unwrap(),
+            [Notice::Code(Role::Operator, Some(info)), Notice::Paired(Via::Lan, Role::Operator)]
+        );
 
         // A good code clears the address's misses. Five wrong ones lock it.
         for _ in 0..5 {
@@ -698,18 +768,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disconnect_all_ends_streams_and_the_old_key_stops_working() {
+    async fn disconnect_all_ends_streams_of_both_keys_and_the_old_keys_stop_working() {
         let result = start(Arc::new(MockSink::new()), new_shared_status()).await;
         let port = result.bound_port;
         let hub = result.handle.hub();
+        let preacher_key = hub.key_for(Role::Preacher);
         let mut stream = connect(port, "GET", "/api/v1/events", None, &[("X-Hark-Key", KEY), ("X-Hark-Role", "operator")]).await;
-        let mut seen = String::new();
+        let mut preacher = connect(port, "GET", "/api/v1/events", None, &[("X-Hark-Key", &preacher_key)]).await;
+        let (mut seen, mut seen_preacher) = (String::new(), String::new());
         read_until(&mut stream, &mut seen, "event: status").await;
+        read_until(&mut preacher, &mut seen_preacher, "event: status").await;
 
         let new = hub.disconnect_all();
         assert!(ends(&mut stream).await, "the stream outlived the old key");
+        assert!(ends(&mut preacher).await, "the preacher's stream outlived its old key");
         let old = raw_http_request(port, "GET", "/api/v1/status", None).await;
         assert!(old.starts_with("HTTP/1.1 401 "), "{old}");
+        let old_preacher = request(port, "GET", "/api/v1/status", None, &[("X-Hark-Key", &preacher_key)]).await;
+        assert!(old_preacher.starts_with("HTTP/1.1 401 "), "{old_preacher}");
+        let new_preacher = hub.key_for(Role::Preacher);
+        assert_ne!(new_preacher, preacher_key);
+        let fresh_preacher = request(port, "GET", "/api/v1/status", None, &[("X-Hark-Key", &new_preacher)]).await;
+        assert!(fresh_preacher.contains("\"role\":\"preacher\""), "{fresh_preacher}");
         let fresh = request(port, "GET", "/api/v1/status", None, &[("X-Hark-Key", &new)]).await;
         assert!(fresh.contains("200 OK"), "{fresh}");
     }

@@ -4,6 +4,12 @@ A Cloudflare Worker that lets a phone reach Hark from any network. Hark keeps on
 
 It serves the same phone page Hark serves, imported from `src-tauri/crates/api/src/remote.html`, so a change there reaches both.
 
+## Roles
+
+Hark has two keys, one for Preacher phones and one for Operator phones, and two pairing codes, one for each role. Hark sends the relay the hash of each key (`hello` and `key` carry `key_hash` and `preacher_key_hash`), and asks for a code for one role at a time (`new_code` and `code` carry a `role`). The relay works out a phone's role from the key it sends: a Preacher key is always a Preacher phone, whatever the phone's role header says, and an Operator key keeps the role it claims, or none for a script. A message from Hark with no `role` means Operator, so an older Hark keeps working.
+
+Deploy the relay before the Hark that uses two roles. A new Hark refuses a code from a relay that does not say which role it is for, so an old relay can never hand out a Preacher code by mistake.
+
 ## Running it locally
 
 ```sh
