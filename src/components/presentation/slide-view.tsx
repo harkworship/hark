@@ -33,6 +33,7 @@ import {
 } from "@/lib/element-look"
 import { loopProps, playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
+import { mediaUrl } from "@/lib/media-ref"
 
 const NEWLINE = String.fromCharCode(10)
 const BULLET = "•  "
@@ -308,7 +309,7 @@ export const ElementContent = memo(function ElementContent({
         }}
       >
         <img
-          src={el.src}
+          src={mediaUrl(el.src)}
           alt=""
           draggable={false}
           loading="lazy"

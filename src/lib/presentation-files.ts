@@ -1,10 +1,13 @@
 import { open, save } from "@tauri-apps/plugin-dialog"
 import { readFile, writeTextFile } from "@tauri-apps/plugin-fs"
 import type { Presentation } from "@/types"
+import { inlineMedia, moveMedia } from "@/lib/media-move"
 
 /**
  * `.harkpres` is one deck as self-contained JSON. Authored images are embedded
- * as base64, so the file moves between machines. PowerPoint-rendered decks
+ * as base64 in the file, so it moves between machines. Inside Hark the same
+ * pictures live in the deck-media folder: export reads them back in, import
+ * stores them there. PowerPoint-rendered decks
  * (`deck.source`) point at local render PNGs and don't travel, so callers
  * should refuse to export them.
  */
@@ -34,11 +37,14 @@ function assertDeck(parsed: unknown): asserts parsed is Presentation {
   }
 }
 
-/** Parse `.harkpres` bytes into a fresh library deck (drag-drop path). */
-export function parseHarkpresBytes(bytes: Uint8Array): Presentation {
+/**
+ * Parse `.harkpres` bytes into a fresh library deck (drag-drop path). Its
+ * embedded pictures become files in the deck-media folder.
+ */
+export async function parseHarkpresBytes(bytes: Uint8Array): Promise<Presentation> {
   const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown
   assertDeck(parsed)
-  return adoptDeck(parsed)
+  return (await moveMedia(adoptDeck(parsed))).value
 }
 
 /** Export a deck to a `.harkpres` file via the native save dialog. */
@@ -49,7 +55,8 @@ export async function exportPresentation(deck: Presentation): Promise<boolean> {
     filters: [HARKPRES_FILTER],
   })
   if (!path) return false
-  await writeTextFile(path, JSON.stringify(portableDeck(deck), null, 2))
+  const whole = await inlineMedia(portableDeck(deck))
+  await writeTextFile(path, JSON.stringify(whole, null, 2))
   return true
 }
 
@@ -58,7 +65,7 @@ export async function importHarkpresPaths(paths: string[]): Promise<Presentation
   const decks: Presentation[] = []
   for (const path of paths) {
     const bytes = await readFile(path)
-    decks.push(parseHarkpresBytes(bytes))
+    decks.push(await parseHarkpresBytes(bytes))
   }
   return decks
 }

@@ -15,6 +15,8 @@ import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
 import { initStageSync } from "@/lib/stage-sync"
+import { initMediaRoot } from "@/lib/media-root"
+import { invoke } from "@tauri-apps/api/core"
 
 const BIBLE = "Bible translation"
 const SCHEDULE = "schedule"
@@ -47,6 +49,8 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
  * Returns the names of the parts that did not load.
  */
 export async function loadSavedData(): Promise<string[]> {
+  // Decks name their pictures by ref, so every window needs to know where they live.
+  await initMediaRoot()
   const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
   const failed: string[] = []
   results.forEach((result, i) => {
@@ -62,6 +66,11 @@ export async function loadSavedData(): Promise<string[]> {
   // A PowerPoint import waits for it, so it never removes a new deck's folder.
   const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
+  // Old deck pictures nothing names go off the main thread. Skipped when
+  // anything failed to load, so a picture a missing file names is never removed.
+  if (failed.length === 0) {
+    invoke("media_sweep").catch((e: unknown) => console.error("[startup] picture sweep failed", e))
+  }
   initStageSync()
   return failed
 }
