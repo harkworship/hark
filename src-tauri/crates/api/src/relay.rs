@@ -26,10 +26,12 @@ pub const RELAY_URL: &str = "https://remote-hark.jtechinnovations.tech";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
-const PING_EVERY: Duration = Duration::from_secs(25);
+/// Often enough that a link a hotspot has half dropped is noticed in under half a
+/// minute, so phones aren't left looking at a screen that stopped changing.
+const PING_EVERY: Duration = Duration::from_secs(10);
 /// Nothing at all from the relay for this long, with two pings unanswered
 /// and a little slack, means the link is dead even if TCP hasn't noticed.
-const SILENT_AFTER: Duration = Duration::from_secs(2 * 25 + 5);
+const SILENT_AFTER: Duration = Duration::from_secs(2 * 10 + 5);
 /// How long a stop waits for the link to close politely before it cuts it.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 

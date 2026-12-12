@@ -434,6 +434,15 @@ describe("phone page: commands", () => {
     expect(controls()).toHaveLength(2)
   })
 
+  it("tells the phone to check the screen when the relay heard nothing back from Hark", async () => {
+    answers["/api/v1/control"] = () => Response.json({ error: "hark_unreachable" }, { status: 504 })
+    await ready()
+    click('[data-a="next"]')
+    await flush()
+    expect(text()).toContain("No answer from Hark. Check the screen before you try again.")
+    expect(text()).not.toContain("couldn't do that")
+  })
+
   it("sends a double tap on Next once", async () => {
     await ready()
     click('[data-a="next"]')

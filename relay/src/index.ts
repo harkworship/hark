@@ -36,8 +36,8 @@ const MISS_WINDOW_MS = 10 * 60_000
 // Wrong codes from anyone per window. Unknown codes never reach Hark, so its own
 // 20-per-code limit can't stop someone walking the shared 6 digit space.
 const GLOBAL_MISS_LIMIT = 100
-// Hark pings every 25 s. Nothing for this long means the link is dead.
-const HARK_SILENT_MS = 70_000
+// Hark pings every 10 s. Nothing for this long means the link is dead.
+const HARK_SILENT_MS = 30_000
 // A host that has been gone this long is treated as ended: phones are told to pair again.
 const HOST_GONE_MS = 30 * 60_000
 // A host that left without saying bye has its stored state deleted after this.
@@ -417,7 +417,7 @@ export class HostRoom extends DurableObject<Env> {
     const timer = setTimeout(() => {
       if (!hello) server.close(4002, "hello timeout")
     }, HELLO_TIMEOUT_MS)
-    // Hark pings every 25 s. A link that says nothing for much longer is dead
+    // Hark pings every 10 s. A link that says nothing for much longer is dead
     // even if TCP hasn't noticed, so drop it and let the grace period run.
     const silent = tune(this.env, "HARK_SILENT_MS", HARK_SILENT_MS)
     const watch = setInterval(
