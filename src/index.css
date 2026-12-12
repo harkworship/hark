@@ -233,11 +233,6 @@
   html.operator body {
     @apply bg-canvas;
   }
-  /* Stay ink, like the native window, until the app has drawn its cards, so
-     a Light start does not flash grey between two blacks. */
-  html.operator body:has(> #root:empty) {
-    background: var(--color-ink);
-  }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
      the grey canvas and on black cards. Controls draw it as shadow-focus. */
   :focus-visible {
