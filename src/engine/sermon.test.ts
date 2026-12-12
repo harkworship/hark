@@ -136,7 +136,7 @@ beforeEach(async () => {
   await transcription.stop()
   calls.length = 0
   vi.mocked(notify.error).mockClear()
-  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useUiStore.setState({ keyPrompt: null })
   useSermonSummaryStore.setState({ enabled: false })
   useTranscriptStore.setState({

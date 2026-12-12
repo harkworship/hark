@@ -64,7 +64,7 @@ beforeEach(async () => {
   saveDialog.mockReset().mockResolvedValue("/tmp/summary.md")
   writeTextFile.mockReset().mockResolvedValue(undefined)
   askDialog.mockReset().mockResolvedValue(true)
-  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useSermonSummaryStore.setState({ enabled: false, earlier: [] })
   store().reset()
   useTranscriptStore.setState({

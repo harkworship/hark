@@ -37,7 +37,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   island.reset()
-  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useSermonSummaryStore.getState().reset()
   useTranscriptStore.setState({ isTranscribing: false, segments: [] })
   stopLoop = startSermonLoop()

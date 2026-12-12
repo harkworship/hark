@@ -24,7 +24,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   rust.calls.length = 0
-  useCloudStore.setState({ phase: "signedOut", email: null, minutesLeft: null, signInError: null })
+  useCloudStore.setState({ phase: "signedOut", email: null, signInError: null })
   useUiStore.setState({ keyPrompt: null })
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)

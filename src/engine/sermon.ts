@@ -28,6 +28,7 @@ import type { TranscriptSegment } from "@/types/transcript"
 import {
   asCloudError,
   markSignedOut,
+  currentChurchId,
   noteMinutesLeft,
   signIn,
   summarizeOnCloud,
@@ -113,6 +114,13 @@ interface Ended {
   final: boolean
   /** Sermon went off and final words may still land. Nothing runs on the sermon until it is over. */
   grace: boolean
+  /**
+   * The wait before the last rewrite is tried once more after Hark Cloud said
+   * busy. While it runs the save offer holds back.
+   */
+  retry: ReturnType<typeof setTimeout> | null
+  /** The last rewrite has been tried again, so a second busy is final. */
+  retried: boolean
 }
 /**
  * The engine's state between calls, in one place so a reset puts all of it
@@ -156,9 +164,19 @@ const sermonState = {
   saved: new Map<number, string>(),
 }
 
+/** Hark Cloud answered busy to the last rewrite. It is tried once more after this long. */
+const RETRY_FINAL_MS = 5000
+
+/** Stop waiting to try the last rewrite again. */
+function cancelRetry(e: Ended) {
+  clearTimeout(e.retry ?? undefined)
+  e.retry = null
+}
+
 /** Put every field back as at load. */
 export function resetSermonState(): void {
   clearTimeout(sermonState.graceTimer)
+  for (const e of sermonState.ended.values()) cancelRetry(e)
   sermonState.inFlight = null
   sermonState.skipOnFail = null
   sermonState.askedToSignIn = null
@@ -243,6 +261,23 @@ const WHAT_WENT_WRONG: Partial<Record<CloudError["kind"], string>> = {
   upstream: "Hark Cloud couldn't write the summary just now.",
   bad_reply: "Hark Cloud sent back a summary Hark couldn't read.",
   refused: "Hark Cloud wouldn't write this summary.",
+  busy: "Hark Cloud is busy with another summary.",
+}
+
+/** Kinds the server words for the operator itself, and so are shown as it wrote them. */
+const SERVER_WORDS: readonly CloudError["kind"][] = [
+  "other",
+  "no_church",
+  "not_found",
+  "owner_only",
+  "last_owner",
+  "no_subscription",
+  "billing_unavailable",
+]
+
+function whatWentWrong(err: CloudError): string {
+  if (SERVER_WORDS.includes(err.kind) && err.message) return err.message
+  return WHAT_WENT_WRONG[err.kind] ?? "Hark Cloud had a problem with the summary."
 }
 
 /**
@@ -253,9 +288,9 @@ const WHAT_WENT_WRONG: Partial<Record<CloudError["kind"], string>> = {
  * sermon ends, and while it is up a repeat failure does not post it again.
  */
 function reportFailure(err: CloudError, ended: boolean) {
+  // Mid-sermon the next pass tries again. After the stop nothing does.
+  if (err.kind === "busy" && !ended) return
   switch (err.kind) {
-    case "busy":
-      return
     case "unauthorized":
       notify.error("Signed out of Hark Cloud", {
         id: FAILED_ID,
@@ -269,7 +304,7 @@ function reportFailure(err: CloudError, ended: boolean) {
       notify.error(
         err.kind === "free_hour_used"
           ? "This month's free hour of summaries is used"
-          : "This month's summaries are used",
+          : "Your church's summary time is used",
         {
           id: FAILED_ID,
           detail: `${day ? `It comes back on ${day}.` : "It comes back next month."} The summary keeps its last version.`,
@@ -291,7 +326,7 @@ function reportFailure(err: CloudError, ended: boolean) {
         : "The summary keeps its last good version. Hark tries again by itself, a little less often each time."
       notify.error("Sermon summary isn't updating", {
         id: FAILED_ID,
-        detail: `${WHAT_WENT_WRONG[err.kind] ?? "Hark Cloud had a problem with the summary."} ${next}`,
+        detail: `${whatWentWrong(err)} ${next}`,
         action: { label: "Retry", run: () => void summarize(true) },
       })
     }
@@ -363,6 +398,7 @@ async function summarize(force: boolean): Promise<void> {
   const revision = store.revision
   const current = () => generation === useSermonSummaryStore.getState().generation
   const unedited = () => revision === useSermonSummaryStore.getState().revision
+  const church = currentChurchId()
   let rewrite: Rewrite | null = null
   try {
     const reply = await summarizeOnCloud({
@@ -377,7 +413,8 @@ async function summarize(force: boolean): Promise<void> {
       removed: guidance(store).leaveOut,
     })
     rewrite = { paragraphs: reply.points, title: reply.title }
-    noteMinutesLeft(reply.minutes_left)
+    // The call finishes on the allowance it began on, even if the church changed.
+    noteMinutesLeft(reply.minutes_left, church)
     // Hark Cloud and the network work, so the standing failure notice is over.
     notify.clear(FAILED_ID)
     if (!current()) return
@@ -410,6 +447,13 @@ async function summarize(force: boolean): Promise<void> {
     } else if (err.kind === "busy") {
       // Hark Cloud is busy. The next pass, a minute on, tries again.
       useSermonSummaryStore.setState({ ...quiet, failedAt: Date.now() })
+      const e = sermonState.ended.get(generation)
+      if (e && !e.points && !e.retried && e.retry === null) {
+        // The last rewrite has no next pass, so it tries once more soon.
+        e.retried = true
+        e.retry = setTimeout(() => retryFinal(e), RETRY_FINAL_MS)
+        return
+      }
     } else if (err.kind === "unauthorized") {
       useSermonSummaryStore.setState(quiet)
     } else if (
@@ -520,6 +564,8 @@ function resumeAfterReload(): () => void {
     points: null,
     final: false,
     grace: false,
+    retry: null,
+    retried: false,
   }
   sermonState.ended.set(e.generation, e)
   useSermonSummaryStore.setState({ enabled: true, startedAt: kept.startedAt ?? s.startedAt })
@@ -739,6 +785,8 @@ async function exportSummary(from?: Ended): Promise<boolean> {
     if (!picked) return false
     sermonState.saved.set(generation, paragraphs.join("\n\n"))
     useSermonSummaryStore.getState().markSaved(generation, paragraphs.join("\n\n"))
+    // A saved summary has nothing left to wait for.
+    if (stopped) cancelRetry(stopped)
     // Its offer and any failed save, up or waiting, have nothing left to save,
     // unless a rewrite finished while the dialog was open. Then the offer is
     // for the newer points, so it stays.
@@ -849,6 +897,8 @@ async function dismissEarlier(id: string): Promise<boolean> {
     notify.clear(offerId(entry.generation))
     notify.clear(notSavedId(entry.generation))
     // A rewrite still out for it has nothing left to update.
+    const gone = sermonState.ended.get(entry.generation)
+    if (gone) cancelRetry(gone)
     sermonState.ended.delete(entry.generation)
   }
   return true
@@ -877,6 +927,8 @@ function endSermon(bySermon: boolean) {
     points: null,
     final: false,
     grace: bySermon && sermonState.stoppingBySermon,
+    retry: null,
+    retried: false,
   }
   sermonState.ended.set(e.generation, e)
   // The failure notice is about a sermon that is going on.
@@ -951,7 +1003,7 @@ function sermonOnWhileListening() {
  * Then offer the save.
  */
 function finish(e: Ended) {
-  if (e.grace || sermonState.inFlight === e.generation) return
+  if (e.grace || e.retry !== null || sermonState.inFlight === e.generation) return
   if (rewriteEnd(e)) return
   offer(e)
 }
@@ -977,6 +1029,19 @@ function rewriteEnd(e: Ended): boolean {
   notify.clear(offerId(e.generation))
   void summarize(true)
   return true
+}
+
+/**
+ * The wait after a busy answer to the last rewrite is over. Try it once more,
+ * unless the sermon has moved on: a new one began, the operator signed out, or
+ * the summary was saved or dismissed. Then it goes straight to the save offer.
+ */
+function retryFinal(e: Ended) {
+  e.retry = null
+  if (sermonState.ended.get(e.generation) !== e) return
+  e.final = false
+  if (rewriteEnd(e)) return
+  offer(e)
 }
 
 /** Offer to save an ended sermon's points, unless a rewrite of them is still out or they are saved. */
@@ -1021,6 +1086,7 @@ function offer(e: Ended) {
 function beginSermon() {
   const s = useSermonSummaryStore.getState()
   const e = sermonState.ended.get(s.generation)
+  if (e) cancelRetry(e)
   if (e && Date.now() - e.stoppedAt < RESUME_WITHIN_MS) {
     // What was said while Sermon was off, such as the announcements, stays out.
     if (e.offFrom !== null) s.skip(e.offFrom, useTranscriptStore.getState().segments.length)

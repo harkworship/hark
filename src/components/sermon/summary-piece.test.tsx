@@ -53,7 +53,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   island.reset()
   store().reset()
-  useCloudStore.setState({ phase: "unknown", email: null, minutesLeft: null, signInError: null })
+  useCloudStore.setState({ phase: "unknown", email: null, signInError: null })
   useSermonSummaryStore.setState({ enabled: true, editing: null, editorText: null, earlier: [] })
   useTranscriptStore.setState({ isTranscribing: true, segments: [] })
   host = document.body.appendChild(document.createElement("div"))

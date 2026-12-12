@@ -50,7 +50,7 @@ beforeEach(() => {
   island.reset()
   rewrite.calls = 0
   rewrite.fail = true
-  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", minutesLeft: null })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useUiStore.setState({ keyPrompt: null })
   useAudioStore.setState({ sourceLost: false })
   useSermonSummaryStore.setState({ enabled: false })

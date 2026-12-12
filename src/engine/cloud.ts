@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { useCloudStore } from "@/stores/cloud-store"
+import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
 import { notify } from "./notify"
 
 /** What a failed Hark Cloud call says went wrong. `offline` means no answer came back at all. */
@@ -15,6 +15,13 @@ export type CloudErrorKind =
   | "refused"
   | "bad_request"
   | "internal"
+  | "billing_unavailable"
+  | "no_subscription"
+  | "owner_only"
+  | "no_church"
+  | "not_found"
+  | "last_owner"
+  | "other"
   | "offline"
   | "cancelled"
   | "timed_out"
@@ -22,7 +29,7 @@ export type CloudErrorKind =
 export interface CloudError {
   kind: CloudErrorKind
   message: string
-  /** When the free minutes come back, as the server wrote it (ISO 8601). */
+  /** When the summary minutes come back, as the server wrote it (ISO 8601). */
   resets_at: string | null
 }
 
@@ -38,6 +45,13 @@ const KINDS: readonly string[] = [
   "refused",
   "bad_request",
   "internal",
+  "billing_unavailable",
+  "no_subscription",
+  "owner_only",
+  "no_church",
+  "not_found",
+  "last_owner",
+  "other",
   "offline",
   "cancelled",
   "timed_out",
@@ -47,9 +61,10 @@ const KINDS: readonly string[] = [
 export function asCloudError(e: unknown): CloudError {
   if (typeof e === "object" && e !== null) {
     const { kind, message, resets_at } = e as Record<string, unknown>
-    if (typeof kind === "string" && KINDS.includes(kind) && typeof message === "string") {
+    if (typeof kind === "string" && typeof message === "string") {
+      // A kind a newer server adds reads as a plain failure with its message.
       return {
-        kind: kind as CloudErrorKind,
+        kind: KINDS.includes(kind) ? (kind as CloudErrorKind) : "other",
         message,
         resets_at: typeof resets_at === "string" ? resets_at : null,
       }
@@ -68,47 +83,120 @@ interface Status {
   email: string | null
 }
 
-interface Account {
-  email: string
-  free_minutes_left: number
-}
-
 /** Numbers each sign-in, so the end of one the operator cancelled or replaced is ignored. */
 let attempt = 0
+/** Numbers each account read and change, so only the newest one lands. */
+let turn = 0
 
 const put = useCloudStore.getState().set
 
 /** Hark Cloud no longer accepts this sign-in. */
 export function markSignedOut() {
-  put({ phase: "signedOut", email: null, minutesLeft: null })
+  turn++
+  put({
+    phase: "signedOut",
+    email: null,
+    account: null,
+    offline: false,
+    refreshing: false,
+    busy: null,
+    actionError: null,
+  })
 }
 
-/** The free minutes left, as the last summary reported them. */
-export function noteMinutesLeft(minutes: number | null | undefined) {
-  if (typeof minutes === "number") put({ minutesLeft: minutes })
+/** The id of the church this computer is acting for, or null. */
+export function currentChurchId(): string | null {
+  return useCloudStore.getState().account?.church?.id ?? null
 }
 
 /**
- * Ask Rust who is signed in, then the server for the minutes left. The first
- * needs no network. A failure of the second leaves the minutes unknown and
- * the sign-in as it was, except that a rejected sign-in is dropped.
+ * Move the allowance with a summary's reply, so the card changes during a
+ * service without a refresh. `church` is the church the call started for. If
+ * the operator switched since, the reply is about the old one and is left out.
+ */
+export function noteMinutesLeft(minutes: number | null | undefined, church: string | null) {
+  const { account } = useCloudStore.getState()
+  if (typeof minutes !== "number" || !account) return
+  if ((account.church?.id ?? null) !== church) return
+  const used = Math.max(0, account.summaries.total_minutes - minutes)
+  put({ account: { ...account, summaries: { ...account.summaries, used_minutes: used } } })
+}
+
+/**
+ * Ask Rust who is signed in, then the server for the account. The first needs
+ * no network. A failure of the second keeps the last good account and marks
+ * the card offline, so a paid church never turns into Free. Only a rejected
+ * sign-in is dropped.
  */
 export async function refreshAccount(): Promise<void> {
   const mine = attempt
+  // Take the turn before the first await, so a change made while this runs wins.
+  const read = ++turn
   const status = await invoke<Status>("cloud_status")
   if (mine !== attempt || useCloudStore.getState().phase === "signingIn") return
   if (!status.signed_in) {
     markSignedOut()
     return
   }
-  put({ phase: "signedIn", email: status.email })
+  put({ phase: "signedIn", email: status.email, refreshing: true })
   try {
-    const account = await invoke<Account>("cloud_account")
-    if (mine !== attempt) return
-    put({ phase: "signedIn", email: account.email, minutesLeft: account.free_minutes_left })
+    const account = await invoke<CloudAccount>("cloud_account")
+    if (mine !== attempt || read !== turn) return
+    put({ phase: "signedIn", email: account.email, account, offline: false, refreshing: false })
   } catch (e) {
-    if (mine === attempt && asCloudError(e).kind === "unauthorized") markSignedOut()
+    if (mine !== attempt || read !== turn) return
+    if (asCloudError(e).kind === "unauthorized") markSignedOut()
+    else put({ offline: true, refreshing: false })
   }
+}
+
+/**
+ * Run a call that changes the account and returns the new one (or nothing).
+ * It is one at a time, and says what went wrong in the card.
+ */
+async function change(key: string, call: () => Promise<CloudAccount | null>): Promise<boolean> {
+  if (useCloudStore.getState().busy !== null) return false
+  const mine = attempt
+  put({ busy: key, actionError: null, refreshing: false })
+  const read = ++turn
+  try {
+    const account = await call()
+    if (mine !== attempt) return false
+    if (account && read === turn) {
+      put({ email: account.email, account, offline: false, busy: null })
+    } else {
+      put({ busy: null })
+    }
+  } catch (e) {
+    if (mine !== attempt) return false
+    const err = asCloudError(e)
+    if (err.kind === "unauthorized") {
+      markSignedOut()
+    } else {
+      put({ busy: null, actionError: err.message })
+    }
+    return false
+  }
+  return true
+}
+
+/** Use another church the account belongs to on this computer. */
+export async function switchChurch(churchId: string): Promise<void> {
+  await change("switch", () => invoke<CloudAccount>("cloud_switch_church", { churchId }))
+}
+
+/** Join the church that invited this email. */
+export async function acceptInvite(id: string): Promise<void> {
+  await change(`accept:${id}`, () => invoke<CloudAccount>("cloud_accept_invite", { id }))
+}
+
+/** Turn an invite down, then read the account again so it leaves the list. */
+export async function declineInvite(id: string): Promise<void> {
+  const done = await change(`decline:${id}`, async () => {
+    await invoke("cloud_decline_invite", { id })
+    return null
+  })
+  if (done) await refreshAccount()
 }
 
 /** Open the browser to sign in. Resolves when it ends, however it ends. */
@@ -132,7 +220,7 @@ export async function signIn(): Promise<void> {
   try {
     await refreshAccount()
   } catch {
-    // The sign-in worked. The minutes show up with the next summary.
+    // The sign-in worked. The account shows up with the next refresh.
   }
 }
 
@@ -182,6 +270,7 @@ export interface SummaryRequest {
 export interface SummaryReply {
   title: string
   points: string[]
+  /** Minutes left in the current window. Older servers sent null. */
   minutes_left: number | null
 }
 

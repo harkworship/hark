@@ -1,15 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { useCloudStore } from "@/stores/cloud-store"
+import { minutesLeftOf, useCloudStore } from "@/stores/cloud-store"
+import { accountOf, freeAccount, GRACE } from "@/test/cloud-account"
 
 const rust = vi.hoisted(() => ({
   calls: [] as string[],
   status: { signed_in: false, email: null as string | null },
   account: null as unknown,
+  /** What the next switch, accept and decline calls answer. */
+  change: null as unknown,
   signIn: null as null | { done: () => void; fail: (e: unknown) => void },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) => {
-    rust.calls.push(cmd)
+  invoke: (cmd: string, args?: unknown) => {
+    rust.calls.push(args ? `${cmd} ${JSON.stringify(args)}` : cmd)
+    if (
+      cmd === "cloud_switch_church" ||
+      cmd === "cloud_accept_invite" ||
+      cmd === "cloud_decline_invite"
+    )
+      return (rust.change as { kind?: string } | null)?.kind
+        ? Promise.reject(rust.change)
+        : Promise.resolve(rust.change)
     if (cmd === "cloud_status") return Promise.resolve(rust.status)
     if (cmd === "cloud_account")
       return rust.account instanceof Error || (rust.account as { kind?: string })?.kind
@@ -24,7 +35,18 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import { island } from "./island"
-import { asCloudError, cancelSignIn, refreshAccount, signIn, signOut } from "./cloud"
+import {
+  acceptInvite,
+  asCloudError,
+  cancelSignIn,
+  declineInvite,
+  markSignedOut,
+  noteMinutesLeft,
+  refreshAccount,
+  signIn,
+  signOut,
+  switchChurch,
+} from "./cloud"
 
 const state = () => useCloudStore.getState()
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -32,10 +54,20 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 beforeEach(() => {
   rust.calls.length = 0
   rust.status = { signed_in: false, email: null }
-  rust.account = { email: "ama@example.org", free_minutes_left: 42 }
+  rust.account = accountOf({ email: "ama@example.org" })
+  rust.change = null
   rust.signIn = null
   island.reset()
-  useCloudStore.setState({ phase: "unknown", email: null, minutesLeft: null, signInError: null })
+  useCloudStore.setState({
+    phase: "unknown",
+    email: null,
+    account: null,
+    offline: false,
+    refreshing: false,
+    busy: null,
+    actionError: null,
+    signInError: null,
+  })
 })
 
 describe("asCloudError", () => {
@@ -49,37 +81,67 @@ describe("asCloudError", () => {
   it("counts anything else as internal, and keeps its message", () => {
     expect(asCloudError(new Error("boom"))).toMatchObject({ kind: "internal", message: "boom" })
     expect(asCloudError("plain")).toMatchObject({ kind: "internal", message: "plain" })
-    expect(asCloudError({ kind: "made_up", message: "x" })).toMatchObject({ kind: "internal" })
+    expect(asCloudError({ kind: 7, message: "x" })).toMatchObject({ kind: "internal" })
     expect(asCloudError(null)).toMatchObject({ kind: "internal" })
+  })
+
+  it("reads every kind the server has, and a newer one as other with its message", () => {
+    for (const kind of ["owner_only", "no_church", "not_found", "last_owner", "no_subscription"]) {
+      expect(asCloudError({ kind, message: "m" }).kind).toBe(kind)
+    }
+    expect(asCloudError({ kind: "made_up", message: "Paused." })).toMatchObject({
+      kind: "other",
+      message: "Paused.",
+    })
   })
 })
 
 describe("refreshAccount", () => {
   it("is signed out when no sign-in is kept, without asking the server", async () => {
     await refreshAccount()
-    expect(state()).toMatchObject({ phase: "signedOut", email: null, minutesLeft: null })
+    expect(state()).toMatchObject({ phase: "signedOut", email: null })
     expect(rust.calls).toEqual(["cloud_status"])
   })
 
-  it("shows the email and the minutes left when signed in", async () => {
+  it("keeps the whole account when signed in", async () => {
     rust.status = { signed_in: true, email: "kept@example.org" }
     await refreshAccount()
-    expect(state()).toMatchObject({
-      phase: "signedIn",
-      email: "ama@example.org",
-      minutesLeft: 42,
-    })
+    expect(state()).toMatchObject({ phase: "signedIn", email: "ama@example.org", offline: false })
+    expect(state().account).toEqual(accountOf({ email: "ama@example.org" }))
+    expect(minutesLeftOf(state().account)).toBe(620)
   })
 
-  it("stays signed in with the minutes unknown when the server cannot be reached", async () => {
+  it("keeps the last good account and says offline when a refresh gets no answer", async () => {
+    rust.status = { signed_in: true, email: "kept@example.org" }
+    await refreshAccount()
+    rust.account = { kind: "offline", message: "No connection.", resets_at: null }
+    await refreshAccount()
+    expect(state()).toMatchObject({ phase: "signedIn", offline: true, refreshing: false })
+    expect(state().account?.plan.kind).toBe("active")
+    expect(state().account?.church?.name).toBe("Grace Chapel")
+  })
+
+  it("never turns a paid church into Free on any failure but unauthorized", async () => {
+    rust.status = { signed_in: true, email: "kept@example.org" }
+    await refreshAccount()
+    for (const kind of ["upstream", "internal", "billing_unavailable", "other"]) {
+      rust.account = { kind, message: "x", resets_at: null }
+      await refreshAccount()
+      expect(state().account?.plan.kind).toBe("active")
+      expect(state().offline).toBe(true)
+    }
+  })
+
+  it("comes back from offline when a later refresh works", async () => {
     rust.status = { signed_in: true, email: "kept@example.org" }
     rust.account = { kind: "offline", message: "No connection.", resets_at: null }
     await refreshAccount()
-    expect(state()).toMatchObject({
-      phase: "signedIn",
-      email: "kept@example.org",
-      minutesLeft: null,
-    })
+    expect(state()).toMatchObject({ phase: "signedIn", email: "kept@example.org", offline: true })
+    expect(state().account).toBeNull()
+    rust.account = accountOf()
+    await refreshAccount()
+    expect(state()).toMatchObject({ offline: false })
+    expect(state().account).not.toBeNull()
   })
 
   it("drops a sign-in the server no longer accepts", async () => {
@@ -104,7 +166,7 @@ describe("signIn", () => {
     expect(state().phase).toBe("signingIn")
     rust.signIn!.done()
     await done
-    expect(state()).toMatchObject({ phase: "signedIn", email: "ama@example.org", minutesLeft: 42 })
+    expect(state()).toMatchObject({ phase: "signedIn", email: "ama@example.org" })
   })
 
   it("says what went wrong, in Settings and the island, and goes back to signed out", async () => {
@@ -143,9 +205,122 @@ describe("signIn", () => {
 
 describe("signOut", () => {
   it("clears the account", async () => {
-    useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", minutesLeft: 3 })
+    useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
     await signOut()
     expect(rust.calls).toContain("cloud_sign_out")
-    expect(state()).toMatchObject({ phase: "signedOut", email: null, minutesLeft: null })
+    expect(state()).toMatchObject({ phase: "signedOut", email: null, account: null })
+  })
+})
+
+describe("noteMinutesLeft", () => {
+  it("moves the allowance so the card changes without a refresh", () => {
+    useCloudStore.setState({ phase: "signedIn", account: accountOf() })
+    noteMinutesLeft(100, GRACE.id)
+    expect(state().account?.summaries).toMatchObject({ used_minutes: 680, total_minutes: 780 })
+    expect(minutesLeftOf(state().account)).toBe(100)
+  })
+
+  it("never goes below nothing used, and ignores null and another church", () => {
+    useCloudStore.setState({ phase: "signedIn", account: accountOf() })
+    noteMinutesLeft(5000, GRACE.id)
+    expect(state().account?.summaries.used_minutes).toBe(0)
+    noteMinutesLeft(null, GRACE.id)
+    noteMinutesLeft(3, "someone-else")
+    expect(state().account?.summaries.used_minutes).toBe(0)
+  })
+
+  it("works for the free hour, which has no church", () => {
+    useCloudStore.setState({ phase: "signedIn", account: freeAccount() })
+    noteMinutesLeft(20, null)
+    expect(minutesLeftOf(state().account)).toBe(20)
+  })
+
+  it("does nothing before an account is known", () => {
+    noteMinutesLeft(10, null)
+    expect(state().account).toBeNull()
+  })
+})
+
+describe("switching church and answering invites", () => {
+  const other = { ...GRACE, id: "6f1c4e1e-0000-4000-8000-000000000009", name: "Hope Hall" }
+  const invite = {
+    id: "6f1c4e1e-0000-4000-8000-0000000000aa",
+    church_id: other.id,
+    church_name: "Hope Hall",
+    role: "operator" as const,
+    invited_by: "kofi@example.com",
+    expires_at: "2026-12-19T09:00:00Z",
+  }
+  beforeEach(() => {
+    useCloudStore.setState({
+      phase: "signedIn",
+      email: "ama@example.com",
+      account: accountOf({ churches: [GRACE, other], invites: [invite] }),
+    })
+  })
+
+  it("switches church with the church's id and shows the account that comes back", async () => {
+    rust.change = accountOf({ church: other, churches: [GRACE, other] })
+    const done = switchChurch(other.id)
+    expect(state().busy).toBe("switch")
+    await done
+    expect(rust.calls).toContain(`cloud_switch_church ${JSON.stringify({ churchId: other.id })}`)
+    expect(state().account?.church?.name).toBe("Hope Hall")
+    expect(state()).toMatchObject({ busy: null, actionError: null })
+  })
+
+  it("accepts an invite and shows the account that comes back", async () => {
+    rust.change = accountOf({ church: other, churches: [GRACE, other], invites: [] })
+    await acceptInvite(invite.id)
+    expect(rust.calls).toContain(`cloud_accept_invite ${JSON.stringify({ id: invite.id })}`)
+    expect(state().account?.invites).toEqual([])
+    expect(state().account?.church?.name).toBe("Hope Hall")
+  })
+
+  it("declines an invite and then reads the account again", async () => {
+    rust.change = null
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = accountOf({ churches: [GRACE, other], invites: [] })
+    await declineInvite(invite.id)
+    expect(rust.calls).toContain(`cloud_decline_invite ${JSON.stringify({ id: invite.id })}`)
+    expect(rust.calls).toContain("cloud_account")
+    expect(state().account?.invites).toEqual([])
+    expect(state().busy).toBeNull()
+  })
+
+  it("says what went wrong in the server's words and keeps the account", async () => {
+    rust.change = { kind: "not_found", message: "This invite has run out.", resets_at: null }
+    await acceptInvite(invite.id)
+    expect(state()).toMatchObject({ busy: null, actionError: "This invite has run out." })
+    expect(state().account?.invites).toHaveLength(1)
+    // The next press clears the old message.
+    rust.change = accountOf()
+    await switchChurch(GRACE.id)
+    expect(state().actionError).toBeNull()
+  })
+
+  it("signs out when the server no longer accepts the sign-in", async () => {
+    rust.change = { kind: "unauthorized", message: "Sign in again.", resets_at: null }
+    await switchChurch(other.id)
+    expect(state()).toMatchObject({ phase: "signedOut", account: null, busy: null })
+  })
+
+  it("does not start a second change while one is out", async () => {
+    rust.change = accountOf()
+    const first = switchChurch(other.id)
+    await switchChurch(GRACE.id)
+    await first
+    expect(rust.calls.filter((c) => c.startsWith("cloud_switch_church"))).toHaveLength(1)
+  })
+
+  it("lets an older account read lose to a change made after it", async () => {
+    markSignedOut()
+    useCloudStore.setState({ phase: "signedIn", account: accountOf() })
+    rust.change = accountOf({ church: other, churches: [GRACE, other] })
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    const read = refreshAccount()
+    await switchChurch(other.id)
+    await read
+    expect(state().account?.church?.name).toBe("Hope Hall")
   })
 })

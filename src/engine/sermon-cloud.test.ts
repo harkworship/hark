@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useCloudStore } from "@/stores/cloud-store"
+import { minutesLeftOf, useCloudStore } from "@/stores/cloud-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
+import { accountOf, GRACE } from "@/test/cloud-account"
 import { sermon, startSermonLoop } from "./sermon"
 
 type Reply = { title: string; points: string[]; minutes_left: number | null }
@@ -69,7 +70,7 @@ beforeEach(() => {
   cloud.calls.length = 0
   cloud.reply = good()
   cloud.error = null
-  useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", minutesLeft: 60 })
+  useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
   useUiStore.setState({ keyPrompt: null })
   useDetectionStore.setState({ heardAt: {} })
   useSermonSummaryStore.setState({ enabled: false })
@@ -122,7 +123,23 @@ describe("a rewrite on Hark Cloud", () => {
       status: "idle",
       capped: false,
     })
-    expect(useCloudStore.getState().minutesLeft).toBe(41)
+    expect(minutesLeftOf(useCloudStore.getState().account)).toBe(41)
+  })
+
+  it("lets a rewrite finish on the church it started for, when the church changes meanwhile", async () => {
+    cloud.reply = good({ minutes_left: 41 })
+    preaching()
+    const other = { ...GRACE, id: "6f1c4e1e-0000-4000-8000-000000000009", name: "Hope Hall" }
+    const before = accountOf().summaries.used_minutes
+    const pending = sermon.refresh()
+    // The operator switches church while the call is out.
+    useCloudStore.setState({
+      account: accountOf({ church: other, churches: [GRACE, other] }),
+    })
+    await pending
+    expect(summary().paragraphs).toEqual(["Grace comes first."])
+    // The reply was about the old church, so the new church's count is not touched.
+    expect(useCloudStore.getState().account?.summaries.used_minutes).toBe(before)
   })
 
   it("keeps the same sermon id across rewrites, and gives a new sermon its own", async () => {
@@ -172,7 +189,7 @@ describe("what the island says when Hark Cloud says no", () => {
     preaching()
     await sermon.refresh()
     expect(shown()[0]).toMatchObject({
-      title: "This month's summaries are used",
+      title: "Your church's summary time is used",
       detail: expect.stringContaining("It comes back next month."),
     })
     expect(summary().capped).toBe(true)
@@ -250,7 +267,7 @@ describe("what the island says when Hark Cloud says no", () => {
 })
 
 describe("while signed out", () => {
-  beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, minutesLeft: null }))
+  beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null }))
 
   it("opens the sign-in prompt once when Sermon is turned on, and never calls Hark Cloud", async () => {
     sermon.toggle()

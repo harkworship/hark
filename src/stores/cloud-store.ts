@@ -1,5 +1,52 @@
 import { create } from "zustand"
 
+/** What a person can do in a church. */
+export type CloudRole = "owner" | "operator"
+
+export interface CloudChurch {
+  id: string
+  /** Null until the owner names the church. */
+  name: string | null
+  role: CloudRole
+}
+
+export interface CloudInvite {
+  id: string
+  church_id: string
+  church_name: string
+  role: CloudRole
+  /** Who sent it, or null if they have gone. */
+  invited_by: string | null
+  expires_at: string
+}
+
+export interface CloudPlan {
+  kind: "free" | "active" | "past_due"
+  period_end: string | null
+  /** When paid access stops if the payment isn't put right. Only on past_due. */
+  grace_until?: string | null
+  /** Whether the plan renews by itself at period_end. */
+  renews: boolean
+}
+
+export interface CloudAllowance {
+  used_minutes: number
+  total_minutes: number
+  resets_at: string
+}
+
+/** What `GET /v1/account` says, as Rust passes it on. */
+export interface CloudAccount {
+  email: string
+  church: CloudChurch | null
+  churches: CloudChurch[]
+  invites: CloudInvite[]
+  plan: CloudPlan
+  summaries: CloudAllowance
+  /** When the server worked this out (ISO 8601). */
+  checked_at: string
+}
+
 /**
  * - `unknown`: the app has not asked yet, so Settings shows nothing either way.
  * - `signedOut`, `signedIn`: what Hark Cloud knows about this computer.
@@ -10,8 +57,16 @@ export type CloudPhase = "unknown" | "signedOut" | "signingIn" | "signedIn"
 interface CloudState {
   phase: CloudPhase
   email: string | null
-  /** Free minutes of summaries left this month, null until Hark Cloud has said. */
-  minutesLeft: number | null
+  /** The last good account. A failed refresh leaves it as it was. */
+  account: CloudAccount | null
+  /** The last refresh got no answer. The account above is from before. */
+  offline: boolean
+  /** An account read is out. */
+  refreshing: boolean
+  /** The button that is working: "switch", "accept:<id>" or "decline:<id>". */
+  busy: string | null
+  /** Why the last button press failed, in the server's words. */
+  actionError: string | null
   /** Why the last sign-in did not finish, for Settings to show. Null otherwise. */
   signInError: string | null
 
@@ -21,9 +76,19 @@ interface CloudState {
 export const useCloudStore = create<CloudState>((set) => ({
   phase: "unknown",
   email: null,
-  minutesLeft: null,
+  account: null,
+  offline: false,
+  refreshing: false,
+  busy: null,
+  actionError: null,
   signInError: null,
   set: (patch) => set(patch),
 }))
 
 export const isSignedIn = () => useCloudStore.getState().phase === "signedIn"
+
+/** Summary minutes left in the current window, or null until Hark Cloud has said. */
+export function minutesLeftOf(account: CloudAccount | null): number | null {
+  if (!account) return null
+  return Math.max(0, account.summaries.total_minutes - account.summaries.used_minutes)
+}

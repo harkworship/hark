@@ -3,16 +3,46 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const rust = vi.hoisted(() => ({ calls: [] as string[] }))
+const rust = vi.hoisted(() => ({
+  calls: [] as string[],
+  status: { signed_in: true, email: "ama@example.com" as string | null },
+  account: null as unknown,
+  change: null as unknown,
+  hold: false,
+  statusHangs: false,
+  release: null as null | (() => void),
+}))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string) => {
-    rust.calls.push(cmd)
-    return cmd === "cloud_sign_in" ? new Promise(() => {}) : Promise.resolve(null)
+  invoke: (cmd: string, args?: unknown) => {
+    rust.calls.push(args ? `${cmd} ${JSON.stringify(args)}` : cmd)
+    if (cmd === "cloud_sign_in") return new Promise(() => {})
+    if (cmd === "cloud_status")
+      return rust.statusHangs ? new Promise(() => {}) : Promise.resolve(rust.status)
+    if (cmd === "cloud_account") {
+      return (rust.account as { kind?: string } | null)?.kind
+        ? Promise.reject(rust.account)
+        : Promise.resolve(rust.account)
+    }
+    if (
+      cmd === "cloud_switch_church" ||
+      cmd === "cloud_accept_invite" ||
+      cmd === "cloud_decline_invite"
+    ) {
+      if (rust.hold) {
+        return new Promise((done) => {
+          rust.release = () => done(rust.change)
+        })
+      }
+      return (rust.change as { kind?: string } | null)?.kind
+        ? Promise.reject(rust.change)
+        : Promise.resolve(rust.change)
+    }
+    return Promise.resolve(null)
   },
 }))
 
-import { useCloudStore } from "@/stores/cloud-store"
-import { planLine } from "@/lib/cloud-plan"
+import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
+import { accountOf, freeAccount, GRACE } from "@/test/cloud-account"
 import { CloudCard } from "./cloud-card"
 
 let root: Root
@@ -24,6 +54,12 @@ beforeAll(() => {
 
 beforeEach(() => {
   rust.calls.length = 0
+  rust.status = { signed_in: true, email: "ama@example.com" }
+  rust.account = null
+  rust.change = null
+  rust.hold = false
+  rust.statusHangs = false
+  rust.release = null
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
 })
@@ -33,75 +69,320 @@ afterEach(() => {
   host.remove()
 })
 
-const show = (patch: Partial<ReturnType<typeof useCloudStore.getState>>) => {
+const flush = () => act(async () => {})
+
+/** Show the card with the store as given. A signed-in card also reads the account again on open. */
+async function show(patch: Partial<ReturnType<typeof useCloudStore.getState>>) {
+  rust.account = patch.account ?? null
+  rust.status = { signed_in: patch.phase === "signedIn", email: patch.email ?? null }
   useCloudStore.setState({
     phase: "signedOut",
     email: null,
-    minutesLeft: null,
+    account: null,
+    offline: false,
+    refreshing: false,
+    busy: null,
+    actionError: null,
     signInError: null,
     ...patch,
   })
-  act(() => root.render(<CloudCard />))
+  await act(async () => root.render(<CloudCard />))
+  await flush()
 }
+const text = () => host.textContent ?? ""
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+const signedIn = (account: CloudAccount, more = {}) =>
+  show({ phase: "signedIn", email: account.email, account, ...more })
 
-describe("planLine", () => {
-  it("names the plan, and the minutes once they are known", () => {
-    expect(planLine(null)).toBe("Free plan")
-    expect(planLine(42)).toBe("Free plan, 42 minutes left this month")
-    expect(planLine(1)).toBe("Free plan, 1 minute left this month")
-    expect(planLine(0)).toBe("Free plan, 0 minutes left this month")
-  })
-})
+const OTHER = {
+  ...GRACE,
+  id: "6f1c4e1e-0000-4000-8000-000000000009",
+  name: "Hope Hall",
+  role: "operator" as const,
+}
+const INVITE = {
+  id: "6f1c4e1e-0000-4000-8000-0000000000aa",
+  church_id: OTHER.id,
+  church_name: "Hope Hall",
+  role: "operator" as const,
+  invited_by: "kofi@example.com",
+  expires_at: "2026-12-19T09:00:00Z",
+}
 
-describe("the Hark Cloud card in Settings", () => {
-  it("offers Sign in when signed out, and says summaries are off", () => {
-    show({ phase: "signedOut" })
-    expect(host.textContent).toContain("Hark Cloud")
-    expect(host.textContent).toContain("Summaries stay off until you sign in")
+describe("signed out and signing in", () => {
+  it("offers Sign in and says summaries are off", async () => {
+    await show({ phase: "signedOut" })
+    expect(text()).toContain("Hark Cloud")
+    expect(text()).toContain("Summaries stay off until you sign in")
     expect(button("Sign out")).toBeUndefined()
-    act(() => button("Sign in")!.click())
+    await act(async () => button("Sign in")!.click())
     expect(rust.calls).toContain("cloud_sign_in")
   })
 
-  it("shows why the last sign-in did not finish", () => {
-    show({ phase: "signedOut", signInError: "Sign-in took too long." })
-    expect(host.textContent).toContain("Sign-in took too long.")
+  it("shows why the last sign-in did not finish", async () => {
+    await show({ phase: "signedOut", signInError: "Sign-in took too long." })
+    expect(text()).toContain("Sign-in took too long.")
     expect(button("Sign in")).toBeDefined()
   })
 
-  it("asks to finish in the browser, with Cancel, while signing in", () => {
-    show({ phase: "signingIn" })
-    expect(host.textContent).toContain("Finish signing in in your browser")
+  it("asks to finish in the browser, with Cancel, while signing in", async () => {
+    await show({ phase: "signingIn" })
+    expect(text()).toContain("Finish signing in in your browser")
     expect(button("Sign in")).toBeUndefined()
-    act(() => button("Cancel")!.click())
+    await act(async () => button("Cancel")!.click())
     expect(rust.calls).toContain("cloud_cancel_sign_in")
     expect(useCloudStore.getState().phase).toBe("signedOut")
   })
 
-  it("shows the email, the plan and Sign out when signed in", () => {
-    show({ phase: "signedIn", email: "ama@example.org", minutesLeft: 42 })
-    expect(host.textContent).toContain("ama@example.org")
-    expect(host.textContent).toContain("Free plan, 42 minutes left this month")
-    expect(button("Sign in")).toBeUndefined()
-    act(() => button("Sign out")!.click())
-    expect(rust.calls).toContain("cloud_sign_out")
-  })
-
-  it("says just Free plan until the minutes are known", () => {
-    show({ phase: "signedIn", email: "ama@example.org", minutesLeft: null })
-    expect(host.textContent).toContain("Free plan")
-    expect(host.textContent).not.toContain("minutes left")
-  })
-
-  it("never offers an upgrade or a payment", () => {
-    show({ phase: "signedIn", email: "ama@example.org", minutesLeft: 0 })
-    expect(host.textContent?.toLowerCase()).not.toMatch(/upgrade|pay|subscribe|\$/)
-  })
-
-  it("shows no button before it knows who is signed in", () => {
-    show({ phase: "unknown" })
+  it("shows no button before it knows who is signed in", async () => {
+    rust.statusHangs = true
+    await show({ phase: "unknown" })
     expect(host.querySelectorAll("button")).toHaveLength(0)
+  })
+})
+
+describe("the free hour", () => {
+  it("shows the Free badge, the minutes left, a bar and the reset date", async () => {
+    await signedIn(freeAccount())
+    expect(text()).toContain("Free")
+    expect(text()).toContain("ama@example.com")
+    expect(text()).toContain("35m")
+    expect(text()).toContain("left of 1h")
+    expect(text()).toContain("Resets on Fri 1 Jan 2027")
+    const meter = host.querySelector('[role="meter"]')!
+    expect(meter.getAttribute("aria-valuenow")).toBe("35")
+    expect(meter.getAttribute("aria-valuemax")).toBe("60")
+    expect(button("Sign out")).toBeDefined()
+  })
+
+  it("says a church's owner can invite this email when there are no invites", async () => {
+    await signedIn(freeAccount())
+    expect(text()).toContain("A church's owner can invite ama@example.com to share their plan.")
+  })
+
+  it("asks the server again when Settings opens", async () => {
+    await signedIn(freeAccount())
+    expect(rust.calls.filter((c) => c === "cloud_account")).toHaveLength(1)
+  })
+
+  it("never offers an upgrade or a payment", async () => {
+    await signedIn(freeAccount())
+    expect(text().toLowerCase()).not.toMatch(/upgrade|subscribe|\$|open hark cloud/)
+  })
+})
+
+describe("invites", () => {
+  it("lists each invite with who sent it and until when", async () => {
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    expect(text()).toContain("Hope Hall invited you as operator")
+    expect(text()).toContain("From kofi@example.com, until 19 Dec")
+    expect(text()).not.toContain("A church's owner can invite")
+    expect(button("Accept")).toBeDefined()
+    expect(button("Decline")).toBeDefined()
+  })
+
+  it("accepts with the invite's id and shows the church after", async () => {
+    rust.change = accountOf({ church: OTHER, churches: [OTHER], invites: [] })
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    await act(async () => button("Accept")!.click())
+    await flush()
+    expect(rust.calls).toContain(`cloud_accept_invite ${JSON.stringify({ id: INVITE.id })}`)
+    expect(text()).toContain("Hope Hall · ama@example.com, operator")
+    expect(button("Accept")).toBeUndefined()
+  })
+
+  it("declines, then reads the account again", async () => {
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    rust.account = freeAccount({ invites: [] })
+    rust.calls.length = 0
+    await act(async () => button("Decline")!.click())
+    await flush()
+    expect(rust.calls).toContain(`cloud_decline_invite ${JSON.stringify({ id: INVITE.id })}`)
+    expect(rust.calls).toContain("cloud_account")
+    expect(text()).not.toContain("invited you")
+    expect(text()).toContain("A church's owner can invite")
+  })
+
+  it("shows it is working and cannot be pressed twice", async () => {
+    rust.hold = true
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    await act(async () => button("Accept")!.click())
+    expect((button("Accept") as HTMLButtonElement).disabled).toBe(true)
+    expect((button("Decline") as HTMLButtonElement).disabled).toBe(true)
+    expect(host.querySelector(".animate-spin")).not.toBeNull()
+    await act(async () => button("Accept")!.click())
+    expect(rust.calls.filter((c) => c.startsWith("cloud_accept_invite"))).toHaveLength(1)
+    rust.hold = false
+    await act(async () => rust.release!())
+    expect((button("Accept") as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("says what went wrong in the server's words and keeps the invite", async () => {
+    rust.change = {
+      kind: "not_found",
+      message: "This invite has run out. Ask Kofi to send a new one.",
+      resets_at: null,
+    }
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    await act(async () => button("Accept")!.click())
+    await flush()
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("This invite has run out. Ask Kofi to send a new one.")
+    expect(text()).toContain("Hope Hall invited you as operator")
+  })
+})
+
+describe("a church plan", () => {
+  it("shows the church, the email and role, the Plan badge, and hours and minutes", async () => {
+    await signedIn(accountOf())
+    expect(text()).toContain("Grace Chapel · ama@example.com, owner")
+    expect(text()).toContain("Plan")
+    expect(text()).toContain("10h 20m")
+    expect(text()).toContain("left of 13h")
+    expect(text()).toContain("Resets on Tue 12 Jan 2027")
+    expect(text()).not.toContain("Free")
+    expect(text()).not.toContain("Payment due")
+  })
+
+  it("calls an unnamed church Your church", async () => {
+    await signedIn(
+      accountOf({ church: { ...GRACE, name: null }, churches: [{ ...GRACE, name: null }] }),
+    )
+    expect(text()).toContain("Your church · ama@example.com, owner")
+  })
+
+  it("says when the plan ends if it is not renewing", async () => {
+    await signedIn(
+      accountOf({ plan: { kind: "active", period_end: "2027-01-12T09:00:00Z", renews: false } }),
+    )
+    expect(text()).toContain("Ends 12 Jan")
+    expect(text()).not.toContain("Plan ")
+  })
+
+  it("shows a church on the free tier like the free hour", async () => {
+    await signedIn(
+      accountOf({
+        plan: { kind: "free", period_end: null, renews: false },
+        summaries: { used_minutes: 25, total_minutes: 60, resets_at: "2027-01-01T00:00:00Z" },
+      }),
+    )
+    expect(text()).toContain("Free")
+    expect(text()).toContain("left of 1h")
+  })
+
+  it("shows the owner that payment is due, in amber words, with the grace date", async () => {
+    await signedIn(
+      accountOf({
+        plan: {
+          kind: "past_due",
+          period_end: "2027-01-12T09:00:00Z",
+          grace_until: "2026-12-20T09:00:00Z",
+          renews: true,
+        },
+      }),
+    )
+    expect(text()).toContain("Payment due")
+    expect(text()).toContain(
+      "Payment didn't go through. The paid plan stays until Sun 20 Dec 2026.",
+    )
+    expect(text()).not.toContain("The church's owner can fix it.")
+    expect(host.querySelector(".text-warning")).not.toBeNull()
+    expect(host.innerHTML).not.toMatch(/text-live|bg-live|text-red/)
+  })
+
+  it("tells an operator that the owner can fix a payment problem", async () => {
+    await signedIn(
+      accountOf({
+        church: OTHER,
+        churches: [OTHER],
+        plan: {
+          kind: "past_due",
+          period_end: "2027-01-12T09:00:00Z",
+          grace_until: "2026-12-20T09:00:00Z",
+          renews: true,
+        },
+      }),
+    )
+    expect(text()).toContain("Hope Hall · ama@example.com, operator")
+    expect(text()).toContain("The church's owner can fix it.")
+  })
+})
+
+describe("the church picker", () => {
+  it("is hidden with one church", async () => {
+    await signedIn(accountOf())
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+  })
+
+  it("lists the churches and switches with the chosen id", async () => {
+    rust.change = accountOf({ church: OTHER, churches: [GRACE, OTHER] })
+    await signedIn(accountOf({ churches: [GRACE, OTHER] }))
+    expect(host.querySelector('[role="radiogroup"]')).not.toBeNull()
+    expect(text()).toContain("Church this computer uses")
+    expect(text()).toContain("Hope Hall")
+    const radios = [...host.querySelectorAll('[role="radio"]')] as HTMLElement[]
+    expect(radios).toHaveLength(2)
+    expect(radios[0].getAttribute("aria-checked")).toBe("true")
+    await act(async () => radios[1].click())
+    await flush()
+    expect(rust.calls).toContain(`cloud_switch_church ${JSON.stringify({ churchId: OTHER.id })}`)
+    expect(text()).toContain("Hope Hall · ama@example.com, operator")
+  })
+})
+
+describe("offline", () => {
+  it("keeps the account, says Offline in amber, and when it last checked", async () => {
+    rust.account = { kind: "offline", message: "No connection.", resets_at: null }
+    useCloudStore.setState({
+      phase: "signedIn",
+      email: "ama@example.com",
+      account: accountOf(),
+      offline: false,
+    })
+    await act(async () => root.render(<CloudCard />))
+    await flush()
+    expect(text()).toContain("Offline")
+    expect(text()).toContain("Hark can't reach Hark Cloud.")
+    expect(text()).toContain("Summaries pause and the points you have stay.")
+    expect(text()).toMatch(/Last checked at \d\d:\d\d/)
+    expect(text()).toContain("Grace Chapel · ama@example.com, owner")
+    expect(text()).toContain("10h 20m")
+    expect(host.querySelector(".text-warning")).not.toBeNull()
+  })
+
+  it("tries again when Try now is pressed, and clears the notice when it works", async () => {
+    rust.account = { kind: "offline", message: "No connection.", resets_at: null }
+    useCloudStore.setState({
+      phase: "signedIn",
+      email: "ama@example.com",
+      account: accountOf(),
+      offline: false,
+    })
+    await act(async () => root.render(<CloudCard />))
+    await flush()
+    expect(button("Try now")).toBeDefined()
+    rust.account = accountOf()
+    await act(async () => button("Try now")!.click())
+    await flush()
+    expect(text()).not.toContain("Hark can't reach Hark Cloud.")
+    expect(button("Try now")).toBeUndefined()
+  })
+
+  it("with no account yet, shows only the message and Try now", async () => {
+    rust.account = { kind: "offline", message: "No connection.", resets_at: null }
+    await show({ phase: "signedIn", email: "ama@example.com", account: null })
+    expect(text()).toContain("Hark can't reach Hark Cloud.")
+    expect(text()).not.toContain("Last checked")
+    expect(text()).not.toContain("left of")
+    expect(button("Try now")).toBeDefined()
+  })
+})
+
+describe("signing out", () => {
+  it("calls sign out from the card", async () => {
+    await signedIn(accountOf())
+    await act(async () => button("Sign out")!.click())
+    expect(rust.calls).toContain("cloud_sign_out")
   })
 })
