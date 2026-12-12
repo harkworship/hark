@@ -167,7 +167,7 @@ Search opens a modal over the live screen. Each tab ends with something going to
 
 ## Sermon summaries
 
-The Sermon toggle in the Transcript piece turns on listening and summarising. Summaries are written by Hark Cloud, so it needs a free Hark Cloud account. Without one, turning Sermon on opens a dialog with a Sign in button. Sign-in happens in the browser, and the sign-in and the summaries both live in Rust, so the webview never holds a token. If the account is signed out later, the island says so and the summary keeps its last version. The free plan is 60 minutes of speech a month; Settings shows how many are left. When they run out, the island says when they come back.
+The Sermon toggle in the Transcript piece turns on listening and summarising. Summaries are written by Hark Cloud, so it needs a free Hark Cloud account. Without one, turning Sermon on opens a dialog with a Sign in button. Sign-in happens in the browser, and the sign-in and the summaries both live in Rust, so the webview never holds a token. If the account is signed out later, the island says so and the summary keeps its last version. Without a church, the free hour is 60 minutes of speech a month. A church's owner can invite an email, and the invite waits in Settings under Hark Cloud until it is accepted. The plan belongs to the church, so its owners and operators share one allowance, and a computer in several churches picks which one it uses. Settings reads the account when it opens and shows what is left; if Hark Cloud can't be reached it keeps the last account and says Offline. When the time runs out, the island says when it comes back.
 
 While the preacher speaks, the Sermon summary piece rewrites the points about once a minute. Each point can be edited or dropped, and dropped points can be brought back with Undo. A point the operator edits keeps their wording ("Your wording") through later rewrites.
 
@@ -215,7 +215,7 @@ Settings opens over the live screen with a list of pages down the left. The sele
 
 - **Microphone.** Mic choice, a live meter with a target zone ("Speech should land here"), mic boost and Test mic. Fix mic on the island lands on a step-by-step version of this page.
 - **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it).
-- **Service keys.** The Deepgram key, and the Hark Cloud sign-in with the minutes left. A rejected new key never knocks out the working one.
+- **Service keys.** The Deepgram key, and the Hark Cloud sign-in, its church and the summary time left. A rejected new key never knocks out the working one.
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
 - **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.
 - **Bible version.** Installed Bibles and the one in use.
