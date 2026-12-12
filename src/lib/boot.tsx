@@ -27,25 +27,58 @@ function stopOldSession(): Promise<void> {
 
 /** How long the startup logo takes to ease out, matching index.html. */
 const BOOT_EXIT_MS = 200
-/** Long enough for the last piece to finish rising in (index.css). */
-const ENTER_MS = 700
+const RISE_MS = 420
+/** Opacity is done a third of the way into the rise, so a black piece spends
+ *  little time grey on the canvas; the movement carries the rest. */
+const FADE_MS = 147
+const EASE_ENTER = "cubic-bezier(0, 0, 0, 1)"
+
+/**
+ * The top bar, then each piece, rises a few pixels into place. Only the
+ * elements on screen at handover animate, each to its own end: a piece that
+ * mounts again partway through just appears, instead of restarting from
+ * invisible. Less motion: a fade with no movement.
+ */
+function riseIn() {
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  const parts = document.querySelectorAll<HTMLElement>(
+    '[data-slot="top-bar"], [data-piece], [data-slot="first-launch"] > *',
+  )
+  let piece = 0
+  for (const el of parts) {
+    if (typeof el.animate !== "function") return
+    const delay = el.matches("[data-piece]") ? Math.min(40 + 30 * piece++, 160) : 0
+    el.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: still ? RISE_MS : FADE_MS,
+      delay,
+      easing: EASE_ENTER,
+      fill: "backwards",
+    })
+    if (!still) {
+      el.animate([{ transform: "translateY(10px) scale(0.98)" }, { transform: "none" }], {
+        duration: RISE_MS,
+        delay,
+        easing: EASE_ENTER,
+        fill: "backwards",
+      })
+    }
+  }
+}
 
 /**
  * Hand over from the startup loader in index.html to the app. The logo eases
- * out on the plain canvas, then the screen goes and the top bar and pieces
- * rise in (index.css). The canvas never fades over the pieces, which turned
- * them grey. If the app is ready before the logo has shown (300 ms), the logo
- * has nothing to leave and the pieces come in at once. Timers, not
- * transitionend, because reduced motion skips the transition.
+ * out on the plain canvas, then the screen goes and the app rises in. The
+ * canvas never fades over the pieces, which turned them grey. If the app is
+ * ready before the logo has shown (300 ms), the logo has nothing to leave and
+ * the pieces come in at once. A timer, not transitionend, because reduced
+ * motion skips the transition.
  */
 function hideBootScreen() {
   const screen = document.getElementById("boot")
   if (!screen) return
-  const root = document.documentElement
   const enter = () => {
     screen.remove()
-    root.dataset.entering = ""
-    setTimeout(() => delete root.dataset.entering, ENTER_MS)
+    riseIn()
   }
   if (performance.now() < 300) return enter()
   requestAnimationFrame(() => {

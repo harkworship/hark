@@ -83,17 +83,34 @@ describe("boot", () => {
 
   describe("startup loader", () => {
     let screen: HTMLElement
+    let parts: HTMLElement[]
+    let animate: ReturnType<typeof vi.fn>
+    const delays = () =>
+      animate.mock.contexts.map((el, i) => [
+        (el as HTMLElement).dataset.name,
+        (animate.mock.calls[i][1] as KeyframeAnimationOptions).delay,
+      ])
     beforeEach(() => {
       vi.useFakeTimers()
       screen = document.createElement("div")
       screen.id = "boot"
-      document.body.append(screen)
+      const make = (attr: string, name: string) => {
+        const el = document.createElement("div")
+        el.setAttribute(attr, attr === "data-slot" ? "top-bar" : "")
+        el.dataset.name = name
+        return el
+      }
+      parts = [make("data-slot", "bar"), make("data-piece", "a"), make("data-piece", "b")]
+      document.body.append(screen, ...parts)
+      animate = vi.fn()
+      Element.prototype.animate = animate as unknown as Element["animate"]
     })
     afterEach(() => {
       vi.useRealTimers()
       vi.restoreAllMocks()
-      screen.remove()
-      delete document.documentElement.dataset.entering
+      vi.unstubAllGlobals()
+      for (const el of [screen, ...parts]) el.remove()
+      delete (Element.prototype as Partial<Element>).animate
     })
 
     it("eases the logo out, then removes the screen and lets the pieces rise in", async () => {
@@ -103,12 +120,18 @@ describe("boot", () => {
       expect(screen.isConnected).toBe(true)
       vi.advanceTimersToNextFrame()
       expect(screen.dataset.leaving).toBe("")
-      expect(document.documentElement.dataset.entering).toBeUndefined()
+      expect(animate).not.toHaveBeenCalled()
       vi.advanceTimersByTime(200)
       expect(screen.isConnected).toBe(false)
-      expect(document.documentElement.dataset.entering).toBe("")
-      vi.advanceTimersByTime(700)
-      expect(document.documentElement.dataset.entering).toBeUndefined()
+      // Opacity and movement for each: the top bar first, then the pieces in turn.
+      expect(delays()).toEqual([
+        ["bar", 0],
+        ["bar", 0],
+        ["a", 40],
+        ["a", 40],
+        ["b", 70],
+        ["b", 70],
+      ])
     })
 
     it("skips the logo's exit when the app is ready before the logo shows", async () => {
@@ -116,7 +139,18 @@ describe("boot", () => {
       await boot(root)
 
       expect(screen.isConnected).toBe(false)
-      expect(document.documentElement.dataset.entering).toBe("")
+      expect(animate).toHaveBeenCalledTimes(6)
+    })
+
+    it("only fades, with no movement, when the system asks for less motion", async () => {
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce") }))
+      vi.spyOn(performance, "now").mockReturnValue(120)
+      await boot(root)
+
+      expect(animate).toHaveBeenCalledTimes(3)
+      for (const [frames] of animate.mock.calls) {
+        expect(frames).toEqual([{ opacity: 0 }, { opacity: 1 }])
+      }
     })
   })
 

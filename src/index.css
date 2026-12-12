@@ -557,41 +557,6 @@
   }
 }
 
-/* The app's entrance after the startup loader (lib/boot.tsx): the top bar,
-   then each piece, rises a few pixels into place. It runs once, at startup. */
-:root[data-entering] [data-slot="top-bar"],
-:root[data-entering] [data-piece],
-:root[data-entering] [data-slot="first-launch"] > * {
-  animation: hark-enter 420ms var(--ease-enter) both;
-}
-:root[data-entering] [data-piece]:nth-of-type(1) {
-  animation-delay: 40ms;
-}
-:root[data-entering] [data-piece]:nth-of-type(2) {
-  animation-delay: 70ms;
-}
-:root[data-entering] [data-piece]:nth-of-type(3) {
-  animation-delay: 100ms;
-}
-:root[data-entering] [data-piece]:nth-of-type(4) {
-  animation-delay: 130ms;
-}
-:root[data-entering] [data-piece]:nth-of-type(n + 5) {
-  animation-delay: 160ms;
-}
-
-/* Opacity finishes in the first third, so a black piece spends little time
-   grey on the canvas; the rise carries the rest. */
-@keyframes hark-enter {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
-  }
-  35% {
-    opacity: 1;
-  }
-}
-
 /* Less motion: the rays stop travelling and breathe together. */
 @keyframes hark-breathe {
   50% {
@@ -600,10 +565,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hark-loader,
-  :root[data-entering] [data-slot="top-bar"],
-  :root[data-entering] [data-piece],
-  :root[data-entering] [data-slot="first-launch"] > * {
+  .hark-loader {
     animation-name: hark-loader-fade;
   }
   .hark-loader > path:not(.hark-loader-cross) {
