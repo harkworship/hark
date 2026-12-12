@@ -283,6 +283,7 @@ fn install_hymnals(
     name: &str,
 ) -> Result<Vec<HymnalInfo>, String> {
     let mut hymnals = parse_hymnal_pack(json, &entry.id)?;
+    let in_pack: Vec<String> = hymnals.iter().map(|h| h.slug.clone()).collect();
     let have = db.list_hymnals().map_err(|e| e.to_string())?;
     hymnals.retain(|h| !have.iter().any(|x| x.slug == h.slug));
     if hymnals.is_empty() {
@@ -302,8 +303,16 @@ fn install_hymnals(
         .zip(&metas)
         .map(|(h, meta)| (h.slug.as_str(), meta, h.songs.as_slice()))
         .collect();
-    db.create_user_hymnals(&writes)
-        .map_err(|e| format!("Hark couldn't add {name}. {e}"))
+    let added = db
+        .create_user_hymnals(&writes)
+        .map_err(|e| format!("Hark couldn't add {name}. {e}"))?;
+    // A language put back goes after the ones still here, so the pack's first
+    // language is the one the picker opens again. The songs are in either way.
+    let in_pack: Vec<&str> = in_pack.iter().map(String::as_str).collect();
+    if let Err(e) = db.order_user_hymnals(&in_pack) {
+        log::warn!("[PACKS] Could not put {name}'s languages back in order: {e}");
+    }
+    Ok(added)
 }
 
 /// Reads the whole file, telling the window how far it has got.
@@ -430,8 +439,12 @@ mod tests {
         let back = install_hymnals(&db, json.as_bytes(), &entry, "PCG").unwrap();
         assert_eq!(back.iter().map(|h| h.slug.as_str()).collect::<Vec<_>>(), ["pcg-twi"]);
         assert_eq!(slugs(&db), ["pcg", "pcg-twi"]);
-        // English was left as it was.
-        assert_eq!(db.list_hymnals().unwrap().into_iter().find(|h| h.slug == "pcg").unwrap(), english);
+        // The pack's first language leads the book again, so the picker opens it.
+        let listed: Vec<_> = db.list_hymnals().unwrap().into_iter().filter(|h| h.slug.starts_with("pcg")).collect();
+        assert_eq!(listed.iter().map(|h| h.slug.as_str()).collect::<Vec<_>>(), ["pcg-twi", "pcg"]);
+        // English was left as it was, apart from its place.
+        let now = listed.into_iter().find(|h| h.slug == "pcg").unwrap();
+        assert_eq!(now, hark_bible::HymnalInfo { sort_order: now.sort_order, ..english });
     }
 
     #[test]

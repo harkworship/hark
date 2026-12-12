@@ -128,7 +128,9 @@ function ScheduleRow({
   // The translation the slide labels the words with. Read through the store
   // so the meta updates once the translation list loads.
   const translation = useBibleStore(() =>
-    item.kind === "scripture" ? translationAbbrev(item.verses[0]?.translation_id) : undefined,
+    item.kind === "scripture"
+      ? translationAbbrev(item.verses[0]?.translation_id, item.translation)
+      : undefined,
   )
   const meta = itemMeta(item, deckSlides ? visibleSlides(deckSlides).length : 0, translation)
 

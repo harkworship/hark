@@ -189,6 +189,40 @@ impl BibleDb {
         Ok(added)
     }
 
+    /// Give the user hymnals in `slugs` their sort orders again, in the order
+    /// given, using the sort orders they already hold. A pack added again puts
+    /// back a language deleted from it after the ones still here, so this puts
+    /// the pack's first language first again, and with it the family primary.
+    /// Slugs that aren't user hymnals are left out.
+    pub fn order_user_hymnals(&self, slugs: &[&str]) -> Result<(), BibleError> {
+        let _write = self.write_lock();
+        let mut conn = self.long_conn();
+        let tx = begin_user_write(&mut conn)?;
+        let mut found: Vec<(&str, i64)> = Vec::with_capacity(slugs.len());
+        for &slug in slugs {
+            let order: Option<i64> = tx
+                .query_row(
+                    &format!("SELECT sort_order FROM {USER_DB_SCHEMA}.hymnals WHERE slug = ?1"),
+                    [slug],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(order) = order {
+                found.push((slug, order));
+            }
+        }
+        let mut orders: Vec<i64> = found.iter().map(|&(_, order)| order).collect();
+        orders.sort_unstable();
+        for (&(slug, _), order) in found.iter().zip(orders) {
+            tx.execute(
+                &format!("UPDATE {USER_DB_SCHEMA}.hymnals SET sort_order = ?1 WHERE slug = ?2"),
+                rusqlite::params![order, slug],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Delete a user-imported hymnal and all its songs in one transaction.
     ///
     /// A slug found in `main.hymnals` is a builtin and is rejected. A slug missing
@@ -714,6 +748,25 @@ mod write_tests {
         let slugs: Vec<_> = listed.iter().filter(|h| !h.builtin).map(|h| h.slug.as_str()).collect();
         assert_eq!(slugs, ["pcg", "pcg-twi"]);
         assert_eq!(count_songs(&db, "pcg-twi"), 2);
+        drop(db);
+    }
+
+    #[test]
+    fn a_language_put_back_takes_its_place_in_the_book_again() {
+        let (db, _b, _u) = fixture();
+        let songs = sample_songs();
+        let en = NewHymnal { family: Some("pcg".into()), ..sample_meta("Presbyterian Hymnal") };
+        let tw = NewHymnal { language: "tw".into(), ..en.clone() };
+        db.create_user_hymnals(&[("pcg", &en, &songs), ("pcg-twi", &tw, &songs)])
+            .unwrap();
+        db.delete_user_hymnal("pcg").unwrap();
+        db.create_user_hymnals(&[("pcg", &en, &songs)]).unwrap();
+
+        db.order_user_hymnals(&["pcg", "pcg-twi", "not-here"]).unwrap();
+
+        let listed = db.list_hymnals().unwrap();
+        let slugs: Vec<_> = listed.iter().filter(|h| !h.builtin).map(|h| h.slug.as_str()).collect();
+        assert_eq!(slugs, ["pcg", "pcg-twi"]);
         drop(db);
     }
 

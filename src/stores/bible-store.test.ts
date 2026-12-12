@@ -79,6 +79,38 @@ describe("bible store persistence", () => {
       })
     })
 
+    it("stays on Rust's Bible when the saved one was removed", async () => {
+      mockGet.mockResolvedValue(1001)
+      mockInvoke.mockImplementation((cmd: string, args?: { translationId?: number }) => {
+        if (cmd === "get_active_translation") return Promise.resolve(1)
+        if (args?.translationId === 1001) return Promise.reject("Translation ID 1001 not found")
+        return Promise.resolve({ translation_id: args?.translationId, revision: 2 })
+      })
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
+
+      await hydrateBibleStore()
+
+      expect(useBibleStore.getState().activeTranslationId).toBe(1)
+    })
+
+    it("never shows the saved Bible before Rust has it", async () => {
+      mockGet.mockResolvedValue(1001)
+      let seen: number | undefined
+      const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
+      mockInvoke.mockImplementation((cmd: string, args?: { translationId?: number }) => {
+        seen ??= useBibleStore.getState().activeTranslationId
+        if (cmd === "get_active_translation") return Promise.resolve(1)
+        if (args?.translationId === 1001) return Promise.reject("Translation ID 1001 not found")
+        return Promise.resolve({ translation_id: args?.translationId, revision: 2 })
+      })
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+
+      await hydrateBibleStore()
+
+      expect(seen).toBe(1)
+    })
+
     it("rejects when the saved translation cannot load, so startup can report it", async () => {
       mockLoad.mockRejectedValue(new Error("store not available"))
       const { hydrateBibleStore, useBibleStore } = await import("./bible-store")
