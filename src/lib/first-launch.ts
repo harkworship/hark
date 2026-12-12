@@ -284,11 +284,19 @@ async function stopOurs(): Promise<void> {
   transcription.clearPracticeWords()
 }
 
-/** The first detection heard since Try it began listening. */
+/** A guess from the verse's meaning, which a reference or quote heard later beats. */
+const guess = (d: DetectionResult | null) => d?.source === "vector"
+
+/**
+ * The first detection heard since Try it began listening. A reference or a
+ * quote comes before any guess from meaning, even one heard first.
+ */
 function firstHeard(): DetectionResult | null {
   const { since } = useSetup.getState()
   const { detections, heardAt } = useDetectionStore.getState()
-  const heard = detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since)
+  const all = detections.filter((d) => (heardAt[d.verse_ref] ?? 0) >= since)
+  const sure = all.filter((d) => !guess(d))
+  const heard = sure.length > 0 ? sure : all
   if (heard.length === 0) return null
   // The earliest batch with words, strongest first. A hit without them, which
   // Show could only give as a reference, counts only while there's no other.
@@ -347,8 +355,8 @@ let practiceOrigin: number | null = null
 
 useDetectionStore.subscribe(() => {
   const s = useSetup.getState()
-  if (!setupShowing() || s.stage !== "try" || s.shown || s.found?.verse_text || s.since === 0)
-    return
+  if (!setupShowing() || s.stage !== "try" || s.shown || s.since === 0) return
+  if (s.found?.verse_text && !guess(s.found)) return
   const found = firstHeard()
   if (found && found !== s.found) setFound(found)
 })
@@ -375,10 +383,12 @@ function setFound(found: DetectionResult | null): void {
 
 /**
  * A verse found with words stays, and so does one already shown. One without
- * words gives way to a better one.
+ * words, or a guess from meaning, gives way to a better one.
  */
 const kept = (found: DetectionResult | null) =>
-  found?.verse_text || useSetup.getState().shown ? found : (firstHeard() ?? found)
+  (found?.verse_text && !guess(found)) || useSetup.getState().shown
+    ? found
+    : (firstHeard() ?? found)
 
 /** Whether the session listening now is the one this start made. */
 const ours = (made: number) =>

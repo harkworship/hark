@@ -98,11 +98,10 @@ const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
- * the cooldown waits on the heard card instead. `practice`: heard while setup
- * showed, so it stays practice even when its lookup lands after Open Hark.
+ * the cooldown waits on the heard card instead.
  */
-function autoTakes(sure: boolean, practice: boolean): boolean {
-  if (practice || !handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+function autoTakes(sure: boolean): boolean {
+  if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -171,9 +170,12 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
  * it live. Sure hits are added to the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
+  // Practice stays in setup and Heard today. It never opens a heard card, which
+  // could outlive setup with a Show that reaches the room, nor changes the
+  // saved Schedule, even when Skip or Open Hark comes before it lands.
+  if (practicing()) return
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
-  const practice = practicing()
   const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
@@ -186,7 +188,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (direct) {
     const { d, verse } = direct
     const sure = isSure(d.auto_queued, d.confidence)
-    if (newest && autoTakes(sure, practice)) {
+    if (newest && autoTakes(sure)) {
       bibleActions.showVerse(verse)
     } else {
       offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
@@ -194,8 +196,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   }
 
   // Add sure detections to the schedule, with their resolved text.
-  // Practice never changes the saved Schedule.
-  if (practice || !addsToSchedule()) return
+  if (!addsToSchedule()) return
   for (const { d, verse } of resolved) {
     const schedule = useScheduleStore.getState()
     if (
@@ -260,10 +261,10 @@ function songQuote(song: Song, named: boolean): string {
  * allows it.
  */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
-  if (detections.length === 0) return
+  // Practice never opens a heard card or queues, as with verses.
+  if (detections.length === 0 || practicing()) return
   const batch = ++heard
   const session = transcription.session()
-  const practice = practicing()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -287,7 +288,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
-    if (newest && autoTakes(sure, practice)) {
+    if (newest && autoTakes(sure)) {
       scheduleActions.showSong(topSong, 0)
     } else if (!songOnAir(top)) {
       island.hear({
@@ -305,8 +306,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 
   // Add sure detections to the schedule, with their resolved stanzas.
-  // Practice never changes the saved Schedule.
-  if (practice || !addsToSchedule()) return
+  if (!addsToSchedule()) return
   for (const d of sorted) {
     if (!isSure(d.autoQueued, d.confidence)) continue
     const song = resolved.get(`${d.hymnalSlug}:${d.songId}`)
@@ -375,7 +375,7 @@ function holdTake(ms: number, take: () => void): void {
  * after the picker moves on.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
-  if (advance.book_number <= 0 || transcription.testOnly()) return
+  if (advance.book_number <= 0 || transcription.testOnly() || practicing()) return
   cancelHeld?.()
   const seq = ++heard
   const verse: Verse = {
@@ -392,7 +392,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
-  if (autoTakes(true, false)) {
+  if (autoTakes(true)) {
     bibleActions.showVerse(verse)
     return
   }

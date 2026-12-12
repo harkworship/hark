@@ -442,8 +442,8 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
-  it("never Takes after an automatic end when the tour was started by keyboard", () => {
-    act(() => void tour.start(settings(), true))
+  it("never Takes after an automatic end of a tour started by keyboard", () => {
+    act(() => void tour.start(settings()))
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
@@ -455,7 +455,8 @@ describe("the tour and the operator keys", () => {
     expect(useBroadcastStore.getState().program).toBeNull()
   })
 
-  it("follows the click rule after an automatic end of a tour run by mouse: Space Takes", () => {
+  it("never Takes after an automatic end of a tour run by mouse", () => {
+    // The operator may be pressing Space for Next as the tour ends under them.
     act(() => void tour.start(settings()))
     act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
     act(() =>
@@ -467,7 +468,19 @@ describe("the tour and the operator keys", () => {
     )
     expect(document.activeElement).toBe(settings())
     key(" ", { code: "Space" })
-    expect(useBroadcastStore.getState().program).toEqual(next)
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("never replaces what went on air when that ends a tour run by mouse", () => {
+    const remote = verse("Psalm 23:1")
+    act(() => void tour.start(settings()))
+    act(() => button("Next")!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })))
+    // A take from the phone remote, say, while the operator reaches for Space.
+    act(() => useBroadcastStore.setState({ program: remote }))
+    expect(useTour.getState().steps).toBeNull()
+    expect(document.activeElement).toBe(settings())
+    enterAndSpace()
+    expect(useBroadcastStore.getState().program).toEqual(remote)
   })
 
   it("follows the click rule after Skip tour is clicked: Space Takes", () => {
