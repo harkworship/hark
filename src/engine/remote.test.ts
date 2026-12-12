@@ -15,7 +15,7 @@ import {
   stopRemoteAgain,
 } from "./remote"
 import { NOT_RUNNING } from "./not-running"
-import { snapshot } from "./remote-snapshot"
+import { currentHeardId, snapshot } from "./remote-snapshot"
 import { setProgramEnded, setProgress } from "./program-progress"
 import type { MediaItem, Presentation } from "@/types"
 
@@ -68,6 +68,26 @@ async function phonesOn(
   await flush()
   await flush()
 }
+
+const plainSlide = (id: string) => ({
+  id,
+  background: { type: "solid" as const, color: "#000", gradient: null, image: null },
+  elements: [],
+})
+const plainDeck = (id: string, slides: string[]): Presentation => ({
+  id,
+  title: id,
+  size: { w: 1920, h: 1080 },
+  master: {
+    background: { type: "solid", color: "#000", gradient: null, image: null },
+    elements: [],
+    textDefaults: {},
+    shapeDefaults: {},
+  },
+  slides: slides.map(plainSlide),
+  createdAt: 0,
+  updatedAt: 0,
+})
 
 describe("remote status", () => {
   it("reports a countdown as on air and sends null once the verse is cleared", async () => {
@@ -1439,6 +1459,32 @@ describe("remote v2", () => {
     stop()
   })
 
+  it("tells the phone when Show or a schedule row put nothing up", async () => {
+    const { stop, send } = await running()
+    useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
+    await flush()
+    const rev = (lastStatus() as unknown as { preview_rev: number }).preview_rev
+    // Hark's own guard holds back a Show just after Preview moved on.
+    vi.spyOn(scheduleActions, "commitLive").mockReturnValueOnce(false)
+    send("show", JSON.stringify({ preview_rev: rev, req: "s1" }), "operator")
+    await flush()
+    const outcomes = () => (lastStatus() as unknown as { outcomes: unknown[] }).outcomes
+    expect(outcomes()[0]).toEqual({
+      req: "s1",
+      why: "Hark didn't show it. Check Preview, then press Show again.",
+    })
+
+    const s0 = useScheduleStore.getState()
+    onTestFinished(() => useScheduleStore.setState(s0, true))
+    useScheduleStore.getState().addPresentation(plainDeck("Notices", ["n1"]))
+    const row = useScheduleStore.getState().items.at(-1)!.id
+    vi.spyOn(scheduleActions, "selectItem").mockReturnValueOnce(false)
+    send("cue_item", JSON.stringify({ id: row, req: "c1" }), "operator")
+    await flush()
+    expect(outcomes()[0]).toEqual({ req: "c1", why: "That item has nothing to show" })
+    stop()
+  })
+
   it("drops a Search pick when Preview changed while it loaded", async () => {
     const { stop, send } = await running()
     let release: (song: unknown) => void = () => {}
@@ -1462,26 +1508,39 @@ describe("remote v2", () => {
     stop()
   })
 
+  it("puts the newest Search pick in Preview, whichever loads first", async () => {
+    const [b0, s0] = [useBroadcastStore.getState(), useScheduleStore.getState()]
+    onTestFinished(() => {
+      useBroadcastStore.setState(b0, true)
+      useScheduleStore.setState(s0, true)
+    })
+    const { stop, send } = await running()
+    const release = new Map<number, (song: unknown) => void>()
+    loads({ list_hymnals: [] })
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, args: unknown) =>
+      cmd === "get_song"
+        ? new Promise((r) => release.set((args as { id: number }).id, r))
+        : base(cmd, args),
+    )
+    send("cue_song", '{"id":"sda:108","req":"a1"}', "operator")
+    send("cue_song", '{"id":"sda:100","req":"b2"}', "operator")
+    await flush()
+    // The first pick loads first. It mustn't take the place of the second.
+    release.get(108)!(HYMN)
+    await flush()
+    release.get(100)!({ ...HYMN, id: 100, number: 100, title: "Great Is Thy Faithfulness" })
+    await flush()
+    expect(snapshot().preview).toMatchObject({ song_id: "sda:100" })
+    expect((lastStatus() as unknown as { outcomes: unknown[] }).outcomes.slice(0, 2)).toEqual([
+      { req: "b2", why: null },
+      { req: "a1", why: "A newer pick took its place" },
+    ])
+    stop()
+    await flush()
+  })
+
   it("offers as Up next only what the phone's Next reaches", () => {
-    const slide = (id: string) => ({
-      id,
-      background: { type: "solid" as const, color: "#000", gradient: null, image: null },
-      elements: [],
-    })
-    const deck = (id: string, slides: string[]): Presentation => ({
-      id,
-      title: id,
-      size: { w: 1920, h: 1080 },
-      master: {
-        background: { type: "solid", color: "#000", gradient: null, image: null },
-        elements: [],
-        textDefaults: {},
-        shapeDefaults: {},
-      },
-      slides: slides.map(slide),
-      createdAt: 0,
-      updatedAt: 0,
-    })
     const [b0, s0, p0] = [
       useBroadcastStore.getState(),
       useScheduleStore.getState(),
@@ -1492,8 +1551,8 @@ describe("remote v2", () => {
       useScheduleStore.setState(s0, true)
       usePresentationStore.setState(p0, true)
     })
-    const a = deck("Opening", ["a1", "a2"])
-    const b = deck("Sermon", ["b1"])
+    const a = plainDeck("Opening", ["a1", "a2"])
+    const b = plainDeck("Sermon", ["b1"])
     for (const d of [a, b]) {
       usePresentationStore.getState().upsert(d)
       useScheduleStore.getState().addPresentation(d)
@@ -1717,22 +1776,47 @@ describe("remote v2", () => {
       show,
     })
     await flush()
-    expect(lastStatus()).toMatchObject({
-      heard: { id: "Romans 8:28", kind: "verse", title: "Romans 8:28" },
-    })
+    expect(lastStatus()).toMatchObject({ heard: { kind: "verse", title: "Romans 8:28" } })
+    const id = (lastStatus() as unknown as { heard: { id: string } }).heard.id
+    expect(id).toMatch(/^Romans 8:28#/)
+    const asks = (cmd: string, card: string) => send(cmd, JSON.stringify({ id: card }))
 
-    send("preview_heard", '{"id":"John 3:16"}')
+    asks("preview_heard", "John 3:16")
     expect(lastLog()).toMatchObject({ outcome: "refused", reason: "That card has gone" })
     expect(preview).not.toHaveBeenCalled()
 
-    send("preview_heard", '{"id":"Romans 8:28"}')
+    asks("preview_heard", id)
     expect(lastLog()).toMatchObject({ outcome: "done" })
     expect(preview).toHaveBeenCalledTimes(1)
 
     // The card has only just appeared, so Show waits.
-    send("show_heard", '{"id":"Romans 8:28"}')
+    asks("show_heard", id)
     expect(lastLog()).toMatchObject({ outcome: "refused" })
     expect(show).not.toHaveBeenCalled()
+    stop()
+  })
+
+  it("refuses a phone's Show for words the heard card no longer says", async () => {
+    // Only the clock is faked, so the card's settle time can pass at once.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => void vi.useRealTimers())
+    const { stop, send } = await running()
+    const show = vi.fn()
+    const card = { key: "Romans 8:28", seq: 1, kind: "verse" as const, title: "Romans 8:28" }
+    act_hear({ ...card, tag: "KJV", text: "All things work together", preview: vi.fn(), show })
+    await flush()
+    const seen = (lastStatus() as unknown as { heard: { id: string } }).heard.id
+
+    // Heard again in another translation: same verse, other words.
+    act_hear({ ...card, tag: "NIV", text: "In all things God works", preview: vi.fn(), show })
+    await flush()
+    vi.setSystemTime(Date.now() + 1_000)
+    send("show_heard", JSON.stringify({ id: seen }))
+    expect(lastLog()).toMatchObject({ outcome: "refused", reason: "That card has gone" })
+    expect(show).not.toHaveBeenCalled()
+
+    send("show_heard", JSON.stringify({ id: currentHeardId() }))
+    expect(lastLog()).toMatchObject({ outcome: "done" })
     stop()
   })
 

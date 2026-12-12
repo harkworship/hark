@@ -89,7 +89,7 @@ describe("the hymnal select", () => {
   })
 
   it("leaves Space to Take after a hymnal picked with the mouse", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       await press(trigger())
       await vi.waitFor(() => expect(option("SDA Hymnal")).toBeDefined())
@@ -107,7 +107,7 @@ describe("the hymnal select", () => {
   })
 
   it("gives focus back to the select after a hymnal picked from the keyboard", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
       act(() => trigger().focus())
@@ -125,7 +125,7 @@ describe("the hymnal select", () => {
   })
 
   it("leaves Space to Take after a mouse pick in a list opened from the keyboard", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
       act(() => trigger().focus())

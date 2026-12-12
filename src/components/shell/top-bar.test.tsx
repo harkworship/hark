@@ -246,7 +246,7 @@ describe("TopBar", () => {
     async (_, backdrop) => {
       vi.useRealTimers()
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const screens = host.querySelector<HTMLButtonElement>('[title="Screens"]')!
         const enter = () => {
@@ -312,7 +312,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         const key = (k: string) => {
@@ -377,7 +377,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         const key = (k: string) => {
@@ -462,7 +462,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         await press(more)
@@ -501,7 +501,7 @@ describe("TopBar", () => {
   it("gives Enter back to More after a menu item picked from the keyboard", async () => {
     vi.useRealTimers()
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
     const key = (k: string) => {
       const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
@@ -538,7 +538,7 @@ describe("TopBar", () => {
   it("leaves Space to Take after a menu item picked with the mouse", async () => {
     vi.useRealTimers()
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     const item = () =>
       [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
         el.textContent?.startsWith("Switch to"),

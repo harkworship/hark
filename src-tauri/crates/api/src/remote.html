@@ -159,7 +159,6 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .sheet.tight header,.sheet.tight .lab{display:none}
 .sheet.tight .frow .x2{display:flex}
 .sheet.tight .field{min-height:52px}
-@media (max-height:680px){.scroll.hh .card.pv{display:none}}
 @media (max-width:400px){.docks .sched{gap:8px;padding:0 12px}.docks .sched:not(.find)>svg:last-child{display:none}}
 /* live picture */
 .pic{position:relative;margin-top:12px;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000;border:2px solid #333}
@@ -214,7 +213,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,full:false,vAt:0,vT:0};
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,full:false,vAt:0,vT:0};
 var DELAYS=[1000,2000,5000,10000];
 
 /* storage */
@@ -388,8 +387,9 @@ function onPicture(raw){
   else{dropPicture();if(was!==S.picState){say(S.picState==="closed"?"The main screen is closed in Hark":"No picture from Hark");render()}}
   return true;
 }
-/* A fetch that fails is tried twice more. After that the picture is marked as old,
-   since Hark sends no new event while the screen stays the same. */
+/* A fetch that fails is tried twice more. Three misses in a row mark the picture as old,
+   counting fetches for newer frames too, since Hark sends no new event while the screen
+   stays the same. */
 function getPicture(seq,tries){
   if(S.picBusy){S.picWant=seq;return}
   S.picBusy=true;var gen=S.gen,dl=deadline(10000),got=false;
@@ -404,31 +404,35 @@ function getPicture(seq,tries){
     got=true;
     var u=URL.createObjectURL(x.b),im=new Image();
     im.onload=function(){showPicture(u,x.n)};
-    im.onerror=function(){URL.revokeObjectURL(u);picFailed(seq,tries)};
+    im.onerror=function(){URL.revokeObjectURL(u);picMissed();picFailed(seq,tries)};
     im.src=u;
   }).catch(function(){dl.done()}).then(function(){
-    S.picBusy=false;var w=S.picWant;S.picWant=0;
+    S.picBusy=false;var w=S.picWant,miss=!got&&gen===S.gen;S.picWant=0;
+    if(miss)picMissed();
     if(w&&w!==S.picSeq&&S.picState==="ok")getPicture(w);
-    else if(!got&&gen===S.gen)picFailed(seq,tries);
+    else if(miss)picFailed(seq,tries);
   });
 }
 function picFailed(seq,tries){
-  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq)return;
-  if((tries||0)<2){setTimeout(function(){if(seq!==S.picSeq&&!S.picBusy)getPicture(seq,(tries||0)+1)},1000);return}
-  if(!S.picLate){S.picLate=true;render()}
+  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2)return;
+  setTimeout(function(){if(seq!==S.picSeq&&!S.picBusy)getPicture(seq,(tries||0)+1)},1000);
+}
+function picMissed(){
+  if(S.role!=="operator"||S.picState!=="ok")return;
+  if(++S.picMiss>=3&&!S.picLate){S.picLate=true;render()}
 }
 /* The old picture stays up until the new one has loaded. While the screen is blanked the
    room shows black, so the picture from before the blank stays as what is held behind it. */
 function showPicture(u,n){
   if(S.role!=="operator"||S.picState!=="ok"){URL.revokeObjectURL(u);return}
-  S.picSeq=n;var was=S.picLate;S.picLate=false;
+  S.picSeq=n;S.picMiss=0;var was=S.picLate;S.picLate=false;
   if(S.snap&&S.snap.blanked&&S.picUrl){URL.revokeObjectURL(u);if(was)render();return}
   var old=S.picUrl,img=document.querySelectorAll("img.pimg");
   S.picUrl=u;S.picAt=Date.now();
   if(img.length&&old&&!was){for(var i=0;i<img.length;i++)img[i].src=u}else render();
   if(old)setTimeout(function(){URL.revokeObjectURL(old)},1000);
 }
-function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0;S.picLate=false}
+function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0;S.picLate=false;S.picMiss=0}
 function leavePicture(){dropPicture();S.picState="";S.full=false}
 function clock(t){try{return new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}catch(e){return""}}
 
@@ -598,8 +602,7 @@ function operatorView(){
   var s=S.snap,h=topBar(true);
   if(!s)return h+bigWait();
   var bl=s.blanked,sc=s.schedule,items=sc&&sc.items||[],b="";
-  var hc=heardCard(true);
-  b+=hc;
+  b+=heardCard(true);
   b+=liveCard(s);
   b+=card("Preview",s.preview,"pv");
   var foot='<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("out n","next",null,"Next",bl,"r","next")+'</div>'+
@@ -607,12 +610,12 @@ function operatorView(){
    (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
    '<div class="docks">'+(items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"")+
    '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
-  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+(hc?" hh":"")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&S.picUrl&&s.live?fullView(s):"");
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&S.picUrl&&s.live?fullView(s):"");
 }
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
   items.forEach(function(it){
-    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag air">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
+    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
     h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(it.kind)+'</small></span>'+tag+'</button>';
   });
   return h+'</div></div>';
@@ -620,7 +623,7 @@ function sheet(items,bl){
 
 /* ---------- search ---------- */
 /* The sheet sits outside #root, which render() rebuilds on every status, so the field keeps its focus and the keyboard stays up. */
-var F={open:false,tab:"songs",q:"",qs:"",st:"idle",rows:[],next:[],ver:"",seq:0,tm:0,tapped:[],note:"",err:"",items:[],last:""};
+var F={open:false,tab:"songs",q:"",qs:"",st:"idle",rows:[],next:[],ver:"",seq:0,tm:0,tapped:[],picks:0,note:"",err:"",items:[],last:""};
 function findHtml(){
   return '<div class="back" data-a="fx"></div><div class="sheet find" role="dialog" aria-modal="true" aria-label="Search">'+
   '<div class="grab"></div><header><div><h2>Search</h2><p id="fsub"></p></div><button data-a="fx" aria-label="Close search">'+ic("down")+'</button></header>'+
@@ -738,11 +741,12 @@ function paintFind(){
 function cueHit(i){
   var e=F.items[i];
   if(!e||!S.ok||(S.snap&&S.snap.blanked))return;
-  F.note="";
+  F.note="";var pick=++F.picks;
   send(e.act,e.id,function(){
     if(e.act!=="cue_item"){F.tapped=[e].concat(F.tapped.filter(function(t){return t.id!==e.id})).slice(0,5)}
+    if(pick===F.picks)F.note="";
     say(e.title+" is in Preview");paintFind();
-  },function(m){F.note=m;paintFind()});
+  },function(m){if(pick===F.picks){F.note=m;paintFind()}});
 }
 function findClick(a,id){
   if(a==="find"){openFind();return true}

@@ -231,7 +231,7 @@ describe("TimerPiece", () => {
     let take: ReturnType<typeof vi.spyOn>
     beforeEach(() => {
       stopKeys = startKeymap()
-      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     })
     afterEach(() => {
       stopKeys()

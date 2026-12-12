@@ -558,13 +558,14 @@ describe("a double press of Take", () => {
     const said = vi.spyOn(notify, "info")
     const [first, second] = useScheduleStore.getState().items
     scheduleActions.takeItem(first.id)
-    scheduleActions.commitLive()
+    // A phone's Show hears that this one went nowhere.
+    expect(scheduleActions.commitLive()).toBe(false)
     expect(onAir()).toBe("first")
     expect(useScheduleStore.getState().cuedItem?.id).toBe(second.id)
     expect(said).toHaveBeenCalledWith("Preview just moved on", expect.anything())
 
     vi.setSystemTime(Date.now() + SETTLE_MS)
-    scheduleActions.commitLive()
+    expect(scheduleActions.commitLive()).toBe(true)
     expect(onAir()).toBe("second")
   })
 

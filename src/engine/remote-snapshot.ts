@@ -284,12 +284,27 @@ function nextVerse(item: ScheduleItem | null): RemoteItem | null {
   }
 }
 
+type HeardCard = NonNullable<ReturnType<typeof island.get>["heard"][number]>
+
+/**
+ * A heard card's id for phones. A newer lookup can replace the card under the
+ * same key, say in another translation, so the id also changes with what the
+ * card says. A phone's Show for the old words then finds no card.
+ */
+function heardId(card: HeardCard): string {
+  let h = 5381
+  for (const ch of `${card.title}\u0000${card.tag ?? ""}\u0000${card.text ?? ""}`) {
+    h = (Math.imul(h, 33) ^ ch.charCodeAt(0)) >>> 0
+  }
+  return `${card.key}#${h.toString(36)}`
+}
+
 function heardCard(): RemoteHeard | null {
   const { heard, page } = island.get()
   const card = heard[page]
   if (!card) return null
   return {
-    id: card.key,
+    id: heardId(card),
     kind: card.kind,
     title: trim(card.title),
     text: orNull(card.text),
@@ -299,7 +314,8 @@ function heardCard(): RemoteHeard | null {
 /** The id of the heard card the island shows now, if any. */
 export function currentHeardId(): string | null {
   const { heard, page } = island.get()
-  return heard[page]?.key ?? null
+  const card = heard[page]
+  return card ? heardId(card) : null
 }
 
 let sentVideo: (RemoteVideo & { at: number; ended: boolean }) | null = null
@@ -318,13 +334,13 @@ function videoOf(media: MediaItem, onAir: boolean): RemoteVideo {
 }
 
 /** A phone that joins mid-clip gets the cached status, so its time is renewed this often. */
-const VIDEO_REFRESH_MS = 10_000
+const VIDEO_REFRESH_MS = 3_000
 
 /**
  * The live clip's time moved in a way a phone counting on its own would miss:
  * a seek, a loop, a stall, the end, or the length becoming known. Ticks that
  * run as expected say no, so a playing clip resends the status only every
- * ten seconds, for phones that joined since.
+ * three seconds, for phones that joined since.
  */
 export function videoJumped(): boolean {
   if (!sentVideo) return false

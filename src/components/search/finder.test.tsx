@@ -1080,7 +1080,7 @@ describe("Finder", () => {
   })
 
   it("keeps the field shown and focused while a new Bible's books load, so Space types", async () => {
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     let release = () => {}
     const gate = new Promise<void>((r) => (release = r))
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {

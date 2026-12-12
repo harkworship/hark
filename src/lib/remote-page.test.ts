@@ -470,6 +470,26 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Behind Blank")
   })
 
+  it("keeps the schedule's On screen tag off red once it loses touch with Hark", async () => {
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    const schedule = {
+      items: [{ id: "a", kind: "song", title: "Opening", state: "on_screen" }],
+      index: 0,
+    }
+    await ready({ ...SNAP, role: "operator", schedule })
+    click('[data-a="sheet"]')
+    await flush()
+    expect(root().querySelector(".tag.air")).not.toBeNull()
+
+    answers["/api/v1/events"] = () => Promise.reject(new TypeError("offline"))
+    streams[0].close()
+    await flush()
+    expect(root().querySelector(".tag.air")).toBeNull()
+  })
+
   it("takes its view from Hark when it kept none, and sends that role from then on", async () => {
     localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role: null }))
     await open("/")
@@ -959,6 +979,25 @@ describe("phone page: the live picture", () => {
     streams[0].write(picture(3))
     await vi.advanceTimersByTimeAsync(10)
     expect(document.querySelector(".pic.stale")).toBeNull()
+  })
+
+  it("marks the picture as old when fetches keep failing while the screen keeps changing", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic.air")).not.toBeNull()
+
+    // Each failed fetch has a newer frame queued behind it, so none is retried.
+    answers["/api/v1/picture"] = () =>
+      new Promise((done) => setTimeout(() => done(new Response(null, { status: 500 })), 300))
+    for (let seq = 2; seq <= 5; seq++) {
+      streams[0].write(picture(seq))
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    await vi.advanceTimersByTimeAsync(400)
+    expect(document.querySelector(".pic.stale")).not.toBeNull()
+    expect(text()).toContain("Last picture")
   })
 
   it("drops the red outline from the picture once it loses touch with Hark", async () => {

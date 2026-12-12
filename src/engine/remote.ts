@@ -88,16 +88,23 @@ function verseOfId(raw: unknown) {
 }
 
 const LOADING_MOVED = "Preview changed while that loaded. Pick it again if you still want it."
+const PICKED_AGAIN = "A newer pick took its place"
+
+/** Counts Search picks from phones, so the newest one wins whichever loads first. */
+let picks = 0
 
 /**
  * Whether a Search pick may still land in Preview once it has loaded. Blank
  * may have gone on, the booth or another phone may have put something else
- * in Preview, or the server that sent it may have gone.
+ * in Preview, a newer pick may be on its way, or the server that sent it may
+ * have gone.
  */
 function stillWanted(rev: number, sent: () => boolean): () => Refusal | undefined {
+  const pick = ++picks
   return () => {
     if (!sent()) return "Remote was turned off"
     if (isBlanked(broadcast())) return BLANKED
+    if (pick !== picks) return PICKED_AGAIN
     if (previewRevision() !== rev) return LOADING_MOVED
     return undefined
   }
@@ -121,6 +128,7 @@ async function cueVerse(
 }
 
 const PREVIEW_MOVED = "Preview changed. Check it and press Show again."
+const NOT_TAKEN = "Hark didn't show it. Check Preview, then press Show again."
 
 /**
  * Take Preview to the room. A phone sends the revision of the Preview it
@@ -134,8 +142,7 @@ function show(source: RemoteSource | undefined, rev: unknown): Refusal {
   if ((source === "operator" || source === "preacher") && rev !== previewRevision()) {
     return PREVIEW_MOVED
   }
-  scheduleActions.commitLive()
-  return null
+  return scheduleActions.commitLive() ? null : NOT_TAKEN
 }
 
 /** The heard card is the one the island shows now, not an older one a phone remembers. */
@@ -189,8 +196,7 @@ const commands: Record<
     if (isBlanked(broadcast())) return BLANKED
     const id = typeof p.id === "string" ? p.id : ""
     if (!useScheduleStore.getState().items.some((i) => i.id === id)) return "Not in the schedule"
-    scheduleActions.selectItem(id)
-    return null
+    return scheduleActions.selectItem(id) ? null : "That item has nothing to show"
   },
   cue_song: (p, _source, sent) => {
     if (isBlanked(broadcast())) return BLANKED

@@ -609,6 +609,15 @@ describe("updatePresentationItem", () => {
       })
     })
 
+    it("says a schedule row with every slide hidden cued nothing, so a phone can say so", () => {
+      const only = { ...slide("s1", "secret"), hidden: true }
+      useScheduleStore.getState().addPresentation(deck("d1", "Notices", [only]))
+      const row = useScheduleStore.getState().items[0].id
+      expect(scheduleActions.selectItem(row)).toBe(false)
+      expect(scheduleActions.commitLive()).toBe(false)
+      expect(scheduleActions.selectItem("no-such-row")).toBe(false)
+    })
+
     it("skips a hidden slide even in an item saved before it was hidden", () => {
       const hidden = { ...slide("s1", "secret"), hidden: true }
       useScheduleStore.getState().addPresentation(deck("d1", "Deck", [slide("s0", "first")]))
