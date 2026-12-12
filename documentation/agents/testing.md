@@ -1,0 +1,16 @@
+# Testing and verifying
+
+Part of the agent guide. Start at [AGENTS.md](../../AGENTS.md).
+
+- `bun run typecheck` runs the TS 7 native compiler (`tsc -b`). Vite builds don't typecheck, so a green build proves nothing about types.
+- `npx eslint <files>` and `npx vitest run <files>` while you iterate. Run the whole suite once, from your worktree, before you hand back.
+- `cargo clippy -p <crate>` and `cargo test -p <crate>`. Clippy pedantic is on as warnings. Don't fix warnings your change didn't cause.
+- Test behaviour that can break: detection and reference parsing, take and blank logic, start and stop races, saved file shapes and migrations, remote command parsing, and whatever logic a bug fix changed. Skip tests for what types guarantee, copy text, and props rendered to static markup.
+- Extend before you add. If a test or table already covers the behaviour, add a row or an assertion there.
+- Test at the lowest layer that fails on `main`. Don't repeat the case in a wrapper test or at each call site.
+- A logic, state or race bug gets a failing test first, then the fix. A purely visual bug gets before and after screenshots, Light and Booth, and no test.
+- No sleeps or wall-clock waits in tests. Use fake timers, resolve the promise you're waiting on, or await the store change. A test that needs a longer timeout to pass is wrong.
+- jsdom isn't Chrome. Selection, carets, `contentEditable`, paste, layout and canvas behave differently. For editing and layout work, run the real flows in Chrome (select across paragraphs, select all, an emptied box, a caret inside a styled run) and then read the saved model, not just the DOM.
+- Before calling UI work done, list what your diff deletes and confirm each capability still exists somewhere. Walk undo and redo through save. Try 1024 wide with every drawer and side panel open. Take each affected content kind live and look at the output.
+- Check the cost. Compare `npx vite build` chunk sizes with `main`, and for anything on the live screen or in a hot path, measure as described in [Performance](performance.md).
+- Green checks aren't a rating. When you report on work, give an honest score out of 10 for the exact commit, with what holds it back. 9.5 is the bar for handing work on.
