@@ -885,7 +885,10 @@ mod tests {
         seed(&dir, "a1", "r1", 900);
         let id = Uuid::new_v4();
         let account = client(&stub.url, &dir).accept_invite(id).await.unwrap();
-        assert_eq!(account.church.unwrap().role, crate::protocol::Role::Operator);
+        assert_eq!(
+            account.church.unwrap().role,
+            crate::protocol::Role::Operator
+        );
         let seen = stub.requests();
         assert_eq!(seen[0].method, "POST");
         assert_eq!(seen[0].path, format!("/v1/invites/{id}/accept"));
