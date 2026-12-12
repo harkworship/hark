@@ -9,6 +9,7 @@ pub mod latest_only;
 pub mod live_output;
 pub mod media;
 pub mod notes;
+pub mod picture;
 pub mod pptx;
 pub mod presentations;
 pub mod remote;

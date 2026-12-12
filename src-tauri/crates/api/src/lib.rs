@@ -16,7 +16,10 @@ pub use coerce::{coerce_bool, coerce_f32_normalized, coerce_string, parse_osc};
 pub use command::{allowed, CommandSink, Policy, RemoteCommand, Role, Source};
 pub use error::CommandError;
 pub use http::{start_http_server, HttpConfig, HttpHandle, HttpStartResult};
-pub use hub::{new_key, ClientCounts, Hub, Notice, Notify, RelayState, Reply, Via};
+pub use hub::{
+    new_key, ClientCounts, Hub, Notice, Notify, PictureInfo, PictureState, PictureUpdate, RelayState, Reply, Via,
+    MAX_PICTURE_BYTES,
+};
 pub use pairing::CodeInfo;
 pub use relay::{relay_base, relay_link, start_relay, RelayHandle};
 pub use status::{new_shared_status, push_status, SharedStatus, StatusSnapshot};

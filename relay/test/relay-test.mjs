@@ -314,6 +314,107 @@ async function main() {
     JSON.stringify(last),
   )
 
+  // the live picture: binary frames from Hark, kept only for operator phones
+  const frame = (seq, bytes) => {
+    const out = new Uint8Array(8 + bytes.length)
+    new DataView(out.buffer).setBigUint64(0, BigInt(seq))
+    out.set(bytes, 8)
+    return out
+  }
+  const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x80, 0xff, 0x01])
+  const picGet = (extra = {}, key = KEY) =>
+    fetch(BASE + "/api/v1/picture", {
+      headers: { "x-hark-host": H, "x-hark-key": key, ...extra },
+    })
+  hark.ws.send(frame(1, JPEG))
+  await sleep(300)
+  r = await picGet()
+  check("picture with no operator phone is not kept (204)", r.status === 204)
+  const evp = await openEvents("operator")
+  await sleep(300)
+  hark.ws.send(frame(7, JPEG))
+  await sleep(400)
+  check(
+    "an operator stream hears a picture event with seq and state",
+    evp.events.some(
+      (e) => e.startsWith("event: picture") && e.includes('data:{"seq":7,"state":"ok"}'),
+    ),
+    JSON.stringify(evp.events.map((e) => e.slice(0, 60))),
+  )
+  r = await picGet({ "x-hark-role": "operator" })
+  let got1 = new Uint8Array(await r.arrayBuffer())
+  check(
+    "GET picture gives an operator the JPEG, no-store",
+    r.status === 200 &&
+      r.headers.get("content-type") === "image/jpeg" &&
+      r.headers.get("cache-control") === "no-store" &&
+      r.headers.get("x-hark-picture") === "7" &&
+      got1.length === JPEG.length &&
+      got1.every((v, i) => v === JPEG[i]),
+    `${r.status} ${got1.length}`,
+  )
+  r = await picGet()
+  check(
+    "a script with no role gets it too",
+    r.status === 200 && (await r.arrayBuffer()).byteLength === JPEG.length,
+  )
+  r = await picGet({ "x-hark-role": "preacher" })
+  b = await r.json().catch(() => null)
+  check("a preacher gets 403 not_allowed", r.status === 403 && b?.error === "not_allowed")
+  r = await picGet({}, "0".repeat(64))
+  check("picture with a wrong key -> 401", r.status === 401)
+  r = await picGet({ "x-hark-role": "admin" })
+  check("picture with an unknown role -> 400", r.status === 400)
+  r = await fetch(BASE + "/api/v1/picture", { method: "POST", headers: hdr() })
+  check("POST picture -> 405", r.status === 405)
+  check(
+    "the preacher stream never heard of a picture",
+    !ev.events.some((e) => e.includes("picture")),
+    JSON.stringify(ev.events),
+  )
+
+  // A picture that is not valid is ignored: too short, too big, a text one that claims ok.
+  hark.ws.send(new Uint8Array([1, 2, 3]))
+  hark.ws.send(frame(8, new Uint8Array(768 * 1024 + 1)))
+  hark.ws.send(JSON.stringify({ type: "picture", seq: 9, state: "ok" }))
+  hark.ws.send(JSON.stringify({ type: "picture", seq: -1, state: "closed" }))
+  await sleep(400)
+  r = await picGet()
+  check(
+    "short, oversize and bad picture messages change nothing",
+    r.status === 200 && evp.events.filter((e) => e.startsWith("event: picture")).length === 1,
+    `${r.status} ${evp.events.length}`,
+  )
+
+  hark.ws.send(JSON.stringify({ type: "picture", seq: 10, state: "closed" }))
+  await sleep(400)
+  r = await picGet()
+  check(
+    "closed is an event and then 204",
+    r.status === 204 && evp.events.some((e) => e.includes('data:{"seq":10,"state":"closed"}')),
+  )
+  hark.ws.send(frame(11, JPEG))
+  await sleep(300)
+  const evp2 = await openEvents("operator")
+  await sleep(300)
+  check(
+    "a phone that joins is told of the picture at once, after the status",
+    evp2.events[0]?.startsWith("event: status") &&
+      evp2.events[1]?.includes('data:{"seq":11,"state":"ok"}'),
+    JSON.stringify(evp2.events.map((e) => e.slice(0, 60))),
+  )
+
+  // The last operator leaving drops the picture.
+  evp.cancel()
+  evp2.cancel()
+  for (let i = 0; i < 40; i++) {
+    const c = [...got].reverse().find((m) => m.type === "clients")
+    if (c.operator === 0) break
+    await sleep(1000)
+  }
+  r = await picGet()
+  check("with no operator phone left the picture is gone (204)", r.status === 204)
+
   // control
   ;[s, b] = await post("/api/v1/control", { command: "next" }, hdr({ "x-hark-role": "preacher" }))
   check("control round trip", s === 200 && b.success === true)

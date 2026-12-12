@@ -77,9 +77,12 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 quick-xml = "0.36"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
+thiserror.workspace = true
 
 [dev-dependencies]
 hark-bible = { path = "crates/bible", features = ["testing"] }
+# A paused clock for the picture loop's tests.
+tokio = { version = "1", features = ["test-util"] }
 
 [features]
 default = ["whisper"]
@@ -100,3 +103,12 @@ sysinfo = { version = "0.33", default-features = false, features = ["system", "n
 [target.'cfg(unix)'.dependencies]
 # getifaddrs, for the remote address when there is no default route.
 libc = "0.2"
+
+# The live picture for operator phones is a snapshot of the screen window's
+# webview. These are the crates Tauri's own webview already uses, at the
+# versions it locks, so nothing new is built. webkit2gtk's v2_38 is what wry
+# turns on, and its snapshot call needs only v2_8.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
+cairo-rs = "0.18.5"
+gdk-pixbuf = "0.18.5"

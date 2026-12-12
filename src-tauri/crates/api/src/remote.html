@@ -129,6 +129,42 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .tag.air:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red)}
 .big{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;color:var(--dim)}
 .big b{color:#fff;font-size:20px}
+/* live picture */
+.pic{position:relative;margin-top:12px;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000;border:2px solid #333}
+.pic img{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+.pic.air{border-color:var(--red)}
+.pic.held img{opacity:.35}
+.pic.stale img{opacity:.6}
+.pic.stale.air{border-color:#5c1f1b}
+.pic .tag2{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.7);color:#ddd;border-radius:999px;padding:3px 10px;font-size:13px}
+.pic .mid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.pic .mid span{display:inline-flex;align-items:center;gap:8px;background:rgba(0,0,0,.75);border:1.5px solid #555;border-radius:999px;padding:8px 18px;font-weight:700;font-size:16px}
+.pic .mid svg{width:16px;height:16px}
+.fs{position:absolute;right:8px;bottom:8px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.65);border:1.5px solid #555;display:flex;align-items:center;justify-content:center;color:#fff}
+.ptitle{margin:12px 0 0;font-size:24px;line-height:1.15;font-weight:800;letter-spacing:-.01em;overflow-wrap:anywhere}
+.ptitle.held{color:#8a8a8a}
+.pwarn{margin:10px 0 0;display:flex;gap:8px;align-items:flex-start;color:var(--amber);font-size:14px}
+.pwarn:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--amber);margin-top:6px;flex:none}
+.pinfo{margin:10px 0 0;color:var(--dim);font-size:14px}
+.nopic{margin-top:12px;aspect-ratio:16/9;min-height:120px;border:1.5px dashed #3a3a3a;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;color:var(--dim);padding:12px}
+.nopic svg{width:28px;height:28px}
+.nopic b{color:#fff;font-size:17px}
+.nopic span{font-size:14px}
+.card.dash{border-style:dashed;background:none}
+.pill.amb{border:1.5px solid #5a4210;background:#1e1606;color:var(--amber)}
+.pill.amb:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--amber)}
+/* full screen picture */
+.full{position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center;justify-content:center}
+.full .pic{margin:0;width:min(calc(100vw - 168px),calc((100dvh - 24px)*16/9));max-height:calc(100dvh - 24px)}
+.full .side{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));width:84px}
+.full .side.l{left:0}.full .side.r{right:0}
+.full .rb{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;color:#ddd}
+.full .rb i{width:56px;height:56px;border-radius:50%;background:var(--raise);border:1.5px solid #3a3a3a;display:flex;align-items:center;justify-content:center;color:#fff;font-style:normal}
+.full .rb:disabled{opacity:.4}
+.full .where{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;color:#ddd;text-align:center;white-space:nowrap}
+.full .where em{font:normal 13px var(--mono);color:var(--dim)}
+.full .where i{width:9px;height:9px;border-radius:50%;background:var(--red)}
+@media (orientation:portrait){.full{flex-direction:column;justify-content:center}.full .pic{width:100%}.full .side{position:static;flex-direction:row;width:100%;padding:18px 20px}.full .side.r{order:2}.full .side.l{order:3}.full .where{order:1}.full .pic{order:0}}
 @media (max-height:480px){.logo{display:none}.nav .btn{min-height:56px}.card h2{font-size:22px}.card .tx{font-size:18px}.top{min-height:52px;padding:6px 0}h1{font-size:26px}}
 @media (max-width:380px){.row2 .btn{font-size:16px;padding:0 10px;gap:6px}}
 @media (max-width:340px){.code b{width:40px;height:56px}.code b:nth-child(3){margin-right:12px}.pill{font-size:14px;padding:0 10px}}
@@ -142,7 +178,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",serverService:null};
+var S={key:null,host:null,role:null,snap:null,ok:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",serverService:null,picState:"",picUrl:null,picSeq:0,picAt:0,picBusy:false,picWant:0,full:false};
 var DELAYS=[1000,2000,5000,10000];
 
 /* storage */
@@ -163,6 +199,7 @@ mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14
 sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/>',
 sq:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
 l:'<path d="M15 18l-6-6 6-6"/>',r:'<path d="M9 6l6 6-6 6"/>',up:'<path d="M6 15l6-6 6 6"/>',down:'<path d="M6 9l6 6 6-6"/>',
+full:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
 dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>'};
 function ic(n){return '<svg viewBox="0 0 24 24" aria-hidden="true">'+P[n]+'</svg>'}
 var KIND={verse:"book",song:"note",hymn:"note",slide:"screen",media:"img",countdown:"timer",other:"list"};
@@ -256,6 +293,7 @@ async function run(gen){
       if(gen!==S.gen)return;
       if(r.status===401){lost401();return}
       if(!r.ok||!r.body)throw 0;
+      S.picSeq=0;
       var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
       watch(ac);
       for(;;){var c=await rd.read();if(c.done||gen!==S.gen)break;watch(ac);buf+=dec.decode(c.value,{stream:true}).replace(/\r\n?/g,"\n");
@@ -273,7 +311,9 @@ function onBlock(b){
   var ev="message",data=[];
   b.split("\n").forEach(function(l){if(!l||l[0]===":")return;var i=l.indexOf(":"),f=i<0?l:l.slice(0,i),v=i<0?"":l.slice(i+1).replace(/^ /,"");
     if(f==="event")ev=v;else if(f==="data")data.push(v)});
-  if(ev!=="status"||!data.length)return false;
+  if(!data.length)return false;
+  if(ev==="picture")return onPicture(data.join("\n"));
+  if(ev!=="status")return false;
   var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
   var old=S.snap;S.snap=j;S.busy={};setOk(true,true);
   if(j.heard&&S.hidden.id&&S.hidden.id!==j.heard.id)S.hidden={};
@@ -288,7 +328,53 @@ function setOk(v,noRender){
   if(was!==v){say(v?"Connected":"Reconnecting");if(!noRender&&(S.screen==="role"||S.screen==="app"))render()}
 }
 function lost401(){forget("This phone was disconnected from Hark. Enter a new code.")}
-function forget(msg){S.key=null;S.host=null;S.role=null;save();showCode(msg)}
+function forget(msg){leavePicture();S.key=null;S.host=null;S.role=null;save();showCode(msg)}
+
+/* ---------- live picture ---------- */
+/* Only the operator view has one. The server sends a small "picture" event when the
+   picture changes and the phone fetches it then. It never polls. */
+function onPicture(raw){
+  if(S.role!=="operator")return false;
+  var j;try{j=JSON.parse(raw)}catch(e){return false}
+  var was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
+  if(S.picState==="ok"){if(was!=="ok")render();if(j.seq!==S.picSeq)getPicture(j.seq)}
+  else{dropPicture();if(was!==S.picState){say(S.picState==="closed"?"The main screen is closed in Hark":"No picture from Hark");render()}}
+  return true;
+}
+function getPicture(seq){
+  if(S.picBusy){S.picWant=seq;return}
+  S.picBusy=true;var gen=S.gen,dl=deadline(10000);
+  fetch("/api/v1/picture",{headers:hdrs(),cache:"no-store",signal:dl.signal}).then(function(r){
+    if(r.status===401){lost401();return null}
+    if(r.status!==200)return null;
+    var n=+r.headers.get("X-Hark-Picture")||seq;
+    return r.blob().then(function(b){return{b:b,n:n}})
+  }).then(function(x){
+    dl.done();
+    if(!x||gen!==S.gen||S.role!=="operator"||S.picState!=="ok")return;
+    var u=URL.createObjectURL(x.b),im=new Image();
+    im.onload=function(){showPicture(u,x.n)};
+    im.onerror=function(){URL.revokeObjectURL(u)};
+    im.src=u;
+  }).catch(function(){dl.done()}).then(function(){
+    S.picBusy=false;var w=S.picWant;S.picWant=0;
+    if(w&&w!==S.picSeq&&S.picState==="ok")getPicture(w);
+  });
+}
+/* The old picture stays up until the new one has loaded. While the screen is blanked the
+   room shows black, so the picture from before the blank stays as what is held behind it. */
+function showPicture(u,n){
+  if(S.role!=="operator"||S.picState!=="ok"){URL.revokeObjectURL(u);return}
+  S.picSeq=n;
+  if(S.snap&&S.snap.blanked&&S.picUrl){URL.revokeObjectURL(u);return}
+  var old=S.picUrl,img=document.querySelectorAll("img.pimg");
+  S.picUrl=u;S.picAt=Date.now();
+  if(img.length&&old){for(var i=0;i<img.length;i++)img[i].src=u}else render();
+  if(old)setTimeout(function(){URL.revokeObjectURL(old)},1000);
+}
+function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0}
+function leavePicture(){dropPicture();S.picState="";S.full=false}
+function clock(t){try{return new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}catch(e){return""}}
 
 /* ---------- commands ---------- */
 function note(t,calm){clearTimeout(S.noteT);S.note={t:t,calm:calm};render();S.noteT=setTimeout(function(){S.note=null;render()},6000)}
@@ -333,7 +419,8 @@ function renderRole(){
 function topBar(isOp){
   var s=S.snap||{},pill;
   // The pill only says the state. What's on screen has its own card, so a long reference can't push the menu off.
-  if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
+  if(isOp&&S.picState==="closed")pill='<span class="pill amb">Main screen closed</span>';
+  else if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
   else if(s.on_air)pill='<span class="pill air">On air</span>';
   else pill='<span class="pill off">Off air</span>';
   var meta=isOp?'<span><i class="dot"></i>Operator</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
@@ -381,23 +468,46 @@ function preacherView(){
 }
 function blankBtn(bl){return btn(bl?"sel sm":"out sm","blank",null,bl?"Show screens":"Blank screen",false,bl?"eye":"sq","blank",!bl)}
 function bigWait(){var st=stat();return '<div class="big"><b>'+(st==="offline"?"Can't reach Hark":"Connecting…")+'</b><span>'+(st==="offline"?"Check this phone's Wi-Fi or data.":"Waiting for Hark.")+'</span></div>'}
-function card(label,it,kind){
-  if(!it)return '<section class="card small"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
+function card(label,it,kind,note){
+  if(!it)return '<section class="card small'+(kind==="pv"?" dash":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
   var c=it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"";
-  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+'<em>'+c+'</em></div><h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+'</section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked?'<i></i>':"")+label+'<em>'+c+'</em></div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it):"")+'</section>';
+}
+/* The On screen card: the picture when there is one, else the words. */
+function liveCard(s){
+  var it=s.live,bl=s.blanked;
+  if(!it)return '<section class="card" aria-label="On screen"><div class="hd">On screen</div><div class="nopic">'+ic("screen")+'<b>Nothing on screen yet</b><span>Put something in Preview, then tap Show.</span></div></section>';
+  if(!(S.picUrl&&S.picState==="ok"))return card("On screen",it,"live",S.picState==="closed"?'<p class="pwarn">No picture. The main screen is closed in Hark.</p>':S.picState==="failed"?'<p class="pinfo">Picture didn\'t load. Showing the words instead.</p>':"");
+  var air=s.on_air&&!bl,c=it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"";
+  return '<section class="card" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(air?'<i></i>':"")+'On screen')+'<em>'+c+'</em></div>'+
+    picBox(air,bl)+'<h2 class="ptitle'+(bl?" held":"")+'">'+esc(it.title)+'</h2>'+segs(it)+'</section>';
+}
+function picBox(air,bl){
+  var late=stat()!=="ok";
+  return '<div class="pic'+(air?" air":"")+(bl?" held":"")+(late?" stale":"")+'"><img class="pimg" src="'+S.picUrl+'" alt="'+(bl?"What is held behind Blank":"What the main screen shows now")+'">'+
+    (late?'<span class="tag2">Last picture '+esc(clock(S.picAt))+'</span>':"")+
+    (bl?'<span class="mid"><span>'+ic("sq")+'Blank</span></span>':"")+
+    '<button class="fs" data-a="full" aria-label="Full screen">'+ic("full")+'</button></div>';
+}
+function fullView(s){
+  var bl=s.blanked,air=s.on_air&&!bl,it=s.live,c=it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"",off=bl||!S.ok;
+  return '<div class="full" role="dialog" aria-modal="true" aria-label="Main screen">'+
+    '<div class="side l"><button class="rb" data-a="fullx"><i>'+ic("x")+'</i>Close</button><button class="rb" data-a="prev"'+(off?" disabled":"")+'><i>'+ic("l")+'</i>Previous</button></div>'+
+    picBox(air,bl).replace(/<button class="fs"[^]*?<\/button>/,"")+
+    '<div class="side r"><div class="where">'+(bl?"Blank":'<i></i>On screen')+'<em>'+esc(c)+'</em></div><button class="rb" data-a="next"'+(off?" disabled":"")+'><i>'+ic("r")+'</i>Next</button></div></div>';
 }
 function operatorView(){
   var s=S.snap,h=topBar(true);
   if(!s)return h+bigWait();
   var bl=s.blanked,sc=s.schedule,items=sc&&sc.items||[],b="";
   b+=heardCard(true);
-  b+=card(bl?"On screen · held behind Blank":"On screen",s.live,"live");
+  b+=liveCard(s);
   b+=card("Preview",s.preview,"pv");
   var foot='<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("out n","next",null,"Next",bl,"r","next")+'</div>'+
    '<div class="row2">'+blankBtn(bl)+btn("go","show",null,"Show",bl||!s.can_show,"screen","show")+'</div>'+
    (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
    (items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Service schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"");
-  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"");
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&S.picUrl&&s.live?fullView(s):"");
 }
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
@@ -415,8 +525,8 @@ document.addEventListener("click",function(e){
   var a=t.dataset.a,id=t.dataset.id;
   if(a==="menu"){S.menu=!S.menu;render();return}
   if(S.menu){S.menu=false}
-  if(a==="role"){S.role=id;S.lastRole=id;save();startStream();S.screen="app";wake();render()}
-  else if(a==="switch"){S.role=null;save();startStream();S.screen="role";S.sheet=false;render()}
+  if(a==="role"){leavePicture();S.role=id;S.lastRole=id;save();startStream();S.screen="app";wake();render()}
+  else if(a==="switch"){leavePicture();S.role=null;save();startStream();S.screen="role";S.sheet=false;render()}
   else if(a==="disc"){forget()}
   else if(a==="show")send("show",S.snap?S.snap.preview_rev:undefined);
   else if(a==="prev"||a==="next")send(a);
@@ -427,10 +537,13 @@ document.addEventListener("click",function(e){
   else if(a==="sheet"){S.sheet=true;render()}
   else if(a==="sheetx"){S.sheet=false;render();var q=$('[data-a="sheet"]');if(q)q.focus()}
   else if(a==="cue")send("cue_item",id,function(){S.sheet=false;render()});
+  else if(a==="full")openFull();
+  else if(a==="fullx")closeFull();
   if(a!=="menu"&&a!=="sheet"&&a!=="cue"&&a!=="prev"&&a!=="next"&&a!=="show"&&a!=="blank"&&a!=="pvh"&&a!=="sh"&&a!=="nn")render();
 });
 document.addEventListener("keydown",function(e){
   var tg=e.target,tn=tg&&tg.tagName;
+  if(e.key==="Escape"&&S.full){closeFull();return}
   if(e.key==="Escape"&&(S.sheet||S.menu)){S.sheet=S.menu=false;render();return}
   if(S.screen!=="app"||!S.snap||!S.ok||e.ctrlKey||e.metaKey||e.altKey)return;
   if(tn==="INPUT"||tn==="TEXTAREA"||S.sheet)return;
@@ -439,6 +552,18 @@ document.addEventListener("keydown",function(e){
   else if(k==="ArrowLeft"||k==="PageUp"){e.preventDefault();if(!bl)send("prev")}
   else if((k==="b"||k==="B")&&(S.role==="operator"||(S.snap.policy&&S.snap.policy.preacher_blank))){e.preventDefault();send("blank",!bl)}
 });
+/* Full screen picture: ask the browser for real full screen and landscape, but the overlay works without either (iPhone refuses both). */
+function openFull(){
+  S.full=true;
+  try{var d=document.documentElement;if(d.requestFullscreen)d.requestFullscreen().catch(function(){})}catch(x){}
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock("landscape").catch(function(){})}catch(x){}
+}
+function closeFull(){
+  S.full=false;
+  try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock()}catch(x){}
+  try{if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(function(){})}catch(x){}
+}
+document.addEventListener("fullscreenchange",function(){if(!document.fullscreenElement&&S.full){S.full=false;render()}});
 document.addEventListener("visibilitychange",function(){
   if(document.visibilityState!=="visible")return;
   if(S.key&&!S.ok&&S.screen!=="code")startStream();

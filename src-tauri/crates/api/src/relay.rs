@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::command::{RemoteCommand, Role};
 use crate::error::CommandError;
-use crate::hub::{sha256_hex, unix_ms, ClientCounts, Gate, Hub, RelayState, Reply, Via};
+use crate::hub::{sha256_hex, unix_ms, ClientCounts, Gate, Hub, PictureInfo, PictureState, RelayState, Reply, Via};
 use crate::pairing::CodeInfo;
 use crate::status::StatusSnapshot;
 
@@ -99,6 +99,9 @@ enum Out<'a> {
     Bye,
     Key { key_hash: &'a str },
     Reply { id: u64, status: u16, body: &'a Value },
+    /// The main screen has no picture to send. A picture itself goes as a
+    /// binary message, see `picture_frame`.
+    Picture { seq: u64, state: &'a str },
 }
 
 /// Relay to Hark. A message of a type this Hark doesn't know is `Unknown`.
@@ -131,6 +134,28 @@ fn parse_in(text: &str) -> Option<In> {
 
 fn encode(message: &Out<'_>) -> Option<String> {
     serde_json::to_string(message).ok()
+}
+
+/// A picture as one binary message: the sequence number as eight big-endian
+/// bytes, then the JPEG. Binary because it saves the quarter that base64 adds
+/// on every frame, and because one message is one picture, so the relay never
+/// has to match a description to bytes that arrive after it.
+fn picture_frame(seq: u64, jpeg: &[u8]) -> Message {
+    let mut bytes = Vec::with_capacity(8 + jpeg.len());
+    bytes.extend_from_slice(&seq.to_be_bytes());
+    bytes.extend_from_slice(jpeg);
+    Message::Binary(bytes.into())
+}
+
+/// What tells the relay about `picture`: its JPEG, or that there is none.
+fn picture_message(info: PictureInfo, jpeg: Option<&[u8]>) -> Option<Message> {
+    match (info.state, jpeg) {
+        (PictureState::Ok, Some(jpeg)) => Some(picture_frame(info.seq, jpeg)),
+        (PictureState::Ok, None) => None,
+        (state, _) => {
+            encode(&Out::Picture { seq: info.seq, state: state.as_str() }).map(|text| Message::Text(text.into()))
+        }
+    }
 }
 
 fn status_message(snapshot: &StatusSnapshot) -> Option<String> {
@@ -360,7 +385,14 @@ where
     W: Sink<Message> + Unpin,
 {
     let Some(text) = text else { return true };
-    matches!(tokio::time::timeout(SEND_TIMEOUT, write.send(Message::Text(text.into()))).await, Ok(Ok(())))
+    send_message(write, Message::Text(text.into())).await
+}
+
+async fn send_message<W>(write: &mut W, message: Message) -> bool
+where
+    W: Sink<Message> + Unpin,
+{
+    matches!(tokio::time::timeout(SEND_TIMEOUT, write.send(message)).await, Ok(Ok(())))
 }
 
 async fn session(
@@ -424,6 +456,11 @@ where
     let mut status_rx = hub.watch_status();
     let mut code_rx = hub.watch_code();
     let mut key_rx = hub.watch_key();
+    let mut picture_rx = hub.watch_picture();
+    // The picture the relay has, by sequence number. Nothing is sent while no
+    // phone on the relay is an operator, and a phone that joins later gets the
+    // current picture because this is reset when the last one leaves.
+    let mut picture_sent: Option<u64> = None;
     // The hello carries the key as it is now, so a change after this one is seen.
     key_rx.borrow_and_update();
     let hello = encode(&Out::Hello { host: &target.host, token: &target.token, key_hash: &key_hash });
@@ -459,6 +496,21 @@ where
         }};
     }
 
+    macro_rules! push_picture {
+        () => {
+            if hub.relay_operators() == 0 {
+                picture_sent = None;
+            } else if let Some((info, jpeg)) = hub.picture().filter(|(info, _)| picture_sent != Some(info.seq)) {
+                picture_sent = Some(info.seq);
+                if let Some(message) = picture_message(info, jpeg.as_deref().map(Vec::as_slice)) {
+                    if !send_message(write, message).await {
+                        return End::Lost { ready, error: DROPPED };
+                    }
+                }
+            }
+        };
+    }
+
     loop {
         tokio::select! {
             biased;
@@ -474,6 +526,10 @@ where
                         });
                         let text = status_message(&status_rx.borrow_and_update());
                         send_or_lost!(text);
+                        // A new link knows no picture yet.
+                        picture_sent = None;
+                        picture_rx.borrow_and_update();
+                        push_picture!();
                         let code = code_rx.borrow_and_update().clone();
                         if code.is_some() {
                             ask_relay!(None);
@@ -506,6 +562,9 @@ where
                     }
                     Some(In::Clients { preacher, operator }) => {
                         hub.set_relay_clients(ClientCounts { preacher, operator });
+                        if ready {
+                            push_picture!();
+                        }
                     }
                     Some(In::Pong | In::Unknown) | None => {}
                 },
@@ -520,6 +579,10 @@ where
             Ok(()) = status_rx.changed(), if ready => {
                 let text = status_message(&status_rx.borrow_and_update());
                 send_or_lost!(text);
+            }
+            Ok(()) = picture_rx.changed(), if ready => {
+                picture_rx.borrow_and_update();
+                push_picture!();
             }
             Ok(()) = code_rx.changed(), if ready => {
                 let code = code_rx.borrow_and_update().clone();
@@ -560,7 +623,7 @@ where
 mod tests {
     use super::*;
     use crate::command::{CommandSink, Source};
-    use crate::hub::{Notice, Notify};
+    use crate::hub::{Notice, Notify, PictureUpdate};
     use crate::status::new_shared_status;
     use std::sync::Mutex;
     use tokio::net::TcpListener;
@@ -706,6 +769,26 @@ mod tests {
         }
     }
 
+    /// The next message of any kind, binary included.
+    async fn next_any(ws: &mut Ws) -> Message {
+        loop {
+            let message = tokio::time::timeout(Duration::from_secs(5), ws.next())
+                .await
+                .expect("a message in time")
+                .expect("open")
+                .expect("no error");
+            if matches!(message, Message::Text(_) | Message::Binary(_)) {
+                return message;
+            }
+        }
+    }
+
+    /// The seq and JPEG in a picture message.
+    fn picture_in(message: &Message) -> (u64, Vec<u8>) {
+        let Message::Binary(bytes) = message else { panic!("not a picture: {message:?}") };
+        (u64::from_be_bytes(bytes[..8].try_into().unwrap()), bytes[8..].to_vec())
+    }
+
     /// The next message that passes `want`, skipping the rest.
     async fn next_until(ws: &mut Ws, want: impl Fn(&Value) -> bool) -> Value {
         loop {
@@ -847,6 +930,62 @@ mod tests {
         // Retiring it tells the relay to forget it.
         hub.retire_code();
         assert_eq!(next_json(&mut ws).await, json!({ "type": "code", "code": null }));
+        link.stop().await;
+    }
+
+    #[test]
+    fn a_picture_goes_as_one_binary_message_and_a_missing_one_as_text() {
+        let frame = picture_message(PictureInfo { seq: 258, state: PictureState::Ok }, Some(&[0xFF, 0xD8, 1])).unwrap();
+        assert_eq!(picture_in(&frame), (258, vec![0xFF, 0xD8, 1]));
+        let Message::Binary(bytes) = &frame else { unreachable!() };
+        assert_eq!(&bytes[..8], &[0, 0, 0, 0, 0, 0, 1, 2]);
+        let closed = picture_message(PictureInfo { seq: 9, state: PictureState::Closed }, None).unwrap();
+        let Message::Text(text) = closed else { panic!("closed is text") };
+        assert_eq!(serde_json::from_str::<Value>(text.as_str()).unwrap(), json!({ "type": "picture", "seq": 9, "state": "closed" }));
+        assert!(picture_message(PictureInfo { seq: 1, state: PictureState::Ok }, None).is_none());
+    }
+
+    #[tokio::test]
+    async fn pictures_go_to_the_relay_only_while_an_operator_phone_is_on_it() {
+        let (hub, _, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_relay(hub.clone(), &base).unwrap();
+        let mut ws = connected(&listener, &hub).await;
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+        until("connected", || matches!(hub.relay_state(), RelayState::Connected { .. })).await;
+
+        // Nobody on the relay: the picture stays in Hark. The status after it
+        // is the next thing on the wire, so the picture was not sent.
+        hub.set_picture(PictureUpdate::Frame(vec![1, 1, 1]));
+        hub.status.send_modify(|s| s.blanked = true);
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+
+        // A preacher alone does not get one either.
+        say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 0 })).await;
+        until("the preacher", || hub.clients().preacher == 1).await;
+        hub.status.send_modify(|s| s.blanked = false);
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+
+        // An operator joins and gets the picture Hark already has.
+        say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 1 })).await;
+        assert_eq!(picture_in(&next_any(&mut ws).await), (1, vec![1, 1, 1]));
+
+        // A new picture goes out once, and a state with no picture as text.
+        hub.set_picture(PictureUpdate::Frame(vec![2, 2]));
+        assert_eq!(picture_in(&next_any(&mut ws).await), (2, vec![2, 2]));
+        hub.set_picture(PictureUpdate::Closed);
+        let Message::Text(text) = next_any(&mut ws).await else { panic!("closed is text") };
+        assert_eq!(serde_json::from_str::<Value>(text.as_str()).unwrap(), json!({ "type": "picture", "seq": 3, "state": "closed" }));
+
+        // The operator leaves. Later pictures stay home, and when one comes
+        // back the next picture is sent again even if it was seen before.
+        say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 0 })).await;
+        until("the operator to leave", || hub.clients().operator == 0).await;
+        hub.set_picture(PictureUpdate::Frame(vec![4]));
+        hub.status.send_modify(|s| s.blanked = true);
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+        say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 2 })).await;
+        assert_eq!(picture_in(&next_any(&mut ws).await), (4, vec![4]));
         link.stop().await;
     }
 
