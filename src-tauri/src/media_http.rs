@@ -8,6 +8,9 @@
 //! It lets through no more than `asset:` does: every path must pass the same
 //! asset scope check, and `..` is refused. A random token in every URL keeps
 //! other local programs and web pages from reading through it.
+//!
+//! Like `asset:`, it lets Hark's own pages read the pixels of what it sends
+//! (CORS), which Pick from slide needs to read a video's colour.
 
 use std::io::{ErrorKind, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener as StdListener};
@@ -113,7 +116,29 @@ fn router(token: &str, allowed: Allowed) -> Router {
     Router::new().fallback(handle).with_state(shared)
 }
 
+/// The page origins allowed to read what the server sends: Hark's own
+/// windows, and the dev server in a debug build.
+fn readable_by(origin: &str) -> bool {
+    origin == "tauri://localhost" || (cfg!(debug_assertions) && origin == "http://localhost:3000")
+}
+
 async fn handle(State(shared): State<Arc<Shared>>, req: Request) -> Response<Body> {
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|o| o.to_str().is_ok_and(readable_by))
+        .cloned();
+    let mut res = respond(&shared, req).await;
+    res.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Origin"));
+    if let Some(origin) = origin {
+        res.headers_mut()
+            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    res
+}
+
+async fn respond(shared: &Shared, req: Request) -> Response<Body> {
     let method = req.method().clone();
     if method != Method::GET && method != Method::HEAD {
         return status(StatusCode::METHOD_NOT_ALLOWED);
@@ -352,7 +377,28 @@ mod tests {
         assert_eq!(whole.status(), 200);
         assert_eq!(whole.headers()["content-type"], "video/mp4");
         assert_eq!(whole.headers()["accept-ranges"], "bytes");
+        assert!(whole.headers().get("access-control-allow-origin").is_none());
         assert_eq!(whole.bytes().await.unwrap().as_ref(), &bytes[..]);
+
+        // Hark's own window may read the pixels; another page may not.
+        let ours = client
+            .get(url(&base, &clip))
+            .header("Origin", "tauri://localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            ours.headers()["access-control-allow-origin"],
+            "tauri://localhost"
+        );
+        assert_eq!(ours.headers()["vary"], "Origin");
+        let theirs = client
+            .get(url(&base, &clip))
+            .header("Origin", "https://example.com")
+            .send()
+            .await
+            .unwrap();
+        assert!(theirs.headers().get("access-control-allow-origin").is_none());
 
         let part = client
             .get(url(&base, &clip))
