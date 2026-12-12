@@ -9,6 +9,7 @@ use tokio::sync::watch;
 use crate::command::{allowed, ByRole, CommandSink, RemoteCommand, Role, Source};
 use crate::error::CommandError;
 use crate::pairing::{Attempt, CodeInfo, CodeStore};
+use crate::search::{clean_query, SearchKind, Searcher};
 use crate::status::{SharedStatus, StatusSnapshot};
 
 /// Whether the server may still act on requests. Graceful shutdown lets
@@ -34,6 +35,10 @@ impl Gate {
         open.then(act)
     }
 }
+
+/// How many lookups may run at once. Each one is a few milliseconds, so more
+/// than this means a phone is flooding, not typing.
+const SEARCHES_AT_ONCE: usize = 4;
 
 /// How a phone reached Hark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +172,10 @@ pub struct Hub {
     /// The relay host id and token. They change every time the relay starts,
     /// because the relay closes a host id for good when Hark says bye.
     relay_id: Mutex<(String, String)>,
+    /// Where Search looks things up. `None` in a build with no databases.
+    searcher: Option<Searcher>,
+    /// Lookups running now. A phone typing fast can't queue more than a few.
+    searching: Arc<tokio::sync::Semaphore>,
     /// Tests wait on it for a request to get past the key check.
     #[cfg(test)]
     pub(crate) admitted: tokio::sync::Notify,
@@ -178,6 +187,7 @@ impl Hub {
         sink: Arc<dyn CommandSink>,
         status: SharedStatus,
         notify: Notify,
+        searcher: Option<Searcher>,
     ) -> Arc<Self> {
         Arc::new(Self {
             sink,
@@ -191,6 +201,8 @@ impl Hub {
             notify,
             stopped: watch::channel(false).0,
             relay_id: Mutex::new((uuid::Uuid::new_v4().simple().to_string(), new_key())),
+            searcher,
+            searching: Arc::new(tokio::sync::Semaphore::new(SEARCHES_AT_ONCE)),
             #[cfg(test)]
             admitted: tokio::sync::Notify::new(),
         })
@@ -470,6 +482,67 @@ impl Hub {
         }
     }
 
+    /// Search songs or the Bible for an operator phone or a script. A preacher
+    /// is refused, because Search leads to Preview and the room.
+    pub async fn search(self: &Arc<Self>, role: Option<Role>, kind: &str, query: &str) -> Reply {
+        if role == Some(Role::Preacher) {
+            log::info!("Search (preacher) refused");
+            return Reply::new(403, json!({ "success": false, "error": "not_allowed" }));
+        }
+        if self.gate.run(|| ()).is_none() {
+            return Reply::off();
+        }
+        let Some(kind) = SearchKind::parse(kind) else {
+            return Reply::new(400, json!({ "error": "bad_kind" }));
+        };
+        let Some(searcher) = self.searcher.clone() else {
+            return Reply::new(503, json!({ "error": "search_unavailable" }));
+        };
+        let query = clean_query(query).to_string();
+        if query.is_empty() {
+            return Reply::new(200, empty_found(kind, &query));
+        }
+        let Ok(permit) = self.searching.clone().try_acquire_owned() else {
+            return Reply::new(429, json!({ "error": "busy" }));
+        };
+        let started = Instant::now();
+        let looked = {
+            let query = query.clone();
+            tokio::task::spawn_blocking(move || {
+                let found = searcher.0.search(kind, &query);
+                drop(permit);
+                found
+            })
+            .await
+        };
+        // Remote may have been turned off while the lookup ran.
+        if self.gate.run(|| ()).is_none() {
+            return Reply::off();
+        }
+        match looked {
+            Ok(Ok(found)) => {
+                log::debug!(
+                    "Search {} found {} in {} ms",
+                    kind.as_str(),
+                    found.results.len(),
+                    started.elapsed().as_millis()
+                );
+                let mut body = json!(found);
+                body["kind"] = json!(kind.as_str());
+                body["query"] = json!(query);
+                Reply::new(200, body)
+            }
+            Ok(Err(e)) => {
+                log::warn!("Search {} failed: {e}", kind.as_str());
+                Reply::new(500, json!({ "error": "search_failed" }))
+            }
+            Err(e) => {
+                log::warn!("Search {} did not finish: {e}", kind.as_str());
+                Reply::new(500, json!({ "error": "search_failed" }))
+            }
+        }
+    }
+
     /// A phone tries a code. `address` is the phone's address, for the limits.
     /// The code says which role the phone gets, and the reply names it.
     pub fn pair(&self, code: &str, address: &str, via: Via) -> Reply {
@@ -508,6 +581,10 @@ impl Hub {
             }
         }
     }
+}
+
+fn empty_found(kind: SearchKind, query: &str) -> Value {
+    json!({ "kind": kind.as_str(), "query": query, "results": [], "next": [] })
 }
 
 /// One open event stream with a role, counted as a connected phone.
@@ -578,7 +655,7 @@ mod tests {
         let notices = Arc::new(Mutex::new(Vec::new()));
         let seen = notices.clone();
         let notify: Notify = Arc::new(move |n| seen.lock().unwrap().push(n));
-        (Hub::new("k".repeat(64), sink.clone(), new_shared_status(), notify), sink, notices)
+        (Hub::new("k".repeat(64), sink.clone(), new_shared_status(), notify, None), sink, notices)
     }
 
     fn allow(hub: &Hub, policy: Policy) {
@@ -895,6 +972,60 @@ mod tests {
             sha256_hex("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    /// Holds each lookup until the test lets it go.
+    struct Parked {
+        started: tokio::sync::mpsc::UnboundedSender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl crate::search::SearchProvider for Parked {
+        fn search(
+            &self,
+            _: SearchKind,
+            _: &str,
+        ) -> Result<crate::search::Found, crate::search::SearchError> {
+            self.started.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            Ok(crate::search::Found::default())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_few_lookups_run_at_once_and_the_rest_are_told_to_wait() {
+        let (started, mut running) = tokio::sync::mpsc::unbounded_channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let provider = Arc::new(Parked { started, release: Mutex::new(wait) });
+        let sink = Arc::new(Log::default());
+        let hub = Hub::new(
+            "k".repeat(64),
+            sink,
+            new_shared_status(),
+            Arc::new(|_| {}),
+            Some(Searcher(provider)),
+        );
+        let mut held = Vec::new();
+        for n in 0..SEARCHES_AT_ONCE {
+            let hub = hub.clone();
+            held.push(tokio::spawn(async move { hub.search(Some(Role::Operator), "songs", &format!("q{n}")).await }));
+            running.recv().await.unwrap();
+        }
+        let refused = hub.search(Some(Role::Operator), "songs", "one more").await;
+        assert_eq!((refused.status, refused.body), (429, json!({ "error": "busy" })));
+        // Typing a blank query, or the wrong kind, never takes a place.
+        assert_eq!(hub.search(Some(Role::Operator), "songs", "  ").await.status, 200);
+        assert_eq!(hub.search(Some(Role::Operator), "hymns", "x").await.status, 400);
+
+        for _ in 0..SEARCHES_AT_ONCE {
+            release.send(()).unwrap();
+        }
+        for h in held {
+            assert_eq!(h.await.unwrap().status, 200);
+        }
+        // A place is free again.
+        release.send(()).unwrap();
+        assert_eq!(hub.search(Some(Role::Operator), "songs", "again").await.status, 200);
     }
 
     #[test]

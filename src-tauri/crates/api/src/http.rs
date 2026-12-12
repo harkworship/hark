@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, State as AxumState},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Query, State as AxumState},
     http::{request::Parts, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -20,6 +20,7 @@ use serde_json::json;
 use crate::command::{ByRole, CommandSink, RemoteCommand, Role};
 use crate::error::CommandError;
 use crate::hub::{Hub, Notify, Reply, Via};
+use crate::search::Searcher;
 use crate::status::SharedStatus;
 
 /// The header that carries the key on every call except pairing and health.
@@ -40,6 +41,8 @@ pub struct HttpConfig {
     /// phone page, the health check and pairing need no key. An empty key lets
     /// nobody in. The preacher's key is made when the server starts.
     pub key: String,
+    /// Where Search looks things up. Without one, Search answers 503.
+    pub search: Option<Searcher>,
 }
 
 impl Default for HttpConfig {
@@ -48,6 +51,7 @@ impl Default for HttpConfig {
             port: 8080,
             host: "0.0.0.0".into(),
             key: String::new(),
+            search: None,
         }
     }
 }
@@ -111,7 +115,7 @@ where
         .parse()
         .map_err(|e| CommandError::Server(format!("Invalid bind address: {e}")))?;
 
-    let hub = Hub::new(config.key, sink, status, notify);
+    let hub = Hub::new(config.key, sink, status, notify, config.search);
 
     let app = Router::new()
         .route("/", get(remote_page_handler))
@@ -120,6 +124,7 @@ where
         .route("/api/v1/status", get(status_handler))
         .route("/api/v1/events", get(events_handler))
         .route("/api/v1/control", post(control_handler))
+        .route("/api/v1/search", get(search_handler))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(hub.clone());
 
@@ -265,6 +270,24 @@ async fn control_handler(
     respond(hub.control(auth.role, &command))
 }
 
+#[derive(Deserialize)]
+struct SearchParams {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    q: String,
+}
+
+/// Find songs, hymns or verses for an operator phone or a script. The lookup
+/// runs off the async runtime, inside the hub.
+async fn search_handler(
+    AxumState(hub): AxumState<Arc<Hub>>,
+    auth: Authed,
+    Query(params): Query<SearchParams>,
+) -> Response {
+    respond(hub.search(auth.role, &params.kind, &params.q).await)
+}
+
 /// What one open event stream keeps between events.
 struct Stream {
     role: Role,
@@ -335,6 +358,7 @@ mod tests {
     use super::*;
     use crate::command::{Policy, Source};
     use crate::hub::{ClientCounts, Notice};
+    use crate::search::{Found, Hit, HitKind, SearchError, SearchKind, SearchProvider, QUERY_MAX};
     use crate::status::{new_shared_status, push_status, Item, StatusSnapshot};
     use std::fmt::Write as _;
     use std::sync::Mutex;
@@ -365,7 +389,45 @@ mod tests {
     const KEY: &str = "0123456789abcdef0123456789abcdef";
 
     fn local_config(port: u16) -> HttpConfig {
-        HttpConfig { port, host: "127.0.0.1".into(), key: KEY.into() }
+        HttpConfig { port, host: "127.0.0.1".into(), key: KEY.into(), search: None }
+    }
+
+    /// Answers every search with one song and remembers what it was asked.
+    struct MockSearch {
+        asked: Mutex<Vec<(SearchKind, String)>>,
+        fail: bool,
+    }
+
+    impl SearchProvider for MockSearch {
+        fn search(&self, kind: SearchKind, query: &str) -> Result<Found, SearchError> {
+            self.asked.lock().unwrap().push((kind, query.to_string()));
+            if self.fail {
+                return Err(SearchError("database is locked".into()));
+            }
+            Ok(Found {
+                results: vec![Hit {
+                    id: "sda:100".into(),
+                    kind: HitKind::Hymn,
+                    title: "Great Is Thy Faithfulness".into(),
+                    detail: "SDA Hymnal 100".into(),
+                    text: None,
+                }],
+                ..Found::default()
+            })
+        }
+    }
+
+    async fn start_searching(search: Arc<MockSearch>) -> HttpStartResult {
+        let config = HttpConfig { search: Some(Searcher(search)), ..local_config(0) };
+        let result = start_http_server(config, Arc::new(MockSink::new()), new_shared_status(), quiet())
+            .await
+            .expect("should bind");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        result
+    }
+
+    fn mock_search(fail: bool) -> Arc<MockSearch> {
+        Arc::new(MockSearch { asked: Mutex::new(Vec::new()), fail })
     }
 
     fn quiet() -> Notify {
@@ -599,6 +661,93 @@ mod tests {
         let low = request(port, "POST", "/api/v1/control", Some(r#"{"command":"show"}"#), &[("X-Hark-Key", KEY), ("X-Hark-Role", "preacher")]).await;
         assert!(low.starts_with("HTTP/1.1 403 "), "an operator key acting as a preacher has a preacher's rights: {low}");
         assert_eq!(*sink.commands.lock().unwrap(), [("remote:show".to_string(), Source::Api)]);
+    }
+
+    #[tokio::test]
+    async fn search_answers_an_operator_and_a_script() {
+        let search = mock_search(false);
+        let result = start_searching(search.clone()).await;
+        let port = result.bound_port;
+
+        let script = raw_http_request(port, "GET", "/api/v1/search?kind=songs&q=100", None).await;
+        assert!(script.contains("200 OK"), "Expected 200, got: {script}");
+        assert!(script.contains("\"title\":\"Great Is Thy Faithfulness\""));
+        assert!(script.contains("\"kind\":\"songs\"") && script.contains("\"query\":\"100\""));
+
+        let headers = [("X-Hark-Key", KEY), ("X-Hark-Role", "operator")];
+        let operator = request(port, "GET", "/api/v1/search?kind=bible&q=John%203%3A16", None, &headers).await;
+        assert!(operator.contains("200 OK"), "Expected 200, got: {operator}");
+        assert_eq!(
+            *search.asked.lock().unwrap(),
+            vec![(SearchKind::Songs, "100".to_string()), (SearchKind::Bible, "John 3:16".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn search_refuses_a_preacher_and_never_looks() {
+        let search = mock_search(false);
+        let result = start_searching(search.clone()).await;
+        let headers = [("X-Hark-Key", KEY), ("X-Hark-Role", "preacher")];
+        let resp = request(result.bound_port, "GET", "/api/v1/search?kind=songs&q=amazing", None, &headers).await;
+        assert!(resp.contains("403"), "Expected 403, got: {resp}");
+        assert!(resp.contains("\"error\":\"not_allowed\""));
+        assert!(search.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_needs_the_key() {
+        let search = mock_search(false);
+        let result = start_searching(search.clone()).await;
+        let port = result.bound_port;
+        let none = request(port, "GET", "/api/v1/search?kind=songs&q=a", None, &[]).await;
+        assert!(none.contains("401"), "Expected 401, got: {none}");
+        let wrong = request(port, "GET", "/api/v1/search?kind=songs&q=a", None, &[("X-Hark-Key", "nope")]).await;
+        assert!(wrong.contains("401"), "Expected 401, got: {wrong}");
+        assert!(search.asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_cuts_a_long_query_and_skips_an_empty_one() {
+        let search = mock_search(false);
+        let result = start_searching(search.clone()).await;
+        let port = result.bound_port;
+
+        let long = "a".repeat(QUERY_MAX * 5);
+        let resp = raw_http_request(port, "GET", &format!("/api/v1/search?kind=songs&q=%20{long}"), None).await;
+        assert!(resp.contains("200 OK"), "Expected 200, got: {resp}");
+        let blank = raw_http_request(port, "GET", "/api/v1/search?kind=songs&q=%20%20", None).await;
+        assert!(blank.contains("200 OK") && blank.contains("\"results\":[]"), "got: {blank}");
+        let missing = raw_http_request(port, "GET", "/api/v1/search?kind=bible", None).await;
+        assert!(missing.contains("\"results\":[]"), "got: {missing}");
+
+        let asked = search.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1, "an empty query is answered without a lookup");
+        assert_eq!(asked[0].1.chars().count(), QUERY_MAX);
+    }
+
+    #[tokio::test]
+    async fn search_refuses_a_kind_it_does_not_know() {
+        let result = start_searching(mock_search(false)).await;
+        let port = result.bound_port;
+        for path in ["/api/v1/search?q=a", "/api/v1/search?kind=hymns&q=a", "/api/v1/search?kind=&q=a"] {
+            let resp = raw_http_request(port, "GET", path, None).await;
+            assert!(resp.contains("400") && resp.contains("bad_kind"), "{path}: {resp}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_lookup_says_so_without_the_reason() {
+        let result = start_searching(mock_search(true)).await;
+        let resp = raw_http_request(result.bound_port, "GET", "/api/v1/search?kind=songs&q=amazing", None).await;
+        assert!(resp.contains("500") && resp.contains("search_failed"), "got: {resp}");
+        assert!(!resp.contains("locked"), "the reason belongs in the log: {resp}");
+    }
+
+    #[tokio::test]
+    async fn search_without_a_provider_says_unavailable() {
+        let result = start(Arc::new(MockSink::new()), new_shared_status()).await;
+        let resp = raw_http_request(result.bound_port, "GET", "/api/v1/search?kind=songs&q=a", None).await;
+        assert!(resp.contains("503") && resp.contains("search_unavailable"), "got: {resp}");
     }
 
     #[tokio::test]

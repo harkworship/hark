@@ -12,6 +12,7 @@ pub mod notes;
 pub mod pptx;
 pub mod presentations;
 pub mod remote;
+pub mod remote_search;
 pub mod saved_data;
 pub mod song_detection;
 pub mod songs;

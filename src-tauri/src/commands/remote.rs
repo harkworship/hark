@@ -7,8 +7,10 @@ use hark_api::{
     CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
     OscHandle, RelayHandle, RelayState, Role, SharedStatus, Source, StatusSnapshot, new_key,
     new_shared_status, push_status, relay_base, relay_link, start_http_server, start_osc_listener,
-    start_relay as open_relay,
+    start_relay as open_relay, Searcher,
 };
+
+use super::remote_search::AppSearch;
 
 /// Which server a remote command came through.
 #[derive(Clone, Copy, serde::Serialize)]
@@ -259,6 +261,7 @@ pub async fn start_http(
         port: port.unwrap_or(8080),
         host: "0.0.0.0".into(),
         key: new_key(),
+        search: Some(Searcher(Arc::new(AppSearch { app: app.clone() }))),
     };
 
     let notify: Notify = {

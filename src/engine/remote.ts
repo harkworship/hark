@@ -19,6 +19,8 @@ import {
   type RemoteServers,
   type RemoteSource,
 } from "@/stores/remote-store"
+import { chapterOf } from "@/search/data"
+import { sendSong, sendVerses } from "@/search/actions"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
@@ -58,6 +60,39 @@ function unlessBlanked(act: () => void): Refusal {
   if (isBlanked(broadcast())) return BLANKED
   act()
   return null
+}
+
+/** A song from the phone's Search: "<hymnal>:<id>". */
+function songOfId(raw: unknown) {
+  const [hymnalSlug, id] =
+    typeof raw === "string" ? (raw.split(/:(?=[^:]*$)/) as [string, string?]) : []
+  const number = /^\d+$/.test(id ?? "") ? Number(id) : NaN
+  if (!hymnalSlug || Number.isNaN(number)) return null
+  return { id: number, hymnalSlug, number: null, title: "", collection: "" }
+}
+
+/** A verse or a run of verses: "<translation>:<book>:<chapter>:<verse>" or "...:<from>-<to>". */
+function verseOfId(raw: unknown) {
+  const m = typeof raw === "string" ? /^(\d+):(\d+):(\d+):(\d+)(?:-(\d+))?$/.exec(raw) : null
+  if (!m) return null
+  const [translationId, book, chapter, from] = [m[1], m[2], m[3], m[4]].map(Number) as [
+    number,
+    number,
+    number,
+    number,
+  ]
+  return { translationId, book, chapter, from, to: m[5] === undefined ? from : Number(m[5]) }
+}
+
+async function cueVerse(place: NonNullable<ReturnType<typeof verseOfId>>) {
+  const verses = (await chapterOf(place.translationId, place.book, place.chapter)).filter(
+    (v) => v.verse >= place.from && v.verse <= place.to,
+  )
+  if (verses.length === 0) {
+    island.notify({ tone: "error", title: "Couldn't open that verse" })
+  } else if (!isBlanked(broadcast())) {
+    sendVerses(verses)
+  }
 }
 
 const PREVIEW_MOVED = "Preview changed. Check it and press Show again."
@@ -124,6 +159,21 @@ const commands: Record<string, (p: Record<string, unknown>, source?: RemoteSourc
     const id = typeof p.id === "string" ? p.id : ""
     if (!useScheduleStore.getState().items.some((i) => i.id === id)) return "Not in the schedule"
     scheduleActions.selectItem(id)
+    return null
+  },
+  cue_song: (p) => {
+    if (isBlanked(broadcast())) return BLANKED
+    const hit = songOfId(p.id)
+    if (!hit) return "Not a song Hark knows"
+    // Blank may go on while the song loads. Then it is left where it is.
+    void sendSong(hit, undefined, () => !isBlanked(broadcast()))
+    return null
+  },
+  cue_verse: (p) => {
+    if (isBlanked(broadcast())) return BLANKED
+    const place = verseOfId(p.id)
+    if (!place) return "Not a verse Hark knows"
+    void cueVerse(place)
     return null
   },
   preview_heard: (p) =>

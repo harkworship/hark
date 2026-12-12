@@ -1258,7 +1258,116 @@ describe("remote v2", () => {
     expect(lastLog()).toMatchObject({ command: "next", outcome: "refused" })
     send("cue_item", '{"id":"x"}')
     expect(lastLog()).toMatchObject({ command: "cue_item", outcome: "refused" })
+    send("cue_song", '{"id":"sda:1"}')
+    expect(lastLog()).toMatchObject({
+      command: "cue_song",
+      outcome: "refused",
+      reason: "Screen is blanked",
+    })
+    send("cue_verse", '{"id":"1:43:3:16"}')
+    expect(lastLog()).toMatchObject({
+      command: "cue_verse",
+      outcome: "refused",
+      reason: "Screen is blanked",
+    })
+    expect(calls("get_song")).toHaveLength(0)
+    expect(calls("get_chapter")).toHaveLength(0)
     expect(useBroadcastStore.getState().program).toBeNull()
+    stop()
+  })
+
+  /** Answer what a cue loads, on top of what `running` already answers. */
+  function loads(answers: Record<string, unknown>) {
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, args: unknown) =>
+      cmd in answers ? Promise.resolve(answers[cmd]) : base(cmd, args),
+    )
+  }
+
+  const HYMN = {
+    id: 108,
+    number: 108,
+    title: "Amazing Grace",
+    collection: "SDA Hymnal",
+    hymnalSlug: "sda",
+    sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace" }],
+  }
+
+  it("puts a song from Search in Preview and never on the screen", async () => {
+    const { stop, send } = await running()
+    loads({ get_song: HYMN, list_hymnals: [] })
+    send("cue_song", '{"id":"sda:108"}', "operator")
+    expect(lastLog()).toMatchObject({ command: "cue_song", outcome: "done", source: "operator" })
+    await flush()
+    expect(calls("get_song")[0]![1]).toEqual({ hymnal: "sda", id: 108 })
+    expect(useBroadcastStore.getState().preview).not.toBeNull()
+    expect(useBroadcastStore.getState().program).toBeNull()
+    stop()
+  })
+
+  it("puts a verse and a run of verses from Search in Preview", async () => {
+    const { stop, send } = await running()
+    const at = (verse: number) => ({
+      id: verse,
+      translation_id: 1,
+      book_number: 43,
+      book_name: "John",
+      book_abbreviation: "Joh",
+      chapter: 7,
+      verse,
+      text: `verse ${verse}`,
+    })
+    loads({ get_chapter: [at(16), at(17), at(18)] })
+    send("cue_verse", '{"id":"1:43:7:17"}', "operator")
+    expect(lastLog()).toMatchObject({ command: "cue_verse", outcome: "done" })
+    await flush()
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 7:17\b/)
+    send("cue_verse", '{"id":"1:43:7:16-18"}', "operator")
+    await flush()
+    expect(useBroadcastStore.getState().preview?.reference).toMatch(/^John 7:16–18\b/)
+    expect(useBroadcastStore.getState().program).toBeNull()
+    stop()
+  })
+
+  it("refuses an id that is not a song or a verse and says so when one can't be opened", async () => {
+    const { stop, send } = await running()
+    send("cue_song", '{"id":"nonsense"}')
+    expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not a song Hark knows" })
+    send("cue_song", "{}")
+    expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not a song Hark knows" })
+    send("cue_verse", '{"id":"john 3:16"}')
+    expect(lastLog()).toMatchObject({ outcome: "refused", reason: "Not a verse Hark knows" })
+    expect(calls("get_song")).toHaveLength(0)
+
+    // A song that won't load tells the operator on the island and leaves Preview alone.
+    loads({ get_song: null, list_hymnals: [] })
+    send("cue_song", '{"id":"sda:999"}')
+    await flush()
+    expect(JSON.stringify(island.get())).toContain("Couldn't open that song")
+    // So does a verse whose chapter is not there.
+    loads({ get_chapter: [] })
+    send("cue_verse", '{"id":"1:43:9:9"}')
+    await flush()
+    expect(JSON.stringify(island.get())).toContain("Couldn't open that verse")
+    expect(useBroadcastStore.getState().preview).toBeNull()
+    stop()
+  })
+
+  it("leaves Preview alone when Blank goes on while a song is still loading", async () => {
+    const { stop, send } = await running()
+    let release: (song: unknown) => void = () => {}
+    loads({ list_hymnals: [] })
+    const base = mockInvoke.getMockImplementation()!
+    mockInvoke.mockImplementation((cmd: string, args: unknown) =>
+      cmd === "get_song" ? new Promise((r) => (release = r)) : base(cmd, args),
+    )
+    send("cue_song", '{"id":"sda:108"}')
+    await flush()
+    useBroadcastStore.setState({ program: verse("John 3:16") })
+    send("blank", '{"value":true}')
+    release(HYMN)
+    await flush()
+    expect(useBroadcastStore.getState().preview).toBeNull()
     stop()
   })
 

@@ -59,6 +59,20 @@ function connectHark(host, token, keyHash, preacherKeyHash) {
     if (m.type === "control") {
       ws.send(JSON.stringify({ type: "reply", id: m.id, status: 200, body: { success: true } }))
     }
+    if (m.type === "search") {
+      // Like the real Hark: a preacher is refused, anyone else gets the lookup echoed.
+      const refused = m.role === "preacher"
+      ws.send(
+        JSON.stringify({
+          type: "reply",
+          id: m.id,
+          status: refused ? 403 : 200,
+          body: refused
+            ? { success: false, error: "not_allowed" }
+            : { kind: m.kind, query: m.q, results: [], next: [] },
+        }),
+      )
+    }
   })
   // Like the real Hark, ping now and then so the relay sees the link is alive.
   ws.addEventListener("open", () => {
@@ -438,6 +452,44 @@ async function main() {
     { ...hdr(), "x-hark-key": "1".repeat(64) },
   )
   check("control wrong key -> 401", s === 401)
+
+  // search: the relay carries it to Hark and Hark's answer comes back as it is.
+  const find = (query, headers = hdr()) =>
+    fetch(BASE + "/api/v1/search?" + new URLSearchParams(query), { headers }).then(async (x) => [
+      x.status,
+      await x.json().catch(() => null),
+    ])
+  ;[s, b] = await find({ kind: "songs", q: "amazing grace" })
+  check("search round trip", s === 200 && b.kind === "songs" && b.query === "amazing grace")
+  const sea = got.findLast((m) => m.type === "search")
+  check(
+    "Hark saw search with role, kind, query and key",
+    sea?.role === null &&
+      sea.kind === "songs" &&
+      sea.q === "amazing grace" &&
+      sea.key_hash === sha(KEY),
+    JSON.stringify(sea),
+  )
+  ;[s, b] = await find({ kind: "bible", q: "john 3:16" }, hdr({ "x-hark-role": "operator" }))
+  check("search as operator", s === 200 && b.kind === "bible")
+  ;[s, b] = await find({ kind: "songs", q: "100" }, hdr({ "x-hark-role": "preacher" }))
+  check("search as preacher -> Hark's 403", s === 403 && b.error === "not_allowed")
+  ;[s, b] = await find({ kind: "songs", q: "x".repeat(5000) })
+  check(
+    "a long query is cut on the way",
+    s === 200 && b.query.length === 200,
+    String(b?.query?.length),
+  )
+  ;[s, b] = await find({ kind: "k".repeat(100), q: "x" })
+  check("a long kind is cut on the way", s === 200 && b.kind.length === 16)
+  ;[s, b] = await find({ kind: "songs", q: "x" }, { ...hdr(), "x-hark-key": "1".repeat(64) })
+  check("search wrong key -> 401", s === 401)
+  ;[s, b] = await find({ kind: "songs", q: "x" }, { "x-hark-host": H })
+  check("search with no key -> 401", s === 401)
+  ;[s, b] = await find({ kind: "songs", q: "x" }, hdr({ "x-hark-role": "admin" }))
+  check("search with a role that is not one -> 400", s === 400 && b.error === "wrong_role")
+  ;[s, b] = await post("/api/v1/search", {}, hdr())
+  check("search must be a GET -> 405", s === 405)
 
   // A role that is there but not ours is refused, as on the LAN. No role is operator.
   for (const role of ["admin", "Operator", ""]) {

@@ -26,6 +26,11 @@ pub enum RemoteCommand {
     PreviewHeard(String),
     /// A heard card id to put on screen.
     ShowHeard(String),
+    /// A song from Search, as `<hymnal>:<id>`, to put in Preview.
+    CueSong(String),
+    /// A verse from Search, as `<translation>:<book>:<chapter>:<verse>`, to
+    /// put in Preview.
+    CueVerse(String),
 }
 
 /// Where a command came from, for the command log and the frontend.
@@ -173,6 +178,8 @@ impl RemoteCommand {
                 ("remote:preview_heard", serde_json::json!({ "id": id }).to_string())
             }
             Self::ShowHeard(id) => ("remote:show_heard", serde_json::json!({ "id": id }).to_string()),
+            Self::CueSong(id) => ("remote:cue_song", serde_json::json!({ "id": id }).to_string()),
+            Self::CueVerse(id) => ("remote:cue_verse", serde_json::json!({ "id": id }).to_string()),
         })
     }
 }
@@ -208,7 +215,9 @@ pub trait CommandSink: Send + Sync {
             | RemoteCommand::Blank(_)
             | RemoteCommand::CueItem(_)
             | RemoteCommand::PreviewHeard(_)
-            | RemoteCommand::ShowHeard(_) => false,
+            | RemoteCommand::ShowHeard(_)
+            | RemoteCommand::CueSong(_)
+            | RemoteCommand::CueVerse(_) => false,
         };
         let from = source.as_str();
         if frequent {
@@ -241,6 +250,8 @@ mod tests {
             (RemoteCommand::CueItem("a1".into()), json!({"command": "cue_item", "value": "a1"})),
             (RemoteCommand::PreviewHeard("h1".into()), json!({"command": "preview_heard", "value": "h1"})),
             (RemoteCommand::ShowHeard("h1".into()), json!({"command": "show_heard", "value": "h1"})),
+            (RemoteCommand::CueSong("sda:108".into()), json!({"command": "cue_song", "value": "sda:108"})),
+            (RemoteCommand::CueVerse("1:43:3:16".into()), json!({"command": "cue_verse", "value": "1:43:3:16"})),
         ];
         for (cmd, wire) in cases {
             assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
@@ -285,6 +296,8 @@ mod tests {
             (RemoteCommand::CueItem("a1".into()), "remote:cue_item", r#"{"id":"a1"}"#),
             (RemoteCommand::PreviewHeard("h1".into()), "remote:preview_heard", r#"{"id":"h1"}"#),
             (RemoteCommand::ShowHeard("h1".into()), "remote:show_heard", r#"{"id":"h1"}"#),
+            (RemoteCommand::CueSong("sda:108".into()), "remote:cue_song", r#"{"id":"sda:108"}"#),
+            (RemoteCommand::CueVerse("1:43:3:16".into()), "remote:cue_verse", r#"{"id":"1:43:3:16"}"#),
         ];
         for (cmd, event, payload) in cases {
             assert_eq!(cmd.event().unwrap(), (event, payload.to_string()), "{cmd:?}");
@@ -323,6 +336,8 @@ mod tests {
             RemoteCommand::CueItem(String::new()),
             RemoteCommand::PreviewHeard(String::new()),
             RemoteCommand::ShowHeard(String::new()),
+            RemoteCommand::CueSong(String::new()),
+            RemoteCommand::CueVerse(String::new()),
         ];
         let mut events: Vec<&str> = all
             .iter()
@@ -393,6 +408,8 @@ mod tests {
             assert!(!preacher(policy, RemoteCommand::OnAir(true)));
             assert!(!preacher(policy, RemoteCommand::CueItem(id())));
             assert!(!preacher(policy, RemoteCommand::PreviewHeard(id())));
+            assert!(!preacher(policy, RemoteCommand::CueSong("sda:1".into())));
+            assert!(!preacher(policy, RemoteCommand::CueVerse("1:43:3:16".into())));
         }
         assert!(!preacher(none, RemoteCommand::ShowHeard(id())));
         assert!(!preacher(blank, RemoteCommand::ShowHeard(id())));
@@ -411,6 +428,8 @@ mod tests {
             RemoteCommand::CueItem("a".into()),
             RemoteCommand::PreviewHeard("a".into()),
             RemoteCommand::ShowHeard("a".into()),
+            RemoteCommand::CueSong("sda:1".into()),
+            RemoteCommand::CueVerse("1:43:3:16".into()),
         ] {
             assert!(allowed(Role::Operator, Policy::default(), &cmd), "{cmd:?}");
         }
