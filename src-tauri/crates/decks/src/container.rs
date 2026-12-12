@@ -26,7 +26,14 @@ pub const READS_UP_TO: u32 = 3;
 pub const FONTS_FOLDER: &str = "fonts";
 const INDEX_FILE: &str = "index.json";
 
+pub(crate) const IMAGE_EXTS: [&str; 10] =
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "avif", "svg"];
 pub(crate) const VIDEO_EXTS: [&str; 6] = ["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
+
+/// True for the picture and video types a deck may carry.
+pub(crate) fn is_media_ext(ext: &str) -> bool {
+    IMAGE_EXTS.contains(&ext) || VIDEO_EXTS.contains(&ext)
+}
 pub(crate) const FONT_EXTS: [&str; 3] = ["ttf", "otf", "ttc"];
 
 /// A font face the app keeps for decks: one row of `fonts/index.json`.

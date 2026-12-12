@@ -128,7 +128,16 @@ export function exportNotes(result: ExportResult): string[] {
   }
   say(left("licence"), "because the licence doesn't allow sharing.")
   say(left("too big"), "because the font files are too big to put in the file.")
-  say(left("not found"), "because Hark couldn't find the font files here.")
+  // Usually a font a PowerPoint deck names that this computer never had. The
+  // deck already shows in another font here, and will on the other computer
+  // unless it has the font.
+  const notFound = left("not found")
+  if (notFound.length > 0) {
+    const one = notFound.length === 1
+    notes.push(
+      `Hark couldn't find the font${one ? "" : "s"} ${list(notFound)} on this computer, so ${one ? "it isn't" : "they aren't"} in the file.`,
+    )
+  }
   if (result.missing > 0) {
     notes.push(
       result.missing === 1

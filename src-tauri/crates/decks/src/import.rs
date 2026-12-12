@@ -10,7 +10,7 @@ use serde_json::Value;
 use zip::ZipArchive;
 
 use crate::container::{
-    fonts_dir, is_font_style, read_fonts_index, stored_ext, write_fonts_index, FontEntry,
+    fonts_dir, is_font_style, is_media_ext, read_fonts_index, stored_ext, write_fonts_index, FontEntry,
     FONT_EXTS, MIMETYPE, READS_UP_TO,
 };
 use crate::error::{DeckError, Result};
@@ -20,6 +20,8 @@ const MAX_ENTRIES: usize = 10_000;
 const MAX_DECK_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SMALL_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// An older JSON file is read whole into memory, pictures and all.
+const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
 
 /// What an import hands back.
 #[derive(Debug, Serialize)]
@@ -62,7 +64,7 @@ fn classify(name: &str) -> Option<(Kind, &str)> {
     let (folder, file) = name.split_once('/')?;
     let ext = stored_ext(file)?;
     match folder {
-        "media" => Some((Kind::Media, ext)),
+        "media" if is_media_ext(ext) => Some((Kind::Media, ext)),
         "fonts" if FONT_EXTS.contains(&ext) => Some((Kind::Font, ext)),
         _ => None,
     }
@@ -168,9 +170,12 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
     if looks_like_json(&head) {
         let mut text = String::new();
         reader
-            .take(MAX_TOTAL_BYTES)
+            .take(MAX_JSON_BYTES + 1)
             .read_to_string(&mut text)
             .map_err(|_| DeckError::NotADeck)?;
+        if text.len() as u64 > MAX_JSON_BYTES {
+            return Err(damaged("it is larger than Hark will open"));
+        }
         let deck = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
         return Ok(Imported {
             deck,

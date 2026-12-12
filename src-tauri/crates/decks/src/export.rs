@@ -12,7 +12,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::container::{
-    app_fonts, is_font_style, FONT_EXTS, FORMAT_VERSION, MIMETYPE, READS_UP_TO, VIDEO_EXTS,
+    app_fonts, is_font_style, is_media_ext, FONT_EXTS, FORMAT_VERSION, MIMETYPE, READS_UP_TO, VIDEO_EXTS,
 };
 use crate::error::{DeckError, Result};
 use crate::fsx::{hex16, sync_dir, tmp_path};
@@ -225,10 +225,21 @@ impl Packer {
             return self.pack_data(s);
         }
         let candidate = candidate_path(&self.root, s, key)?;
+        // Key by the real path, so a video named by both its `path` and its
+        // asset URL `src` is read and hashed once.
         if let Some(done) = self.by_path.get(&candidate) {
             return done.clone();
         }
-        let packed = self.pack_file(&candidate);
+        let Ok(real) = fs::canonicalize(&candidate) else {
+            self.missing += 1;
+            self.by_path.insert(candidate, None);
+            return None;
+        };
+        let packed = match self.by_path.get(&real) {
+            Some(done) => done.clone(),
+            None => self.pack_file(&real),
+        };
+        self.by_path.insert(real, packed.clone());
         self.by_path.insert(candidate, packed.clone());
         packed
     }
@@ -247,25 +258,24 @@ impl Packer {
         Some(name)
     }
 
-    fn pack_file(&mut self, candidate: &Path) -> Option<String> {
+    /// `real` is canonical, so links are already followed before the check.
+    fn pack_file(&mut self, real: &Path) -> Option<String> {
         // Only files in the media library and the deck picture folder are read,
-        // whatever path the deck names, and links are followed before the check.
-        let real = match fs::canonicalize(candidate) {
-            Ok(p) if p.is_file() && self.allowed.iter().any(|d| p.starts_with(d)) => p,
-            _ => {
-                self.missing += 1;
-                return None;
-            }
-        };
+        // whatever path the deck names.
+        if !real.is_file() || !self.allowed.iter().any(|d| real.starts_with(d)) {
+            self.missing += 1;
+            return None;
+        }
         let ext = real
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .and_then(|e| clean_ext(&e).ok());
+            .and_then(|e| clean_ext(&e).ok())
+            .filter(|e| is_media_ext(e));
         let Some(ext) = ext else {
             self.missing += 1;
             return None;
         };
-        let Ok((hash, bytes)) = hash_file(&real) else {
+        let Ok((hash, bytes)) = hash_file(real) else {
             self.missing += 1;
             return None;
         };
@@ -275,7 +285,7 @@ impl Packer {
                 name: name.clone(),
                 kind: if is_video(&ext) { "video" } else { "image" },
                 bytes,
-                source: Source::File(real),
+                source: Source::File(real.to_owned()),
             });
         }
         Some(name)

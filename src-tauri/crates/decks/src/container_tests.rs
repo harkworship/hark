@@ -301,7 +301,7 @@ fn odd_entry_names_are_ignored_and_nothing_is_written_for_them() {
 #[test]
 fn an_entry_bigger_than_it_claims_stops_the_import() {
     let root = tempfile::tempdir().unwrap();
-    let name = "media/0123456789abcdef.bin";
+    let name = "media/0123456789abcdef.png";
     let mut entries = basics(3);
     entries.push((name, vec![0u8; 200_000], true));
     let mut bytes = build_zip(&entries);
@@ -349,7 +349,9 @@ fn files_outside_the_app_data_folder_are_never_read() {
     let out = tempfile::tempdir().unwrap();
     let dest = out.path().join("d.harkpres");
     let report: ExportReport = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
-    assert!(report.missing >= 3, "{}", report.missing);
+    // Each real file counts once: the secret (named three ways, and by the
+    // link) and /etc/passwd (named two ways).
+    assert_eq!(report.missing, 2);
     assert!(entry_names(&dest).iter().all(|n| !n.starts_with("media/")));
     let mut bytes = Vec::new();
     fs::File::open(&dest).unwrap().read_to_end(&mut bytes).unwrap();
@@ -424,4 +426,30 @@ fn a_font_that_is_not_a_font_is_not_kept() {
     entries.push(("fonts/0123456789abcdef.ttf", b"not a font at all".to_vec(), true));
     assert!(import_bytes(root.path(), &build_zip(&entries)).is_err());
     assert!(!root.path().join("fonts").exists() || files_under(&root.path().join("fonts")).is_empty());
+}
+
+#[test]
+fn media_entries_of_other_types_are_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    let mut entries = basics(3);
+    entries.push(("media/0123456789abcdef.html", b"<script>alert(1)</script>".to_vec(), true));
+    entries.push(("media/0123456789abcdef.exe", b"MZ".to_vec(), true));
+    import_bytes(root.path(), &build_zip(&entries)).unwrap();
+    assert!(files_under(root.path()).iter().all(|p| !p.ends_with(".html") && !p.ends_with(".exe")));
+}
+
+#[test]
+fn a_video_named_by_path_and_by_asset_url_goes_in_once() {
+    let s = source();
+    let video = s.dir.path().join("media/clip.webm");
+    fs::write(&video, b"not really a video").unwrap();
+    let url = format!("asset://localhost/{}", percent_encode(&video.to_string_lossy()));
+    let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+        { "type": "video", "path": video.to_string_lossy(), "src": url }] }] });
+    let out = tempfile::tempdir().unwrap();
+    let dest = out.path().join("d.harkpres");
+    let report = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
+    assert_eq!(report.missing, 0);
+    let media: Vec<_> = entry_names(&dest).into_iter().filter(|n| n.starts_with("media/")).collect();
+    assert_eq!(media.len(), 1, "{media:?}");
 }

@@ -1,10 +1,11 @@
-//! Removing deck pictures that nothing names any more.
+//! Removing deck pictures, and font files, that nothing names any more.
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::container::{fonts_dir, read_fonts_index};
 use crate::media::MEDIA_FOLDER;
 use crate::refs::named_refs;
 
@@ -74,9 +75,20 @@ fn sweep_at(root: &Path, extra_dirs: &[PathBuf], shown: &[String], older_than: D
     let Some(named) = named_anywhere(root, extra_dirs, shown) else {
         return swept;
     };
-    let Ok(read) = fs::read_dir(root.join(MEDIA_FOLDER)) else {
-        return swept;
-    };
+    let keep = |name: &str| named.contains(&format!("{MEDIA_FOLDER}/{name}"));
+    sweep_dir(&root.join(MEDIA_FOLDER), keep, older_than, now, &mut swept);
+    // A font file the fonts list doesn't name was left by an import that
+    // stopped part way. If the list can't be read, every font stays.
+    if let Ok(fonts) = read_fonts_index(root) {
+        let keep = |name: &str| fonts.iter().any(|f| f.file == name);
+        sweep_dir(&fonts_dir(root), keep, older_than, now, &mut swept);
+    }
+    swept
+}
+
+/// Remove stored files in `dir` older than `older_than` that `keep` doesn't want.
+fn sweep_dir(dir: &Path, keep: impl Fn(&str) -> bool, older_than: Duration, now: SystemTime, swept: &mut Swept) {
+    let Ok(read) = fs::read_dir(dir) else { return };
     for e in read.filter_map(Result::ok) {
         let name = e.file_name().to_string_lossy().into_owned();
         let Ok(meta) = fs::symlink_metadata(e.path()) else { continue };
@@ -88,13 +100,12 @@ fn sweep_at(root: &Path, extra_dirs: &[PathBuf], shown: &[String], older_than: D
             .ok()
             .and_then(|m| now.duration_since(m).ok())
             .is_some_and(|age| age > older_than);
-        if old && !named.contains(&format!("{MEDIA_FOLDER}/{name}")) && fs::remove_file(e.path()).is_ok() {
+        if old && !keep(&name) && fs::remove_file(e.path()).is_ok() {
             swept.removed += 1;
         } else {
             swept.kept += 1;
         }
     }
-    swept
 }
 
 #[cfg(test)]
@@ -165,6 +176,30 @@ mod tests {
         let dir = setup();
         let shown = vec![format!(r#"{{"slide":"deck-media/{B}"}}"#)];
         assert_eq!(sweep_at(dir.path(), &[], &shown, DAY, later()).removed, 0);
+    }
+
+    #[test]
+    fn removes_font_files_the_fonts_list_does_not_name() {
+        let dir = setup();
+        let fonts = dir.path().join("fonts");
+        fs::create_dir_all(&fonts).unwrap();
+        fs::write(fonts.join("1111111111111111.ttf"), "listed").unwrap();
+        fs::write(fonts.join("2222222222222222.ttf"), "left by a failed import").unwrap();
+        fs::write(
+            fonts.join("index.json"),
+            r#"[{"family":"F","weight":400,"style":"normal","file":"1111111111111111.ttf"}]"#,
+        )
+        .unwrap();
+        sweep_at(dir.path(), &[], &[], DAY, later());
+        assert!(fonts.join("1111111111111111.ttf").exists());
+        assert!(!fonts.join("2222222222222222.ttf").exists());
+        assert!(fonts.join("index.json").exists());
+
+        // A fonts list that can't be read keeps every font.
+        fs::write(fonts.join("3333333333333333.ttf"), "x").unwrap();
+        fs::write(fonts.join("index.json"), "not json").unwrap();
+        sweep_at(dir.path(), &[], &[], DAY, later());
+        assert!(fonts.join("3333333333333333.ttf").exists());
     }
 
     #[test]

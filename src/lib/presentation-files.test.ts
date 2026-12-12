@@ -214,7 +214,7 @@ describe("exporting a deck", () => {
       }),
     ).toEqual([
       "The fonts A and B stay on this computer because the font files are too big to put in the file.",
-      "The font C stays on this computer because Hark couldn't find the font files here.",
+      "Hark couldn't find the font C on this computer, so it isn't in the file.",
       "3 pictures or videos were missing and aren't in the file.",
     ])
   })
