@@ -34,12 +34,19 @@ function useAddableBibles(): CatalogueBible[] {
   )
 }
 
-/** The hymnals not here yet, keeping one that is still going in. */
+/**
+ * The hymnals not all here yet, keeping one that is still going in. A pack
+ * with a language deleted shows again, and Add puts back only what's missing.
+ */
 function useAddableHymnals(): CatalogueHymnal[] {
   const list = usePacks((s) => s.hymnals)
   const adding = usePacks((s) => s.adding)
   const here = useSongStore((s) => s.hymnals)
-  return list.filter((h) => adding[hymnalKey(h.id)] || !here.some((x) => fromPack(x.slug, h.id)))
+  return list.filter(
+    (h) =>
+      adding[hymnalKey(h.id)] ||
+      here.filter((x) => fromPack(x.slug, h.id)).length < h.languages.length,
+  )
 }
 
 /** While shown, fetch the list, and ask again while offline. */

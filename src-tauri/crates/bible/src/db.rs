@@ -390,6 +390,12 @@ impl BibleDb {
         self.write.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether what goes into the user database is still there after a
+    /// restart. Not when it couldn't be opened and an in-memory one stands in.
+    pub fn keeps_additions(&self) -> bool {
+        self.reopen.is_some()
+    }
+
     /// Hold every connection, as long queries would. Needs the `testing` feature.
     #[cfg(feature = "testing")]
     pub fn hold_connection(&self) -> impl Sized + '_ {

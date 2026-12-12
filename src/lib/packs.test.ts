@@ -131,6 +131,41 @@ describe("add a Bible", () => {
     expect(island.get().notice?.title).toBe("BSB is ready")
   })
 
+  it("keeps both when two adds finish together and the older list lands last", async () => {
+    const ASV = { ...ADDED, id: 1001, abbreviation: "ASV" }
+    const lists: ((t: unknown) => void)[] = []
+    invoke.mockImplementation((cmd: string, args?: { abbreviation: string }) => {
+      if (cmd === "add_bible") return Promise.resolve(args?.abbreviation === "ASV" ? ASV : ADDED)
+      if (cmd === "list_translations") return new Promise((r) => lists.push(r))
+      return Promise.resolve(null)
+    })
+    const bsb = packs.addBible("BSB")
+    const asv = packs.addBible("ASV")
+    await vi.waitFor(() => expect(lists).toHaveLength(2))
+    lists[1]([KJV, ADDED, ASV])
+    lists[0]([KJV, ADDED])
+    await Promise.all([bsb, asv])
+    expect(useBibleStore.getState().translations.map((t) => t.abbreviation)).toEqual([
+      "KJV",
+      "BSB",
+      "ASV",
+    ])
+  })
+
+  it("shows the new Bible when the list of Bibles won't reload", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "add_bible"
+        ? Promise.resolve(ADDED)
+        : cmd === "list_translations"
+          ? Promise.reject("db locked")
+          : Promise.resolve(null),
+    )
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await packs.addBible("BSB")
+    expect(useBibleStore.getState().translations.map((t) => t.abbreviation)).toEqual(["KJV", "BSB"])
+    expect(island.get().notice?.title).toBe("BSB is ready")
+  })
+
   it("starts once while one is running", async () => {
     invoke.mockReturnValue(new Promise(() => {}))
     void packs.addBible("BSB")
@@ -174,6 +209,20 @@ describe("add a hymnal", () => {
     })
   })
 
+  it("doesn't say ready over the notice that the hymnals didn't load", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "pack_catalogue") return Promise.resolve({ bibles: [], hymnals: [PCG] })
+      if (cmd === "add_hymnal") return Promise.resolve([hymnal("pcg", "en")])
+      if (cmd === "list_hymnals") return Promise.reject("db locked")
+      return Promise.resolve(null)
+    })
+    await packs.loadList()
+    await packs.addHymnal("pcg")
+    expect(state().adding).toEqual({})
+    expect(island.get().notice?.title).not.toBe("Presbyterian Hymnal is ready")
+    expect(island.get().errors[0]).toMatchObject({ title: "The hymnals did not load" })
+  })
+
   it("names the hymnal when it stops", async () => {
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "pack_catalogue") return Promise.resolve({ bibles: [], hymnals: [PCG] })
@@ -197,6 +246,16 @@ describe("remove", () => {
     expect(invoke).toHaveBeenCalledWith("remove_bible", { translationId: 1000 })
     expect(useBibleStore.getState().translations).toEqual([KJV])
     expect(state().removing).toBeNull()
+  })
+
+  it("takes it off the list when the list of Bibles won't reload", async () => {
+    useBibleStore.setState({ translations: [KJV, ADDED] })
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "list_translations" ? Promise.reject("db locked") : Promise.resolve(null),
+    )
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await packs.remove(ADDED)
+    expect(useBibleStore.getState().translations).toEqual([KJV])
   })
 
   it("says why when Hark won't remove it", async () => {

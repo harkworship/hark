@@ -11,20 +11,24 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::hymnal_import::parse_hymnal_pack;
 use crate::events::EVENT_PACK_DOWNLOAD;
-use crate::state::{bible_db, lock_or_recover, off_workers, AppState};
+use crate::state::{bible_change, bible_db, lock_or_recover, off_workers, AppState};
 use hark_bible::{BiblePack, HymnalInfo, NewHymnal, Translation};
 
 const CATALOGUE_URL: &str =
-    "https://raw.githubusercontent.com/hijacker-mills/hark-packs/main/catalogue.json";
+    "https://raw.githubusercontent.com/harkworship/hark-packs/main/catalogue.json";
 /// The catalogue format this Hark reads.
 const CATALOGUE_FORMAT: u32 = 1;
 /// No Bible or hymnal comes near this, packed or unpacked. It stops a bad list or file
 /// from filling memory.
 const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// The list is a few KB. This is far past any real one.
+const CATALOGUE_MOST_BYTES: usize = 1024 * 1024;
+/// How long the list may take in all, so Add Bibles never waits for ever.
+const CATALOGUE_WAIT: Duration = Duration::from_secs(30);
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -95,6 +99,16 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
+        // Packs come over HTTPS only, redirects included.
+        .redirect(reqwest::redirect::Policy::custom(|to| {
+            if to.url().scheme() != "https" {
+                to.error("a pack redirect left HTTPS")
+            } else if to.previous().len() >= 5 {
+                to.stop()
+            } else {
+                to.follow()
+            }
+        }))
         .build()
         .map_err(|e| format!("Hark couldn't start the download: {e}"))
 }
@@ -111,9 +125,10 @@ fn fetchable(bytes: u64, url: &str) -> bool {
     bytes > 0 && bytes <= MOST_BYTES && url.starts_with("https://")
 }
 
+const DAMAGED_LIST: &str = "The list of Bibles and hymnals arrived damaged. Try again later.";
+
 fn parse_catalogue(body: &[u8]) -> Result<PackList, String> {
-    let catalogue: Catalogue = serde_json::from_slice(body)
-        .map_err(|_| "The list of Bibles and hymnals arrived damaged. Try again later.".to_string())?;
+    let catalogue: Catalogue = serde_json::from_slice(body).map_err(|_| DAMAGED_LIST.to_string())?;
     if catalogue.format != CATALOGUE_FORMAT {
         return Err("Update Hark to see the Bibles and hymnals you can add.".into());
     }
@@ -126,8 +141,9 @@ fn parse_catalogue(body: &[u8]) -> Result<PackList, String> {
 /// The Bibles and hymnals anyone can add. Needs the internet.
 #[tauri::command]
 pub async fn pack_catalogue(packs: State<'_, Packs>) -> Result<PackList, String> {
-    let response = client()?
+    let mut response = client()?
         .get(CATALOGUE_URL)
+        .timeout(CATALOGUE_WAIT)
         .send()
         .await
         .map_err(|e| offline(&e))?;
@@ -137,7 +153,13 @@ pub async fn pack_catalogue(packs: State<'_, Packs>) -> Result<PackList, String>
             response.status()
         ));
     }
-    let body = response.bytes().await.map_err(|e| offline(&e))?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| offline(&e))? {
+        body.extend_from_slice(&chunk);
+        if body.len() > CATALOGUE_MOST_BYTES {
+            return Err(DAMAGED_LIST.into());
+        }
+    }
     let list = parse_catalogue(&body)?;
     lock_or_recover(&packs.catalogue).clone_from(&list);
     Ok(list)
@@ -152,9 +174,11 @@ struct Adding<'a> {
 impl<'a> Adding<'a> {
     /// `None` when that pack is already on its way in.
     fn start(packs: &'a Packs, key: String) -> Option<Self> {
-        lock_or_recover(&packs.adding)
-            .insert(key.clone())
-            .then_some(Self { packs, key })
+        // Let go of the list before making the guard: a guard dropped while
+        // the list is held would wait on it for ever, and would take another
+        // download's key off the list.
+        let fresh = lock_or_recover(&packs.adding).insert(key.clone());
+        fresh.then(|| Self { packs, key })
     }
 }
 
@@ -181,6 +205,17 @@ async fn fetch_checked(
     Ok(body)
 }
 
+/// The user database, if what goes into it will still be there after a
+/// restart. Otherwise an Add would say done and the pack would be gone next
+/// time Hark opens.
+fn lasting_db(state: &Mutex<AppState>) -> Result<std::sync::Arc<hark_bible::BibleDb>, String> {
+    let db = bible_db(state)?;
+    if !db.keeps_additions() {
+        return Err("Hark couldn't open its library file, so anything added now would be gone after a restart. Restart Hark, then try again.".into());
+    }
+    Ok(db)
+}
+
 /// Downloads a Bible from the list and adds it. Replies with the new Bible.
 #[tauri::command]
 pub async fn add_bible(
@@ -189,7 +224,7 @@ pub async fn add_bible(
     state: State<'_, Mutex<AppState>>,
     abbreviation: String,
 ) -> Result<Translation, String> {
-    let db = bible_db(&state)?;
+    let db = lasting_db(&state)?;
     let entry = lock_or_recover(&packs.catalogue)
         .bibles
         .iter()
@@ -212,8 +247,9 @@ pub async fn add_bible(
     .await
 }
 
-/// Downloads a hymnal pack from the list and adds every hymnal in it. Replies
-/// with the new hymnals.
+/// Downloads a hymnal pack from the list and adds every hymnal in it that
+/// isn't here yet, so a pack with one language deleted can be put right.
+/// Replies with the new hymnals.
 #[tauri::command]
 pub async fn add_hymnal(
     app: AppHandle,
@@ -221,7 +257,7 @@ pub async fn add_hymnal(
     state: State<'_, Mutex<AppState>>,
     id: String,
 ) -> Result<Vec<HymnalInfo>, String> {
-    let db = bible_db(&state)?;
+    let db = lasting_db(&state)?;
     let entry = lock_or_recover(&packs.catalogue)
         .hymnals
         .iter()
@@ -235,31 +271,39 @@ pub async fn add_hymnal(
     };
 
     let body = fetch_checked(&app, &key, &name, &entry.url, entry.bytes, &entry.sha256).await?;
-    off_workers(move || {
-        let hymnals = parse_hymnal_pack(&unzip(&body)?, &entry.id)?;
-        let have = db.list_hymnals().map_err(|e| e.to_string())?;
-        if hymnals.iter().any(|h| have.iter().any(|x| x.slug == h.slug)) {
-            return Err(format!("{name} is already in Hark."));
-        }
-        let metas: Vec<NewHymnal> = hymnals
-            .iter()
-            .map(|h| NewHymnal {
-                name: h.meta.name.clone(),
-                language: h.meta.language.clone(),
-                family: h.meta.family.clone(),
-                license: entry.license.clone(),
-            })
-            .collect();
-        let writes: Vec<_> = hymnals
-            .iter()
-            .zip(&metas)
-            .map(|(h, meta)| (h.slug.as_str(), meta, h.songs.as_slice()))
-            .collect();
-        // All of the pack or none of it.
-        db.create_user_hymnals(&writes)
-            .map_err(|e| format!("Hark couldn't add {name}. {e}"))
-    })
-    .await
+    off_workers(move || install_hymnals(&db, &unzip(&body)?, &entry, &name)).await
+}
+
+/// Put in each hymnal from the pack's `json` that isn't here yet, all of them
+/// or none.
+fn install_hymnals(
+    db: &hark_bible::BibleDb,
+    json: &[u8],
+    entry: &CatalogueHymnal,
+    name: &str,
+) -> Result<Vec<HymnalInfo>, String> {
+    let mut hymnals = parse_hymnal_pack(json, &entry.id)?;
+    let have = db.list_hymnals().map_err(|e| e.to_string())?;
+    hymnals.retain(|h| !have.iter().any(|x| x.slug == h.slug));
+    if hymnals.is_empty() {
+        return Err(format!("{name} is already in Hark."));
+    }
+    let metas: Vec<NewHymnal> = hymnals
+        .iter()
+        .map(|h| NewHymnal {
+            name: h.meta.name.clone(),
+            language: h.meta.language.clone(),
+            family: h.meta.family.clone(),
+            license: entry.license.clone(),
+        })
+        .collect();
+    let writes: Vec<_> = hymnals
+        .iter()
+        .zip(&metas)
+        .map(|(h, meta)| (h.slug.as_str(), meta, h.songs.as_slice()))
+        .collect();
+    db.create_user_hymnals(&writes)
+        .map_err(|e| format!("Hark couldn't add {name}. {e}"))
 }
 
 /// Reads the whole file, telling the window how far it has got.
@@ -332,20 +376,141 @@ fn emit(app: &AppHandle, pack: &str, received: u64, total: u64, stage: &'static 
 
 /// Removes an added Bible. The Bible in use stays until another is chosen.
 #[tauri::command]
-pub async fn remove_bible(
-    state: State<'_, Mutex<AppState>>,
-    translation_id: i64,
-) -> Result<(), String> {
-    if lock_or_recover(&state).active_translation_id == translation_id {
+pub async fn remove_bible(app: AppHandle, translation_id: i64) -> Result<(), String> {
+    off_workers(move || remove_unused_bible(&app.state::<Mutex<AppState>>(), translation_id)).await
+}
+
+/// No switch can go in between the check and the delete, so the Bible in
+/// force is never one that has gone.
+fn remove_unused_bible(state: &Mutex<AppState>, translation_id: i64) -> Result<(), String> {
+    let _change = bible_change();
+    if lock_or_recover(state).active_translation_id == translation_id {
         return Err("This Bible is in use. Choose another one first, then remove it.".into());
     }
-    let db = bible_db(&state)?;
-    off_workers(move || db.remove_bible(translation_id)).await
+    bible_db(state)?
+        .remove_bible(translation_id)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::bible::switch_translation;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_hymnal_pack_puts_back_a_deleted_language_and_leaves_the_rest() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let song = r#"{"number":1,"title":"Praise","sections":[{"kind":"verse","label":"1","text":"Praise him"}]}"#;
+        let json = format!(
+            r#"{{"format":1,"hymnals":[
+                {{"slug":"pcg-twi","name":"Presbyterian Hymnal (Twi)","language":"tw","family":"pcg","songs":[{song}]}},
+                {{"slug":"pcg","name":"Presbyterian Hymnal","language":"en","family":"pcg","songs":[{song}]}}
+            ]}}"#
+        );
+        let entry = CatalogueHymnal {
+            id: "pcg".into(),
+            name: "Presbyterian Hymnal".into(),
+            languages: vec!["tw".into(), "en".into()],
+            license: "PCG".into(),
+            songs: 1,
+            url: "https://x/pcg.zip".into(),
+            bytes: 1,
+            sha256: "ab".into(),
+        };
+        let slugs = |db: &hark_bible::BibleDb| {
+            let mut s: Vec<_> = db.list_hymnals().unwrap().into_iter().map(|h| h.slug).filter(|s| s.starts_with("pcg")).collect();
+            s.sort();
+            s
+        };
+        assert_eq!(install_hymnals(&db, json.as_bytes(), &entry, "PCG").unwrap().len(), 2);
+        assert!(install_hymnals(&db, json.as_bytes(), &entry, "PCG").unwrap_err().contains("already in Hark"));
+        db.delete_user_hymnal("pcg-twi").unwrap();
+        let english = db.list_hymnals().unwrap().into_iter().find(|h| h.slug == "pcg").unwrap();
+        let back = install_hymnals(&db, json.as_bytes(), &entry, "PCG").unwrap();
+        assert_eq!(back.iter().map(|h| h.slug.as_str()).collect::<Vec<_>>(), ["pcg-twi"]);
+        assert_eq!(slugs(&db), ["pcg", "pcg-twi"]);
+        // English was left as it was.
+        assert_eq!(db.list_hymnals().unwrap().into_iter().find(|h| h.slug == "pcg").unwrap(), english);
+    }
+
+    #[test]
+    fn a_pack_already_on_its_way_is_not_added_twice() {
+        let packs = Packs::default();
+        let first = Adding::start(&packs, "bible:BSB".into()).expect("the first add goes ahead");
+        // A second press while the first downloads is turned away, and the
+        // first stays on the list.
+        assert!(Adding::start(&packs, "bible:BSB".into()).is_none());
+        assert!(lock_or_recover(&packs.adding).contains("bible:BSB"));
+        assert!(Adding::start(&packs, "bible:WEB".into()).is_some());
+        drop(first);
+        assert!(lock_or_recover(&packs.adding).is_empty());
+        assert!(Adding::start(&packs, "bible:BSB".into()).is_some());
+    }
+
+    #[test]
+    fn nothing_is_added_when_it_would_be_gone_after_a_restart() {
+        // `bible_with` stands an in-memory user database in, as Hark does
+        // when the real one won't open.
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let state = Mutex::new(AppState::new());
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        assert!(lasting_db(&state).unwrap_err().contains("gone after a restart"));
+    }
+
+    fn bible(abbreviation: &str) -> BiblePack {
+        let json = serde_json::json!({
+            "format": 1, "abbreviation": abbreviation, "title": abbreviation,
+            "language": "en", "license": "PD",
+            "books": [{"number": 43, "name": "John", "abbreviation": "John", "testament": "NT",
+                "chapters": [{"chapter": 3, "verses": [{"verse": 16, "text": "For God so loved"}]}]}]
+        });
+        BiblePack::from_json(json.to_string().as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_bible_in_use_is_kept() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let added = db.install_bible(&bible("BSB")).unwrap();
+        let state = Mutex::new(AppState::new());
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        switch_translation(&state, added.id).unwrap();
+        assert!(remove_unused_bible(&state, added.id).unwrap_err().contains("in use"));
+        switch_translation(&state, 1).unwrap();
+        remove_unused_bible(&state, added.id).unwrap();
+        assert!(switch_translation(&state, added.id).is_err());
+    }
+
+    #[test]
+    fn a_switch_never_lands_on_a_bible_removed_under_it() {
+        for _ in 0..20 {
+            let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+            let added = db.install_bible(&bible("BSB")).unwrap();
+            let db = Arc::new(db);
+            let state = Arc::new(Mutex::new(AppState::new()));
+            state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+            // The database is busy, so the switch and the removal both wait.
+            let busy = db.hold_connection();
+            let switch = std::thread::spawn({
+                let state = Arc::clone(&state);
+                move || switch_translation(&state, added.id)
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            let remove = std::thread::spawn({
+                let state = Arc::clone(&state);
+                move || remove_unused_bible(&state, added.id)
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            drop(busy);
+            let switched = switch.join().unwrap();
+            let removed = remove.join().unwrap();
+            // One of them wins, never both.
+            assert!(switched.is_ok() != removed.is_ok(), "{switched:?} {removed:?}");
+            let active = state.lock().unwrap().active_translation_id;
+            let here = db.list_translations().unwrap();
+            assert!(here.iter().any(|t| t.id == active), "Bible {active} is in force but gone");
+        }
+    }
 
     #[test]
     fn the_catalogue_keeps_only_packs_it_can_fetch() {

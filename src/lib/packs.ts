@@ -3,6 +3,7 @@ import { create } from "zustand"
 import { on } from "@/engine/tauri"
 import { notify } from "@/engine/notify"
 import { bibleActions } from "@/hooks/use-bible"
+import { useBibleStore } from "@/stores"
 import { songActions } from "@/hooks/use-songs"
 import { forgetSongs } from "@/search/data"
 import type { HymnalInfo, Translation } from "@/types"
@@ -127,7 +128,7 @@ async function add<T>(
   key: string,
   name: string,
   install: () => Promise<T>,
-  ready: (added: T) => Promise<{ title: string; detail: string }>,
+  ready: (added: T) => Promise<{ title: string; detail: string } | null>,
 ): Promise<void> {
   if (usePacks.getState().adding[key]) return
   const stopped = without(usePacks.getState().stopped, key)
@@ -142,7 +143,7 @@ async function add<T>(
     const added = await install()
     const notice = await ready(added)
     setAdding(key, null)
-    notify.success(notice.title, { id: key, detail: notice.detail })
+    if (notice) notify.success(notice.title, { id: key, detail: notice.detail })
   } catch (e) {
     const why = reason(e)
     setAdding(key, null)
@@ -170,6 +171,8 @@ export const packs = {
           }),
         (e: unknown) => {
           const why = reason(e)
+          // Gone offline since: Add still shows, and each press says why it stopped.
+          if (why.startsWith(OFFLINE) && usePacks.getState().listState === "done") return
           usePacks.setState(
             why.startsWith(OFFLINE)
               ? { listState: "offline", listError: null }
@@ -191,7 +194,13 @@ export const packs = {
       () => invoke<Translation>("add_bible", { abbreviation }),
       async (bible) => {
         // The list of Bibles first, so the new one never shows as missing.
-        await bibleActions.loadTranslations().catch((e: unknown) => console.error(e))
+        // If the list won't load, the new one goes in the list shown anyway.
+        await bibleActions.loadTranslations().catch((e: unknown) => {
+          console.error(e)
+          const { translations, setTranslations } = useBibleStore.getState()
+          if (!translations.some((t) => t.id === bible.id))
+            setTranslations([...translations, bible])
+        })
         return {
           title: `${bible.abbreviation} is ready`,
           detail: "Choose it in Search or Settings > Bible version.",
@@ -209,7 +218,9 @@ export const packs = {
       () => invoke<HymnalInfo[]>("add_hymnal", { id }),
       async () => {
         forgetSongs()
-        await songActions.loadHymnals()
+        // When the list won't load, its own notice says so and offers Try
+        // again, so this one doesn't say ready over it.
+        if (!(await songActions.loadHymnals())) return null
         return { title: `${name} is ready`, detail: "Find it in Library > Songs." }
       },
     )
@@ -221,7 +232,11 @@ export const packs = {
     usePacks.setState({ removing: bible.id })
     try {
       await invoke("remove_bible", { translationId: bible.id })
-      await bibleActions.loadTranslations().catch((e: unknown) => console.error(e))
+      await bibleActions.loadTranslations().catch((e: unknown) => {
+        console.error(e)
+        const { translations, setTranslations } = useBibleStore.getState()
+        setTranslations(translations.filter((t) => t.id !== bible.id))
+      })
     } catch (e) {
       notify.error(`${bible.abbreviation} wasn't removed`, {
         id: bibleKey(bible.abbreviation),
@@ -250,12 +265,12 @@ function setAdding(key: string, progress: Progress | null) {
 const RETRY_MS = 15_000
 
 /**
- * Load the list when a view that shows it opens, and keep asking while the
- * computer is offline or the list failed, so Add comes back on its own.
+ * Load the list each time a view that shows it opens, so it is never stale,
+ * and keep asking while the computer is offline or the list failed, so Add
+ * comes back on its own.
  */
 export function watchList(): () => void {
-  const s = usePacks.getState().listState
-  if (s !== "done") void packs.loadList()
+  void packs.loadList()
   const timer = window.setInterval(() => {
     const now = usePacks.getState().listState
     if (now === "offline" || now === "failed") void packs.loadList()

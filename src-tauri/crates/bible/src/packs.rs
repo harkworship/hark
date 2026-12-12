@@ -46,7 +46,7 @@ pub struct PackVerse {
 }
 
 fn bad(why: &str) -> BibleError {
-    BibleError::Internal(format!("This Bible's file isn't one Hark can read: {why}"))
+    BibleError::Refused(format!("This Bible's file isn't one Hark can read: {why}"))
 }
 
 impl BiblePack {
@@ -59,7 +59,7 @@ impl BiblePack {
 
     fn check(&self) -> Result<(), BibleError> {
         if self.format != PACK_FORMAT {
-            return Err(BibleError::Internal(
+            return Err(BibleError::Refused(
                 "This Bible needs a newer Hark. Update Hark, then add it again.".into(),
             ));
         }
@@ -69,6 +69,7 @@ impl BiblePack {
             return Err(bad("its name is missing or too long"));
         }
         let mut seen = std::collections::HashSet::new();
+        // Verses with words in them. Blank ones are skipped on install.
         let mut verses = 0usize;
         for book in &self.books {
             if !(1..=66).contains(&book.number) || !seen.insert(book.number) {
@@ -77,16 +78,20 @@ impl BiblePack {
             if !short(&book.name, 60) || !short(&book.abbreviation, 16) {
                 return Err(bad("a book name is missing or too long"));
             }
+            let mut chapters = std::collections::HashSet::new();
             for chapter in &book.chapters {
-                if !(1..=200).contains(&chapter.chapter) {
-                    return Err(bad("a chapter number is out of range"));
+                if !(1..=200).contains(&chapter.chapter) || !chapters.insert(chapter.chapter) {
+                    return Err(bad("a chapter number is out of place"));
                 }
+                let mut numbers = std::collections::HashSet::new();
                 for verse in &chapter.verses {
-                    if !(1..=200).contains(&verse.verse) {
-                        return Err(bad("a verse number is out of range"));
+                    if !(1..=200).contains(&verse.verse) || !numbers.insert(verse.verse) {
+                        return Err(bad("a verse number is out of place"));
+                    }
+                    if !verse.text.trim().is_empty() {
+                        verses += 1;
                     }
                 }
-                verses += chapter.verses.len();
             }
         }
         if verses == 0 {
@@ -114,6 +119,7 @@ impl BibleDb {
     /// Put `pack` in the user database, all of it or none. Fails if a Bible
     /// with the same abbreviation is already on this computer.
     pub fn install_bible(&self, pack: &BiblePack) -> Result<Translation, BibleError> {
+        let abbreviation = pack.abbreviation.trim();
         let _write = self.write_lock();
         let conn = self.long_conn();
         let taken: bool = conn.query_row(
@@ -121,13 +127,12 @@ impl BibleDb {
                 "SELECT EXISTS(SELECT 1 FROM main.translations WHERE abbreviation = ?1 COLLATE NOCASE) \
                  OR EXISTS(SELECT 1 FROM {USER_DB_SCHEMA}.translations WHERE abbreviation = ?1 COLLATE NOCASE)"
             ),
-            [&pack.abbreviation],
+            [abbreviation],
             |row| row.get(0),
         )?;
         if taken {
-            return Err(BibleError::Internal(format!(
-                "{} is already on this computer.",
-                pack.abbreviation
+            return Err(BibleError::Refused(format!(
+                "{abbreviation} is already on this computer."
             )));
         }
 
@@ -142,7 +147,7 @@ impl BibleDb {
             ),
             rusqlite::params![
                 translation_id,
-                pack.abbreviation.trim(),
+                abbreviation,
                 pack.title.trim(),
                 pack.language.trim(),
                 pack.license.trim()
@@ -198,13 +203,10 @@ impl BibleDb {
             [translation_id],
         )?;
         tx.commit()?;
-        log::info!(
-            "[BIBLE] Added {} as translation {translation_id}",
-            pack.abbreviation
-        );
+        log::info!("[BIBLE] Added {abbreviation} as translation {translation_id}");
         Ok(Translation {
             id: translation_id,
-            abbreviation: pack.abbreviation.trim().to_owned(),
+            abbreviation: abbreviation.to_owned(),
             title: pack.title.trim().to_owned(),
             language: pack.language.trim().to_owned(),
             is_copyrighted: false,
@@ -216,7 +218,7 @@ impl BibleDb {
     /// Take an added Bible off this computer. Bibles that came with Hark stay.
     pub fn remove_bible(&self, translation_id: i64) -> Result<(), BibleError> {
         if translation_id < USER_TRANSLATION_BASE {
-            return Err(BibleError::Internal(
+            return Err(BibleError::Refused(
                 "Bibles that come with Hark can't be removed.".into(),
             ));
         }
@@ -366,6 +368,9 @@ mod tests {
         let dbs = Dbs::new("twice");
         let err = dbs.db().install_bible(&pack("kjv", "x")).unwrap_err();
         assert!(err.to_string().contains("already on this computer"), "{err}");
+        // Spaces round the name don't make it a different Bible.
+        let err = dbs.db().install_bible(&pack(" KJV ", "x")).unwrap_err();
+        assert_eq!(err.to_string(), "KJV is already on this computer.");
         dbs.db().install_bible(&pack("ASV", "x")).unwrap();
         assert!(dbs.db().install_bible(&pack("ASV", "x")).is_err());
         assert_eq!(dbs.db().list_translations().unwrap().len(), 2);
@@ -401,5 +406,17 @@ mod tests {
         let book = br#"{"format":1,"abbreviation":"X","title":"X","language":"en","license":"","books":[{"number":67,"name":"N","abbreviation":"N","testament":"NT","chapters":[]}]}"#;
         assert!(BiblePack::from_json(book).is_err());
         assert!(BiblePack::from_json(b"not json").is_err());
+        let with = |verses: &str| {
+            format!(
+                r#"{{"format":1,"abbreviation":"X","title":"X","language":"en","license":"","books":[{{"number":43,"name":"John","abbreviation":"John","testament":"NT","chapters":[{{"chapter":3,"verses":{verses}}}]}}]}}"#
+            )
+        };
+        // Every verse blank would add a Bible with nothing in it.
+        let blank = with(r#"[{"verse":16,"text":"  "}]"#);
+        assert!(BiblePack::from_json(blank.as_bytes()).is_err());
+        // The same verse twice would read as either one.
+        let twice = with(r#"[{"verse":16,"text":"a"},{"verse":16,"text":"b"}]"#);
+        assert!(BiblePack::from_json(twice.as_bytes()).is_err());
+        assert!(BiblePack::from_json(with(r#"[{"verse":16,"text":"a"}]"#).as_bytes()).is_ok());
     }
 }
