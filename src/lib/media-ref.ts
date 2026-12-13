@@ -22,3 +22,12 @@ export function mediaUrl(src: string | null | undefined): string {
   if (!isMediaRef(src) || !root) return src
   return convertFileSrc(`${root}/${src}`)
 }
+
+/**
+ * A URL for the file a video's `path` names. A deck that came from a
+ * `.harkpres` file holds a media ref, and one made here holds a path in the
+ * media library.
+ */
+export function fileUrl(path: string): string {
+  return isMediaRef(path) ? mediaUrl(path) : convertFileSrc(path)
+}
