@@ -54,7 +54,7 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPLOCALDATA/media/**", "$APPLOCALDATA/pptx/**"]
+        "scope": ["$APPLOCALDATA/media/**", "$APPLOCALDATA/deck-media/**", "$APPLOCALDATA/pptx/**"]
       },
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost http://127.0.0.1:*; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'"
     }

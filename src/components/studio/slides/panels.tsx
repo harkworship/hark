@@ -3,6 +3,7 @@
  * are the ones that need room: effects, photo looks, exact position, colour,
  * animation and the slide transition.
  */
+import { mediaUrl } from "@/lib/media-ref"
 import { useState } from "react"
 import { motion } from "motion/react"
 import {
@@ -204,7 +205,7 @@ const onImage =
 function Thumb({ el, filter, radius }: { el: ImageElement; filter?: string; radius?: string }) {
   return (
     <img
-      src={el.src}
+      src={mediaUrl(el.src)}
       alt=""
       draggable={false}
       className="size-full object-cover"

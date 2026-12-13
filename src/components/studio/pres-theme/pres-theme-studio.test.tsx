@@ -4,7 +4,14 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_system_fonts" ? [] : undefined)),
+  invoke: vi.fn((cmd: string) => {
+    if (cmd === "decks_open") return Promise.resolve({ decks: [], skipped: [], moved: 0 })
+    if (cmd === "decks_write") {
+      disk.libWrites++
+      return Promise.resolve({ failed: [], indexError: null })
+    }
+    return Promise.resolve(cmd === "list_system_fonts" ? [] : undefined)
+  }),
   convertFileSrc: (p: string) => p,
 }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -29,10 +36,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
         if (themes && k === "customThemes") staged = structuredClone(v)
       }),
       save: vi.fn(async () => {
-        if (!themes) {
-          disk.libWrites++
-          return
-        }
+        if (!themes) return
         if (disk.hold) await disk.hold
         if (disk.fail) throw new Error("disk full")
         disk.saved = staged

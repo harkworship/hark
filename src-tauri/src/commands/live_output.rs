@@ -71,6 +71,19 @@ pub fn get_live_output(
     Ok(s.payload.clone())
 }
 
+/// The live payload and the stage data as text, so a sweep of unused deck
+/// pictures keeps what the outputs still show.
+pub fn shown_text(app: &AppHandle) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(s) = app.state::<Mutex<LiveOutputState>>().lock() {
+        out.extend(s.payload.iter().map(Value::to_string));
+    }
+    if let Ok(s) = app.state::<Mutex<StageDataState>>().lock() {
+        out.extend(s.payload.iter().map(Value::to_string));
+    }
+    out
+}
+
 /// The stage display's extras, the next slide preview and the operator message.
 /// It works like the live payload. The backend stores and broadcasts it, so a
 /// newly opened stage window pulls the current data with no race.

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react"
 import type { SlideBackground, SlideGradient } from "@/types/presentation"
+import { mediaUrl } from "@/lib/media-ref"
 
 export function gradientCss(g: SlideGradient): string {
   const stops = (g.stops ?? []).map((s) => `${s.color} ${s.position}%`).join(", ")
@@ -27,7 +28,7 @@ export function slideBackgroundStyle(bg: SlideBackground): CSSProperties {
     case "image":
       return bg.image
         ? {
-            backgroundImage: `url(${bg.image.src})`,
+            backgroundImage: `url(${mediaUrl(bg.image.src)})`,
             backgroundSize: bg.image.fit === "stretch" ? "100% 100%" : bg.image.fit,
             backgroundPosition: "center",
             backgroundRepeat: "no-repeat",

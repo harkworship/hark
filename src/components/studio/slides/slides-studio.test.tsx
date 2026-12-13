@@ -4,7 +4,19 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_system_fonts" ? [] : undefined)),
+  invoke: vi.fn(async (cmd: string, args?: unknown) => {
+    const { opened, written } = await import("@/test/deck-commands")
+    if (cmd === "decks_open") return opened(disk.items)
+    if (cmd === "decks_write") {
+      if (disk.hold) await disk.hold
+      if (disk.fail) throw new Error("disk full")
+      disk.items = written(disk.items, args)
+      disk.sent.push((args as { saves: { id: string }[] }).saves.map((d) => d.id))
+      disk.writes++
+      return { failed: [], indexError: null }
+    }
+    return cmd === "list_system_fonts" ? [] : undefined
+  }),
   convertFileSrc: (p: string) => p,
 }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -15,27 +27,15 @@ const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock, open: vi.fn(), save: vi.fn() }))
 // A disk the tests control: a write can be held back or made to fail.
 const disk = vi.hoisted(() => ({
-  staged: null as unknown,
   items: null as unknown,
   writes: 0,
+  /** The deck ids each write carried. */
+  sent: [] as string[][],
   hold: null as Promise<void> | null,
   fail: false,
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() =>
-    Promise.resolve({
-      get: vi.fn(),
-      set: vi.fn(async (key: string, value: unknown) => {
-        if (key === "items") disk.staged = structuredClone(value)
-      }),
-      save: vi.fn(async () => {
-        if (disk.hold) await disk.hold
-        if (disk.fail) throw new Error("disk full")
-        disk.items = disk.staged
-        disk.writes++
-      }),
-    }),
-  ),
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
 import { island } from "@/engine/island"
@@ -620,6 +620,18 @@ describe("SlidesStudio", () => {
         await release()
         expect(saveLabel()).toBe("All changes saved")
         expect(onDisk()).toBeDefined()
+      })
+
+      it("writes only the deck being edited, not the rest of the library", async () => {
+        const other = { ...ps().items[0], id: "other-deck", title: "Other" }
+        act(() => usePresentationStore.setState((st) => ({ items: [...st.items, other] })))
+        await wait(700)
+        expect(onDisk()).toBeDefined()
+        disk.sent.length = 0
+
+        nudge()
+        await wait(700)
+        expect(disk.sent).toEqual([[ps().draft!.id]])
       })
 
       it("says not saved when the write fails", async () => {

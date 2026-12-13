@@ -32,6 +32,7 @@
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
+use std::path::Path;
 
 use base64::Engine;
 use quick_xml::events::{BytesStart, Event};
@@ -2093,15 +2094,29 @@ fn resolve_background(
 
 // ── Tauri commands ───────────────────────────────────────────────────────────
 
+/// Parse `bytes` into a deck's JSON, with each picture stored as a file in the
+/// deck picture store and named by its ref, so no base64 reaches the frontend
+/// or the saved library.
+fn deck_json(root: &Path, bytes: &[u8]) -> Result<String, String> {
+    let deck = parse_pptx(bytes)?;
+    let mut value = serde_json::to_value(&deck).map_err(|e| e.to_string())?;
+    hark_decks::externalize(root, &mut value);
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-pub fn import_pptx(paths: Vec<String>) -> Result<Vec<String>, String> {
-    let mut out = Vec::with_capacity(paths.len());
-    for p in paths {
-        let bytes = std::fs::read(&p).map_err(|e| format!("read {p}: {e}"))?;
-        let deck = parse_pptx(&bytes)?;
-        out.push(serde_json::to_string(&deck).map_err(|e| e.to_string())?);
-    }
-    Ok(out)
+pub async fn import_pptx(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+    let root = super::decks::root(&app)?;
+    super::decks::blocking(move || {
+        paths
+            .iter()
+            .map(|p| {
+                let bytes = std::fs::read(p).map_err(|e| format!("read {p}: {e}"))?;
+                deck_json(&root, &bytes)
+            })
+            .collect()
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -2112,16 +2127,20 @@ pub struct PptxUpload {
 }
 
 #[tauri::command]
-pub fn import_pptx_bytes(files: Vec<PptxUpload>) -> Result<Vec<String>, String> {
-    let mut out = Vec::with_capacity(files.len());
-    for f in files {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|e| format!("decode {}: {e}", f.name))?;
-        let deck = parse_pptx(&bytes)?;
-        out.push(serde_json::to_string(&deck).map_err(|e| e.to_string())?);
-    }
-    Ok(out)
+pub async fn import_pptx_bytes(app: tauri::AppHandle, files: Vec<PptxUpload>) -> Result<Vec<String>, String> {
+    let root = super::decks::root(&app)?;
+    super::decks::blocking(move || {
+        files
+            .iter()
+            .map(|f| {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(f.data.as_bytes())
+                    .map_err(|e| format!("decode {}: {e}", f.name))?;
+                deck_json(&root, &bytes)
+            })
+            .collect()
+    })
+    .await
 }
 
 #[cfg(test)]
