@@ -61,6 +61,7 @@ pub fn run() {
             commands::saved_data::keep_saved_copy,
             commands::saved_data::set_saved_value,
             commands::saved_data::saved_order,
+            commands::window_mode::remember_window_mode,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -147,6 +148,7 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
 
+            commands::window_mode::paint_main_window(app.handle());
             memstats::spawn();
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
