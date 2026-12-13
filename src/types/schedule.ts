@@ -20,6 +20,11 @@ export interface ScriptureScheduleItem extends ScheduleItemBase {
   /** The passage's verses in order; a single verse is `[verse]`. May be discontiguous. */
   verses: Verse[]
   reference: string
+  /**
+   * The translation's abbreviation when the passage was added. It labels the
+   * words if that Bible is removed later.
+   */
+  translation?: string
   /** True when queued from a chapter-only detection (verse may be refined later). */
   isChapterOnly?: boolean
   /**

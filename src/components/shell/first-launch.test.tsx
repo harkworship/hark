@@ -68,12 +68,17 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { island } from "@/engine/island"
+import { handleReadingAdvance, startDetectionEvents } from "@/engine/detection"
+import { island, SETTLE_MS } from "@/engine/island"
+import { showTopHeard } from "@/engine/heard-today"
 import { startKeymap } from "@/engine/keymap"
+import { startMicWatch, useMicCheck } from "@/engine/mic"
+import { resetSermonState, sermon, startSermonLoop } from "@/engine/sermon"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import {
   CONNECT_WAIT_MS,
   WHISPER_WAIT_MS,
+  practicing,
   setup,
   setupShowing,
   tourOffer,
@@ -85,8 +90,11 @@ import { useSetupCovers } from "@/lib/setup-covers"
 import { tour, useTour } from "@/lib/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DetectionResult, VerseRenderData } from "@/types"
 import { FirstLaunch } from "./first-launch"
@@ -120,6 +128,7 @@ beforeEach(() => {
   model.download = () => Promise.resolve({ ...model.status, ready: true })
   useSpeechModel.setState({ status: model.status })
   island.reset()
+  useSettingsStore.setState({ autoTake: false })
   invoke.mockClear()
   stopEvents = startTranscriptionEvents()
   starts.next = () => {
@@ -127,7 +136,8 @@ beforeEach(() => {
     return Promise.resolve(null)
   }
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
-  useAudioStore.setState({ sourceLost: false })
+  useAudioStore.setState({ sourceLost: false, listed: false })
+  useMicCheck.setState({ failed: false })
   useSettingsStore.setState({
     setupDone: false,
     tourOffered: false,
@@ -173,9 +183,15 @@ function toSpeech() {
   toMic()
   act(() => button("Use this mic")!.click())
 }
-/** Steps 1 and 2 with speech on this computer, then step 3 starts listening. */
-async function toTry() {
+/** On to Keys, past Bibles and songs. */
+function toKeys() {
   toSpeech()
+  act(() => button("Continue")!.click())
+  act(() => button("Continue")!.click())
+}
+/** Through the steps with speech on this computer, then Try it starts listening. */
+async function toTry() {
+  toKeys()
   await act(async () => button("Continue")!.click())
 }
 
@@ -261,8 +277,7 @@ describe("first launch setup", () => {
   it("goes from the welcome to step 1, with the mic list and level bar", () => {
     toMic()
     expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
-    expect(host.textContent).toContain("Step 1 of 3")
-    expect(host.textContent).toContain("Get Hark ready")
+    expect(host.textContent).toContain("Step 1 of 5")
     expect(host.querySelector('[role="radiogroup"]')).not.toBeNull()
     expect(radio("mic-__default__")?.getAttribute("aria-checked")).toBe("true")
     expect(host.querySelector('[role="meter"]')).not.toBeNull()
@@ -281,10 +296,77 @@ describe("first launch setup", () => {
     expect(host.textContent).toContain("Desk mic")
     act(() => radio("mic-usb-1")!.click())
     expect(useSettingsStore.getState().audioDeviceId).toBe("usb-1")
-    act(() => button("Use this mic")!.click())
-    // The rail names the mic that was chosen.
-    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("Desk mic")
+    // The card names the mic that was chosen.
+    expect(host.querySelector('[data-slot="first-launch-card"]')?.textContent).toContain(
+      "Mono · 48 kHz",
+    )
     useAudioStore.setState({ devices: [] })
+  })
+
+  it("says on the mic step when the mics can't be listed", async () => {
+    toMic()
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((c: string) =>
+      c === "get_audio_devices" ? Promise.reject("the audio system is not running") : usual(c),
+    )
+    try {
+      await act(async () => button("Look again")!.click())
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    expect(host.textContent).toContain("Hark couldn't list the mics")
+    expect(host.textContent).toContain("the audio system is not running")
+    islandQuiet()
+    await act(async () => button("Look again")!.click())
+    expect(host.textContent).not.toContain("Hark couldn't list the mics")
+  })
+
+  it("says on the island a mic list failure that lands after the mic step", async () => {
+    toMic()
+    const usual = invoke.getMockImplementation()!
+    let fail!: (why: string) => void
+    invoke.mockImplementation((c: string) =>
+      c === "get_audio_devices" ? new Promise((_, reject) => (fail = reject)) : usual(c),
+    )
+    try {
+      await act(async () => button("Look again")!.click())
+      act(() => button("Use this mic")!.click())
+      await act(async () => fail("the audio system is not running"))
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    await act(async () => button("Skip setup for now")!.click())
+    expect(JSON.stringify(island.get())).toContain("Hark couldn't list the mics")
+  })
+
+  it("says the saved mic is gone when the list comes back empty", () => {
+    act(() => useSettingsStore.setState({ audioDeviceId: "usb-1" }))
+    act(() => useAudioStore.getState().setDevices([]))
+    toMic()
+    const card = host.querySelector('[data-slot="first-launch-card"]')!
+    expect(card.textContent).toContain("usb-1")
+    expect(card.textContent).toContain("Not found")
+    expect(button("Use this mic")!.disabled).toBe(true)
+    act(() => useSettingsStore.setState({ audioDeviceId: null }))
+  })
+
+  it("holds Use this mic when no microphones were found or the chosen mic won't open", () => {
+    toMic()
+    act(() => useAudioStore.getState().setDevices([]))
+    expect(button("Use this mic")!.disabled).toBe(true)
+    expect(host.textContent).toContain("No microphone found")
+
+    act(() =>
+      useAudioStore
+        .getState()
+        .setDevices([
+          { id: "usb-1", name: "Desk mic", sample_rate: 48000, channels: 1, is_default: true },
+        ]),
+    )
+    expect(button("Use this mic")!.disabled).toBe(false)
+
+    act(() => useMicCheck.setState({ failed: true }))
+    expect(button("Use this mic")!.disabled).toBe(true)
   })
 
   it("looks for mics again", () => {
@@ -299,31 +381,45 @@ describe("first launch setup", () => {
     expect(useSetup.getState().stage).toBe("mic")
     act(() => button("Use this mic")!.click())
     expect(useSetup.getState().stage).toBe("speech")
-    expect(heading()?.textContent).toBe("Where should Hark turn speech into words?")
+    expect(heading()?.textContent).toBe("How should Hark hear the sermon?")
     expect(useSetup.getState().choosingMic).toBe(false)
+    act(() => button("Continue")!.click())
+    expect(useSetup.getState().stage).toBe("library")
+    expect(heading()?.textContent).toBe("Your Bibles and hymnals")
+    act(() => button("Continue")!.click())
+    expect(useSetup.getState().stage).toBe("keys")
+    expect(heading()?.textContent).toBe("Learn the keys")
     await act(async () => button("Continue")!.click())
     expect(useSetup.getState().stage).toBe("try")
-    expect(heading()?.textContent).toBe("Say a verse out loud")
-    act(() => button("Back")!.click())
-    expect(useSetup.getState().stage).toBe("speech")
+    expect(heading()?.textContent).toBe("Try it. Say a verse out loud.")
+    for (const back of ["keys", "library", "speech"]) {
+      act(() => button("Back")!.click())
+      expect(useSetup.getState().stage).toBe(back)
+    }
     act(() => button("Back")!.click())
     expect(useSetup.getState().stage).toBe("mic")
     expect(useSetup.getState().choosingMic).toBe(true)
   })
 
-  it("marks the steps before the current one done on the rail", async () => {
-    const done = () => host.querySelectorAll('nav [aria-label="Done"]').length
+  it("marks the steps before the current one done on the step bar", async () => {
+    const bar = () => host.querySelector('ol[aria-label="Setup steps"]')
+    const done = () =>
+      [...(bar()?.querySelectorAll("li") ?? [])].filter((li) => li.textContent?.endsWith(", done"))
+        .length
+    // The welcome has no step bar.
+    expect(bar()).toBeNull()
     toMic()
     expect(done()).toBe(0)
-    expect(host.querySelector('nav [data-step="1"]')?.getAttribute("aria-current")).toBe("step")
+    expect(bar()!.querySelector('[data-step="1"]')?.getAttribute("aria-current")).toBe("step")
+    expect(bar()!.textContent).toBe("MicrophoneHearingBibles and songsKeysTry it")
     act(() => button("Use this mic")!.click())
     expect(done()).toBe(1)
-    expect(host.querySelector('nav [data-step="1"]')?.textContent).toContain("System default")
-    await act(async () => button("Continue")!.click())
-    expect(done()).toBe(2)
-    expect(host.querySelector('nav [data-step="2"]')?.textContent).toContain("On this computer")
+    act(() => button("Continue")!.click())
+    act(() => button("Continue")!.click())
+    expect(done()).toBe(3)
+    expect(bar()!.querySelector('[data-step="4"]')?.getAttribute("aria-current")).toBe("step")
     act(() => button("Back")!.click())
-    expect(done()).toBe(1)
+    expect(done()).toBe(2)
   })
 
   it("moves focus to each step's heading", async () => {
@@ -332,9 +428,13 @@ describe("first launch setup", () => {
     expect(document.activeElement).toBe(heading())
     expect(document.activeElement?.textContent).toBe("Which mic should Hark listen to?")
     act(() => button("Use this mic")!.click())
-    expect(document.activeElement?.textContent).toBe("Where should Hark turn speech into words?")
+    expect(document.activeElement?.textContent).toBe("How should Hark hear the sermon?")
+    act(() => button("Continue")!.click())
+    expect(document.activeElement?.textContent).toBe("Your Bibles and hymnals")
+    act(() => button("Continue")!.click())
+    expect(document.activeElement?.textContent).toBe("Learn the keys")
     await act(async () => button("Continue")!.click())
-    expect(document.activeElement?.textContent).toBe("Say a verse out loud")
+    expect(document.activeElement?.textContent).toBe("Try it. Say a verse out loud.")
   })
 
   it("keeps the app's shortcuts quiet while it shows", () => {
@@ -370,17 +470,6 @@ describe("first launch setup", () => {
       toSpeech()
       expect(radio("speech-deepgram")?.getAttribute("aria-checked")).toBe("true")
       expect(button("Continue")!.disabled).toBe(false)
-    })
-
-    it("writes the Speed choice to the setting", () => {
-      useSettingsStore.setState({ aiAcceleration: "auto" })
-      toSpeech()
-      expect(radio("setup-speed-auto")?.getAttribute("aria-checked")).toBe("true")
-      act(() => radio("setup-speed-cpu")!.click())
-      expect(useSettingsStore.getState().aiAcceleration).toBe("cpu")
-      expect(host.textContent).toContain("Choose Processor only if the screens stutter.")
-      act(() => radio("setup-speed-auto")!.click())
-      expect(useSettingsStore.getState().aiAcceleration).toBe("auto")
     })
 
     it("asks for a key on Deepgram, and says what to do without one", () => {
@@ -446,9 +535,9 @@ describe("first launch setup", () => {
       await act(async () => finish({ ...model.status, ready: true }))
       expect(host.textContent).toContain("Speech model downloaded")
       expect(island.get().notice?.title).toBe("Speech on this computer is ready")
-      await act(async () => button("Continue")!.click())
+      act(() => button("Continue")!.click())
       expect(useSettingsStore.getState().sttProvider).toBe("whisper")
-      expect(startCalls()).toHaveLength(1)
+      expect(useSetup.getState().stage).toBe("library")
     })
 
     it("says why a download failed, and tries again from the button", async () => {
@@ -567,13 +656,319 @@ describe("first launch setup", () => {
       act(() => radio("speech-deepgram")!.click())
       // KeyField saves a key only once it passes its check.
       act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+      act(() => button("Continue")!.click())
+      act(() => button("Continue")!.click())
       await act(async () => button("Continue")!.click())
       expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
       expect(startCalls()).toHaveLength(1)
     })
+
+    it("saves Deepgram as the service once Continue leaves Hearing", () => {
+      toSpeech()
+      act(() => radio("speech-deepgram")!.click())
+      act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "whisper" }))
+      act(() => button("Continue")!.click())
+      expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
+    })
   })
 
-  describe("step 3", () => {
+  describe("Bibles and songs", () => {
+    const bibles = [
+      {
+        id: 1,
+        abbreviation: "KJV",
+        title: "King James Version",
+        language: "en",
+        is_copyrighted: false,
+        is_downloaded: true,
+        built_in: true,
+      },
+      {
+        id: 2,
+        abbreviation: "NIV",
+        title: "New International Version",
+        language: "en",
+        is_copyrighted: true,
+        is_downloaded: true,
+        built_in: true,
+      },
+      {
+        id: 3,
+        abbreviation: "ESV",
+        title: "English Standard Version",
+        language: "en",
+        is_copyrighted: true,
+        is_downloaded: false,
+        built_in: true,
+      },
+    ]
+    const hymnal = (
+      slug: string,
+      name: string,
+      songCount: number,
+      family: string | null = null,
+    ) => ({
+      slug,
+      name,
+      language: "en",
+      family,
+      builtin: true,
+      sortOrder: 0,
+      songCount,
+    })
+
+    it("lists the installed Bibles and hymnals, and switches the Bible", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() =>
+        useSongStore.setState({
+          hymnals: [
+            hymnal("sda", "SDA Hymnal", 695, "sda"),
+            hymnal("sda-twi", "SDA Twi", 600, "sda"),
+            hymnal("popular", "Popular", 1),
+          ] as never,
+        }),
+      )
+      toSpeech()
+      act(() => button("Continue")!.click())
+      expect(heading()?.textContent).toBe("Your Bibles and hymnals")
+      const card = host.querySelector('[data-slot="first-launch-card"]')!
+      // Only the installed ones, and one hymnal per family.
+      expect(card.textContent).toContain("2 installed")
+      expect(card.textContent).not.toContain("ESV")
+      expect(card.textContent).toContain("695 hymns")
+      expect(card.textContent).toContain("1 hymn")
+      expect(card.textContent).not.toContain("SDA Twi")
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+      expect(card.textContent).toContain("Hark uses this one")
+
+      invoke.mockClear()
+      await act(async () => radio("bible-2")!.click())
+      expect(invoke).toHaveBeenCalledWith("set_active_translation", { translationId: 2 })
+    })
+
+    it("says it is still looking when nothing has loaded yet", () => {
+      act(() => useBibleStore.setState({ translations: [], activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [] }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      expect(host.textContent).toContain("Looking for the Bibles on this computer…")
+      expect(host.textContent).toContain("Looking for the hymnals on this computer…")
+    })
+
+    /** Answers `cmd` with `answer` while `run` goes, and everything else as usual. */
+    async function answering(
+      cmd: string,
+      answer: () => Promise<unknown>,
+      run: () => Promise<void>,
+    ) {
+      const usual = invoke.getMockImplementation()!
+      invoke.mockImplementation((c: string) => (c === cmd ? answer() : usual(c)))
+      try {
+        await run()
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+    }
+    const settle = () => act(async () => Promise.resolve())
+
+    it("loads the lists again, and says when one failed or is empty", async () => {
+      act(() => useBibleStore.setState({ translations: [], activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [] }))
+      await answering(
+        "list_translations",
+        () => Promise.reject("database locked"),
+        async () => {
+          toSpeech()
+          act(() => button("Continue")!.click())
+          await settle()
+        },
+      )
+      expect(host.textContent).toContain("The Bibles on this computer didn't load.")
+      expect(host.textContent).toContain("No hymnals yet.")
+      await answering(
+        "list_translations",
+        () => Promise.resolve(bibles),
+        async () => {
+          await act(async () => button("Try again")!.click())
+        },
+      )
+      expect(host.textContent).not.toContain("didn't load")
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+    })
+
+    it("says nothing about an older pick that fails after a newer one", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      const replies: Array<{ ok: (v: unknown) => void; no: (why: string) => void }> = []
+      await answering(
+        "set_active_translation",
+        () => new Promise((ok, no) => replies.push({ ok, no })),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          await act(async () => radio("bible-1")!.click())
+          await act(async () => replies[1].ok({ translation_id: 1, revision: 5 }))
+          expect(button("Continue")!.disabled).toBe(false)
+          await act(async () => replies[0].no("disk full"))
+        },
+      )
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toBe("")
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+      expect(button("Continue")!.disabled).toBe(false)
+    })
+
+    it("still waits for a Bible switch after Back and returning", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      let fail!: (why: string) => void
+      await answering(
+        "set_active_translation",
+        () => new Promise((_, reject) => (fail = reject)),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          act(() => button("Back")!.click())
+          act(() => button("Continue")!.click())
+          expect(host.textContent).toContain("Switching…")
+          expect(button("Continue")!.disabled).toBe(true)
+          await act(async () => fail("disk full"))
+        },
+      )
+      expect(button("Continue")!.disabled).toBe(false)
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toContain("disk full")
+    })
+
+    it("says a switch that fails after Skip on the island, since the step is gone", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      let fail!: (why: string) => void
+      await answering(
+        "set_active_translation",
+        () => new Promise((_, reject) => (fail = reject)),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          await act(async () => button("Skip setup for now")!.click())
+          await act(async () => fail("database locked"))
+        },
+      )
+      expect(JSON.stringify(island.get())).toContain("Couldn't switch the Bible")
+      expect(JSON.stringify(island.get())).toContain("database locked")
+    })
+
+    it("holds Continue while the Bible switches, and says when it couldn't", async () => {
+      act(() => useBibleStore.setState({ translations: bibles, activeTranslationId: 1 }))
+      act(() => useSongStore.setState({ hymnals: [hymnal("sda", "SDA Hymnal", 695)] as never }))
+      toSpeech()
+      act(() => button("Continue")!.click())
+      let fail!: (why: string) => void
+      await answering(
+        "set_active_translation",
+        () => new Promise((_, reject) => (fail = reject)),
+        async () => {
+          await act(async () => radio("bible-2")!.click())
+          expect(host.textContent).toContain("Switching…")
+          expect(button("Continue")!.disabled).toBe(true)
+          await act(async () => fail("disk full"))
+        },
+      )
+      expect(button("Continue")!.disabled).toBe(false)
+      expect(radio("bible-1")?.getAttribute("aria-checked")).toBe("true")
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toBe(
+        "Hark couldn't switch to NIV, so it still uses the one ticked. disk fullTry again",
+      )
+      // Said here, since setup covers the island, and kept off it for later.
+      expect(island.get().errors).toEqual([])
+      await answering(
+        "set_active_translation",
+        () => Promise.resolve({ translation_id: 2, revision: 9 }),
+        async () => {
+          await act(async () => button("Try again")!.click())
+        },
+      )
+      expect(host.querySelector('[data-slot="bibles-problem"]')?.textContent).toBe("")
+      expect(radio("bible-2")?.getAttribute("aria-checked")).toBe("true")
+    })
+  })
+
+  describe("Learn the keys", () => {
+    const tile = (t: string) => host.querySelector(`[data-tile="${t}"]`)!
+    const screen = () => host.querySelector('[data-slot="practice-screen"]')!.textContent
+    const preview = () => host.querySelector('[data-slot="practice-preview"]')!.textContent
+    const tried = () => host.querySelector('[data-slot="keys-tried"]')!.textContent
+    const key = (init: KeyboardEventInit, target: EventTarget = document.body) =>
+      act(() => {
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }),
+        )
+      })
+
+    it("shows each key with its default label, and rings the next one to try", () => {
+      toKeys()
+      expect(heading()?.textContent).toBe("Learn the keys")
+      expect(host.querySelectorAll("[data-tile]")).toHaveLength(9)
+      const caps = (t: string) => [...tile(t).querySelectorAll("kbd")].map((k) => k.textContent)
+      expect(caps("take")).toEqual(["Space"])
+      expect(caps("blank")).toEqual(["B"])
+      expect(caps("findSong")).toEqual(["Ctrl", "K"])
+      expect(caps("openBible")).toEqual(["Ctrl", "J"])
+      expect(caps("openLibrary")).toEqual(["Ctrl", "L"])
+      expect(tile("take").textContent).toContain("Try it now")
+      expect(tried()).toBe("0 of 9 tried")
+    })
+
+    it("does what each key does, on the practice screen only", () => {
+      toKeys()
+      invoke.mockClear()
+      expect(preview()).toContain("Psalm 23:1")
+      expect(screen()).toContain("John 3:16")
+      key({ key: " ", code: "Space" })
+      expect(screen()).toContain("Psalm 23:1")
+      expect(preview()).toContain("John 3:16")
+      key({ key: "Enter", code: "Enter" })
+      expect(screen()).toContain("Psalm 23:1")
+      expect(host.querySelector('[data-slot="keys-shown"]')?.textContent).toBe(
+        "Preview just moved on. Check it, then Show it.",
+      )
+      key({ key: "b", code: "KeyB" })
+      expect(screen()).toContain("Blank")
+      key({ key: "ArrowRight", code: "ArrowRight" })
+      expect(preview()).toContain("John 3:17")
+      key({ key: "k", code: "KeyK", ctrlKey: true })
+      expect(host.querySelector('[data-slot="keys-said"]')?.textContent).toBe(
+        "In Hark, this opens the finder for hymns and songs.",
+      )
+      expect(tried()).toBe("4 of 9 tried")
+      expect(tile("take").getAttribute("data-tried")).toBe("true")
+      expect(tile("heard").textContent).toContain("Try it now")
+      // Nothing reached the room, and nothing was asked of the backend.
+      expect(useBroadcastStore.getState().program).toBeNull()
+      expect(invoke).not.toHaveBeenCalled()
+    })
+
+    it("ignores a held Blank, and leaves Space on a button to the button", () => {
+      toKeys()
+      key({ key: "b", code: "KeyB" })
+      key({ key: "b", code: "KeyB", repeat: true })
+      expect(screen()).toContain("Blank")
+      const back = button("Back")!
+      key({ key: " ", code: "Space" }, back)
+      expect(tried()).toBe("1 of 9 tried")
+      expect(tile("take").getAttribute("data-tried")).toBe("false")
+    })
+
+    it("stops listening for keys once it moves on", async () => {
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      key({ key: "b", code: "KeyB" })
+      expect(host.querySelector('[data-slot="practice-screen"]')).toBeNull()
+    })
+  })
+
+  describe("Try it", () => {
     it("listens with the chosen service, and setup is done once Hark really listens", async () => {
       await toTry()
       const s = useSettingsStore.getState()
@@ -583,7 +978,7 @@ describe("first launch setup", () => {
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
       // Done, but the operator hasn't opened Hark yet, so the screen stays.
       expect(setupCard()).not.toBeNull()
-      expect(heading()?.textContent).toBe("Say a verse out loud")
+      expect(heading()?.textContent).toBe("Try it. Say a verse out loud.")
       expect(offerCard()).toBeNull()
       expect(button("Open Hark")!.disabled).toBe(false)
       expect(host.textContent).toContain("Nothing goes on screen until you press Show.")
@@ -592,8 +987,7 @@ describe("first launch setup", () => {
 
     it("uses Deepgram when a key is saved", async () => {
       act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key", sttProvider: "whisper" }))
-      toSpeech()
-      await act(async () => button("Continue")!.click())
+      await toTry()
       expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     })
 
@@ -618,9 +1012,10 @@ describe("first launch setup", () => {
       expect(found.textContent).toContain("Hark found it")
       expect(found.textContent).toContain("John 3:16")
       expect(found.textContent).not.toContain("(KJV)")
-      expect(found.textContent).toContain("For God so loved the world")
-      expect(found.textContent).toContain("Heard today")
-      expect(host.textContent).toContain("In Hark, it waits in Heard today")
+      expect(found.textContent).toContain("In Hark, the verse also waits in Heard today.")
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
       // A later detection doesn't replace the first.
       await act(async () =>
         useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
@@ -628,7 +1023,143 @@ describe("first launch setup", () => {
       expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
     })
 
-    it("ignores a verse heard before step 3 began", async () => {
+    it("finds the strongest verse with words in the first batch heard", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore
+          .getState()
+          .addDetections([
+            { ...detection("John 3:17 (KJV)", ""), confidence: 0.95 },
+            detection("John 3:16 (KJV)"),
+            { ...detection("John 3:18 (KJV)", "He that believeth"), confidence: 0.6 },
+          ]),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
+    it("keeps the verse found while Hark got ready when it is heard again", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () =>
+        useDetectionStore
+          .getState()
+          .addDetections([
+            detection("John 3:16 (KJV)"),
+            { ...detection("John 3:17 (KJV)", "For God sent not"), confidence: 0.6 },
+          ]),
+      )
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      await act(async () => {
+        listening()
+        answer()
+      })
+      await act(async () => emit("stt_connected"))
+      await act(async () => heard())
+      await act(async () => Promise.resolve())
+      expect(useSetup.getState().listening).toBe(true)
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
+    it("gives a guess from meaning way to a reference said after it", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore.getState().addDetection({
+          ...detection("John 3:1 (KJV)", "There was a man of the Pharisees"),
+          source: "vector",
+        }),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:1")
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+      // Another guess after the reference changes nothing.
+      await act(async () =>
+        useDetectionStore.getState().addDetection({
+          ...detection("Psalm 23:1 (KJV)", "The Lord is my shepherd"),
+          source: "vector",
+        }),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+    })
+
+    it("gives a verse found without words way to the same verse with them", async () => {
+      await toTry()
+      await act(async () =>
+        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+      )
+      expect(host.querySelector('[data-slot="setup-found"]')?.textContent).toContain("John 3:16")
+      await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
+    })
+
+    it("looks up the words of a verse found without them", async () => {
+      await toTry()
+      const usual = invoke.getMockImplementation()!
+      invoke.mockImplementation((c: string) =>
+        c === "get_verse"
+          ? Promise.resolve({ text: "For God so loved the world", translation_id: 1 })
+          : usual(c),
+      )
+      try {
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        )
+        await act(async () => Promise.resolve())
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain(
+        "For God so loved the world",
+      )
+    })
+
+    it("stops looking up heard verses once setup is skipped", async () => {
+      await toTry()
+      await act(async () => button("Skip setup for now")!.click())
+      invoke.mockClear()
+      await act(async () =>
+        useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+      )
+      expect(invoke.mock.calls.some(([c]) => c === "get_verse")).toBe(false)
+    })
+
+    it("keeps the verse shown on the practice screen when another is heard", async () => {
+      await toTry()
+      const usual = invoke.getMockImplementation()!
+      invoke.mockImplementation((c: string) =>
+        c === "get_verse" ? new Promise(() => {}) : usual(c),
+      )
+      try {
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)", "")),
+        )
+        act(() => button("Show")!.click())
+        await act(async () =>
+          useDetectionStore.getState().addDetection(detection("Psalm 23:1 (KJV)", "The Lord")),
+        )
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(host.querySelector('[data-slot="setup-preview"]')?.textContent).toContain("John 3:16")
+      expect(button("Shown")!.disabled).toBe(true)
+    })
+
+    it("starts practice so a spoken Bible switch changes nothing", async () => {
+      await toTry()
+      const args = () =>
+        (invoke.mock.calls as unknown as [string, unknown][])
+          .filter(([cmd]) => cmd === "start_transcription")
+          .at(-1)![1]
+      expect(args()).toMatchObject({ practice: true })
+      await act(async () => button("Open Hark")!.click())
+      await act(async () => Promise.resolve())
+      expect(args()).toMatchObject({ practice: false })
+    })
+
+    it("ignores a verse heard before Try it began", async () => {
       useDetectionStore.setState({
         detections: [detection("Romans 8:1 (KJV)")],
         heardAt: { "Romans 8:1 (KJV)": Date.now() - 60_000 },
@@ -638,14 +1169,17 @@ describe("first launch setup", () => {
       expect(host.textContent).toContain("Waiting for a verse")
     })
 
-    it("shows the sample Show as plain text, not a button", async () => {
+    it("shows a found verse on the practice screen, and nowhere else", async () => {
       await toTry()
       await act(async () => useDetectionStore.getState().addDetection(detection("John 3:16 (KJV)")))
-      const sample = host.querySelector('[data-slot="setup-sample"]')!
-      expect(sample.textContent).toContain("Show")
-      expect(sample.querySelector("button, a, [role='button'], [tabindex]")).toBeNull()
-      expect(sample.querySelector('[aria-hidden="true"]')?.textContent).toContain("Show")
-      expect(button("Show")).toBeUndefined()
+      expect(host.textContent).toContain("Only you can see this")
+      act(() => button("Show")!.click())
+      expect(button("Shown")!.disabled).toBe(true)
+      expect(host.textContent).toContain("Practice screen")
+      expect(host.textContent).toContain("Nobody else sees it")
+      // Practice only: nothing went to the real screen.
+      expect(useBroadcastStore.getState().program).toBeNull()
+      expect(invoke.mock.calls.some(([cmd]) => String(cmd).includes("live"))).toBe(false)
     })
 
     it("says nothing was heard after 15 seconds, and offers the mic step", async () => {
@@ -658,10 +1192,7 @@ describe("first launch setup", () => {
       expect(host.textContent).toContain("Not hearing anything")
       expect(host.textContent).toContain("Nothing heard for 15 seconds")
       expect(host.textContent).toContain("Hark can't hear you")
-      expect(host.textContent).toContain("Still nothing?")
-      expect(host.textContent).toContain(
-        "You can open Hark now and check the microphone in Settings.",
-      )
+      expect(host.textContent).toContain("speak a little closer and read slowly")
       expect(button("Open Hark")).toBeUndefined()
 
       act(() => button("Check the microphone")!.click())
@@ -669,14 +1200,29 @@ describe("first launch setup", () => {
       expect(heading()?.textContent).toBe("Which mic should Hark listen to?")
     })
 
-    it("lets Open Hark anyway close setup like Skip", async () => {
+    it("blames slow words, not the mic, when the speed check said too slow", async () => {
+      vi.useFakeTimers()
+      await toTry()
+      act(() => useSpeechModel.setState({ check: { verdict: "too_slow", phraseSeconds: 200 } }))
+      await act(async () => vi.advanceTimersByTimeAsync(15_000))
+      expect(host.textContent).toContain("Words are slow on this computer")
+      expect(host.textContent).toContain("about 200 seconds")
+      expect(host.textContent).not.toContain("Hark can't hear you")
+
+      act(() => button("Use Deepgram instead")!.click())
+      expect(useSetup.getState().stage).toBe("speech")
+      expect(useSetup.getState().offline).toBe(false)
+    })
+
+    it("goes into the tour from Open Hark anyway once Hark is listening", async () => {
       vi.useFakeTimers()
       await toTry()
       await act(async () => vi.advanceTimersByTimeAsync(15_000))
       act(() => button("Open Hark anyway")!.click())
       expect(setupCard()).toBeNull()
-      expect(useSetup.getState().hidden).toBe(true)
-      expect(useSetup.getState().finished).toBe(false)
+      expect(useSetup.getState().finished).toBe(true)
+      expect(useTour.getState().steps).not.toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(true)
     })
 
     it("doesn't say nothing was heard once words arrive", async () => {
@@ -702,20 +1248,375 @@ describe("first launch setup", () => {
       starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
       await toTry()
       await act(async () => button("Back")!.click())
-      expect(stopped()).toBe(false)
-      await act(async () => answer())
       expect(stopped()).toBe(true)
+      await act(async () => answer())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
       expect(useSetup.getState().listening).toBe(false)
     })
 
-    it("opens Hark with Hark still listening, and offers the tour", async () => {
+    it("starts once more after Back and Continue while the first start was out", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      const startCount = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription").length
       await toTry()
-      act(() => button("Open Hark")!.click())
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      expect(useSetup.getState().stage).toBe("try")
+      expect(startCount()).toBe(1)
+      // The first start replies. It stops what it made, then the new try starts.
+      await act(async () => answer())
+      expect(stopped()).toBe(true)
+      expect(startCount()).toBe(2)
+      expect(useSetup.getState().listening).toBe(true)
+      expect(useSetup.getState().error).toBeNull()
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("drops the start waiting its turn when setup is skipped", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      const startCount = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription").length
+      await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => answer())
+      expect(startCount()).toBe(1)
+      expect(useSetup.getState().starting).toBe(false)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    })
+
+    it("takes Open Hark away when listening stops after Try it was listening", async () => {
+      await toTry()
+      expect(button("Open Hark")!.disabled).toBe(false)
+      await act(async () =>
+        emit("stt_ended", { error: "Connection lost", translation_id: 1, revision: 1 }),
+      )
+      expect(useSetup.getState().listening).toBe(false)
+      expect(setupStatus()?.textContent).toContain("Hark stopped listening")
+      expect(button("Open Hark")).toBeUndefined()
+      expect(button("Try again")).toBeDefined()
+    })
+
+    it("takes Open Hark away while the mic is unplugged, and gives it back", async () => {
+      await toTry()
+      expect(button("Open Hark")!.disabled).toBe(false)
+      await act(async () => emit("audio_source_lost", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(setupStatus()?.textContent).toContain("Hark can't hear the microphone.")
+      expect(button("Open Hark")).toBeUndefined()
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(true)
+      expect(setupStatus()?.textContent).not.toContain("microphone")
+      expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("keeps Open Hark away when the mic comes back but speech is in error", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_error", "Connection lost"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(button("Open Hark")).toBeUndefined()
+    })
+
+    it("gives Open Hark back once speech connects again after the mic and the service dropped", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_error", "Connection lost"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(setupStatus()?.textContent).toContain("connecting again")
+      await act(async () => emit("stt_connected"))
+      expect(useSetup.getState().listening).toBe(true)
+      expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("listens in a new session after Skip in hands-off mode, so practice stays behind", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const practice = transcription.session()
+      invoke.mockClear()
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("takes Open Hark away while the speech service is disconnected", async () => {
+      await toTry()
+      await act(async () => emit("stt_disconnected"))
+      expect(setupStatus()?.textContent).toContain("connecting again")
+      expect(button("Open Hark")).toBeUndefined()
+      await act(async () => emit("stt_connected"))
+      expect(button("Open Hark")!.disabled).toBe(false)
+    })
+
+    it("keeps Open Hark away when the mic comes back before the service reconnects", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => emit("stt_disconnected"))
+      await act(async () => emit("audio_source_recovered", null))
+      expect(useSetup.getState().listening).toBe(false)
+      expect(button("Open Hark")).toBeUndefined()
+    })
+
+    it("counts words as practice after Back then Skip while Try it's start is still out", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      expect(setupShowing()).toBe(false)
+      expect(practicing()).toBe(true)
+      await act(async () => answer())
+      expect(practicing()).toBe(false)
+    })
+
+    it("neither shows nor offers a reading-mode verse after Back then Skip while a start is out", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      let answer: () => void = () => {}
+      starts.next = () => new Promise((resolve) => (answer = () => resolve(null)))
+      await toTry()
+      await act(async () => button("Back")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      act(() =>
+        handleReadingAdvance({
+          translation_id: 1,
+          book_number: 43,
+          book_name: "John",
+          chapter: 3,
+          verse: 17,
+          verse_text: "For God sent not his Son",
+          reference: "John 3:17",
+          confidence: 1,
+        }),
+      )
+      await act(async () => answer())
+      expect(useBibleStore.getState().selectedVerse).toBeNull()
+      expect(island.get().heard).toEqual([])
+    })
+
+    it("lets go of Try it's session as practice when a mic change stopped it before Skip's swap", async () => {
+      starts.next = () => Promise.resolve(null)
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      // A new mic in Settings: listening stops, then resumes with the same origin.
+      const origin = transcription.origin()
+      await act(async () => transcription.stopToRestart())
+      starts.next = () => {
+        listening()
+        return Promise.resolve(null)
+      }
+      await act(async () => {
+        await transcription.resume()
+      })
+      expect(transcription.origin()).toBe(origin)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
+    })
+
+    it("swaps the session for a fresh one once a start out when Skip was pressed settles", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      expect(practicing()).toBe(true)
+      await act(async () => {
+        listening()
+        answer()
+      })
+      await act(async () => emit("stt_connected"))
+      await act(async () => emit("audio_level", { rms: 0.1, peak: 0.2 }))
+      await act(async () => Promise.resolve())
+      expect(practicing()).toBe(false)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("never puts a verse heard in Try it on the island after Skip while its start was out", async () => {
+      // The island's heard card outlives setup, and its Show reaches the room.
+      const stopDetect = startDetectionEvents()
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      try {
+        toKeys()
+        await act(async () => button("Continue")!.click())
+        await act(async () => button("Skip setup for now")!.click())
+        // Words already flow while the start has yet to reply.
+        act(() => listening())
+        expect(practicing()).toBe(true)
+        const heard = {
+          ...detection("John 3:16"),
+          translation_id: useBibleStore.getState().activeTranslationId,
+        }
+        await act(async () => emit("verse_detections", [heard]))
+        expect(useDetectionStore.getState().detections).toHaveLength(1)
+        expect(island.get().heard).toEqual([])
+        expect(useBroadcastStore.getState().program).toBeNull()
+        // The key that shows Heard today's newest row passes over it too.
+        const later = Date.now() + SETTLE_MS
+        vi.spyOn(Date, "now").mockReturnValue(later)
+        expect(showTopHeard()).toBe(false)
+        vi.mocked(Date.now).mockRestore()
+      } finally {
+        await act(async () => answer())
+        stopDetect()
+      }
+    })
+
+    it("leaves setup undone when Back comes before a start that was already listening", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        listening()
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      await toTry()
+      act(() => button("Back")!.click())
+      await act(async () => answer())
+      await act(async () => Promise.resolve())
+      expect(useSettingsStore.getState().setupDone).toBe(false)
+      expect(offerCard()).toBeNull()
+      expect(button("Continue")).not.toBeNull()
+    })
+
+    it("leaves the service's session alone when Try it's start replies after it", async () => {
+      let answer: () => void = () => {}
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise((resolve) => (answer = () => resolve(null)))
+      }
+      toKeys()
+      const sent = () => invoke.mock.calls.filter(([cmd]) => cmd === "start_transcription").length
+      const before = sent()
+      await act(async () => button("Continue")!.click())
+      await act(async () => button("Skip setup for now")!.click())
+      // Stopped from Transcript, then started again for the service.
+      await act(async () => transcription.stop())
+      await act(async () => {
+        await transcription.start()
+      })
+      const service = transcription.origin()
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      // The service's words aren't practice, even before the old reply lands.
+      expect(practicing()).toBe(false)
+      await act(async () => answer())
+      await act(async () => Promise.resolve())
+      expect(transcription.origin()).toBe(service)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
+      expect(sent() - before).toBe(2)
+    })
+
+    it("sends no start after Skip while Try again waited for the old session to stop", async () => {
+      await toTry()
+      await act(async () => emit("audio_source_lost", null))
+      const usual = invoke.getMockImplementation()!
+      let stop: () => void = () => {}
+      invoke.mockImplementation((c: string) =>
+        c === "stop_transcription" ? new Promise((ok) => (stop = () => ok(null))) : usual(c),
+      )
+      try {
+        await act(async () => button("Try again")!.click())
+        await act(async () => button("Skip setup for now")!.click())
+        invoke.mockClear()
+        await act(async () => stop())
+      } finally {
+        invoke.mockImplementation(usual)
+      }
+      expect(invoke.mock.calls.some(([c]) => c === "start_transcription")).toBe(false)
+      expect(useSetup.getState().starting).toBe(false)
+    })
+
+    it("listens in a new session after Open Hark in hands-off mode, so practice stays behind", async () => {
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const practice = transcription.session()
+      invoke.mockClear()
+      await act(async () => button("Open Hark")!.click())
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(invoke.mock.calls.some(([c]) => c === "start_transcription")).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+    })
+
+    it("listens in a new session after Open Hark when hands-off mode is off too", async () => {
+      await toTry()
+      const practice = transcription.session()
+      await act(async () => button("Open Hark")!.click())
+      await act(async () => Promise.resolve())
+      expect(stopped()).toBe(true)
+      expect(transcription.session()).not.toBe(practice)
+      expect(useTranscriptStore.getState().isTranscribing).toBe(true)
+      expect(practicing()).toBe(false)
+    })
+
+    it("doesn't start listening after Open Hark anyway while the model downloads", async () => {
+      model.status = { ...model.status, ready: false }
+      act(() => useSpeechModel.setState({ status: model.status, received: 100 }))
+      toKeys()
+      await act(async () => button("Continue")!.click())
+      expect(host.querySelector('[data-slot="setup-model-wait"]')).not.toBeNull()
+      act(() => button("Open Hark anyway")!.click())
+      expect(setupCard()).toBeNull()
+      invoke.mockClear()
+      act(() => useSpeechModel.setState({ status: { ...model.status, ready: true } }))
+      await act(async () => Promise.resolve())
+      expect(invoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    })
+
+    it("opens Hark with Hark still listening, straight into the tour", async () => {
+      await toTry()
+      await act(async () => button("Open Hark")!.click())
       expect(setupCard()).toBeNull()
       expect(useSetup.getState().finished).toBe(true)
       expect(useTranscriptStore.getState().isTranscribing).toBe(true)
-      expect(stopped()).toBe(false)
-      expect(offerCard()?.textContent).toContain("Hark is set up")
+      expect(useTour.getState().steps).not.toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(true)
+      // The tour is the offer taken, so none waits behind it.
+      act(() => tour.end())
+      expect(offerCard()).toBeNull()
+    })
+
+    it("offers the tour instead when something on air blocks it", async () => {
+      await toTry()
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+      act(() => button("Open Hark")!.click())
+      expect(useTour.getState().steps).toBeNull()
+      expect(useSettingsStore.getState().tourOffered).toBe(false)
+      expect(offerCard()?.textContent).toContain("The tour can start once nothing is on air.")
     })
   })
 
@@ -740,7 +1641,7 @@ describe("first launch setup", () => {
     expect(setupCard()).not.toBeNull()
   })
 
-  it("stays on step 3 with the reason when speech fails after the start returns", async () => {
+  it("stays on Try it with the reason when speech fails after the start returns", async () => {
     starts.next = () => Promise.resolve(null)
     await toTry()
     expect(useTranscriptStore.getState().isTranscribing).toBe(true)
@@ -761,12 +1662,72 @@ describe("first launch setup", () => {
     islandQuiet()
   })
 
+  it.each([
+    [
+      "ends",
+      () =>
+        emit("stt_ended", { error: "The model file is damaged.", translation_id: 1, revision: 1 }),
+    ],
+    ["errors", () => emit("stt_error", "The model file is damaged.")],
+  ])("says why when speech %s before the start replies", async (_, fail) => {
+    starts.next = () => {
+      fail()
+      return Promise.resolve(null)
+    }
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    await act(async () => Promise.resolve())
+    expect(setupStatus()?.textContent).toContain("The model file is damaged.")
+    expect(useSetup.getState().listening).toBe(false)
+    islandQuiet()
+    // Said on the card already, so Skip doesn't say it again.
+    await act(async () => button("Skip setup for now")!.click())
+    islandQuiet()
+  })
+
+  it("says on the island why speech failed before the start replied, after Skip", async () => {
+    let answer: () => void = () => {}
+    starts.next = () => {
+      emit("stt_ended", { error: "HTTP 401", translation_id: 1, revision: 1 })
+      return new Promise((resolve) => (answer = () => resolve(null)))
+    }
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    await act(async () => button("Skip setup for now")!.click())
+    await act(async () => answer())
+    await act(async () => Promise.resolve())
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ title: "Could not start transcription", detail: "HTTP 401" })
+  })
+
+  it("says on the island why Try it failed when Skip comes while it stops", async () => {
+    starts.next = () => Promise.resolve(null)
+    toKeys()
+    await act(async () => button("Continue")!.click())
+    const usual = invoke.getMockImplementation()!
+    let stop: () => void = () => {}
+    invoke.mockImplementation((c: string) =>
+      c === "stop_transcription" ? new Promise((ok) => (stop = () => ok(null))) : usual(c),
+    )
+    try {
+      await act(async () => emit("audio_source_lost", null))
+      await act(async () => button("Skip setup for now")!.click())
+      await act(async () => stop())
+      await act(async () => Promise.resolve())
+    } finally {
+      invoke.mockImplementation(usual)
+    }
+    const errors = island.get().errors
+    expect(errors).toHaveLength(1)
+    expect(errors[0].detail).toContain("microphone")
+  })
+
   it("stops and says so when the speech service never answers", async () => {
     vi.useFakeTimers()
     starts.next = () => Promise.resolve(null)
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
-    toSpeech()
-    await act(async () => button("Continue")!.click())
+    await toTry()
     await act(async () => vi.advanceTimersByTimeAsync(CONNECT_WAIT_MS - 1))
     expect(button("Starting…")).toBeDefined()
 
@@ -821,6 +1782,8 @@ describe("first launch setup", () => {
       return Promise.resolve(null)
     }
     act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    act(() => button("Continue")!.click())
+    act(() => button("Continue")!.click())
     await act(async () => button("Continue")!.click())
     expect(useSettingsStore.getState().sttProvider).toBe("deepgram")
     expect(useSettingsStore.getState().setupDone).toBe(true)
@@ -1066,6 +2029,16 @@ describe("first launch setup", () => {
       top.remove()
     })
 
+    it("moves focus to the tour offer when listening started elsewhere ends setup", async () => {
+      toSpeech()
+      const go = button("Continue")!
+      tabTo(go)
+      await act(async () => void (await transcription.start()))
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
+      spaceDoesNotTake()
+    })
+
     it("moves focus to Settings from Skip setup for now", () => {
       const skip = button("Skip setup for now")!
       tabTo(skip)
@@ -1092,7 +2065,7 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
-    it("moves focus to the tour offer from Open Hark", async () => {
+    it("hands focus to Settings when the tour from Open Hark ends", async () => {
       await toTry()
       const open = button("Open Hark")!
       tabTo(open)
@@ -1101,8 +2074,23 @@ describe("first launch setup", () => {
         open.click()
       })
       expect(setupCard()).toBeNull()
-      expect(document.activeElement).toBe(button("Not now"))
+      expect(useTour.getState().steps).not.toBeNull()
+      act(() => tour.end(true))
+      expect(document.activeElement).toBe(settings())
       spaceDoesNotTake()
+    })
+
+    it("moves focus to the tour offer from Open Hark when the tour can't start", async () => {
+      await toTry()
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
+      const open = button("Open Hark")!
+      tabTo(open)
+      act(() => {
+        press(open, " ", "Space")
+        open.click()
+      })
+      expect(setupCard()).toBeNull()
+      expect(document.activeElement).toBe(button("Not now"))
     })
 
     it("moves focus to Settings from Open Hark when the tour was offered before", async () => {
@@ -1120,7 +2108,7 @@ describe("first launch setup", () => {
       spaceDoesNotTake()
     })
 
-    it("moves focus to Settings from Open Hark anyway", async () => {
+    it("hands focus to Settings when the tour from Open Hark anyway ends", async () => {
       vi.useFakeTimers()
       await toTry()
       await act(async () => vi.advanceTimersByTimeAsync(15_000))
@@ -1131,13 +2119,18 @@ describe("first launch setup", () => {
         anyway.click()
       })
       expect(setupCard()).toBeNull()
+      expect(useTour.getState().steps).not.toBeNull()
+      act(() => tour.end(true))
       expect(document.activeElement).toBe(settings())
       spaceDoesNotTake()
     })
 
     it("moves focus to Settings from the tour offer's Not now", async () => {
       await toTry()
+      // On air, so the tour waits and the offer shows instead.
+      act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
       act(() => button("Open Hark")!.click())
+      act(() => useBroadcastStore.setState({ program: null }))
       const notNow = button("Not now")!
       act(() => (document.activeElement as HTMLElement).blur())
       tabTo(notNow)
@@ -1183,9 +2176,12 @@ describe("first launch setup", () => {
 })
 
 describe("the tour offer after setup", () => {
+  /** Finish setup while something is on air, so the offer shows in place of the tour. */
   async function finish() {
     await toTry()
+    act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
     act(() => button("Open Hark")!.click())
+    act(() => useBroadcastStore.setState({ program: null }))
   }
 
   it("is offered once, right after setup", async () => {
@@ -1209,7 +2205,7 @@ describe("the tour offer after setup", () => {
         .join(" ")
         .trim()
     await finish()
-    const offer = "Want a short walk around the live screen? About two minutes."
+    const offer = "Want a short walk around the live screen? Six stops, about a minute."
     expect(description(button("Not now")!)).toBe(offer)
     expect(description(button("Take the tour")!)).toBe(offer)
     act(() => useBroadcastStore.setState({ program: { reference: "John 3:16", segments: [] } }))
@@ -1251,5 +2247,386 @@ describe("the tour offer after setup", () => {
     // The offer steps aside while the tour runs.
     expect(offerCard()).toBeNull()
     top.remove()
+  })
+
+  it("lets a Deepgram REST fallback finish past 20 seconds and explains late words in Try it", async () => {
+    vi.useFakeTimers()
+    starts.next = () => Promise.resolve(null)
+    act(() => useSettingsStore.setState({ deepgramApiKey: "dg-key" }))
+    await toTry()
+
+    // Still waiting past 20 s so Deepgram's socket tries + REST verdict can finish.
+    await act(async () => vi.advanceTimersByTimeAsync(25_000))
+    expect(button("Starting…")).toBeDefined()
+    expect(stopped()).toBe(false)
+
+    await act(async () => {
+      emit("stt_late", "Deepgram's live connection is blocked.")
+      heard()
+    })
+    expect(useSetup.getState().listening).toBe(true)
+    expect(host.textContent).toContain("words late")
+
+    await act(async () => vi.advanceTimersByTimeAsync(15_000))
+    expect(host.textContent).toContain("Words are arriving late")
+    expect(host.textContent).not.toContain("Hark can't hear you")
+    expect(host.textContent).toContain("Listening, words late")
+    expect(host.textContent).not.toContain("Not hearing anything")
+  })
+
+  it("does not enable Open Hark when listening stops right after ready resolves", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    // Ready resolves, then the provider ends in the same tick before readyInTime handles it.
+    await act(async () => {
+      emit("stt_connected")
+      heard()
+      emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 })
+    })
+    expect(useSetup.getState().listening).toBe(false)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Open Hark")).toBeUndefined()
+    expect(setupStatus()?.textContent).toContain("socket closed")
+  })
+
+  it("does not enable Open Hark when listening stops between readyInTime returning and startTry committing", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    await act(async () => {
+      emit("stt_connected")
+      heard()
+      // Schedule stt_ended after Promise.race + readyInTime's return microtasks
+      // so it lands right before startTry's continuation commits listening/setupDone.
+      queueMicrotask(() =>
+        queueMicrotask(() =>
+          emit("stt_ended", { error: "socket closed late", translation_id: 1, revision: 1 }),
+        ),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(useSetup.getState().listening).toBe(false)
+    expect(useSettingsStore.getState().setupDone).toBe(false)
+    expect(button("Open Hark")).toBeUndefined()
+    expect(setupStatus()?.textContent).toContain("socket closed late")
+  })
+
+  it("drops practice phrases that arrive after Back while Try it's start is still pending", async () => {
+    let reply: (() => void) | undefined
+    starts.next = () => new Promise<void>((r) => (reply = r))
+    try {
+      await toTry()
+      const pending = transcription.session()
+      // Leave Try it while start_transcription is still in flight.
+      act(() => button("Back")!.click())
+      act(() => button("Skip setup for now")!.click())
+      // A final arrives from the canceled practice session before start_transcription replies.
+      await act(async () => {
+        emit(
+          "transcript_final",
+          {
+            text: "late practice after back",
+            is_final: true,
+            confidence: 0.9,
+          },
+          pending,
+        )
+      })
+      // Never even briefly visible in the desk Transcript.
+      expect(useTranscriptStore.getState().segments).toEqual([])
+      await act(async () => reply?.())
+      reply = undefined
+      expect(useTranscriptStore.getState().segments).toEqual([])
+    } finally {
+      await act(async () => reply?.())
+    }
+  })
+
+  it("never restarts a canceled Try it start on a mic change or puts a verse On screen", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(Date.now() + 60_000)
+    const stopMic = startMicWatch()
+    const stopDetect = startDetectionEvents()
+    let reply: (() => void) | undefined
+    try {
+      starts.next = () => {
+        starts.next = () => {
+          listening()
+          return Promise.resolve(null)
+        }
+        return new Promise<void>((r) => (reply = r))
+      }
+      act(() => useSettingsStore.setState({ autoTake: true }))
+      await toTry()
+      const pending = transcription.session()
+      // Back to mic step while start_transcription is still pending, pick another mic, then Skip.
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => button("Back")!.click())
+      act(() => useSettingsStore.setState({ audioDeviceId: "usb-2" }))
+      act(() => button("Skip setup for now")!.click())
+      // Now the canceled start replies.
+      await act(async () => reply?.())
+      reply = undefined
+      await act(async () => Promise.resolve())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+      // Neither the canceled session nor any current session event reaches On screen.
+      const eligible = {
+        ...detection("John 3:16"),
+        translation_id: useBibleStore.getState().activeTranslationId,
+        auto_queued: true,
+      }
+      await act(async () => {
+        emit("verse_detections", [eligible], pending)
+      })
+      expect(useBroadcastStore.getState().program).toBeNull()
+      // Confirm the same harness really auto-takes for a real service session.
+      await act(async () => void (await transcription.start()))
+      await act(async () => emit("verse_detections", [eligible]))
+      expect(useBroadcastStore.getState().program?.reference).toContain("John 3:16")
+    } finally {
+      await act(async () => reply?.())
+      await act(async () => transcription.stop())
+      stopDetect()
+      stopMic()
+      vi.useRealTimers()
+    }
+  })
+
+  it("hides practice words from Transcript immediately when skipping directly from Try it", async () => {
+    let reply: (() => void) | undefined
+    starts.next = () => new Promise<void>((r) => (reply = r))
+    try {
+      await toTry()
+      // Skip directly from Try it while start_transcription is still pending.
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => {
+        emit("transcript_partial", {
+          text: "practice partial after skip",
+          is_final: false,
+          confidence: 0.9,
+        })
+        emit("transcript_final", {
+          text: "practice final after skip",
+          is_final: true,
+          confidence: 0.9,
+        })
+      })
+      expect(useTranscriptStore.getState().currentPartial).toBe("")
+      expect(useTranscriptStore.getState().segments).toEqual([])
+      await act(async () => reply?.())
+      reply = undefined
+    } finally {
+      await act(async () => reply?.())
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not post a stale error to the island when Back then Skip abandons a failing start", async () => {
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => held.push(() => r(null)))
+        : usual(cmd),
+    )
+    try {
+      starts.next = () => Promise.resolve(null)
+      await toTry()
+      // Provider fails, readyInTime starts stopping and waits for stop_transcription.
+      await act(async () => emit("stt_error", "WebSocket closed"))
+      // Operator abandons the failed attempt with Back, then skips setup before stop replies.
+      act(() => button("Back")!.click())
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => reply())
+      expect(island.get().errors).toEqual([])
+    } finally {
+      await act(async () => reply())
+      invoke.mockImplementation(usual)
+    }
+  })
+
+  it.each([
+    ["stt_error", () => emit("stt_error", "WebSocket closed")],
+    [
+      "stt_ended",
+      () => emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 }),
+    ],
+  ])(
+    "drops a buffered early %s startup error when Back abandons the pending start before Skip",
+    async (_, fail) => {
+      let reply: (() => void) | undefined
+      starts.next = () => new Promise<void>((r) => (reply = r))
+      try {
+        await toTry()
+        // Failure arrives before start_transcription replies, buffering ownFailure.
+        await act(async () => fail())
+        // Operator leaves with Back, then skips setup.
+        act(() => button("Back")!.click())
+        act(() => button("Skip setup for now")!.click())
+        await act(async () => reply?.())
+        reply = undefined
+        expect(island.get().errors).toEqual([])
+      } finally {
+        await act(async () => reply?.())
+        await act(async () => transcription.stop())
+      }
+    },
+  )
+
+  it("never snapshots practice words for a sermon summary when the provider drops", async () => {
+    resetSermonState()
+    const stopSermon = startSermonLoop()
+    try {
+      act(() => useSettingsStore.setState({ openrouterApiKey: "or-key" }))
+      await toTry()
+      await act(async () =>
+        emit("transcript_final", {
+          text: "practice words before provider drop",
+          is_final: true,
+          confidence: 0.9,
+        }),
+      )
+      await act(async () =>
+        emit("stt_ended", { error: "socket closed", translation_id: 1, revision: 1 }),
+      )
+      act(() => button("Skip setup for now")!.click())
+      invoke.mockClear()
+      await act(async () => sermon.refresh())
+      expect(invoke).not.toHaveBeenCalledWith("summarize_transcript", expect.anything())
+    } finally {
+      stopSermon()
+      resetSermonState()
+      act(() => useSettingsStore.setState({ openrouterApiKey: null }))
+    }
+  })
+
+  it("does not reopen the mic when Skip runs during Back, Continue while the old stop is pending", async () => {
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => held.push(() => r(null)))
+        : usual(cmd),
+    )
+    try {
+      await toTry()
+      invoke.mockClear()
+      // Back sends stop_transcription (pending), Continue queues a new practice start, Skip abandons it.
+      act(() => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      act(() => button("Skip setup for now")!.click())
+      await act(async () => reply())
+      await act(async () => Promise.resolve())
+      expect(invoke).not.toHaveBeenCalledWith("start_transcription", expect.anything())
+      expect(useTranscriptStore.getState().isTranscribing).toBe(false)
+    } finally {
+      await act(async () => reply())
+      invoke.mockImplementation(usual)
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not let Back's pending stop wipe the next Try it attempt's words or error ownership", async () => {
+    // Every stop sent is held until the test lets it reply, and all of them
+    // reply in teardown so no later test waits behind a leftover stop.
+    const held: (() => void)[] = []
+    const reply = () => held.splice(0).forEach((r) => r())
+    const usual = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "stop_transcription"
+        ? new Promise<null>((r) => held.push(() => r(null)))
+        : usual(cmd),
+    )
+    try {
+      await toTry()
+      // Back starts stop_transcription (pending), Continue returns to Try it before stop replies.
+      act(() => button("Back")!.click())
+      await act(async () => button("Continue")!.click())
+      await act(async () => reply())
+      await act(async () => Promise.resolve())
+      // The retried Try it session must still display its words.
+      await act(async () =>
+        emit("transcript_final", {
+          text: "retried practice words",
+          is_final: true,
+          confidence: 0.9,
+        }),
+      )
+      expect(host.textContent).toContain("retried practice words")
+    } finally {
+      await act(async () => reply())
+      invoke.mockImplementation(usual)
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("does not start the island Service clock or sermon timer during practice", async () => {
+    resetSermonState()
+    const stopSermon = startSermonLoop()
+    try {
+      starts.next = () => Promise.resolve(null)
+      await toTry()
+      // Connected, waiting for mic audio.
+      await act(async () => emit("stt_connected"))
+      expect(island.get().serviceStart).toBe(0)
+      act(() => button("Skip setup for now")!.click())
+      act(() => useSermonSummaryStore.getState().setEnabled(true))
+      expect(island.get().serviceStart).toBe(0)
+      expect(useSermonSummaryStore.getState().startedAt).toBeNull()
+    } finally {
+      act(() => useSermonSummaryStore.getState().setEnabled(false))
+      stopSermon()
+      resetSermonState()
+      await act(async () => transcription.stop())
+    }
+  })
+
+  it("drops practice phrases already received from Transcript on Open Hark", async () => {
+    await toTry()
+    await act(async () =>
+      emit("transcript_final", {
+        text: "practice John 3 16",
+        is_final: true,
+        confidence: 0.9,
+      }),
+    )
+    expect(useTranscriptStore.getState().segments.map((s) => s.text)).toEqual([
+      "practice John 3 16",
+    ])
+    await act(async () => button("Open Hark")!.click())
+    expect(useTranscriptStore.getState().segments).toEqual([])
+  })
+
+  it("keeps Try it listening when stt_late or mic recovery lands right after an error settles ready", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    // Both fire in the same tick before readyInTime's continuation runs.
+    await act(async () => {
+      emit("stt_error", "WebSocket closed")
+      emit("stt_late", "Using backup connection")
+      heard()
+    })
+    expect(useSetup.getState().listening).toBe(true)
+    expect(useSetup.getState().error).toBeNull()
+    expect(stopped()).toBe(false)
+  })
+
+  it("explains on the island when mic loss ends a skipped Try it start", async () => {
+    starts.next = () => Promise.resolve(null)
+    await toTry()
+    act(() => button("Skip setup for now")!.click())
+    await act(async () => emit("audio_source_lost", null))
+    expect(stopped()).toBe(true)
+    expect(island.get().problem).toBeNull()
+    expect(JSON.stringify(island.get().errors)).toContain("Hark did not start listening")
   })
 })

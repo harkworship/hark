@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { slidesForItem } from "./schedule-slides"
 import { BUILTIN_THEMES } from "./builtin-themes"
+import { useBibleStore } from "@/stores/bible-store"
 import type { ScriptureScheduleItem } from "@/types/schedule"
 import type { Verse } from "@/types/bible"
 import type { BroadcastTheme } from "@/types/broadcast"
@@ -81,5 +82,38 @@ describe("slidesForItem scripture reflow", () => {
     const slides = slidesForItem(passage([16, 17, 18, 19, 20, 21]))
     expect(slides).toHaveLength(1)
     expect(definedVerseNumbers(slides)).toEqual([16, 17, 18, 19, 20, 21])
+  })
+})
+
+describe("slidesForItem translation label", () => {
+  const kjv = {
+    id: 1,
+    abbreviation: "KJV",
+    title: "King James",
+    language: "en",
+    is_copyrighted: false,
+    is_downloaded: true,
+    built_in: true,
+  }
+  const removed = (translation?: string): ScriptureScheduleItem => ({
+    ...passage([16]),
+    reference: "John 3:16",
+    verses: [{ ...verse(16), translation_id: 1001 }],
+    translation,
+  })
+
+  it("labels a passage from a removed Bible with the abbreviation saved with it", () => {
+    useBibleStore.setState({ translations: [kjv], activeTranslationId: 1 })
+    expect(slidesForItem(removed("BSB"))[0].render.reference).toBe("John 3:16 (BSB)")
+  })
+
+  it("never labels a removed Bible's words as the active one", () => {
+    useBibleStore.setState({ translations: [kjv], activeTranslationId: 1 })
+    expect(slidesForItem(removed())[0].render.reference).toBe("John 3:16")
+  })
+
+  it("keeps the label of a Bible that is still here", () => {
+    useBibleStore.setState({ translations: [kjv], activeTranslationId: 1 })
+    expect(slidesForItem(passage([16]))[0].render.reference).toBe("John 3:16–21 (KJV)")
   })
 })

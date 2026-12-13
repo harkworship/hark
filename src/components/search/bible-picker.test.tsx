@@ -53,6 +53,7 @@ beforeEach(async () => {
         language: "en",
         is_copyrighted: false,
         is_downloaded: true,
+        built_in: true,
       },
     ],
   })
@@ -280,6 +281,7 @@ describe("Bible picker", () => {
           language: "xx",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         })),
       ],
     })
@@ -647,6 +649,7 @@ describe("Bible picker", () => {
             language: "xx",
             is_copyrighted: false,
             is_downloaded: true,
+            built_in: true,
           },
         ],
       })
@@ -736,6 +739,7 @@ describe("Bible picker", () => {
           language: "sw",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         },
       ],
     })
@@ -821,6 +825,7 @@ describe("Bible picker", () => {
           language: "xx",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         })),
       ],
     })
@@ -958,6 +963,7 @@ describe("Bible picker", () => {
           language: "es",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         },
       ],
     })
@@ -997,6 +1003,7 @@ describe("Bible picker", () => {
           language: "xx",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         })),
       ],
     })
@@ -1058,6 +1065,7 @@ describe("Bible picker", () => {
           language: "xx",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         })),
       ],
     })
@@ -1126,6 +1134,7 @@ describe("Bible picker", () => {
           language: "xx",
           is_copyrighted: false,
           is_downloaded: true,
+          built_in: true,
         })),
       ],
     })
@@ -1167,6 +1176,7 @@ describe("Bible picker", () => {
             language: "en",
             is_copyrighted: false,
             is_downloaded: true,
+            built_in: true,
           },
         ],
       })

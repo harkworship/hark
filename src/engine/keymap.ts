@@ -36,7 +36,7 @@ import { island } from "./island"
  *   ?              shortcut sheet
  *   ⌘K / Ctrl+K    find a hymn or song, from anywhere
  *   ⌘J / Ctrl+J    open the Bible, from anywhere
- *   ⌘L / Ctrl+L    open the Library of songs, media and slides, from anywhere
+ *   ⌘L / Ctrl+L    open the Library on Slides, from anywhere
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
@@ -292,7 +292,7 @@ function onKeyDown(e: KeyboardEvent): void {
     if (useBroadcastStore.getState().isDesignerOpen) return
     e.preventDefault()
     if (action === "openLibrary") {
-      if (!e.repeat) library.open()
+      if (!e.repeat) library.open("slides")
     } else openFinderKey(action)
     return
   }
@@ -403,7 +403,7 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
     openFinderKey(action)
   } else if (action === "openLibrary") {
     e.preventDefault()
-    if (!e.repeat) library.open()
+    if (!e.repeat) library.open("slides")
   } else if (action === "showHeard") {
     e.preventDefault()
     if (!e.repeat) island.showHeard()

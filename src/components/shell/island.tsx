@@ -106,13 +106,13 @@ function IslandBody() {
   // over the panels when something opens, without moving anything else.
   return (
     <>
-      {/* While the island is open the workspace under the top bar dims, so the
-          card stands off the black pieces. Clicks still reach the pieces. */}
+      {/* While the island is open the whole window dims, top bar too, so the
+          card stands off the black pieces. Clicks still reach what's under it. */}
       <div
         aria-hidden
         data-slot="island-dim"
         data-open={open && !covered ? "" : undefined}
-        className="pointer-events-none fixed inset-x-0 top-20 bottom-0 z-30 bg-black/30 opacity-0 transition-opacity duration-(--duration-fast) data-open:opacity-100 booth:bg-black/40 modal-open:hidden"
+        className="pointer-events-none fixed inset-0 z-30 bg-black/30 opacity-0 transition-opacity duration-(--duration-fast) data-open:opacity-100 booth:bg-black/40 modal-open:hidden"
       />
       <section
         ref={pauseUnderDialogs}

@@ -12,9 +12,8 @@ testing = []
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 log.workspace = true
 thiserror.workspace = true
 rusqlite = { version = "0.34", features = ["bundled"] }
 
-[dev-dependencies]
-serde_json.workspace = true

@@ -5,6 +5,8 @@ export interface Translation {
   language: string
   is_copyrighted: boolean
   is_downloaded: boolean
+  /** It came with Hark. An added Bible can be removed again. */
+  built_in: boolean
 }
 
 export interface Book {

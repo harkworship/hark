@@ -8,6 +8,8 @@ pub struct Translation {
     pub language: String,
     pub is_copyrighted: bool,
     pub is_downloaded: bool,
+    /// It came with Hark. An added Bible can be removed again.
+    pub built_in: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -16,9 +16,9 @@ const HYMNALS_FAILED = "hymnals-failed"
 /**
  * Load the available hymnals and fix up the current selection. If the
  * selected slug no longer exists and isn't "All", fall back to "sda" when
- * present, else the first hymnal, else null (All).
+ * present, else the first hymnal, else null (All). Says whether they loaded.
  */
-async function loadHymnals() {
+async function loadHymnals(): Promise<boolean> {
   try {
     const hymnals = await invoke<HymnalInfo[]>("list_hymnals")
     const { selectedHymnal, setHymnals, setSelectedHymnal } = useSongStore.getState()
@@ -35,6 +35,7 @@ async function loadHymnals() {
         setSelectedHymnal(fallback)
       }
     }
+    return true
   } catch (e) {
     useSongStore.getState().setHymnals([])
     notify.error("The hymnals did not load", {
@@ -45,6 +46,7 @@ async function loadHymnals() {
         run: () => void loadHymnals().then(() => search("")),
       },
     })
+    return false
   }
 }
 

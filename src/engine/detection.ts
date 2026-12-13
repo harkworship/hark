@@ -6,7 +6,9 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
+import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
+import { markPracticeHeard } from "./heard-today"
 import { island } from "./island"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
@@ -89,13 +91,18 @@ export const COOLDOWN_MS = 2500
 let lastAutoTake = Number.NEGATIVE_INFINITY
 
 /**
+ * Hands-off mode is on in Settings. Setup's Try it is practice, so nothing it
+ * hears goes on screen by itself, whatever Settings says.
+ */
+const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
+
+/**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
  * the cooldown waits on the heard card instead.
  */
 function autoTakes(sure: boolean): boolean {
-  const { autoTake } = useSettingsStore.getState()
-  if (!autoTake || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+  if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -164,6 +171,10 @@ function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): v
  * it live. Sure hits are added to the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
+  // Practice stays in setup and Heard today. It never opens a heard card, which
+  // could outlive setup with a Show that reaches the room, nor changes the
+  // saved Schedule, even when Skip or Open Hark comes before it lands.
+  if (practicing()) return
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
   const looked = await Promise.all(
@@ -251,7 +262,8 @@ function songQuote(song: Song, named: boolean): string {
  * allows it.
  */
 export async function handleSongDetections(detections: SongDetectionResult[]): Promise<void> {
-  if (detections.length === 0) return
+  // Practice never opens a heard card or queues, as with verses.
+  if (detections.length === 0 || practicing()) return
   const batch = ++heard
   const session = transcription.session()
 
@@ -364,7 +376,7 @@ function holdTake(ms: number, take: () => void): void {
  * after the picker moves on.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
-  if (advance.book_number <= 0 || transcription.testOnly()) return
+  if (advance.book_number <= 0 || transcription.testOnly() || practicing()) return
   cancelHeld?.()
   const seq = ++heard
   const verse: Verse = {
@@ -377,7 +389,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  if (!useSettingsStore.getState().autoTake) {
+  if (!handsOff()) {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
@@ -386,15 +398,14 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     return
   }
   bibleActions.selectVerse(verse, "ai-direct")
-  const { autoTake } = useSettingsStore.getState()
-  if (!autoTake) return
+  if (!handsOff()) return
   const session = transcription.session()
   holdTake(Math.max(0, lastAutoTake + COOLDOWN_MS - Date.now()), () => {
     const unchanged =
       seq === heard &&
       session === transcription.session() &&
       useBibleStore.getState().selectedVerse === verse
-    if (!unchanged || !useSettingsStore.getState().autoTake) return
+    if (!unchanged || !handsOff()) return
     lastAutoTake = Date.now()
     scheduleActions.commitLive()
   })
@@ -416,10 +427,12 @@ export function startDetectionEvents(): () => void {
   return all([
     onDetection<DetectionResult[]>("verse_detections", (detections) => {
       useDetectionStore.getState().addDetections(detections)
+      if (practicing()) markPracticeHeard()
       void handleDetections(detections)
     }),
     onDetection<SongDetectionResult[]>("song_detections", (detections) => {
       useSongDetectionStore.getState().addSongDetections(detections)
+      if (practicing()) markPracticeHeard()
       void handleSongDetections(detections)
     }),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),

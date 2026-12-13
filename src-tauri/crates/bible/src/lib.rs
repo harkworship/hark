@@ -18,6 +18,7 @@ pub mod crossref;
 pub mod songs;
 pub mod hymnals;
 pub mod reference;
+pub mod packs;
 
 pub use models::*;
 pub use error::*;
@@ -26,6 +27,7 @@ pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
 pub use songs::{Song, SongPreview, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 pub use reference::{parse_typed_reference, TypedReference};
+pub use packs::BiblePack;
 
 /// Test fixture helpers, available with the `testing` feature. Integration
 /// tests in other crates, such as `hark`, use them to get a seeded `BibleDb`

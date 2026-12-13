@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { CheckIcon, EyeIcon, EyeOffIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 import { keepFocus } from "@/engine/keymap"
 import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const MODELS: [string, string][] = [
   ["anthropic/claude-haiku-4.5", "Quick · Claude Haiku 4.5"],
@@ -247,7 +248,7 @@ function KeyStatusLine({
       case "checking":
         return (
           <span className="flex items-center gap-2">
-            <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+            <Loader />
             Checking the new key.
             {current && ` ${current} is still in use.`}
           </span>

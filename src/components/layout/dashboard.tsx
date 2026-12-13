@@ -1,5 +1,5 @@
 import { DeskView } from "@/components/desks/desk-view"
-import { FirstLaunch } from "@/components/shell/first-launch"
+import { FirstLaunch } from "@/components/shell/first-launch-gate"
 import { TopBar } from "@/components/shell/top-bar"
 import { Tour } from "@/components/shell/tour"
 import { useSetupCovers } from "@/lib/setup-covers"

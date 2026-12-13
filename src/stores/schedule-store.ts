@@ -24,6 +24,7 @@ import type {
   Slide,
 } from "@/types"
 import { passageSpan, slidesForItem } from "@/lib/schedule-slides"
+import { knownTranslationAbbrev } from "@/hooks/use-broadcast"
 import { cachedChapter, fetchChapter } from "@/lib/chapters"
 import { songSlideRules } from "@/lib/song-slides"
 import {
@@ -184,6 +185,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         id: crypto.randomUUID(),
         verses,
         reference,
+        translation: knownTranslationAbbrev(first.translation_id),
         source: opts?.source ?? "manual",
         confidence: opts?.confidence ?? 1,
         isChapterOnly: opts?.isChapterOnly,
@@ -337,6 +339,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
           },
         ],
         reference,
+        translation: knownTranslationAbbrev(resolved.translation_id),
         isChapterOnly: false,
       }
       return { items }

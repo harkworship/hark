@@ -6,9 +6,22 @@ import type { Translation, Verse, CrossReference, ScheduleSource } from "@/types
 // Plain functions over getState(), so components can call them without
 // listing them as effect dependencies.
 
+/** Numbers the list requests, and the newest one whose list went in. */
+let listsAsked = 0
+let listShown = 0
+
+/**
+ * Load the list of Bibles. A list asked for before one already shown is
+ * older, so when it lands late it leaves the newer one alone: an Add and a
+ * Remove that finish together can't undo each other.
+ */
 async function loadTranslations() {
+  const asked = ++listsAsked
   const translations = await invoke<Translation[]>("list_translations")
-  useBibleStore.getState().setTranslations(translations)
+  if (asked > listShown) {
+    listShown = asked
+    useBibleStore.getState().setTranslations(translations)
+  }
   return translations
 }
 

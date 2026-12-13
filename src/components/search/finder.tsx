@@ -49,6 +49,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import type { Book, ScheduleItem, SongHit, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const SCOPES: { value: Scope; label: string }[] = [
   { value: "all", label: "All" },
@@ -425,13 +426,20 @@ function FinderList({
             className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
           <span aria-live="polite" className="shrink-0 text-compact text-text-2">
-            {q || scope !== "all"
-              ? loading
-                ? "Searching…"
-                : failed
-                  ? ""
-                  : countLabel(scope, rows)
-              : ""}
+            {q || scope !== "all" ? (
+              loading ? (
+                <span className="flex items-center gap-2">
+                  <Loader />
+                  Searching…
+                </span>
+              ) : failed ? (
+                ""
+              ) : (
+                countLabel(scope, rows)
+              )
+            ) : (
+              ""
+            )}
           </span>
         </div>
         <Choice
@@ -492,7 +500,14 @@ function FinderList({
                 void retryBooks(namesIn).finally(() => setTryingBooks(false))
               }}
             >
-              {tryingBooks ? "Trying…" : "Try again"}
+              {tryingBooks ? (
+                <>
+                  <Loader />
+                  Trying…
+                </>
+              ) : (
+                "Try again"
+              )}
             </Button>
           </div>
         )}
@@ -500,7 +515,14 @@ function FinderList({
           <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
             <span>Hark couldn&apos;t search. Try again.</span>
             <Button variant="secondary" disabled={loading} onClick={() => search.retry()}>
-              {loading ? "Trying…" : "Try again"}
+              {loading ? (
+                <>
+                  <Loader />
+                  Trying…
+                </>
+              ) : (
+                "Try again"
+              )}
             </Button>
           </div>
         )}

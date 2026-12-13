@@ -3,6 +3,7 @@
  * are the ones that need room: effects, photo looks, exact position, colour,
  * animation and the slide transition.
  */
+import { mediaUrl } from "@/lib/media-ref"
 import { useState } from "react"
 import { motion } from "motion/react"
 import {
@@ -26,6 +27,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type {
   ElementAnimation,
   ImageElement,
@@ -35,7 +37,7 @@ import type {
   TextEffectType,
   TextElement,
 } from "@/types/presentation"
-import { DEFAULT_TRANSITION, type TransitionSpec } from "@/types/transition"
+import type { TransitionSpec } from "@/types/transition"
 import {
   DEFAULT_ADJUST,
   FILTER_NAMES,
@@ -53,7 +55,7 @@ import { ColourPicker, Swatch } from "../colour-picker"
 import { documentColours } from "../colour"
 import { normalizeDeg } from "../geometry"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
-import { TRANSITION_PRESETS, alignItems } from "./menus"
+import { TRANSITION_PRESETS, alignItems, transitionName } from "./menus"
 import { useActiveSlide, useCurrentElements, useOneStep, useSelected, useThemeMode } from "./hooks"
 import { DefaultsPanel } from "../pres-theme/defaults-panel"
 import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
@@ -203,7 +205,7 @@ const onImage =
 function Thumb({ el, filter, radius }: { el: ImageElement; filter?: string; radius?: string }) {
   return (
     <img
-      src={el.src}
+      src={mediaUrl(el.src)}
       alt=""
       draggable={false}
       className="size-full object-cover"
@@ -728,6 +730,7 @@ function TransitionPanel() {
   // The theme Studio has no slide to pick. Its sample slide stands in for the preview.
   const sample = usePresentationStore((s) => (themeMode ? (s.draft?.slides[0] ?? null) : null))
   const shown = themeMode ? sample : slide
+  const globalTransition = useSettingsStore((s) => s.defaultTransition)
   const before = usePresentationStore((s) => {
     if (themeMode || !shown || !s.draft) return null
     const at = s.draft.slides.findIndex((x) => x.id === shown.id)
@@ -735,9 +738,10 @@ function TransitionPanel() {
   })
   if (!master || !shown)
     return <Helper>Transitions belong to slides. Leave the master to set one.</Helper>
-  const spec: TransitionSpec = themeMode
-    ? (master.transition ?? DEFAULT_TRANSITION)
-    : (shown.transition ?? master.transition ?? DEFAULT_TRANSITION)
+  // A slide with no transition of its own airs with the master's, then the
+  // default set in Screens, so show the one the room will see.
+  const own = themeMode ? master.transition : (shown.transition ?? master.transition)
+  const spec: TransitionSpec = own ?? globalTransition
   const set = (patch: Partial<TransitionSpec>, history = true) => {
     if (themeMode) ps().updateTransition(patch, history)
     else ps().setSlidesTransition([shown.id], { ...spec, ...patch }, history)
@@ -777,6 +781,12 @@ function TransitionPanel() {
             </Chip>
           ))}
         </div>
+        {!own && (
+          <Helper>
+            {transitionName(spec.type)}, the default in Screens. Pick one to give{" "}
+            {themeMode ? "this theme" : "this slide"} its own.
+          </Helper>
+        )}
       </Section>
       {(spec.type === "cover" || spec.type === "slide") && (
         <Section title="Moves">

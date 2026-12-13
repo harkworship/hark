@@ -2,6 +2,7 @@ import { useEffect } from "react"
 import { CheckIcon, DownloadIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
+import { Loader } from "@/components/ui/loader"
 
 /**
  * The speed check and the model download for speech on this computer. Setup
@@ -12,9 +13,15 @@ import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/
 export function SpeechModel({
   autoCheck,
   onUseDeepgram,
+  verdict = true,
 }: {
   autoCheck: boolean
   onUseDeepgram: () => void
+  /**
+   * Say the speed check's verdict. Setup says it in a card of its own, which
+   * also keeps the model's status fresh, so this one leaves that to it.
+   */
+  verdict?: boolean
 }) {
   const check = useSpeechModel((s) => s.check)
   const checking = useSpeechModel((s) => s.checking)
@@ -22,18 +29,22 @@ export function SpeechModel({
   const downloading = useSpeechModel((s) => s.received !== null)
 
   useEffect(() => {
+    if (!verdict) return
     void speechModel.refresh()
     const s = useSpeechModel.getState()
     if (autoCheck && s.check === null && !s.checking) void speechModel.checkSpeed()
-  }, [autoCheck])
+  }, [autoCheck, verdict])
 
   const warn = check !== null && check.verdict !== "good" && check.verdict !== "slow"
   // While the model downloads, Cancel is the one action. The Deepgram card is right below.
   const decided = check !== null && !checking && !downloading
   return (
     <div data-slot="speech-model" className="flex flex-col gap-2 text-compact">
-      {checking ? (
-        <p className="text-text-2">Checking how fast this computer is…</p>
+      {!verdict ? null : checking ? (
+        <p className="flex items-center gap-2 text-text-2">
+          <Loader />
+          Checking how fast this computer is…
+        </p>
       ) : check ? (
         <p
           data-verdict={check.verdict}
@@ -114,7 +125,8 @@ function ModelRow({
     return (
       <div className="flex basis-full flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <span className="text-text-2">
+          <span className="flex items-center gap-2 text-text-2">
+            {verifying && <Loader />}
             {verifying
               ? "Checking the download…"
               : `Downloading ${megabytes(received)} of ${megabytes(status.bytes)}`}

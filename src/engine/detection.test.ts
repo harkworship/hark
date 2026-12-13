@@ -90,6 +90,8 @@ beforeEach(() => {
     autoTake: false,
     addHeardToSchedule: true,
     confidenceThreshold: 0.8,
+    // Set up, so first launch isn't showing.
+    setupDone: true,
   })
   useScheduleStore.setState({ liveItem: null })
   useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })
@@ -182,6 +184,7 @@ describe("handleDetections", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],
@@ -342,6 +345,7 @@ describe("handleDetections", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],
@@ -420,6 +424,28 @@ describe("handleDetections", () => {
     expect(island.get().heard).toEqual([])
   })
 
+  it("never takes live or opens a heard card during setup's Try it, even in hands-off mode", async () => {
+    // A heard card would outlive setup, and its Show reaches the room.
+    const take = spyShows()
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
+    await handleDetections([detection(16)])
+
+    expect(pending.has(16)).toBe(false)
+    expect(take).not.toHaveBeenCalled()
+    expect(heardTitles()).toEqual([])
+  })
+
+  it("keeps a verse heard in Try it off the screen and the island after Open Hark", async () => {
+    const take = spyShows()
+    useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9, setupDone: false })
+    const done = handleDetections([detection(16)])
+    useSettingsStore.setState({ setupDone: true })
+    await done
+
+    expect(take).not.toHaveBeenCalled()
+    expect(heardTitles()).toEqual([])
+  })
+
   it("asks about a hit hands-off mode may not take on its own", async () => {
     const take = spyShows()
     useSettingsStore.setState({ autoTake: true, confidenceThreshold: 0.9 })
@@ -448,6 +474,16 @@ describe("detection settings", () => {
     useSettingsStore.setState({ addHeardToSchedule: false })
     await hear(detection(16))
     expect(heardTitles()).toEqual(["John 3:16"])
+    expect(scheduled()).toEqual([])
+  })
+
+  it("keeps a verse heard in setup's Try it off the island and out of the saved schedule", async () => {
+    await hear(detection(16))
+    expect(scheduled()).toHaveLength(1)
+    useScheduleStore.setState({ items: [] })
+    useSettingsStore.setState({ setupDone: false })
+    await handleDetections([detection(17)])
+    expect(heardTitles()).not.toContain("John 3:17")
     expect(scheduled()).toEqual([])
   })
 
@@ -754,6 +790,13 @@ describe("handleSongDetections", () => {
     })
   })
 
+  it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {
+    useSettingsStore.setState({ setupDone: false })
+    await handleSongDetections([song({})])
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+  })
+
   it("marks a title it is unsure of as Maybe, quoting its first lines", async () => {
     await handleSongDetections([song({ number: null, autoQueued: false, confidence: 0.7 })])
     expect(island.get().heard[0]).toMatchObject({
@@ -842,6 +885,7 @@ describe("reading mode", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],
@@ -885,6 +929,14 @@ describe("reading mode", () => {
 
     expect(take).toHaveBeenCalledTimes(1)
     expect(useBibleStore.getState().selectedVerse?.verse).toBe(17)
+    expect(island.get().heard).toEqual([])
+  })
+  it("leaves the next verse to the operator during setup's Try it, even in hands-off mode", async () => {
+    useSettingsStore.setState({ autoTake: true, setupDone: false })
+    const take = spyShows()
+    await readOn(17)
+
+    expect(take).not.toHaveBeenCalled()
     expect(island.get().heard).toEqual([])
   })
 })

@@ -71,6 +71,7 @@ beforeEach(() => {
         language: "en",
         is_copyrighted: false,
         is_downloaded: true,
+        built_in: true,
       },
       {
         id: 2,
@@ -79,6 +80,7 @@ beforeEach(() => {
         language: "en",
         is_copyrighted: false,
         is_downloaded: true,
+        built_in: true,
       },
     ],
   })
@@ -92,6 +94,8 @@ afterEach(() => {
   act(() => useSettingsDialogStore.getState().closeSettings())
   act(() => root.unmount())
   host.remove()
+  // Sections leave notices on the island, and any warning holds the tour back.
+  act(() => island.reset())
 })
 
 const open = (section: (typeof SETTINGS_SECTIONS)[number]) =>
@@ -580,9 +584,7 @@ describe("SettingsDialog", () => {
 })
 
 describe("Help", () => {
-  afterEach(() => act(() => island.reset()))
-
-  it("holds the tour back while the island has a warning, and says why", () => {
+  it("holds the tour back while the island has a problem, and says why", () => {
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Projector", onScreen: null, kept: false, why: "missing" },
@@ -591,7 +593,7 @@ describe("Help", () => {
     open("help")
     expect(button("Start tour").disabled).toBe(true)
     expect(dialog().textContent).toContain(
-      "The tour can start once the warning on the island is dealt with.",
+      "The tour can start once the problem on the island is fixed.",
     )
     act(() => island.setScreenLost(null))
     expect(button("Start tour").disabled).toBe(false)

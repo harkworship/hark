@@ -66,8 +66,89 @@ CREATE INDEX IF NOT EXISTS {prefix}idx_song_sections_song ON song_sections(song_
 CREATE VIRTUAL TABLE IF NOT EXISTS {prefix}songs_fts USING fts5(title, body, tokenize='unicode61');
 ";
 
-/// Render [`USER_DB_DDL_TEMPLATE`] for a given schema prefix.
+/// Bible DDL for the user database, which holds the Bibles an operator adds.
+///
+/// It matches the Bible part of `data/schema.sql`, so a query reads either
+/// schema the same way. Ids start high, at [`USER_TRANSLATION_BASE`],
+/// [`USER_BOOK_BASE`] and [`USER_VERSE_BASE`], so an id tells which schema
+/// holds the row and never clashes with the bundled ones. `AUTOINCREMENT`
+/// keeps a removed Bible's ids from being given to the next one, so a
+/// schedule that still names it can't show another Bible instead.
+///
+/// `verses_fts` reads its text from `verses` in the same schema.
+const USER_BIBLE_DDL_TEMPLATE: &str = "\
+CREATE TABLE IF NOT EXISTS {prefix}translations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    abbreviation TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    language TEXT NOT NULL,
+    license TEXT NOT NULL,
+    is_copyrighted INTEGER NOT NULL DEFAULT 0,
+    is_downloaded INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS {prefix}books (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    translation_id INTEGER NOT NULL REFERENCES translations(id),
+    book_number INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    abbreviation TEXT NOT NULL,
+    testament TEXT NOT NULL,
+    UNIQUE(translation_id, book_number)
+);
+
+CREATE TABLE IF NOT EXISTS {prefix}verses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    translation_id INTEGER NOT NULL REFERENCES translations(id),
+    book_id INTEGER NOT NULL REFERENCES books(id),
+    book_number INTEGER NOT NULL,
+    book_name TEXT NOT NULL,
+    book_abbreviation TEXT NOT NULL,
+    chapter INTEGER NOT NULL,
+    verse INTEGER NOT NULL,
+    text TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS {prefix}idx_verses_lookup ON verses(translation_id, book_number, chapter, verse);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS {prefix}verses_fts USING fts5(text, content='verses', content_rowid='id', tokenize='unicode61');
+";
+
+/// The first id an added Bible gets. Bundled Bibles count up from 1.
+pub const USER_TRANSLATION_BASE: i64 = 1_000;
+/// The first id an added Bible's books get.
+pub(crate) const USER_BOOK_BASE: i64 = 1_000_000;
+/// The first id an added Bible's verses get. The bundled Bibles hold about
+/// 31,000 verses each, so they stay far below it.
+pub(crate) const USER_VERSE_BASE: i64 = 100_000_000;
+
+/// The schema that holds translation `translation_id`.
+pub(crate) fn translation_schema(translation_id: i64) -> &'static str {
+    if translation_id >= USER_TRANSLATION_BASE {
+        USER_DB_SCHEMA
+    } else {
+        "main"
+    }
+}
+
+/// The schema that holds verse `id`.
+pub(crate) fn verse_schema(id: i64) -> &'static str {
+    if id >= USER_VERSE_BASE {
+        USER_DB_SCHEMA
+    } else {
+        "main"
+    }
+}
+
+/// Render [`USER_DB_DDL_TEMPLATE`] and [`USER_BIBLE_DDL_TEMPLATE`] for a
+/// given schema prefix.
 fn user_db_ddl(prefix: &str) -> String {
+    format!("{USER_DB_DDL_TEMPLATE}\n{USER_BIBLE_DDL_TEMPLATE}").replace("{prefix}", prefix)
+}
+
+/// Only the hymnal part, for test fixtures that stand in for the bundled DB.
+#[cfg(any(test, feature = "testing"))]
+fn hymnal_ddl(prefix: &str) -> String {
     USER_DB_DDL_TEMPLATE.replace("{prefix}", prefix)
 }
 
@@ -76,13 +157,13 @@ fn user_db_ddl(prefix: &str) -> String {
 /// can't drift from the real schema.
 #[cfg(test)]
 pub(crate) fn hymnal_schema_ddl() -> String {
-    user_db_ddl("")
+    hymnal_ddl("")
 }
 
 /// Unprefixed hymnal DDL for test fixtures in other crates. Needs the `testing` feature.
 #[cfg(feature = "testing")]
 pub fn hymnal_schema_ddl_pub() -> String {
-    user_db_ddl("")
+    hymnal_ddl("")
 }
 
 /// Connections when the user database is a file. Operator search can take
@@ -307,6 +388,12 @@ impl BibleDb {
     /// the transaction ends.
     pub(crate) fn write_lock(&self) -> MutexGuard<'_, ()> {
         self.write.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether what goes into the user database is still there after a
+    /// restart. Not when it couldn't be opened and an in-memory one stands in.
+    pub fn keeps_additions(&self) -> bool {
+        self.reopen.is_some()
     }
 
     /// Hold every connection, as long queries would. Needs the `testing` feature.

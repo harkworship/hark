@@ -1229,6 +1229,7 @@ describe("sending a song stanza with a song theme", () => {
             language: "en",
             is_copyrighted: false,
             is_downloaded: true,
+            built_in: true,
           },
         ],
       })

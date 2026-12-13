@@ -220,6 +220,8 @@ describe("Search off the desk", { timeout: 15_000 }, () => {
 
   it("browses again when the Songs tab opens with an empty field", async () => {
     await open()
+    act(() => tab("Songs").click())
+    await settle()
     expect(host.textContent).toContain("Browse hymn")
     act(() => tab("Media").click())
     act(() => useSongStore.getState().setResults([hymn(2, "Amazing Grace")]))

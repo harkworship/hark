@@ -17,6 +17,8 @@ import { useSongStore } from "@/stores/song-store"
 import { useSongs } from "@/hooks/use-songs"
 import type { HymnalInfo } from "@/types"
 import { forgetSongs } from "@/search/data"
+import { AddHymnalRows } from "@/components/settings/add-packs"
+import { Loader } from "@/components/ui/loader"
 
 interface ImportResult {
   slug: string
@@ -346,6 +348,13 @@ function ImportActionsBar({
         >
           Text folder
         </Button>
+        {/* The name prompt closes when the import starts, so the wait shows here. */}
+        {busy && (
+          <span role="status" className="flex items-center gap-2 text-xs text-text-2">
+            <Loader />
+            Importing…
+          </span>
+        )}
       </div>
 
       {/* Some formats need a name before they import. */}
@@ -538,8 +547,8 @@ export function ManageHymnalsDialog({
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
           <DialogDescription>
-            Import new collections, rename, or delete user-imported hymnals. Built-in hymnals cannot
-            be modified.
+            Add hymnals from Hark&apos;s list or import your own. You can rename or delete the ones
+            you added. Built-in hymnals can&apos;t be changed.
           </DialogDescription>
         </DialogHeader>
 
@@ -557,6 +566,12 @@ export function ManageHymnalsDialog({
               />
             ))
           )}
+          <section aria-labelledby="add-a-hymnal" className="mt-3 flex flex-col gap-2">
+            <h3 id="add-a-hymnal" className="text-sm font-semibold text-text">
+              Add a hymnal
+            </h3>
+            <AddHymnalRows />
+          </section>
         </div>
 
         {/* Import actions stay pinned to the bottom. */}

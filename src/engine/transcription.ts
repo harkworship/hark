@@ -76,6 +76,26 @@ let testSession: number | null = null
 /** The session the service started in, which a mic change carries on. */
 let origin = 0
 
+/** The session the last start with `ownErrors` made. */
+let ownStart = 0
+
+/**
+ * Why a session started with `ownErrors` failed while nothing waited on it,
+ * kept for its caller, which may not be waiting yet when the failure lands.
+ * `ready` or `takeFailure` gives it once, and `releaseErrors` says it if
+ * neither did.
+ */
+let ownFailure: { id: number; origin: number; why: string } | null = null
+
+/** The origin whose failure the engine already reported as a persistent notice. */
+let reportedFailureFor: number | null = null
+
+/** The newest speech error or end reason for an origin, kept until it recovers or restarts. */
+let lastOriginError: { origin: number; why: string } | null = null
+
+/** The origin of the last practice start, whose voice commands change nothing. */
+let practiceFrom: number | null = null
+
 /**
  * The operator stopped listening for the service. A drop, a restart for a new
  * mic, the boot-time stop and the end of Test mic are not their stop.
@@ -112,7 +132,7 @@ const ended: number[] = []
 const KEEP_ENDED = 4
 
 function markEnded(id: number): void {
-  if (tests.has(id)) return
+  if (tests.has(id) || practices.has(id)) return
   ended.push(id)
   if (ended.length > KEEP_ENDED) ended.shift()
 }
@@ -140,7 +160,7 @@ function quietMeter(): void {
  */
 function providerReady(): void {
   readySession = session
-  if (!transcription.testOnly()) island.startService()
+  if (!transcription.testOnly() && !transcription.isPractice()) island.startService()
 }
 
 /** The session the mic has sent audio for, so it is known to work. */
@@ -159,15 +179,23 @@ let refusal: string | null = null
 /** Callers of `ready`, each told once the session is ready or fails first. */
 let waiting: Array<{ id: number; answer: (error: string | null) => void }> = []
 
-/** Tell the current session's waiters it connected (null) or why it ended. */
-function answerWaiting(error: string | null): void {
+/**
+ * Tell the current session's waiters it connected (null) or why it ended.
+ * A failure from the backend that nobody waited for is kept for `ownStart`'s
+ * caller. A stop from here is not a failure.
+ */
+function answerWaiting(error: string | null, fromBackend = false): void {
   const mine = waiting.filter((w) => w.id === session)
+  if (error !== null && fromBackend && owned() && mine.length === 0) {
+    ownFailure = { id: session, origin, why: error }
+  }
   waiting = waiting.filter((w) => w.id !== session)
   for (const w of mine) w.answer(error)
 }
 
 const PROVIDER_CLOSED = "The speech provider closed the connection."
-const MIC_FAILED = "Hark can't open the microphone. Check that it's plugged in, or choose another."
+export const MIC_FAILED =
+  "Hark can't open the microphone. Check that it's plugged in, or choose another."
 const STOPPED = "Listening was stopped."
 const STOP_UNCONFIRMED = "Hark couldn't stop listening before. Try stopping again, then try again."
 const STARTING = "Hark is already starting. Try again in a moment."
@@ -189,12 +217,15 @@ function isReady(): boolean {
 /**
  * Tell the waiters once the session is ready. A session for the service,
  * started from setup or anywhere else, also marks setup done, so setup stops
- * asking once Hark has really listened. Test mic never does either.
+ * asking once Hark has really listened. Test mic never does either, and
+ * practice leaves it to Try it, which the operator may have left by now.
  */
 function answerIfReady(): void {
   if (testSession === session || !isReady()) return
-  if (!useSettingsStore.getState().setupDone) useSettingsStore.getState().setSetupDone(true)
+  const settings = useSettingsStore.getState()
+  if (!settings.setupDone && practiceFrom !== origin) settings.setSetupDone(true)
   if (ownedFor === session) ownedFor = null
+  if (ownFailure?.id === session) ownFailure = null
   answerWaiting(null)
 }
 
@@ -249,6 +280,19 @@ const unconfirmed = () => unscopedOwed || failedThrough > stoppedThrough
  */
 const tests = new Set<number>()
 
+/**
+ * Every session setup's Try it started as practice. Its words show while it
+ * runs, and any late finals or missed-speech warnings after it retires are
+ * dropped so practice never leaks into the service or sermon summary.
+ */
+const practices = new Set<number>()
+
+/** Transcript segment ids heard during practice, removed when practice hands over. */
+const practiceSegments = new Set<string>()
+
+/** Whether active practice words should be shown in the transcript (only while Try it is open). */
+let showPracticeWords = false
+
 /** How long a test's late words are still dropped after its stop is confirmed. */
 export const TEST_WORDS_MS = 30_000
 
@@ -268,7 +312,9 @@ function forgetTests(through: number): void {
  * detection on it, so it can only add a line to the transcript, never reach the room.
  */
 function keeps(heardIn: number): boolean {
-  return heardIn === session || !tests.has(heardIn)
+  if (tests.has(heardIn)) return heardIn === session
+  if (practices.has(heardIn)) return heardIn === session && showPracticeWords
+  return true
 }
 
 export const transcription = {
@@ -290,6 +336,23 @@ export const transcription = {
    * session for the same service, which keeps this.
    */
   origin: () => origin,
+
+  /**
+   * The session the last `start({ ownErrors: true })` made. Its caller reads
+   * it once the start replies, when `origin` can already be a newer one.
+   */
+  ownStart: () => ownStart,
+
+  /**
+   * Why the session `id` that `ownStart` named failed, or null if it hasn't.
+   * Reading it says it, so it is given once.
+   */
+  takeFailure(id: number): string | null {
+    if (ownFailure?.id !== id) return null
+    const { why } = ownFailure
+    ownFailure = null
+    return why
+  },
 
   /** The current session's start is still waiting on the backend. */
   starting: () => pending === session,
@@ -330,16 +393,57 @@ export const transcription = {
    * Start listening for the service. While Test mic is listening, its
    * session stops and a full one starts.
    */
-  start: (o?: { ownErrors?: boolean }): Promise<StartResult> =>
-    begin("service", o?.ownErrors ?? false),
+  start: (o?: { ownErrors?: boolean; practice?: boolean }): Promise<StartResult> =>
+    begin("service", o?.ownErrors ?? false, o?.practice ?? false),
+
+  /** Practice is over. A restart for a new mic from here on is for the service. */
+  endPractice(): void {
+    practiceFrom = null
+  },
+
+  /** Whether the current session (starting or running) belongs to setup's practice. */
+  isPractice: (): boolean => practiceFrom !== null && practiceFrom === origin,
 
   /**
    * The caller that started with `ownErrors` can no longer say them, for
    * example because its card was hidden. A failure from here on goes to the
-   * island like any other start's.
+   * island like any other start's, and so does one it hadn't said yet.
    */
   releaseErrors(): void {
     ownedFor = null
+    // A failure that landed before its caller waited was never said.
+    if (ownFailure?.id === ownStart) {
+      reportedFailureFor = ownFailure.origin
+      notify.error("Could not start transcription", { detail: ownFailure.why })
+    }
+    ownFailure = null
+  },
+
+  /** Drop ownership and any buffered startup failure for an abandoned setup attempt. */
+  dropErrors(): void {
+    ownedFor = null
+    ownFailure = null
+  },
+
+  /** Whether the engine already posted a persistent error notice for `forOrigin`. */
+  errorReported: (forOrigin: number): boolean => reportedFailureFor === forOrigin,
+
+  /** The newest speech error or end reason for `forOrigin`, or null if none or recovered. */
+  lastError: (forOrigin: number): string | null =>
+    lastOriginError?.origin === forOrigin ? lastOriginError.why : null,
+
+  /** Whether the running session is connected and receiving mic audio. */
+  isReady: (): boolean => isReady(),
+
+  /** Remove any transcript lines heard during practice, leaving service words untouched. */
+  clearPracticeWords(): void {
+    showPracticeWords = false
+    if (practices.has(session)) useTranscriptStore.getState().setPartial("")
+    if (practiceSegments.size === 0) return
+    useTranscriptStore.setState((s) => ({
+      segments: s.segments.filter((seg) => !practiceSegments.has(seg.id)),
+    }))
+    practiceSegments.clear()
   },
 
   /**
@@ -357,6 +461,8 @@ export const transcription = {
    */
   ready(): Promise<string | null> {
     if (!useTranscriptStore.getState().isTranscribing) return Promise.resolve(PROVIDER_CLOSED)
+    const failed = transcription.takeFailure(session)
+    if (failed !== null) return Promise.resolve(failed)
     if (isReady()) return Promise.resolve(null)
     if (useAudioStore.getState().sourceLost) return Promise.resolve(MIC_FAILED)
     return new Promise((answer) => waiting.push({ id: session, answer }))
@@ -406,17 +512,18 @@ async function halt({ all = false, byHand: hand = false }: { all?: boolean; byHa
   // Test mic is not the service, so its end says nothing about the service.
   // A stop sent while an earlier one is unconfirmed is a retry. It ends
   // nothing new, so it leaves the flag as the first stop set it.
-  if (!transcription.testOnly() && !unconfirmed()) byHand = hand
+  if (!transcription.testOnly() && !transcription.isPractice() && !unconfirmed()) byHand = hand
   // A start still on its way to the backend is refused when it gets there.
   // Whoever waits on this session being ready hears it was stopped.
   answerWaiting(STOPPED)
   ownedFor = null
+  if (ownFailure?.id === session) ownFailure = null
   const running = transcription.listening()
   const stopping = session++
   // A stray stop with nothing running must not push a real stopped session out of the kept
   // few. Test mic opening and closing after a stop must not hide that stop's Missed notice.
   if (running) markEnded(stopping)
-  if (testSession !== stopping) island.stopService()
+  if (testSession !== stopping && !practices.has(stopping)) island.stopService()
   const unscoped = all || unscopedOwed
   // Sent first, so a mic check that starts when listening ends reaches the
   // backend after it.
@@ -485,7 +592,11 @@ function confirmStop(stopped: number, unscoped: boolean): void {
 }
 
 /** Start a session, for the service or for Test mic. See `StartResult`. */
-async function begin(kind: "service" | "test" | "resume", ownErrors = false): Promise<StartResult> {
+async function begin(
+  kind: "service" | "test" | "resume",
+  ownErrors = false,
+  practice = false,
+): Promise<StartResult> {
   const test = kind === "test"
   refusal = null
   // The backend may still be listening after a failed stop. Try stopping again first.
@@ -514,8 +625,21 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
   if (!test) byHand = false
   testSession = test ? id : null
   ownedFor = ownErrors ? id : null
+  if (ownErrors) {
+    ownStart = id
+    ownFailure = null
+  }
   if (test) tests.add(id)
-  if (kind !== "resume") origin = id
+  if (kind !== "resume") {
+    origin = id
+    practiceFrom = practice ? id : null
+    reportedFailureFor = null
+    lastOriginError = null
+  }
+  if (practiceFrom === origin) {
+    practices.add(id)
+    showPracticeWords = true
+  }
   pending = id
   metered = id
   transcript.setStarting(true)
@@ -546,9 +670,13 @@ async function begin(kind: "service" | "test" | "resume", ownErrors = false): Pr
       deviceId: settings.audioDeviceId,
       gain: settings.gain,
       provider: settings.sttProvider,
-      logTranscripts: settings.saveTranscripts && !test,
+      // Practice is the operator trying Hark out, not a sermon, so it isn't saved.
+      logTranscripts: settings.saveTranscripts && !test && practiceFrom !== origin,
       // A test only shows words: no voice commands, detection or reading mode.
       test,
+      // Practice detects verses but never switches the Bible by voice. A
+      // new mic carries it on.
+      practice: practiceFrom === origin,
       // Every event from this session comes back tagged with it.
       session: id,
     })
@@ -616,6 +744,9 @@ function heardWords(): void {
   ) {
     t.setConnectionStatus("connected")
     notify.clear(STT_ERROR)
+    if (reportedFailureFor === origin) reportedFailureFor = null
+    if (lastOriginError?.origin === origin) lastOriginError = null
+    if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
   }
 }
 
@@ -627,6 +758,9 @@ export function startTranscriptionEvents(): () => void {
       providerReady()
       transcript().setConnectionStatus("connected")
       notify.clear(STT_ERROR)
+      if (reportedFailureFor === origin) reportedFailureFor = null
+      if (lastOriginError?.origin === origin) lastOriginError = null
+      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       answerIfReady()
     }),
     // The live socket never opened but REST carries the words, a few seconds late.
@@ -638,6 +772,9 @@ export function startTranscriptionEvents(): () => void {
       // The status says words come late until the live socket connects.
       transcript().setLate(true)
       notify.clear(STT_ERROR)
+      if (reportedFailureFor === origin) reportedFailureFor = null
+      if (lastOriginError?.origin === origin) lastOriginError = null
+      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
       // First launch shows no late state of its own, so its start hears this too. A mic
       // test only shows words and leaves the service's notices alone.
       if (!transcription.testOnly()) notify.warn("Words are arriving late", { detail: message })
@@ -651,9 +788,10 @@ export function startTranscriptionEvents(): () => void {
       const began = readySession === session
       markEnded(session)
       const said = owned()
-      answerWaiting(error ?? PROVIDER_CLOSED)
+      lastOriginError = { origin, why: error ?? PROVIDER_CLOSED }
+      answerWaiting(error ?? PROVIDER_CLOSED, true)
       ownedFor = null
-      if (!transcription.testOnly()) island.stopService()
+      if (!transcription.testOnly() && !transcription.isPractice()) island.stopService()
       session++
       quietMeter()
       followTranslation(ended)
@@ -666,6 +804,7 @@ export function startTranscriptionEvents(): () => void {
       endMicProblem()
       // Setup owns the errors of its own start and says this one itself.
       if (said) return
+      reportedFailureFor = origin
       if (began) {
         notify.error("Transcription stopped", {
           detail: error ?? PROVIDER_CLOSED,
@@ -679,11 +818,12 @@ export function startTranscriptionEvents(): () => void {
     // Speech the provider could not transcribe. It says nothing about the
     // connection, so the status stays as it is. It comes after a stop too, so it
     // counts for the current session and the last few that stopped, however late. A mic
-    // test only shows words, so it says nothing. A repeat of the same message from the same
-    // session replaces the one up, so an overflow told each minute doesn't stack.
+    // test or practice session never posts this to the service's island. A repeat of
+    // the same message from the same session replaces the one up, so an overflow told
+    // each minute doesn't stack.
     on<Tagged<string>>("stt_missed", ({ session: heardIn, data }) => {
       if (heardIn !== session && !ended.includes(heardIn)) return
-      if (tests.has(heardIn)) return
+      if (tests.has(heardIn) || practices.has(heardIn)) return
       notify.warn("Some speech wasn't transcribed", {
         detail: data,
         id: `stt-missed-${heardIn}-${data}`,
@@ -691,9 +831,13 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession<string>("stt_error", (msg) => {
       transcript().setConnectionStatus("error")
+      lastOriginError = { origin, why: msg }
       // An error before the session is ready means it won't be.
-      answerWaiting(msg)
-      if (!owned()) notify.error("Transcription error", { detail: msg, id: STT_ERROR })
+      answerWaiting(msg, true)
+      if (!owned()) {
+        reportedFailureFor = origin
+        notify.error("Transcription error", { detail: msg, id: STT_ERROR })
+      }
     }),
 
     // The Rust fanout watchdog reports when the OS device disappears and comes
@@ -701,7 +845,7 @@ export function startTranscriptionEvents(): () => void {
     // run a mic change replaced says nothing about the mic in use now.
     onSession("audio_source_lost", () => {
       useAudioStore.getState().setSourceLost(true)
-      if (!isReady()) answerWaiting(MIC_FAILED)
+      if (!isReady()) answerWaiting(MIC_FAILED, true)
       if (owned()) return
       island.setProblem({
         label: "Mic disconnected",
@@ -712,6 +856,7 @@ export function startTranscriptionEvents(): () => void {
     }),
     onSession("audio_source_recovered", () => {
       useAudioStore.getState().setSourceLost(false)
+      if (ownFailure?.id === session && ownFailure.why === MIC_FAILED) ownFailure = null
       island.fixProblem("Mic is back")
       answerIfReady()
     }),
@@ -738,6 +883,7 @@ export function startTranscriptionEvents(): () => void {
     on<Tagged<TranscriptPayload>>("transcript_partial", ({ session: heardIn, data }) => {
       if (heardIn !== session) return
       heardWords()
+      if (practices.has(heardIn) && !showPracticeWords) return
       transcript().setPartial(data.text)
     }),
     on<Tagged<TranscriptPayload>>("transcript_final", ({ session: heardIn, data }) => {
@@ -751,6 +897,7 @@ export function startTranscriptionEvents(): () => void {
         words: [],
         timestamp: Date.now(),
       }
+      if (practices.has(heardIn)) practiceSegments.add(segment.id)
       const test = useMicTest.getState()
       if (heardIn === session || !test.open) {
         transcript().addSegment(segment)
@@ -770,7 +917,7 @@ export function startTranscriptionEvents(): () => void {
     // the translation it switched to, and so does stt_ended (see
     // followTranslation). Test mic never sends one, and one is ignored if it did.
     onSession<ActiveTranslation & { abbreviation: string }>("translation_command", (switched) => {
-      if (!transcription.testOnly()) followTranslation(switched)
+      if (!transcription.testOnly() && !transcription.isPractice()) followTranslation(switched)
     }),
   ])
 }
