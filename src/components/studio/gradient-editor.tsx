@@ -4,7 +4,14 @@
  * `final` is false while a drag is going and true once it ends, so the caller
  * can keep one undo step per gesture.
  */
-import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
 import { ArrowLeftRightIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -42,12 +49,25 @@ export function GradientEditor({
   const drag = useRef<{ index: number; gradient: SlideGradient; moved: boolean } | null>(null)
 
   // The angle slider has no end callback, so its last value waits for the release.
+  // A drag can also end with no release, when the window loses focus mid-drag.
+  // Ending it then keeps a stale angle from landing on top of later edits.
   const angleEdit = useRef<SlideGradient | null>(null)
-  const endAngle = () => {
+  const latest = useRef(onChange)
+  useEffect(() => {
+    latest.current = onChange
+  })
+  const endAngle = useCallback(() => {
     const g = angleEdit.current
     angleEdit.current = null
-    if (g) onChange(g, true)
-  }
+    if (g) latest.current(g, true)
+  }, [])
+  useEffect(() => {
+    window.addEventListener("blur", endAngle)
+    return () => {
+      window.removeEventListener("blur", endAngle)
+      endAngle()
+    }
+  }, [endAngle])
 
   const apply = (edit: Edit, final: boolean) => {
     setPicked(edit.selected)
@@ -192,7 +212,12 @@ export function GradientEditor({
         </div>
       </Section>
       {value.type === "linear" && (
-        <div onPointerUp={endAngle} onPointerCancel={endAngle} onKeyUp={endAngle}>
+        <div
+          onPointerUp={endAngle}
+          onPointerCancel={endAngle}
+          onLostPointerCapture={endAngle}
+          onKeyUp={endAngle}
+        >
           <SliderRow
             label="Angle"
             value={value.angle}

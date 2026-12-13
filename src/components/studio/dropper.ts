@@ -40,13 +40,26 @@ const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
 
 /** `rgb()` or `rgba()` as the browser computes it, as hex. Null when it is see-through. */
 export function cssColourHex(css: string): string | null {
+  return cssColour(css)?.hex ?? null
+}
+
+/** A computed CSS colour and how opaque it is, or null when it's fully clear. */
+export function cssColour(css: string): { hex: string; alpha: number } | null {
   const m = css.match(
     /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/,
   )
   if (!m) return null
   const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : Number(m[4])
   if (a === 0) return null
-  return `#${hex2(+m[1])}${hex2(+m[2])}${hex2(+m[3])}`
+  return { hex: `#${hex2(+m[1])}${hex2(+m[2])}${hex2(+m[3])}`, alpha: a }
+}
+
+/** `top` laid over `below` at opacity `a`, as the screen shows it. */
+export function mixHex(top: string, below: string, a: number): string {
+  const mix = (i: number) =>
+    parseInt(top.slice(1 + i * 2, 3 + i * 2), 16) * a +
+    parseInt(below.slice(1 + i * 2, 3 + i * 2), 16) * (1 - a)
+  return `#${hex2(mix(0))}${hex2(mix(1))}${hex2(mix(2))}`
 }
 
 /**
@@ -273,9 +286,7 @@ export function canvasHexAt(
   const below = A < 255 && under ? under() : null
   // What shows through can't be read, so neither can the mix.
   if (below === false) return false
-  if (!below) return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
-  const a = A / 255
-  const mix = (top: number, i: number) =>
-    top * a + parseInt(below.slice(1 + i * 2, 3 + i * 2), 16) * (1 - a)
-  return `#${hex2(mix(R, 0))}${hex2(mix(G, 1))}${hex2(mix(B, 2))}`
+  const top = `#${hex2(R)}${hex2(G)}${hex2(B)}`
+  if (!below) return A === 0 ? null : top
+  return mixHex(top, below, A / 255)
 }

@@ -2,30 +2,41 @@
  * Reads a colour off the Slides designer's page for Pick from slide. Text and
  * plain shapes give the colour the browser drew them in, a gradient gives its
  * colour at that point, a photo or video gives its pixel, and anywhere else
- * gives the slide background. Master items count too.
+ * gives the slide background. Master items, a text box being typed in and a
+ * template on trial count too, and a see-through item is mixed with what's
+ * behind it.
  */
 import { usePresentationStore } from "@/stores/presentation-store"
+import { flattenForDisplay } from "@/lib/flatten-slide"
 import type { Slide, SlideElement, SlideGradient } from "@/types/presentation"
 import { colourAt } from "../gradient"
 import {
-  cssColourHex,
+  cssColour,
   gradientHexAt,
   imageHexAt,
+  mixHex,
   pictureHexAt,
   videoHexAt,
   type Sample,
 } from "../dropper"
+import { studioUi } from "./studio-ui"
 
 type Page = Pick<Slide, "background" | "elements">
 
-/** The slide on the page and, behind it, the master's items. */
-function editingSlide(): { slide: Page; master: SlideElement[] } | null {
+/** The slide on the page and, behind it, the master's items. A template on trial is the page. */
+function editingSlide(): { slide: Page; master: SlideElement[]; trial: boolean } | null {
   const s = usePresentationStore.getState()
   if (!s.draft) return null
   const master = s.draft.master
-  if (s.masterMode) return master ? { slide: master, master: [] } : null
+  if (s.masterMode) return master ? { slide: master, master: [], trial: false } : null
+  // The canvas shows a trial only with a master to merge, so this matches it.
+  const trial = studioUi.get().templatePreview
+  if (trial && master && trial.slideId === s.activeSlideId) {
+    const shown = flattenForDisplay({ id: trial.slideId, ...trial.content }, master)
+    return { slide: shown, master: [], trial: true }
+  }
   const slide = s.draft.slides.find((x) => x.id === s.activeSlideId)
-  return slide ? { slide, master: master?.elements ?? [] } : null
+  return slide ? { slide, master: master?.elements ?? [], trial: false } : null
 }
 
 /**
@@ -41,19 +52,24 @@ function shapeGradientHex(g: SlideGradient, x: number, y: number, w: number, h: 
   return colourAt(g, t * 100)
 }
 
-/** The colour of one item under the point, or null to look at what's under it. */
-function itemHex(el: SlideElement, node: HTMLElement, hit: Element, x: number, y: number): Sample {
+/** A colour and how much of it shows; null to look at what's under it, false when unreadable. */
+type Paint = { hex: string; alpha: number } | null | false
+
+const opaque = (s: Sample): Paint => (typeof s === "string" ? { hex: s, alpha: 1 } : s)
+
+/** The colour of one item under the point. */
+function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number, y: number): Paint {
   if (el.type === "image") {
     const img = node.querySelector("img")
-    return img ? imageHexAt(img, x, y, { x: el.flipX, y: el.flipY }) : null
+    return img ? opaque(imageHexAt(img, x, y, { x: el.flipX, y: el.flipY })) : null
   }
   if (el.type === "video") {
     const video = node.querySelector("video")
-    return video ? videoHexAt(video, x, y) : null
+    return video ? opaque(videoHexAt(video, x, y)) : null
   }
   if (el.type === "text") {
     // The run under the point has the colour it was drawn in, rich text included.
-    return hit !== node ? cssColourHex(getComputedStyle(hit).color) : null
+    return hit !== node ? cssColour(getComputedStyle(hit).color) : null
   }
   // A shape: only its drawn part counts, so a click in an ellipse's corner falls through.
   if (el.type !== "shape" || !(hit instanceof SVGGeometryElement)) return null
@@ -64,9 +80,9 @@ function itemHex(el: SlideElement, node: HTMLElement, hit: Element, x: number, y
     style.fill.startsWith("url(")
   ) {
     const r = node.getBoundingClientRect()
-    return shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height)
+    return opaque(shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height))
   }
-  return cssColourHex(style.fill) ?? cssColourHex(style.stroke)
+  return cssColour(style.fill) ?? cssColour(style.stroke)
 }
 
 /**
@@ -79,8 +95,8 @@ function straightened(
   node: HTMLElement,
   x: number,
   y: number,
-  read: (x: number, y: number) => Sample,
-): Sample {
+  read: (x: number, y: number) => Paint,
+): Paint {
   if (!el.rotation) return read(x, y)
   const r = node.getBoundingClientRect()
   const cx = r.left + r.width / 2
@@ -98,17 +114,40 @@ function straightened(
 }
 
 /**
- * Everything under (x, y), top first. Master items ignore the mouse so they
- * can't be dragged by mistake, so they take it for this one look.
+ * Everything under (x, y), top first. Master items and a template on trial
+ * ignore the mouse so they can't be dragged by mistake, so they take it for
+ * this one look.
  */
 function hitsAt(x: number, y: number) {
-  const masters = [...document.querySelectorAll<HTMLElement>("[data-master-eid]")]
-  for (const m of masters) m.style.pointerEvents = "auto"
+  const layers = [
+    ...document.querySelectorAll<HTMLElement>("[data-master-eid], [data-template-trial]"),
+  ]
+  for (const m of layers) m.style.pointerEvents = "auto"
   try {
     return document.elementsFromPoint(x, y)
   } finally {
-    for (const m of masters) m.style.pointerEvents = "none"
+    for (const m of layers) m.style.pointerEvents = "none"
   }
+}
+
+/** The item a hit belongs to, and the box that draws it. */
+function itemOf(
+  hit: Element,
+  on: NonNullable<ReturnType<typeof editingSlide>>,
+): { el: SlideElement; node: HTMLElement } | null {
+  if (on.trial) {
+    const node = hit.closest<HTMLElement>("[data-view-eid]")
+    const el = node && on.slide.elements.find((e) => e.id === node.dataset.viewEid)
+    return el ? { el, node } : null
+  }
+  // A text box being typed in draws in an editor; the box itself is hidden.
+  const node = hit.closest<HTMLElement>("[data-eid], [data-master-eid], [data-studio-text-editor]")
+  if (!node) return null
+  const id = node.dataset.eid ?? node.dataset.masterEid ?? studioUi.get().editingTextId
+  const el = node.dataset.masterEid
+    ? on.master.find((e) => e.id === id)
+    : on.slide.elements.find((e) => e.id === id)
+  return el ? { el, node } : null
 }
 
 /** The page's colour under (x, y) in the window, or null off the page. */
@@ -118,19 +157,36 @@ export function sampleSlide(x: number, y: number): Sample {
   const hits = hitsAt(x, y)
   const page = hits.find((e) => e.matches("[data-studio-canvas]"))
   if (!page) return null
-  for (const hit of hits) {
-    if (hit === page) break
-    const node = hit.closest<HTMLElement>("[data-eid], [data-master-eid]")
-    if (!node) continue
-    const el = node.dataset.eid
-      ? on.slide.elements.find((e) => e.id === node.dataset.eid)
-      : on.master.find((e) => e.id === node.dataset.masterEid)
-    if (!el) continue
-    // An item Hark can't read stops the look, so it never gives the colour behind it.
-    const hex = straightened(el, node, x, y, (ux, uy) => itemHex(el, node, hit, ux, uy))
-    if (hex !== null) return hex
+  // A template on trial covers the slide, so only what it draws counts.
+  const trial = on.trial ? page.querySelector("[data-template-trial]") : null
+  const above = hits.slice(0, hits.indexOf(page)).filter((hit) => !on.trial || trial?.contains(hit))
+  const read = new Set<HTMLElement>()
+
+  const from = (start: number): Sample => {
+    for (let i = start; i < above.length; i++) {
+      const item = itemOf(above[i], on)
+      if (!item || read.has(item.node)) continue
+      const { el, node } = item
+      const paint = straightened(el, node, x, y, (ux, uy) => itemPaint(el, node, above[i], ux, uy))
+      // An item Hark can't read stops the look, so it never gives the colour behind it.
+      if (paint === false) return false
+      if (paint === null) continue
+      read.add(node)
+      // The editor draws a box being typed in at full strength.
+      const strength = node.matches("[data-studio-text-editor]") ? 1 : (el.opacity ?? 1)
+      const alpha = paint.alpha * strength
+      if (alpha >= 1) return paint.hex
+      const below = from(i + 1)
+      if (below === false) return false
+      return below ? mixHex(paint.hex, below, alpha) : paint.hex
+    }
+    return backgroundHex(on.slide.background, trial ?? page, x, y)
   }
-  const bg = on.slide.background
+  return from(0)
+}
+
+/** The slide background under (x, y). */
+function backgroundHex(bg: Page["background"], page: Element, x: number, y: number): Sample {
   const r = page.getBoundingClientRect()
   if (bg.type === "solid") return bg.color
   if (bg.type === "gradient") {

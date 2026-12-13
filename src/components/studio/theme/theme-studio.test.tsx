@@ -444,6 +444,28 @@ describe("Theme Studio", () => {
       expect(get("button", "Gradient Ember").style.background).toContain("180deg")
     })
 
+    it("still marks a preset picked before the editor, saved with the old angle", () => {
+      act(() =>
+        bs().updateDraft({
+          background: {
+            ...d().background,
+            type: "gradient",
+            gradient: {
+              type: "linear",
+              angle: 180,
+              stops: [
+                { color: "#3a1c12", position: 0 },
+                { color: "#0d0806", position: 100 },
+              ],
+            },
+          },
+        }),
+      )
+      click(get("button", "Background"))
+      expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
+      expect(get("button", "Gradient Slate").getAttribute("aria-pressed")).toBe("false")
+    })
+
     it("makes a gradient of its own, edits it, and goes back to a solid colour", () => {
       act(() =>
         bs().updateDraft({

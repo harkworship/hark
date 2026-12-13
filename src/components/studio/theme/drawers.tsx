@@ -626,7 +626,10 @@ function BackgroundDrawer() {
       >
         <div className="grid grid-cols-3 gap-2">
           {GRADIENTS.map((g) => {
-            const on = !!gradient && sameGradient(gradient, g.gradient)
+            // Before the editor, presets were saved with the angle as written here.
+            const on =
+              !!gradient &&
+              (sameGradient(gradient, g.gradient) || sameGradient(bg.gradient!, g.gradient))
             return (
               <button
                 key={g.name}

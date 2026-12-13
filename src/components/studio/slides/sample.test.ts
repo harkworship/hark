@@ -4,6 +4,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import type { SlideElement } from "@/types/presentation"
 import { fitPoint } from "../dropper"
 import { sampleSlide } from "./sample"
+import { studioUi } from "./studio-ui"
 
 const SVG = "http://www.w3.org/2000/svg"
 const box = (left: number, top: number, width: number, height: number) =>
@@ -49,6 +50,7 @@ describe("reading the Slides page", () => {
   afterEach(() => {
     page.remove()
     vi.unstubAllGlobals()
+    studioUi.set({ templatePreview: null, editingTextId: null })
   })
 
   const show = (elements: SlideElement[], master: SlideElement[] = []) =>
@@ -129,6 +131,79 @@ describe("reading the Slides page", () => {
     elementsFromPoint = () => [img, wrap, page]
     // jsdom never loads the picture, which is how one still loading looks.
     expect(sampleSlide(5, 5)).toBe(false)
+  })
+
+  const textBox = (attr: string, id: string, colour: string) => {
+    const wrap = document.createElement("div")
+    wrap.setAttribute(attr, id)
+    const run = document.createElement("span")
+    run.style.color = colour
+    wrap.appendChild(run)
+    return { wrap, run }
+  }
+
+  it("mixes a see-through item with what's behind it", () => {
+    // White words at half strength over the #123456 background.
+    show([{ id: "t1", type: "text", rotation: 0, opacity: 0.5 } as SlideElement])
+    const { wrap, run } = textBox("data-eid", "t1", "rgb(255, 255, 255)")
+    page.appendChild(wrap)
+    elementsFromPoint = () => [run, wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#899aab")
+  })
+
+  it("mixes a see-through colour over the item under it", () => {
+    // A black run at 50% over a white run in another box.
+    show([
+      { id: "top", type: "text", rotation: 0, opacity: 1 } as SlideElement,
+      { id: "low", type: "text", rotation: 0, opacity: 1 } as SlideElement,
+    ])
+    const top = textBox("data-eid", "top", "rgba(0, 0, 0, 0.5)")
+    const low = textBox("data-eid", "low", "rgb(255, 255, 255)")
+    page.append(low.wrap, top.wrap)
+    elementsFromPoint = () => [top.run, top.wrap, low.run, low.wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#808080")
+  })
+
+  it("reads a text box while it's being typed in", () => {
+    show([{ id: "t1", type: "text", rotation: 0, opacity: 0.5 } as SlideElement])
+    studioUi.set({ editingTextId: "t1" })
+    // The box is hidden while its editor draws the words at full strength.
+    const editor = document.createElement("div")
+    editor.setAttribute("data-studio-text-editor", "")
+    const run = document.createElement("span")
+    run.style.color = "rgb(200, 0, 0)"
+    editor.appendChild(run)
+    page.appendChild(editor)
+    elementsFromPoint = () => [run, editor, page]
+    expect(sampleSlide(5, 5)).toBe("#c80000")
+  })
+
+  it("reads a template on trial, not the slide under it", () => {
+    show([{ id: "t1", type: "text", rotation: 0, opacity: 1 } as SlideElement])
+    studioUi.set({
+      templatePreview: {
+        slideId: "a",
+        name: "Test",
+        content: {
+          background: { type: "solid", color: "#abcdef" },
+          elements: [{ id: "v1", type: "text", rotation: 0, opacity: 1 } as SlideElement],
+        },
+      },
+    } as never)
+    const under = textBox("data-eid", "t1", "rgb(1, 2, 3)")
+    const trial = document.createElement("div")
+    trial.setAttribute("data-template-trial", "")
+    trial.style.pointerEvents = "none"
+    const shown = textBox("data-view-eid", "v1", "rgb(9, 8, 7)")
+    trial.appendChild(shown.wrap)
+    page.append(under.wrap, trial)
+    const looks = () => (trial.style.pointerEvents === "auto" ? [shown.run, shown.wrap, trial] : [])
+    // Over the trial's words, then over its background, with the slide's words below both.
+    elementsFromPoint = () => [...looks(), under.run, under.wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#090807")
+    elementsFromPoint = () => [...looks().slice(2), under.run, under.wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#abcdef")
+    expect(trial.style.pointerEvents).toBe("none")
   })
 
   it("falls back to the background where nothing is drawn", () => {

@@ -3306,6 +3306,29 @@ describe("colour panel", () => {
     expect(ps().past).toHaveLength(steps + 1)
   })
 
+  it("ends an angle drag when the window loses focus mid-drag", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const steps = ps().past.length
+    const angle = get("slider", "Angle")
+    // A drag that never sees its release: the window loses focus instead.
+    key(angle, "ArrowRight")
+    act(() => {
+      window.dispatchEvent(new Event("blur"))
+    })
+    const stops = slideBackground().gradient!.stops
+    click(get("button", "Reverse"))
+    expect(ps().past).toHaveLength(steps + 2)
+    // A later release on the slider doesn't put the old stops back.
+    act(() => {
+      angle.dispatchEvent(new Event("pointerup", { bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(181)
+    expect(slideBackground().gradient?.stops.map((x) => x.color)).toEqual(
+      [...stops].reverse().map((x) => x.color),
+    )
+  })
+
   it("moves a stop from its handle with the keyboard", () => {
     act(() => studioUi.openColour("background"))
     click(get("button", "Gradient"))

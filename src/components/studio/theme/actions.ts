@@ -211,12 +211,19 @@ type ThemeGradient = NonNullable<BroadcastTheme["background"]["gradient"]>
 
 /** A theme's gradient as the gradient editor and CSS read it. */
 export function editorGradient(g: ThemeGradient): SlideGradient {
-  return { type: g.type, angle: (g.angle + 90) % 360, stops: g.stops }
+  // Themes saved from the editor hold -90 to 270, which comes back as 0 to 360,
+  // so an angle set to 360 stays 360. Older themes can hold anything.
+  const angle = g.angle + 90
+  return {
+    type: g.type,
+    angle: angle < 0 || angle > 360 ? ((angle % 360) + 360) % 360 : angle,
+    stops: g.stops,
+  }
 }
 
 /** A gradient from the editor, in the theme's terms. */
 export function themeGradient(g: SlideGradient): ThemeGradient {
-  return { type: g.type, angle: (g.angle + 270) % 360, stops: g.stops }
+  return { type: g.type, angle: g.angle - 90, stops: g.stops }
 }
 
 /** CSS that draws a gradient, in the editor's terms, the way the theme canvas does. */
@@ -291,12 +298,15 @@ function endDragOnRelease() {
   const end = () => {
     window.removeEventListener("pointerup", end, true)
     window.removeEventListener("pointercancel", end, true)
+    window.removeEventListener("blur", end)
     setTimeout(() => {
       colourDrag = false
     })
   }
   window.addEventListener("pointerup", end, true)
   window.addEventListener("pointercancel", end, true)
+  // Switching away mid-drag sends no release, so the next edit would join this step.
+  window.addEventListener("blur", end)
 }
 
 /**

@@ -58,7 +58,16 @@ describe("reading colours", () => {
     const down = { type: "linear" as const, angle: 90, stops: blackToWhite("linear", 0).stops }
     expect(editorGradient(down).angle).toBe(180)
     expect(themeGradient(editorGradient(down))).toEqual(down)
-    expect(themeGradient(blackToWhite("linear", 0)).angle).toBe(270)
+    expect(themeGradient(blackToWhite("linear", 0)).angle).toBe(-90)
+  })
+
+  it("keeps an editor angle of 360 instead of folding it to 0", () => {
+    const full = blackToWhite("linear", 360)
+    expect(editorGradient(themeGradient(full)).angle).toBe(360)
+    expect(editorGradient(themeGradient(blackToWhite("linear", 0))).angle).toBe(0)
+    // Older themes can hold any angle; they still land between 0 and 360.
+    expect(editorGradient({ ...full, angle: 300 }).angle).toBe(30)
+    expect(editorGradient({ ...full, angle: -200 }).angle).toBe(250)
   })
 })
 
