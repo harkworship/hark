@@ -12,10 +12,10 @@ use tauri::{AppHandle, Emitter};
 use super::decks::{blocking, root};
 
 /// Windows tell each other when a deck brings new fonts.
-const FONTS_CHANGED: &str = "deck-fonts-changed";
+pub(crate) const FONTS_CHANGED: &str = "deck-fonts-changed";
 
 /// The faces of `family` that fontdb finds on this computer.
-fn system_faces() -> impl Fn(&str) -> Vec<decks::FaceFile> {
+pub(crate) fn system_faces() -> impl Fn(&str) -> Vec<decks::FaceFile> {
     let db: OnceCell<fontdb::Database> = OnceCell::new();
     move |family| {
         let db = db.get_or_init(|| {

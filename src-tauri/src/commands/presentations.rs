@@ -1040,6 +1040,18 @@ fn placeholder_defaults(
     (style, align)
 }
 
+/// The line spacing the master's text styles give a placeholder category.
+/// Plain text boxes don't take it: they start at single spacing.
+fn placeholder_ln_spc(master: Option<&XmlNode>, cat: Category, ctx: &DeckCtx) -> Option<LnSpc> {
+    let style_name = match cat {
+        Category::Title => "p:titleStyle",
+        Category::Body => "p:bodyStyle",
+        Category::Other => "p:otherStyle",
+    };
+    let lvl1 = master?.descendant("p:txStyles")?.child(style_name)?.child("a:lvl1pPr");
+    ln_spc(lvl1, ctx)
+}
+
 fn map_align(a: &str) -> String {
     match a {
         "ctr" => "center",
@@ -1065,6 +1077,43 @@ fn paragraph_list(ppr: Option<&XmlNode>) -> Option<String> {
     None
 }
 
+/// Line spacing from an `a:lnSpc`: a share of single spacing, or a fixed
+/// height in px.
+#[derive(Clone, Copy)]
+enum LnSpc {
+    Pct(f64),
+    Px(f64),
+}
+
+/// Single spacing in PowerPoint is about 1.2 times the font size, the same
+/// as CSS `line-height: normal` for most fonts.
+const SINGLE_LINE: f64 = 1.2;
+
+/// The line spacing an `a:pPr` or `a:lvlNpPr` sets, if any.
+fn ln_spc(ppr: Option<&XmlNode>, ctx: &DeckCtx) -> Option<LnSpc> {
+    let l = ppr?.child("a:lnSpc")?;
+    if let Some(v) = l.child("a:spcPct").and_then(|p| p.attr("val")) {
+        // Transitional files write 85000, strict ones 85%.
+        let pct = match v.strip_suffix('%') {
+            Some(p) => parse_f(p)?,
+            None => parse_f(v)? / 1000.0,
+        };
+        return (pct > 0.0).then_some(LnSpc::Pct(pct));
+    }
+    let pts = l.child("a:spcPts").and_then(|p| p.attr("val")).and_then(parse_f)?;
+    (pts > 0.0).then_some(LnSpc::Px(pts * 127.0 * ctx.sx))
+}
+
+/// A CSS line height for `font_size`, kept within a range text stays readable in.
+fn line_height(spc: LnSpc, font_size: f64) -> f64 {
+    let lh = match spc {
+        LnSpc::Pct(pct) => SINGLE_LINE * pct / 100.0,
+        LnSpc::Px(px) if font_size > 0.0 => px / font_size,
+        LnSpc::Px(_) => SINGLE_LINE,
+    };
+    (lh.clamp(0.5, 4.0) * 1000.0).round() / 1000.0
+}
+
 /// Build a run with only the properties that differ from the box defaults.
 fn run_overrides(text: String, s: &Style, base: &Style) -> Run {
     let neq = |a: f64, b: f64| (a - b).abs() > 0.01;
@@ -1085,12 +1134,20 @@ struct ParsedText {
     box_style: Style,
     align: String,
     v_align: String,
+    line_height: f64,
 }
 
 /// Resolve a text body into rich paragraphs. `base` is the default for the
 /// placeholder or category. The first run sets the box style, so text with one
-/// style needs no overrides.
-fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx) -> ParsedText {
+/// style needs no overrides. Line spacing comes from the first paragraph, then
+/// the body's own list style, then `base_ln`.
+fn parse_txbody(
+    txbody: &XmlNode,
+    base: &Style,
+    base_align: &str,
+    base_ln: Option<LnSpc>,
+    ctx: &DeckCtx,
+) -> ParsedText {
     let v_align = match txbody.descendant("a:bodyPr").and_then(|b| b.attr("anchor")) {
         Some("ctr") => "middle",
         Some("b") => "bottom",
@@ -1147,6 +1204,14 @@ fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx)
         .find(|(t, _)| t != "\n")
         .map_or_else(|| base.clone(), |(_, s)| s.clone());
     let align = raw.first().map_or_else(|| base_align.to_string(), |p| p.align.clone());
+    let spc = txbody
+        .children_named("a:p")
+        .next()
+        .and_then(|p| ln_spc(p.child("a:pPr"), ctx))
+        .or_else(|| ln_spc(txbody.child("a:lstStyle").and_then(|s| s.child("a:lvl1pPr")), ctx))
+        .or(base_ln)
+        .unwrap_or(LnSpc::Pct(100.0));
+    let line_height = line_height(spc, box_style.font_size);
 
     let paragraphs = raw
         .into_iter()
@@ -1172,6 +1237,7 @@ fn parse_txbody(txbody: &XmlNode, base: &Style, base_align: &str, ctx: &DeckCtx)
         box_style,
         align,
         v_align,
+        line_height,
     }
 }
 
@@ -1381,7 +1447,14 @@ fn parse_sp(
                 base.color = c;
             }
         }
-        let pt = parse_txbody(txbody.unwrap(), &base, base_align.as_deref().unwrap_or("left"), ctx);
+        let base_ln = ph.and_then(|_| placeholder_ln_spc(master, cat, ctx));
+        let pt = parse_txbody(
+            txbody.unwrap(),
+            &base,
+            base_align.as_deref().unwrap_or("left"),
+            base_ln,
+            ctx,
+        );
         let text = pt
             .paragraphs
             .iter()
@@ -1413,7 +1486,7 @@ fn parse_sp(
             underline: s.underline,
             align: pt.align,
             v_align: pt.v_align,
-            line_height: 1.2,
+            line_height: pt.line_height,
             letter_spacing: s.letter_spacing,
             list,
             shadow: None,
@@ -1585,6 +1658,7 @@ fn parse_table(
                             txbody,
                             &base,
                             base_align.as_deref().unwrap_or("left"),
+                            None,
                             ctx,
                         );
                         if let Some(anchor) = tcpr.and_then(|p| p.attr("anchor")) {
@@ -1626,7 +1700,7 @@ fn parse_table(
                             underline: s.underline,
                             align: pt.align,
                             v_align: pt.v_align,
-                            line_height: 1.2,
+                            line_height: pt.line_height,
                             letter_spacing: s.letter_spacing,
                             list,
                             shadow: None,
@@ -1709,36 +1783,114 @@ fn parse_tree(
     master_ph: &HashMap<(String, String), EmuBox>,
 ) {
     for child in &tree.children {
-        match child.local() {
-            "sp" => parse_sp(child, xf, out, ctx, master, layout_ph, master_ph),
-            "pic" => {
-                if let Some(e) = parse_pic(child, xf, out.len(), ctx) {
-                    out.push(e);
-                }
+        parse_item(child, xf, out, ctx, master, layout_ph, master_ph);
+    }
+}
+
+/// Parse one item of a shape tree: a shape, picture, connector, group, table
+/// or `mc:AlternateContent`.
+fn parse_item(
+    child: &XmlNode,
+    xf: Xf,
+    out: &mut Vec<Element>,
+    ctx: &DeckCtx,
+    master: Option<&XmlNode>,
+    layout_ph: &HashMap<(String, String), EmuBox>,
+    master_ph: &HashMap<(String, String), EmuBox>,
+) {
+    match child.local() {
+        "sp" => parse_sp(child, xf, out, ctx, master, layout_ph, master_ph),
+        "pic" => {
+            if let Some(e) = parse_pic(child, xf, out.len(), ctx) {
+                out.push(e);
             }
-            "cxnSp" => {
-                if let Some(e) = parse_cxn(child, xf, out.len(), ctx) {
-                    out.push(e);
-                }
+        }
+        "cxnSp" => {
+            if let Some(e) = parse_cxn(child, xf, out.len(), ctx) {
+                out.push(e);
             }
-            "grpSp" => {
-                parse_tree(child, xf.descend(child), out, ctx, master, layout_ph, master_ph);
+        }
+        "grpSp" => {
+            parse_tree(child, xf.descend(child), out, ctx, master, layout_ph, master_ph);
+        }
+        "graphicFrame" => {
+            parse_table(child, xf, out, ctx, master);
+        }
+        "AlternateContent" => {
+            let branch = child
+                .child("mc:Fallback")
+                .filter(|f| has_tree_item(f))
+                .or_else(|| child.child("mc:Choice"));
+            if let Some(b) = branch {
+                parse_tree(b, xf, out, ctx, master, layout_ph, master_ph);
             }
-            "graphicFrame" => {
-                parse_table(child, xf, out, ctx, master);
+        }
+        _ => {}
+    }
+}
+
+/// True for a tree item that is a placeholder (`p:nvPr/p:ph`) or is hidden.
+fn is_placeholder_or_hidden(item: &XmlNode) -> bool {
+    let Some(nv) = item.children.iter().find(|c| c.local().starts_with("nv")) else {
+        return false;
+    };
+    let hidden = nv
+        .child("p:cNvPr")
+        .and_then(|c| c.attr("hidden"))
+        .is_some_and(xml_bool);
+    hidden || nv.child("p:nvPr").and_then(|p| p.child("p:ph")).is_some()
+}
+
+/// The shapes and pictures a layout or master draws on every slide that uses
+/// it, such as a full-slide colour block, a logo or a rule. Placeholders are
+/// left out: they only say where the slide's own text goes.
+fn part_decor(
+    zip: &mut Zip,
+    part: Part,
+    ctx: &DeckCtx,
+    master: Option<&XmlNode>,
+    layout_ph: &HashMap<(String, String), EmuBox>,
+    master_ph: &HashMap<(String, String), EmuBox>,
+) -> Vec<Element> {
+    let (node, rels, dir) = part;
+    let mut out = Vec::new();
+    let Some(tree) = node.descendant("p:spTree") else {
+        return out;
+    };
+    for item in tree.children.iter().filter(|c| !is_placeholder_or_hidden(c)) {
+        parse_item(item, Xf::IDENTITY, &mut out, ctx, master, layout_ph, master_ph);
+    }
+    if out.iter().any(|e| matches!(e, Element::Image(_))) {
+        let media = collect_media(zip, tree, rels, dir);
+        resolve_images(&mut out, &media);
+    }
+    out
+}
+
+/// Swap each `rel:<id>` picture source for the part's media, and drop pictures
+/// whose file isn't there.
+fn resolve_images(elements: &mut Vec<Element>, media: &HashMap<String, String>) {
+    for el in elements.iter_mut() {
+        if let Element::Image(img) = el {
+            if let Some(embed) = img.src.strip_prefix("rel:") {
+                img.src = media.get(embed).cloned().unwrap_or_default();
             }
-            "AlternateContent" => {
-                let branch = child
-                    .child("mc:Fallback")
-                    .filter(|f| has_tree_item(f))
-                    .or_else(|| child.child("mc:Choice"));
-                if let Some(b) = branch {
-                    parse_tree(b, xf, out, ctx, master, layout_ph, master_ph);
-                }
-            }
-            _ => {}
         }
     }
+    elements.retain(|e| !matches!(e, Element::Image(img) if img.src.is_empty()));
+}
+
+fn set_z(el: &mut Element, z: i32) {
+    match el {
+        Element::Text(t) => t.z_index = z,
+        Element::Image(i) => i.z_index = z,
+        Element::Shape(s) => s.z_index = z,
+    }
+}
+
+/// `showMasterSp="0"` on a slide or layout hides the shapes of the parts above it.
+fn shows_master_shapes(node: &XmlNode) -> bool {
+    node.attr("showMasterSp").map_or(true, xml_bool)
 }
 
 // ── Background resolution ────────────────────────────────────────────────────
@@ -2006,29 +2158,37 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         let layout_ph = layout.as_ref().map(placeholder_geometry).unwrap_or_default();
         let master_ph = master.as_ref().map(placeholder_geometry).unwrap_or_default();
 
+        // The master's shapes go at the back, then the layout's, then the slide's own.
         let mut elements = Vec::new();
+        let master_part = master.as_ref().zip(master_dir.as_ref()).map(|(n, d)| (n, &master_rels, d.as_str()));
+        let layout_part = layout.as_ref().zip(layout_dir.as_ref()).map(|(n, d)| (n, &layout_rels, d.as_str()));
+        if shows_master_shapes(&slide) {
+            if let Some(m) = master_part.filter(|_| layout.as_ref().map_or(true, shows_master_shapes)) {
+                elements.extend(part_decor(&mut zip, m, &ctx, master.as_ref(), &layout_ph, &master_ph));
+            }
+            if let Some(l) = layout_part {
+                elements.extend(part_decor(&mut zip, l, &ctx, master.as_ref(), &layout_ph, &master_ph));
+            }
+        }
+
+        let mut own = Vec::new();
         if let Some(tree) = slide.descendant("p:spTree") {
             parse_tree(
                 tree,
                 Xf::IDENTITY,
-                &mut elements,
+                &mut own,
                 &ctx,
                 master.as_ref(),
                 &layout_ph,
                 &master_ph,
             );
         }
-
-        // Resolve image placeholders against the slide's media.
         let slide_media = collect_media(&mut zip, &slide, &slide_rels, &slide_dir);
-        for el in &mut elements {
-            if let Element::Image(img) = el {
-                if let Some(embed) = img.src.strip_prefix("rel:") {
-                    img.src = slide_media.get(embed).cloned().unwrap_or_default();
-                }
-            }
+        resolve_images(&mut own, &slide_media);
+        elements.extend(own);
+        for (z, el) in elements.iter_mut().enumerate() {
+            set_z(el, i32::try_from(z).unwrap_or(i32::MAX));
         }
-        elements.retain(|e| !matches!(e, Element::Image(img) if img.src.is_empty()));
 
         // Background comes from the slide, then the layout, then the master,
         // each with its own media.
@@ -2036,8 +2196,8 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
             &mut zip,
             &ctx,
             (&slide, &slide_rels, slide_dir.as_str()),
-            layout.as_ref().zip(layout_dir.as_ref()).map(|(n, d)| (n, &layout_rels, d.as_str())),
-            master.as_ref().zip(master_dir.as_ref()).map(|(n, d)| (n, &master_rels, d.as_str())),
+            layout_part,
+            master_part,
         );
 
         let hidden = slide.attr("show").is_some_and(|v| !xml_bool(v)).then_some(true);
@@ -2097,26 +2257,162 @@ fn resolve_background(
 /// Parse `bytes` into a deck's JSON, with each picture stored as a file in the
 /// deck picture store and named by its ref, so no base64 reaches the frontend
 /// or the saved library.
-fn deck_json(root: &Path, bytes: &[u8]) -> Result<String, String> {
+// ── Embedded fonts ───────────────────────────────────────────────────────────
+
+/// A font face a PowerPoint carries in `p:embeddedFontLst`.
+struct EmbeddedFace {
+    family: String,
+    weight: u16,
+    style: &'static str,
+    data: Vec<u8>,
+}
+
+/// The most faces, and the largest face, Hark takes from one file.
+const MAX_EMBEDDED_FACES: usize = 32;
+const MAX_EMBEDDED_FACE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The font faces the file carries. Fonts are a nicety, so anything odd about
+/// them is skipped rather than failing the import.
+fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
+    let mut out = Vec::new();
+    let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes)) else { return out };
+    let Ok(root_rels) = read_rels(&mut zip, "") else { return out };
+    let pres_path = root_rels.target_type("officeDocument").map_or_else(
+        || "ppt/presentation.xml".to_string(),
+        |t| resolve_rel("", t),
+    );
+    let pres_dir = split_path(&pres_path).0.to_string();
+    let Ok(Some(pres)) = read_xml_opt(&mut zip, &pres_path) else { return out };
+    let Some(list) = pres.descendant("p:embeddedFontLst") else { return out };
+    let Ok(rels) = read_rels(&mut zip, &pres_path) else { return out };
+    let slots = [
+        ("p:regular", 400, "normal"),
+        ("p:bold", 700, "normal"),
+        ("p:italic", 400, "italic"),
+        ("p:boldItalic", 700, "italic"),
+    ];
+    for font in list.children_named("p:embeddedFont") {
+        let Some(family) = font.child("p:font").and_then(|f| f.attr("typeface")) else { continue };
+        for (slot, weight, style) in slots {
+            if out.len() >= MAX_EMBEDDED_FACES {
+                return out;
+            }
+            let Some(target) = font.child(slot).and_then(|s| s.attr("r:id")).and_then(|id| rels.target_id(id)) else {
+                continue;
+            };
+            let path = resolve_rel(&pres_dir, target);
+            let Some(data) = read_capped(&mut zip, &path, MAX_EMBEDDED_FACE_BYTES).and_then(font_from_fntdata) else {
+                continue;
+            };
+            out.push(EmbeddedFace { family: family.trim().to_string(), weight, style, data });
+        }
+    }
+    out
+}
+
+fn read_capped(zip: &mut Zip, name: &str, max: u64) -> Option<Vec<u8>> {
+    let f = zip.by_name(name).ok()?;
+    if f.size() > max {
+        return None;
+    }
+    let mut buf = Vec::new();
+    f.take(max + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= max).then_some(buf)
+}
+
+fn is_sfnt(data: &[u8]) -> bool {
+    matches!(data.get(..4), Some([0, 1, 0, 0] | b"OTTO" | b"true"))
+}
+
+/// The TrueType or OpenType font inside a `.fntdata` part. PowerPoint stores
+/// them as Embedded OpenType: a little-endian header, then the font as the last
+/// `FontDataSize` bytes, sometimes XORed with 0x50. Faces packed with
+/// MicroType Express compression are left out, and so are subsets: the deck
+/// fonts are shared by every deck, and a subset would drop letters elsewhere.
+fn font_from_fntdata(raw: Vec<u8>) -> Option<Vec<u8>> {
+    const SUBSET: usize = 0x1;
+    const COMPRESSED: usize = 0x4;
+    const XOR_ENCRYPTED: usize = 0x1000_0000;
+    if is_sfnt(&raw) {
+        return Some(raw);
+    }
+    let le32 = |i: usize| raw.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let (eot_size, data_size, flags) = (le32(0)?, le32(4)?, le32(12)?);
+    let magic = raw.get(34..36).map(|b| u16::from_le_bytes([b[0], b[1]]))?;
+    if magic != 0x504C || eot_size > raw.len() || data_size == 0 || data_size > eot_size {
+        return None;
+    }
+    if flags & (SUBSET | COMPRESSED) != 0 {
+        return None;
+    }
+    let mut font = raw[eot_size - data_size..eot_size].to_vec();
+    if flags & XOR_ENCRYPTED != 0 {
+        for b in &mut font {
+            *b ^= 0x50;
+        }
+    }
+    is_sfnt(&font).then_some(font)
+}
+
+/// Add the file's fonts to the deck fonts, leaving out families this computer
+/// already has: a face embedded as a subset would otherwise hide the full one.
+/// Returns how many faces were new.
+fn install_fonts(root: &Path, bytes: &[u8], installed: &dyn Fn(&str) -> bool) -> usize {
+    let mut added = 0;
+    for face in pptx_fonts(bytes) {
+        if installed(&face.family) {
+            continue;
+        }
+        match hark_decks::add_font(root, &face.family, face.weight, face.style, &face.data) {
+            Ok(true) => added += 1,
+            Ok(false) => {}
+            Err(e) => log::warn!("[pptx] left out the font {}: {e}", face.family),
+        }
+    }
+    added
+}
+
+/// One imported deck as JSON, and how many font faces it added.
+fn deck_json(root: &Path, bytes: &[u8], installed: &dyn Fn(&str) -> bool) -> Result<(String, usize), String> {
     let deck = parse_pptx(bytes)?;
+    let fonts = install_fonts(root, bytes, installed);
     let mut value = serde_json::to_value(&deck).map_err(|e| e.to_string())?;
     hark_decks::externalize(root, &mut value);
-    serde_json::to_string(&value).map_err(|e| e.to_string())
+    Ok((serde_json::to_string(&value).map_err(|e| e.to_string())?, fonts))
+}
+
+/// Import each file with `read`, then tell the windows if any fonts arrived.
+async fn import_all<T: Send + 'static>(
+    app: &tauri::AppHandle,
+    items: Vec<T>,
+    read: fn(&T) -> Result<Vec<u8>, String>,
+) -> Result<Vec<String>, String> {
+    use tauri::Emitter;
+    let root = super::decks::root(app)?;
+    let (decks, fonts) = super::decks::blocking(move || {
+        let system = super::harkpres::system_faces();
+        let installed = |family: &str| !system(family).is_empty();
+        let mut decks = Vec::with_capacity(items.len());
+        let mut fonts = 0;
+        for item in &items {
+            let (json, added) = deck_json(&root, &read(item)?, &installed)?;
+            decks.push(json);
+            fonts += added;
+        }
+        Ok::<_, String>((decks, fonts))
+    })
+    .await?;
+    if fonts > 0 {
+        if let Err(e) = app.emit(super::harkpres::FONTS_CHANGED, ()) {
+            log::warn!("[pptx] couldn't tell the windows about new fonts: {e}");
+        }
+    }
+    Ok(decks)
 }
 
 #[tauri::command]
 pub async fn import_pptx(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
-    let root = super::decks::root(&app)?;
-    super::decks::blocking(move || {
-        paths
-            .iter()
-            .map(|p| {
-                let bytes = std::fs::read(p).map_err(|e| format!("read {p}: {e}"))?;
-                deck_json(&root, &bytes)
-            })
-            .collect()
-    })
-    .await
+    import_all(&app, paths, |p| std::fs::read(p).map_err(|e| format!("read {p}: {e}"))).await
 }
 
 #[derive(Deserialize)]
@@ -2128,17 +2424,10 @@ pub struct PptxUpload {
 
 #[tauri::command]
 pub async fn import_pptx_bytes(app: tauri::AppHandle, files: Vec<PptxUpload>) -> Result<Vec<String>, String> {
-    let root = super::decks::root(&app)?;
-    super::decks::blocking(move || {
-        files
-            .iter()
-            .map(|f| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(f.data.as_bytes())
-                    .map_err(|e| format!("decode {}: {e}", f.name))?;
-                deck_json(&root, &bytes)
-            })
-            .collect()
+    import_all(&app, files, |f| {
+        base64::engine::general_purpose::STANDARD
+            .decode(f.data.as_bytes())
+            .map_err(|e| format!("decode {}: {e}", f.name))
     })
     .await
 }
@@ -2564,83 +2853,67 @@ mod tests {
     }
 
     /// Build a minimal valid single-slide `.pptx` ZIP from raw XML strings.
+    /// A one-slide deck. `parts` replaces the default part of the same name or adds a new one.
+    fn pptx_with(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut all: Vec<(&str, &[u8])> = vec![
+            ("ppt/presentation.xml", br#"<p:presentation xmlns:p="p" xmlns:r="r">
+                  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+                  <p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#),
+            ("ppt/_rels/presentation.xml.rels", br#"<Relationships xmlns="rel"><Relationship Id="rId1"
+                  Type="http://x/slide" Target="slides/slide1.xml"/></Relationships>"#),
+            ("ppt/theme/theme1.xml", br#"<a:theme xmlns:a="a"><a:themeElements><a:clrScheme name="x">
+                  <a:dk1><a:srgbClr val="111111"/></a:dk1>
+                  <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+                  <a:accent1><a:srgbClr val="2563EB"/></a:accent1>
+                </a:clrScheme></a:themeElements></a:theme>"#),
+            ("ppt/slideMasters/slideMaster1.xml", br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+                  <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+                  <p:cSld><p:spTree>
+                    <p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+                      <p:spPr><a:xfrm><a:off x="635000" y="1270000"/><a:ext cx="6350000" cy="1270000"/></a:xfrm></p:spPr></p:sp>
+                  </p:spTree></p:cSld></p:sldMaster>"#),
+            ("ppt/slideMasters/_rels/slideMaster1.xml.rels", br#"<Relationships xmlns="rel"><Relationship Id="rId1"
+                  Type="http://x/theme" Target="../theme/theme1.xml"/></Relationships>"#),
+            ("ppt/slideLayouts/slideLayout1.xml", br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree/></p:cSld></p:sldLayout>"#),
+            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", br#"<Relationships xmlns="rel"><Relationship Id="rId1"
+                  Type="http://x/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#),
+            ("ppt/slides/slide1.xml", br#"<p:sld xmlns:p="p"><p:cSld><p:spTree/></p:cSld></p:sld>"#),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                br#"<Relationships xmlns="rel"><Relationship Id="rIdL"
+                  Type="http://x/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
+            ),
+        ];
+        for &(name, data) in parts {
+            match all.iter_mut().find(|(n, _)| *n == name) {
+                Some(slot) => slot.1 = data,
+                None => all.push((name, data)),
+            }
+        }
+        let mut buf = Vec::new();
+        {
+            let mut zip = ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for (name, data) in all {
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buf
+    }
+
     fn single_slide_pptx(
         slide_xml: &[u8],
         slide_rels: Option<&[u8]>,
         media: &[(&str, &[u8])],
     ) -> Vec<u8> {
-        let mut buf = Vec::new();
-        {
-            let mut zip = ZipWriter::new(Cursor::new(&mut buf));
-            let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-            let add = |zip: &mut ZipWriter<Cursor<&mut Vec<u8>>>, name: &str, data: &[u8]| {
-                zip.start_file(name, opts).unwrap();
-                zip.write_all(data).unwrap();
-            };
-            add(
-                &mut zip,
-                "ppt/presentation.xml",
-                br#"<p:presentation xmlns:p="p" xmlns:r="r">
-                  <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
-                  <p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships xmlns="rel"><Relationship Id="rId1"
-                  Type="http://x/slide" Target="slides/slide1.xml"/></Relationships>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/theme/theme1.xml",
-                br#"<a:theme xmlns:a="a"><a:themeElements><a:clrScheme name="x">
-                  <a:dk1><a:srgbClr val="111111"/></a:dk1>
-                  <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
-                  <a:accent1><a:srgbClr val="2563EB"/></a:accent1>
-                </a:clrScheme></a:themeElements></a:theme>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/slideMasters/slideMaster1.xml",
-                br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
-                  <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
-                  <p:cSld><p:spTree>
-                    <p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
-                      <p:spPr><a:xfrm><a:off x="635000" y="1270000"/><a:ext cx="6350000" cy="1270000"/></a:xfrm></p:spPr></p:sp>
-                  </p:spTree></p:cSld></p:sldMaster>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/slideMasters/_rels/slideMaster1.xml.rels",
-                br#"<Relationships xmlns="rel"><Relationship Id="rId1"
-                  Type="http://x/theme" Target="../theme/theme1.xml"/></Relationships>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/slideLayouts/slideLayout1.xml",
-                br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree/></p:cSld></p:sldLayout>"#,
-            );
-            add(
-                &mut zip,
-                "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
-                br#"<Relationships xmlns="rel"><Relationship Id="rId1"
-                  Type="http://x/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#,
-            );
-            add(&mut zip, "ppt/slides/slide1.xml", slide_xml);
-            add(
-                &mut zip,
-                "ppt/slides/_rels/slide1.xml.rels",
-                slide_rels.unwrap_or(
-                    br#"<Relationships xmlns="rel"><Relationship Id="rIdL"
-                      Type="http://x/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
-                ),
-            );
-            for (name, data) in media {
-                add(&mut zip, name, data);
-            }
-            zip.finish().unwrap();
+        let mut parts: Vec<(&str, &[u8])> = vec![("ppt/slides/slide1.xml", slide_xml)];
+        if let Some(rels) = slide_rels {
+            parts.push(("ppt/slides/_rels/slide1.xml.rels", rels));
         }
-        buf
+        parts.extend_from_slice(media);
+        pptx_with(&parts)
     }
 
     #[test]
@@ -2864,5 +3137,217 @@ mod tests {
             !deck.slides[0].elements.iter().any(|e| matches!(e, Element::Image(_))),
             "unsupported .emf image should be dropped cleanly without failing import"
         );
+    }
+
+    const LAYOUT_RELS: &[u8] = br#"<Relationships xmlns="rel">
+      <Relationship Id="rId1" Type="http://x/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+      <Relationship Id="rIdBadge" Type="http://x/image" Target="../media/badge.png"/></Relationships>"#;
+
+    /// A layout like Gamma's: a full-slide colour block and a badge picture
+    /// drawn on the layout, a title placeholder and a hidden shape.
+    const DECOR_LAYOUT: &[u8] = br#"<p:sldLayout xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>
+      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Block"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"/>
+        <a:solidFill><a:srgbClr val="23403B"/></a:solidFill></p:spPr></p:sp>
+      <p:pic><p:nvPicPr><p:cNvPr id="3" name="Badge"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rIdBadge"/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="100" y="100"/><a:ext cx="1270000" cy="635000"/></a:xfrm></p:spPr></p:pic>
+      <p:sp><p:nvSpPr><p:cNvPr id="4" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm>
+        <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>
+      <p:sp><p:nvSpPr><p:cNvPr id="5" name="Gone" hidden="1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/>
+        <a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></p:spPr></p:sp>
+    </p:spTree></p:cSld></p:sldLayout>"#;
+
+    const DECOR_MASTER: &[u8] = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+      <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+      <p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="2" name="Rule"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="6000000"/><a:ext cx="12192000" cy="63500"/></a:xfrm><a:prstGeom prst="rect"/>
+          <a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill></p:spPr></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="635000" y="1270000"/><a:ext cx="6350000" cy="1270000"/></a:xfrm></p:spPr></p:sp>
+      </p:spTree></p:cSld></p:sldMaster>"#;
+
+    fn decor_slide(show_master_sp: &str) -> String {
+        format!(
+            r#"<p:sld xmlns:p="p" xmlns:a="a" {show_master_sp}><p:cSld><p:spTree>
+              <p:sp><p:spPr><a:xfrm><a:off x="635000" y="635000"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+                <p:txBody><a:p><a:r><a:t>Protect life</a:t></a:r></a:p></p:txBody></p:sp>
+            </p:spTree></p:cSld></p:sld>"#
+        )
+    }
+
+    /// Each element of the first slide as a short label, back to front.
+    fn layers(deck: &Presentation) -> Vec<String> {
+        let mut els: Vec<&Element> = deck.slides[0].elements.iter().collect();
+        els.sort_by_key(|e| match e {
+            Element::Text(t) => t.z_index,
+            Element::Image(i) => i.z_index,
+            Element::Shape(s) => s.z_index,
+        });
+        els.iter()
+            .map(|e| match e {
+                Element::Text(t) => format!("text {}", t.text),
+                Element::Image(i) => format!("image {}", i.src.split(',').next().unwrap_or("")),
+                Element::Shape(s) => format!("shape {}", s.fill),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn layout_and_master_shapes_sit_behind_the_slide() {
+        let slide = decor_slide("");
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", DECOR_MASTER),
+            ("ppt/slideLayouts/slideLayout1.xml", DECOR_LAYOUT),
+            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", LAYOUT_RELS),
+            ("ppt/media/badge.png", &[0x89, b'P', b'N', b'G']),
+            ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ]))
+        .unwrap();
+        assert_eq!(
+            layers(&deck),
+            [
+                "shape #abcdef",
+                "shape #23403b",
+                "image data:image/png;base64",
+                "text Protect life"
+            ]
+        );
+    }
+
+    #[test]
+    fn show_master_sp_off_hides_the_parts_above() {
+        let parts = |slide: &'static [u8], layout: &'static [u8]| {
+            parse_pptx(&pptx_with(&[
+                ("ppt/slideMasters/slideMaster1.xml", DECOR_MASTER),
+                ("ppt/slideLayouts/slideLayout1.xml", layout),
+                ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", LAYOUT_RELS),
+                ("ppt/media/badge.png", &[0x89, b'P', b'N', b'G']),
+                ("ppt/slides/slide1.xml", slide),
+            ]))
+            .unwrap()
+        };
+        let slide_off = decor_slide(r#"showMasterSp="0""#);
+        let deck = parts(slide_off.leak().as_bytes(), DECOR_LAYOUT);
+        assert_eq!(layers(&deck), ["text Protect life"]);
+
+        let layout_off = String::from_utf8(DECOR_LAYOUT.to_vec())
+            .unwrap()
+            .replacen("<p:sldLayout ", r#"<p:sldLayout showMasterSp="0" "#, 1);
+        let deck = parts(decor_slide("").leak().as_bytes(), layout_off.leak().as_bytes());
+        assert_eq!(
+            layers(&deck),
+            ["shape #23403b", "image data:image/png;base64", "text Protect life"]
+        );
+    }
+
+    #[test]
+    fn line_spacing_follows_the_paragraph_list_style_and_master() {
+        let master = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+          <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+          <p:cSld><p:spTree/></p:cSld>
+          <p:txStyles><p:titleStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc></a:lvl1pPr></p:titleStyle></p:txStyles>
+        </p:sldMaster>"#;
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:pPr><a:lnSpc><a:spcPct val="85000"/></a:lnSpc></a:pPr><a:r><a:t>Pct</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:lstStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="150%"/></a:lnSpc></a:lvl1pPr></a:lstStyle>
+            <a:p><a:r><a:t>Strict</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:pPr><a:lnSpc><a:spcPts val="3600"/></a:lnSpc></a:pPr><a:r><a:rPr sz="3600"/><a:t>Points</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:cNvPr id="9" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master),
+            ("ppt/slides/slide1.xml", slide),
+        ]))
+        .unwrap();
+        let lh = |text: &str| texts(&deck).iter().find(|t| t.text == text).unwrap().line_height;
+        assert_eq!(lh("Pct"), 1.02);
+        assert_eq!(lh("Strict"), 1.8);
+        assert_eq!(lh("Points"), 1.0);
+        assert_eq!(lh("Title"), 1.08);
+        assert_eq!(lh("Plain"), 1.2);
+    }
+
+    /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.
+    fn eot(font: &[u8], flags: u32) -> Vec<u8> {
+        let header = 120usize;
+        let total = header + font.len();
+        let mut out = vec![0u8; header];
+        out[0..4].copy_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+        out[4..8].copy_from_slice(&u32::try_from(font.len()).unwrap().to_le_bytes());
+        out[8..12].copy_from_slice(&0x0002_0001u32.to_le_bytes());
+        out[12..16].copy_from_slice(&flags.to_le_bytes());
+        out[34..36].copy_from_slice(&0x504Cu16.to_le_bytes());
+        if flags & 0x1000_0000 != 0 {
+            out.extend(font.iter().map(|b| b ^ 0x50));
+        } else {
+            out.extend_from_slice(font);
+        }
+        out
+    }
+
+    #[test]
+    fn fntdata_unwraps_eot() {
+        let font = [0u8, 1, 0, 0, 9, 9, 9, 9];
+        assert_eq!(font_from_fntdata(font.to_vec()).unwrap(), font, "a bare font passes through");
+        assert_eq!(font_from_fntdata(eot(&font, 0)).unwrap(), font);
+        assert_eq!(font_from_fntdata(eot(&font, 0x1000_0000)).unwrap(), font, "XORed");
+        assert!(font_from_fntdata(eot(&font, 0x4)).is_none(), "MicroType Express is left out");
+        assert!(font_from_fntdata(eot(&font, 0x1)).is_none(), "subsets are left out");
+        assert!(font_from_fntdata(eot(b"ttcf1234", 0)).is_none());
+        let mut bad = eot(&font, 0);
+        bad[34] = 0;
+        assert!(font_from_fntdata(bad).is_none());
+        let mut short = eot(&font, 0);
+        short.truncate(100);
+        assert!(font_from_fntdata(short).is_none());
+        assert!(font_from_fntdata(vec![1, 2, 3]).is_none());
+    }
+
+    #[test]
+    fn embedded_fonts_are_read_from_the_font_list() {
+        let regular = eot(&[0, 1, 0, 0, 1], 0);
+        let bold = eot(b"OTTO\x02", 0x1000_0000);
+        let pres = br#"<p:presentation xmlns:p="p" xmlns:r="r">
+          <p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>
+          <p:sldSz cx="12192000" cy="6858000"/>
+          <p:embeddedFontLst>
+            <p:embeddedFont><p:font typeface="Commissioner SemiBold"/><p:regular r:id="rF1"/><p:bold r:id="rF2"/><p:italic r:id="rMissing"/></p:embeddedFont>
+            <p:embeddedFont><p:font typeface="Broken"/><p:regular r:id="rF3"/></p:embeddedFont>
+          </p:embeddedFontLst></p:presentation>"#;
+        let rels = br#"<Relationships xmlns="rel">
+          <Relationship Id="rId1" Type="http://x/slide" Target="slides/slide1.xml"/>
+          <Relationship Id="rF1" Type="http://x/font" Target="fonts/font1.fntdata"/>
+          <Relationship Id="rF2" Type="http://x/font" Target="fonts/font2.fntdata"/>
+          <Relationship Id="rF3" Type="http://x/font" Target="fonts/font3.fntdata"/></Relationships>"#;
+        let bytes = pptx_with(&[
+            ("ppt/presentation.xml", pres),
+            ("ppt/_rels/presentation.xml.rels", rels),
+            ("ppt/fonts/font1.fntdata", &regular),
+            ("ppt/fonts/font2.fntdata", &bold),
+            ("ppt/fonts/font3.fntdata", b"garbage"),
+        ]);
+        let faces: Vec<_> = pptx_fonts(&bytes)
+            .into_iter()
+            .map(|f| (f.family, f.weight, f.style, f.data))
+            .collect();
+        assert_eq!(
+            faces,
+            [
+                ("Commissioner SemiBold".to_string(), 400, "normal", vec![0, 1, 0, 0, 1]),
+                ("Commissioner SemiBold".to_string(), 700, "normal", b"OTTO\x02".to_vec()),
+            ]
+        );
+        assert!(pptx_fonts(&sample_pptx()).is_empty());
     }
 }
