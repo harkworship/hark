@@ -1,5 +1,7 @@
 mod commands;
 mod events;
+#[cfg(target_os = "linux")]
+mod media_http;
 mod memstats;
 mod quit;
 mod state;
@@ -24,13 +26,24 @@ fn route_bible_switch<R: tauri::Runtime>(
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything else, while no other thread can read the environment.
+    #[cfg(target_os = "linux")]
+    media_http::tune_download_buffer();
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    let builder = tauri::Builder::default();
+    // The log plugin goes first so later plugins' setup can log.
+    let builder = tauri::Builder::default().plugin(
+        tauri_plugin_log::Builder::new()
+            .level(tauri_plugin_log::log::LevelFilter::Info)
+            .build(),
+    );
     // Quit saves first, like closing the window (see quit.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.menu(quit::menu);
+    // WebKitGTK can't play video from asset:, so serve media on loopback.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(media_http::plugin());
     builder
         .on_menu_event(quit::on_menu_event)
         // The main window starts hidden and shows once the loader page has
@@ -42,11 +55,6 @@ pub fn run() {
                 show_main(&webview.window());
             }
         })
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(tauri_plugin_log::log::LevelFilter::Info)
-                .build(),
-        )
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -136,6 +144,12 @@ pub fn run() {
             commands::media::import_media,
             commands::media::import_media_bytes,
             commands::media::delete_media,
+            commands::decks::media_root,
+            commands::decks::decks_open,
+            commands::decks::decks_write,
+            commands::decks::media_from_data_urls,
+            commands::decks::media_inline,
+            commands::decks::media_sweep,
             commands::presentations::import_pptx,
             commands::presentations::import_pptx_bytes,
             commands::pptx::render_pptx,
@@ -145,6 +159,10 @@ pub fn run() {
             commands::pptx::delete_pptx,
             commands::pptx::cleanup_pptx,
             commands::fonts::list_system_fonts,
+            commands::harkpres::harkpres_export,
+            commands::harkpres::harkpres_import,
+            commands::harkpres::harkpres_import_bytes,
+            commands::harkpres::deck_fonts,
             commands::remote::start_osc,
             commands::remote::stop_osc,
             commands::remote::get_osc_status,
@@ -270,22 +288,21 @@ pub fn run() {
             log::info!("[AI] acceleration preference at boot: {accel_pref}");
 
             // Load the ONNX embedding model and the precomputed verse index.
-            // Each file resolves from the repo first, which only works on the
-            // build machine, then from the bundled resource dir. Without that
-            // fallback, packaged builds lose semantic search with no error
-            // because CARGO_MANIFEST_DIR is fixed at compile time.
+            // Prefer the bundled resource dir first, matching hark.db above,
+            // then fall back to the repo tree for development runs.
             let resource_dir = app.path().resource_dir().ok();
             let resolve_resource = |rel: &str| -> Option<std::path::PathBuf> {
-                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("..")
-                    .join(rel);
-                if dev.exists() {
-                    return Some(dev);
-                }
-                resource_dir
+                if let Some(bundled) = resource_dir
                     .as_ref()
                     .map(|dir| dir.join(rel))
                     .filter(|p| p.exists())
+                {
+                    return Some(bundled);
+                }
+                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join(rel);
+                dev.exists().then_some(dev)
             };
 
             // models/embedding holds the ONNX file (4-bit first, see

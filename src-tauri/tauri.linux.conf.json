@@ -6,6 +6,9 @@
       "../sdk/ndi/libndi_licenses.txt": "ndi/libndi_licenses.txt"
     },
     "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
       "deb": {
         "depends": [
           "libavahi-client3"

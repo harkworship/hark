@@ -22,9 +22,11 @@ import {
 import { slidesForItem } from "@/lib/schedule-slides"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import {
+  errorText,
   exportPresentation,
+  importHarkpresFiles,
   importHarkpresPaths,
-  parseHarkpresBytes,
+  reportExport,
 } from "@/lib/presentation-files"
 import type { Presentation, ScheduleItem, Slide } from "@/types"
 
@@ -461,7 +463,7 @@ export function usePresentations() {
       announce(await importHarkpresPaths(paths), HARKPRES_NOTE)
     } catch (err) {
       console.error("[harkpres] import failed", err)
-      notify.error("Couldn't open presentation file", { detail: String(err) })
+      notify.error("Couldn't open the deck", { detail: errorText(err) })
     }
   }, [])
 
@@ -492,10 +494,10 @@ export function usePresentations() {
       return
     }
     void exportPresentation(deck)
-      .then((saved) => {
-        if (saved) notify.success(`Exported “${deck.title}”`)
+      .then((result) => {
+        if (result) reportExport(deck.title, result)
       })
-      .catch((err) => notify.error("Couldn't export presentation", { detail: String(err) }))
+      .catch((err) => notify.error("Couldn't export the deck", { detail: errorText(err) }))
   }, [])
 
   /** Import `.pptx` and `.harkpres` files dropped from the OS. They have no path, so read the bytes. */
@@ -503,13 +505,10 @@ export function usePresentations() {
     const harkpres = files.filter((f) => f.name.toLowerCase().endsWith(".harkpres"))
     if (harkpres.length) {
       try {
-        const decks = await Promise.all(
-          harkpres.map(async (f) => parseHarkpresBytes(new Uint8Array(await f.arrayBuffer()))),
-        )
-        announce(decks, HARKPRES_NOTE)
+        announce(await importHarkpresFiles(harkpres), HARKPRES_NOTE)
       } catch (err) {
         console.error("[harkpres] drop import failed", err)
-        notify.error("Couldn't open presentation file", { detail: String(err) })
+        notify.error("Couldn't open the deck", { detail: errorText(err) })
       }
     }
     const pptx = files.filter((f) => f.name.toLowerCase().endsWith(".pptx"))

@@ -9,22 +9,39 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { PIECE_NAME, type PieceId } from "@/desks/model"
 import { TOUR_STEPS } from "./tour"
 
-describe("the tour's timer line", () => {
-  it("says the timer starts when Sermon starts listening, as the timer piece does", () => {
-    const body = TOUR_STEPS.find((s) => s.id === "timer")!.body
-    expect(body).toContain("when Sermon starts listening")
-    expect(body).not.toContain("turned on")
+describe("the tour's stops", () => {
+  it("has six, ending in the middle of the screen", () => {
+    expect(TOUR_STEPS.map((s) => s.id)).toEqual([
+      "schedule",
+      "preview",
+      "heard",
+      "finder",
+      "slides",
+      "keys",
+    ])
+    const last = TOUR_STEPS.at(-1)!
+    expect(last.target).toBeNull()
+    expect(last.keep).toBe(true)
   })
-})
 
-describe("the tour's piece names", () => {
-  it("call each piece by the name its desk gives it", () => {
+  it("calls each single piece by the name its desk gives it", () => {
     for (const step of TOUR_STEPS) {
-      // The finder step is about the shortcut, not the piece.
-      if (step.id === "finder") continue
-      const id = /^\[data-piece="(\w+)"\]$/.exec(step.target)?.[1] as PieceId | undefined
+      // The finder stop is about the keys, not the piece.
+      if (step.id === "finder" || step.target?.length !== 1) continue
+      const id = /^\[data-piece="(\w+)"\]$/.exec(step.target[0])?.[1] as PieceId | undefined
       if (id) expect(step.title).toBe(PIECE_NAME[id])
     }
     expect(TOUR_STEPS.find((s) => s.id === "heard")!.title).toBe("Heard today")
+    expect(TOUR_STEPS.find((s) => s.id === "preview")!.title).toBe("Preview and On screen")
+  })
+
+  it("lists the keys each stop is about, with the default labels", () => {
+    const keys = (id: string) => TOUR_STEPS.find((s) => s.id === id)!.keys!().flatMap((r) => r.keys)
+    expect(keys("schedule")).toEqual(["PgUp", "PgDn"])
+    expect(keys("preview")).toEqual(["Space", "B"])
+    expect(keys("heard")).toEqual(["Shift Enter", "Alt Enter"])
+    expect(keys("finder")).toEqual(["Ctrl K", "Ctrl J", "Ctrl L"])
+    expect(keys("slides")).toEqual(["←", "→", "↑", "↓", "Home", "End"])
+    expect(keys("keys")).toEqual(["?", "Alt 1–9", "Alt E"])
   })
 })

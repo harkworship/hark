@@ -44,27 +44,21 @@ export function HelpSection() {
 /** Settings closes first, so the tour can point at the live screen. */
 function TourCard() {
   const blocked = useTourBlocked()
-  /** `byKey`: pressed from the keyboard, so the tour's end hands the keys back. */
-  const start = (byKey: boolean) => {
+  const start = () => {
     useSettingsDialogStore.getState().closeSettings()
     // Wait a frame for the dialog to let go of focus, then focus goes back to
     // the Settings button when the tour ends.
     requestAnimationFrame(() =>
-      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]'), byKey),
+      tour.start(document.querySelector<HTMLElement>('[data-tour="settings"]')),
     )
   }
   return (
     <Card>
       <CardHead
         title="Take the tour again"
-        detail={`A short walk around the live screen. ${blocked ?? "About two minutes."}`}
+        detail={`A short walk around the live screen. ${blocked ?? "Six stops, about a minute."}`}
         aside={
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={blocked !== null}
-            onClick={(e) => start(e.detail === 0)}
-          >
+          <Button variant="outline" size="sm" disabled={blocked !== null} onClick={start}>
             <PlayIcon />
             Start tour
           </Button>
@@ -88,7 +82,7 @@ function About() {
     <Card>
       <CardHead
         title={`Hark ${__HARK_VERSION__}`}
-        detail="Hark is based on Rhema by openbezal, used under the MIT licence. Thank you to everyone who built it."
+        detail="Hark is open source under the MIT licence."
         aside={
           <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? "Hide the licence" : "Read the licence"}

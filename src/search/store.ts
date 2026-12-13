@@ -248,7 +248,13 @@ function plan(query: string, scope: Scope) {
   // A reference such as "John 3:16" has a digit. Verse text is looked up for words only.
   const words = /\d/.test(q) ? "" : verseTextQuery(q)
   const wantVerses = q.length >= 3 && words !== "" && (scope === "all" || scope === "bible")
-  return { q, words, wantSongs, wantVerses }
+  const wantMeaning = wantVerses && scope === "bible" && q.length >= MEANING_MIN
+  return { q, words, wantSongs, wantVerses, wantMeaning }
+}
+
+/** Whether the Bible scope would look for this text by meaning as well as by its words. */
+export function searchesByMeaning(query: string): boolean {
+  return plan(query, "bible").wantMeaning
 }
 
 function lookUp(): Promise<void> {
@@ -261,7 +267,7 @@ function lookUp(): Promise<void> {
 /** Hymns and verse text are looked up in the backend. Media and slides are filtered in place. */
 async function ask(id: number) {
   const { scope } = state
-  const { q, words, wantSongs, wantVerses } = plan(state.query, scope)
+  const { q, words, wantSongs, wantVerses, wantMeaning } = plan(state.query, scope)
   const translationId = bible()
   const answered = answerKey(scope, q, translationId)
   if (!wantSongs && !wantVerses) {
@@ -269,7 +275,6 @@ async function ask(id: number) {
     return
   }
   set({ loading: true })
-  const wantMeaning = wantVerses && scope === "bible" && q.length >= MEANING_MIN
   const meaningOnWay = wantMeaning ? byMeaning(q, translationId) : undefined
   // A lookup that throws says so, so the finder can tell "could not search" from "nothing found".
   let broke = false

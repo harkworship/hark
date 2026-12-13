@@ -1,0 +1,257 @@
+//! The shared media store: `deck-media/<hash>.<ext>`, named by the first 16 hex
+//! characters of the SHA-256 of the bytes.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use base64::Engine;
+use sha2::{Digest, Sha256};
+
+use crate::error::{DeckError, Result};
+use crate::fsx::{hex16, write_atomic_via};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// The folder deck pictures live in, under the app's data folder. It is not
+/// `media/`, which holds the media library's files under their own names.
+pub const MEDIA_FOLDER: &str = "deck-media";
+
+pub fn media_dir(root: &Path) -> PathBuf {
+    root.join(MEDIA_FOLDER)
+}
+
+/// A temp name no other writer shares, so two threads storing the same bytes never collide.
+pub(crate) fn unique_tmp(dest: &Path) -> PathBuf {
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut name = dest.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{n}.tmp", std::process::id()));
+    dest.with_file_name(name)
+}
+
+pub(crate) fn clean_ext(ext: &str) -> Result<String> {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    let ok = !ext.is_empty()
+        && ext.len() <= 5
+        && ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    if ok {
+        Ok(ext)
+    } else {
+        Err(DeckError::BadMedia(ext))
+    }
+}
+
+pub fn hash_bytes(bytes: &[u8]) -> String {
+    hex16(&Sha256::digest(bytes))
+}
+
+/// Store `bytes` and return their ref, `deck-media/<hash>.<ext>`. A file that is
+/// already there is left alone.
+pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
+    let ext = clean_ext(ext)?;
+    let name = format!("{}.{ext}", hash_bytes(bytes));
+    let dest = media_dir(root).join(&name);
+    if !dest.is_file() {
+        write_atomic_via(&dest, &unique_tmp(&dest), bytes)?;
+    }
+    Ok(format!("{MEDIA_FOLDER}/{name}"))
+}
+
+/// Copy `reader` into `dir` as `<hash>.<ext>`, named by the SHA-256 of what
+/// came out, without holding the bytes in memory. It stops with an error as
+/// soon as more than `max` bytes arrive, whatever the file's header claimed.
+/// `head_ok` sees the first bytes and can refuse the file before anything is
+/// written. Returns the file name and how many bytes it holds.
+pub(crate) fn put_stream(
+    dir: &Path,
+    reader: &mut dyn Read,
+    ext: &str,
+    max: u64,
+    head_ok: &dyn Fn(&[u8]) -> bool,
+) -> Result<(String, u64)> {
+    use std::io::Write;
+    let ext = clean_ext(ext)?;
+    let mut head = Vec::with_capacity(4);
+    (&mut *reader)
+        .take(4)
+        .read_to_end(&mut head)
+        .map_err(|e| DeckError::BadFile(e.to_string()))?;
+    if !head_ok(&head) {
+        return Err(DeckError::BadFile("a file inside it is not what it says".into()));
+    }
+    fs::create_dir_all(dir).map_err(|e| DeckError::io("create a folder", e))?;
+    let tmp = unique_tmp(&dir.join(format!("incoming.{ext}")));
+    let copied = (|| -> Result<(String, u64)> {
+        let mut out = fs::File::create(&tmp).map_err(|e| DeckError::io("write a picture", e))?;
+        let mut hasher = Sha256::new();
+        let mut count = head.len() as u64;
+        hasher.update(&head);
+        out.write_all(&head).map_err(|e| DeckError::io("write a picture", e))?;
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| DeckError::BadFile(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            count += n as u64;
+            if count > max {
+                return Err(DeckError::BadFile("a file inside it is bigger than it says".into()));
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n]).map_err(|e| DeckError::io("write a picture", e))?;
+        }
+        out.sync_all().map_err(|e| DeckError::io("write a picture", e))?;
+        Ok((format!("{}.{ext}", hex16(&hasher.finalize())), count))
+    })();
+    match copied {
+        Ok((name, count)) => {
+            let dest = dir.join(&name);
+            if dest.is_file() {
+                let _ = fs::remove_file(&tmp);
+            } else if let Err(e) = fs::rename(&tmp, &dest) {
+                let _ = fs::remove_file(&tmp);
+                return Err(DeckError::io("write a picture", e));
+            }
+            Ok((name, count))
+        }
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+fn ext_for_mime(mime: &str) -> Option<&'static str> {
+    Some(match mime {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/avif" => "avif",
+        "image/svg+xml" => "svg",
+        _ => return None,
+    })
+}
+
+fn mime_for_ext(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tiff" => "image/tiff",
+        "avif" => "image/avif",
+        _ => return None,
+    })
+}
+
+pub(crate) fn percent_decode(text: &str) -> Vec<u8> {
+    let b = text.as_bytes();
+    let hex = |c: u8| char::from(c).to_digit(16);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(hi), Some(lo)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(u8::try_from(hi * 16 + lo).unwrap_or(b'?'));
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Split a `data:` URL into its file extension and bytes. Handles base64 and
+/// percent-encoded bodies.
+pub fn parse_data_url(url: &str) -> Result<(&'static str, Vec<u8>)> {
+    let bad = || DeckError::BadMedia("not a data URL".into());
+    let rest = url.strip_prefix("data:").ok_or_else(bad)?;
+    let (head, body) = rest.split_once(',').ok_or_else(bad)?;
+    let mut parts = head.split(';');
+    let mime = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+    let is_base64 = parts.any(|p| p.eq_ignore_ascii_case("base64"));
+    let ext = ext_for_mime(&mime).ok_or_else(|| DeckError::BadMedia(mime.clone()))?;
+    let bytes = if is_base64 {
+        let cleaned: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(cleaned.as_bytes())
+            .map_err(|_| DeckError::BadMedia(format!("{mime} data is damaged")))?
+    } else {
+        percent_decode(body)
+    };
+    Ok((ext, bytes))
+}
+
+/// Store the picture or video inside a data URL.
+pub fn put_data_url(root: &Path, url: &str) -> Result<String> {
+    let (ext, bytes) = parse_data_url(url)?;
+    put_media(root, &bytes, ext)
+}
+
+/// Read a stored picture back as a base64 data URL, for a file that has to carry its pictures.
+pub fn inline_data_url(root: &Path, media_ref: &str) -> Result<String> {
+    let bad = || DeckError::BadMedia(media_ref.to_owned());
+    if !crate::refs::is_media_ref(media_ref) {
+        return Err(bad());
+    }
+    let ext = media_ref.rsplit('.').next().unwrap_or_default();
+    let mime = mime_for_ext(ext).ok_or_else(bad)?;
+    let bytes = fs::read(root.join(media_ref)).map_err(|e| DeckError::io(format!("read {media_ref}"), e))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_base64_and_percent_urls() {
+        let (ext, bytes) = parse_data_url("data:image/png;base64,aGk=").unwrap();
+        assert_eq!((ext, bytes.as_slice()), ("png", b"hi".as_slice()));
+        let (ext, bytes) = parse_data_url("data:image/svg+xml;utf8,%3Csvg%3E").unwrap();
+        assert_eq!((ext, bytes.as_slice()), ("svg", b"<svg>".as_slice()));
+        assert!(parse_data_url("data:text/html;base64,aGk=").is_err());
+        assert!(parse_data_url("https://x/y.png").is_err());
+        assert!(parse_data_url("data:image/png;base64,***").is_err());
+    }
+
+    #[test]
+    fn put_media_dedupes_and_names_by_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = put_media(dir.path(), b"same bytes", "PNG").unwrap();
+        let b = put_media(dir.path(), b"same bytes", "png").unwrap();
+        assert_eq!(a, b);
+        assert!(a.starts_with("deck-media/") && std::path::Path::new(&a).extension().is_some_and(|e| e == "png") && a.len() == "deck-media/".len() + 16 + 4);
+        let c = put_media(dir.path(), b"other", "png").unwrap();
+        assert_ne!(a, c);
+        let count = fs::read_dir(media_dir(dir.path())).unwrap().count();
+        assert_eq!(count, 2);
+        assert!(put_media(dir.path(), b"x", "../etc").is_err());
+    }
+
+    #[test]
+    fn data_urls_with_the_same_bytes_share_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
+        let b = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn inlines_a_stored_picture_and_refuses_other_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = put_media(dir.path(), b"hi", "png").unwrap();
+        assert_eq!(inline_data_url(dir.path(), &r).unwrap(), "data:image/png;base64,aGk=");
+        assert!(inline_data_url(dir.path(), "deck-media/../x.png").is_err());
+        assert!(inline_data_url(dir.path(), "media/0123456789abcdef.png").is_err());
+    }
+}

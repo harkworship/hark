@@ -1,7 +1,7 @@
 import { create } from "zustand"
-import { island, useIsland } from "@/engine/island"
+import { island, useIsland, type IslandState } from "@/engine/island"
 import { keepFocus } from "@/engine/keymap"
-import { PIECE_NAME } from "@/desks/model"
+import { PIECE_NAME, altKey, type PieceId } from "@/desks/model"
 import { setup } from "@/lib/first-launch"
 import { keyLabel } from "@/lib/hotkeys-live"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
@@ -9,96 +9,102 @@ import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 
 /**
  * The tour: a short walk around the live screen, one card per part. It only
- * runs while nothing is on air and the island has nothing urgent, such as a
- * lost mic or screen. It ends if either changes midway, so it never sits over
- * the dialog the operator opens to fix things.
+ * runs while nothing is on air and the island has no standing problem, a lost
+ * mic or screen. It ends if either changes midway, so it never sits over the
+ * dialog the operator opens to fix things. Short warnings and errors don't end
+ * it: they show in the island above the veil, and on a slow computer one such
+ * as "Some speech wasn't transcribed" can come every minute.
  */
 export interface TourStep {
   id: string
-  /** The part to point at. A step whose part isn't on screen is left out. */
-  target: string
+  /** The parts to point at, ringed as one. Null sits in the middle of the screen. */
+  target: string[] | null
   title: string
-  /** A function when the text names a key the operator can change. */
-  body: string | (() => string)
+  body: string
+  /** The keys for this part, a row each, read live so a changed key shows as changed. */
+  keys?: () => TourKeys[]
   /** Shown in the middle of the screen when its part isn't there, instead of left out. */
   keep?: boolean
 }
 
+export interface TourKeys {
+  /** Each key as it is labelled, such as "Ctrl K". */
+  keys: string[]
+  label: string
+}
+
+const piece = (id: PieceId) => `[data-piece="${id}"]`
+
 export const TOUR_STEPS: TourStep[] = [
   {
-    id: "top-bar",
-    target: '[data-slot="top-bar"]',
-    title: "The top bar",
-    body: "It stays put on every desk. Blank screen clears every screen at once, and Screens picks where things show.",
-  },
-  {
-    id: "island",
-    target: '[data-slot="island"]',
-    title: "The island",
-    body: "It says whether Hark is listening and what the room sees. When something needs you, like a lost mic or screen, it opens here.",
-  },
-  {
-    id: "desks",
-    target: "[data-desk-button]",
-    title: "Desks",
-    body: "A desk is a layout you make for part of the service. Switch between them here or with Alt+1 to Alt+9.",
-  },
-  {
     id: "schedule",
-    target: '[data-piece="schedule"]',
+    target: [piece("schedule")],
     title: PIECE_NAME.schedule,
     body: "Put scripture, songs and slides in the order you will use them.",
+    keys: () => [
+      {
+        keys: [keyLabel("prevItem"), keyLabel("nextItem")],
+        label: "Cue the previous or next item",
+      },
+    ],
   },
   {
     id: "preview",
-    target: '[data-piece="preview"]',
-    title: PIECE_NAME.preview,
-    body: "Check what comes next. Only you see it until you show it.",
-  },
-  {
-    id: "program",
-    target: '[data-piece="program"]',
-    title: PIECE_NAME.program,
-    body: "This is what the room sees right now.",
-  },
-  {
-    id: "slides",
-    target: '[data-piece="slides"]',
-    title: PIECE_NAME.slides,
-    body: () =>
-      `The parts of what is in Preview on the left, and of what is on screen on the right. ${keyLabel("prevSlide")} and ${keyLabel("nextSlide")} step Preview, ${keyLabel("livePrev")} and ${keyLabel("liveNext")} step the screen.`,
+    target: [piece("preview"), piece("program")],
+    title: `${PIECE_NAME.preview} and ${PIECE_NAME.program}`,
+    body: "Preview is yours alone. On screen is what the room sees. Nothing moves across until you show it.",
+    keys: () => [
+      { keys: ["Space"], label: "Show what's in Preview" },
+      { keys: [keyLabel("blank")], label: "Blank the screen, and again to bring it back" },
+    ],
   },
   {
     id: "heard",
-    target: '[data-piece="heard"]',
+    target: [piece("heard")],
     title: PIECE_NAME.heard,
-    body: "Verses Hark hears appear here. Press Present on a verse to put it straight on the room screen.",
+    body: "When Hark hears a verse, a hymn or a song, a card opens in the island at the top, and it lands here too.",
+    keys: () => [
+      { keys: [keyLabel("showHeard")], label: "Show what Hark just heard" },
+      { keys: [keyLabel("showTopHeard")], label: "Show the top of Heard today" },
+    ],
   },
   {
     id: "finder",
-    target: '[data-piece="search"]',
+    target: [piece("search")],
     title: "Find anything",
-    body: () =>
-      `Press ${keyLabel("findSong")} from anywhere to find a hymn or song, or ${keyLabel("openBible")} for the Bible. The search field on the desk finds media and slides too.`,
+    body: "Hymns, songs, the Bible, media and slides, each one key away.",
+    keys: () => [
+      { keys: [keyLabel("findSong")], label: "Hymns and songs" },
+      { keys: [keyLabel("openBible")], label: "The Bible" },
+      { keys: [keyLabel("openLibrary")], label: "The library" },
+    ],
     keep: true,
   },
   {
-    id: "summary",
-    target: '[data-piece="summary"]',
-    title: PIECE_NAME.summary,
-    body: "With Sermon on, Hark writes the main points as the preacher speaks. Reword or drop a point, save the summary, or send the points to Preview.",
+    id: "slides",
+    target: [piece("slides")],
+    title: PIECE_NAME.slides,
+    body: "The parts of what's in Preview on the left, and of what's on screen on the right.",
+    keys: () => [
+      { keys: [keyLabel("prevSlide"), keyLabel("nextSlide")], label: "Step through Preview" },
+      { keys: [keyLabel("livePrev"), keyLabel("liveNext")], label: "Step through On screen" },
+      {
+        keys: [keyLabel("firstSlide"), keyLabel("lastSlide")],
+        label: "First or last part on screen",
+      },
+    ],
   },
   {
-    id: "timer",
-    target: '[data-piece="timer"]',
-    title: PIECE_NAME.timer,
-    body: "It counts up from when Sermon starts listening and turns amber as the target you set comes near.",
-  },
-  {
-    id: "settings",
-    target: '[data-tour="settings"]',
-    title: "Settings",
-    body: "The mic, speech and keys live here. Help has the shortcuts and this tour again.",
+    id: "keys",
+    target: null,
+    title: "Every key, any time",
+    body: "You can change any key in Settings, under Shortcuts. This tour is in Help if you want it again.",
+    keys: () => [
+      { keys: [keyLabel("help")], label: "Show every key" },
+      { keys: [altKey("1–9").replace("+", " ")], label: "Switch desks" },
+      { keys: [keyLabel("editDesk")], label: "Edit the desk" },
+    ],
+    keep: true,
   },
 ]
 
@@ -106,6 +112,11 @@ export const TOUR_STEPS: TourStep[] = [
 function shown(selector: string): boolean {
   const el = document.querySelector(selector)
   return el !== null && el.getClientRects().length > 0
+}
+
+/** A step is on screen when any of its parts is. */
+export function stepShown(step: TourStep): boolean {
+  return step.target !== null && step.target.some(shown)
 }
 
 interface TourState {
@@ -125,52 +136,91 @@ function roomBusy(): boolean {
   return isOnAir(useBroadcastStore.getState()) || roomShowsRetained(useOutputStore.getState())
 }
 
-/** The island shows a lost mic or screen, which the operator must see to. */
-function urgent(): boolean {
-  const s = island.get()
+/**
+ * The island has a problem the operator must fix, a lost mic or screen. The
+ * offer, the start and a running tour all ask this.
+ */
+function standing(s: IslandState): boolean {
   return s.problem !== null || s.screenLost !== null
 }
+
+const urgent = () => standing(island.get())
 
 /** Why the tour can't start now, or null when it can. */
 export function useTourBlocked(): string | null {
   const onAir = useBroadcastStore(isOnAir)
   const retained = useOutputStore(roomShowsRetained)
-  const busy = useIsland((s) => s.problem !== null || s.screenLost !== null)
+  const busy = useIsland(standing)
   if (onAir || retained) return "The tour can start once nothing is on air."
-  if (busy) return "The tour can start once the warning on the island is dealt with."
+  if (busy) return "The tour can start once the problem on the island is fixed."
   return null
 }
 
 let returnTo: HTMLElement | null = null
 let stopWatching: (() => void) | null = null
-/** The tour was started or stepped from the keyboard, so its end hands keys back too. */
-let byKeyboard = false
+let releaseArrows: (() => void) | null = null
+
+/** How long after an automatic end a fresh arrow press is still taken as a tour key. */
+export const ARROW_HOLD_MS = 1000
+
+/**
+ * The tour ended under the operator, who may be holding → for Next or about
+ * to press it. The arrows step Preview and, if bound there, On screen, so for
+ * a moment they do nothing: a held key until it's let go, and a fresh press
+ * for ARROW_HOLD_MS.
+ */
+function holdArrows(): void {
+  releaseArrows?.()
+  const until = Date.now() + ARROW_HOLD_MS
+  const swallow = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return
+    if (!e.repeat && Date.now() > until) {
+      release()
+      return
+    }
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  const release = () => {
+    window.removeEventListener("keydown", swallow, true)
+    releaseArrows = null
+  }
+  window.addEventListener("keydown", swallow, true)
+  releaseArrows = release
+}
+
+/** Ended because something went on air or a problem came up, see `end`. */
+function endItself(): void {
+  if (!useTour.getState().steps) return
+  tour.end(true)
+  holdArrows()
+}
 
 export const tour = {
   /**
    * Start from the first step. Refuses while something is on air or the
-   * island has a warning, since the operator needs the whole screen then.
+   * island has a standing problem, since the operator needs the whole screen then.
    * Focus goes back to `from`, or to what had it, when the tour ends. Setup's
    * mic list closes, so its mic check doesn't keep capturing under the tour.
-   * `byKey`: started from the keyboard, see `end`.
    */
-  start(from?: HTMLElement | null, byKey = false): boolean {
+  start(from?: HTMLElement | null): boolean {
     if (roomBusy() || urgent()) return false
-    const steps = TOUR_STEPS.filter((s) => s.keep || shown(s.target))
+    const steps = TOUR_STEPS.filter((s) => s.keep || stepShown(s))
     if (steps.length === 0) return false
     const active = document.activeElement
     returnTo = from ?? (active instanceof HTMLElement && active !== document.body ? active : null)
-    byKeyboard = byKey
     stopWatching?.()
-    // Ended from here, focus goes back the way the operator was working.
+    releaseArrows?.()
+    // Ended from here, the operator didn't end it and may be pressing Space
+    // or → for Next right now, so those keys must not reach the desk.
     const offAir = useBroadcastStore.subscribe(() => {
-      if (roomBusy()) tour.end(byKeyboard)
+      if (roomBusy()) endItself()
     })
     const offRoom = useOutputStore.subscribe(() => {
-      if (roomBusy()) tour.end(byKeyboard)
+      if (roomBusy()) endItself()
     })
     const offIsland = island.subscribe(() => {
-      if (urgent()) tour.end(byKeyboard)
+      if (urgent()) endItself()
     })
     stopWatching = () => {
       offAir()
@@ -186,14 +236,12 @@ export const tour = {
   next(byKey = false) {
     const { steps, at } = useTour.getState()
     if (!steps) return
-    if (byKey) byKeyboard = true
     if (at >= steps.length - 1) tour.end(byKey)
     else useTour.setState({ at: at + 1 })
   },
 
-  back(byKey = false) {
+  back() {
     const { steps, at } = useTour.getState()
-    if (steps && byKey) byKeyboard = true
     if (steps && at > 0) useTour.setState({ at: at - 1 })
   },
 
@@ -201,15 +249,14 @@ export const tour = {
    * Finish or skip. Either way focus goes back where it was. Ended from the
    * keyboard, that control keeps Space and Enter, so the next key presses it
    * rather than Take. Ended by a click, it follows the click rule in keymap.ts.
-   * Ended because something went on air or the island warned, it goes back
-   * as the keyboard does if the tour was started or stepped from the keyboard.
+   * Ended because something went on air or a problem came up, it goes back as
+   * the keyboard does, however the tour was run.
    */
   end(byKey = false) {
     if (!useTour.getState().steps) return
     stopWatching?.()
     stopWatching = null
     useTour.setState({ steps: null, at: 0 })
-    byKeyboard = false
     const el = returnTo
     returnTo = null
     const to = el?.isConnected ? el : document.querySelector<HTMLElement>('[data-tour="settings"]')
@@ -224,6 +271,22 @@ export interface Box {
   top: number
   width: number
   height: number
+}
+
+/**
+ * The one box a step's ring goes round. Parts side by side, as on the
+ * standard desk, are ringed together. On a desk that puts them far apart one
+ * ring would take in half the window, so it goes round the first part alone.
+ */
+export function ringBox(parts: Box[]): Box | null {
+  if (parts.length === 0) return null
+  const left = Math.min(...parts.map((r) => r.left))
+  const top = Math.min(...parts.map((r) => r.top))
+  const right = Math.max(...parts.map((r) => r.left + r.width))
+  const bottom = Math.max(...parts.map((r) => r.top + r.height))
+  const union = { left, top, width: right - left, height: bottom - top }
+  const covered = parts.reduce((sum, r) => sum + r.width * r.height, 0)
+  return union.width * union.height > covered * 1.25 ? parts[0] : union
 }
 
 export interface Placement {
@@ -242,6 +305,13 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(n, Math.max(lo, hi)))
 }
 
+/** The window, and how far down the top bar reaches. Cards stay under it, clear of the island. */
+export interface View {
+  width: number
+  height: number
+  top?: number
+}
+
 /**
  * Where the card goes beside its part. Short parts like the top bar and its
  * buttons get it below. Tall pieces get it to the side, near their top, so
@@ -250,8 +320,9 @@ function clamp(n: number, lo: number, hi: number): number {
 export function placeCard(
   target: Box | null,
   card: { width: number; height: number },
-  view: { width: number; height: number },
+  view: View,
 ): Placement {
+  const ceiling = Math.max(MARGIN, view.top ?? 0)
   const middle = {
     left: (view.width - card.width) / 2,
     top: (view.height - card.height) / 2,
@@ -267,12 +338,12 @@ export function placeCard(
     const left = side === "left" ? target.left - GAP - card.width : right + GAP
     if (left < MARGIN || left + card.width > view.width - MARGIN) return null
     const at = target.height > card.height + 48 ? target.top + 56 : target.top + target.height / 2
-    const top = clamp(at - 40, MARGIN, view.height - card.height - MARGIN)
+    const top = clamp(at - 40, ceiling, view.height - card.height - MARGIN)
     return { left, top, side, arrow: clamp(at - top, 24, card.height - 24) }
   }
   const across = (side: "below" | "above"): Placement | null => {
     const top = side === "below" ? bottom + GAP : target.top - GAP - card.height
-    if (top < MARGIN || top + card.height > view.height - MARGIN) return null
+    if (top < ceiling || top + card.height > view.height - MARGIN) return null
     const at = target.left + target.width / 2
     const left = clamp(at - card.width / 2, MARGIN, view.width - card.width - MARGIN)
     return { left, top, side, arrow: clamp(at - left, 24, card.width - 24) }
@@ -281,5 +352,34 @@ export function placeCard(
   const order = tall
     ? [beside("left"), beside("right"), across("below"), across("above")]
     : [across("below"), across("above"), beside("left"), beside("right")]
-  return order.find((p) => p !== null) ?? middle
+  return order.find((p) => p !== null) ?? nearly(target, card, view, ceiling) ?? middle
+}
+
+/** How far a card may cover the edge of its part when no side has room. */
+const OVERLAP = 48
+
+/**
+ * No side has room, as with a wide part on a short screen. Below or above,
+ * pushed in from the window's edge, if that only covers a strip of the part's
+ * edge. Failing that, below over the part's lower half, which keeps its
+ * heading and first lines in view. The middle of the screen would cover both.
+ */
+function nearly(
+  target: Box,
+  card: { width: number; height: number },
+  view: View,
+  ceiling: number,
+): Placement | null {
+  const bottom = target.top + target.height
+  const below = view.height - MARGIN - card.height
+  const above = ceiling
+  const at = target.left + target.width / 2
+  const left = clamp(at - card.width / 2, MARGIN, view.width - card.width - MARGIN)
+  const arrow = clamp(at - left, 24, card.width - 24)
+  const under = bottom - below
+  const over = above + card.height - target.top
+  if (under <= OVERLAP && under <= over) return { left, top: below, side: "below", arrow }
+  if (over <= OVERLAP) return { left, top: above, side: "above", arrow }
+  if (under <= target.height / 2) return { left, top: below, side: "below", arrow }
+  return null
 }

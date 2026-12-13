@@ -35,7 +35,7 @@ export interface SlideBackground {
   type: "solid" | "gradient" | "image" | "none" | "video"
   color: string
   gradient?: SlideGradient | null
-  /** Image src is an embedded base64 data URL (portable) or an asset URL. */
+  /** Image src is a `deck-media/` ref (see `src/lib/media-ref.ts`), a media-library asset URL, or a data URL in a deck saved by an older Hark. */
   image?: { src: string; fit: "cover" | "contain" | "stretch" } | null
   /**
    * Looping motion background. `path` is the file in the app media folder, and
@@ -212,7 +212,7 @@ export interface ImageAdjust {
 
 export interface ImageElement extends SlideElementBase {
   type: "image"
-  /** Embedded base64 data URL or media-library asset URL. */
+  /** A `deck-media/` ref, a media-library asset URL, or a data URL in a deck saved by an older Hark. */
   src: string
   fit: "cover" | "contain" | "stretch"
   /** Size of the original picture in pixels. Crop math needs it. */

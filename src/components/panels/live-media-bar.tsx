@@ -1,18 +1,11 @@
-import {
-  PauseIcon,
-  PlayIcon,
-  RotateCcwIcon,
-  SlidersHorizontalIcon,
-  Volume2Icon,
-  VolumeXIcon,
-} from "lucide-react"
+import { RotateCcwIcon, SlidersHorizontalIcon, Volume2Icon, VolumeXIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { MediaItem } from "@/types"
 import { stickyPatch } from "@/lib/media-patch"
 import { cn } from "@/lib/utils"
 import { ZoomButtons } from "./frame-controls"
-import { MediaControls, Scrubber } from "./media-controls"
+import { MediaControls, PlayPauseButton, Scrubber } from "./media-controls"
 
 // Shown only when the bar itself is at least this wide.
 const WIDE = "hidden @min-[40rem]/bar:inline-flex"
@@ -89,19 +82,7 @@ export function LiveMediaBar({
         </span>
         {transport && (
           <>
-            <Button
-              variant="outline"
-              size="icon-xs"
-              title={media.paused ? "Play" : "Pause"}
-              onClick={() => apply({ paused: !media.paused })}
-              className="shrink-0"
-            >
-              {media.paused ? (
-                <PlayIcon className="size-3.5" />
-              ) : (
-                <PauseIcon className="size-3.5" />
-              )}
-            </Button>
+            <PlayPauseButton media={media} apply={apply} className="shrink-0" />
             <Button
               variant="outline"
               size="icon-xs"

@@ -4,7 +4,19 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn((cmd: string) => Promise.resolve(cmd === "list_system_fonts" ? [] : undefined)),
+  invoke: vi.fn(async (cmd: string, args?: unknown) => {
+    const { opened, written } = await import("@/test/deck-commands")
+    if (cmd === "decks_open") return opened(disk.items)
+    if (cmd === "decks_write") {
+      if (disk.hold) await disk.hold
+      if (disk.fail) throw new Error("disk full")
+      disk.items = written(disk.items, args)
+      disk.sent.push((args as { saves: { id: string }[] }).saves.map((d) => d.id))
+      disk.writes++
+      return { failed: [], indexError: null }
+    }
+    return cmd === "list_system_fonts" ? [] : undefined
+  }),
   convertFileSrc: (p: string) => p,
 }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -15,27 +27,15 @@ const { askMock } = vi.hoisted(() => ({ askMock: vi.fn() }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock, open: vi.fn(), save: vi.fn() }))
 // A disk the tests control: a write can be held back or made to fail.
 const disk = vi.hoisted(() => ({
-  staged: null as unknown,
   items: null as unknown,
   writes: 0,
+  /** The deck ids each write carried. */
+  sent: [] as string[][],
   hold: null as Promise<void> | null,
   fail: false,
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
-  load: vi.fn(() =>
-    Promise.resolve({
-      get: vi.fn(),
-      set: vi.fn(async (key: string, value: unknown) => {
-        if (key === "items") disk.staged = structuredClone(value)
-      }),
-      save: vi.fn(async () => {
-        if (disk.hold) await disk.hold
-        if (disk.fail) throw new Error("disk full")
-        disk.items = disk.staged
-        disk.writes++
-      }),
-    }),
-  ),
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
 import { island } from "@/engine/island"
@@ -46,6 +46,7 @@ import {
   usePresentationStore,
 } from "@/stores/presentation-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
 import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "@/lib/save-on-close"
@@ -57,6 +58,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import { SlidesStudio } from "./slides-studio"
 import { studioUi } from "./studio-ui"
+import { TRANSITION_PRESETS, slideMenu } from "./menus"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -620,6 +622,18 @@ describe("SlidesStudio", () => {
         expect(onDisk()).toBeDefined()
       })
 
+      it("writes only the deck being edited, not the rest of the library", async () => {
+        const other = { ...ps().items[0], id: "other-deck", title: "Other" }
+        act(() => usePresentationStore.setState((st) => ({ items: [...st.items, other] })))
+        await wait(700)
+        expect(onDisk()).toBeDefined()
+        disk.sent.length = 0
+
+        nudge()
+        await wait(700)
+        expect(disk.sent).toEqual([[ps().draft!.id]])
+      })
+
       it("says not saved when the write fails", async () => {
         disk.fail = true
         nudge()
@@ -989,6 +1003,29 @@ describe("SlidesStudio", () => {
       expect(text()).toEqual(before)
       expect(studioUi.get().editingTextId).toBeNull()
       expect(all("textbox", "Text box. Esc to finish.")).toHaveLength(0)
+    })
+  })
+
+  describe("transition panel", () => {
+    afterEach(() => useSettingsStore.setState({ defaultTransition: DEFAULT_TRANSITION }))
+
+    it("shows the Screens default a slide with no transition airs with, until one is picked", () => {
+      useSettingsStore.setState({ defaultTransition: { ...DEFAULT_TRANSITION, type: "flip" } })
+      expect(ps().draft!.master.transition).toBeUndefined()
+      act(() => studioUi.openPanel("transition"))
+      // The Studio has no Flip chip, so the note names it and no chip claims to be on.
+      expect(studio().textContent).toContain("Flip (3D), the default in Screens.")
+      const chips = TRANSITION_PRESETS.map((t) => get("button", t.label))
+      expect(chips.filter((b) => b.getAttribute("aria-pressed") === "true")).toEqual([])
+      expect(slideMenu(ps().activeSlideId!)).toContainEqual(
+        expect.objectContaining({ label: "Transition · Flip (3D)" }),
+      )
+
+      click(get("button", "Fade"))
+      const active = ps().draft!.slides.find((x) => x.id === ps().activeSlideId)!
+      expect(active.transition?.type).toBe("fade")
+      expect(get("button", "Fade").getAttribute("aria-pressed")).toBe("true")
+      expect(studio().textContent).not.toContain("the default in Screens")
     })
   })
 

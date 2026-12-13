@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { AudioLinesIcon, InfoIcon, MicIcon, MicOffIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -305,6 +305,58 @@ export function MicMeter({ small = false, words }: { small?: boolean; words?: Me
         <span>Too quiet</span>
         <span className="absolute left-[52%] -translate-x-1/2">Speech should land here</span>
         <span>Too loud</span>
+      </div>
+    </div>
+  )
+}
+
+/** Bar heights for the wide meter: a still wave, lit from the left as the level rises. */
+const WAVE_BARS = Array.from({ length: 72 }, (_, i) =>
+  Math.round(28 + 34 * Math.abs(Math.sin(i * 0.55)) * (0.6 + 0.4 * Math.abs(Math.sin(i * 0.13)))),
+)
+
+/**
+ * The input level as a wide wave for setup, with what `head` says above it and
+ * the status at its right.
+ */
+export function MicWave({ head, quiet }: { head: ReactNode; quiet: string }) {
+  return (
+    <div ref={bindMeter} className="flex flex-col gap-4 tight:gap-2">
+      <div className="flex items-start justify-between gap-4">
+        {head}
+        <span role="status" className="shrink-0 pt-1 text-sm font-semibold">
+          <span data-hearing-status="hearing" hidden className="flex items-center gap-2 text-hear">
+            <span aria-hidden className="size-2 rounded-full bg-hear" />
+            Hearing you
+          </span>
+          <span data-hearing-status="quiet" hidden className="text-text-3">
+            {quiet}
+          </span>
+          <span
+            data-hearing-status="failed"
+            hidden
+            className="flex items-center gap-1.5 text-warning"
+          >
+            <TriangleAlertIcon className="size-4" aria-hidden />
+            Can't open this mic. Trying again.
+          </span>
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label="Input level"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={0}
+        className="flex h-24 items-center gap-[3px] short:h-16 tight:h-12"
+      >
+        {WAVE_BARS.map((h, i) => (
+          <span
+            key={i}
+            style={{ height: `${h}%` }}
+            className="max-w-1.5 min-w-0.5 flex-1 rounded-full bg-meter-off transition-[background-color] duration-(--duration-instant) data-lit:bg-hear"
+          />
+        ))}
       </div>
     </div>
   )

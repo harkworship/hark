@@ -36,7 +36,17 @@ vi.mock("@/engine/notify", () => ({
   },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: invokeMock,
+  // The deck commands run over the library file, so its save spy still decides
+  // whether a write fails or is held. Everything else goes to `invokeMock`.
+  invoke: async (cmd: string, args?: unknown) => {
+    if (!cmd.startsWith("decks_")) return invokeMock(cmd, args)
+    const { opened, written } = await import("@/test/deck-commands")
+    const file = files["presentations-library.json"]
+    if (cmd === "decks_open") return opened(file.disk.items)
+    file.pending.items = written(file.pending.items ?? file.disk.items, args)
+    await file.save()
+    return { failed: [], indexError: null }
+  },
   convertFileSrc: (p: string) => `asset://${p}`,
 }))
 vi.mock("@tauri-apps/plugin-store", () => ({
@@ -748,6 +758,8 @@ describe("removing a PowerPoint deck", () => {
   it("keeps the folder when the library save fails", async () => {
     clearStage()
     seedDeck(frames("r1"))
+    // The deck is on disk, so removing it is a delete that has to land.
+    expect(await saveLibraryNow()).toBe(true)
     libraryFile.save.mockRejectedValue(new Error("disk full"))
     const { api, unmount } = await mountApi()
 

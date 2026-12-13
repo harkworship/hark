@@ -9,7 +9,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { heardEntries, showTopHeard } from "./heard-today"
+import { heardEntries, markPracticeHeard, showTopHeard } from "./heard-today"
 import { SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
@@ -256,5 +256,37 @@ describe("showTopHeard", () => {
     await flush()
     expect(showSong).not.toHaveBeenCalled()
     expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe("showTopHeard after Try it", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    useDetectionStore.getState().clearDetections()
+  })
+
+  it("passes over what Try it heard, and shows what the service hears", async () => {
+    // Long before any other test's clock, so the practice mark never reaches them.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date(2000, 0, 1))
+    invoke.mockReset()
+    invoke.mockImplementation((cmd) => Promise.resolve(cmd === "get_verse" ? FULL : undefined))
+    const showVerse = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
+    const info = vi.spyOn(notify, "info").mockImplementation(() => {})
+
+    useDetectionStore.getState().addDetection(verse("John 3:16"))
+    markPracticeHeard()
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    expect(showTopHeard()).toBe(false)
+    expect(info).toHaveBeenCalledWith("Nothing heard yet", expect.anything())
+    await flush()
+    expect(showVerse).not.toHaveBeenCalled()
+
+    useDetectionStore.getState().addDetection(verse("Romans 8:28"))
+    vi.setSystemTime(Date.now() + SETTLE_MS)
+    expect(showTopHeard()).toBe(true)
+    await flush()
+    expect(showVerse).toHaveBeenCalledWith(FULL)
   })
 })

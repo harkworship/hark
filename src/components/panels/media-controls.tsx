@@ -11,10 +11,16 @@ import {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { stickyPatch } from "@/lib/media-patch"
+import { playable } from "@/lib/playable"
 import { FrameControls } from "./frame-controls"
 import { useMediaStore } from "@/stores/media-store"
 import { notify } from "@/engine/notify"
-import { getProgress, useProgramDuration, useProgramProgress } from "@/engine/program-progress"
+import {
+  getProgress,
+  useProgramDuration,
+  useProgramEnded,
+  useProgramProgress,
+} from "@/engine/program-progress"
 import type { MediaItem } from "@/types"
 
 const FITS: { value: MediaItem["fit"]; label: string; hint: string }[] = [
@@ -84,18 +90,7 @@ export function MediaControls({
       <div className="flex flex-wrap items-center gap-1.5">
         {transport && (
           <>
-            <Button
-              variant="outline"
-              size="icon-xs"
-              title={media.paused ? "Play" : "Pause"}
-              onClick={() => apply({ paused: !media.paused })}
-            >
-              {media.paused ? (
-                <PlayIcon className="size-3.5" />
-              ) : (
-                <PauseIcon className="size-3.5" />
-              )}
-            </Button>
+            <PlayPauseButton media={media} apply={apply} />
             <Button
               variant="outline"
               size="icon-xs"
@@ -216,9 +211,39 @@ function SegmentButton({
 }
 
 /**
- * The seek bar with the time on each side. It alone follows the playhead, so
- * a tick renders this and not the rest of the controls.
+ * Play or pause the live video. A clip that played to its end and is holding
+ * its last frame offers Play, which starts it again from its trim start.
  */
+export function PlayPauseButton({
+  media,
+  apply,
+  className,
+}: {
+  media: MediaItem
+  apply: (patch: Partial<MediaItem>) => void
+  className?: string
+}) {
+  const ended = useProgramEnded()
+  const showPlay = media.paused || ended
+  return (
+    <Button
+      variant="outline"
+      size="icon-xs"
+      title={ended ? "Play again" : media.paused ? "Play" : "Pause"}
+      onClick={() =>
+        apply(
+          ended
+            ? { restartToken: (media.restartToken ?? 0) + 1, paused: false }
+            : { paused: !media.paused },
+        )
+      }
+      className={className}
+    >
+      {showPlay ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
+    </Button>
+  )
+}
+
 /** The playback bar for live video: the time, a track to click to seek, and the length. */
 export function Scrubber({
   media,
@@ -379,7 +404,7 @@ function TrimControls({
     // Mount the hidden video anyway so the duration can load.
     return (
       <video
-        src={media.src}
+        src={playable(media.src)}
         muted
         preload="metadata"
         className="hidden"
@@ -397,7 +422,7 @@ function TrimControls({
   return (
     <div className="flex flex-col gap-1">
       <video
-        src={media.src}
+        src={playable(media.src)}
         muted
         preload="metadata"
         className="hidden"

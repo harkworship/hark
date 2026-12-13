@@ -1,13 +1,22 @@
 import { useCallback, useState } from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { placeCard, tour, useTour, type Box, type Placement, type TourStep } from "@/lib/tour"
+import {
+  placeCard,
+  ringBox,
+  tour,
+  useTour,
+  type Box,
+  type Placement,
+  type TourKeys,
+  type TourStep,
+} from "@/lib/tour"
 import { cn } from "@/lib/utils"
 
 /**
- * The tour card and the veil behind it. The desk blurs except the part the
- * card is about, which keeps a light ring. The tour ends when the island has a
- * warning (see `tour.start`), so it never competes with fixing it.
+ * The tour card and the veil behind it. The desk dims except the part the
+ * card is about, which keeps a white ring. The tour ends when the island has a
+ * standing problem (see `tour.start`), so it never competes with fixing it.
  */
 export function Tour() {
   const steps = useTour((s) => s.steps)
@@ -27,8 +36,6 @@ export function Tour() {
 interface Measured {
   /** The part, padded for its ring. Null when the card sits in the middle. */
   ring: Box | null
-  /** Where the blur starts, below the top bar. */
-  veilTop: number
   place: Placement
 }
 
@@ -36,22 +43,22 @@ const PAD = 6
 
 function measure(root: HTMLElement, step: TourStep): Measured {
   const card = root.querySelector<HTMLElement>("[data-tour-card]")!
-  const el = document.querySelector(step.target)
-  const view = { width: window.innerWidth, height: window.innerHeight }
   const bar = document.querySelector('[data-slot="top-bar"]')?.getBoundingClientRect()
-  let ring: Box | null = null
-  if (el && el.getClientRects().length > 0) {
-    el.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-    const r = el.getBoundingClientRect()
-    ring = {
-      left: r.left - PAD,
-      top: r.top - PAD,
-      width: r.width + PAD * 2,
-      height: r.height + PAD * 2,
-    }
+  const view = { width: window.innerWidth, height: window.innerHeight, top: bar?.bottom }
+  // The parts of the step that are on screen, see `ringBox`.
+  const parts = (step.target ?? [])
+    .map((sel) => document.querySelector(sel))
+    .filter((el): el is Element => el !== null && el.getClientRects().length > 0)
+  parts[0]?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+  const box = ringBox(parts.map((el) => el.getBoundingClientRect()))
+  const ring: Box | null = box && {
+    left: box.left - PAD,
+    top: box.top - PAD,
+    width: box.width + PAD * 2,
+    height: box.height + PAD * 2,
   }
   const size = { width: card.offsetWidth, height: card.offsetHeight }
-  return { ring, veilTop: bar?.bottom ?? 64, place: placeCard(ring, size, view) }
+  return { ring, place: placeCard(ring, size, view) }
 }
 
 const FOCUSABLE = "button:not(:disabled)"
@@ -80,7 +87,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
       const keys = (e: KeyboardEvent) => {
         if (e.key === "Escape") tour.end(true)
         else if (e.key === "ArrowRight") tour.next(true)
-        else if (e.key === "ArrowLeft") tour.back(true)
+        else if (e.key === "ArrowLeft") tour.back()
         else if (e.key === "Tab") {
           // Tab goes round the card's buttons and never leaves it.
           const all = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE))
@@ -112,15 +119,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
       {/* Clicks land here, so nothing underneath changes during the tour. It
           keeps focus where it is, since the page under it can't have it. */}
       <div aria-hidden className="absolute inset-0" onMouseDown={(e) => e.preventDefault()} />
-      {box && <Veil ring={ring} top={box.veilTop} />}
-      {ring && (
-        <div
-          aria-hidden
-          data-tour-ring
-          style={ring}
-          className="pointer-events-none absolute rounded-xl ring-4 ring-chalk"
-        />
-      )}
+      {box && <Veil ring={ring} />}
       <div
         role="dialog"
         aria-modal="true"
@@ -138,7 +137,7 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
         {place?.side && <Arrow side={place.side} at={place.arrow} />}
         <div className="flex items-center justify-between gap-4">
           <p className="text-sm text-text-2">
-            Step {at + 1} of {count}
+            {at + 1} of {count}
           </p>
           <span aria-hidden className="flex items-center gap-1.5">
             {Array.from({ length: count }, (_, i) => (
@@ -153,15 +152,16 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
           {step.title}
         </h2>
         <p id={bodyId} className="text-[15px] leading-snug text-text-2">
-          {typeof step.body === "function" ? step.body() : step.body}
+          {step.body}
         </p>
+        {step.keys && <KeyRows rows={step.keys()} />}
         <div className="mt-2 flex items-center gap-2">
           <Button variant="ghost" className="-ml-3" onClick={(e) => tour.end(e.detail === 0)}>
             Skip tour
           </Button>
           <span className="flex-1" />
           {at > 0 && (
-            <Button variant="outline" onClick={(e) => tour.back(e.detail === 0)}>
+            <Button variant="outline" onClick={() => tour.back()}>
               <ChevronLeftIcon />
               Back
             </Button>
@@ -175,33 +175,59 @@ function TourStepView({ step, at, count }: { step: TourStep; at: number; count: 
   )
 }
 
-/** Blur and dim everything below the top bar except the part in the ring. */
-function Veil({ ring, top }: { ring: Box | null; top: number }) {
-  const pane = "pointer-events-none absolute bg-ink/40 backdrop-blur-md"
-  // A part in the top bar, which never blurs, leaves the whole desk veiled.
-  const hole = ring && ring.top + ring.height > top + PAD * 2 ? ring : null
-  if (!hole)
-    return <div aria-hidden className={pane} style={{ top, left: 0, right: 0, bottom: 0 }} />
-  const holeTop = Math.max(hole.top, top)
-  const holeBottom = hole.top + hole.height
+/** The keys for a step, a row each: the keycaps, then what they do. */
+function KeyRows({ rows }: { rows: TourKeys[] }) {
   return (
-    <div aria-hidden data-tour-veil>
-      <div className={pane} style={{ top, left: 0, right: 0, height: holeTop - top }} />
-      <div className={pane} style={{ top: holeBottom, left: 0, right: 0, bottom: 0 }} />
+    <ul data-tour-keys className="flex flex-col gap-2 border-t border-hairline pt-3">
+      {rows.map((row) => (
+        <li key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex flex-wrap items-center gap-1">
+            {row.keys
+              .flatMap((k) => k.split(" "))
+              .map((cap, i) => (
+                <kbd
+                  key={i}
+                  className="flex h-7 min-w-7 items-center justify-center rounded-md bg-raised px-1.5 font-sans text-compact font-semibold"
+                >
+                  {cap}
+                </kbd>
+              ))}
+          </span>
+          <span className="min-w-0 text-sm text-text-2">{row.label}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * Dim the whole window, top bar too, except the part in the ring. The ring's
+ * own shadow is the dim, so the hole has the pieces' round corners. A plain
+ * dim, since a blur over the whole desk costs every frame on a slow laptop.
+ */
+function Veil({ ring }: { ring: Box | null }) {
+  const dim = "color-mix(in srgb, var(--color-ink) 80%, transparent)"
+  if (!ring) {
+    return (
       <div
-        className={pane}
-        style={{ top: holeTop, height: holeBottom - holeTop, left: 0, width: hole.left }}
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{ background: dim }}
       />
-      <div
-        className={pane}
-        style={{
-          top: holeTop,
-          height: holeBottom - holeTop,
-          left: hole.left + hole.width,
-          right: 0,
-        }}
-      />
-    </div>
+    )
+  }
+  return (
+    <div
+      aria-hidden
+      data-tour-ring
+      style={{
+        ...ring,
+        // The piece's own corner, grown by the gap around it.
+        borderRadius: `calc(var(--radius-card) + ${PAD}px)`,
+        boxShadow: `0 0 0 2px white, 0 0 0 200vmax ${dim}`,
+      }}
+      className="pointer-events-none absolute"
+    />
   )
 }
 
