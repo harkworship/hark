@@ -1111,16 +1111,18 @@ describe("Finder", () => {
 
   it("says nothing was found and clears the search", async () => {
     await open()
-    await type("xyzzy")
+    await type("zzzz")
     const empty = document.querySelector('[data-slot="empty-state"]')!
-    expect(empty.textContent).toContain("Nothing found for “xyzzy”")
+    expect(empty.textContent).toContain("Nothing found for “zzzz”")
     expect(empty.textContent).toContain("Check the spelling or try another search.")
     expect(document.getElementById("finder-list")!.hidden).toBe(true)
 
-    const clear = [...empty.querySelectorAll("button")].find(
-      (b) => b.textContent === "Clear search",
-    )!
-    await act(async () => clear.click())
+    // Too short to look for by meaning, so clearing is the only way on.
+    const buttons = [...empty.querySelectorAll("button")]
+    expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["Clear search", "default"],
+    ])
+    await act(async () => buttons[0].click())
     await settle()
     expect(search.get().query).toBe("")
     expect(document.querySelector('[data-slot="empty-state"]')).toBeNull()
@@ -1134,9 +1136,56 @@ describe("Finder", () => {
     )!
     await act(async () => (songs as HTMLElement).click())
     await type("xyzzy")
-    expect(document.querySelector('[data-slot="empty-state"]')?.textContent).toContain(
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain(
       "This looked in Songs only. Check the spelling, or look in All.",
     )
+    const buttons = [...empty.querySelectorAll("button")]
+    expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["Look in All", "default"],
+      ["Clear search", "secondary"],
+    ])
+
+    await act(async () => buttons[0].click())
+    await settle()
+    expect(search.get().scope).toBe("all")
+    expect(search.get().query).toBe("xyzzy")
+    expect(document.activeElement).toBe(field())
+  })
+
+  it("hands a paraphrase All found nothing for to the Bible, which looks by meaning", async () => {
+    await open()
+    await type("dont worry about tomorrow")
+    const empty = document.querySelector('[data-slot="empty-state"]')!
+    expect(empty.textContent).toContain(
+      "All looks for these exact words. The Bible search also finds a verse by its meaning.",
+    )
+    const buttons = [...empty.querySelectorAll("button")]
+    expect(buttons.map((b) => [b.textContent, b.dataset.variant])).toEqual([
+      ["Look in the Bible", "default"],
+      ["Clear search", "secondary"],
+    ])
+
+    await act(async () => buttons[0].click())
+    await settle()
+    expect(search.get().scope).toBe("bible")
+    expect(search.get().query).toBe("dont worry about tomorrow")
+    expect(invoke).toHaveBeenCalledWith(
+      "semantic_search",
+      expect.objectContaining({ query: "dont worry about tomorrow" }),
+    )
+    expect(document.activeElement).toBe(field())
+  })
+
+  it("offers no Bible search for a reference or a short word", async () => {
+    await open()
+    for (const text of ["zzz 9", "zzzz"]) {
+      await type(text)
+      const empty = document.querySelector('[data-slot="empty-state"]')!
+      expect([...empty.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+        "Clear search",
+      ])
+    }
   })
 })
 

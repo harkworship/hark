@@ -72,12 +72,41 @@ function savedDeck(folder: string): Presentation {
   }
 }
 
+/**
+ * The deck commands over `library.disk`. The decks always come from the disk,
+ * so a reloaded window sees what a failed save never wrote: nothing.
+ */
+function deckCommands(cmd: string, args: unknown) {
+  if (cmd === "decks_open") {
+    const items = Array.isArray(library.disk.items) ? (library.disk.items as unknown[]) : []
+    return { decks: items.map((d) => JSON.stringify(d)), skipped: [], moved: 0 }
+  }
+  if (cmd !== "decks_write") return undefined
+  const { saves, deletes, order } = args as {
+    saves: { id: string; json: string }[]
+    deletes: string[]
+    order: string[]
+  }
+  if (library.readOnly) {
+    return { failed: saves.map((x) => ({ id: x.id, error: "access denied" })), indexError: null }
+  }
+  const byId = new Map(((library.disk.items ?? []) as Presentation[]).map((p) => [p.id, p]))
+  for (const x of saves) byId.set(x.id, JSON.parse(x.json) as Presentation)
+  for (const id of deletes) byId.delete(id)
+  const rest = [...byId.keys()].filter((id) => !order.includes(id))
+  library.disk = {
+    items: [...order, ...rest].flatMap((id) => (byId.has(id) ? [byId.get(id)] : [])),
+  }
+  return { failed: [], indexError: null }
+}
+
 /** What `cleanup_pptx` answers: whether it is the first call of the process. */
 let firstCleanup = false
 
 /** `rerender_pptx` writes `folder`, or fails like a stopped export. */
 function renderTo(folder: string | null) {
-  invokeMock.mockImplementation(async (cmd: string) => {
+  invokeMock.mockImplementation(async (cmd: string, args: unknown) => {
+    if (cmd.startsWith("decks_")) return deckCommands(cmd, args)
     if (cmd === "cleanup_pptx") return firstCleanup
     if (cmd !== "rerender_pptx") return undefined
     if (folder === null) throw "PowerPoint export failed"
@@ -169,9 +198,9 @@ describe("a re-render after the window reloads", () => {
     await second.refresh("deck")
 
     expect(survives(keeps().at(-1)!, "r1")).toBe(true)
-    // The deck stays on the render it showed.
+    // The window reads the disk, so the deck is back on the render the disk names.
     const deck = second.usePresentationStore.getState().items.find((p) => p.id === "deck")
-    expect(deck?.source).toMatchObject({ slidePaths: frames("r2") })
+    expect(deck?.source).toMatchObject({ slidePaths: frames("r1") })
   })
 
   it("keeps the folder a schedule file that failed to save still names", async () => {

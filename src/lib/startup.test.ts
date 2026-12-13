@@ -68,17 +68,23 @@ const imageOverlay = {
   fit: "contain",
 }
 
+/** The backend's answers. Decks come from the "presentations-library.json" entry of `saved`. */
+function backend(cmd: string) {
+  if (cmd === "set_active_translation") return Promise.resolve({ translation_id: 1, revision: 1 })
+  if (cmd === "decks_open") {
+    if (broken.has("presentations-library.json")) return Promise.reject(new Error("unreadable"))
+    const items = (saved["presentations-library.json"]?.items ?? []) as unknown[]
+    return Promise.resolve({ decks: items.map((d) => JSON.stringify(d)), skipped: [], moved: 0 })
+  }
+  if (cmd === "decks_write") return Promise.resolve({ failed: [], indexError: null })
+  return Promise.resolve(undefined)
+}
+
 const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
 
 beforeEach(() => {
   broken.clear()
-  mockInvoke
-    .mockReset()
-    .mockImplementation((cmd: string) =>
-      Promise.resolve(
-        cmd === "set_active_translation" ? { translation_id: 1, revision: 1 } : undefined,
-      ),
-    )
+  mockInvoke.mockReset().mockImplementation(backend)
   mockLoad.mockReset().mockImplementation((file: string) => {
     if (broken.has(file)) return Promise.reject(new Error(`${file} is unreadable`))
     const values = saved[file] ?? {}
@@ -154,9 +160,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     mockInvoke.mockImplementation((cmd: string, args?: { name?: string }) =>
       cmd === "check_saved_file" && args?.name === "schedule.json"
         ? Promise.reject("schedule.json does not parse. A copy is kept at schedule.json.corrupt")
-        : Promise.resolve(
-            cmd === "set_active_translation" ? { translation_id: 1, revision: 1 } : undefined,
-          ),
+        : backend(cmd),
     )
 
     const { failed } = await start()
@@ -376,6 +380,12 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       useScheduleStore.setState({ items: [] })
       await new Promise((r) => setTimeout(r, 600))
       expect(saves).not.toContain(file)
+      // A deck that did not load is never sent to be written or deleted.
+      for (const [cmd, args] of mockInvoke.mock.calls) {
+        if (cmd !== "decks_write") continue
+        const { saves: sent, deletes } = args as { saves: { id: string }[]; deletes: string[] }
+        expect([...sent.map((d) => d.id), ...deletes]).not.toContain("d1")
+      }
     } finally {
       if (original) saved[file] = original
       else delete saved[file]
@@ -513,9 +523,9 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     it("keeps the deck whose frame the outputs still show", async () => {
       const src = `asset://localhost/${encodeURIComponent("/data/pptx/onair/r12/slide001.png")}`
       mockInvoke.mockImplementation((cmd: string) =>
-        Promise.resolve(
-          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
-        ),
+        cmd === "get_live_output"
+          ? Promise.resolve({ slide: { background: { image: { src } } } })
+          : backend(cmd),
       )
 
       await start()
@@ -566,9 +576,9 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       }
       const src = url("/data/pptx/onair/r12/slide001.png")
       mockInvoke.mockImplementation((cmd: string) =>
-        Promise.resolve(
-          cmd === "get_live_output" ? { slide: { background: { image: { src } } } } : undefined,
-        ),
+        cmd === "get_live_output"
+          ? Promise.resolve({ slide: { background: { image: { src } } } })
+          : backend(cmd),
       )
 
       await start()
@@ -648,7 +658,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
 
     it("removes nothing when the outputs' frame cannot be read", async () => {
       mockInvoke.mockImplementation((cmd: string) =>
-        cmd === "get_live_output" ? Promise.reject(new Error("no outputs")) : Promise.resolve(),
+        cmd === "get_live_output" ? Promise.reject(new Error("no outputs")) : backend(cmd),
       )
 
       await start()

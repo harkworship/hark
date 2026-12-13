@@ -17,7 +17,7 @@ import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { mountProgramVideo, startProgramVideo } from "./program-video"
-import { getProgress } from "./program-progress"
+import { getProgress, programEnded } from "./program-progress"
 import { setMediaState } from "@/test/media-element"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
@@ -110,6 +110,50 @@ describe("program video", () => {
     playTo(5.2)
     expect(advance).toHaveBeenCalledTimes(1)
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
+  })
+
+  it("marks a held clip ended at its end, and clears it on a seek back", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    expect(programEnded()).toBe(false)
+    el().dispatchEvent(new Event("ended"))
+    expect(programEnded()).toBe(true)
+    el().dispatchEvent(new Event("seeking"))
+    expect(programEnded()).toBe(false)
+  })
+
+  it("offers Pause again as soon as Play again restarts a held clip", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    el().dispatchEvent(new Event("ended"))
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    expect(programEnded()).toBe(false)
+  })
+
+  it("keeps a held clip ended when its out-point moves later, since nothing plays", () => {
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 5 }) })
+    playTo(5)
+    expect(programEnded()).toBe(true)
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    expect(programEnded()).toBe(true)
+  })
+
+  it("keeps a held clip ended when Loop goes on after its out-point moved, since nothing plays", () => {
+    useBroadcastStore.setState({ programMedia: clip({ outPoint: 5 }) })
+    playTo(5)
+    useBroadcastStore.getState().setProgramMedia({ outPoint: 8 })
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(true)
+    // Play again still clears it.
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused: false })
+    expect(programEnded()).toBe(false)
+  })
+
+  it("clears the end when Loop goes on, even with this copy short of its end", () => {
+    useBroadcastStore.setState({ programMedia: clip() })
+    el().dispatchEvent(new Event("ended"))
+    playTo(4)
+    useBroadcastStore.getState().setProgramMedia({ loop: true })
+    expect(programEnded()).toBe(false)
   })
 
   it("runs the end behavior again after a seek back", () => {

@@ -1,15 +1,20 @@
 /**
  * Builds hark.db from Bible JSON sources + cross-references.
- * Run: bun run data/build-bible-db.ts
+ * Run: bun run data/build-bible-db.ts [--starter] [--out <path>]
  * Prereq: bun run data/download-sources.ts
+ *
+ * Pass `--starter` to build the smaller installer database (`data/hark-starter.db`
+ * by default): KJV, cross-references, SDA Hymnal, and Popular Hymns. Other Bibles
+ * and hymnals are installed on demand as packs.
  */
 
 import { Database } from "bun:sqlite"
 import { existsSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 const DATA_DIR = import.meta.dir
-const DB_PATH = join(DATA_DIR, "hark.db")
+const DEFAULT_DB_PATH = join(DATA_DIR, "hark.db")
+const STARTER_DB_PATH = join(DATA_DIR, "hark-starter.db")
 const SCHEMA_PATH = join(DATA_DIR, "schema.sql")
 const SOURCES_DIR = join(DATA_DIR, "sources")
 const CROSS_REFS_PATH = join(DATA_DIR, "cross-refs", "cross_references.txt")
@@ -17,6 +22,37 @@ const HYMNAL_PATH = join(SOURCES_DIR, "adventist-hymnal.json")
 const POPULAR_HYMNAL_PATH = join(SOURCES_DIR, "popular-hymnal.json")
 const TWI_HYMNAL_PATH = join(SOURCES_DIR, "twi-hymnal.json")
 const NKEKAHO_HYMNAL_PATH = join(SOURCES_DIR, "nkekaho-hymnal.json")
+
+const STARTER_TRANSLATIONS = new Set(["KJV"])
+
+function parseArgs(argv: string[]): { starter: boolean; dbPath: string } {
+  let starter = false
+  let outArg: string | null = null
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === "--starter") {
+      starter = true
+    } else if (arg === "--out") {
+      const next = argv[++i]
+      if (!next) {
+        throw new Error("--out requires a file path")
+      }
+      outArg = next
+    } else if (arg.startsWith("--out=")) {
+      const val = arg.slice("--out=".length)
+      if (!val) {
+        throw new Error("--out requires a file path")
+      }
+      outArg = val
+    } else {
+      throw new Error(`Unknown option: ${arg}`)
+    }
+  }
+
+  const dbPath = outArg ? resolve(outArg) : starter ? STARTER_DB_PATH : DEFAULT_DB_PATH
+  return { starter, dbPath }
+}
 
 interface HymnSection {
   label: string
@@ -264,11 +300,37 @@ const TRANSLATIONS_META: Array<{
 ]
 
 function main() {
-  console.log("\n🔨 Building hark.db...\n")
+  const { starter, dbPath } = parseArgs(process.argv.slice(2))
+  const translations = starter
+    ? TRANSLATIONS_META.filter((m) => STARTER_TRANSLATIONS.has(m.abbreviation))
+    : TRANSLATIONS_META
 
-  rmSync(DB_PATH, { force: true })
+  if (starter) {
+    const required = [
+      join(SOURCES_DIR, "KJV.json"),
+      CROSS_REFS_PATH,
+      HYMNAL_PATH,
+      POPULAR_HYMNAL_PATH,
+    ]
+    const missing = required.filter((p) => !existsSync(p))
+    if (missing.length > 0) {
+      throw new Error(
+        `Starter build is missing required source files:\n  ${missing.join("\n  ")}\n` +
+          "Run download:bible-data, download:hymnal, and download:popular-hymnal first.",
+      )
+    }
+  }
 
-  const db = new Database(DB_PATH, { create: true })
+  console.log(`\n🔨 Building ${starter ? "starter " : ""}${dbPath}...\n`)
+
+  rmSync(dbPath, { force: true })
+  rmSync(`${dbPath}-wal`, { force: true })
+  rmSync(`${dbPath}-shm`, { force: true })
+
+  const db = new Database(dbPath, { create: true })
+  // Bundled databases live on read-only mounts (AppImage, /usr/lib, Program Files)
+  // so keep rollback-journal mode instead of WAL.
+  db.exec("PRAGMA journal_mode=DELETE;")
 
   // Create the schema one statement at a time, which FTS5 needs
   const schema = readFileSync(SCHEMA_PATH, "utf-8")
@@ -298,7 +360,7 @@ function main() {
   )
 
   // Process each translation
-  for (const meta of TRANSLATIONS_META) {
+  for (const meta of translations) {
     const filePath = join(SOURCES_DIR, meta.file)
     console.log(`  📖 Processing ${meta.abbreviation}...`)
 
@@ -516,8 +578,9 @@ function main() {
   }
 
   // SDA Hymnal (Twi). Same numbering as the English SDA and in the 'sda' family,
-  // so the app can switch a hymn between languages. Only if the source exists.
-  if (existsSync(TWI_HYMNAL_PATH)) {
+  // so the app can switch a hymn between languages. Only if the source exists
+  // and not building the starter installer DB (installed as a pack instead).
+  if (!starter && existsSync(TWI_HYMNAL_PATH)) {
     try {
       const hymns: Hymn[] = JSON.parse(readFileSync(TWI_HYMNAL_PATH, "utf-8"))
       insertHymnal.run(
@@ -538,7 +601,7 @@ function main() {
         `  ⏭ twi-hymnal.json invalid, skipping SDA Hymnal (Twi) (${(e as Error).message})`,
       )
     }
-  } else {
+  } else if (!starter) {
     console.log(
       "  ⏭ twi-hymnal.json not found, skipping SDA Hymnal (Twi) (run download:twi-hymnal when ready)",
     )
@@ -546,8 +609,8 @@ function main() {
 
   // Nkekaho, the Twi-only supplement (N/NG codes), shipped as its own hymnal.
   // It has no English counterpart, so it's not in the 'sda' family. Only if the
-  // source exists.
-  if (existsSync(NKEKAHO_HYMNAL_PATH)) {
+  // source exists and not building the starter installer DB.
+  if (!starter && existsSync(NKEKAHO_HYMNAL_PATH)) {
     try {
       const hymns: Hymn[] = JSON.parse(readFileSync(NKEKAHO_HYMNAL_PATH, "utf-8"))
       insertHymnal.run(
@@ -566,7 +629,7 @@ function main() {
     } catch (e) {
       console.log(`  ⏭ nkekaho-hymnal.json invalid, skipping Nkekaho (${(e as Error).message})`)
     }
-  } else {
+  } else if (!starter) {
     console.log(
       "  ⏭ nkekaho-hymnal.json not found, skipping Nkekaho (run download:twi-hymnal when ready)",
     )
@@ -584,12 +647,12 @@ function main() {
   const transTotal = db.query("SELECT COUNT(*) as c FROM translations").get() as { c: number }
   const crossTotal = db.query("SELECT COUNT(*) as c FROM cross_references").get() as { c: number }
 
-  console.log(`\n✅ hark.db built successfully!`)
+  console.log(`\n✅ Database built successfully!`)
   console.log(`   ${transTotal.c} translations`)
   console.log(`   ${verseTotal.c.toLocaleString()} verses`)
   console.log(`   ${crossTotal.c.toLocaleString()} cross-references`)
   console.log(`   ${totalSongs.toLocaleString()} songs`)
-  console.log(`   📁 ${DB_PATH}\n`)
+  console.log(`   📁 ${dbPath}\n`)
 
   db.close()
 }

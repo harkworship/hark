@@ -1,5 +1,7 @@
 mod commands;
 mod events;
+#[cfg(target_os = "linux")]
+mod media_http;
 mod memstats;
 mod quit;
 mod state;
@@ -24,20 +26,35 @@ fn route_bible_switch<R: tauri::Runtime>(
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before anything else, while no other thread can read the environment.
+    #[cfg(target_os = "linux")]
+    media_http::tune_download_buffer();
     // Load src-tauri/.env first, then ../.env from the project root.
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
-    let builder = tauri::Builder::default();
+    // The log plugin goes first so later plugins' setup can log.
+    let builder = tauri::Builder::default().plugin(
+        tauri_plugin_log::Builder::new()
+            .level(tauri_plugin_log::log::LevelFilter::Info)
+            .build(),
+    );
     // Quit saves first, like closing the window (see quit.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.menu(quit::menu);
+    // WebKitGTK can't play video from asset:, so serve media on loopback.
+    #[cfg(target_os = "linux")]
+    let builder = builder.plugin(media_http::plugin());
     builder
         .on_menu_event(quit::on_menu_event)
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(tauri_plugin_log::log::LevelFilter::Info)
-                .build(),
-        )
+        // The main window starts hidden and shows once the loader page has
+        // loaded. Shown at once, WebView2 flashed its own dark surface before
+        // the page's first paint. The app's code loads after this point, so
+        // it comes quickly. Setup shows it anyway after a few seconds.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                show_main(&webview.window());
+            }
+        })
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -62,6 +79,7 @@ pub fn run() {
             commands::saved_data::keep_saved_copy,
             commands::saved_data::set_saved_value,
             commands::saved_data::saved_order,
+            commands::window_mode::remember_window_mode,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -131,6 +149,12 @@ pub fn run() {
             commands::media::import_media,
             commands::media::import_media_bytes,
             commands::media::delete_media,
+            commands::decks::media_root,
+            commands::decks::decks_open,
+            commands::decks::decks_write,
+            commands::decks::media_from_data_urls,
+            commands::decks::media_inline,
+            commands::decks::media_sweep,
             commands::presentations::import_pptx,
             commands::presentations::import_pptx_bytes,
             commands::pptx::render_pptx,
@@ -140,6 +164,10 @@ pub fn run() {
             commands::pptx::delete_pptx,
             commands::pptx::cleanup_pptx,
             commands::fonts::list_system_fonts,
+            commands::harkpres::harkpres_export,
+            commands::harkpres::harkpres_import,
+            commands::harkpres::harkpres_import_bytes,
+            commands::harkpres::deck_fonts,
             commands::remote::start_osc,
             commands::remote::stop_osc,
             commands::remote::get_osc_status,
@@ -152,6 +180,14 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
 
+            commands::window_mode::paint_main_window(app.handle());
+            if let Some(main) = app.get_webview_window("main") {
+                let main = main.as_ref().window();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    show_main(&main);
+                });
+            }
             memstats::spawn();
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
@@ -257,22 +293,21 @@ pub fn run() {
             log::info!("[AI] acceleration preference at boot: {accel_pref}");
 
             // Load the ONNX embedding model and the precomputed verse index.
-            // Each file resolves from the repo first, which only works on the
-            // build machine, then from the bundled resource dir. Without that
-            // fallback, packaged builds lose semantic search with no error
-            // because CARGO_MANIFEST_DIR is fixed at compile time.
+            // Prefer the bundled resource dir first, matching hark.db above,
+            // then fall back to the repo tree for development runs.
             let resource_dir = app.path().resource_dir().ok();
             let resolve_resource = |rel: &str| -> Option<std::path::PathBuf> {
-                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("..")
-                    .join(rel);
-                if dev.exists() {
-                    return Some(dev);
-                }
-                resource_dir
+                if let Some(bundled) = resource_dir
                     .as_ref()
                     .map(|dir| dir.join(rel))
                     .filter(|p| p.exists())
+                {
+                    return Some(bundled);
+                }
+                let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join(rel);
+                dev.exists().then_some(dev)
             };
 
             // models/embedding holds the ONNX file (4-bit first, see
@@ -291,59 +326,19 @@ pub fn run() {
             let ids_path = resolve_resource("embeddings/verses-ids.bin");
 
             if let (Some(model_path), Some(tokenizer_path), Some(profile)) = (model_path, tokenizer_path, profile) {
-                use hark_detection::semantic::embedder::TextEmbedder;
-                use hark_detection::semantic::index::VectorIndex;
-                log::info!("Embedding model file: {}", model_path.display());
-                match profile.and_then(|profile| {
-                    hark_detection::OnnxEmbedder::load_with_acceleration(&model_path, &tokenizer_path, profile, accel)
-                }) {
-                    Ok(embedder) => {
-                        log::info!("ONNX embedding model loaded on {}", embedder.device_label());
-                        {
-                            let managed_state = app.state::<Mutex<state::AppState>>();
-                            let mut st = state::lock_or_recover(&managed_state);
-                            st.embedder_device = embedder.device_label().to_string();
-                        }
-                        let managed_pipeline = app.state::<Mutex<hark_detection::DetectionPipeline>>();
-                        let mut pipeline = managed_pipeline.lock().unwrap();
-
-                        // If pre-computed embeddings exist, load the vector index
-                        if let (Some(embeddings_path), Some(ids_path)) = (embeddings_path, ids_path) {
-                            let dim = embedder.dimension();
-                            // Vectors from another model, pooling or size
-                            // would load fine and then match the wrong verses.
-                            let checked = hark_detection::semantic::profile::IndexManifest::load(&embeddings_path)
-                                .and_then(|m| {
-                                    if m.profile.same_space(embedder.profile()) && m.dimension == dim {
-                                        Ok(())
-                                    } else {
-                                        Err(hark_detection::DetectionError::Internal(format!(
-                                            "verse vectors were built with {:?} at {} dims, the model is {:?} at {dim} dims. Run 'bun run precompute:embeddings' again",
-                                            m.profile.model, m.dimension, embedder.profile().model
-                                        )))
-                                    }
-                                });
-                            match checked.and_then(|()| hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim)) {
-                                Ok(index) => {
-                                    log::info!("Verse embeddings loaded ({} vectors)", index.len());
-                                    pipeline.set_semantic(
-                                        hark_detection::SemanticDetector::new(
-                                            Box::new(embedder),
-                                            Box::new(index),
-                                        ),
-                                    );
-                                }
-                                Err(e) => {
-                                    log::warn!("Failed to load verse embeddings: {e}");
-                                }
-                            }
-                        } else {
-                            log::info!("No pre-computed verse embeddings found. Run 'bun run export:verses' then the precompute binary.");
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("Failed to load ONNX model: {e}");
-                    }
+                // Off the main thread. Tauri has already made the windows and
+                // none of them can paint until setup returns, so loading here
+                // held a blank window for as long as the model took (seconds
+                // on DirectML or an old CPU). Until it lands, detection uses
+                // the direct matcher and meaning search reports it can't run.
+                let handle = app.handle().clone();
+                let spawned = std::thread::Builder::new()
+                    .name("embedding-load".into())
+                    .spawn(move || {
+                        load_semantic(&handle, &model_path, &tokenizer_path, profile, accel, embeddings_path, ids_path);
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("Could not start loading the embedding model: {e}");
                 }
             } else {
                 log::info!("Embedding model not found in models/embedding (needs the ONNX file, tokenizer.json and hark-embedding.json). Semantic search disabled. Run 'bun run download:model' to download.");
@@ -354,4 +349,76 @@ pub fn run() {
         .on_window_event(commands::live_output::on_window_event)
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+/// Loads the embedding model and the verse index, then hands them to the
+/// detection pipeline. The pipeline is only locked to swap them in, so
+/// detection keeps running while the files load.
+fn load_semantic(
+    app: &tauri::AppHandle,
+    model_path: &std::path::Path,
+    tokenizer_path: &std::path::Path,
+    profile: Result<hark_detection::semantic::profile::EmbeddingProfile, hark_detection::DetectionError>,
+    accel: hark_detection::Acceleration,
+    embeddings_path: Option<std::path::PathBuf>,
+    ids_path: Option<std::path::PathBuf>,
+) {
+    use hark_detection::semantic::embedder::TextEmbedder;
+    use hark_detection::semantic::index::VectorIndex;
+    use tauri::Manager;
+    log::info!("Embedding model file: {}", model_path.display());
+    let embedder = match profile.and_then(|profile| {
+        hark_detection::OnnxEmbedder::load_with_acceleration(model_path, tokenizer_path, profile, accel)
+    }) {
+        Ok(embedder) => embedder,
+        Err(e) => {
+            log::warn!("Failed to load ONNX model: {e}");
+            return;
+        }
+    };
+    log::info!("ONNX embedding model loaded on {}", embedder.device_label());
+    {
+        let managed_state = app.state::<Mutex<state::AppState>>();
+        let mut st = state::lock_or_recover(&managed_state);
+        st.embedder_device = embedder.device_label().to_string();
+    }
+    let (Some(embeddings_path), Some(ids_path)) = (embeddings_path, ids_path) else {
+        log::info!("No pre-computed verse embeddings found. Run 'bun run export:verses' then the precompute binary.");
+        return;
+    };
+    let dim = embedder.dimension();
+    // Vectors from another model, pooling or size would load fine and then
+    // match the wrong verses.
+    let checked = hark_detection::semantic::profile::IndexManifest::load(&embeddings_path).and_then(|m| {
+        if m.profile.same_space(embedder.profile()) && m.dimension == dim {
+            Ok(())
+        } else {
+            Err(hark_detection::DetectionError::Internal(format!(
+                "verse vectors were built with {:?} at {} dims, the model is {:?} at {dim} dims. Run 'bun run precompute:embeddings' again",
+                m.profile.model,
+                m.dimension,
+                embedder.profile().model
+            )))
+        }
+    });
+    match checked.and_then(|()| hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim)) {
+        Ok(index) => {
+            log::info!("Verse embeddings loaded ({} vectors)", index.len());
+            let detector = hark_detection::SemanticDetector::new(Box::new(embedder), Box::new(index));
+            let managed_pipeline = app.state::<Mutex<hark_detection::DetectionPipeline>>();
+            state::lock_or_recover(&managed_pipeline).set_semantic(detector);
+        }
+        Err(e) => log::warn!("Failed to load verse embeddings: {e}"),
+    }
+}
+
+/// Show the main window if it is still hidden. Called once the loader page
+/// has loaded, and from a timer in case that never comes.
+fn show_main(window: &tauri::Window) {
+    if window.is_visible().unwrap_or(true) {
+        return;
+    }
+    if let Err(e) = window.show() {
+        log::warn!("Could not show the main window: {e}");
+    }
 }

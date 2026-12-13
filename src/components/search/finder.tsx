@@ -42,13 +42,14 @@ import {
 } from "@/search/data"
 import { bookLabel, referenceText, versesBetween } from "@/search/reference"
 import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
-import { search, useSearch, type Scope } from "@/search/store"
+import { search, searchesByMeaning, useSearch, type Scope } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import type { Book, ScheduleItem, SongHit, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const SCOPES: { value: Scope; label: string }[] = [
   { value: "all", label: "All" },
@@ -372,6 +373,17 @@ function FinderList({
   const q = query.trim()
   const scopeName = SCOPES.find((s) => s.value === scope)!.label
   const nothing = q !== "" && rows.length === 0 && !loading && !failed
+  // Where to look next: a narrowed scope widens to All, and All, which matches
+  // words only, hands a paraphrase to the Bible scope, which also looks by meaning.
+  const wider: { scope: Scope; label: string } | undefined =
+    scope !== "all"
+      ? { scope: "all", label: "Look in All" }
+      : searchesByMeaning(q)
+        ? { scope: "bible", label: "Look in the Bible" }
+        : undefined
+  // The empty state's buttons go away once pressed, so typing carries on in the field.
+  const focusField = () =>
+    document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
 
   return (
     <>
@@ -414,13 +426,20 @@ function FinderList({
             className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
           <span aria-live="polite" className="shrink-0 text-compact text-text-2">
-            {q || scope !== "all"
-              ? loading
-                ? "Searching…"
-                : failed
-                  ? ""
-                  : countLabel(scope, rows)
-              : ""}
+            {q || scope !== "all" ? (
+              loading ? (
+                <span className="flex items-center gap-2">
+                  <Loader />
+                  Searching…
+                </span>
+              ) : failed ? (
+                ""
+              ) : (
+                countLabel(scope, rows)
+              )
+            ) : (
+              ""
+            )}
           </span>
         </div>
         <Choice
@@ -437,20 +456,36 @@ function FinderList({
           object="found"
           title={`Nothing found for “${q}”`}
           detail={
-            scope === "all"
-              ? "Check the spelling or try another search."
-              : `This looked in ${scopeName} only. Check the spelling, or look in All.`
+            scope !== "all"
+              ? `This looked in ${scopeName} only. Check the spelling, or look in All.`
+              : wider
+                ? "All looks for these exact words. The Bible search also finds a verse by its meaning."
+                : "Check the spelling or try another search."
           }
           className="min-h-0 overflow-y-auto"
         >
-          <Button
-            onClick={() => {
-              search.setQuery("")
-              document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
-            }}
-          >
-            Clear search
-          </Button>
+          {/* The search may still find it somewhere else, so looking there comes first. */}
+          <div className="flex flex-wrap justify-center gap-2">
+            {wider && (
+              <Button
+                onClick={() => {
+                  search.setScope(wider.scope)
+                  focusField()
+                }}
+              >
+                {wider.label}
+              </Button>
+            )}
+            <Button
+              variant={wider ? "secondary" : "default"}
+              onClick={() => {
+                search.setQuery("")
+                focusField()
+              }}
+            >
+              Clear search
+            </Button>
+          </div>
         </EmptyState>
       )}
       <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -465,7 +500,14 @@ function FinderList({
                 void retryBooks(namesIn).finally(() => setTryingBooks(false))
               }}
             >
-              {tryingBooks ? "Trying…" : "Try again"}
+              {tryingBooks ? (
+                <>
+                  <Loader />
+                  Trying…
+                </>
+              ) : (
+                "Try again"
+              )}
             </Button>
           </div>
         )}
@@ -473,7 +515,14 @@ function FinderList({
           <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
             <span>Hark couldn&apos;t search. Try again.</span>
             <Button variant="secondary" disabled={loading} onClick={() => search.retry()}>
-              {loading ? "Trying…" : "Try again"}
+              {loading ? (
+                <>
+                  <Loader />
+                  Trying…
+                </>
+              ) : (
+                "Try again"
+              )}
             </Button>
           </div>
         )}

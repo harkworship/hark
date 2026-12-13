@@ -29,13 +29,15 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { MenuEntry, MenuSpec } from "../shell"
 import { KEY } from "../keys"
 import type { AlignMode } from "../geometry"
 import { act, selectedElements } from "./actions"
 import { studioUi } from "./studio-ui"
 import { slideTitle } from "./ops"
-import { DEFAULT_TRANSITION, type TransitionType } from "@/types/transition"
+import type { TransitionType } from "@/types/transition"
+import { TYPE_OPTIONS } from "@/lib/transition"
 
 const ALIGN: { mode: AlignMode; label: string; icon: LucideIcon }[] = [
   { mode: "left", label: "Left", icon: AlignStartVerticalIcon },
@@ -153,6 +155,18 @@ export const TRANSITION_PRESETS: { label: string; type: TransitionType }[] = [
   { label: "Dissolve", type: "dissolve" },
 ]
 
+/**
+ * A transition's name as the Studio says it. The default set in Screens can be
+ * one the Studio doesn't offer, such as Flip, so fall back to the Screens name.
+ */
+export function transitionName(type: TransitionType): string {
+  return (
+    TRANSITION_PRESETS.find((t) => t.type === type)?.label ??
+    TYPE_OPTIONS.find((o) => o.value === type)?.label ??
+    type
+  )
+}
+
 /** The slides a slide menu acts on: the whole selection when it includes this one. */
 export function slideTargets(slideId: string): string[] {
   const sel = studioUi.get().slideSel
@@ -174,8 +188,9 @@ export function slideMenu(slideId: string): MenuSpec {
   if (!draft || !slide) return []
   const targets = slideTargets(slideId)
   const allHidden = draft.slides.filter((x) => targets.includes(x.id)).every((x) => x.hidden)
-  const spec = slide.transition ?? draft.master.transition ?? DEFAULT_TRANSITION
-  const current = TRANSITION_PRESETS.find((t) => t.type === spec.type)?.label ?? "None"
+  const spec =
+    slide.transition ?? draft.master.transition ?? useSettingsStore.getState().defaultTransition
+  const current = transitionName(spec.type)
   const many = targets.length > 1
   return [
     { label: "Add slide after", icon: PlusIcon, onSelect: () => s.insertSlide(slideId) },

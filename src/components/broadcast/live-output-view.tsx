@@ -33,6 +33,7 @@ import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { playable } from "@/lib/playable"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -389,7 +390,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
   return (
     <video
       ref={videoRef}
-      src={media.src}
+      src={playable(media.src)}
       autoPlay
       loop={nativeLoop(media)}
       muted={media.mute}

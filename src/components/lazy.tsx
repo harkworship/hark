@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, type ComponentType } from "react"
+import { Loader } from "@/components/ui/loader"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 
@@ -19,7 +20,13 @@ function onFirstOpen<P extends object = object>(
     if (open && !wanted) setWanted(true)
     if (!wanted) return null
     return (
-      <Suspense fallback={null}>
+      <Suspense
+        fallback={
+          <div className="fixed inset-0 z-50 grid place-items-center bg-canvas text-on-canvas">
+            <Loader size={32} label="Opening the editor" />
+          </div>
+        }
+      >
         <Component {...props} />
       </Suspense>
     )

@@ -28,6 +28,27 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener)
 }
 
+/**
+ * The live clip played to its end and its end behavior ran, so it sits on its
+ * last frame. Its settings still say it is playing, so the controls read this
+ * to offer Play again instead of Pause.
+ */
+let ended = false
+
+export function setProgramEnded(next: boolean) {
+  if (next === ended) return
+  ended = next
+  for (const l of listeners) l()
+}
+
+export function programEnded(): boolean {
+  return ended
+}
+
+export function useProgramEnded(): boolean {
+  return useSyncExternalStore(subscribe, programEnded)
+}
+
 export function useProgramProgress(): Progress {
   return useSyncExternalStore(subscribe, getProgress)
 }

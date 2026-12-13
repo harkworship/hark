@@ -404,6 +404,12 @@ impl BibleDb {
 
     /// Open the bundled, read-only database.
     ///
+    /// Nothing here writes to it. An installed Hark can't: an AppImage is
+    /// mounted read-only, and a system install belongs to root or the
+    /// administrator. SQLite opens a file it can't write read-only, so the
+    /// bundled DB keeps the journal mode it was built with. Switching it to
+    /// WAL is a write, and failed on every installed copy.
+    ///
     /// Song and hymnal queries all reference `userdb.*`, so this attaches an
     /// empty in-memory user database as [`USER_DB_SCHEMA`] and gives it the
     /// hymnal schema. Queries on Bible tables such as verses and books still
@@ -413,7 +419,6 @@ impl BibleDb {
     /// a hymnal imported through one would be missing from the others.
     pub fn open(path: &Path) -> Result<Self, BibleError> {
         let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;")?;
 
         // Attach an in-memory database with the hymnal schema so a DB from
         // `open()` has an empty `userdb` corpus.
@@ -467,8 +472,8 @@ fn add_vocab(conn: &Connection) {
 
 /// Open the bundled DB and attach the user DB by path.
 fn open_attached(bundled: &Path, user_path: &str) -> Result<Connection, BibleError> {
+    // No journal mode for the bundled DB: see [`BibleDb::open`].
     let conn = Connection::open(bundled)?;
-    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     // Bind the path as a parameter so quotes and backslashes in it, such as
     // in Windows paths, can't break the SQL.
     conn.execute(

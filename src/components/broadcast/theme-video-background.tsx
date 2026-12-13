@@ -2,6 +2,7 @@ import { useRef } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
 import { adjustOf, filterOf, focusOf, objectPosition, videoFilter } from "@/lib/background-adjust"
+import { nativeLoopWorks, playable } from "@/lib/playable"
 import { isLayerHidden } from "@/lib/verse-renderer"
 
 /**
@@ -26,15 +27,24 @@ export function ThemeVideoBackground({
   const filter = videoFilter(adjustOf(theme), filterOf(theme))
 
   const objectFit = video.fit === "stretch" ? "fill" : video.fit
-  // Native loop only works for an untrimmed clip. The timeupdate handler below
-  // loops a trimmed segment.
-  const useNativeLoop = video.loop && (video.inPoint ?? 0) === 0 && video.outPoint == null
+  // Native loop only works for an untrimmed clip, and not from the Linux
+  // loopback server. The handlers below loop the rest: timeupdate at the
+  // out-point, ended at the end of the file.
+  const useNativeLoop =
+    video.loop && (video.inPoint ?? 0) === 0 && video.outPoint == null && nativeLoopWorks()
 
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || video.outPoint == null || v.currentTime < video.outPoint) return
     if (video.loop) v.currentTime = video.inPoint ?? 0
     else v.pause()
+  }
+
+  const onEnded = () => {
+    const v = videoRef.current
+    if (!v || !video.loop) return
+    v.currentTime = video.inPoint ?? 0
+    void v.play().catch(() => {})
   }
 
   const onLoadedMetadata = () => {
@@ -52,13 +62,14 @@ export function ThemeVideoBackground({
   const player = (
     <video
       ref={videoRef}
-      src={convertFileSrc(video.path)}
+      src={playable(convertFileSrc(video.path))}
       autoPlay
       loop={useNativeLoop}
       muted={video.mute}
       playsInline
       onLoadedMetadata={onLoadedMetadata}
       onTimeUpdate={onTimeUpdate}
+      onEnded={onEnded}
       className={filter ? undefined : className}
       data-theme-video=""
       style={{

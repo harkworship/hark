@@ -60,6 +60,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { DeviceInfo } from "@/types"
+import { Loader } from "@/components/ui/loader"
 
 /**
  * First launch: a window of its own, over the whole app, with a welcome and
@@ -1323,7 +1324,14 @@ function TryStep() {
           </Button>
         ) : (
           <Button size="lg" className="short:h-10" disabled={!listening} onClick={openHark}>
-            {starting ? "Starting…" : "Open Hark"}
+            {starting ? (
+              <>
+                <Loader />
+                Starting…
+              </>
+            ) : (
+              "Open Hark"
+            )}
           </Button>
         )
       }

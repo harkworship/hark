@@ -1,8 +1,10 @@
 pub mod audio;
 pub mod bible;
 pub mod broadcast;
+pub mod decks;
 pub mod detection;
 pub mod fonts;
+pub mod harkpres;
 pub mod hymnal_import;
 pub mod keys;
 pub mod latest_only;
@@ -18,3 +20,4 @@ pub mod song_detection;
 pub mod songs;
 pub mod stt;
 pub mod whisper_model;
+pub mod window_mode;

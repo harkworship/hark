@@ -17,7 +17,8 @@ import { LibraryView } from "./library-window"
 
 /**
  * The Search piece on a desk (Figma "Search"): the title and More, then the
- * field. The field opens the finder, the same as the find key. More also opens the
+ * field. The field opens the finder on All. Its chip shows the find key, which opens
+ * the finder on Songs and swaps it to All from there. More also opens the
  * Bible picker and the Library window (⌘L). A piece made taller on a desk
  * shows the libraries under the field as well.
  */

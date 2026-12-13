@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react"
+import { exists } from "@tauri-apps/plugin-fs"
 import { EmptyObject, EmptyState } from "@/components/ui/empty-state"
 import {
   ImagePlusIcon,
@@ -15,6 +16,7 @@ import {
   AlertTriangleIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { playable } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { useScheduleStore, scheduleActions } from "@/stores"
@@ -52,6 +54,9 @@ const FILTERS: { value: MediaFilter; label: string }[] = [
   { value: "video", label: "Videos" },
 ]
 
+/** Why a tile shows no picture: the file is gone, or it is there and won't play. */
+type Broken = "missing" | "unplayable"
+
 /**
  * Media library tab. Import images and videos. Click a tile to stage it in
  * Preview, double-click to take it live, or add it to the schedule. The app
@@ -63,7 +68,7 @@ export function MediaTab() {
   const [filter, setFilter] = useState<MediaFilter>("all")
   const allFilter = useRef<HTMLButtonElement>(null)
   const [dragOver, setDragOver] = useState(false)
-  const [missing, setMissing] = useState<Set<string>>(new Set())
+  const [broken, setBroken] = useState<Map<string, Broken>>(new Map())
   const [view, setViewState] = useState<MediaView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as MediaView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
@@ -123,13 +128,22 @@ export function MediaTab() {
     return sorted
   }, [items, filter, sort])
 
-  const markMissing = (id: string) =>
-    setMissing((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
+  // A file that loads can still fail to play, so check it's there before
+  // calling it missing.
+  const markBroken = (media: MediaItem) => {
+    void exists(media.path)
+      .catch(() => false)
+      .then((there) =>
+        setBroken((prev) =>
+          prev.has(media.id) ? prev : new Map(prev).set(media.id, there ? "unplayable" : "missing"),
+        ),
+      )
+  }
 
   const itemProps = (media: MediaItem) => ({
     media,
     isLive: liveMedia?.id === media.id,
-    missing: missing.has(media.id),
+    broken: broken.get(media.id),
     onPresent: () => present(media),
     onTake: () => {
       present(media)
@@ -138,7 +152,7 @@ export function MediaTab() {
     onAdd: () => useScheduleStore.getState().addMedia(media),
     onRename: (name: string) => useMediaStore.getState().renameItem(media.id, name),
     onRemove: () => remove(media.id),
-    onMissing: () => markMissing(media.id),
+    onBroken: () => markBroken(media),
   })
 
   return (
@@ -277,13 +291,13 @@ export function MediaTab() {
 interface ItemProps {
   media: MediaItem
   isLive: boolean
-  missing: boolean
+  broken: Broken | undefined
   onPresent: () => void
   onTake: () => void
   onAdd: () => void
   onRename: (name: string) => void
   onRemove: () => void
-  onMissing: () => void
+  onBroken: () => void
 }
 
 /**
@@ -351,20 +365,22 @@ function mediaDragStart(media: MediaItem) {
 /** Image or muted video thumbnail. Videos get a film badge. */
 function MediaThumb({
   media,
-  missing,
-  onMissing,
+  broken,
+  onBroken,
   className,
 }: {
   media: MediaItem
-  missing?: boolean
-  onMissing?: () => void
+  broken?: Broken
+  onBroken?: () => void
   className?: string
 }) {
-  if (missing) {
+  if (broken) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-control/40 text-center">
         <AlertTriangleIcon className="size-4 text-warning" />
-        <span className="px-1 text-2xs text-text-3">File missing</span>
+        <span className="px-1 text-2xs text-text-3">
+          {broken === "missing" ? "File missing" : "Can't play this file"}
+        </span>
       </div>
     )
   }
@@ -375,12 +391,12 @@ function MediaThumb({
           src={media.src}
           alt={media.name}
           draggable={false}
-          onError={onMissing}
+          onError={onBroken}
           className={cn("h-full w-full object-cover", className)}
         />
       ) : (
         <video
-          src={media.src}
+          src={playable(media.src)}
           draggable={false}
           muted
           playsInline
@@ -393,7 +409,7 @@ function MediaThumb({
               /* ignore */
             }
           }}
-          onError={onMissing}
+          onError={onBroken}
           className={cn("h-full w-full object-cover", className)}
         />
       )}
@@ -463,13 +479,13 @@ function ActionButtons({
 function MediaTile({
   media,
   isLive,
-  missing,
+  broken,
   onPresent,
   onTake,
   onAdd,
   onRename,
   onRemove,
-  onMissing,
+  onBroken,
   dense,
 }: ItemProps & { dense?: boolean }) {
   const [editing, setEditing] = useState(false)
@@ -485,7 +501,7 @@ function MediaTile({
         isLive ? "border-live" : "border-hairline hover:border-action/50",
       )}
     >
-      <MediaThumb media={media} missing={missing} onMissing={onMissing} />
+      <MediaThumb media={media} broken={broken} onBroken={onBroken} />
       {isLive && (
         <span
           data-slot="live-dot"
@@ -526,13 +542,13 @@ function MediaTile({
 function MediaRow({
   media,
   isLive,
-  missing,
+  broken,
   onPresent,
   onTake,
   onAdd,
   onRename,
   onRemove,
-  onMissing,
+  onBroken,
   big,
 }: ItemProps & { big?: boolean }) {
   const [editing, setEditing] = useState(false)
@@ -554,7 +570,7 @@ function MediaRow({
           big ? "h-14 w-24" : "h-9 w-16",
         )}
       >
-        <MediaThumb media={media} missing={missing} onMissing={onMissing} />
+        <MediaThumb media={media} broken={broken} onBroken={onBroken} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <NameField

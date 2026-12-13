@@ -82,7 +82,7 @@ function About() {
     <Card>
       <CardHead
         title={`Hark ${__HARK_VERSION__}`}
-        detail="Hark is based on Rhema by openbezal, used under the MIT licence. Thank you to everyone who built it."
+        detail="Hark is open source under the MIT licence."
         aside={
           <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? "Hide the licence" : "Read the licence"}

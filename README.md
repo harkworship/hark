@@ -22,8 +22,6 @@ B blanks the room without losing what was up. Press it again to bring the same i
 
 [documentation/how-hark-works.md](documentation/how-hark-works.md) covers the full interface, and [documentation/desks.md](documentation/desks.md) covers layouts.
 
-> Hark is partway through a redesign. Detection, transcription, the schedule, Preview, On screen, themes, NDI and sermon summaries work today. The island, pieces and desks are designed in Figma and being built now, so the current build still has a fixed layout.
-
 ## What it can do
 
 - Detect verses from direct references ("Romans 8:28"), from quoted text, and from paraphrase, using local embeddings over every KJV verse. Reading mode follows along once a chapter is announced ("next verse", "chapter 5").
@@ -52,8 +50,8 @@ Install CMake and libclang:
 
 ```bash
 brew install cmake                                # macOS
-sudo apt install cmake clang libclang-dev         # Debian, Ubuntu
-sudo pacman -S llvm clang cmake                   # Arch
+sudo apt install cmake clang libclang-dev patchelf # Debian, Ubuntu (patchelf for AppImage)
+sudo pacman -S llvm clang cmake patchelf          # Arch (patchelf for AppImage)
 ```
 
 On Windows, install Visual Studio 2022 with the "Desktop development with C++" workload, then run this from the repo root:
@@ -89,11 +87,13 @@ The database, models and embeddings are gitignored.
 ### Run it
 
 ```bash
-bun run tauri dev      # development build with hot reload
-bun run tauri build    # installer for the current platform
+bun run tauri dev           # development build with hot reload
+bun run build:bible:starter # KJV + hymnals starter DB for installers
+bun run build:installer     # installer with starter DB, model and embeddings
+bun run build:appimage      # Linux AppImage, repacked without the host-bound Wayland and PipeWire libraries
 ```
 
-The first Rust build takes several minutes. Later ones are incremental.
+The first Rust build takes several minutes. Later ones are incremental. `build:installer` and `build:appimage` pass `src-tauri/tauri.bundle.conf.json`, so plain `tauri dev` and `cargo test` don't require the downloaded model or embeddings on disk.
 
 ### Speech recognition
 

@@ -10,6 +10,7 @@ import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState 
 import type { TransitionSpec } from "@/types/transition"
 import { mediaStyle } from "@/lib/media-frame"
 import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { playable } from "@/lib/playable"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
 import { mountProgramVideo } from "@/engine/program-video"
@@ -260,7 +261,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
   return (
     <video
       ref={videoRef}
-      src={media.src}
+      src={playable(media.src)}
       className="h-full w-full"
       style={mediaStyle(media)}
       autoPlay

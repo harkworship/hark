@@ -2,6 +2,7 @@ import { useEffect } from "react"
 import { CheckIcon, DownloadIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
+import { Loader } from "@/components/ui/loader"
 
 /**
  * The speed check and the model download for speech on this computer. Setup
@@ -40,7 +41,10 @@ export function SpeechModel({
   return (
     <div data-slot="speech-model" className="flex flex-col gap-2 text-compact">
       {!verdict ? null : checking ? (
-        <p className="text-text-2">Checking how fast this computer is…</p>
+        <p className="flex items-center gap-2 text-text-2">
+          <Loader />
+          Checking how fast this computer is…
+        </p>
       ) : check ? (
         <p
           data-verdict={check.verdict}
@@ -121,7 +125,8 @@ function ModelRow({
     return (
       <div className="flex basis-full flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <span className="text-text-2">
+          <span className="flex items-center gap-2 text-text-2">
+            {verifying && <Loader />}
             {verifying
               ? "Checking the download…"
               : `Downloading ${megabytes(received)} of ${megabytes(status.bytes)}`}

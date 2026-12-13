@@ -30,7 +30,18 @@ const { askMock, flushSermon } = vi.hoisted(() => ({
 }))
 vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: flushSermon }))
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(() => Promise.resolve()),
+  invoke: vi.fn(async (cmd: string, args: unknown) => {
+    const { opened, written } = await import("@/test/deck-commands")
+    if (cmd === "decks_open") return opened(disk.items)
+    if (cmd !== "decks_write") return undefined
+    disk.libraryWrites++
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await disk.hold
+    if (disk.fail || disk.failFile === "presentations-library.json") throw new Error("disk full")
+    disk.items = written(disk.items, args)
+    disk.scheduleAtLibrary = disk.schedule
+    return { failed: [], indexError: null }
+  }),
   convertFileSrc: (p: string) => p,
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ ask: askMock }))
@@ -39,22 +50,17 @@ vi.mock("@tauri-apps/plugin-store", () => ({
     Promise.resolve({
       get: vi.fn(),
       set: vi.fn(async (key: string, value: unknown) => {
-        if (key === "items") disk.staged[file] = structuredClone(value)
+        if (key === "items" && file === "schedule.json") disk.staged[file] = structuredClone(value)
         ;(disk.keys[file] ??= {})[key] = structuredClone(value)
       }),
       save: vi.fn(async () => {
         const staged = disk.staged[file]
         disk.saved[file] = { ...disk.keys[file] }
-        if (file !== "schedule.json") disk.libraryWrites++
-        else disk.scheduleWrites++
+        if (file === "schedule.json") disk.scheduleWrites++
         await new Promise((resolve) => setTimeout(resolve, 20))
         await disk.hold
         if (disk.fail || disk.failFile === file) throw new Error("disk full")
         if (file === "schedule.json") disk.schedule = staged
-        else {
-          disk.items = staged
-          disk.scheduleAtLibrary = disk.schedule
-        }
       }),
     }),
   ),
@@ -285,6 +291,8 @@ describe("saveOnClose", () => {
     ps().saveEditor()
     const id = ps().draft!.id
     useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
+    // The deck is on disk, so removing it later is a delete the row must wait for.
+    expect(await flushPresentations()).toBe(true)
     ps().setSlidesHidden([b], true)
     ps().saveEditor()
     ps().closeEditor()

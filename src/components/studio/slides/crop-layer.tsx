@@ -3,6 +3,7 @@
  * bright inside a frame with handles. Drags write to the DOM and the
  * rectangle is stored when the pointer lifts. Apply crop commits it.
  */
+import { mediaUrl } from "@/lib/media-ref"
 import { useRef, type PointerEvent as ReactPointerEvent } from "react"
 import type { ImageElement } from "@/types/presentation"
 import { imageFilter } from "@/lib/element-look"
@@ -87,7 +88,7 @@ export function CropLayer({ el, crop, k }: { el: ImageElement; crop: CropState; 
       }}
     >
       <img
-        src={el.src}
+        src={mediaUrl(el.src)}
         alt=""
         draggable={false}
         style={{
@@ -122,7 +123,7 @@ export function CropLayer({ el, crop, k }: { el: ImageElement; crop: CropState; 
         <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
           <img
             ref={innerRef}
-            src={el.src}
+            src={mediaUrl(el.src)}
             alt=""
             draggable={false}
             style={{

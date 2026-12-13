@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { moveMedia } from "@/lib/media-move"
 import {
   firstBad,
   isPresentation,
@@ -27,7 +28,7 @@ import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
-import { DEFAULT_TRANSITION } from "@/types/transition"
+import { useSettingsStore } from "@/stores/settings-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -697,7 +698,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
           ...draft,
           master: {
             ...draft.master,
-            transition: { ...(draft.master.transition ?? DEFAULT_TRANSITION), ...patch },
+            transition: {
+              ...(draft.master.transition ?? useSettingsStore.getState().defaultTransition),
+              ...patch,
+            },
           },
         },
       })
@@ -711,7 +715,9 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
             ? {
                 ...s,
                 transition: {
-                  ...(s.transition ?? draft.master.transition ?? DEFAULT_TRANSITION),
+                  ...(s.transition ??
+                    draft.master.transition ??
+                    useSettingsStore.getState().defaultTransition),
                   ...patch,
                 },
               }
@@ -963,7 +969,19 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   },
 }))
 
-// The deck library persists to presentations-library.json.
+// The deck library persists as one folder per deck, decks/<id>/deck.json, with
+// an index beside them. Pictures live in the shared deck-media folder and a
+// deck names them by ref. The work runs in Rust, off the main thread.
+
+interface DecksOpened {
+  decks: string[]
+  skipped: string[]
+  moved: number
+}
+interface DecksWritten {
+  failed: { id: string; error: string }[]
+  indexError: string | null
+}
 
 interface ItemsTrigger {
   items: Presentation[]
@@ -974,7 +992,6 @@ interface ThemesTrigger {
   defaultPresentationThemeId: string | null
 }
 
-let libStore: Store | null = null
 let themeStore: Store | null = null
 let libHydration: Promise<void> | null = null
 let themeHydration: Promise<void> | null = null
@@ -984,22 +1001,22 @@ let themeTimer: ReturnType<typeof setTimeout> | null = null
 let libPending: Promise<boolean> = Promise.resolve(true)
 /** True when the last library write failed, so the next flush writes again. */
 let libUnsaved = false
-/** The library as the file last held it. Null until hydration reads it. */
+/** Each deck as the disk last held it. Null until hydration reads the library. */
+let savedById: Map<string, Presentation> | null = null
+/** The library's order as the disk last held it. */
+let savedOrder: string[] = []
+/** `savedById` as a list, for the cleanup of rendered decks. */
 let savedItems: Presentation[] | null = null
 /**
- * The library last handed to the store plugin, from the start of its save.
- * The plugin keeps it in memory and writes it on a later save and when Hark
- * exits, so it can reach the file while its save runs or after it failed.
+ * Decks handed to the last write. A write that failed may still have landed,
+ * so the cleanup of rendered decks treats their slide paths as held.
  */
-let heldItems: Presentation[] | null = null
-/** Whether the library file held a list of decks when it loaded. */
+let heldItems: Presentation[] = []
+/** Decks on disk that did not load. They are never written or deleted. */
+const skippedIds = new Set<string>()
+/** Whether the library on disk held decks and all of them loaded. */
 let fileHadItems = false
-/**
- * Whether `savedItems` is what the library file holds. It is once a save in
- * this window wrote the file, or when this window is the first of the process
- * and so read the file from disk. A reloaded window loads the store plugin's
- * copy in memory instead, which a failed save never wrote.
- */
+/** Whether `savedItems` is what the disk holds. It is once the library has loaded. */
 let libKnown = false
 /** The themes file's last write. It resolves true once that write reached the disk. */
 let themePending: Promise<boolean> = Promise.resolve(true)
@@ -1009,45 +1026,74 @@ let themeUnsaved = false
 let themesLoaded = false
 const SAVE_DEBOUNCE_MS = 500
 
-async function getLibStore(): Promise<Store> {
-  if (!libStore) libStore = await openStore("presentations-library.json")
-  return libStore
-}
 async function getThemeStore(): Promise<Store> {
   if (!themeStore) themeStore = await openStore("presentation-themes.json")
   return themeStore
 }
 
+/** Move embedded pictures into the deck-media folder. A failure keeps the data URLs, which still draw. */
+async function tryMove<T>(value: T): Promise<{ value: T; changed: boolean }> {
+  try {
+    return await moveMedia(value)
+  } catch (e) {
+    console.error("[decks] pictures were not moved out of a deck", e)
+    return { value, changed: false }
+  }
+}
+
 export function hydratePresentations(): Promise<void> {
   if (libHydration) return libHydration
   libHydration = (async () => {
-    const store = await getLibStore()
-    const raw = await store.get("items")
-    if (raw !== undefined && raw !== null) {
-      // A bad deck rejects before anything is published or saved, so startup
-      // reports the library and its file stays as it was.
-      const bad = firstBad(raw, "presentations", isPresentation)
-      if (bad !== -1) throw new Error(`Presentation ${bad + 1} is not a valid deck`)
+    const opened = await invoke<DecksOpened>("decks_open")
+    const loaded: Presentation[] = []
+    let unreadable = opened.skipped.length
+    for (const id of opened.skipped) skippedIds.add(id)
+    for (const text of opened.decks) {
+      let deck: unknown
+      try {
+        deck = JSON.parse(text)
+      } catch {
+        deck = null
+      }
+      if (isPresentation(deck)) {
+        loaded.push(deck as Presentation)
+      } else {
+        // A deck that is not valid stays on disk as it is. Its id is kept
+        // out of every later write and delete.
+        unreadable++
+        const id = (deck as { id?: unknown } | null)?.id
+        if (typeof id === "string") skippedIds.add(id)
+      }
     }
-    const saved = raw as Presentation[] | undefined
-    savedItems = Array.isArray(saved) ? saved : []
-    fileHadItems = Array.isArray(saved)
-    if (saved && Array.isArray(saved)) {
-      const ids = new Set(saved.map((p) => p.id))
-      const withSample = ids.has(SAMPLE_PRESENTATION.id) ? saved : [...saved, SAMPLE_PRESENTATION]
-      const migrated = withSample
-        // Bring decks from older versions up to date: master defaults, Studio fields.
-        .map((p) => migratePresentation(p, defaultMaster))
-        // Rendered-PowerPoint decks store slide PNG paths; recompute their
-        // display URLs from disk (asset URLs aren't persisted, like media).
-        .map(rehydratePptxDeck)
-      usePresentationStore.setState({ items: migrated })
-    }
+    const ids = new Set(loaded.map((p) => p.id))
+    const withSample = ids.has(SAMPLE_PRESENTATION.id) ? loaded : [...loaded, SAMPLE_PRESENTATION]
+    const migrated = withSample
+      // Bring decks from older versions up to date: master defaults, Studio fields.
+      .map((p) => migratePresentation(p, defaultMaster))
+      // Rendered-PowerPoint decks store slide PNG paths; recompute their
+      // display URLs from disk (asset URLs aren't persisted, like media).
+      .map(rehydratePptxDeck)
+    usePresentationStore.setState({ items: migrated })
+    // The sample is part of the baseline, so it is only written once edited.
+    savedById = new Map(migrated.map((p) => [p.id, p]))
+    savedOrder = loaded.map((p) => p.id)
+    // What the files name, as they were read, before frames are re-pointed.
+    savedItems = loaded
+    fileHadItems = unreadable === 0 && loaded.length > 0
+    // A deck that did not load may name render folders nobody can see.
+    libKnown = unreadable === 0
     usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
       if (state.items === prev.items) return
       if (libTimer) clearTimeout(libTimer)
       libTimer = setTimeout(writeLibrary, SAVE_DEBOUNCE_MS)
     })
+    // The decks that did open work and save. The ones that did not stay on
+    // disk as they are, and startup names the presentations as not loaded.
+    if (unreadable > 0) {
+      throw new Error(
+        `${unreadable === 1 ? "A presentation" : `${unreadable} presentations`} could not be opened. Hark left ${unreadable === 1 ? "it" : "them"} on disk as ${unreadable === 1 ? "it is" : "they are"} and will not save over ${unreadable === 1 ? "it" : "them"}.`,
+      )
+    }
   })()
   return libHydration
 }
@@ -1100,7 +1146,7 @@ export async function flushPresentations(): Promise<boolean> {
   // A load that failed was reported at startup. The flush answers false, so
   // Done and a quit ask instead of failing.
   if (libHydration) await libHydration.catch(() => {})
-  if (savedItems === null) return false
+  if (savedById === null) return false
   return libTimer || libUnsaved ? writeLibrary() : libPending
 }
 
@@ -1114,10 +1160,14 @@ export function hydratePresentationThemes(): Promise<void> {
       const bad = firstBad(raw, "presentation themes", isPresentationTheme)
       if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
     }
-    const custom = (raw as PresentationTheme[] | undefined)?.map((t) => ({
+    const withDefaults = (raw as PresentationTheme[] | undefined)?.map((t) => ({
       ...t,
       master: withMasterDefaults(t.master),
     }))
+    // Theme pictures saved as data URLs move into deck-media, and the themes
+    // file is written again without them.
+    const movedThemes = withDefaults ? await tryMove(withDefaults) : null
+    const custom = movedThemes?.value
     const activeId = (await store.get("activeThemeId")) as string | undefined
     const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
     const patch: Partial<PresentationState> = {}
@@ -1139,6 +1189,7 @@ export function hydratePresentationThemes(): Promise<void> {
       themeTimer = setTimeout(writeThemes, SAVE_DEBOUNCE_MS)
     })
     themesLoaded = true
+    if (movedThemes?.changed) void writeThemes()
   })()
   return themeHydration
 }
@@ -1161,20 +1212,62 @@ export async function flushPresentationThemes(): Promise<boolean> {
   return themeTimer || themeUnsaved ? writeThemes() : themePending
 }
 
-/** Save the library. Resolves true once the file holds `items`. */
+/**
+ * Save the library. Only decks that changed since the last write are sent,
+ * and a deck on disk that is gone from `items` is deleted. Resolves true once
+ * the disk holds `items`.
+ */
 async function persistItems(items: Presentation[]): Promise<boolean> {
   let saved = false
-  await saveOrReport("presentations-library.json", "presentations", async () => {
-    const store = await getLibStore()
-    const held = heldItems
-    heldItems = items
-    await store.set("items", items).catch((e: unknown) => {
-      heldItems = held
-      throw e
+  await saveOrReport("decks", "presentations", async () => {
+    const base = savedById
+    if (!base) throw new Error("The presentations did not load, so nothing was written.")
+    const here = new Set(items.map((p) => p.id))
+    const changed = items.filter((p) => base.get(p.id) !== p && !skippedIds.has(p.id))
+    const deletes = [...base.keys()].filter((id) => !here.has(id) && !skippedIds.has(id))
+    const order = items.map((p) => p.id)
+    const sameOrder =
+      order.length === savedOrder.length && order.every((id, i) => id === savedOrder[i])
+    if (changed.length === 0 && deletes.length === 0 && sameOrder) {
+      saved = true
+      return
+    }
+    // Pictures still embedded as data URLs move out of each deck first.
+    const toSave: { sent: Presentation; original: Presentation }[] = []
+    for (const original of changed) {
+      const moved = await tryMove(original)
+      toSave.push({ sent: moved.value, original })
+    }
+    heldItems = toSave.map((d) => d.sent)
+    const written = await invoke<DecksWritten>("decks_write", {
+      saves: toSave.map((d) => ({ id: d.sent.id, json: JSON.stringify(d.sent) })),
+      deletes,
+      order,
     })
-    await store.save()
-    savedItems = items
-    libKnown = true
+    const failed = new Set(written.failed.map((f) => f.id))
+    const next = new Map(base)
+    for (const d of toSave) if (!failed.has(d.sent.id)) next.set(d.sent.id, d.sent)
+    for (const id of deletes) if (!failed.has(id)) next.delete(id)
+    savedById = next
+    savedItems = [...next.values()]
+    if (!written.indexError) savedOrder = order
+    // A deck that got its pictures moved replaces its copy in the store, so
+    // the next change starts from the slim one. Only if it was not edited since.
+    const swaps = toSave.filter((d) => d.sent !== d.original && !failed.has(d.sent.id))
+    if (swaps.length > 0) {
+      const now = usePresentationStore.getState().items
+      if (swaps.some((d) => now.includes(d.original))) {
+        const by = new Map(swaps.map((d) => [d.original, d.sent]))
+        usePresentationStore.setState({ items: now.map((p) => by.get(p) ?? p) })
+      }
+    }
+    if (failed.size > 0) {
+      const first = written.failed[0]
+      throw new Error(
+        `${failed.size} of ${toSave.length + deletes.length} presentations could not be written (${first.error})`,
+      )
+    }
+    if (written.indexError) throw new Error(written.indexError)
     saved = true
   })
   libUnsaved = !saved
@@ -1186,7 +1279,7 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
  * save failed or the library never loaded, so the file was not written.
  */
 export function saveLibraryNow(): Promise<boolean> {
-  if (savedItems === null) return Promise.resolve(false)
+  if (savedById === null) return Promise.resolve(false)
   return writeLibrary()
 }
 
@@ -1197,8 +1290,8 @@ export function saveLibraryNow(): Promise<boolean> {
  */
 export function savedSlidePaths(id: string): string[] | null {
   if (!libKnown) return null
-  return [savedItems, heldItems].flatMap((items) => {
-    const deck = items?.find((p) => p.id === id)
+  return [savedItems ?? [], heldItems].flatMap((items) => {
+    const deck = items.find((p) => p.id === id)
     return deck?.source?.kind === "pptx" ? deck.source.slidePaths : []
   })
 }
@@ -1253,7 +1346,7 @@ async function removeUnusedDecks(schedule: readonly ScheduleItem[] | null): Prom
   }
   try {
     if ((await invoke<boolean>("cleanup_pptx", { keepIds, keepRenders })) === true) {
-      if (savedItems !== null) libKnown = true
+      if (savedItems !== null && skippedIds.size === 0) libKnown = true
       scheduleFileRead()
     }
   } catch {
@@ -1316,14 +1409,17 @@ async function persistThemes(state: ThemesTrigger): Promise<boolean> {
   let saved = false
   await saveOrReport("presentation-themes.json", "presentation themes", async () => {
     const store = await getThemeStore()
-    await store.set(
-      "customThemes",
-      state.themes.filter((t) => !t.builtin),
-    )
+    const custom = state.themes.filter((t) => !t.builtin)
+    const moved = await tryMove(custom)
+    await store.set("customThemes", moved.value)
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()
     saved = true
+    if (moved.changed && usePresentationStore.getState().themes === state.themes) {
+      const by = new Map(moved.value.map((t) => [t.id, t]))
+      usePresentationStore.setState({ themes: state.themes.map((t) => by.get(t.id) ?? t) })
+    }
   })
   themeUnsaved = !saved
   return saved

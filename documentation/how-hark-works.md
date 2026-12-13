@@ -1,6 +1,6 @@
 # How Hark works
 
-This is the plan for Hark's interface: what's on the screen, where it sits, and what each part does during a service. It describes the design in Figma, which is ahead of the app. Most of it isn't built yet. The last section lists what exists in code today.
+This is the plan for Hark's interface: what's on the screen, where it sits, and what each part does during a service. It describes the design in Figma.
 
 The designs live in the Hark Figma file (`5hM5XkdqSH3rQ6102zkF7C`). Screens are on the Screens page, and the parts they're built from are on the Components page. Every operator screen has a Light and a Booth version.
 
@@ -271,20 +271,3 @@ There are two themes:
 Both use the same tokens from the "Mono · Color" variable collection, so code should map those tokens rather than hard-code colours.
 
 Wording is British English, plain and specific. Buttons say what they do ("Send Verse 1 to Preview", not "Send").
-
-## What's built so far
-
-The app is Tauri with React and Tailwind 4. Today it still uses the old look and a fixed layout. Verse detection, hymn number and song title detection, transcription, the schedule, Preview, On screen, themes, NDI, remote control and a first version of sermon summaries (the Sermon button, plus summary paragraphs with Refresh and Present) all work.
-
-Not built yet:
-
-- the Mono tokens and components
-- the island
-- pieces and desks
-- the new Search modal and step-by-step Bible picker
-- editing and dropping summary points
-- the new Settings pages
-- the empty and error states
-- Studio
-
-The plan is to build the shared parts first (tokens, top bar, island, buttons, piece frame), then the screen groups one at a time.
