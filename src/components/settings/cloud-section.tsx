@@ -14,6 +14,7 @@ import {
   acceptInvite,
   cancelSignIn,
   declineInvite,
+  openCloudSettings,
   refreshAccount,
   signIn,
   signOut,
@@ -42,14 +43,12 @@ export function CloudSection() {
   const signedIn = phase === "signedIn"
   const signingIn = phase === "signingIn"
 
-  // The plan can change on the web, so Settings asks when it opens. Not on a timer.
   useEffect(() => {
-    refreshAccount().catch((e: unknown) => console.error("[cloud] refresh failed", e))
+    openCloudSettings().catch((e: unknown) => console.error("[cloud] refresh failed", e))
   }, [])
 
   return (
     <>
-      {/* The mark's dark tile sits on a raised card, as the Hark Cloud lockup does in Figma. */}
       <Card>
         <div className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-4">
@@ -103,8 +102,7 @@ function SignIn({ signingIn, error }: { signingIn: boolean; error: string | null
   return (
     <div className="flex flex-col gap-1">
       <p className="text-compact text-text-2">
-        Sign-in opens in your browser. You get 1 hour of summaries a month free, and a church plan
-        shares more across the church.
+        You get 1 hour of summaries a month free, and a church plan shares more across the church.
       </p>
       {signingIn ? (
         <Status>
@@ -148,18 +146,13 @@ function PlanBadge({ account, offline }: { account: CloudAccount | null; offline
   if (offline) return <Badge variant="destructive">Offline</Badge>
   if (!account) return null
   const { plan } = account
-  if (!account.church || plan.kind === "free") return <Fact>Free</Fact>
+  if (!account.church || plan.kind === "free") return <Badge variant="inset">Free</Badge>
   if (plan.kind === "past_due") return <Badge variant="destructive">Payment due</Badge>
   if (!plan.renews) {
     const end = shortDate(plan.period_end)
-    return <Fact>{end ? `Ends ${end}` : "Ends soon"}</Fact>
+    return <Badge variant="inset">{end ? `Ends ${end}` : "Ends soon"}</Badge>
   }
-  return <Fact>Plan</Fact>
-}
-
-/** A neutral badge. The plain one is the card's own colour, so this one is inset. */
-function Fact({ children }: { children: ReactNode }) {
-  return <Badge className="bg-inset">{children}</Badge>
+  return <Badge variant="inset">Plan</Badge>
 }
 
 /** The plan under the name: offline or payment problems first, then the time left. */
@@ -239,7 +232,7 @@ function ActionCard({
 
 /** Whose time this is. With invites waiting, the invites say it. */
 function shareLine(account: CloudAccount): string | undefined {
-  if (account.church) return `Shared by everyone in ${account.church.name ?? UNNAMED}.`
+  if (account.church) return `Shared by everyone in ${account.church.name ?? "your church"}.`
   if (account.invites.length > 0) return undefined
   return `A church's owner can invite ${account.email} to share their plan.`
 }

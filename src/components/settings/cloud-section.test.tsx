@@ -290,6 +290,7 @@ describe("a church plan", () => {
       accountOf({ church: { ...GRACE, name: null }, churches: [{ ...GRACE, name: null }] }),
     )
     expect(text()).toContain("Your church · ama@example.com, owner")
+    expect(text()).toContain("Shared by everyone in your church.")
   })
 
   it("still shows a plan kind and role from a newer Hark Cloud", async () => {
@@ -393,6 +394,28 @@ describe("the church picker", () => {
     const card = host.querySelector('[role="alert"]')!.closest("section")!
     expect(card.textContent).toContain("You're no longer in Hope Hall.")
     expect(card.querySelector('[role="radiogroup"]')).not.toBeNull()
+  })
+
+  it("keeps the reason where the picker was when the church has gone from the list", async () => {
+    rust.change = { kind: "not_found", message: "You're no longer in Hope Hall.", resets_at: null }
+    await signedIn(accountOf({ churches: [GRACE, OTHER] }))
+    rust.account = accountOf()
+    const radios = [...host.querySelectorAll('[role="radio"]')] as HTMLElement[]
+    await act(async () => radios[1].click())
+    await flush()
+    expect(rust.calls).toContain("cloud_account")
+    expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "You're no longer in Hope Hall.",
+    )
+  })
+
+  it("drops a failed press from before when Settings opens again", async () => {
+    await signedIn(accountOf({ churches: [GRACE, OTHER] }), {
+      actionError: { key: "switch", message: "You're no longer in Hope Hall." },
+    })
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(useCloudStore.getState().actionError).toBeNull()
   })
 })
 

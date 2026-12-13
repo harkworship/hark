@@ -87,6 +87,7 @@ export function CloudTile({ className }: { className?: string }) {
         className,
       )}
     >
+      {/* The Figma frame: the mark is inset 3 of 70, and its SVG runs past the mark for the shadow. */}
       <span className="absolute inset-[4.286%]">
         <span className="absolute inset-[0_-16.17%_-12.46%_-16.17%]">
           <img

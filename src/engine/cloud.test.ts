@@ -388,6 +388,19 @@ describe("switching church and answering invites", () => {
     expect(state().account?.invites).toEqual([])
   })
 
+  it("reads the churches again when a switch fails", async () => {
+    rust.change = { kind: "not_found", message: "You're no longer in Hope Hall.", resets_at: null }
+    rust.status = { signed_in: true, email: "ama@example.com" }
+    rust.account = accountOf({ churches: [GRACE] })
+    await switchChurch(other.id)
+    expect(state().actionError).toEqual({
+      key: "switch",
+      message: "You're no longer in Hope Hall.",
+    })
+    expect(rust.calls).toContain("cloud_account")
+    expect(state().account?.churches).toEqual([GRACE])
+  })
+
   it("signs out when the server no longer accepts the sign-in", async () => {
     rust.change = { kind: "unauthorized", message: "Sign in again.", resets_at: null }
     await switchChurch(other.id)

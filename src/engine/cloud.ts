@@ -203,9 +203,24 @@ async function change(key: string, call: () => Promise<CloudAccount | null>): Pr
   return "done"
 }
 
-/** Use another church the account belongs to on this computer. */
+/**
+ * Use another church the account belongs to on this computer. If that fails,
+ * the account may have left that church, so the list is read again.
+ */
 export async function switchChurch(churchId: string): Promise<void> {
-  await change("switch", () => invoke<CloudAccount>("cloud_switch_church", { churchId }))
+  const outcome = await change("switch", () =>
+    invoke<CloudAccount>("cloud_switch_church", { churchId }),
+  )
+  if (outcome === "failed") await refreshAccount()
+}
+
+/**
+ * Settings opened on Hark Cloud. A failed press from before is old news, and
+ * the plan can change on the web, so it is read again. Not on a timer.
+ */
+export async function openCloudSettings(): Promise<void> {
+  put({ actionError: null })
+  await refreshAccount()
 }
 
 /**
