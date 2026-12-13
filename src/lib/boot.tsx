@@ -67,8 +67,8 @@ function riseIn() {
 }
 
 /**
- * Hand over from the startup loader in index.html to the app. The logo eases
- * out on the plain canvas, then the screen goes and the app rises in. The
+ * Hand over from the startup loader in index.html to the app. Once the app
+ * has been drawn under the loader, the logo eases out on the plain canvas, then the screen goes and the app rises in. The
  * canvas never fades over the pieces, which turned them grey. If the app is
  * ready before the logo has shown (300 ms), the logo has nothing to leave and
  * the pieces come in at once. A timer, not transitionend, because reduced
@@ -82,10 +82,41 @@ function hideBootScreen() {
     riseIn()
   }
   if (performance.now() < 300) return enter()
-  requestAnimationFrame(() => {
+  afterDrawn(() => {
     screen.dataset.leaving = ""
     setTimeout(enter, BOOT_EXIT_MS)
   })
+}
+
+/** Frames further apart than this mean the window is still busy drawing. */
+const SLOW_FRAME_MS = 50
+/** The longest the logo waits for the app to be drawn. */
+const DRAW_WAIT_MS = 2000
+
+/**
+ * Wait until the app under the loader has been drawn, which shows as frames
+ * coming quickly again. On a first start the GPU spends a second or more
+ * getting ready for the new screen, and a logo that left on a timer uncovered
+ * a bare canvas for that long. The timer covers a window where frames stop.
+ */
+function afterDrawn(go: () => void) {
+  let done = false
+  const finish = () => {
+    if (done) return
+    done = true
+    go()
+  }
+  let last: number | null = null
+  let quick = 0
+  const tick = (at: number) => {
+    if (done) return
+    quick = last !== null && at - last < SLOW_FRAME_MS ? quick + 1 : 0
+    last = at
+    if (quick >= 2) return finish()
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+  setTimeout(finish, DRAW_WAIT_MS)
 }
 
 /**

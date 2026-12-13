@@ -124,6 +124,10 @@ describe("boot", () => {
       await boot(root)
 
       expect(screen.isConnected).toBe(true)
+      // Three quick frames show the app under the loader has been drawn.
+      vi.advanceTimersToNextFrame()
+      vi.advanceTimersToNextFrame()
+      expect(screen.dataset.leaving).toBeUndefined()
       vi.advanceTimersToNextFrame()
       expect(screen.dataset.leaving).toBe("")
       expect(animate).not.toHaveBeenCalled()
@@ -140,6 +144,39 @@ describe("boot", () => {
         ["island", 0],
         ["island", 0],
       ])
+    })
+
+    it("keeps the logo while frames come slowly, and leaves after a while regardless", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(2000)
+      const frames: FrameRequestCallback[] = []
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb))
+      const frame = (at: number) => frames.shift()!(at)
+      await boot(root)
+
+      // A first start: the GPU is still getting ready and frames are far apart.
+      frame(100)
+      frame(400)
+      frame(430)
+      frame(800)
+      expect(screen.dataset.leaving).toBeUndefined()
+      // Then they come quickly.
+      frame(816)
+      frame(832)
+      expect(screen.dataset.leaving).toBe("")
+      expect(frames).toHaveLength(0)
+    })
+
+    it("lets the logo go after two seconds when frames stop", async () => {
+      vi.spyOn(performance, "now").mockReturnValue(2000)
+      vi.stubGlobal("requestAnimationFrame", () => 0)
+      await boot(root)
+
+      vi.advanceTimersByTime(1999)
+      expect(screen.dataset.leaving).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(screen.dataset.leaving).toBe("")
+      vi.advanceTimersByTime(200)
+      expect(screen.isConnected).toBe(false)
     })
 
     it("skips the logo's exit when the app is ready before the logo shows", async () => {
