@@ -1493,6 +1493,18 @@ describe("remote v2", () => {
     stop()
   })
 
+  it("keeps the outcomes of a burst of taps so none reads as unanswered", async () => {
+    const { stop, send } = await running()
+    for (let i = 1; i <= 8; i++)
+      send("blank", JSON.stringify({ value: true, req: `t${i}` }), "operator")
+    await flush()
+    const reqs = (lastStatus() as unknown as { outcomes: { req: string }[] }).outcomes.map(
+      (o) => o.req,
+    )
+    for (let i = 1; i <= 8; i++) expect(reqs).toContain(`t${i}`)
+    stop()
+  })
+
   it("tells the phone when Show or a schedule row put nothing up", async () => {
     const { stop, send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })

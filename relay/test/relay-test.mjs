@@ -624,7 +624,7 @@ async function main() {
   )
   ;[s, b] = await post("/api/v1/pair", { code: CODE }, phoneHdr)
   check("host closed -> its code is gone (401)", s === 401)
-  const back = connectHark(H, TOKEN, sha(KEY), sha(PKEY))
+  let back = connectHark(H, TOKEN, sha(KEY), sha(PKEY))
   await back.opened
   back.hello()
   await sleep(500)
@@ -636,6 +636,30 @@ async function main() {
   )
   const stillOpen = await Promise.race([ev.done.then(() => false), sleep(200).then(() => true)])
   check("stream stayed open across host reconnect", stillOpen)
+
+  // Hark gives up on a half-dropped link before the relay does, so its new
+  // socket replaces one the relay still holds. Hark zeroed its phone counts,
+  // so the relay must send them again even though they haven't changed.
+  {
+    const before = [...got].reverse().find((m) => m.type === "clients")
+    const swap = connectHark(H, TOKEN, sha(KEY), sha(PKEY))
+    const seen = []
+    swap.ws.addEventListener("message", (e) => seen.push(JSON.parse(e.data)))
+    await swap.opened
+    swap.hello()
+    await sleep(500)
+    const counts = seen.find((m) => m.type === "clients")
+    check(
+      "a replacing socket gets the phone counts again",
+      counts?.preacher === before?.preacher && counts?.operator === before?.operator,
+      `${JSON.stringify(before)} ${JSON.stringify(counts)}`,
+    )
+    check(
+      "the replaced socket is closed",
+      (await Promise.race([back.closed, sleep(1000)])) === 4004,
+    )
+    back = swap
+  }
 
   // key change ends streams
   const NEWKEY = randomBytes(32).toString("hex")

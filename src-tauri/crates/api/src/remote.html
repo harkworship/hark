@@ -566,9 +566,10 @@ function bigWait(){var st=stat();return '<div class="big"><b>'+(st!=="offline"?"
 /* Hark answers 503 when its remote is off, or through the relay when Hark is closed or restarted. A restart needs a new code. */
 var AWAY="Check Hark is open with the phone remote on. If Hark was restarted, ask the booth for a new code.";
 function lostWhy(){return S.away?"Hark isn't connected. "+AWAY:"Can't reach Hark. Check this phone's Wi-Fi or data."}
+/* No red while Hark's main screen is closed: the room can't see it, and the pill says so in amber. */
 function card(label,it,kind,note){
   if(!it)return '<section class="card small'+(kind==="pv"?" pv dash":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
-  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked&&S.ok?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked&&S.ok&&S.picState!=="closed"?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
 }
 /* The On screen card: the picture when there is one, else the words. */
 function liveCard(s){
@@ -629,7 +630,7 @@ function operatorView(){
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
   items.forEach(function(it){
-    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
+    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok&&S.picState!=="closed"?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
     h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(it.kind)+'</small></span>'+tag+'</button>';
   });
   return h+'</div></div>';

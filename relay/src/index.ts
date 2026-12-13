@@ -548,6 +548,9 @@ export class HostRoom extends DurableObject<Env> {
 
     if (this.ws && this.ws !== ws) this.ws.close(4004, "replaced")
     this.ws = ws
+    // A new socket starts with no counts. Hark zeroes its own when a link
+    // drops, and the old socket's left() won't clear this once it's replaced.
+    this.lastClients = ""
     if (this.graceTimer) clearTimeout(this.graceTimer)
     this.graceTimer = null
     const preacherHash = keyHashOf(msg.preacher_key_hash)

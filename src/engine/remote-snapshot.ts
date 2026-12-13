@@ -86,9 +86,13 @@ export interface RemoteOutcome {
 
 let outcomes: RemoteOutcome[] = []
 
+/** How many outcomes each status carries. Enough for quick taps from several
+ *  phones across a short hiccup, so none drops out before its phone hears it. */
+const KEEP_OUTCOMES = 16
+
 /** Keep what came of a phone's command, so its next status tells it. */
 export function recordOutcome(req: string, why: string | null) {
-  outcomes = [{ req, why }, ...outcomes.filter((o) => o.req !== req)].slice(0, 4)
+  outcomes = [{ req, why }, ...outcomes.filter((o) => o.req !== req)].slice(0, KEEP_OUTCOMES)
 }
 
 /** A long passage must not bloat every push. */

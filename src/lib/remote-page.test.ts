@@ -1101,4 +1101,22 @@ describe("phone page: the live picture", () => {
     expect(text()).toContain("John 3:16")
     expect(fetched()).toHaveLength(0)
   })
+
+  it("shows no red while the main screen is closed", async () => {
+    await as("operator")
+    const schedule = {
+      items: [{ id: "a", kind: "song", title: "Opening", state: "on_screen" }],
+      index: 0,
+    }
+    streams[0].write(status({ ...SNAP, role: "operator", schedule }))
+    streams[0].write(picture(0, "closed"))
+    await flush()
+    click('[data-a="sheet"]')
+    await flush()
+    expect(text()).toContain("Main screen closed")
+    expect(root().querySelector(".card .hd i")).toBeNull()
+    expect(root().querySelector(".tag.air")).toBeNull()
+    expect(root().querySelector(".pill.air")).toBeNull()
+    expect(text()).toContain("On screen")
+  })
 })
