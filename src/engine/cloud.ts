@@ -197,7 +197,7 @@ async function change(key: string, call: () => Promise<CloudAccount | null>): Pr
       markSignedOut()
       return "dropped"
     }
-    put({ busy: null, actionError: err.message })
+    put({ busy: null, actionError: { key, message: err.message } })
     return "failed"
   }
   return "done"

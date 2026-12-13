@@ -157,7 +157,7 @@ function Nav({ active }: { active: SettingsSection }) {
                 aria-current={current ? "page" : undefined}
                 onClick={() => choose(id)}
                 className={cn(
-                  "flex h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 text-left text-sm font-medium text-text transition-colors duration-(--duration-fast) outline-none focus-visible:shadow-focus short:h-9",
+                  "flex h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 text-left text-sm font-medium text-text transition-colors duration-(--duration-fast) outline-none focus-visible:shadow-focus tight:h-9",
                   current ? "bg-chalk font-semibold text-ink" : "hover:bg-control-hover",
                 )}
               >

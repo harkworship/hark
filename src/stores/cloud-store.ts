@@ -71,8 +71,8 @@ interface CloudState {
   refreshing: boolean
   /** The button that is working: "switch", "accept:<id>" or "decline:<id>". */
   busy: string | null
-  /** Why the last button press failed, in the server's words. */
-  actionError: string | null
+  /** The last button press that failed, as `busy` named it, and why in the server's words. */
+  actionError: { key: string; message: string } | null
   /** Why the last sign-in did not finish, for Settings to show. Null otherwise. */
   signInError: string | null
 

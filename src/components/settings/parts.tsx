@@ -11,16 +11,23 @@ import { cn } from "@/lib/utils"
 /** The id of the open section's heading, which names the section for screen readers. */
 export const SECTION_TITLE = "settings-section-title"
 
+/** The open section's heading. */
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2
+      id={SECTION_TITLE}
+      className="font-display text-[28px] leading-tight font-semibold text-text tight:text-2xl"
+    >
+      {children}
+    </h2>
+  )
+}
+
 /** A section's heading and the line under it. */
 export function SectionHead({ title, intro }: { title: string; intro: string }) {
   return (
     <div className="flex flex-col gap-1">
-      <h2
-        id={SECTION_TITLE}
-        className="font-display text-[28px] leading-tight font-semibold text-text tight:text-2xl"
-      >
-        {title}
-      </h2>
+      <SectionTitle>{title}</SectionTitle>
       <p className="text-sm text-text-2">{intro}</p>
     </div>
   )

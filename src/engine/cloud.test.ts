@@ -362,7 +362,10 @@ describe("switching church and answering invites", () => {
     rust.status = { signed_in: true, email: "ama@example.com" }
     rust.account = accountOf({ churches: [GRACE, other], invites: [] })
     await acceptInvite(invite.id)
-    expect(state()).toMatchObject({ busy: null, actionError: "This invite has run out." })
+    expect(state()).toMatchObject({
+      busy: null,
+      actionError: { key: `accept:${invite.id}`, message: "This invite has run out." },
+    })
     // The invite ran out, so it leaves the list instead of failing again on the next press.
     expect(state().account?.invites).toEqual([])
     expect(state().account?.church?.name).toBe("Grace Chapel")
@@ -377,7 +380,10 @@ describe("switching church and answering invites", () => {
     rust.status = { signed_in: true, email: "ama@example.com" }
     rust.account = accountOf({ churches: [GRACE, other], invites: [] })
     await declineInvite(invite.id)
-    expect(state()).toMatchObject({ busy: null, actionError: "This invite has gone." })
+    expect(state()).toMatchObject({
+      busy: null,
+      actionError: { key: `decline:${invite.id}`, message: "This invite has gone." },
+    })
     expect(rust.calls).toContain("cloud_account")
     expect(state().account?.invites).toEqual([])
   })

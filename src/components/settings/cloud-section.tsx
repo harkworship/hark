@@ -26,7 +26,7 @@ import {
   type CloudAccount,
   type CloudRole,
 } from "@/stores/cloud-store"
-import { Card, CardHead, SECTION_TITLE } from "./parts"
+import { Card, SectionTitle } from "./parts"
 
 /** What a church is called when its owner has not named it. */
 const UNNAMED = "Your church"
@@ -40,6 +40,7 @@ export function CloudSection() {
   const readError = useCloudStore((s) => s.readError)
   const error = useCloudStore((s) => s.signInError)
   const signedIn = phase === "signedIn"
+  const signingIn = phase === "signingIn"
 
   // The plan can change on the web, so Settings asks when it opens. Not on a timer.
   useEffect(() => {
@@ -48,63 +49,63 @@ export function CloudSection() {
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-4 tight:gap-3">
-          <CloudTile className="tight:size-12" />
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h2
-                id={SECTION_TITLE}
-                className="font-display text-[28px] leading-tight font-semibold text-text tight:text-2xl"
-              >
-                Hark Cloud
-              </h2>
-              {signedIn && <PlanBadge account={account} offline={offline && readError === null} />}
+      {/* The mark's dark tile sits on a raised card, as the Hark Cloud lockup does in Figma. */}
+      <Card>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-4">
+            <CloudTile />
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <SectionTitle>Hark Cloud</SectionTitle>
+                {signedIn && (
+                  <PlanBadge account={account} offline={offline && readError === null} />
+                )}
+              </div>
+              <p className="text-sm text-text-2">
+                {signedIn
+                  ? whoLine(account, email)
+                  : "Writes a short summary of the sermon as it goes."}
+              </p>
             </div>
-            <p className="text-sm text-text-2">
-              {signedIn
-                ? whoLine(account, email)
-                : "Writes a short summary of the sermon as it goes. Free to start."}
-            </p>
           </div>
+          {signedIn ? (
+            <Button variant="outline" onClick={() => void signOut()}>
+              <LogOutIcon aria-hidden />
+              Sign out
+            </Button>
+          ) : signingIn ? (
+            <Button variant="outline" onClick={cancelSignIn}>
+              Cancel
+            </Button>
+          ) : (
+            phase === "signedOut" && (
+              <Button onClick={() => void signIn()}>
+                <ArrowUpRightIcon aria-hidden />
+                Sign in with browser
+              </Button>
+            )
+          )}
         </div>
-        {signedIn && (
-          <Button variant="outline" onClick={() => void signOut()}>
-            <LogOutIcon aria-hidden />
-            Sign out
-          </Button>
+        {signedIn ? (
+          <Plan account={account} email={email} offline={offline} />
+        ) : phase === "unknown" ? (
+          <Status>Checking your sign-in.</Status>
+        ) : (
+          <SignIn signingIn={signingIn} error={error} />
         )}
-      </div>
-      {signedIn ? (
-        <SignedIn account={account} email={email} offline={offline} />
-      ) : phase === "unknown" ? (
-        <Status>Checking your sign-in.</Status>
-      ) : (
-        <SignIn signingIn={phase === "signingIn"} error={error} />
-      )}
+      </Card>
+      {signedIn && account && <Actions account={account} />}
     </>
   )
 }
 
 function SignIn({ signingIn, error }: { signingIn: boolean; error: string | null }) {
   return (
-    <Card>
-      <CardHead
-        title="Sign in"
-        detail="Hark Cloud opens in your browser. You get 1 hour of summaries a month free, and a church plan shares more across the church."
-        aside={
-          signingIn ? (
-            <Button variant="outline" onClick={cancelSignIn}>
-              Cancel
-            </Button>
-          ) : (
-            <Button onClick={() => void signIn()}>
-              <ArrowUpRightIcon aria-hidden />
-              Sign in with browser
-            </Button>
-          )
-        }
-      />
+    <div className="flex flex-col gap-1">
+      <p className="text-compact text-text-2">
+        Sign-in opens in your browser. You get 1 hour of summaries a month free, and a church plan
+        shares more across the church.
+      </p>
       {signingIn ? (
         <Status>
           <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
@@ -116,9 +117,9 @@ function SignIn({ signingIn, error }: { signingIn: boolean; error: string | null
           <span>{error}</span>
         </Status>
       ) : (
-        <Status>Summaries stay off until you sign in with a free account.</Status>
+        <Status>Summaries stay off until you sign in.</Status>
       )}
-    </Card>
+    </div>
   )
 }
 
@@ -147,16 +148,22 @@ function PlanBadge({ account, offline }: { account: CloudAccount | null; offline
   if (offline) return <Badge variant="destructive">Offline</Badge>
   if (!account) return null
   const { plan } = account
-  if (!account.church || plan.kind === "free") return <Badge>Free</Badge>
+  if (!account.church || plan.kind === "free") return <Fact>Free</Fact>
   if (plan.kind === "past_due") return <Badge variant="destructive">Payment due</Badge>
   if (!plan.renews) {
     const end = shortDate(plan.period_end)
-    return <Badge>{end ? `Ends ${end}` : "Ends soon"}</Badge>
+    return <Fact>{end ? `Ends ${end}` : "Ends soon"}</Fact>
   }
-  return <Badge>Plan</Badge>
+  return <Fact>Plan</Fact>
 }
 
-function SignedIn({
+/** A neutral badge. The plain one is the card's own colour, so this one is inset. */
+function Fact({ children }: { children: ReactNode }) {
+  return <Badge className="bg-inset">{children}</Badge>
+}
+
+/** The plan under the name: offline or payment problems first, then the time left. */
+function Plan({
   account,
   email,
   offline,
@@ -165,43 +172,68 @@ function SignedIn({
   email: string | null
   offline: boolean
 }) {
-  const busy = useCloudStore((s) => s.busy)
-  const actionError = useCloudStore((s) => s.actionError)
   return (
     <>
-      {offline && (
-        <Card>
-          <Offline account={account} />
-        </Card>
-      )}
+      {offline && <Offline account={account} />}
       {account ? (
         <>
-          <Card>
-            <CardHead title="This month" detail={shareLine(account)} />
-            {account.plan.kind === "past_due" && <PastDue account={account} />}
-            <SummaryTile account={account} />
-          </Card>
-          {account.invites.length > 0 && (
-            <Card>
-              <Invites account={account} busy={busy} />
-            </Card>
-          )}
-          {account.churches.length > 1 && (
-            <Card>
-              <Picker account={account} busy={busy} />
-            </Card>
-          )}
+          {account.plan.kind === "past_due" && <PastDue account={account} />}
+          <SummaryTile account={account} />
         </>
       ) : (
         !offline && <Status>Checking your account{email ? ` for ${email}` : ""}.</Status>
       )}
-      {actionError && (
-        <div role="alert" className="flex items-start gap-2 text-compact text-warning">
-          <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
-          <span>{actionError}</span>
-        </div>
-      )}
     </>
+  )
+}
+
+/** Invites and the church picker. A failed press says why in the card it came from. */
+function Actions({ account }: { account: CloudAccount }) {
+  const busy = useCloudStore((s) => s.busy)
+  const failed = useCloudStore((s) => s.actionError)
+  return (
+    <>
+      <ActionCard
+        open={account.invites.length > 0}
+        error={failed && failed.key !== "switch" ? failed.message : null}
+      >
+        <Invites account={account} busy={busy} />
+      </ActionCard>
+      <ActionCard
+        open={account.churches.length > 1}
+        error={failed?.key === "switch" ? failed.message : null}
+      >
+        <Picker account={account} busy={busy} />
+      </ActionCard>
+    </>
+  )
+}
+
+/**
+ * A card with the reason its last press failed at the foot. When the card has
+ * gone, such as when the only invite ran out, the reason stays in its place.
+ */
+function ActionCard({
+  open,
+  error,
+  children,
+}: {
+  open: boolean
+  error: string | null
+  children: ReactNode
+}) {
+  const alert = error ? (
+    <div role="alert" className="flex items-start gap-2 text-compact text-warning">
+      <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
+      <span>{error}</span>
+    </div>
+  ) : null
+  if (!open) return alert
+  return (
+    <Card>
+      {children}
+      {alert}
+    </Card>
   )
 }
 
@@ -270,9 +302,10 @@ function SummaryTile({ account }: { account: CloudAccount }) {
   const { total_minutes: total, resets_at } = account.summaries
   const left = minutesLeftOf(account) ?? 0
   const reset = longDate(resets_at)
+  const share = shareLine(account)
   return (
     <div className="flex flex-col gap-1.5 rounded-2xl bg-inset px-4 py-3 short:py-2.5">
-      <span className="text-compact font-medium text-text-2">Summaries</span>
+      <span className="text-compact font-medium text-text-2">Summaries this month</span>
       <span className="text-text">
         <span className="font-display text-2xl leading-none font-semibold">
           {hoursAndMinutes(left)}
@@ -292,7 +325,11 @@ function SummaryTile({ account }: { account: CloudAccount }) {
           style={{ width: `${total > 0 ? Math.min(100, (left / total) * 100) : 0}%` }}
         />
       </div>
-      {reset && <span className="text-compact text-text-2">Resets on {reset}</span>}
+      {(reset || share) && (
+        <span className="text-compact text-text-2">
+          {[reset && `Resets on ${reset}.`, share].filter(Boolean).join(" ")}
+        </span>
+      )}
     </div>
   )
 }

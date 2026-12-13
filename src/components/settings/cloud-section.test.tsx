@@ -250,6 +250,21 @@ describe("invites", () => {
     expect(button("Accept")).toBeUndefined()
   })
 
+  it("says why an accept failed inside the invites card while the invite is still there", async () => {
+    rust.change = {
+      kind: "internal",
+      message: "Hark Cloud had a problem. Try again.",
+      resets_at: null,
+    }
+    await signedIn(freeAccount({ invites: [INVITE] }))
+    rust.account = freeAccount({ invites: [INVITE] })
+    await act(async () => button("Accept")!.click())
+    await flush()
+    const card = host.querySelector('[role="alert"]')!.closest("section")!
+    expect(card.textContent).toContain("Hark Cloud had a problem. Try again.")
+    expect(card.textContent).toContain("Hope Hall invited you")
+  })
+
   it("leaves out a role this version of Hark doesn't know", async () => {
     await signedIn(freeAccount({ invites: [{ ...INVITE, role: "other" }] }))
     expect(text()).toContain("Hope Hall invited you")
@@ -264,7 +279,8 @@ describe("a church plan", () => {
     expect(text()).toContain("Plan")
     expect(text()).toContain("10h 20m")
     expect(text()).toContain("left of 13h")
-    expect(text()).toContain("Resets on Tue 12 Jan 2027")
+    expect(text()).toContain("Summaries this month")
+    expect(text()).toContain("Resets on Tue 12 Jan 2027. Shared by everyone in Grace Chapel.")
     expect(text()).not.toContain("Free")
     expect(text()).not.toContain("Payment due")
   })
@@ -366,6 +382,17 @@ describe("the church picker", () => {
     await flush()
     expect(rust.calls).toContain(`cloud_switch_church ${JSON.stringify({ churchId: OTHER.id })}`)
     expect(text()).toContain("Hope Hall · ama@example.com, operator")
+  })
+
+  it("says why a switch failed inside the picker card", async () => {
+    rust.change = { kind: "not_found", message: "You're no longer in Hope Hall.", resets_at: null }
+    await signedIn(accountOf({ churches: [GRACE, OTHER] }))
+    const radios = [...host.querySelectorAll('[role="radio"]')] as HTMLElement[]
+    await act(async () => radios[1].click())
+    await flush()
+    const card = host.querySelector('[role="alert"]')!.closest("section")!
+    expect(card.textContent).toContain("You're no longer in Hope Hall.")
+    expect(card.querySelector('[role="radiogroup"]')).not.toBeNull()
   })
 })
 
