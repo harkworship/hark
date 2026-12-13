@@ -33,6 +33,15 @@ pub fn run() {
     let builder = builder.menu(quit::menu);
     builder
         .on_menu_event(quit::on_menu_event)
+        // The main window starts hidden and shows once the loader page has
+        // loaded. Shown at once, WebView2 flashed its own dark surface before
+        // the page's first paint. The app's code loads after this point, so
+        // it comes quickly. Setup shows it anyway after a few seconds.
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                show_main(&webview.window());
+            }
+        })
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(tauri_plugin_log::log::LevelFilter::Info)
@@ -149,6 +158,13 @@ pub fn run() {
             use tauri::Manager;
 
             commands::window_mode::paint_main_window(app.handle());
+            if let Some(main) = app.get_webview_window("main") {
+                let main = main.as_ref().window();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    show_main(&main);
+                });
+            }
             memstats::spawn();
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
@@ -371,5 +387,16 @@ fn load_semantic(
             state::lock_or_recover(&managed_pipeline).set_semantic(detector);
         }
         Err(e) => log::warn!("Failed to load verse embeddings: {e}"),
+    }
+}
+
+/// Show the main window if it is still hidden. Called once the loader page
+/// has loaded, and from a timer in case that never comes.
+fn show_main(window: &tauri::Window) {
+    if window.is_visible().unwrap_or(true) {
+        return;
+    }
+    if let Err(e) = window.show() {
+        log::warn!("Could not show the main window: {e}");
     }
 }
