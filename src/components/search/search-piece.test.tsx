@@ -111,9 +111,9 @@ describe("Search piece", () => {
   })
 
   it.each([
+    ["Browse slides", "Slides"],
     ["Browse songs", "Songs"],
     ["Browse media", "Media"],
-    ["Browse slides", "Slides"],
   ])("%s opens the library window on that tab", async (item, tab) => {
     await more(item)
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
@@ -124,11 +124,13 @@ describe("Search piece", () => {
     expect(piece().querySelector('[data-slot="search-library"]')).toBeNull()
   })
 
-  it("opens the library window on the last tab from Library", async () => {
+  it("opens the library window on Slides from Library, like its key", async () => {
     await more("Browse media")
     act(() => library.close())
     await more(`Library${MOD}L`)
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
-    expect(dialog.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Media")
+    const tabs = [...dialog.querySelectorAll('[role="radio"]')].map((t) => t.textContent)
+    expect(tabs).toEqual(["Slides", "Songs", "Media"])
+    expect(dialog.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Slides")
   })
 })

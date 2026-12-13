@@ -10,7 +10,7 @@ export interface LibraryState {
   tab: LibraryTab
 }
 
-const INITIAL: LibraryState = { open: false, tab: "songs" }
+const INITIAL: LibraryState = { open: false, tab: "slides" }
 
 let state: LibraryState = INITIAL
 const listeners = new Set<() => void>()
@@ -21,7 +21,7 @@ function set(next: Partial<LibraryState>) {
 }
 
 /**
- * The Library window, opened with ⌘L or from the Search piece's More. One
+ * The Library window, opened on Slides with ⌘L or from the Search piece's More. One
  * tab at a time drives the shared song search, so the window and a tall
  * Search piece share the tab.
  */

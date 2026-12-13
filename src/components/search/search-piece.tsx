@@ -46,10 +46,14 @@ export function SearchPiece() {
               Choose a Bible verse
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => library.open()}>
+            <DropdownMenuItem onSelect={() => library.open("slides")}>
               <LibraryIcon />
               Library
               <kbd className="ml-auto font-sans text-xs text-text-3">{libraryKey}</kbd>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => library.open("slides")}>
+              <PresentationIcon />
+              Browse slides
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => library.open("songs")}>
               <MusicIcon />
@@ -58,10 +62,6 @@ export function SearchPiece() {
             <DropdownMenuItem onSelect={() => library.open("media")}>
               <ImageIcon />
               Browse media
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => library.open("slides")}>
-              <PresentationIcon />
-              Browse slides
             </DropdownMenuItem>
           </>
         }
