@@ -73,6 +73,7 @@ pub fn run() {
         .manage(Mutex::new(commands::live_output::StageDataState::default()))
         .manage(commands::detection::MeaningSearch::new())
         .manage(commands::whisper_model::ModelJobs::default())
+        .manage(commands::packs::Packs::default())
         .invoke_handler(route_bible_switch(tauri::generate_handler![
             commands::saved_data::check_saved_file,
             commands::saved_data::keep_saved_copy,
@@ -86,6 +87,10 @@ pub fn run() {
             commands::bible::search_verses,
             commands::bible::get_translation_verses_for_search,
             commands::bible::get_cross_references,
+            commands::packs::pack_catalogue,
+            commands::packs::add_bible,
+            commands::packs::remove_bible,
+            commands::packs::add_hymnal,
             commands::bible::get_active_translation,
             commands::songs::list_hymnals,
             commands::songs::list_songs,

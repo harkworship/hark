@@ -11,7 +11,8 @@ use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 use tauri::{Manager, Runtime, State};
 
 use crate::state::{
-    bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation, AppState,
+    bible_change, bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation,
+    AppState,
 };
 use hark_bible::{Book, CrossReference, Translation, Verse};
 
@@ -113,9 +114,11 @@ pub fn set_active_translation<R: Runtime>(invoke: Invoke<R>) -> bool {
     match receive_switch(message.payload()) {
         Ok(switch) => {
             let app = message.webview().app_handle().clone();
+            // Off the async workers, since it may wait for a Bible being removed.
             resolver.respond_async(async move {
-                let state = app.state::<Mutex<AppState>>();
-                switch.finish(&state).map_err(InvokeError::from)
+                off_workers(move || switch.finish(&app.state::<Mutex<AppState>>()))
+                    .await
+                    .map_err(InvokeError::from)
             });
         }
         Err(err) => resolver.reject(err),
@@ -147,12 +150,14 @@ pub(crate) fn receive_switch(args: &InvokeBody) -> Result<Switch, String> {
 
 impl Switch {
     /// Check the ID against the database without holding `AppState`, then
-    /// set it if no newer switch came in meanwhile.
+    /// set it if no newer switch came in meanwhile. A Bible being removed is
+    /// either gone before the check or stays until the switch is in.
     pub(crate) fn finish(self, state: &Mutex<AppState>) -> Result<ActiveTranslation, String> {
         let Self {
             revision,
             translation_id,
         } = self;
+        let _change = bible_change();
         // No database yet means nothing to check against.
         if let Ok(db) = bible_db(state) {
             let translations = db.list_translations().map_err(|e| e.to_string())?;

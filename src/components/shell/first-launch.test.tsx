@@ -681,6 +681,7 @@ describe("first launch setup", () => {
         language: "en",
         is_copyrighted: false,
         is_downloaded: true,
+        built_in: true,
       },
       {
         id: 2,
@@ -689,6 +690,7 @@ describe("first launch setup", () => {
         language: "en",
         is_copyrighted: true,
         is_downloaded: true,
+        built_in: true,
       },
       {
         id: 3,
@@ -697,6 +699,7 @@ describe("first launch setup", () => {
         language: "en",
         is_copyrighted: true,
         is_downloaded: false,
+        built_in: true,
       },
     ]
     const hymnal = (

@@ -47,6 +47,17 @@ pub fn number_switch() -> u64 {
     SWITCHES.fetch_add(1, Ordering::SeqCst) + 1
 }
 
+/// Held while a Bible switch checks its ID and goes in, and while an added
+/// Bible is removed, so a switch can't put in force a Bible that is being
+/// deleted. Take it before `AppState`, never while holding `AppState`, and
+/// only off the async workers: a removal holds it for as long as the delete.
+static BIBLE_CHANGE: Mutex<()> = Mutex::new(());
+
+/// Wait for any Bible switch or removal in progress, and hold off new ones.
+pub fn bible_change() -> MutexGuard<'static, ()> {
+    lock_or_recover(&BIBLE_CHANGE)
+}
+
 /// The active translation and the number of the switch that set it. The
 /// webview gets this with every reply or event that can change its picker, and
 /// applies it only when the revision is newer than the last one it applied, so

@@ -184,6 +184,7 @@ describe("handleDetections", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],
@@ -344,6 +345,7 @@ describe("handleDetections", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],
@@ -883,6 +885,7 @@ describe("reading mode", () => {
       language: "en",
       is_copyrighted: false,
       is_downloaded: true,
+      built_in: true,
     })
     useBibleStore.setState({
       translations: [translation(1, "KJV"), translation(3, "NIV")],

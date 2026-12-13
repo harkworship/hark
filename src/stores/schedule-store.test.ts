@@ -27,6 +27,7 @@ import {
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "./broadcast-store"
+import { useBibleStore } from "./bible-store"
 import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -481,6 +482,22 @@ describe("scripture passages", () => {
     expect(items[0].kind).toBe("scripture")
     expect((items[0] as ScriptureScheduleItem).verses.map((x) => x.verse)).toEqual([16, 17, 18])
     expect((items[0] as ScriptureScheduleItem).reference).toBe("John 3:16–18")
+  })
+
+  it("keeps the translation's abbreviation with a passage, for after its Bible is removed", () => {
+    const bsb = {
+      id: 1001,
+      abbreviation: "BSB",
+      title: "Berean Standard",
+      language: "en",
+      is_copyrighted: false,
+      is_downloaded: true,
+      built_in: false,
+    }
+    useBibleStore.setState({ translations: [bsb], activeTranslationId: 1001 })
+    useScheduleStore.getState().addScripture([{ ...v(16), translation_id: 1001 }], "John 3:16")
+    expect((useScheduleStore.getState().items[0] as ScriptureScheduleItem).translation).toBe("BSB")
+    useBibleStore.setState({ translations: [] })
   })
 
   it("dedups a passage added with the same range twice", () => {

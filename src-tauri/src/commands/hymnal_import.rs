@@ -691,7 +691,68 @@ fn parse_hark_json_full(
 ) -> Result<(HymnalMeta, Vec<NewSong>, Vec<String>), String> {
     let doc: HarkHymnalJson =
         serde_json::from_str(text).map_err(|e| format!("invalid Hark hymnal JSON: {e}"))?;
+    hymnal_from_doc(doc)
+}
 
+/// One hymnal in a downloaded hymnal pack: a Hark hymnal plus the slug it
+/// keeps on every computer, so Hark can tell it is already there.
+#[derive(Deserialize)]
+struct PackHymnalJson {
+    slug: String,
+    #[serde(flatten)]
+    hymnal: HarkHymnalJson,
+}
+
+#[derive(Deserialize)]
+struct HymnalPackJson {
+    format: u32,
+    hymnals: Vec<PackHymnalJson>,
+}
+
+/// A hymnal from a pack, ready to write.
+#[derive(Debug)]
+pub struct PackHymnal {
+    pub slug: String,
+    pub meta: HymnalMeta,
+    pub songs: Vec<NewSong>,
+}
+
+/// The hymnals in a pack's `pack.json`. Each slug must be `id` or start with
+/// `id-`, so a pack can only ever add its own hymnals. A song that won't parse
+/// fails the whole pack: the file is ours and was checked when it was built.
+pub fn parse_hymnal_pack(json: &[u8], id: &str) -> Result<Vec<PackHymnal>, String> {
+    let damaged = || "The hymnal's file is damaged. Try again later.".to_string();
+    let pack: HymnalPackJson = serde_json::from_slice(json).map_err(|_| damaged())?;
+    if pack.format != 1 {
+        return Err("Update Hark to add this hymnal.".into());
+    }
+    if pack.hymnals.is_empty() {
+        return Err(damaged());
+    }
+    pack.hymnals
+        .into_iter()
+        .map(|h| {
+            let own = h.slug == id || h.slug.strip_prefix(id).is_some_and(|r| r.starts_with('-'));
+            if !own {
+                return Err(damaged());
+            }
+            let (meta, songs, errors) = hymnal_from_doc(h.hymnal).map_err(|_| damaged())?;
+            if !errors.is_empty() || songs.is_empty() {
+                return Err(damaged());
+            }
+            Ok(PackHymnal {
+                slug: h.slug,
+                meta,
+                songs,
+            })
+        })
+        .collect()
+}
+
+/// Check and tidy one parsed Hark hymnal.
+fn hymnal_from_doc(
+    doc: HarkHymnalJson,
+) -> Result<(HymnalMeta, Vec<NewSong>, Vec<String>), String> {
     if doc.name.trim().is_empty() {
         return Err("hymnal \"name\" must not be empty".to_string());
     }
@@ -1768,5 +1829,39 @@ mod tests {
         let song = parse_openlyrics(xml).unwrap();
         assert_eq!(song.sections.len(), 1);
         assert_eq!(song.sections[0].label, "Verse 1");
+    }
+
+    #[test]
+    fn a_hymnal_pack_reads_every_hymnal_in_it() {
+        let song = r#"{"number":1,"title":"Praise","sections":[{"kind":"verse","label":"1","text":"Praise him"}]}"#;
+        let pack = format!(
+            r#"{{"format":1,"hymnals":[
+                {{"slug":"pcg-twi","name":"Presbyterian Hymnal (Twi)","language":"tw","family":"pcg","songs":[{song}]}},
+                {{"slug":"pcg","name":"Presbyterian Hymnal","language":"en","family":"pcg","songs":[{song}]}}
+            ]}}"#
+        );
+        let hymnals = parse_hymnal_pack(pack.as_bytes(), "pcg").unwrap();
+        assert_eq!(hymnals.iter().map(|h| h.slug.as_str()).collect::<Vec<_>>(), ["pcg-twi", "pcg"]);
+        assert_eq!(hymnals[0].meta.language, "tw");
+        assert_eq!(hymnals[1].meta.family.as_deref(), Some("pcg"));
+        assert_eq!(hymnals[1].songs.len(), 1);
+    }
+
+    #[test]
+    fn a_hymnal_pack_refuses_what_it_cant_trust() {
+        let one = |slug: &str, songs: &str| {
+            format!(r#"{{"format":1,"hymnals":[{{"slug":"{slug}","name":"Book","language":"en","songs":[{songs}]}}]}}"#)
+        };
+        let song = r#"{"number":1,"title":"Praise","sections":[{"kind":"verse","label":"1","text":"Praise him"}]}"#;
+        assert!(parse_hymnal_pack(one("nch", song).as_bytes(), "nch").is_ok());
+        // Another book's slug, a book with no hymns, a newer format, junk.
+        assert!(parse_hymnal_pack(one("sda", song).as_bytes(), "nch").is_err());
+        assert!(parse_hymnal_pack(one("nchx", song).as_bytes(), "nch").is_err());
+        assert!(parse_hymnal_pack(one("nch", "").as_bytes(), "nch").is_err());
+        assert!(parse_hymnal_pack(br#"{"format":2,"hymnals":[]}"#, "nch")
+            .unwrap_err()
+            .contains("Update Hark"));
+        assert!(parse_hymnal_pack(br#"{"format":1,"hymnals":[]}"#, "nch").is_err());
+        assert!(parse_hymnal_pack(b"<html>", "nch").is_err());
     }
 }

@@ -1,4 +1,4 @@
-use crate::db::BibleDb;
+use crate::db::{translation_schema, verse_schema, BibleDb, USER_DB_SCHEMA};
 use crate::error::BibleError;
 use crate::models::{Book, SearchVerse, Translation, Verse};
 
@@ -6,10 +6,11 @@ impl BibleDb {
     /// Look up a verse by its primary key, `verses.id`.
     pub fn get_verse_by_id(&self, id: i64) -> Result<Option<Verse>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let schema = verse_schema(id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
-             FROM verses WHERE id = ?1",
-        )?;
+             FROM {schema}.verses WHERE id = ?1",
+        ))?;
         let mut rows = stmt.query_map(rusqlite::params![id], |row: &rusqlite::Row| {
             Ok(Verse {
                 id: row.get(0)?,
@@ -35,12 +36,13 @@ impl BibleDb {
     /// in the Bible the operator is using.
     pub fn same_verse_in(&self, id: i64, translation_id: i64) -> Result<Option<Verse>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let (from, to) = (verse_schema(id), translation_schema(translation_id));
+        let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
-             FROM verses hit \
-             JOIN verses v ON v.book_number = hit.book_number AND v.chapter = hit.chapter AND v.verse = hit.verse \
+             FROM {from}.verses hit \
+             JOIN {to}.verses v ON v.book_number = hit.book_number AND v.chapter = hit.chapter AND v.verse = hit.verse \
              WHERE hit.id = ?1 AND v.translation_id = ?2",
-        )?;
+        ))?;
         let mut rows = stmt.query_map(
             rusqlite::params![id, translation_id],
             |row: &rusqlite::Row| {
@@ -70,11 +72,12 @@ impl BibleDb {
         verse: i32,
     ) -> Result<Option<Verse>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let schema = translation_schema(translation_id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
-             FROM verses \
+             FROM {schema}.verses \
              WHERE translation_id = ?1 AND book_number = ?2 AND chapter = ?3 AND verse = ?4",
-        )?;
+        ))?;
         let mut rows = stmt.query_map(
             rusqlite::params![translation_id, book_number, chapter, verse],
             |row: &rusqlite::Row| {
@@ -103,12 +106,13 @@ impl BibleDb {
         chapter: i32,
     ) -> Result<Vec<Verse>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let schema = translation_schema(translation_id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
-             FROM verses \
+             FROM {schema}.verses \
              WHERE translation_id = ?1 AND book_number = ?2 AND chapter = ?3 \
              ORDER BY verse",
-        )?;
+        ))?;
         let rows = stmt.query_map(
             rusqlite::params![translation_id, book_number, chapter],
             |row: &rusqlite::Row| {
@@ -136,13 +140,14 @@ impl BibleDb {
         verse_end: i32,
     ) -> Result<Vec<Verse>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let schema = translation_schema(translation_id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT id, translation_id, book_number, book_name, book_abbreviation, chapter, verse, text \
-             FROM verses \
+             FROM {schema}.verses \
              WHERE translation_id = ?1 AND book_number = ?2 AND chapter = ?3 \
                AND verse >= ?4 AND verse <= ?5 \
              ORDER BY verse",
-        )?;
+        ))?;
         let rows = stmt.query_map(
             rusqlite::params![translation_id, book_number, chapter, verse_start, verse_end],
             |row: &rusqlite::Row| {
@@ -167,12 +172,13 @@ impl BibleDb {
         translation_id: i64,
     ) -> Result<Vec<SearchVerse>, BibleError> {
         let conn = self.long_conn();
-        let mut stmt = conn.prepare(
+        let schema = translation_schema(translation_id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT book_number, book_name, chapter, verse, text \
-             FROM verses \
+             FROM {schema}.verses \
              WHERE translation_id = ?1 \
              ORDER BY book_number, chapter, verse",
-        )?;
+        ))?;
         let rows = stmt.query_map([translation_id], |row: &rusqlite::Row| {
             Ok(SearchVerse {
                 book_number: row.get(0)?,
@@ -185,12 +191,17 @@ impl BibleDb {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The Bibles that came with Hark, then the ones the operator added.
     pub fn list_translations(&self) -> Result<Vec<Translation>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
-            "SELECT id, abbreviation, title, language, is_copyrighted, is_downloaded \
-             FROM translations",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, abbreviation, title, language, is_copyrighted, is_downloaded, 1 \
+             FROM main.translations \
+             UNION ALL \
+             SELECT id, abbreviation, title, language, is_copyrighted, is_downloaded, 0 \
+             FROM {USER_DB_SCHEMA}.translations \
+             ORDER BY 1",
+        ))?;
         let rows = stmt.query_map([], |row: &rusqlite::Row| {
             Ok(Translation {
                 id: row.get(0)?,
@@ -199,6 +210,7 @@ impl BibleDb {
                 language: row.get(3)?,
                 is_copyrighted: row.get(4)?,
                 is_downloaded: row.get(5)?,
+                built_in: row.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -206,14 +218,15 @@ impl BibleDb {
 
     pub fn list_books(&self, translation_id: i64) -> Result<Vec<Book>, BibleError> {
         let conn = self.point_conn();
-        let mut stmt = conn.prepare(
+        let schema = translation_schema(translation_id);
+        let mut stmt = conn.prepare(&format!(
             "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
-                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
+                    (SELECT COALESCE(MAX(v.chapter), 0) FROM {schema}.verses v \
                      WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
-             FROM books b \
+             FROM {schema}.books b \
              WHERE b.translation_id = ?1 \
              ORDER BY b.book_number",
-        )?;
+        ))?;
         let rows = stmt.query_map(rusqlite::params![translation_id], |row: &rusqlite::Row| {
             Ok(Book {
                 id: row.get(0)?,

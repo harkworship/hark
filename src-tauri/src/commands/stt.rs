@@ -1959,6 +1959,7 @@ fn apply_translation_switch(
     revision: u64,
     abbrev: &str,
 ) -> Option<ActiveTranslation> {
+    let _change = crate::state::bible_change();
     let db = lock_or_recover(state).bible_db.clone()?;
     let id = db
         .list_translations()

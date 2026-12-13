@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::db::BibleDb;
+use crate::db::{translation_schema, BibleDb};
 use crate::error::BibleError;
 use crate::models::{Book, Verse};
 
@@ -644,10 +644,11 @@ impl BibleDb {
     ) -> Result<Vec<Verse>, BibleError> {
         let conn = self.long_conn();
         let order = if worth_ranking(query) { "ORDER BY fts.rank " } else { "" };
+        let schema = translation_schema(translation_id);
         let mut stmt = conn.prepare(&format!(
             "SELECT v.id, v.translation_id, v.book_number, v.book_name, v.book_abbreviation, v.chapter, v.verse, v.text \
-             FROM verses_fts fts \
-             JOIN verses v ON v.rowid = fts.rowid \
+             FROM {schema}.verses_fts fts \
+             JOIN {schema}.verses v ON v.rowid = fts.rowid \
              WHERE fts.text MATCH ?1 AND v.translation_id = ?2 \
              {order}LIMIT ?3"
         ))?;

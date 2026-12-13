@@ -66,16 +66,23 @@ export function askForBible(translationId: number): Promise<ActiveTranslation> {
   return invoke<ActiveTranslation>("set_active_translation", { translationId })
 }
 
-/** Load persisted activeTranslationId from disk into Zustand, then sync to Rust backend. */
+/**
+ * Switch to the saved Bible, and take it once Rust has it. A saved Bible that
+ * has since been removed, or whose file did not open this time, is refused,
+ * so Hark stays on the one Rust has.
+ */
 export async function hydrateBibleStore(): Promise<void> {
   const store = await openStore("bible.json")
   const value = await store.get<number>("activeTranslationId")
-  if (typeof value === "number") {
-    useBibleStore.getState().setActiveTranslation(value)
+  const saved = typeof value === "number" ? value : useBibleStore.getState().activeTranslationId
+  let active: ActiveTranslation
+  try {
+    active = await askForBible(saved)
+  } catch (e) {
+    console.warn(`[bible] Saved Bible ${saved} is not here, keeping the current one`, e)
+    active = await askForBible(await invoke<number>("get_active_translation"))
   }
-  useBibleStore
-    .getState()
-    .followTranslation(await askForBible(useBibleStore.getState().activeTranslationId))
+  useBibleStore.getState().followTranslation(active)
 }
 
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */

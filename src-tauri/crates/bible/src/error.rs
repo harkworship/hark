@@ -14,4 +14,8 @@ pub enum BibleError {
 
     #[error("internal error: {0}")]
     Internal(String),
+
+    /// Why Hark turned something down, in words for the operator.
+    #[error("{0}")]
+    Refused(String),
 }

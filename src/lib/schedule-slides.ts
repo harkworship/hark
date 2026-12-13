@@ -48,7 +48,7 @@ export function slidesForItem(
 ): ScheduleSlide[] {
   if (item.kind === "scripture") {
     // Label the words with the translation they are in.
-    const tr = translationAbbrev(item.verses[0]?.translation_id)
+    const tr = translationAbbrev(item.verses[0]?.translation_id, item.translation)
     const withTr = (ref: string) => (tr ? `${ref} (${tr})` : ref)
 
     // With no theme context or an empty passage, the whole passage is one slide.
