@@ -20,11 +20,12 @@ vi.mock("@/lib/boot", () => ({
 }))
 
 describe("main", () => {
-  it("starts the file drop guard before boot waits on anything", async () => {
+  it("starts the file drop guard at once and boot after the loader has painted", async () => {
     vi.stubEnv("DEV", false)
     document.body.innerHTML = '<div id="root"></div>'
     await import("./main")
+    expect(order).toEqual(["guard"])
 
-    expect(order).toEqual(["guard", "boot"])
+    await vi.waitFor(() => expect(order).toEqual(["guard", "boot"]))
   })
 })

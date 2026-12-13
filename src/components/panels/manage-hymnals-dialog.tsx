@@ -17,6 +17,7 @@ import { useSongStore } from "@/stores/song-store"
 import { useSongs } from "@/hooks/use-songs"
 import type { HymnalInfo } from "@/types"
 import { forgetSongs } from "@/search/data"
+import { Loader } from "@/components/ui/loader"
 
 interface ImportResult {
   slug: string
@@ -346,6 +347,13 @@ function ImportActionsBar({
         >
           Text folder
         </Button>
+        {/* The name prompt closes when the import starts, so the wait shows here. */}
+        {busy && (
+          <span role="status" className="flex items-center gap-2 text-xs text-text-2">
+            <Loader />
+            Importing…
+          </span>
+        )}
       </div>
 
       {/* Some formats need a name before they import. */}

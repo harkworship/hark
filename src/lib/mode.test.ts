@@ -3,6 +3,9 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { describe, expect, it, vi } from "vitest"
 
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn(() => Promise.resolve()) }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
@@ -28,6 +31,17 @@ describe("mode", () => {
     toggleMode()
     expect(document.documentElement.dataset.mode).toBe("light")
     expect(localStorage.getItem("hark.mode")).toBe("light")
+  })
+
+  it("leaves Rust a copy so the window opens in the same colour next time", async () => {
+    localStorage.setItem("hark.mode", "booth")
+    vi.resetModules()
+    invoke.mockClear()
+    const { applyMode, toggleMode } = await import("./mode")
+    applyMode()
+    expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: true })
+    toggleMode()
+    expect(invoke).toHaveBeenLastCalledWith("remember_window_mode", { booth: false })
   })
 
   it("re-renders a component that reads it", async () => {

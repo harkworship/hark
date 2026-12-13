@@ -36,6 +36,7 @@ import { search, useSearch } from "@/search/store"
 import { askForBible, useBibleStore } from "@/stores/bible-store"
 import type { Book, Verse } from "@/types"
 import { Choice, Hints } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const BOOK_COLS = 7
 const NUMBER_COLS = 15
@@ -53,7 +54,13 @@ export function BiblePicker() {
       >
         {/* The title stays up while the books load, so the dialog is always named. */}
         <PickerHead />
-        <Suspense fallback={<div className="h-[580px]" />}>
+        <Suspense
+          fallback={
+            <div className="grid h-[580px] place-items-center text-text-2">
+              <Loader size={24} label="Opening the Bible" />
+            </div>
+          }
+        >
           <PickerBody />
         </Suspense>
       </DialogContent>
@@ -558,7 +565,14 @@ function Unread({ text, onRetry }: { text: string; onRetry: () => Promise<unknow
           void Promise.resolve(onRetry()).finally(() => setTrying(false))
         }}
       >
-        {trying ? "Trying…" : "Try again"}
+        {trying ? (
+          <>
+            <Loader />
+            Trying…
+          </>
+        ) : (
+          "Try again"
+        )}
       </Button>
     </div>
   )
@@ -705,7 +719,13 @@ function ChaptersGrid({
         ))}
       </div>
       <div className={previewDock}>
-        <Suspense fallback={<div className="h-32 rounded-card bg-inset" />}>
+        <Suspense
+          fallback={
+            <div className="grid h-32 place-items-center rounded-card bg-inset text-text-2">
+              <Loader size={24} />
+            </div>
+          }
+        >
           <ChapterPreview
             book={book}
             chapter={at + 1}

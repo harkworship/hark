@@ -1,8 +1,5 @@
-import { createRoot } from "react-dom/client"
-
 import "./index.css"
 import { startFileDropGuard } from "@/engine/file-drop"
-import { boot } from "@/lib/boot"
 import { applyMode } from "@/lib/mode"
 
 applyMode()
@@ -31,6 +28,22 @@ if (import.meta.env.DEV) {
   })
 }
 
-const root = createRoot(document.getElementById("root")!)
-
-void boot(root)
+// The app's code loads after the loader has painted once. Its first run can
+// hold the page for a second or more on a cold Windows launch, and the logo
+// only fades in during that time if a frame landed before it. The timer covers
+// a window that starts hidden, where animation frames never come.
+let started = false
+function start() {
+  if (started) return
+  started = true
+  Promise.all([import("react-dom/client"), import("@/lib/boot")])
+    .then(([{ createRoot }, { boot }]) => boot(createRoot(document.getElementById("root")!)))
+    .catch((e: unknown) => {
+      // Only a damaged install gets here. Say so instead of loading forever.
+      console.error("[startup] the app did not load", e)
+      const line = document.querySelector("#boot p")
+      if (line) line.textContent = "Hark did not start. Close it and open it again."
+    })
+}
+requestAnimationFrame(() => setTimeout(start))
+setTimeout(start, 100)

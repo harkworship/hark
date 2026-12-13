@@ -1,11 +1,5 @@
 import { useId, useRef, useState } from "react"
-import {
-  DownloadIcon,
-  LoaderCircleIcon,
-  MonitorUpIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-} from "lucide-react"
+import { DownloadIcon, MonitorUpIcon, RefreshCwIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
@@ -19,6 +13,7 @@ import {
   useSermonSummaryStore,
 } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { Loader } from "@/components/ui/loader"
 
 /**
  * What was typed in the editor before the piece unmounted, as on a desk
@@ -317,9 +312,7 @@ export function SummaryPiece() {
           </h2>
           <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
           <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
-            {updating && (
-              <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin" />
-            )}
+            {updating && <Loader />}
             <span className="truncate">
               <StatusText
                 enabled={sermon.enabled}

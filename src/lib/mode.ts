@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { invoke } from "@tauri-apps/api/core"
 
 /**
  * Light (grey canvas) or Booth (dark canvas for dim rooms). Cards stay black
@@ -23,6 +24,11 @@ let mode: Mode = read()
 
 function paint() {
   document.documentElement.dataset.mode = mode
+  // Rust can't read this page's storage, so it keeps a copy to colour the
+  // window before it first paints on the next start. It writes only on change.
+  invoke("remember_window_mode", { booth: mode === "booth" }).catch((e: unknown) => {
+    console.warn("[mode] the window colour for the next start was not saved", e)
+  })
 }
 
 /** Call once at startup, in case the boot script could not run. */

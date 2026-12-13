@@ -10,6 +10,7 @@ import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { ndiErrorText } from "@/lib/ndi-status"
 import { Card, CardHead, Choice, Field } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const SIZES: [NdiResolution, string][] = [
   ["r720p", "HD (720p)"],
@@ -69,6 +70,7 @@ export function NdiStatusLine({ id, compact = false }: { id: NdiOutputId; compac
           on ? "bg-action" : unknown || error ? "bg-warning" : "bg-text-3",
         )}
       />
+      {!unknown && !stopping && !on && cfg.enabled && busy && <Loader />}
       <span className="truncate">
         {unknown
           ? "May still be on"

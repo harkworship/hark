@@ -9,6 +9,7 @@ import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { cn } from "@/lib/utils"
 import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import { Card, CardHead, Choice, Field, SectionHead } from "./parts"
+import { Loader } from "@/components/ui/loader"
 
 const SIZES: [NdiResolution, string][] = [
   ["r720p", "HD (720p)"],
@@ -111,7 +112,8 @@ export function VideoSection() {
               : {error}
             </p>
           ) : (
-            <p className="text-compact text-text-2">
+            <p className="flex items-center gap-2 text-compact text-text-2">
+              {!unknown && !on && feed.enabled && <Loader />}
               {unknown
                 ? "Hark couldn't read whether the feed is sending."
                 : on
