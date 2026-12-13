@@ -107,7 +107,7 @@ describe("Pick from slide", () => {
     expect(pickButton()).toBeUndefined()
   })
 
-  it("reads the slide where there is no eyedropper, and says so on a miss", () => {
+  it("reads the slide, and says so on a miss", () => {
     const sample = vi.fn((x: number) => (x > 0 ? "#38d6ff" : null))
     stop = setSlideSampler(sample)
     const onChange = vi.fn()
@@ -126,6 +126,30 @@ describe("Pick from slide", () => {
     press(overlay()!)
     expect(onChange).toHaveBeenCalledWith("#38d6ff", true)
     expect(overlay()).toBeNull()
+  })
+
+  it("reads the slide even where the webview has an EyeDropper", () => {
+    // WebView2 has one, but it cancels as soon as it opens.
+    const open = vi.fn(() => Promise.reject(new DOMException("canceled", "AbortError")))
+    vi.stubGlobal(
+      "EyeDropper",
+      class {
+        open = open
+      },
+    )
+    try {
+      stop = setSlideSampler(() => "#38d6ff")
+      const onChange = vi.fn()
+      act(() =>
+        root.render(<ColourPicker value="#000000" onChange={onChange} documentColours={[]} />),
+      )
+      act(() => pickButton()!.click())
+      expect(open).not.toHaveBeenCalled()
+      press(overlay()!)
+      expect(onChange).toHaveBeenCalledWith("#38d6ff", true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it("says so when the colour there can't be read", () => {

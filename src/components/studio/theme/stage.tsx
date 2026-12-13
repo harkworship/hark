@@ -235,8 +235,8 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const prime = () => {
         const t = onStage()
         if (!t) return
-        // Where Pick from slide reads this canvas itself, its photos must be readable.
-        ensureThemeImages(t, stageImages, redraw, "all", !("EyeDropper" in window))
+        // Pick from slide reads this canvas, so its photos must be readable.
+        ensureThemeImages(t, stageImages, redraw, "all", true)
         const now = themeFaces(t).join("|")
         if (now === faces) return
         faces = now

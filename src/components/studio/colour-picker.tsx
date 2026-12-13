@@ -1,8 +1,8 @@
 /**
  * The Studio colour picker: document and default swatches, a
  * saturation-brightness square, a hue strip and a hex field. Pick from slide
- * uses the webview's eyedropper where there is one, and else reads the
- * Studio's own slide.
+ * reads the Studio's own slide. WebView2 has an EyeDropper that cancels at
+ * once, and the other webviews have none, so the browser's own is never used.
  */
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { PipetteIcon, PlusIcon } from "lucide-react"
@@ -12,15 +12,6 @@ import { DEFAULT_SWATCHES, hexToHsv, hsvToHex, normalizeHex, type Hsv } from "./
 import { Section } from "./shell"
 import { canSampleSlide } from "./dropper"
 import { DropperOverlay } from "./dropper-overlay"
-
-interface EyeDropperLike {
-  open: () => Promise<{ sRGBHex: string }>
-}
-
-function eyeDropper(): (new () => EyeDropperLike) | null {
-  const w = window as unknown as { EyeDropper?: new () => EyeDropperLike }
-  return typeof w.EyeDropper === "function" ? w.EyeDropper : null
-}
 
 export function Swatch({
   colour,
@@ -72,8 +63,7 @@ export function ColourPicker({
   }
   const [mine, setMine] = useState<string[]>([])
   const [picking, setPicking] = useState(false)
-  const Dropper = eyeDropper()
-  const canPick = !!Dropper || canSampleSlide()
+  const canPick = canSampleSlide()
 
   const set = (next: Hsv, final: boolean) => {
     setHsv(next)
@@ -126,16 +116,7 @@ export function ColourPicker({
               variant="secondary"
               size="sm"
               aria-pressed={picking}
-              onClick={() => {
-                if (!Dropper) return setPicking(true)
-                void new Dropper()
-                  .open()
-                  .then((r) => {
-                    const hex = normalizeHex(r.sRGBHex)
-                    if (hex) pick(hex)
-                  })
-                  .catch(() => {})
-              }}
+              onClick={() => setPicking(true)}
             >
               <PipetteIcon />
               Pick from slide
