@@ -7,12 +7,12 @@ import { library, useLibrary, type LibraryTab } from "@/search/library"
 import { Choice } from "./parts"
 
 const TABS: { value: LibraryTab; label: string }[] = [
+  { value: "slides", label: "Slides" },
   { value: "songs", label: "Songs" },
   { value: "media", label: "Media" },
-  { value: "slides", label: "Slides" },
 ]
 
-/** The Library window: songs, media and slides to cue or add to the schedule. Opens with ⌘L. */
+/** The Library window: slides, songs and media to cue or add to the schedule. Opens with ⌘L. */
 export function LibraryWindow() {
   const { open } = useLibrary()
   return (
@@ -21,7 +21,7 @@ export function LibraryWindow() {
         <div className="flex shrink-0 flex-col gap-1 px-6 pt-5 pb-3">
           <DialogTitle className="font-display text-xl leading-[1.1]">Library</DialogTitle>
           <DialogDescription>
-            Songs, media and slides to cue or add to the schedule.
+            Slides, songs and media to cue or add to the schedule.
           </DialogDescription>
         </div>
         <LibraryView className="flex border-t border-hairline" />

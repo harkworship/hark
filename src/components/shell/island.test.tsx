@@ -187,13 +187,13 @@ describe("Island", () => {
     expect(right.className).toContain("empty:hidden")
   })
 
-  it("dims the workspace under the top bar while the card is open, without taking clicks", () => {
+  it("dims the whole window, top bar too, while the card is open, without taking clicks", () => {
     // The setup screens cover the window, dim included, until setup is done.
     act(() => useSettingsStore.setState({ setupDone: true }))
     const dim = page().querySelector('[data-slot="island-dim"]')!
     expect(dim.hasAttribute("data-open")).toBe(false)
     expect(dim.className).toContain("pointer-events-none")
-    expect(dim.className).toContain("top-20")
+    expect(dim.className).toContain("inset-0")
     act(() => island.hear(item("a", 1, { title: "John 3:16" })))
     expect(dim.hasAttribute("data-open")).toBe(true)
     // The open card is lifted off the black pieces.
