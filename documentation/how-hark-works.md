@@ -215,12 +215,13 @@ Settings opens over the live screen with a list of pages down the left. The sele
 
 - **Microphone.** Mic choice, a live meter with a target zone ("Speech should land here"), mic boost and Test mic. Fix mic on the island lands on a step-by-step version of this page.
 - **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it).
-- **Service keys.** The Deepgram key, and the Hark Cloud sign-in, its church and the summary time left. A rejected new key never knocks out the working one.
+- **Service keys.** The Deepgram key. A rejected new key never knocks out the working one.
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
 - **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.
 - **Bible version.** Installed Bibles and the one in use.
 - **Remote control.** The phone server switch, the relay switch for mobile data and guest Wi-Fi, a QR and 6-digit code with New code and Disconnect all, how many phones are connected by role, and what the preacher may do. Control pads and scripts sit in a row below with their own switch and the recent commands. See [remote-control.md](remote-control.md).
 - **Video feed.** NDI picture size, frame rate and background.
+- **Hark Cloud.** The Hark Cloud mark and name, then the sign-in, the plan, the church's summary time left this month, invites and which church this computer uses.
 - **Help.** Keyboard shortcuts and About.
 
 Smaller dialogs follow the same style: Manage hymnals, Countdown, the Deepgram key prompt, the six-step tour and the shortcuts overlay.

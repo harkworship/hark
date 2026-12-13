@@ -43,6 +43,7 @@ it("asks for a free Hark Cloud account, and signs in from the dialog", () => {
   expect(document.body.textContent).not.toContain("Sign in to Hark Cloud")
   act(() => useUiStore.getState().setKeyPrompt("cloud"))
   expect(document.body.textContent).toContain("need a free Hark Cloud account")
+  expect(document.querySelector('[role=dialog] [data-mark="hark-cloud"]')).not.toBeNull()
 
   act(() => button("Sign in")!.click())
   expect(rust.calls).toContain("cloud_sign_in")

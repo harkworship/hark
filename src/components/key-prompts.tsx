@@ -1,6 +1,6 @@
-import { CloudIcon } from "lucide-react"
 import { ApiKeyPrompt } from "@/components/ui/api-key-prompt"
 import { Button } from "@/components/ui/button"
+import { CloudTile } from "@/components/ui/marks"
 import {
   Dialog,
   DialogContent,
@@ -29,9 +29,7 @@ export function KeyPrompts() {
       <Dialog open={prompt === "cloud"} onOpenChange={close}>
         <DialogContent className="sm:max-w-[420px]" showCloseButton={false}>
           <DialogHeader>
-            <div className="mx-auto mb-3 flex size-14 items-center justify-center rounded-full bg-control text-text-3">
-              <CloudIcon className="size-6" strokeWidth={1.5} />
-            </div>
+            <CloudTile className="mx-auto mb-3" />
             <DialogTitle className="text-center">Sign in to Hark Cloud</DialogTitle>
             <DialogDescription className="text-center">
               Sermon summaries are written by Hark Cloud. They need a free Hark Cloud account.

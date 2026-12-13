@@ -7,7 +7,6 @@ import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/ser
 import { cn } from "@/lib/utils"
 import { keepFocus } from "@/engine/keymap"
 import { useSettingsStore } from "@/stores/settings-store"
-import { CloudCard } from "./cloud-card"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
@@ -32,7 +31,6 @@ export function KeysSection() {
         <KeyField service="deepgram" />
         <NoKeyYet service="deepgram" />
       </Card>
-      <CloudCard />
     </>
   )
 }

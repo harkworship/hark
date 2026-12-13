@@ -137,6 +137,7 @@ const NAV = [
   "Words on screen",
   "Remote control",
   "Video feed",
+  "Hark Cloud",
   "Service keys",
   "Shortcuts",
   "Help",

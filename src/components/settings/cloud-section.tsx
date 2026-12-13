@@ -1,7 +1,14 @@
 import { useEffect, type ReactNode } from "react"
-import { LoaderCircleIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  ArrowUpRightIcon,
+  LoaderCircleIcon,
+  LogOutIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { CloudTile } from "@/components/ui/marks"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   acceptInvite,
@@ -19,13 +26,13 @@ import {
   type CloudAccount,
   type CloudRole,
 } from "@/stores/cloud-store"
-import { Card } from "./parts"
+import { Card, CardHead, SECTION_TITLE } from "./parts"
 
 /** What a church is called when its owner has not named it. */
 const UNNAMED = "Your church"
 
 /** Hark Cloud: who is signed in, which church's plan this computer uses, and the summary time left. */
-export function CloudCard() {
+export function CloudSection() {
   const phase = useCloudStore((s) => s.phase)
   const email = useCloudStore((s) => s.email)
   const account = useCloudStore((s) => s.account)
@@ -40,49 +47,76 @@ export function CloudCard() {
   }, [])
 
   return (
-    <Card>
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-semibold text-text">Hark Cloud</h3>
-            {signedIn && <PlanBadge account={account} offline={offline && readError === null} />}
+    <>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-4 tight:gap-3">
+          <CloudTile className="tight:size-12" />
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2
+                id={SECTION_TITLE}
+                className="font-display text-[28px] leading-tight font-semibold text-text tight:text-2xl"
+              >
+                Hark Cloud
+              </h2>
+              {signedIn && <PlanBadge account={account} offline={offline && readError === null} />}
+            </div>
+            <p className="text-sm text-text-2">
+              {signedIn
+                ? whoLine(account, email)
+                : "Writes a short summary of the sermon as it goes. Free to start."}
+            </p>
           </div>
-          <p className="text-compact text-text-2">
-            {signedIn
-              ? whoLine(account, email)
-              : "Writes a short summary of the sermon as it goes. Free to start."}
-          </p>
         </div>
-        {phase === "signedOut" ? (
-          <Button onClick={() => void signIn()}>Sign in</Button>
-        ) : phase === "signingIn" ? (
-          <Button variant="outline" onClick={cancelSignIn}>
-            Cancel
-          </Button>
-        ) : signedIn ? (
+        {signedIn && (
           <Button variant="outline" onClick={() => void signOut()}>
+            <LogOutIcon aria-hidden />
             Sign out
           </Button>
-        ) : null}
+        )}
       </div>
-      {phase === "signingIn" ? (
+      {signedIn ? (
+        <SignedIn account={account} email={email} offline={offline} />
+      ) : phase === "unknown" ? (
+        <Status>Checking your sign-in.</Status>
+      ) : (
+        <SignIn signingIn={phase === "signingIn"} error={error} />
+      )}
+    </>
+  )
+}
+
+function SignIn({ signingIn, error }: { signingIn: boolean; error: string | null }) {
+  return (
+    <Card>
+      <CardHead
+        title="Sign in"
+        detail="Hark Cloud opens in your browser. You get 1 hour of summaries a month free, and a church plan shares more across the church."
+        aside={
+          signingIn ? (
+            <Button variant="outline" onClick={cancelSignIn}>
+              Cancel
+            </Button>
+          ) : (
+            <Button onClick={() => void signIn()}>
+              <ArrowUpRightIcon aria-hidden />
+              Sign in with browser
+            </Button>
+          )
+        }
+      />
+      {signingIn ? (
         <Status>
           <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
           Finish signing in in your browser.
         </Status>
-      ) : signedIn ? (
-        <SignedIn account={account} email={email} offline={offline} />
-      ) : phase === "signedOut" ? (
-        error ? (
-          <Status>
-            <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
-            <span>{error}</span>
-          </Status>
-        ) : (
-          <Status>Summaries stay off until you sign in with a free account.</Status>
-        )
+      ) : error ? (
+        <Status>
+          <TriangleAlertIcon className="mt-px size-4 shrink-0 text-warning" aria-hidden />
+          <span>{error}</span>
+        </Status>
       ) : (
-        <Status>Checking your sign-in.</Status>
+        <Status>Summaries stay off until you sign in with a free account.</Status>
       )}
     </Card>
   )
@@ -134,22 +168,29 @@ function SignedIn({
   const busy = useCloudStore((s) => s.busy)
   const actionError = useCloudStore((s) => s.actionError)
   return (
-    <div className="flex flex-col gap-3 short:gap-2.5">
-      {offline && <Offline account={account} />}
+    <>
+      {offline && (
+        <Card>
+          <Offline account={account} />
+        </Card>
+      )}
       {account ? (
         <>
-          {account.plan.kind === "past_due" && <PastDue account={account} />}
-          <SummaryTile account={account} />
-          {account.invites.length > 0 ? (
-            <Invites account={account} busy={busy} />
-          ) : (
-            !account.church && (
-              <p role="status" className="text-compact text-text-2">
-                A church&apos;s owner can invite {account.email} to share their plan.
-              </p>
-            )
+          <Card>
+            <CardHead title="This month" detail={shareLine(account)} />
+            {account.plan.kind === "past_due" && <PastDue account={account} />}
+            <SummaryTile account={account} />
+          </Card>
+          {account.invites.length > 0 && (
+            <Card>
+              <Invites account={account} busy={busy} />
+            </Card>
           )}
-          {account.churches.length > 1 && <Picker account={account} busy={busy} />}
+          {account.churches.length > 1 && (
+            <Card>
+              <Picker account={account} busy={busy} />
+            </Card>
+          )}
         </>
       ) : (
         !offline && <Status>Checking your account{email ? ` for ${email}` : ""}.</Status>
@@ -160,8 +201,15 @@ function SignedIn({
           <span>{actionError}</span>
         </div>
       )}
-    </div>
+    </>
   )
+}
+
+/** Whose time this is. With invites waiting, the invites say it. */
+function shareLine(account: CloudAccount): string | undefined {
+  if (account.church) return `Shared by everyone in ${account.church.name ?? UNNAMED}.`
+  if (account.invites.length > 0) return undefined
+  return `A church's owner can invite ${account.email} to share their plan.`
 }
 
 /** The last read failed: no answer at all, or an answer that wasn't the account. */
@@ -170,9 +218,9 @@ function Offline({ account }: { account: CloudAccount | null }) {
   const readError = useCloudStore((s) => s.readError)
   const at = clockTime(account?.checked_at)
   return (
-    <div className="flex items-start justify-between gap-4 rounded-2xl bg-inset px-4 py-3 short:py-2.5">
+    <div className="flex items-start justify-between gap-4">
       <div role="status" className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-center gap-2 text-sm font-semibold text-warning">
+        <span className="flex items-center gap-2 text-base font-semibold text-warning">
           <TriangleAlertIcon className="size-4 shrink-0" aria-hidden />
           {readError === null
             ? "Hark can't reach Hark Cloud."

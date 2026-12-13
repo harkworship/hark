@@ -43,7 +43,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
 import { accountOf, freeAccount, GRACE, noonOn } from "@/test/cloud-account"
-import { CloudCard } from "./cloud-card"
+import { CloudSection } from "./cloud-section"
 
 let root: Root
 let host: HTMLElement
@@ -87,7 +87,7 @@ async function show(patch: Partial<ReturnType<typeof useCloudStore.getState>>) {
     signInError: null,
     ...patch,
   })
-  await act(async () => root.render(<CloudCard />))
+  await act(async () => root.render(<CloudSection />))
   await flush()
 }
 const text = () => host.textContent ?? ""
@@ -115,27 +115,41 @@ const INVITE = {
 describe("signed out and signing in", () => {
   it("offers Sign in and says summaries are off", async () => {
     await show({ phase: "signedOut" })
-    expect(text()).toContain("Hark Cloud")
+    expect(host.querySelector("h2")?.textContent).toBe("Hark Cloud")
     expect(text()).toContain("Summaries stay off until you sign in")
     expect(button("Sign out")).toBeUndefined()
-    await act(async () => button("Sign in")!.click())
+    await act(async () => button("Sign in with browser")!.click())
     expect(rust.calls).toContain("cloud_sign_in")
   })
 
   it("shows why the last sign-in did not finish", async () => {
     await show({ phase: "signedOut", signInError: "Sign-in took too long." })
     expect(text()).toContain("Sign-in took too long.")
-    expect(button("Sign in")).toBeDefined()
+    expect(button("Sign in with browser")).toBeDefined()
   })
 
   it("asks to finish in the browser, with Cancel, while signing in", async () => {
     await show({ phase: "signingIn" })
     expect(text()).toContain("Finish signing in in your browser")
-    expect(button("Sign in")).toBeUndefined()
+    expect(button("Sign in with browser")).toBeUndefined()
     await act(async () => button("Cancel")!.click())
     expect(rust.calls).toContain("cloud_cancel_sign_in")
     expect(useCloudStore.getState().phase).toBe("signedOut")
   })
+
+  it.each([
+    ["signed out", { phase: "signedOut" as const }],
+    ["signed in", { phase: "signedIn" as const, email: "ama@example.com", account: freeAccount() }],
+  ])(
+    "shows the Hark Cloud mark beside the name when %s, hidden from screen readers",
+    async (_, patch) => {
+      await show(patch)
+      const mark = host.querySelector('[data-mark="hark-cloud"]')!
+      expect(mark.getAttribute("aria-hidden")).toBe("true")
+      expect(mark.querySelector("img")?.getAttribute("alt")).toBe("")
+      expect(mark.nextElementSibling?.querySelector("h2")?.textContent).toBe("Hark Cloud")
+    },
+  )
 
   it("shows no button before it knows who is signed in", async () => {
     rust.statusHangs = true
@@ -364,7 +378,7 @@ describe("offline", () => {
       account: accountOf(),
       offline: false,
     })
-    await act(async () => root.render(<CloudCard />))
+    await act(async () => root.render(<CloudSection />))
     await flush()
     expect(text()).toContain("Offline")
     expect(text()).toContain("Hark can't reach Hark Cloud.")
@@ -383,7 +397,7 @@ describe("offline", () => {
       account: accountOf(),
       offline: false,
     })
-    await act(async () => root.render(<CloudCard />))
+    await act(async () => root.render(<CloudSection />))
     await flush()
     expect(button("Try now")).toBeDefined()
     rust.account = accountOf()
@@ -400,7 +414,7 @@ describe("offline", () => {
       resets_at: null,
     }
     useCloudStore.setState({ phase: "signedIn", email: "ama@example.com", account: accountOf() })
-    await act(async () => root.render(<CloudCard />))
+    await act(async () => root.render(<CloudSection />))
     await flush()
     expect(badge()).toBe("Plan")
     expect(text()).not.toContain("Hark can't reach Hark Cloud.")
@@ -413,7 +427,7 @@ describe("offline", () => {
   it("with no account yet, shows only the message and Try now", async () => {
     rust.account = { kind: "offline", message: "No connection.", resets_at: null }
     useCloudStore.setState({ phase: "signedIn", email: "ama@example.com", account: null })
-    await act(async () => root.render(<CloudCard />))
+    await act(async () => root.render(<CloudSection />))
     await flush()
     expect(text()).toContain("Hark can't reach Hark Cloud.")
     expect(text()).not.toContain("Last checked")

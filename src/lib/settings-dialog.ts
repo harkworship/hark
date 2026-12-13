@@ -14,6 +14,7 @@ export const SETTINGS_SECTIONS = [
   "words",
   "remote",
   "ndi",
+  "cloud",
   "api-keys",
   "shortcuts",
   "help",

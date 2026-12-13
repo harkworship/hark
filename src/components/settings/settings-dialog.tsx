@@ -1,4 +1,4 @@
-import type { ComponentType } from "react"
+import type { ComponentType, SVGProps } from "react"
 import {
   BookOpenIcon,
   InfoIcon,
@@ -11,9 +11,9 @@ import {
   SparklesIcon,
   TypeIcon,
   XIcon,
-  type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CloudGlyph } from "@/components/ui/marks"
 import {
   Dialog,
   DialogClose,
@@ -29,6 +29,7 @@ import {
 import { anyRejected, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
 import { BibleSection } from "./bible-section"
+import { CloudSection } from "./cloud-section"
 import { DetectionSection } from "./detection-section"
 import { HelpSection } from "./help-section"
 import { KeysSection } from "./keys-section"
@@ -40,7 +41,9 @@ import { SpeechSection } from "./speech-section"
 import { VideoSection } from "./video-section"
 import { WordsSection } from "./words-section"
 
-const SECTIONS: Record<SettingsSection, { name: string; icon: LucideIcon; body: ComponentType }> = {
+type Icon = ComponentType<SVGProps<SVGSVGElement>>
+
+const SECTIONS: Record<SettingsSection, { name: string; icon: Icon; body: ComponentType }> = {
   audio: { name: "Microphone", icon: MicIcon, body: MicrophoneSection },
   speech: { name: "Speech to text", icon: ListIcon, body: SpeechSection },
   bible: { name: "Bible version", icon: BookOpenIcon, body: BibleSection },
@@ -48,6 +51,7 @@ const SECTIONS: Record<SettingsSection, { name: string; icon: LucideIcon; body: 
   words: { name: "Words on screen", icon: TypeIcon, body: WordsSection },
   remote: { name: "Remote control", icon: SmartphoneIcon, body: RemoteSection },
   ndi: { name: "Video feed", icon: MonitorIcon, body: VideoSection },
+  cloud: { name: "Hark Cloud", icon: CloudGlyph, body: CloudSection },
   "api-keys": { name: "Service keys", icon: KeyRoundIcon, body: KeysSection },
   shortcuts: { name: "Shortcuts", icon: KeyboardIcon, body: ShortcutsSection },
   help: { name: "Help", icon: InfoIcon, body: HelpSection },
@@ -95,8 +99,8 @@ export function SettingsDialog() {
             Settings
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Microphone, speech, Bible, detection, words on screen, remote control, video feed, keys,
-            shortcuts and help.
+            Microphone, speech, Bible, detection, words on screen, remote control, video feed, Hark
+            Cloud, keys, shortcuts and help.
           </DialogDescription>
           <DialogClose asChild>
             <Button variant="outline" size="icon" aria-label="Close">
@@ -137,7 +141,10 @@ function Nav({ active }: { active: SettingsSection }) {
   const choose = useSettingsDialogStore((s) => s.setActiveSection)
 
   return (
-    <nav aria-label="Settings sections" className="border-r border-hairline p-3">
+    <nav
+      aria-label="Settings sections"
+      className="min-h-0 overflow-y-auto border-r border-hairline p-3"
+    >
       <ul className="flex flex-col gap-0.5">
         {ORDER.map((id) => {
           const { name, icon: Icon } = SECTIONS[id]
@@ -150,7 +157,7 @@ function Nav({ active }: { active: SettingsSection }) {
                 aria-current={current ? "page" : undefined}
                 onClick={() => choose(id)}
                 className={cn(
-                  "flex h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 text-left text-sm font-medium text-text transition-colors duration-(--duration-fast) outline-none focus-visible:shadow-focus",
+                  "flex h-10 w-full cursor-pointer items-center gap-3 rounded-full px-3 text-left text-sm font-medium text-text transition-colors duration-(--duration-fast) outline-none focus-visible:shadow-focus short:h-9",
                   current ? "bg-chalk font-semibold text-ink" : "hover:bg-control-hover",
                 )}
               >
