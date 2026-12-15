@@ -9,7 +9,8 @@
 //! nothing is taken while the screen is blanked, a change gets time to draw
 //! before it is taken, a frame taken while the screen changed is thrown away,
 //! and the first frame after a change is always sent, even if it looks the
-//! same. A phone takes only a picture newer than the unblank.
+//! same. Each frame carries the `screen_rev` it was taken at, and a phone
+//! shows it only while its status has that `screen_rev` too.
 
 use std::collections::hash_map::DefaultHasher;
 use std::future::Future;
@@ -199,7 +200,8 @@ async fn watch_screen(
                 log::debug!("picture: {} bytes, {} ms in all", jpeg.len(), started.elapsed().as_millis());
                 if sent != print {
                     sent = print;
-                    stage.publish(Some(PictureUpdate::Frame(jpeg)));
+                    // Tagged with the screen it was taken at, checked just above.
+                    stage.publish(Some(PictureUpdate::Frame(jpeg, now)));
                 }
             }
             Ok(Capture::Closed) => {
@@ -719,7 +721,12 @@ mod tests {
 
     #[allow(clippy::unnecessary_wraps)]
     fn frame_update(byte: u8) -> Option<PictureUpdate> {
-        Some(PictureUpdate::Frame(vec![byte; 4]))
+        frame_at(byte, 0)
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn frame_at(byte: u8, rev: u64) -> Option<PictureUpdate> {
+        Some(PictureUpdate::Frame(vec![byte; 4], rev))
     }
 
     /// Let the spawned loop run until it waits again.
@@ -860,7 +867,7 @@ mod tests {
         assert_eq!(fake.takes(), before, "the change gets time to draw first");
         tokio::time::advance(SETTLE).await;
         settle().await;
-        assert_eq!(stage.seen(), vec![frame_update(7), frame_update(7)], "sent again after Blank");
+        assert_eq!(stage.seen(), vec![frame_update(7), frame_at(7, 2)], "sent again after Blank, as the new screen");
     }
 
     #[tokio::test(start_paused = true)]
@@ -875,7 +882,7 @@ mod tests {
         assert_eq!(stage.seen(), vec![], "the frame from across the change is dropped");
         // The next tick sees the change, waits for it to draw, then takes it.
         seconds(3).await;
-        assert_eq!(stage.seen(), vec![frame_update(2)]);
+        assert_eq!(stage.seen(), vec![frame_at(2, 1)]);
     }
 
     #[tokio::test(start_paused = true)]

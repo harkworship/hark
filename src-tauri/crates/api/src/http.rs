@@ -325,12 +325,14 @@ async fn picture_handler(AxumState(hub): AxumState<Arc<Hub>>, auth: Authed) -> R
     };
     match picture {
         // The number says which picture this is, so a phone that was told
-        // about 7 and got 8 does not fetch 8 again.
+        // about 7 and got 8 does not fetch 8 again. The rev says which screen
+        // it shows, so a phone never takes it for a later one.
         Some((info, Some(bytes))) => (
             [
                 (header::CONTENT_TYPE, "image/jpeg".to_string()),
                 (header::CACHE_CONTROL, "no-store".to_string()),
                 (HeaderName::from_static("x-hark-picture"), info.seq.to_string()),
+                (HeaderName::from_static("x-hark-picture-rev"), info.rev.unwrap_or_default().to_string()),
             ],
             bytes.to_vec(),
         )
@@ -967,7 +969,7 @@ mod tests {
         assert!(request(port, "GET", "/api/v1/picture", None, &operator).await.starts_with("HTTP/1.1 204 "));
         assert!(request(port, "GET", "/api/v1/picture", None, &preacher).await.starts_with("HTTP/1.1 403 "));
 
-        hub.set_picture(PictureUpdate::Frame(JPEG.to_vec()));
+        hub.set_picture(PictureUpdate::Frame(JPEG.to_vec(), 5));
         for headers in [&operator[..], &key[..]] {
             let got = request_bytes(port, "/api/v1/picture", headers).await;
             let split = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
@@ -975,7 +977,8 @@ mod tests {
             assert!(head.starts_with("http/1.1 200 "), "{head}");
             assert!(head.contains("content-type: image/jpeg"), "{head}");
             assert!(head.contains("cache-control: no-store"), "{head}");
-            assert!(head.contains("x-hark-picture: "), "{head}");
+            assert!(head.contains("x-hark-picture: 1\r\n"), "{head}");
+            assert!(head.contains("x-hark-picture-rev: 5\r\n"), "the screen it shows: {head}");
             assert_eq!(got[split..], JPEG);
         }
         let forbidden = request(port, "GET", "/api/v1/picture", None, &preacher).await;
@@ -995,7 +998,7 @@ mod tests {
         let result = start(Arc::new(MockSink::new()), status.clone()).await;
         let port = result.bound_port;
         let hub = result.handle.hub();
-        hub.set_picture(PictureUpdate::Frame(JPEG.to_vec()));
+        hub.set_picture(PictureUpdate::Frame(JPEG.to_vec(), 0));
 
         let mut op = connect(port, "GET", "/api/v1/events", None, &[("X-Hark-Key", KEY), ("X-Hark-Role", "operator")]).await;
         let mut preacher = connect(port, "GET", "/api/v1/events", None, &[("X-Hark-Key", KEY), ("X-Hark-Role", "preacher")]).await;
@@ -1003,11 +1006,11 @@ mod tests {
         // The status is first, then the picture that is already there.
         read_until(&mut op, &mut a, "event: picture").await;
         assert!(a.find("event: status").unwrap() < a.find("event: picture").unwrap(), "{a}");
-        assert!(a.contains(r#"data: {"seq":1,"state":"ok"}"#), "{a}");
+        assert!(a.contains(r#"data: {"seq":1,"state":"ok","rev":0}"#), "{a}");
         read_until(&mut preacher, &mut b, "event: status").await;
 
         // A new picture is one event. A status change is not a picture.
-        hub.set_picture(PictureUpdate::Frame(vec![9]));
+        hub.set_picture(PictureUpdate::Frame(vec![9], 0));
         read_until(&mut op, &mut a, r#""seq":2"#).await;
         push_status(&status, StatusSnapshot { stage_message: Some("Marker".into()), ..StatusSnapshot::default() });
         read_until(&mut op, &mut a, "Marker").await;

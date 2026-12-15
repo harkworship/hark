@@ -172,6 +172,12 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 .pic .mid svg{width:16px;height:16px}
 .pic .chip{position:absolute;left:8px;top:8px;display:inline-flex;align-items:center;gap:6px;background:rgba(0,0,0,.7);color:#fff;border-radius:999px;padding:4px 12px 4px 9px;font-weight:700;font-size:15px}
 .pic .chip svg{width:16px;height:16px}
+.pic .wd{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px 20px;text-align:center;overflow:hidden}
+.pic .wd b{font-size:20px}
+.pic .wd p{margin:0;color:var(--dim);font-size:15px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.pic .wd em{font-style:normal;display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:14px}
+.pic .wd em.amb{color:var(--amber)}
+.pic .wd svg{width:14px;height:14px}
 .vbar{height:4px;border-radius:2px;background:#2d2d2d;margin-top:12px;overflow:hidden}
 .vbar i{display:block;height:100%;background:#fff;transition:width 1s linear}
 .fs{position:absolute;right:8px;bottom:8px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.65);border:1.5px solid #555;display:flex;align-items:center;justify-content:center;color:#fff}
@@ -211,7 +217,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,picHeard:0,picFloor:0};
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,picEv:null,fresh:false};
 var DELAYS=[1000,2000,5000,10000];
 var NO_ANSWER="No answer from Hark. Check the screen before you try again.";
 var NO_PAIR="Hark didn't answer. Check the phone's connection and try again.";
@@ -338,7 +344,7 @@ async function run(gen){
       if(r.status===403){wrongRole();return}
       S.away=r.status===503;
       if(!r.ok||!r.body)throw 0;
-      S.picSeq=0;
+      newStream();
       var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
       watch(ac);
       for(;;){var c=await rd.read();if(c.done||gen!==S.gen)break;watch(ac);buf+=dec.decode(c.value,{stream:true}).replace(/\r\n?/g,"\n");
@@ -361,7 +367,8 @@ function onBlock(b){
   if(ev!=="status")return false;
   var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
   var old=S.snap,re=roleOf(j.role),q,now=Date.now();S.snap=j;S.vAt=now;S.busy={};setOk(true,true);
-  if(j.blanked!==!!(old&&old.blanked))blankChanged(j.blanked);
+  if(S.fresh||!old||j.screen_rev!==old.screen_rev||j.blanked!==old.blanked)screenChanged();
+  S.fresh=false;
   for(q in S.reqs)S.busy[S.reqs[q].k]=1;
   settle();
   // The server says which view this phone has. A phone that asked for none gets it from its key.
@@ -385,17 +392,27 @@ function forget(msg){for(var q in S.reqs)clearTimeout(S.reqs[q].t);S.reqs={};lea
 
 /* ---------- live picture ---------- */
 /* Only the operator view has one. The server sends a small "picture" event when the
-   picture changes and the phone fetches it then. It never polls. */
+   picture changes and the phone fetches it then. It never polls.
+   Every JPEG carries the screen_rev it was taken at. The phone shows one only while its
+   status has that screen_rev and the screen isn't blanked, so a picture of the last item,
+   or one from before Blank, never shows as what the room sees now. Until a picture of
+   this screen arrives the words show. Hark takes none behind Blank, waits for a change
+   to draw and always sends the first frame after it (picture.rs). */
 function onPicture(raw){
   if(S.role!=="operator")return false;
   var j;try{j=JSON.parse(raw)}catch(e){return false}
-  var n=+j.seq||0,was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
-  // Numbers only go up while Hark runs. A lower one means Hark started again.
-  if(n<S.picHeard)S.picFloor=0;
-  S.picHeard=n;
-  if(S.picState==="ok"){if(was!=="ok")render();if(n!==S.picSeq&&n>S.picFloor&&!(S.snap&&S.snap.blanked))getPicture(n)}
+  var was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
+  S.picEv={seq:+j.seq||0,rev:typeof j.rev==="number"?j.rev:-1};
+  if(S.picState==="ok"){if(was!=="ok")render();wantPicture()}
   else{dropPicture();if(was!==S.picState){say(S.picState==="closed"?"The main screen is closed in Hark":"No picture from Hark");render()}}
   return true;
+}
+/* Whether a picture taken at rev shows the screen as it is now. */
+function fits(rev){return !!S.snap&&!S.snap.blanked&&rev===S.snap.screen_rev}
+/* Fetch the newest picture Hark told of, if it is of this screen and not the one shown. */
+function wantPicture(){
+  var e=S.picEv;
+  if(S.role==="operator"&&S.picState==="ok"&&e&&e.seq!==S.picSeq&&fits(e.rev))getPicture(e.seq);
 }
 /* A fetch that fails is tried twice more. Three misses in a row mark the picture as old,
    counting fetches for newer frames too, since Hark sends no new event while the screen
@@ -406,58 +423,58 @@ function getPicture(seq,tries){
   fetch("/api/v1/picture",{headers:hdrs(),cache:"no-store",signal:dl.signal}).then(function(r){
     if(r.status===401){lost401();return null}
     if(r.status!==200)return null;
-    var n=+r.headers.get("X-Hark-Picture")||seq;
-    return r.blob().then(function(b){return{b:b,n:n}})
+    var n=+r.headers.get("X-Hark-Picture")||seq,v=r.headers.get("X-Hark-Picture-Rev");
+    return r.blob().then(function(b){return{b:b,n:n,rev:v===null||v===""?-1:+v}})
   }).then(function(x){
     dl.done();
     if(!x||gen!==S.gen||S.role!=="operator"||S.picState!=="ok")return;
     got=true;
-    if(x.n<=S.picFloor)return;
+    if(!fits(x.rev))return;
     var u=URL.createObjectURL(x.b),im=new Image();
-    im.onload=function(){showPicture(u,x.n,ticket)};
+    im.onload=function(){showPicture(u,x.n,x.rev,ticket)};
     im.onerror=function(){URL.revokeObjectURL(u);picMissed();picFailed(seq,tries)};
     im.src=u;
   }).catch(function(){dl.done()}).then(function(){
     S.picBusy=false;var w=S.picWant,miss=!got&&gen===S.gen;S.picWant=0;
     if(miss)picMissed();
-    if(w&&w!==S.picSeq&&S.picState==="ok")getPicture(w);
+    if(w)wantPicture();
     else if(miss)picFailed(seq,tries);
   });
 }
 function picFailed(seq,tries){
-  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2||(S.snap&&S.snap.blanked))return;
-  setTimeout(function(){if(seq!==S.picSeq&&!S.picBusy)getPicture(seq,(tries||0)+1)},1000);
+  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2)return;
+  // Looked at again when the time comes: the screen may have changed or blanked by then.
+  setTimeout(function(){var e=S.picEv;if(e&&e.seq===seq&&seq!==S.picSeq&&!S.picBusy&&S.picState==="ok"&&fits(e.rev))getPicture(seq,(tries||0)+1)},1000);
 }
 function picMissed(){
   if(S.role!=="operator"||S.picState!=="ok")return;
   if(++S.picMiss>=3&&!S.picLate){S.picLate=true;render()}
 }
-/* The old picture stays up until the new one has loaded. While the screen is blanked the
-   room shows black, so nothing that arrives then is used.
+/* The old picture stays up until the new one has loaded, while both show this screen.
    Fetches run one at a time but decode on their own, so an older one that finishes
    decoding last is dropped. */
-function showPicture(u,n,ticket){
-  if(S.role!=="operator"||S.picState!=="ok"||ticket<S.picShown){URL.revokeObjectURL(u);return}
+function showPicture(u,n,rev,ticket){
+  if(S.role!=="operator"||S.picState!=="ok"||ticket<S.picShown||!fits(rev)){URL.revokeObjectURL(u);return}
   S.picShown=ticket;
   S.picSeq=n;S.picMiss=0;var was=S.picLate;S.picLate=false;
-  if(S.snap&&S.snap.blanked){URL.revokeObjectURL(u);if(was)render();return}
   var old=S.picUrl,img=document.querySelectorAll("img.pimg");
   S.picUrl=u;S.picAt=Date.now();
   if(img.length&&old&&!was){for(var i=0;i<img.length;i++)img[i].src=u}else render();
   if(old)setTimeout(function(){URL.revokeObjectURL(old)},1000);
 }
-/* A picture can't prove it shows what Blank holds, and one fetched around Blank may be from
-   either side of it. So Blank drops the picture and the words show, nothing is fetched during
-   it, and both edges drop any fetch still on its way. After Blank the phone takes only a picture
-   Hark numbered after every one it had heard of. Hark takes none behind Blank, waits for a change
-   to draw, and always sends the first frame after it (picture.rs). */
-function blankChanged(bl){
+/* The screen changed, Blank and unblank included. The picture shows the screen before, so it
+   goes and the words show, and any fetch on its way is dropped. */
+function screenChanged(){
   if(S.role!=="operator")return;
   S.picShown=S.picTicket+1;S.picWant=0;
-  if(bl)dropPicture();else S.picFloor=S.picHeard;
+  dropPicture();
+  wantPicture();
 }
+/* A new stream, after a reconnect or a new pairing. Hark may have restarted, so nothing heard
+   before counts. The status comes first, then the picture Hark has now. */
+function newStream(){S.picEv=null;S.fresh=true;screenChanged()}
 function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0;S.picLate=false;S.picMiss=0}
-function leavePicture(){dropPicture();S.picState="";S.full=false}
+function leavePicture(){dropPicture();S.picState="";S.picEv=null;S.full=false}
 function clock(t){try{return new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}catch(e){return""}}
 
 /* ---------- commands ---------- */
@@ -622,10 +639,15 @@ function picBox(air,bl,it){
     (bl?'<span class="mid"><span>'+ic("sq")+'Blank</span></span>':"")+
     '<button class="fs" data-a="full" aria-label="Full screen">'+ic("full")+'</button></div>';
 }
+function wordsBox(air,bl,it){
+  var top=closed()?'<em class="amb">No picture. The main screen is closed in Hark.</em>':bl?'<em>'+ic("sq")+'Held behind Blank</em>':"";
+  return '<div class="pic words'+(air?" air":"")+'"><div class="wd">'+top+(it?'<b>'+esc(it.title)+'</b>'+(it.text?'<p>'+esc(it.text)+'</p>':""):'<p>Nothing on screen.</p>')+'</div></div>';
+}
 function fullView(s){
-  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box=picBox(air,bl,it).replace(/<button class="fs"[^]*?<\/button>/,"");
-  // No picture behind Blank (see blankChanged). The room is black then anyway.
-  if(closed()||bl||!S.picUrl)box=box.replace(/<img [^>]*>/,"");
+  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box;
+  // With no picture of this screen (Blank, closed, or one not come yet) the words show.
+  if(closed()||bl||!S.picUrl||S.picState!=="ok")box=wordsBox(air,bl,it);
+  else box=picBox(air,false,it).replace(/<button class="fs"[^]*?<\/button>/,"");
   return '<div class="full" role="dialog" aria-modal="true" aria-label="Main screen">'+
     '<div class="side l"><button class="rb" data-a="fullx"><i>'+ic("x")+'</i>Close</button><button class="rb" data-a="prev"'+(off?" disabled":"")+'><i>'+ic("l")+'</i>Previous</button></div>'+
     box+

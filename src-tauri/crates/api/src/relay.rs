@@ -154,13 +154,15 @@ fn encode(message: &Out<'_>) -> Option<String> {
     serde_json::to_string(message).ok()
 }
 
-/// A picture as one binary message: the sequence number as eight big-endian
-/// bytes, then the JPEG. Binary because it saves the quarter that base64 adds
-/// on every frame, and because one message is one picture, so the relay never
-/// has to match a description to bytes that arrive after it.
-fn picture_frame(seq: u64, jpeg: &[u8]) -> Message {
-    let mut bytes = Vec::with_capacity(8 + jpeg.len());
+/// A picture as one binary message: the sequence number and the `screen_rev`
+/// it was taken at, eight big-endian bytes each, then the JPEG. Binary because
+/// it saves the quarter that base64 adds on every frame, and because one
+/// message is one picture, so the relay never has to match a description to
+/// bytes that arrive after it.
+fn picture_frame(seq: u64, rev: u64, jpeg: &[u8]) -> Message {
+    let mut bytes = Vec::with_capacity(16 + jpeg.len());
     bytes.extend_from_slice(&seq.to_be_bytes());
+    bytes.extend_from_slice(&rev.to_be_bytes());
     bytes.extend_from_slice(jpeg);
     Message::Binary(bytes.into())
 }
@@ -168,7 +170,7 @@ fn picture_frame(seq: u64, jpeg: &[u8]) -> Message {
 /// What tells the relay about `picture`: its JPEG, or that there is none.
 fn picture_message(info: PictureInfo, jpeg: Option<&[u8]>) -> Option<Message> {
     match (info.state, jpeg) {
-        (PictureState::Ok, Some(jpeg)) => Some(picture_frame(info.seq, jpeg)),
+        (PictureState::Ok, Some(jpeg)) => Some(picture_frame(info.seq, info.rev.unwrap_or_default(), jpeg)),
         (PictureState::Ok, None) => None,
         (state, _) => {
             encode(&Out::Picture { seq: info.seq, state: state.as_str() }).map(|text| Message::Text(text.into()))
@@ -891,7 +893,7 @@ mod tests {
     /// The seq and JPEG in a picture message.
     fn picture_in(message: &Message) -> (u64, Vec<u8>) {
         let Message::Binary(bytes) = message else { panic!("not a picture: {message:?}") };
-        (u64::from_be_bytes(bytes[..8].try_into().unwrap()), bytes[8..].to_vec())
+        (u64::from_be_bytes(bytes[..8].try_into().unwrap()), bytes[16..].to_vec())
     }
 
     /// The next message that passes `want`, skipping the rest.
@@ -1129,14 +1131,15 @@ mod tests {
 
     #[test]
     fn a_picture_goes_as_one_binary_message_and_a_missing_one_as_text() {
-        let frame = picture_message(PictureInfo { seq: 258, state: PictureState::Ok }, Some(&[0xFF, 0xD8, 1])).unwrap();
+        let ok = PictureInfo { seq: 258, state: PictureState::Ok, rev: Some(3) };
+        let frame = picture_message(ok, Some(&[0xFF, 0xD8, 1])).unwrap();
         assert_eq!(picture_in(&frame), (258, vec![0xFF, 0xD8, 1]));
         let Message::Binary(bytes) = &frame else { unreachable!() };
-        assert_eq!(&bytes[..8], &[0, 0, 0, 0, 0, 0, 1, 2]);
-        let closed = picture_message(PictureInfo { seq: 9, state: PictureState::Closed }, None).unwrap();
+        assert_eq!(&bytes[..16], &[0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 3], "seq, then the screen it shows");
+        let closed = picture_message(PictureInfo { seq: 9, state: PictureState::Closed, rev: None }, None).unwrap();
         let Message::Text(text) = closed else { panic!("closed is text") };
         assert_eq!(serde_json::from_str::<Value>(text.as_str()).unwrap(), json!({ "type": "picture", "seq": 9, "state": "closed" }));
-        assert!(picture_message(PictureInfo { seq: 1, state: PictureState::Ok }, None).is_none());
+        assert!(picture_message(PictureInfo { seq: 1, state: PictureState::Ok, rev: Some(0) }, None).is_none());
     }
 
     #[tokio::test]
@@ -1150,7 +1153,7 @@ mod tests {
 
         // Nobody on the relay: the picture stays in Hark. The status after it
         // is the next thing on the wire, so the picture was not sent.
-        hub.set_picture(PictureUpdate::Frame(vec![1, 1, 1]));
+        hub.set_picture(PictureUpdate::Frame(vec![1, 1, 1], 0));
         hub.status.send_modify(|s| s.blanked = true);
         assert_eq!(next_json(&mut ws).await["type"], "status");
 
@@ -1165,7 +1168,7 @@ mod tests {
         assert_eq!(picture_in(&next_any(&mut ws).await), (1, vec![1, 1, 1]));
 
         // A new picture goes out once, and a state with no picture as text.
-        hub.set_picture(PictureUpdate::Frame(vec![2, 2]));
+        hub.set_picture(PictureUpdate::Frame(vec![2, 2], 0));
         assert_eq!(picture_in(&next_any(&mut ws).await), (2, vec![2, 2]));
         hub.set_picture(PictureUpdate::Closed);
         let Message::Text(text) = next_any(&mut ws).await else { panic!("closed is text") };
@@ -1175,7 +1178,7 @@ mod tests {
         // back the next picture is sent again even if it was seen before.
         say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 0 })).await;
         until("the operator to leave", || hub.clients().operator == 0).await;
-        hub.set_picture(PictureUpdate::Frame(vec![4]));
+        hub.set_picture(PictureUpdate::Frame(vec![4], 0));
         hub.status.send_modify(|s| s.blanked = true);
         assert_eq!(next_json(&mut ws).await["type"], "status");
         say(&mut ws, json!({ "type": "clients", "preacher": 1, "operator": 2 })).await;

@@ -26,6 +26,7 @@ const status = (snap: object) => `event: status\ndata: ${JSON.stringify(snap)}\n
 const SNAP = {
   service: null,
   blanked: false,
+  screen_rev: 0,
   on_air: true,
   live: {
     kind: "verse",
@@ -484,7 +485,7 @@ describe("phone page: commands", () => {
     click('[data-a="blank"]')
     await flush()
 
-    expect(command(controls()[0])).toEqual({ command: "blank", value: true })
+    expect(command(controls()[0])).toEqual({ command: "blank", value: true, screen_rev: 0 })
     expect(text()).toContain("The booth hasn't allowed this from the pulpit.")
   })
 
@@ -960,14 +961,20 @@ describe("phone page: a video on screen", () => {
 })
 
 describe("phone page: the live picture", () => {
-  const picture = (seq: number, state = "ok") =>
-    `event: picture\ndata: ${JSON.stringify({ seq, state })}\n\n`
+  /** Hark's word of a picture, and the screen_rev it was taken at. */
+  const picture = (seq: number, state = "ok", rev = 0) =>
+    `event: picture\ndata: ${JSON.stringify(state === "ok" ? { seq, state, rev } : { seq, state })}\n\n`
+  /** The JPEG Hark answers with, and the screen it shows. */
+  const jpeg = (seq: number, rev = 0, body = "jpeg") =>
+    new Response(new Blob([body]), {
+      headers: { "X-Hark-Picture": String(seq), "X-Hark-Picture-Rev": String(rev) },
+    })
   const fetched = () => requests.filter((r) => r.url === "/api/v1/picture")
+  const shown = () => document.querySelector("img.pimg")
 
   async function as(role: string) {
     localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role }))
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "1" } })
+    answers["/api/v1/picture"] = () => jpeg(1)
     await open("/")
     streams[0].write(status({ ...SNAP, role }))
     await flush()
@@ -1024,8 +1031,7 @@ describe("phone page: the live picture", () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(fetched()).toHaveLength(4)
 
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "3" } })
+    answers["/api/v1/picture"] = () => jpeg(3)
     streams[0].write(picture(3))
     await vi.advanceTimersByTimeAsync(10)
     expect(document.querySelector(".pic.stale")).toBeNull()
@@ -1066,8 +1072,7 @@ describe("phone page: the live picture", () => {
     vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:p${++made}`)
     const revoked = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     await as("operator")
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": String(made + 1) } })
+    answers["/api/v1/picture"] = () => jpeg(made + 1)
     streams[0].write(picture(1))
     await vi.advanceTimersByTimeAsync(5)
     streams[0].write(picture(2))
@@ -1145,12 +1150,14 @@ describe("phone page: the live picture", () => {
     vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:picture")
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     await as("operator")
+    answers["/api/v1/picture"] = () => jpeg(1, 1)
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
-    streams[0].write(picture(1))
+    streams[0].write(picture(1, "ok", 1))
     await vi.advanceTimersByTimeAsync(100)
     const next = { ...SNAP.next, text: "For God sent not his Son" }
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, live: next }))
     await vi.advanceTimersByTimeAsync(2_200)
+    expect(shown()).toBeNull()
     streams[0].write(
       status({ ...SNAP, role: "operator", screen_rev: 3, live: next, blanked: true }),
     )
@@ -1162,14 +1169,13 @@ describe("phone page: the live picture", () => {
     // Hark's picture from before Blank, told again, is not taken after it.
     const before = fetched().length
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 4, live: next }))
-    streams[0].write(picture(1))
+    streams[0].write(picture(1, "ok", 1))
     await vi.advanceTimersByTimeAsync(2_000)
     expect(fetched()).toHaveLength(before)
     expect(document.querySelector("img.pimg")).toBeNull()
     // The first frame Hark takes after Blank is.
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "2" } })
-    streams[0].write(picture(2))
+    answers["/api/v1/picture"] = () => jpeg(2, 4)
+    streams[0].write(picture(2, "ok", 4))
     await vi.advanceTimersByTimeAsync(100)
     expect(fetched()).toHaveLength(before + 1)
     expect(document.querySelector(".pic.air img.pimg")).not.toBeNull()
@@ -1183,9 +1189,8 @@ describe("phone page: the live picture", () => {
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
     await flush()
     const before = fetched().length
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["black"]), { headers: { "X-Hark-Picture": "2" } })
-    streams[0].write(picture(2))
+    answers["/api/v1/picture"] = () => jpeg(2, 2, "black")
+    streams[0].write(picture(2, "ok", 2))
     await vi.advanceTimersByTimeAsync(100)
     expect(fetched()).toHaveLength(before)
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
@@ -1204,14 +1209,15 @@ describe("phone page: the live picture", () => {
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
     await flush()
     // Told of a new one, but the fetch answers with the picture from before Blank.
-    answers["/api/v1/picture"] = () =>
-      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "5" } })
-    streams[0].write(picture(6))
+    answers["/api/v1/picture"] = () => jpeg(5, 0)
+    streams[0].write(picture(6, "ok", 3))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetched().at(-1)).toBeDefined()
     await vi.advanceTimersByTimeAsync(100)
     expect(document.querySelector("img.pimg")).toBeNull()
   })
 
-  it("keeps full screen open behind Blank, with no picture in it", async () => {
+  it("keeps full screen open behind Blank, with the held words and no picture", async () => {
     loadable()
     await as("operator")
     streams[0].write(picture(1))
@@ -1223,6 +1229,100 @@ describe("phone page: the live picture", () => {
     await flush()
     expect(document.querySelector(".full")).not.toBeNull()
     expect(document.querySelector(".full img")).toBeNull()
+    expect(document.querySelector(".full .wd")?.textContent).toContain("Held behind Blank")
+    expect(document.querySelector(".full .wd")?.textContent).toContain("John 3:16")
+    // After Blank, until Hark's new picture comes, the words show, not an empty box.
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
+    await flush()
+    expect(document.querySelector(".full img")).toBeNull()
+    expect(document.querySelector(".full .wd")?.textContent).toContain("John 3:16")
+    expect(document.querySelector(".full .wd")?.textContent).not.toContain("Blank")
+    answers["/api/v1/picture"] = () => jpeg(2, 3)
+    streams[0].write(picture(2, "ok", 3))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".full .pic.air img.pimg")).not.toBeNull()
+  })
+
+  it("drops the last item's picture the moment Show puts up the next", async () => {
+    loadable()
+    await as("operator")
+    answers["/api/v1/picture"] = () => jpeg(1, 1)
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
+    streams[0].write(picture(1, "ok", 1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic.air img.pimg")).not.toBeNull()
+
+    const next = { ...SNAP.next, text: "For God sent not his Son" }
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, live: next }))
+    await flush()
+    expect(shown()).toBeNull()
+    expect(text()).toContain("John 3:17")
+    expect(text()).toContain("For God sent not his Son")
+
+    // Hark's old picture, fetched late or told again, is of John 3:16.
+    streams[0].write(picture(1, "ok", 1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(shown()).toBeNull()
+    // John 3:17's own picture shows.
+    answers["/api/v1/picture"] = () => jpeg(2, 2)
+    streams[0].write(picture(2, "ok", 2))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.querySelector(".pic.air img.pimg")).not.toBeNull()
+  })
+
+  it("never shows a phone that joins a picture Hark kept from an earlier screen", async () => {
+    loadable()
+    // Hark still has the picture from before a Blank, taken at screen 1. The screen is at 4.
+    localStorage.setItem(
+      "hark-remote",
+      JSON.stringify({ key: "k3y", host: null, role: "operator" }),
+    )
+    answers["/api/v1/picture"] = () => jpeg(1, 1)
+    await open("/")
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 4 }))
+    streams[0].write(picture(1, "ok", 1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(fetched()).toHaveLength(0)
+    expect(shown()).toBeNull()
+    expect(text()).toContain("John 3:16")
+  })
+
+  it("forgets the picture on a reconnect, so a missed Blank can't leave it up", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(shown()).not.toBeNull()
+    // The stream drops through a Blank and an unblank.
+    streams[0].close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(streams).toHaveLength(2)
+    streams[1].write(status({ ...SNAP, role: "operator", screen_rev: 2 }))
+    streams[1].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(shown()).toBeNull()
+    expect(text()).toContain("John 3:16")
+    // Hark restarted with the screen at 0 again: its first picture is fetched and shown.
+    streams[1].close()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(streams).toHaveLength(3)
+    streams[2].write(status({ ...SNAP, role: "operator", screen_rev: 0 }))
+    answers["/api/v1/picture"] = () => jpeg(1, 0)
+    streams[2].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(shown()).not.toBeNull()
+  })
+
+  it("doesn't let a retry from before Blank fetch during it", async () => {
+    loadable()
+    await as("operator")
+    answers["/api/v1/picture"] = () => new Response(null, { status: 500 })
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    const before = fetched().length
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(fetched()).toHaveLength(before)
   })
 
   it("drops a picture still loading when Blank comes", async () => {
@@ -1261,9 +1361,11 @@ describe("phone page: the live picture", () => {
   it("shows the held item's words when Blank comes before its picture", async () => {
     loadable()
     await as("operator")
+    answers["/api/v1/picture"] = () => jpeg(1, 1)
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
-    streams[0].write(picture(1))
+    streams[0].write(picture(1, "ok", 1))
     await vi.advanceTimersByTimeAsync(2_500)
+    expect(shown()).not.toBeNull()
     // Next, then Blank before John 3:17's picture arrives. The picture is still John 3:16.
     const next = { ...SNAP.next, text: "For God sent not his Son" }
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, live: next }))
@@ -1276,7 +1378,8 @@ describe("phone page: the live picture", () => {
     expect(text()).toContain("held behind Blank")
     expect(text()).toContain("John 3:17")
     // What comes in during the blank is the black screen, so it isn't held either.
-    streams[0].write(picture(2))
+    answers["/api/v1/picture"] = () => jpeg(2, 3, "black")
+    streams[0].write(picture(2, "ok", 3))
     await vi.advanceTimersByTimeAsync(100)
     expect(document.querySelector("img.pimg")).toBeNull()
   })

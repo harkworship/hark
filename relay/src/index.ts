@@ -108,8 +108,11 @@ async function readBody(req: Request): Promise<Record<string, unknown> | Respons
 }
 
 // What phones hear about a picture. The bytes are fetched, never pushed.
+// A JPEG carries the screen_rev it was taken at, as Hark sends it.
 function pictureEvent(p: Picture): string {
-  return `event: picture\ndata:${JSON.stringify({ seq: p.seq, state: p.state })}\n\n`
+  const info =
+    p.rev === null ? { seq: p.seq, state: p.state } : { seq: p.seq, state: p.state, rev: p.rev }
+  return `event: picture\ndata:${JSON.stringify(info)}\n\n`
 }
 
 function roleOf(req: Request): Role | null {
@@ -345,7 +348,12 @@ type Stream = { role: Role | null; send: (text: string) => void; close: () => vo
 
 // The latest picture of Hark's main screen. Only the newest is kept, in memory,
 // and only while an operator phone is connected.
-type Picture = { seq: number; state: "ok" | "closed" | "failed"; bytes: ArrayBuffer | null }
+type Picture = {
+  seq: number
+  state: "ok" | "closed" | "failed"
+  rev: number | null
+  bytes: ArrayBuffer | null
+}
 
 export class HostRoom extends DurableObject<Env> {
   private hostId = ""
@@ -579,7 +587,7 @@ export class HostRoom extends DurableObject<Env> {
         break
       case "picture":
         if (msg.state === "closed" || msg.state === "failed")
-          this.keepPicture(msg.seq, msg.state, null)
+          this.keepPicture(msg.seq, msg.state, null, null)
         break
       // Hark can clear a code but never choose one. A chosen code would let
       // a fake Hark learn which codes are live from the answer.
@@ -626,20 +634,29 @@ export class HostRoom extends DurableObject<Env> {
     }
   }
 
-  // A picture from Hark: eight bytes of sequence number, then the JPEG.
+  // A picture from Hark: eight bytes of sequence number, eight of the
+  // screen_rev it was taken at, then the JPEG.
   private pictureFrame(data: ArrayBuffer) {
-    if (data.byteLength <= 8 || data.byteLength > 8 + MAX_PICTURE) return
-    const seq = new DataView(data).getBigUint64(0)
-    if (seq > BigInt(Number.MAX_SAFE_INTEGER)) return
-    this.keepPicture(Number(seq), "ok", data.slice(8))
+    if (data.byteLength <= 16 || data.byteLength > 16 + MAX_PICTURE) return
+    const view = new DataView(data)
+    const seq = view.getBigUint64(0)
+    const rev = view.getBigUint64(8)
+    const max = BigInt(Number.MAX_SAFE_INTEGER)
+    if (seq > max || rev > max) return
+    this.keepPicture(Number(seq), "ok", Number(rev), data.slice(16))
   }
 
   // Keep the newest picture and tell operator phones it changed. Nothing is
   // kept while no operator is connected, so a still room costs nothing here.
-  private keepPicture(seq: unknown, state: Picture["state"], bytes: ArrayBuffer | null) {
+  private keepPicture(
+    seq: unknown,
+    state: Picture["state"],
+    rev: number | null,
+    bytes: ArrayBuffer | null,
+  ) {
     if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return
     if (!this.hasOperator()) return
-    this.picture = { seq, state, bytes }
+    this.picture = { seq, state, rev, bytes }
     const text = pictureEvent(this.picture)
     for (const s of this.streams) if ((s.role ?? "operator") === "operator") s.send(text)
   }
@@ -691,11 +708,13 @@ export class HostRoom extends DurableObject<Env> {
     if (!this.picture || !bytes)
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } })
     // The number says which picture this is, so a phone told about 7 that gets 8 does not fetch 8 again.
+    // The rev says which screen it shows.
     return new Response(bytes, {
       headers: {
         "content-type": "image/jpeg",
         "cache-control": "no-store",
         "x-hark-picture": String(this.picture.seq),
+        "x-hark-picture-rev": String(this.picture.rev ?? 0),
       },
     })
   }

@@ -439,10 +439,12 @@ async function main() {
   )
 
   // the live picture: binary frames from Hark, kept only for operator phones
-  const frame = (seq, bytes) => {
-    const out = new Uint8Array(8 + bytes.length)
+  // Eight bytes of seq, eight of the screen_rev it was taken at, then the JPEG.
+  const frame = (seq, bytes, rev = 0) => {
+    const out = new Uint8Array(16 + bytes.length)
     new DataView(out.buffer).setBigUint64(0, BigInt(seq))
-    out.set(bytes, 8)
+    new DataView(out.buffer).setBigUint64(8, BigInt(rev))
+    out.set(bytes, 16)
     return out
   }
   const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x80, 0xff, 0x01])
@@ -456,12 +458,12 @@ async function main() {
   check("picture with no operator phone is not kept (204)", r.status === 204)
   const evp = await openEvents("operator")
   await sleep(300)
-  hark.ws.send(frame(7, JPEG))
+  hark.ws.send(frame(7, JPEG, 4))
   await sleep(400)
   check(
-    "an operator stream hears a picture event with seq and state",
+    "an operator stream hears a picture event with seq, state and the screen it shows",
     evp.events.some(
-      (e) => e.startsWith("event: picture") && e.includes('data:{"seq":7,"state":"ok"}'),
+      (e) => e.startsWith("event: picture") && e.includes('data:{"seq":7,"state":"ok","rev":4}'),
     ),
     JSON.stringify(evp.events.map((e) => e.slice(0, 60))),
   )
@@ -473,6 +475,7 @@ async function main() {
       r.headers.get("content-type") === "image/jpeg" &&
       r.headers.get("cache-control") === "no-store" &&
       r.headers.get("x-hark-picture") === "7" &&
+      r.headers.get("x-hark-picture-rev") === "4" &&
       got1.length === JPEG.length &&
       got1.every((v, i) => v === JPEG[i]),
     `${r.status} ${got1.length}`,
@@ -499,6 +502,7 @@ async function main() {
 
   // A picture that is not valid is ignored: too short, too big, a text one that claims ok.
   hark.ws.send(new Uint8Array([1, 2, 3]))
+  hark.ws.send(frame(8, new Uint8Array(0)))
   hark.ws.send(frame(8, new Uint8Array(768 * 1024 + 1)))
   hark.ws.send(JSON.stringify({ type: "picture", seq: 9, state: "ok" }))
   hark.ws.send(JSON.stringify({ type: "picture", seq: -1, state: "closed" }))
@@ -524,7 +528,7 @@ async function main() {
   check(
     "a phone that joins is told of the picture at once, after the status",
     evp2.events[0]?.startsWith("event: status") &&
-      evp2.events[1]?.includes('data:{"seq":11,"state":"ok"}'),
+      evp2.events[1]?.includes('data:{"seq":11,"state":"ok","rev":0}'),
     JSON.stringify(evp2.events.map((e) => e.slice(0, 60))),
   )
 

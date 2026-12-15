@@ -113,13 +113,18 @@ impl PictureState {
 pub struct PictureInfo {
     pub seq: u64,
     pub state: PictureState,
+    /// The `screen_rev` a JPEG was taken at. A phone shows it only while the
+    /// status still has that `screen_rev`, so a picture of the last item never
+    /// passes for the one on screen now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
 }
 
 /// What the capture loop hands the hub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PictureUpdate {
-    /// A new JPEG.
-    Frame(Vec<u8>),
+    /// A new JPEG, and the `screen_rev` it was taken at.
+    Frame(Vec<u8>, u64),
     Closed,
     Failed,
 }
@@ -509,21 +514,21 @@ impl Hub {
     /// Record what the capture loop saw. Returns whether phones need to hear
     /// of it: a repeat of the same closed or failed state is not news.
     pub fn set_picture(&self, update: PictureUpdate) -> bool {
-        let (state, bytes) = match update {
-            PictureUpdate::Frame(bytes) if bytes.len() > MAX_PICTURE_BYTES => {
+        let (state, bytes, rev) = match update {
+            PictureUpdate::Frame(bytes, _) if bytes.len() > MAX_PICTURE_BYTES => {
                 log::warn!("Live picture of {} bytes is over the limit, not sent", bytes.len());
-                (PictureState::Failed, None)
+                (PictureState::Failed, None, None)
             }
-            PictureUpdate::Frame(bytes) => (PictureState::Ok, Some(Arc::new(bytes))),
-            PictureUpdate::Closed => (PictureState::Closed, None),
-            PictureUpdate::Failed => (PictureState::Failed, None),
+            PictureUpdate::Frame(bytes, rev) => (PictureState::Ok, Some(Arc::new(bytes)), Some(rev)),
+            PictureUpdate::Closed => (PictureState::Closed, None, None),
+            PictureUpdate::Failed => (PictureState::Failed, None, None),
         };
         let mut slot = self.picture.lock().unwrap_or_else(PoisonError::into_inner);
         if state != PictureState::Ok && slot.current.as_ref().is_some_and(|(info, _)| info.state == state) {
             return false;
         }
         slot.seq += 1;
-        let info = PictureInfo { seq: slot.seq, state };
+        let info = PictureInfo { seq: slot.seq, state, rev };
         slot.current = Some((info, bytes));
         self.picture_info.send_replace(Some(info));
         true
@@ -834,9 +839,10 @@ mod tests {
         let heard = hub.watch_picture();
         assert!(hub.picture().is_none());
 
-        assert!(hub.set_picture(PictureUpdate::Frame(vec![1, 2, 3])));
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![1, 2, 3], 6)));
         let (info, bytes) = hub.picture().unwrap();
-        assert_eq!((info.seq, info.state), (1, PictureState::Ok));
+        assert_eq!((info.seq, info.state, info.rev), (1, PictureState::Ok, Some(6)), "it keeps the screen it shows");
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({ "seq": 1, "state": "ok", "rev": 6 }));
         assert_eq!(bytes.as_deref().map(Vec::as_slice), Some(&[1, 2, 3][..]));
         assert!(heard.has_changed().unwrap());
         assert_eq!(hub.snapshot_for(None), hub.status.borrow().for_role(Role::Operator), "the status carries no picture");
@@ -845,7 +851,8 @@ mod tests {
         assert!(hub.set_picture(PictureUpdate::Closed));
         assert!(!hub.set_picture(PictureUpdate::Closed));
         let (info, bytes) = hub.picture().unwrap();
-        assert_eq!((info.seq, info.state, bytes.is_none()), (2, PictureState::Closed, true));
+        assert_eq!((info.seq, info.state, info.rev, bytes.is_none()), (2, PictureState::Closed, None, true));
+        assert_eq!(serde_json::to_value(info).unwrap(), serde_json::json!({ "seq": 2, "state": "closed" }));
         assert!(hub.set_picture(PictureUpdate::Failed));
 
         // Clearing forgets it but the count goes on, so a phone that saw seq 3
@@ -853,18 +860,18 @@ mod tests {
         hub.clear_picture();
         assert!(hub.picture().is_none());
         assert_eq!(*hub.watch_picture().borrow(), None);
-        hub.set_picture(PictureUpdate::Frame(vec![4]));
+        hub.set_picture(PictureUpdate::Frame(vec![4], 0));
         assert_eq!(hub.picture().unwrap().0.seq, 4);
     }
 
     #[test]
     fn a_picture_over_the_limit_is_a_failure_not_a_send() {
         let (hub, _, _) = hub();
-        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES + 1])));
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES + 1], 0)));
         let (info, bytes) = hub.picture().unwrap();
         assert_eq!(info.state, PictureState::Failed);
         assert!(bytes.is_none());
-        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES])));
+        assert!(hub.set_picture(PictureUpdate::Frame(vec![0; MAX_PICTURE_BYTES], 0)));
     }
 
     #[test]
@@ -878,7 +885,7 @@ mod tests {
         assert_eq!(*operators.borrow(), 3);
         drop(one);
         assert_eq!(*operators.borrow(), 2);
-        hub.set_picture(PictureUpdate::Frame(vec![1]));
+        hub.set_picture(PictureUpdate::Frame(vec![1], 0));
         hub.shut_down();
         assert_eq!(*operators.borrow(), 0);
         assert!(hub.picture().is_none());
