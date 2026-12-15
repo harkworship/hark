@@ -11,10 +11,12 @@ import {
   MONITOR_CONTENT,
   MONITOR_CONTROLS,
   OnAirTag,
+  RoomOffTag,
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { useNdiFeeds } from "@/stores/ndi-store"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -63,6 +65,10 @@ export function ProgramPanel() {
   const totalBuilds = totalClickSteps(programSlide)
 
   const outputOpen = useOutputStore((s) => s.outputOpen)
+  // With Main and its NDI feed both off, what was taken reaches nobody, so the
+  // monitor goes amber instead of red, as the island pill does.
+  const feedOn = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
+  const reachesRoom = outputOpen || feedOn
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
   const retained = useOutputStore(roomShowsRetained) && !onAir
@@ -94,7 +100,11 @@ export function ProgramPanel() {
       <div data-slot="program-content" className={MONITOR_CONTENT}>
         {/* The stage stays mounted when the screen goes black, so the fade to
             black plays here as in the room and the next take fades in. */}
-        <Monitor live={onAir} tag={onAir && <OnAirTag />}>
+        <Monitor
+          live={onAir && reachesRoom}
+          warn={onAir && !reachesRoom}
+          tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
+        >
           <StagePreview
             className={STAGE_FIT}
             theme={activeTheme}

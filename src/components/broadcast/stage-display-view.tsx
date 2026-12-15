@@ -29,6 +29,8 @@ export function StageDisplayView() {
   /** Bumped on every draw. The clock redraws each second, so NDI reads the
    *  canvas about once a second and sends that frame again in between. */
   const ndiVersionRef = useRef(0)
+  /** See-through NDI: leave the canvas clear so only the words go out. */
+  const seeThroughRef = useRef(false)
 
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const drawStage = useCallback(() => {
@@ -45,8 +47,10 @@ export function StageDisplayView() {
     const current = currentOf(payloadRef.current, t)
     const data = stageDataRef.current
 
-    ctx.fillStyle = "#000"
-    ctx.fillRect(0, 0, W, H)
+    if (!seeThroughRef.current) {
+      ctx.fillStyle = "#000"
+      ctx.fillRect(0, 0, W, H)
+    }
 
     // Clock, top right.
     ctx.fillStyle = "#fff"
@@ -148,6 +152,10 @@ export function StageDisplayView() {
       const status = await getNdiStatus(NDI_OUTPUT_IDS.stage)
       if (cancelled) return
       if (status?.active) {
+        if (seeThroughRef.current !== status.seeThrough) {
+          seeThroughRef.current = status.seeThrough
+          drawStage()
+        }
         capturer.start(() => ndiCanvasRef.current, {
           outputId: NDI_OUTPUT_IDS.stage,
           width: status.width,
@@ -166,7 +174,7 @@ export function StageDisplayView() {
       capturer.stop()
       void unlisten.then((fn) => fn())
     }
-  }, [])
+  }, [drawStage])
 
   const current = currentOf(payload, now)
   const next = stageData?.next ?? null
