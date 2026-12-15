@@ -28,7 +28,7 @@ This is obfuscation, not real protection. Anyone determined can pull a key out o
 
 A thin client that only does what Hark needs. It follows the `crates/notes` pattern: build the body, post it, parse the reply, typed errors.
 
-Dependencies already in the tree: `reqwest` 0.12 with `json` and `stream` (crates/stt already enables `stream`), `serde`, `serde_json`, `tokio`, `thiserror`, `base64`, and `image` 0.25 with `jpeg` and `png`. Nothing new gets compiled.
+Dependencies: `reqwest` 0.12 with `json` and `stream` (crates/stt already enables `stream`), `serde`, `serde_json`, `tokio`, `thiserror`, `base64`, and `image` 0.25 with `jpeg`, `png`, `webp`, `gif` and `bmp`, the picture types the media library takes. The `image` decoders are new to the tree. Measured on Linux in a release build without the key, the Rust side adds about 1.4 MB to the binary and the kit art, previews and fonts about 9.6 MB, 11 MB in all (64.1 MB to 75.1 MB).
 
 ### Request
 
@@ -127,7 +127,7 @@ Word, plain text and Markdown allow up to 100,000 characters. A Word file can be
 Builder returns `{ kit, series, slides: [{ role, … }] }`. Each role has its own fields, described in [The Builder](series-kits-spec.md#the-builder). The series names the deck. A style chosen by the operator fixes the kit. Auto lets Claude choose one for the whole deck. Hark remembers the kits of the last three Builder decks on this computer and asks Auto for a different one, so a church that builds every Sunday doesn't get the same kit each week.
 
 - A picture slide can only use a photo the operator picked.
-- Scripture slides carry references such as `John 3:16-18`. Hark reads the chapter from the current Bible and keeps every available verse in the requested range. If part is missing, the island reports how many verses Hark found. If none are available, the slide shows the reference and the island warns the operator.
+- Scripture slides carry references such as `John 3:16-18`. Hark reads the chapter from the current Bible and keeps every available verse in the requested range. If part is missing, the island reports how many verses Hark found. If none are available, the slide shows the reference and the island warns the operator. There is no cap on a range, so a model that asks for all of Psalm 119 gets about 176 slides.
 - Slides sets the target for the plan. Auto allows up to 60 planned slides, so a full sermon fits. Passages and long text can take more slides in the finished deck.
 - Hark rejects a plan that produces no slides.
 
