@@ -535,7 +535,7 @@ function ColourPanel() {
   // While a box is open the picker starts on the typed selection's colour,
   // as the toolbar's dot shows it.
   const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
-  const step = useOneStep()
+  const step = useOneStep([masterMode, slide?.id, target, ...sel.map((e) => e.id)].join(" "))
   const [docColours] = useState(() => deckColours(usePresentationStore.getState().draft))
 
   const bg = masterMode ? masterBg : slide?.background

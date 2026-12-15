@@ -7,6 +7,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -52,21 +53,26 @@ export function GradientEditor({
   // The angle slider has no end callback, so its last value waits for the release.
   // A drag can also end with no release, when the window loses focus mid-drag.
   // Ending it then keeps a stale angle from landing on top of later edits.
-  // An undo in the middle of a drag takes its edit away, so the release then
-  // ends the step on what's there now instead of putting the edit back.
+  // An undo in the middle of a drag takes its edit away, and a closing editor
+  // may already show another slide, so neither gets the edit written back.
   const angleEdit = useRef<SlideGradient | null>(null)
   const latest = useRef({ onChange, value })
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { onChange, value }
   })
-  const endAngle = useCallback((closing = false) => {
-    const g = angleEdit.current
-    angleEdit.current = null
-    if (!g) return
+  /** Ends a drag on `g`, unless the gradient on show is no longer the one it left. */
+  const finish = useCallback((g: SlideGradient) => {
     const { onChange, value } = latest.current
     if (sameGradient(g, value)) onChange(g, true)
-    else if (!closing) onChange(value, true)
   }, [])
+  const endAngle = useCallback(
+    (closing = false) => {
+      const g = angleEdit.current
+      angleEdit.current = null
+      if (g && !closing) finish(g)
+    },
+    [finish],
+  )
   useEffect(() => {
     const blur = () => endAngle()
     window.addEventListener("blur", blur)
@@ -115,7 +121,7 @@ export function GradientEditor({
   const up = () => {
     const d = drag.current
     drag.current = null
-    if (d?.moved) onChange(d.gradient, true)
+    if (d?.moved) finish(d.gradient)
   }
 
   const key = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {

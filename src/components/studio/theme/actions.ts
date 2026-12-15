@@ -286,7 +286,8 @@ export function themeColours(t: BroadcastTheme | null): string[] {
   ])
 }
 
-let colourDrag = false
+/** The undo step the colour drag going on took, if one is. */
+let colourDrag: unknown = null
 
 /**
  * End the drag when the pointer is released anywhere, even when the picker
@@ -300,7 +301,7 @@ function endDragOnRelease() {
     window.removeEventListener("pointercancel", end, true)
     window.removeEventListener("blur", end)
     setTimeout(() => {
-      colourDrag = false
+      colourDrag = null
     })
   }
   window.addEventListener("pointerup", end, true)
@@ -315,11 +316,12 @@ function endDragOnRelease() {
  */
 export function colourEdit<T = string>(apply: (value: T) => void) {
   return (value: T, final: boolean) => {
-    if (!colourDrag) {
+    // An undo since the drag began took its step away, so this change takes a new one.
+    if (!colourDrag || themeUi.get().past.at(-1) !== colourDrag) {
       step()
       if (!final) endDragOnRelease()
     }
-    colourDrag = !final
+    colourDrag = final ? null : (themeUi.get().past.at(-1) ?? null)
     apply(value)
   }
 }

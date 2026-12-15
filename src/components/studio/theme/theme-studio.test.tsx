@@ -497,6 +497,33 @@ describe("Theme Studio", () => {
       expect(all("button", "Reverse")).toHaveLength(0)
     })
 
+    it("leaves an angle undone mid-drag as it was when the key comes up", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      // Saved here, so the theme is clean before the drag.
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const past = themeUi.get().past.length
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      expect(d().background.gradient?.angle).toBe(before.gradient!.angle + 1)
+      click(get("button", "Undo"))
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
+      expect(themeUi.get().past).toHaveLength(past)
+      // The next change is a step of its own.
+      key(angle, "ArrowRight")
+      expect(themeUi.get().past).toHaveLength(past + 1)
+    })
+
     it("offers Edit on the gradient already in use", () => {
       click(get("button", "Background"))
       click(get("button", "Gradient Plum"))

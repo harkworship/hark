@@ -94,8 +94,10 @@ export function reverseStops(g: SlideGradient, selected: number): Edit {
  * fewer, which draws as `colour`, so the stops it gains draw the same.
  */
 export function withStops(g: SlideGradient, colour: string): SlideGradient {
-  if (g.stops.length >= MIN_STOPS) return g
-  const c = g.stops[0]?.color ?? colour
+  // A slide's saved gradient can leave its stops out altogether.
+  const saved = g.stops ?? []
+  if (saved.length >= MIN_STOPS) return g
+  const c = saved[0]?.color ?? colour
   return {
     ...g,
     stops: [

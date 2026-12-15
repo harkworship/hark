@@ -82,7 +82,7 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
   }
   if (
     el.fillType === "gradient" &&
-    el.fillGradient?.stops.length &&
+    el.fillGradient?.stops?.length &&
     style.fill.startsWith("url(")
   ) {
     const r = node.getBoundingClientRect()
@@ -209,7 +209,7 @@ function backgroundHex(bg: Page["background"], page: Element, x: number, y: numb
   if (bg.type === "solid") return bg.color
   if (bg.type === "gradient") {
     const g = bg.gradient
-    if (!g?.stops.length) return bg.color
+    if (!g?.stops?.length) return bg.color
     // CSS sizes a circle to the corner farthest from its centre.
     const cx = ((g.cx ?? 50) / 100) * r.width
     const cy = ((g.cy ?? 50) / 100) * r.height

@@ -3342,6 +3342,61 @@ describe("colour panel", () => {
     expect(get("button", "Stop 2, 100%")).toBeTruthy()
   })
 
+  it("opens a saved gradient that leaves its stops out", () => {
+    act(() =>
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#123456",
+        gradient: { type: "linear", angle: 180 } as never,
+      }),
+    )
+    act(() => studioUi.openColour("background"))
+    expect(get("button", "Stop 2, 100%")).toBeTruthy()
+  })
+
+  it("leaves the next slide alone when an angle drag is cut off by moving to it", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!
+    const before = structuredClone(next.background)
+    // The angle key is still down when the operator moves to the next slide.
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().setActiveSlide(next.id))
+    expect(slideBackground()).toEqual(before)
+    // Undo takes back the angle, not anything on the next slide.
+    act(() => ps().undo())
+    expect(ps().draft!.slides.find((s) => s.id === first)!.background.gradient?.angle).toBe(180)
+  })
+
+  it("keeps an undo made while dragging a stop", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const handle = get("button", "Stop 1, 0%")
+    const bar = handle.parentElement!
+    bar.getBoundingClientRect = () => ({ left: 0, width: 100, top: 0, height: 36 }) as DOMRect
+    let held = false
+    bar.setPointerCapture = () => {
+      held = true
+    }
+    bar.hasPointerCapture = () => held
+    const pointer = (type: string, clientX: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        ;(type === "pointerdown" ? handle : bar).dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 0)
+    pointer("pointermove", 30)
+    expect(slideBackground().gradient?.stops[0].position).toBe(30)
+    act(() => ps().undo())
+    pointer("pointerup", 30)
+    expect(slideBackground().gradient?.stops[0].position).toBe(0)
+    act(() => ps().redo())
+    expect(slideBackground().gradient?.stops[0].position).toBe(30)
+  })
+
   it("keeps an undo made mid-drag when the angle is let go", () => {
     act(() => studioUi.openColour("background"))
     click(get("button", "Gradient"))
