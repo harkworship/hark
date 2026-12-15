@@ -16,6 +16,8 @@ interface CanvasVerseProps {
   layer?: "all" | "background" | "foreground"
   /** Seconds after the frame transition before the text reveal starts. */
   revealDelaySeconds?: number
+  /** Play the theme's video background. NDI never sends it, so its picture turns it off. */
+  video?: boolean
 }
 
 export const CanvasVerse = memo(function CanvasVerse({
@@ -24,6 +26,7 @@ export const CanvasVerse = memo(function CanvasVerse({
   className,
   layer = "all",
   revealDelaySeconds = 0,
+  video = true,
 }: CanvasVerseProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -115,7 +118,7 @@ export const CanvasVerse = memo(function CanvasVerse({
     <div ref={containerRef} className={cn("relative w-full overflow-hidden rounded-md", className)}>
       {/* Play the video background only while text is on screen, so a cleared
           stage goes black instead of showing a looping video. */}
-      {verse && layer !== "foreground" && (
+      {verse && video && layer !== "foreground" && (
         <ThemeVideoBackground theme={theme} className="absolute inset-0" />
       )}
       <canvas ref={canvasRef} className="relative w-full" />

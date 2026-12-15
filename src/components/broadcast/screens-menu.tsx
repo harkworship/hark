@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { MonitorIcon, RotateCcwIcon, SettingsIcon, XIcon } from "lucide-react"
 import { outputs } from "@/engine"
 import { identifyScreens, useIdentify } from "@/engine/identify"
+import { useIsland } from "@/engine/island"
 import { retryScreen } from "@/engine/screen-watch"
 import { mainSwitch, useMainSwitch } from "@/engine/main-switch"
 import {
@@ -171,7 +172,17 @@ function Problem({
         <p className="text-compact text-text-2">
           NDI couldn&apos;t stop, so it may still be sending: {ndiErrorText(error)}
         </p>
-        <Button variant="secondary" size="sm" onClick={() => void applyNdiOutput("audience")}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            // The note goes once the stop is asked for, so focus moves to the switch first.
+            document
+              .querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-ndi"]')
+              ?.focus()
+            void applyNdiOutput("audience")
+          }}
+        >
           <RotateCcwIcon />
           Try stopping again
         </Button>
@@ -225,7 +236,10 @@ function Problem({
 /** A line to the stage that goes out on Enter, so half a sentence never reaches the preacher. */
 function StageMessage() {
   const message = useStageStore((s) => s.message)
+  // A lost stage display can't show it either, so it counts as off here.
   const stageOpen = useOutputStore((s) => s.stageOpen)
+  const stageLost = useIsland((s) => !!s.screenLost?.screens.some((l) => l.screen === "stage"))
+  const stageShows = stageOpen && !stageLost
   const [draft, setDraft] = useState(message)
   const sent = draft.trim() === message
   const helper =
@@ -233,8 +247,8 @@ function StageMessage() {
       ? "Press Enter to send it to the stage."
       : !sent
         ? "Press Enter to send the change."
-        : stageOpen
-          ? "On the stage now. Press Enter to send a change."
+        : stageShows
+          ? "Sent to the stage screen. Press Enter to send a change."
           : "Saved. The stage shows it when the stage screen is on."
   return (
     <div className="flex flex-col gap-2">

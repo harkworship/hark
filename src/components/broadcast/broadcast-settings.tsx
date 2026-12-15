@@ -60,7 +60,7 @@ import {
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 import type { TransitionType } from "@/types/transition"
-import type { ScreensTab } from "@/stores/ui-store"
+import { useUiStore, type ScreensTab } from "@/stores/ui-store"
 
 const TABS: ScreensTab[] = ["main", "stage", "ndi"]
 
@@ -114,6 +114,17 @@ export function BroadcastSettings({
 
 function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void }) {
   const [selected, setSelected] = useState<ScreensTab>(initial)
+  // A notice or the island can ask an open window for another screen.
+  const [asked, setAsked] = useState(initial)
+  if (initial !== asked) {
+    setAsked(initial)
+    setSelected(initial)
+  }
+  // The store keeps the shown tab, so asking for it again later still counts.
+  const choose = (tab: ScreensTab) => {
+    setSelected(tab)
+    if (useUiStore.getState().screens !== null) useUiStore.getState().openScreens(tab)
+  }
   const [monitors, setMonitors] = useState<Monitor[]>([])
   // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
@@ -229,7 +240,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
               : null
     if (to === null) return
     e.preventDefault()
-    setSelected(TABS[to])
+    choose(TABS[to])
     e.currentTarget.querySelector<HTMLElement>(`#screens-tab-${TABS[to]}`)?.focus()
   }
 
@@ -311,7 +322,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
                   aria-selected={on}
                   aria-controls="screens-panel"
                   tabIndex={on ? 0 : -1}
-                  onClick={() => setSelected(screen)}
+                  onClick={() => choose(screen)}
                   className={cn(
                     "flex flex-col gap-2 rounded-md border p-3 text-left outline-none focus-visible:shadow-focus",
                     on

@@ -419,6 +419,18 @@ describe("the Set up screens window", () => {
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(false)
   })
 
+  it("moves to the screen asked for while it is open, even after a pick on the rail", async () => {
+    await openScreens()
+    await act(async () => root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />))
+    expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
+    await act(async () => tabEl("stage").click())
+    expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")
+    await act(async () =>
+      root.render(<BroadcastSettings open onOpenChange={() => {}} tab="main" />),
+    )
+    expect(tabEl("main").getAttribute("aria-selected")).toBe("true")
+  })
+
   it("leaves Main alone on Space in the rail, since a held key repeats", async () => {
     useOutputStore.setState({ outputOpen: true })
     await openScreens()

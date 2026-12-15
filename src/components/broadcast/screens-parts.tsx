@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import type { Monitor as DisplayInfo } from "@tauri-apps/api/window"
 import { CastIcon, MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { Monitor, OnAirTag } from "@/components/ui/monitor"
+import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import {
   Select,
@@ -126,9 +127,7 @@ function NdiPicture() {
   const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   if (other || !program)
     return <div className={cn("aspect-video w-full rounded-md bg-black", STAGE_FIT)} />
-  return (
-    <StagePreview className={STAGE_FIT} theme={theme} verse={program} media={null} slide={null} />
-  )
+  return <CanvasVerse className={STAGE_FIT} theme={theme} verse={program} video={false} />
 }
 
 function useOnAir() {

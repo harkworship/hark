@@ -188,7 +188,7 @@ describe("the Screens menu", () => {
 
     await press(input, "Enter")
     expect(useStageStore.getState().message).toBe("Wrap up in 2 minutes")
-    expect(menu().textContent).toContain("On the stage now. Press Enter to send a change.")
+    expect(menu().textContent).toContain("Sent to the stage screen. Press Enter to send a change.")
 
     await typeInto(input, "Wrap up now")
     expect(useStageStore.getState().message).toBe("Wrap up in 2 minutes")
@@ -207,7 +207,17 @@ describe("the Screens menu", () => {
     await typeInto(input, "Wrap up")
     await press(input, "Enter")
     expect(menu().textContent).toContain("Saved. The stage shows it when the stage screen is on.")
-    expect(menu().textContent).not.toContain("On the stage now")
+    expect(menu().textContent).not.toContain("Sent to the stage screen")
+  })
+
+  it("says a message waits while the stage display is lost", async () => {
+    useOutputStore.setState({ stageOpen: true })
+    island.setScreenLost([
+      { screen: "stage", name: "Samsung TV", onScreen: null, kept: false, why: "missing" },
+    ])
+    useStageStore.setState({ message: "Wrap up" })
+    await openMenu()
+    expect(menu().textContent).toContain("Saved. The stage shows it when the stage screen is on.")
   })
 
   it("offers Try again when Hark couldn't confirm the screen moved", async () => {
@@ -233,6 +243,9 @@ describe("the Screens menu", () => {
     vi.mocked(invoke).mockClear()
     await act(async () => button("Try stopping again").click())
     await act(async () => {})
+    expect(document.activeElement).toBe(
+      document.querySelector('[role="switch"][aria-labelledby="menu-ndi"]'),
+    )
     expect(vi.mocked(invoke).mock.calls.some(([c]) => String(c).includes("ndi"))).toBe(true)
   })
 
