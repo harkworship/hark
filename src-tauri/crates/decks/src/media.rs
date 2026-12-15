@@ -46,6 +46,26 @@ pub fn hash_bytes(bytes: &[u8]) -> String {
     hex16(&Sha256::digest(bytes))
 }
 
+/// The picture types a media library file can be stored from.
+const PICTURE_EXTS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"];
+
+/// Store a picture from the media library folder `library` and return its ref.
+/// `name` is a bare file name, so nothing outside that folder can be read.
+pub fn put_library_picture(root: &Path, library: &Path, name: &str) -> Result<String> {
+    let bad = || DeckError::BadMedia(name.to_string());
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
+        return Err(bad());
+    }
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).ok_or_else(bad)?;
+    let ext = clean_ext(ext)?;
+    if !PICTURE_EXTS.contains(&ext.as_str()) {
+        return Err(bad());
+    }
+    let path = library.join(name);
+    let bytes = fs::read(&path).map_err(|e| DeckError::io(format!("read {}", path.display()), e))?;
+    put_media(root, &bytes, &ext)
+}
+
 /// Store `bytes` and return their ref, `deck-media/<hash>.<ext>`. A file that is
 /// already there is left alone.
 pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
@@ -212,6 +232,25 @@ pub fn inline_data_url(root: &Path, media_ref: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stores_a_library_picture_and_nothing_outside_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("media");
+        fs::create_dir_all(&library).unwrap();
+        fs::write(library.join("Sunrise 2.JPG"), b"jpeg bytes").unwrap();
+        fs::write(dir.path().join("secret.png"), b"x").unwrap();
+        fs::write(library.join("clip.mp4"), b"x").unwrap();
+
+        let r = put_library_picture(dir.path(), &library, "Sunrise 2.JPG").unwrap();
+        assert_eq!(r, format!("deck-media/{}.jpg", hash_bytes(b"jpeg bytes")));
+        assert_eq!(fs::read(dir.path().join(&r)).unwrap(), b"jpeg bytes");
+
+        for name in ["../secret.png", "..\\secret.png", "sub/x.png", "", ".hidden.png", "clip.mp4", "none", "C:x.png"] {
+            assert!(put_library_picture(dir.path(), &library, name).is_err(), "{name}");
+        }
+        assert!(put_library_picture(dir.path(), &library, "gone.png").is_err());
+    }
 
     #[test]
     fn parses_base64_and_percent_urls() {

@@ -73,10 +73,21 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
   return out.length > 0 ? out : [{ text: "" }]
 }
 
+/**
+ * A deck's font name as a CSS font-family. Unquoted, a name with a word that
+ * starts with a digit, like "Source Serif 4 Variable", is invalid CSS and the
+ * browser drops it for the inherited font. Lists and quoted names pass through.
+ */
+export function cssFamily(family: string, quote = '"'): string {
+  const bare = /^-?[A-Za-z_][\w-]*(\s+-?[A-Za-z_][\w-]*)*$/
+  if (!family || family.includes(",") || /^["']/.test(family) || bare.test(family)) return family
+  return `${quote}${family}${quote}`
+}
+
 /** Merge a run's overrides over the element's box-level defaults → CSS style. */
 export function runStyle(run: TextRun, el: TextElement): CSSProperties {
   return {
-    fontFamily: run.fontFamily ?? el.fontFamily,
+    fontFamily: cssFamily(run.fontFamily ?? el.fontFamily),
     fontSize: run.fontSize ?? el.fontSize,
     fontWeight: run.fontWeight ?? el.fontWeight,
     color: run.color ?? el.color,

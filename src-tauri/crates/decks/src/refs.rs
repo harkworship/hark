@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn finds_refs_in_json() {
-        let json = r#"{"src":"deck-media/0123456789abcdef.png","bad":"deck-media/xyz.png","short":"deck-media/0123.png","lib":"media/0123456789abcdef.png"}"#;
+        let json = r#"{"src":"deck-media/0123456789abcdef.png","bad":"deck-media/xyz.png","short":"deck-media/0123.png","lib":"media/0123456789abcdef.png","kit":"kit:linocut/wheat.webp"}"#;
         let refs = named_refs(json);
         assert_eq!(refs.len(), 1);
         assert!(refs.contains("deck-media/0123456789abcdef.png"));

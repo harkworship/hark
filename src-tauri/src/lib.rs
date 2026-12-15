@@ -59,6 +59,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(commands::saved_data::SaveOrder::default())
+        .manage(commands::claude::DesignJobs::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
@@ -126,6 +127,9 @@ pub fn run() {
             commands::whisper_model::delete_whisper_model,
             commands::whisper_model::check_whisper_speed,
             commands::notes::summarize_transcript,
+            commands::claude::claude_design,
+            commands::claude::claude_cancel,
+            commands::claude::stash_notes,
             commands::broadcast::list_monitors,
             commands::broadcast::start_ndi,
             commands::broadcast::stop_ndi,
@@ -153,6 +157,7 @@ pub fn run() {
             commands::decks::decks_open,
             commands::decks::decks_write,
             commands::decks::media_from_data_urls,
+            commands::decks::media_from_library,
             commands::decks::media_inline,
             commands::decks::media_sweep,
             commands::presentations::import_pptx,

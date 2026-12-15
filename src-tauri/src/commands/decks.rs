@@ -142,6 +142,26 @@ pub async fn media_from_data_urls(app: AppHandle, urls: Vec<String>) -> Result<V
     .await
 }
 
+/// Store pictures from the media library, named by file name, for a deck to
+/// use. The answer at each place is the ref, or null for a file Hark couldn't
+/// store.
+#[tauri::command]
+pub async fn media_from_library(app: AppHandle, names: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    let root = root(&app)?;
+    let library = root.join("media");
+    blocking(move || {
+        Ok(names
+            .iter()
+            .map(|n| {
+                decks::put_library_picture(&root, &library, n)
+                    .map_err(|e| log::warn!("[decks] a library picture was not stored: {e}"))
+                    .ok()
+            })
+            .collect())
+    })
+    .await
+}
+
 /// Read stored pictures back as data URLs, for a file that has to carry them.
 /// The answer at each place is null for a ref whose file is missing.
 #[tauri::command]

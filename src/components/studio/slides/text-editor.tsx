@@ -5,7 +5,7 @@
  */
 import { useCallback, type CSSProperties } from "react"
 import type { TextElement } from "@/types/presentation"
-import { effectiveParagraphs } from "@/lib/rich-text"
+import { cssFamily, effectiveParagraphs } from "@/lib/rich-text"
 import { buildHtml, rgbToHex, serialize } from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -856,7 +856,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     display: "flex",
     flexDirection: "column",
     justifyContent: justify,
-    fontFamily: el.fontFamily,
+    fontFamily: cssFamily(el.fontFamily),
     fontSize: el.fontSize,
     fontWeight: el.fontWeight,
     fontStyle: el.italic ? "italic" : "normal",
