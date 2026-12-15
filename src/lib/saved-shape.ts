@@ -92,7 +92,20 @@ export const isPresentation = (x: unknown): boolean =>
 
 /** A saved presentation theme, which the theme picker draws from its master. */
 export const isPresentationTheme = (x: unknown): boolean =>
-  isObject(x) && typeof x.id === "string" && typeof x.name === "string" && isMaster(x.master)
+  isObject(x) &&
+  typeof x.id === "string" &&
+  typeof x.name === "string" &&
+  (x.kind === undefined || typeof x.kind === "string") &&
+  isMaster(x.master) &&
+  isSummaryRoles((x.master as Record<string, unknown>).summary)
+
+/** The summary roles of a theme master. A theme saved before they existed has none. */
+const isSummaryRoles = (x: unknown): boolean =>
+  x === undefined ||
+  (isObject(x) &&
+    (x.title === "top" || x.title === "bottom" || x.title === "off") &&
+    (x.number === "with-title" || x.number === "big" || x.number === "off") &&
+    (x.caps === undefined || typeof x.caps === "boolean"))
 
 const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
 const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0

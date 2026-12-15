@@ -27,7 +27,13 @@ import { sameValue } from "@/lib/same-value"
 import { scheduleFileRead } from "@/stores/schedule-store"
 import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } from "@/lib/rich-text"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
-import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
+import {
+  ALL_BUILTIN_THEMES,
+  BUILTIN_PRESENTATION_THEMES,
+  BUILTIN_SUMMARY_THEMES,
+} from "@/lib/builtin-presentation-themes"
+import { notify } from "@/engine/notify"
+import { copyThemeName, SUMMARY_NEW_FROM } from "@/lib/summary-theme"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useOutputStore } from "@/stores/output-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
@@ -219,7 +225,11 @@ interface PresentationState {
   saveMasterAsTheme: (name: string) => void
   /** Overwrite an existing (custom) theme's master with the current draft's master. */
   overwriteTheme: (id: string) => void
+  /** Delete one of your themes. A theme in `inUseThemeIds` is kept. */
   deleteTheme: (id: string) => void
+  /** Themes today's sermon summary deck is drawn with. The summary deck sets it. These can't be deleted. */
+  inUseThemeIds: string[]
+  setInUseThemeIds: (ids: string[]) => void
   /** Theme seeded into NEW decks (persisted). */
   defaultPresentationThemeId: string | null
   setDefaultPresentationTheme: (id: string) => void
@@ -227,7 +237,9 @@ interface PresentationState {
   // Theme designer. Reuses the editor draft and master mode.
   themeEditingId: string | null
   themeDraftName: string
-  openThemeDesigner: (themeId?: string) => void
+  /** What the theme being designed is for. */
+  themeDraftKind: "presentation" | "summary"
+  openThemeDesigner: (themeId?: string, kind?: "presentation" | "summary") => void
   closeThemeDesigner: () => void
   saveThemeDesigner: () => void
   setThemeDraftName: (name: string) => void
@@ -263,6 +275,8 @@ interface PresentationState {
   /** Merge into the master's default text/shape styles (new elements inherit these). */
   updateMasterTextDefaults: (patch: Partial<TextElement>, history?: boolean) => void
   updateMasterShapeDefaults: (patch: Partial<ShapeElement>, history?: boolean) => void
+  /** Change the master as a whole, as one undo step. */
+  replaceMaster: (change: (master: SlideMaster) => SlideMaster) => void
   /**
    * Merge a patch into the master's (master mode) or active slide's transition.
    * A slider passes `history` false after taking one snapshot when its drag starts.
@@ -415,7 +429,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   },
 
   // Theme library
-  themes: [...BUILTIN_PRESENTATION_THEMES],
+  themes: [...ALL_BUILTIN_THEMES],
+  inUseThemeIds: [],
+  setInUseThemeIds: (inUseThemeIds) =>
+    set((s) => (sameValue(s.inUseThemeIds, inUseThemeIds) ? s : { inUseThemeIds })),
   activeThemeId: null,
   applyTheme: (id) => {
     const { themes, draft } = get()
@@ -463,7 +480,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   deleteTheme: (id) =>
     set((state) => {
       const gone = state.themes.find((t) => t.id === id && !t.builtin)
-      if (!gone) return state
+      if (!gone || state.inUseThemeIds.includes(id)) return state
       return {
         themes: state.themes.filter((t) => t.id !== id),
         // A deleted default goes back to the first built-in, so new decks still get a master.
@@ -481,9 +498,20 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
   // Theme designer. Reuses the editor draft and master mode.
   themeEditingId: null,
   themeDraftName: "",
-  openThemeDesigner: (themeId) => {
+  themeDraftKind: "presentation",
+  openThemeDesigner: (themeId, kind) => {
     const theme = themeId ? get().themes.find((t) => t.id === themeId) : undefined
-    const master = theme ? structuredClone(theme.master) : defaultMaster()
+    const themeKind = theme ? (theme.kind ?? "presentation") : (kind ?? "presentation")
+    const fresh =
+      themeKind === "summary"
+        ? structuredClone(
+            (
+              BUILTIN_SUMMARY_THEMES.find((t) => t.id === SUMMARY_NEW_FROM) ??
+              BUILTIN_SUMMARY_THEMES[0]
+            ).master,
+          )
+        : defaultMaster()
+    const master = theme ? structuredClone(theme.master) : fresh
     const sample = blankSlide(master)
     const now = Date.now()
     set({
@@ -505,7 +533,15 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       past: [],
       future: [],
       themeEditingId: theme?.id ?? "new",
-      themeDraftName: theme?.name ?? "New theme",
+      // A built-in is never edited in place, so a summary look opens as its own copy.
+      themeDraftName: theme
+        ? theme.builtin && themeKind === "summary"
+          ? copyThemeName(theme.name, get().themes)
+          : theme.name
+        : themeKind === "summary"
+          ? "New summary theme"
+          : "New theme",
+      themeDraftKind: themeKind,
     })
   },
   closeThemeDesigner: () =>
@@ -519,16 +555,18 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       themeEditingId: null,
     }),
   saveThemeDesigner: () => {
-    const { draft, themeEditingId, themeDraftName, themes } = get()
+    const { draft, themeEditingId, themeDraftName, themes, themeDraftKind } = get()
     if (!draft) return
     const now = Date.now()
     const master = structuredClone(draft.master)
     const existing = themes.find((t) => t.id === themeEditingId)
     if (!existing || existing.builtin) {
       // A new theme or an edited built-in saves as a new custom theme.
+      const kind = existing?.kind ?? themeDraftKind
       const theme: PresentationTheme = {
         id: uid(),
         name: themeDraftName.trim() || "Untitled theme",
+        ...(kind === "summary" && { kind }),
         builtin: false,
         pinned: false,
         createdAt: now,
@@ -698,6 +736,12 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
         master: { ...draft.master, textDefaults: { ...draft.master.textDefaults, ...patch } },
       },
     })
+  },
+  replaceMaster: (change) => {
+    const { draft } = get()
+    if (!draft) return
+    get().snapshot()
+    set({ draft: { ...draft, master: change(draft.master) } })
   },
   updateMasterShapeDefaults: (patch, history = true) => {
     const { draft } = get()
@@ -1197,6 +1241,12 @@ export async function flushPresentations(): Promise<boolean> {
   return libTimer || libUnsaved ? writeLibrary() : libPending
 }
 
+const isKnownKind = (kind: unknown) =>
+  kind === undefined || kind === "presentation" || kind === "summary"
+
+/** Themes in the file with a kind this version does not know. Written back as they were. */
+let skippedThemes: PresentationTheme[] = []
+
 export function hydratePresentationThemes(): Promise<void> {
   if (themeHydration) return themeHydration
   themeHydration = (async () => {
@@ -1207,7 +1257,19 @@ export function hydratePresentationThemes(): Promise<void> {
       const bad = firstBad(raw, "presentation themes", isPresentationTheme)
       if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
     }
-    const withDefaults = (raw as PresentationTheme[] | undefined)?.map((t) => ({
+    // A theme made for a kind this Hark does not know is not loaded as a slide
+    // theme. It stays in the file, so a newer Hark finds it again.
+    const all = raw as PresentationTheme[] | undefined
+    const known = all?.filter((t) => isKnownKind(t.kind))
+    skippedThemes = all?.filter((t) => !isKnownKind(t.kind)) ?? []
+    if (skippedThemes.length > 0) {
+      notify.info(
+        skippedThemes.length === 1
+          ? "Skipped a theme made for a newer Hark"
+          : `Skipped ${skippedThemes.length} themes made for a newer Hark`,
+      )
+    }
+    const withDefaults = known?.map((t) => ({
       ...t,
       master: withMasterDefaults(t.master),
     }))
@@ -1219,7 +1281,7 @@ export function hydratePresentationThemes(): Promise<void> {
     const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
     const patch: Partial<PresentationState> = {}
     if (custom && custom.length > 0) {
-      patch.themes = [...BUILTIN_PRESENTATION_THEMES, ...custom]
+      patch.themes = [...ALL_BUILTIN_THEMES, ...custom]
     }
     if (activeId) patch.activeThemeId = activeId
     if (defaultId) patch.defaultPresentationThemeId = defaultId
@@ -1458,7 +1520,7 @@ async function persistThemes(state: ThemesTrigger): Promise<boolean> {
     const store = await getThemeStore()
     const custom = state.themes.filter((t) => !t.builtin)
     const moved = await tryMove(custom)
-    await store.set("customThemes", moved.value)
+    await store.set("customThemes", [...moved.value, ...skippedThemes])
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("defaultPresentationThemeId", state.defaultPresentationThemeId)
     await store.save()

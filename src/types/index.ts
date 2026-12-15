@@ -15,6 +15,7 @@ export type {
   Presentation,
   Slide,
   SlideMaster,
+  SummaryRoles,
   PresentationTheme,
   SlideElement,
   TextElement,

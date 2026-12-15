@@ -28,6 +28,7 @@ import { StudioSidePanel } from "./panels"
 import { StudioLibrary } from "./library"
 import { keepTemplate, leaveTemplate } from "./template-preview"
 import { PageStrip } from "./page-strip"
+import { SummaryBar } from "../pres-theme/summary-bar"
 import { act, redo, refocusIfLost, undo } from "./actions"
 import { endEditOnFocus, studioKey } from "./studio-keys"
 import { SlideGrid } from "./grid"
@@ -279,6 +280,7 @@ export function Stage() {
     (s) => s.draft?.slides.findIndex((x) => x.id === s.activeSlideId) ?? -1,
   )
   const previewing = useStudioUi((s) => !!s.templatePreview)
+  const summaryTheme = usePresentationStore((s) => s.themeDraftKind === "summary" && themeMode)
   return (
     <main
       aria-label={themeMode ? "Theme master" : "Slide"}
@@ -316,6 +318,7 @@ export function Stage() {
         </Tip>
       </div>
       {!themeMode && <PageStrip />}
+      {summaryTheme && <SummaryBar />}
     </main>
   )
 }

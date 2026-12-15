@@ -34,7 +34,8 @@ import {
   type CloudRole,
 } from "@/stores/cloud-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { Card, SectionTitle, SwitchRow } from "./parts"
+import { SummaryThemePicker } from "@/components/sermon/summary-theme-picker"
+import { Card, Field, SectionTitle, SwitchRow } from "./parts"
 
 /** What a church is called when its owner has not named it. */
 const UNNAMED = "Your church"
@@ -466,6 +467,8 @@ function SummarySwitches({ signedOut }: { signedOut: boolean }) {
   const setSummaries = useSettingsStore((s) => s.setSummariesEnabled)
   const auto = useSettingsStore((s) => s.autoSaveSummaries)
   const setAuto = useSettingsStore((s) => s.setAutoSaveSummaries)
+  const themeId = useSettingsStore((s) => s.summaryThemeId)
+  const setThemeId = useSettingsStore((s) => s.setSummaryThemeId)
   const folder = useSettingsStore((s) => s.summaryFolder)
   const setFolder = useSettingsStore((s) => s.setSummaryFolder)
   const there = useFolderThere(folder, auto)
@@ -515,6 +518,14 @@ function SummarySwitches({ signedOut }: { signedOut: boolean }) {
             />
           </SwitchRow>
         </div>
+        <Field id="summary-theme" label="Summary theme">
+          <SummaryThemePicker
+            id="summary-theme"
+            own={themeId || null}
+            onPick={setThemeId}
+            className="w-full justify-between"
+          />
+        </Field>
         {signedOut && (
           <p className="text-compact text-text-2">
             Sign in to use these. Hark keeps your choices for when you do.

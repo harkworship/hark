@@ -12,10 +12,13 @@ import {
   type Stale,
   type Tracked,
 } from "@/lib/summary-points"
+import { sameValue } from "@/lib/same-value"
 import { summaryToPresentation } from "@/lib/summary-presentation"
+import { pickSummaryTheme } from "@/lib/summary-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
-import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import {
   itemSlides,
   liveStepTarget,
@@ -32,6 +35,10 @@ import { notify } from "./notify"
 interface DeckInfo {
   startedAt: number | null
   points: number
+  /** The sermon title the slides carry. */
+  title: string
+  /** The look the operator picked for this deck, or null to follow Settings. */
+  themeId: string | null
 }
 
 interface SummaryDeckState {
@@ -78,6 +85,14 @@ export function deckKeys(presentationId: string): string[] {
   return (tracked.get(presentationId) ?? []).map((t) => t.key)
 }
 
+/** The summary deck a slide belongs to, or null. */
+export function summaryDeckOf(slideId: string | null | undefined): string | null {
+  if (!slideId) return null
+  return (
+    Object.keys(useSummaryDeck.getState().decks).find((id) => slideId.startsWith(`${id}-`)) ?? null
+  )
+}
+
 /** "Point 3 · part 1 of 2" for a slide of a summary deck, else null. For the operator's side only. */
 export function summaryLabel(slideId: string | null | undefined): string | null {
   if (!slideId) return null
@@ -101,12 +116,29 @@ export function summaryPillFor(slideId: string, stale: Stale | null): string | n
   return null
 }
 
-function buildDeck(presentationId: string, points: Points, title: string, keys: string[]) {
-  const { defaultPresentationThemeId, themes } = usePresentationStore.getState()
-  const theme = defaultPresentationThemeId
-    ? themes.find((t) => t.id === defaultPresentationThemeId)
-    : null
-  const master = theme ? structuredClone(theme.master) : defaultMaster()
+/** The summary theme a deck is drawn with: its own pick, else Settings, else Notes. */
+function deckTheme(themeId: string | null) {
+  const { themes } = usePresentationStore.getState()
+  return pickSummaryTheme(themes, themeId, useSettingsStore.getState().summaryThemeId)
+}
+
+/** The theme id each summary deck is drawn with now. */
+const themesInUse = (): string[] => [
+  ...new Set(
+    Object.values(useSummaryDeck.getState().decks).flatMap((d) => deckTheme(d.themeId)?.id ?? []),
+  ),
+]
+
+const markInUse = () => usePresentationStore.getState().setInUseThemeIds(themesInUse())
+
+function buildDeck(
+  presentationId: string,
+  points: Points,
+  title: string,
+  keys: string[],
+  themeId: string | null,
+) {
+  const master = structuredClone(deckTheme(themeId)!.master)
   const target = stageResolution(useOutputStore.getState().monitor?.size)
   return summaryToPresentation(
     presentationId,
@@ -121,7 +153,7 @@ function buildDeck(presentationId: string, points: Points, title: string, keys: 
 }
 
 const sameSlides = (a: Slide[], b: Slide[]) =>
-  a.length === b.length && a.every((s, i) => s.id === b[i]!.id && textOf(s) === textOf(b[i]))
+  a.length === b.length && a.every((s, i) => s.id === b[i]!.id && sameValue(s, b[i]))
 
 /**
  * Put the summary's current points in its deck. A deck the operator removed
@@ -162,17 +194,33 @@ export function syncSummaryDeck(
   }))
   tracked.set(presentationId, next)
 
-  const deck = buildDeck(presentationId, points, title, keys)
+  const info = useSummaryDeck.getState().decks[presentationId]
+  const deck = buildDeck(presentationId, points, title, keys, info?.themeId ?? null)
   const slides = visibleSlides(deck.slides)
-  const unchanged = before && before.title === deck.title && sameSlides(oldSlides, slides)
-  useSummaryDeck.setState((s) =>
-    s.decks[presentationId]?.points === points.paragraphs.length &&
-    s.decks[presentationId]?.startedAt === startedAt
+  const unchanged =
+    before &&
+    before.title === deck.title &&
+    sameValue(before.master, deck.master) &&
+    sameSlides(oldSlides, slides)
+  useSummaryDeck.setState((s) => {
+    const at = s.decks[presentationId]
+    return at?.points === points.paragraphs.length &&
+      at.startedAt === startedAt &&
+      at.title === title
       ? s
       : {
-          decks: { ...s.decks, [presentationId]: { startedAt, points: points.paragraphs.length } },
-        },
-  )
+          decks: {
+            ...s.decks,
+            [presentationId]: {
+              startedAt,
+              points: points.paragraphs.length,
+              title,
+              themeId: at?.themeId ?? null,
+            },
+          },
+        }
+  })
+  markInUse()
   if (unchanged) return
 
   recordLost(presentationId, oldSlides, gone)
@@ -346,16 +394,67 @@ function add(): boolean {
     s.presentationId,
     s.paragraphs.map((text, i) => ({ id: s.ids[i]!, key: keys[i]!, text })),
   )
-  const deck = buildDeck(s.presentationId, s, s.title, keys)
+  const deck = buildDeck(s.presentationId, s, s.title, keys, null)
   usePresentationStore.getState().upsert(deck)
   useScheduleStore.getState().addPresentation(deck, { at: 0 })
   useSummaryDeck.setState((d) => ({
     decks: {
       ...d.decks,
-      [s.presentationId]: { startedAt: s.startedAt, points: s.paragraphs.length },
+      [s.presentationId]: {
+        startedAt: s.startedAt,
+        points: s.paragraphs.length,
+        title: s.title,
+        themeId: null,
+      },
     },
   }))
+  markInUse()
   return true
+}
+
+/**
+ * Draw a deck again with its current theme. The points are the deck's own, so
+ * only the look changes. It goes through the same path as new wording: the
+ * library deck is saved once, the row, Preview and every point not on air
+ * follow, and what is on air keeps its look until the next Show.
+ */
+function restyle(presentationId: string): void {
+  const info = useSummaryDeck.getState().decks[presentationId]
+  const now = tracked.get(presentationId)
+  if (!info || !now) return
+  const sermon = useSermonSummaryStore.getState()
+  const points: Points =
+    sermon.presentationId === presentationId && sermon.paragraphs.length === now.length
+      ? sermon
+      : {
+          paragraphs: now.map((t) => t.text),
+          mine: now.map(() => null),
+          ids: now.map((t) => t.id),
+          dropped: [],
+        }
+  syncSummaryDeck(presentationId, points, info.title, info.startedAt)
+}
+
+const restyleAll = () => {
+  for (const id of Object.keys(useSummaryDeck.getState().decks)) restyle(id)
+  markInUse()
+}
+
+/** The look a summary deck has now: its own pick, else Settings, else Notes. */
+export function deckThemeId(presentationId: string | null | undefined): string | null {
+  const info = presentationId ? useSummaryDeck.getState().decks[presentationId] : undefined
+  return deckTheme(info?.themeId ?? null)?.id ?? null
+}
+
+/** Pick a look for one deck. Nothing reaches the room: the next point shown uses it. */
+function setDeckTheme(presentationId: string, themeId: string | null): void {
+  const info = useSummaryDeck.getState().decks[presentationId]
+  if (!info) return
+  useSummaryDeck.setState((s) => ({
+    decks: { ...s.decks, [presentationId]: { ...info, themeId } },
+  }))
+  restyle(presentationId)
+  markInUse()
 }
 
 /**
@@ -385,6 +484,18 @@ export const summaryDeck = {
   add,
   /** Cue the current summary's deck. */
   cue: () => cueDeck(useSermonSummaryStore.getState().presentationId),
+  /** Pick a look for one deck, or null to follow Settings. Redraws Preview and the points not on air. */
+  setTheme(presentationId: string, themeId: string | null): void {
+    setDeckTheme(presentationId, themeId)
+    const name = deckTheme(themeId)?.name
+    if (name) notify.info(`Now using ${name}. The next point you show uses it.`)
+  },
+  /** A built-in look was saved as a copy: a deck that used the built-in moves to the copy. */
+  themeCopied(builtinId: string, copyId: string): void {
+    for (const [id, info] of Object.entries(useSummaryDeck.getState().decks)) {
+      if (deckTheme(info.themeId)?.id === builtinId) setDeckTheme(id, copyId)
+    }
+  },
   /** Cue a summary deck by its presentation id, as a click on its schedule row does. */
   cueDeck,
   /** Put the points the operator dropped back. */
@@ -404,6 +515,17 @@ export function startSummaryDeck(): () => void {
     if (s.presentationId !== prev.presentationId) return
     if (s.paragraphs === prev.paragraphs && s.ids === prev.ids && s.title === prev.title) return
     syncSummaryDeck(s.presentationId, s, s.title, s.startedAt)
+  })
+  const unThemes = usePresentationStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes || Object.keys(useSummaryDeck.getState().decks).length === 0) {
+      return
+    }
+    restyleAll()
+  })
+  const unSettings = useSettingsStore.subscribe((s, prev) => {
+    if (s.summaryThemeId === prev.summaryThemeId) return
+    if (Object.keys(useSummaryDeck.getState().decks).length === 0) return
+    restyleAll()
   })
   const unBroadcast = useBroadcastStore.subscribe((s, prev) => {
     if (Object.keys(useSummaryDeck.getState().decks).length === 0) return
@@ -425,11 +547,14 @@ export function startSummaryDeck(): () => void {
   })
   return () => {
     unSummary()
+    unThemes()
+    unSettings()
     unBroadcast()
     unSchedule()
     tracked.clear()
     retired.clear()
     lost.clear()
     useSummaryDeck.setState({ decks: {}, newWording: null, stale: null })
+    usePresentationStore.getState().setInUseThemeIds([])
   }
 }

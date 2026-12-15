@@ -5,7 +5,8 @@ import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Monitor, MONITOR_CONTENT, MONITOR_CONTROLS, NextTag } from "@/components/ui/monitor"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
+import { summaryDeck, summaryDeckOf, summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
+import { SummaryThemePicker } from "@/components/sermon/summary-theme-picker"
 import { ArrowUpRightIcon, CornerDownLeftIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
@@ -36,6 +37,8 @@ export function PreviewPanel() {
     (s) => s.newWording !== null && s.newWording === previewSlide?.id,
   )
   const pointLabel = summaryLabel(previewSlide?.id)
+  const summaryId = summaryDeckOf(previewSlide?.id)
+  const deckOwn = useSummaryDeck((s) => (summaryId ? (s.decks[summaryId]?.themeId ?? null) : null))
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
@@ -92,6 +95,15 @@ export function PreviewPanel() {
             Show
             <CornerDownLeftIcon aria-hidden className="size-4 @max-[14rem]/controls:hidden" />
           </Button>
+          {summaryId && (
+            <SummaryThemePicker
+              own={deckOwn}
+              prefix="Theme · "
+              variant="secondary"
+              className="max-w-[10rem] @max-[14rem]/controls:hidden"
+              onPick={(id) => summaryDeck.setTheme(summaryId, id)}
+            />
+          )}
           <span
             data-slot="preview-key-hint"
             className="hidden text-sm leading-[1.3] font-semibold whitespace-nowrap text-text-2 @min-[28rem]/controls:inline"

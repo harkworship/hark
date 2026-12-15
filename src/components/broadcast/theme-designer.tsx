@@ -14,6 +14,10 @@ export function ThemeDesigner({
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const designerTab = useBroadcastStore((s) => s.designerTab)
-  if (designerTab === "presentation") return <PresThemeStudio onCloseAutoFocus={onCloseAutoFocus} />
+  if (designerTab === "presentation" || designerTab === "summary") {
+    return (
+      <PresThemeStudio key={designerTab} kind={designerTab} onCloseAutoFocus={onCloseAutoFocus} />
+    )
+  }
   return <ThemeStudio key={designerTab} kind={designerTab} onCloseAutoFocus={onCloseAutoFocus} />
 }

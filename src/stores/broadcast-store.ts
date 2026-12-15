@@ -34,7 +34,7 @@ interface BroadcastState {
   scriptureThemeId: string
   songThemeId: string
   /** Which type the Theme Designer is editing. Drives the library's "set as default". */
-  designerTab: ThemeKind | "presentation"
+  designerTab: ThemeKind | "presentation" | "summary"
 
   // `preview` is what the operator is lining up. `program` is what is on the
   // live output window, and the output window only ever shows `program`.
@@ -100,7 +100,7 @@ interface BroadcastState {
   saveTheme: (theme: BroadcastTheme) => void
   deleteTheme: (id: string) => void
   setDefaultTheme: (kind: ThemeKind, id: string) => void
-  setDesignerTab: (tab: ThemeKind | "presentation") => void
+  setDesignerTab: (tab: ThemeKind | "presentation" | "summary") => void
 
   // Staging / live
   setPreview: (

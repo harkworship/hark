@@ -59,6 +59,25 @@ describe("settings store", () => {
     expect(state.confidenceThreshold).toBe(0.8)
   })
 
+  it("loads settings saved before the summary theme existed, and keeps a saved pick", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "gain" ? 2 : null))
+    const first = await import("./settings-store")
+    await first.hydrateSettings()
+    expect(first.useSettingsStore.getState().summaryThemeId).toBe("")
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "summaryThemeId" ? "mine" : null))
+    const next = await import("./settings-store")
+    await next.hydrateSettings()
+    expect(next.useSettingsStore.getState().summaryThemeId).toBe("mine")
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "summaryThemeId" ? 7 : null))
+    const bad = await import("./settings-store")
+    await bad.hydrateSettings()
+    expect(bad.useSettingsStore.getState().summaryThemeId).toBe("")
+  })
+
   it("falls back to the default for a saved key that is broken, and boots", async () => {
     mockGet.mockImplementation(async (key: string) =>
       key === "hotkeys"

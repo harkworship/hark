@@ -11,6 +11,9 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { PreviewPanel } from "./preview-panel"
 import { useBroadcastStore, useScheduleStore, scheduleActions } from "@/stores"
+import { summaryDeck, startSummaryDeck } from "@/engine/summary-deck"
+import { startDeckFollow } from "@/stores/schedule-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import type { Verse } from "@/types"
 
 const verse = (v: number): Verse => ({
@@ -141,5 +144,30 @@ describe("Preview piece", () => {
     await act(async () => root.render(<PreviewPanel />))
     expect(document.querySelector('[data-slot="monitor-tag"]')).toBeNull()
     expect(document.querySelector('[data-slot="empty-state"]')).not.toBeNull()
+  })
+
+  it("shows the theme chip only while Preview holds the summary deck", async () => {
+    const stopFollow = startDeckFollow()
+    const stopDeck = startSummaryDeck()
+    try {
+      const sum = useSermonSummaryStore.getState()
+      sum.reset()
+      sum.applyResult("One.\n\nTwo.", ["One.", "Two."], 100, Date.now(), "Sermon")
+      summaryDeck.add()
+      const chip = () =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Theme"))
+
+      scheduleActions.cueVerse(verse(16), "John 3:16")
+      await act(async () => root.render(<PreviewPanel />))
+      expect(chip()).toBeUndefined()
+
+      summaryDeck.cue()
+      await act(async () => {})
+      expect(chip()?.textContent).toContain("Theme · Notes")
+    } finally {
+      stopDeck()
+      stopFollow()
+      useSermonSummaryStore.getState().reset()
+    }
   })
 })

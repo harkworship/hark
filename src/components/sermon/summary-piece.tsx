@@ -15,6 +15,8 @@ import { signIn } from "@/engine/cloud"
 import { notify } from "@/engine/notify"
 import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
 import { useDeckMarks } from "@/hooks/use-summary-deck"
+import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
+import { SummaryThemeDialog } from "./summary-theme-picker"
 import { updatedAgo } from "@/lib/summary-points"
 import {
   closestPoint,
@@ -214,6 +216,10 @@ export function SummaryPiece() {
   const gone = editing !== null && at < 0
   const heading = useRef<HTMLHeadingElement>(null)
   const marks = useDeckMarks()
+  const [pickTheme, setPickTheme] = useState(false)
+  const deckId = useSermonSummaryStore((x) => x.presentationId)
+  const deckThere = marks.inSchedule
+  const deckOwn = useSummaryDeck((s) => s.decks[deckId]?.themeId ?? null)
   const keys = pointKeys(sermon.paragraphs)
   // The button to focus once the editor closes or a point goes, so focus
   // never falls to the page, where Space and Enter are Take. `held` says
@@ -587,10 +593,23 @@ export function SummaryPiece() {
             </Button>
           )}
           <PieceMore title="Sermon summary">
+            <DropdownMenuItem
+              disabled={!deckThere}
+              title={deckThere ? undefined : "Add to schedule first"}
+              onSelect={() => setPickTheme(true)}
+            >
+              Theme…
+            </DropdownMenuItem>
             <DropdownMenuItem disabled={dropped === 0} onSelect={sermon.bringBackDropped}>
               Bring back dropped points
             </DropdownMenuItem>
           </PieceMore>
+          <SummaryThemeDialog
+            open={pickTheme}
+            own={deckOwn}
+            onOpenChange={setPickTheme}
+            onPick={(id) => summaryDeck.setTheme(deckId, id)}
+          />
         </div>
       </div>
     </div>

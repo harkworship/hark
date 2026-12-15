@@ -107,6 +107,8 @@ interface SettingsState {
   autoSaveSummaries: boolean
   /** The folder auto-save writes to. Empty until the operator chooses one. */
   summaryFolder: string
+  /** Look for sermon summary slides. Empty means the Notes built-in. */
+  summaryThemeId: string
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -133,6 +135,7 @@ interface SettingsState {
   setSummariesEnabled: (on: boolean) => void
   setAutoSaveSummaries: (on: boolean) => void
   setSummaryFolder: (folder: string) => void
+  setSummaryThemeId: (id: string) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -162,6 +165,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   summariesEnabled: true,
   autoSaveSummaries: false,
   summaryFolder: "",
+  summaryThemeId: "",
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -198,6 +202,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSummariesEnabled: (summariesEnabled) => set({ summariesEnabled }),
   setAutoSaveSummaries: (autoSaveSummaries) => set({ autoSaveSummaries }),
   setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
+  setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
 }))
 
 const PERSISTED_KEYS = [
@@ -224,6 +229,7 @@ const PERSISTED_KEYS = [
   "summariesEnabled",
   "autoSaveSummaries",
   "summaryFolder",
+  "summaryThemeId",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 /**
@@ -291,6 +297,7 @@ export function hydrateSettings(): Promise<void> {
     if (typeof patch.summariesEnabled !== "boolean") delete patch.summariesEnabled
     if (typeof patch.autoSaveSummaries !== "boolean") delete patch.autoSaveSummaries
     if (typeof patch.summaryFolder !== "string") delete patch.summaryFolder
+    if (typeof patch.summaryThemeId !== "string") delete patch.summaryThemeId
     if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
     // A saved key that is not a binding, or clashes, falls back to its default.
     const savedKeys = patch.hotkeys

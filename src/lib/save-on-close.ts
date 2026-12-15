@@ -33,7 +33,12 @@ function themeDraftUnsaved(): boolean {
   const ps = usePresentationStore.getState()
   if (ps.themeEditingId !== null) return presThemeDirty()
   const bs = useBroadcastStore.getState()
-  return bs.isDesignerOpen && bs.designerTab !== "presentation" && sceneThemeDirty()
+  return (
+    bs.isDesignerOpen &&
+    bs.designerTab !== "presentation" &&
+    bs.designerTab !== "summary" &&
+    sceneThemeDirty()
+  )
 }
 
 /** The save running now. Done and a quit that overlap share it. */

@@ -32,6 +32,7 @@ import type {
 import type { MediaItem, PresentationTheme } from "@/types"
 import { notify } from "@/engine/notify"
 import { slideBackgroundStyle } from "@/lib/slide-style"
+import { presentationThemes } from "@/lib/summary-theme"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { playable } from "@/lib/playable"
 import { reflowSlideElements } from "@/lib/screen-geometry"
@@ -45,6 +46,7 @@ import { act, select } from "./actions"
 import { elementLabel, moveLayer, toggleLockEls } from "./ops"
 import { useActiveSlide, useCurrentElements, useThemeMode } from "./hooks"
 import { ThemesTab } from "../pres-theme/themes-drawer"
+import { SummaryRolesSection } from "../pres-theme/summary-roles"
 import {
   ELEMENTS,
   TEMPLATES,
@@ -214,7 +216,11 @@ function ShapeIcon({ el }: { el: ReturnType<(typeof ELEMENTS)[number]["make"]> }
 
 function TextTab() {
   const master = usePresentationStore((s) => s.draft?.master)
+  const summary = usePresentationStore(
+    (s) => s.themeDraftKind === "summary" && s.themeEditingId !== null,
+  )
   if (!master) return null
+  if (summary) return <SummaryRolesSection />
   const font = master.textDefaults.fontFamily ?? "Inter, sans-serif"
   return (
     <div className="flex flex-col gap-2">
@@ -371,7 +377,8 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
 
 /** Deck themes: a master with its background, fonts and overlays. */
 function ThemesSection() {
-  const themes = usePresentationStore((s) => s.themes)
+  const allThemes = usePresentationStore((s) => s.themes)
+  const themes = useMemo(() => presentationThemes(allThemes), [allThemes])
   const activeThemeId = usePresentationStore((s) => s.activeThemeId)
   const title = usePresentationStore((s) => s.draft?.title ?? "")
   const active = themes.find((t) => t.id === activeThemeId)

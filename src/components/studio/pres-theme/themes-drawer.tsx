@@ -10,6 +10,15 @@ import { cn } from "@/lib/utils"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { PresentationTheme } from "@/types"
 import { flattenForDisplay } from "@/lib/flatten-slide"
+import { judgeSummary } from "@/lib/summary-readability"
+import { sampleFill } from "@/lib/summary-samples"
+import {
+  deckMaster,
+  isSummaryTheme,
+  presentationThemes,
+  sampleElements,
+  summaryThemes,
+} from "@/lib/summary-theme"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Helper } from "../shell"
 import { askToLeave, openTheme, presThemeUi } from "./actions"
@@ -18,19 +27,38 @@ function Tile({
   theme,
   open,
   isDefault,
+  inUse,
 }: {
   theme: PresentationTheme
   open: boolean
   isDefault: boolean
+  inUse: boolean
 }) {
+  const summary = isSummaryTheme(theme)
   const slide = useMemo(
     () =>
-      flattenForDisplay(
-        { id: `theme-${theme.id}`, background: theme.master.background, elements: [] },
-        theme.master,
-      ),
-    [theme],
+      summary
+        ? flattenForDisplay(
+            {
+              id: `theme-${theme.id}`,
+              background: theme.master.background,
+              elements: sampleElements(theme.master, sampleFill(theme.master, "first").fill).filter(
+                (e) => e.role,
+              ),
+            },
+            deckMaster(theme.master),
+          )
+        : flattenForDisplay(
+            { id: `theme-${theme.id}`, background: theme.master.background, elements: [] },
+            theme.master,
+          ),
+    [theme, summary],
   )
+  const hard = useMemo(() => {
+    if (!summary) return false
+    const r = judgeSummary(theme.master, sampleFill(theme.master, "long").fill)
+    return !!r && !r.ok
+  }, [theme, summary])
   return (
     <div className="group relative">
       <button
@@ -47,6 +75,15 @@ function Tile({
           )}
         >
           <ScaledSlideView slide={slide} className="absolute inset-0" />
+          {hard && (
+            <span
+              title="Hard to read on long points"
+              className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-2xs text-white"
+            >
+              <span aria-hidden className="size-2 rounded-full bg-warning" />
+              Hard to read on long points
+            </span>
+          )}
           {isDefault && (
             <span className="absolute top-1.5 left-1.5 rounded-full bg-chalk px-2 py-0.5 text-2xs font-semibold text-ink">
               Default
@@ -58,6 +95,7 @@ function Tile({
       <div className="absolute right-0 bottom-0 flex gap-0.5">
         <button
           type="button"
+          hidden={summary}
           aria-label={
             isDefault
               ? `${theme.name} is used for new presentations`
@@ -75,7 +113,8 @@ function Tile({
           <Button
             type="button"
             aria-label={`Delete ${theme.name}`}
-            title="Delete"
+            title={inUse ? "In use today. Pick another theme first." : "Delete"}
+            disabled={inUse}
             onClick={() => presThemeUi.set({ deleting: theme.id })}
             variant="ghost"
             size="icon"
@@ -90,22 +129,37 @@ function Tile({
 }
 
 export function ThemesTab() {
-  const themes = usePresentationStore((s) => s.themes)
+  const all = usePresentationStore((s) => s.themes)
+  const kind = usePresentationStore((s) => s.themeDraftKind)
   const openId = usePresentationStore((s) => s.themeEditingId)
   const defaultId = usePresentationStore((s) => s.defaultPresentationThemeId)
+  const inUse = usePresentationStore((s) => s.inUseThemeIds)
+  const themes = kind === "summary" ? summaryThemes(all) : presentationThemes(all)
   return (
     <>
-      <Button variant="outline" className="w-full" onClick={() => askToLeave(() => openTheme())}>
+      <Button
+        variant="outline"
+        className="w-full"
+        onClick={() => askToLeave(() => openTheme(undefined, kind))}
+      >
         <PlusIcon />
         New theme
       </Button>
       <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3">
         {themes.map((t) => (
-          <Tile key={t.id} theme={t} open={t.id === openId} isDefault={t.id === defaultId} />
+          <Tile
+            key={t.id}
+            theme={t}
+            open={t.id === openId}
+            isDefault={kind !== "summary" && t.id === defaultId}
+            inUse={inUse.includes(t.id)}
+          />
         ))}
       </div>
       <Helper>
-        The star sets the theme new presentations start with. Your own themes can be deleted.
+        {kind === "summary"
+          ? "Pick the look for sermon summaries in Settings, or for one deck in Preview. Your own themes can be deleted unless today's summary uses them."
+          : "The star sets the theme new presentations start with. Your own themes can be deleted."}
       </Helper>
     </>
   )

@@ -1,9 +1,17 @@
 import type { Presentation, Slide, SlideMaster, TextElement } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import { reflowSlideElements } from "@/lib/screen-geometry"
+import {
+  deckMaster,
+  fillRoles,
+  hasSummaryRoles,
+  pointSizeOf,
+  roleElement,
+} from "@/lib/summary-theme"
 
 const BASE_FONT = 52
-const MIN_FONT = 36
+/** The smallest a long sentence is shrunk to, as a share of the point size. */
+const MIN_RATIO = 36 / 52
 const BOX_W = 1600
 const BOX_H = 800
 const LINE_HEIGHT = 1.3
@@ -45,7 +53,7 @@ export function fitPoint(
   boxH = BOX_H,
 ): Part[] {
   const limit = charsThatFit(base, boxW, boxH)
-  const minSize = Math.min(MIN_FONT, base)
+  const minSize = Math.min(Math.round(base * MIN_RATIO), base)
   const body = text.trim()
   if (body.length <= limit) return [{ text, fontSize: base }]
   const sentences = body.match(/[^.!?]+(?:[.!?]+["')\]]*)?\s*/g)?.map((x) => x.trim()) ?? [body]
@@ -59,7 +67,8 @@ export function fitPoint(
     if (sentence.length > limit) {
       flush()
       let size = base
-      while (size > minSize && charsThatFit(size, boxW, boxH) < sentence.length) size -= 2
+      while (size > minSize && charsThatFit(size, boxW, boxH) < sentence.length)
+        size = Math.max(size - 2, minSize)
       parts.push({ text: clip(sentence, charsThatFit(size, boxW, boxH)), fontSize: size })
     } else if (run && run.length + 1 + sentence.length > limit) {
       flush()
@@ -95,31 +104,45 @@ export function summaryToPresentation(
 ): Presentation {
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
+  const roles = hasSummaryRoles(master)
+  const point = roleElement(master, "summaryPoint")
   // Split and size from the theme's own size, so the text fits the box it is drawn at.
-  const themeFontSize = master.textDefaults.fontSize ?? BASE_FONT
-  const box = {
-    x: Math.round((size.w * 160) / SLIDE_W),
-    y: Math.round((size.h * 140) / SLIDE_H),
-    w: Math.round((size.w * BOX_W) / SLIDE_W),
-    h: Math.round((size.h * BOX_H) / SLIDE_H),
-  }
+  const themeFontSize = pointSizeOf(master, BASE_FONT)
+  const box = point
+    ? { x: point.x, y: point.y, w: point.w, h: point.h }
+    : {
+        x: Math.round((size.w * 160) / SLIDE_W),
+        y: Math.round((size.h * 140) / SLIDE_H),
+        w: Math.round((size.w * BOX_W) / SLIDE_W),
+        h: Math.round((size.h * BOX_H) / SLIDE_H),
+      }
 
   // A long point runs over several slides. The first keeps the point's id, so
-  // presenting again still finds it. The rest are numbered after it.
+  // presenting again still finds it. The rest are numbered after it. Every
+  // part says the same Point N.
   const slides: Slide[] = bodies.flatMap((paragraph, i) =>
     fitPoint(paragraph, themeFontSize, box.w, box.h).map((part, n) => {
       const id = `${presentationId}-${ids[i] ?? "blank"}${n === 0 ? "" : `-part${n + 1}`}`
       return {
         id,
         background: structuredClone(master.background),
-        elements: [
-          summarySlideText(`${id}-text`, part.text, master.textDefaults, part.fontSize, box),
-        ],
+        elements: roles
+          ? reflowSlideElements(
+              fillRoles(master, id, {
+                text: part.text,
+                fontSize: part.fontSize,
+                number: i + 1,
+                title: title.trim(),
+              }),
+              { w: SLIDE_W, h: SLIDE_H },
+              size,
+            )
+          : [summarySlideText(`${id}-text`, part.text, master.textDefaults, part.fontSize, box)],
       }
     }),
   )
 
-  const clonedMaster = structuredClone(master)
+  const clonedMaster = structuredClone(deckMaster(master))
   clonedMaster.elements = reflowSlideElements(
     clonedMaster.elements,
     { w: SLIDE_W, h: SLIDE_H },

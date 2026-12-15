@@ -3,6 +3,7 @@ import type { Box } from "../geometry"
 import type { CropRatio } from "../crop"
 import type { CopiedStyle } from "./ops"
 import type { Slide, SlideElement } from "@/types/presentation"
+import type { SampleId } from "@/lib/summary-samples"
 
 /** Where the deck stands against the disk. "failed" means the last write didn't land. */
 export type SaveState = "saved" | "saving" | "failed"
@@ -63,6 +64,8 @@ interface StudioUi {
   crop: CropState | null
   /** True while a menu or popover is open, so the hint row shows only Esc. */
   menuOpen: boolean
+  /** The sample a summary theme is shown with. */
+  sample: SampleId
   templatePreview: TemplatePreview | null
   saveState: SaveState
   /** Selected slide ids in the grid and strip. */
@@ -96,6 +99,7 @@ const initial: StudioUi = {
   editingTextId: null,
   crop: null,
   menuOpen: false,
+  sample: "short",
   templatePreview: null,
   saveState: "saved",
   slideSel: [],

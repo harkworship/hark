@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Slide } from "@/types"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { ALL_BUILTIN_THEMES } from "@/lib/builtin-presentation-themes"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -467,5 +469,124 @@ describe("detaching and new sermons", () => {
     const older = sched().items[1]!
     expect(older.kind === "presentation" && older.presentationId).toBe(first)
     expect(older.kind === "presentation" && older.slides.map(text)).toEqual([G, P])
+  })
+})
+
+describe("summary themes", () => {
+  const notes = ALL_BUILTIN_THEMES.find((t) => t.id === "builtin-sum-notes")!
+  const mine = {
+    ...notes,
+    id: "mine",
+    name: "Mine",
+    builtin: false,
+    kind: "summary" as const,
+    master: {
+      ...notes.master,
+      background: { type: "solid" as const, color: "#123456", gradient: null, image: null },
+    },
+  }
+  const bg = (slide: Slide | null | undefined) =>
+    slide?.background.type === "solid" ? slide.background.color : undefined
+  const onAir = (index: number) => {
+    scheduleActions.selectItem(row()!.id, index)
+    scheduleActions.commitLive()
+  }
+
+  beforeEach(() => {
+    usePresentationStore.setState({ themes: [...ALL_BUILTIN_THEMES, mine] })
+    useSettingsStore.setState({ summaryThemeId: "" })
+  })
+  afterEach(() => {
+    usePresentationStore.setState({ themes: [...ALL_BUILTIN_THEMES] })
+    useSettingsStore.setState({ summaryThemeId: "" })
+  })
+
+  it("falls back to Notes when no theme is picked or the picked one is gone", () => {
+    const notesBg =
+      notes.master.background.type === "solid" ? notes.master.background.color : undefined
+    rewrite([G, P])
+    summaryDeck.add()
+    expect(bg(row()!.slides[0])).toBe(notesBg)
+    useSettingsStore.setState({ summaryThemeId: "gone" })
+    expect(bg(row()!.slides[0])).toBe(notesBg)
+  })
+
+  it("a pick for one deck redraws Preview and waiting points, and the on-air point waits for Show", () => {
+    rewrite([G, P, L])
+    summaryDeck.add()
+    summaryDeck.cue()
+    onAir(0)
+    scheduleActions.selectItem(row()!.id, 1)
+    const frame = bs().programSlide
+    summaryDeck.setTheme(deckId()!, "mine")
+    expect(bs().programSlide).toBe(frame)
+    expect(bg(bs().programSlide)).not.toBe("#123456")
+    expect(bg(bs().previewSlide)).toBe("#123456")
+    expect(bg(row()!.slides[1])).toBe("#123456")
+    expect(bg(row()!.slides[2])).toBe("#123456")
+    expect(island.get().notice?.title).toContain("Now using Mine")
+    onAir(1)
+    expect(bg(bs().programSlide)).toBe("#123456")
+  })
+
+  it("the on-air point keeps its look under Blank, and Show after Clear slide uses the new theme", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    onAir(0)
+    bs().toggleBlack()
+    summaryDeck.setTheme(deckId()!, "mine")
+    expect(bs().programSlide).toBeNull()
+    expect(bg(bs().preBlackSlide)).not.toBe("#123456")
+    bs().clearProgram()
+    onAir(0)
+    expect(bg(bs().programSlide)).toBe("#123456")
+  })
+
+  it("follows the Settings pick for a deck with no pick of its own", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    useSettingsStore.setState({ summaryThemeId: "mine" })
+    expect(bg(row()!.slides[0])).toBe("#123456")
+  })
+
+  it("keeps a theme in use from being deleted", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    summaryDeck.setTheme(deckId()!, "mine")
+    usePresentationStore.getState().deleteTheme("mine")
+    expect(usePresentationStore.getState().themes.some((t) => t.id === "mine")).toBe(true)
+    summaryDeck.setTheme(deckId()!, null)
+    usePresentationStore.getState().deleteTheme("mine")
+    expect(usePresentationStore.getState().themes.some((t) => t.id === "mine")).toBe(false)
+  })
+
+  it("moves a deck that used the built-in to its copy", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    summaryDeck.themeCopied("builtin-sum-notes", "mine")
+    expect(bg(row()!.slides[0])).toBe("#123456")
+  })
+
+  it("re-masters a 10-point deck in one store update and one Preview redraw", () => {
+    const points = Array.from({ length: 10 }, (_, i) => `Point number ${i} stands on its own.`)
+    rewrite(points)
+    summaryDeck.add()
+    summaryDeck.cue()
+    let previews = 0
+    let schedules = 0
+    const offB = useBroadcastStore.subscribe((st, prev) => {
+      if (st.previewSlide !== prev.previewSlide) previews++
+    })
+    const offS = useScheduleStore.subscribe((st, prev) => {
+      if (st.items !== prev.items) schedules++
+    })
+    const t0 = performance.now()
+    summaryDeck.setTheme(deckId()!, "mine")
+    const ms = performance.now() - t0
+    offB()
+    offS()
+    expect(previews).toBe(1)
+    expect(schedules).toBe(1)
+    expect(ms).toBeLessThan(100)
   })
 })

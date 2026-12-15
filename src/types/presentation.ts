@@ -118,6 +118,9 @@ export type ElementRole =
   | "date"
   | "slideNumber"
   | "decor"
+  | "summaryPoint"
+  | "summaryTitle"
+  | "summaryNumber"
 
 /**
  * A styled span of text inside a paragraph. Each property that is set
@@ -298,6 +301,16 @@ export interface SlideMaster {
   shapeDefaults: Partial<ShapeElement>
   /** Deck-wide default transition (a per-slide `transition` overrides it). */
   transition?: TransitionSpec
+  /** Set on the master of a sermon summary theme. Its role boxes are master elements with a summary role. */
+  summary?: SummaryRoles
+}
+
+/** Where the sermon title goes, and how the point number shows, on a sermon summary slide. */
+export interface SummaryRoles {
+  title: "top" | "bottom" | "off"
+  number: "with-title" | "big" | "off"
+  /** Draw the title and number line in capitals. */
+  caps?: boolean
 }
 
 /**
@@ -350,6 +363,8 @@ export const PRESENTATION_VERSION = 2
 export interface PresentationTheme {
   id: string
   name: string
+  /** What the theme is for. Themes saved before sermon summaries have none and are for presentations. */
+  kind?: "presentation" | "summary"
   builtin: boolean
   pinned: boolean
   createdAt: number
