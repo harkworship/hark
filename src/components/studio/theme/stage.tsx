@@ -49,7 +49,7 @@ import {
   stepForDrag,
   updateOverlay,
 } from "./actions"
-import { canvasHexAt, setSlideSampler, videoHexAt } from "../dropper"
+import { canvasHexAt, over, setSlideSampler, videoHexAt } from "../dropper"
 
 /** Space around the slide inside the stage. */
 const PAD = 32
@@ -248,7 +248,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const stopSampling = setSlideSampler((x, y) =>
         canvasHexAt(canvas, x, y, () => {
           const video = canvas.parentElement?.querySelector<HTMLVideoElement>("[data-theme-video]")
-          return video ? videoHexAt(video, x, y) : null
+          return video ? over(videoHexAt(video, x, y), "#000000") : null
         }),
       )
       const unsubDraft = useBroadcastStore.subscribe((s, prev) => {

@@ -3508,6 +3508,51 @@ describe("colour panel", () => {
     expect(angleOf(b)).toBe(181)
   })
 
+  it("turns the next slide to a gradient after an angle drag was cut off on the last", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!.id
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().setActiveSlide(next))
+    click(get("button", "Gradient"))
+    expect(slideBackground().type).toBe("gradient")
+  })
+
+  it("takes a click on a shape whose angle drag was undone and that was picked again", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    click(get("button", "Gradient"))
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().undo())
+    act(() => ps().setSelection([]))
+    act(() => ps().setSelection([shape().id]))
+    act(() => studioUi.openColour("fill"))
+    click(get("button", "Solid"))
+    expect(shape().fillType).toBe("solid")
+  })
+
+  it("keeps the background editor's picked stop and added colours when a shape is picked", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    act(() => get("button", "Stop 2, 100%").focus())
+    expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
+    // A colour no document or default swatch has yet, so adding it shows one more swatch.
+    act(() => {
+      const bg = slideBackground()
+      const [a, b] = bg.gradient!.stops
+      ps().setSlideBackground({
+        ...bg,
+        gradient: { ...bg.gradient!, stops: [a, { ...b, color: "#13579b" }] },
+      })
+    })
+    click(get("button", "Add this colour to document colours"))
+    expect(all("button", "#13579b")).toHaveLength(1)
+    act(() => ps().setSelection([shape().id]))
+    expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
+    expect(all("button", "#13579b")).toHaveLength(1)
+  })
+
   it("keeps an undo made mid-drag when the angle is let go", () => {
     act(() => studioUi.openColour("background"))
     click(get("button", "Gradient"))

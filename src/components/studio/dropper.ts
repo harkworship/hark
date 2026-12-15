@@ -10,9 +10,24 @@ import { colourAt } from "./gradient"
 /**
  * What a look at one point found: a colour, `null` when nothing is drawn
  * there, or `false` when something is there whose colour Hark can't read,
- * such as a picture still loading or one another site won't share.
+ * such as a picture still loading or one another site won't share. A pixel
+ * of a picture or video that is partly see-through comes as `#rrggbbaa`.
  */
 export type Sample = string | null | false
+
+/** A sample's colour and how much of it shows. */
+export function seeThrough(s: Sample): { hex: string; alpha: number } | null | false {
+  if (typeof s !== "string") return s
+  return s.length === 9
+    ? { hex: s.slice(0, 7), alpha: parseInt(s.slice(7), 16) / 255 }
+    : { hex: s, alpha: 1 }
+}
+
+/** A sample as it shows over `below`. */
+export function over(s: Sample, below: string): Sample {
+  const p = seeThrough(s)
+  return p && (p.alpha < 1 ? mixHex(p.hex, below, p.alpha) : p.hex)
+}
 
 /** Reads the colour on the slide at a point in the window. */
 export type SlideSampler = (x: number, y: number) => Sample
@@ -150,7 +165,8 @@ function dotHex(source: CanvasImageSource, u: number, v: number, filter = "none"
   try {
     dot.drawImage(source, Math.floor(u), Math.floor(v), 1, 1, 0, 0, 1, 1)
     const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data
-    return A === 0 ? null : `#${hex2(R)}${hex2(G)}${hex2(B)}`
+    if (A === 0) return null
+    return `#${hex2(R)}${hex2(G)}${hex2(B)}${A === 255 ? "" : hex2(A)}`
   } catch {
     // A picture another origin sent without leave to read it.
     return false

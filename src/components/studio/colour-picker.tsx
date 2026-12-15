@@ -40,16 +40,21 @@ export function Swatch({
 }
 
 /**
- * `onChange` fires while dragging with `final` false, and once more with
- * `final` true when the drag ends, so the caller can keep one undo step.
+ * How a colour change lands: `false` while a drag goes on, `"end"` for the
+ * drag's last call, and `true` for a change on its own, such as a click, a key
+ * or a typed hex. A caller keeps one undo step per drag. A drag's end only
+ * finishes the step its drag took, so one an undo took away writes nothing.
  */
+export type ColourStep = boolean | "end"
+
+/** `onChange` fires as `ColourStep` says. */
 export function ColourPicker({
   value,
   onChange,
   documentColours,
 }: {
   value: string
-  onChange: (hex: string, final: boolean) => void
+  onChange: (hex: string, final: ColourStep) => void
   documentColours: string[]
 }) {
   const current = normalizeHex(value) ?? "#000000"
@@ -65,7 +70,7 @@ export function ColourPicker({
   const [picking, setPicking] = useState(false)
   const canPick = canSampleSlide()
 
-  const set = (next: Hsv, final: boolean) => {
+  const set = (next: Hsv, final: ColourStep) => {
     setHsv(next)
     const hex = hsvToHex(next)
     setSeen(hex)
@@ -169,10 +174,10 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   )
 }
 
-/** Drag on a 2D control. Writes go through `onMove`, the last one is final. */
-function useDrag2d(onMove: (fx: number, fy: number, final: boolean) => void) {
+/** Drag on a 2D control. Writes go through `onMove`, the last one is the end. */
+function useDrag2d(onMove: (fx: number, fy: number, final: ColourStep) => void) {
   const ref = useRef<HTMLDivElement>(null)
-  const at = (e: ReactPointerEvent, final: boolean) => {
+  const at = (e: ReactPointerEvent, final: ColourStep) => {
     const r = ref.current!.getBoundingClientRect()
     const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
     const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
@@ -187,11 +192,11 @@ function useDrag2d(onMove: (fx: number, fy: number, final: boolean) => void) {
     onPointerMove: (e: ReactPointerEvent) => {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) at(e, false)
     },
-    onPointerUp: (e: ReactPointerEvent) => at(e, true),
+    onPointerUp: (e: ReactPointerEvent) => at(e, "end"),
   }
 }
 
-function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boolean) => void }) {
+function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: ColourStep) => void }) {
   const drag = useDrag2d((fx, fy, final) => onChange({ ...hsv, s: fx, v: 1 - fy }, final))
   const step = (ds: number, dv: number) =>
     onChange(
@@ -234,7 +239,7 @@ function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boole
   )
 }
 
-function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boolean) => void }) {
+function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: ColourStep) => void }) {
   const drag = useDrag2d((fx, _fy, final) =>
     onChange({ ...hsv, h: Math.min(359.9, fx * 360) }, final),
   )

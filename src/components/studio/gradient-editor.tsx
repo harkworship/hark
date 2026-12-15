@@ -1,8 +1,7 @@
 /**
  * Edits a gradient: its style, a bar of colour stops you drag, the angle, and
- * the colour of the stop you picked. `onChange` follows the colour picker:
- * `final` is false while a drag is going and true once it ends, so the caller
- * can keep one undo step per gesture.
+ * the colour of the stop you picked. `onChange` follows the colour picker's
+ * `ColourStep`, so the caller can keep one undo step per gesture.
  */
 import {
   useCallback,
@@ -18,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { gradientCss } from "@/lib/slide-style"
 import type { SlideGradient } from "@/types/presentation"
-import { ColourPicker } from "./colour-picker"
+import { ColourPicker, type ColourStep } from "./colour-picker"
 import { SliderRow } from "./fields"
 import { Chip, Section } from "./shell"
 import {
@@ -37,10 +36,13 @@ export function GradientEditor({
   value,
   onChange,
   documentColours,
+  scope = "",
 }: {
   value: SlideGradient
-  onChange: (g: SlideGradient, final: boolean) => void
+  onChange: (g: SlideGradient, final: ColourStep) => void
   documentColours: string[]
+  /** What the editor edits. When it changes, a drag going on stops without writing. */
+  scope?: string
 }) {
   const [picked, setPicked] = useState(0)
   const selected = Math.min(picked, value.stops.length - 1)
@@ -53,13 +55,18 @@ export function GradientEditor({
   // A drag can also end with no release, when the window loses focus mid-drag.
   // Ending it then keeps a stale angle from landing on top of later edits.
   // A closing editor writes nothing: its edit is already on show. The caller
-  // drops a release whose drag an undo took away.
+  // drops the end of a drag an undo took away.
   const angleEdit = useRef<SlideGradient | null>(null)
   const latest = useRef(onChange)
   useLayoutEffect(() => {
     latest.current = onChange
   })
-  const finish = useCallback((g: SlideGradient) => latest.current(g, true), [])
+  // Each drag holds the gradient it started on, which isn't the one now on show.
+  useLayoutEffect(() => {
+    drag.current = null
+    angleEdit.current = null
+  }, [scope])
+  const finish = useCallback((g: SlideGradient) => latest.current(g, "end"), [])
   const endAngle = useCallback(
     (closing = false) => {
       const g = angleEdit.current
@@ -77,7 +84,7 @@ export function GradientEditor({
     }
   }, [endAngle])
 
-  const apply = (edit: Edit, final: boolean) => {
+  const apply = (edit: Edit, final: ColourStep) => {
     setPicked(edit.selected)
     onChange(edit.gradient, final)
   }

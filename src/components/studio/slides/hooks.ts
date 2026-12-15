@@ -3,6 +3,7 @@ import { useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, Slide, SlideElement } from "@/types/presentation"
+import type { ColourStep } from "../colour-picker"
 
 type State = ReturnType<typeof usePresentationStore.getState>
 
@@ -54,25 +55,24 @@ export function useActiveSlide(): Slide | null {
 
 /**
  * Colour drags take one undo step: the first live change snapshots, the rest
- * write without history, and a single click is one normal step. A drag whose
- * step an undo took away, or that moved on to another `scope` (another item
- * or slide), starts a new step, and its release returns null: write nothing.
+ * write without history, and a change on its own is one normal step. A drag
+ * whose step an undo took away, or that moved on to another `scope` (another
+ * item or slide), starts a new step, and its end returns null: write nothing.
  */
 export function useOneStep(scope = "") {
   const started = useRef<{ snap: Presentation | undefined; scope: string } | null>(null)
-  return (final: boolean): boolean | null => {
+  return (final: ColourStep): boolean | null => {
     const d = started.current
     const open = !!d && d.scope === scope && usePresentationStore.getState().past.at(-1) === d.snap
-    if (final) {
-      started.current = null
-      // The drag's step was undone, or it was on something else: its release writes nothing.
-      if (d && !open) return null
-      return !open
+    if (final === false) {
+      if (!open) {
+        usePresentationStore.getState().snapshot()
+        started.current = { snap: usePresentationStore.getState().past.at(-1), scope }
+      }
+      return false
     }
-    if (!open) {
-      usePresentationStore.getState().snapshot()
-      started.current = { snap: usePresentationStore.getState().past.at(-1), scope }
-    }
-    return false
+    started.current = null
+    if (final === "end") return open ? false : null
+    return true
   }
 }

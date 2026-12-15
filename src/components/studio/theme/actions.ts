@@ -38,6 +38,7 @@ import { collectThemeImageUrls, dropUnusedImages, ensureThemeImages } from "@/li
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
+import type { ColourStep } from "../colour-picker"
 import { applyLook, applySongLook, type Look } from "./looks"
 import { chorusOnShow, sampleOf, themeUi } from "./studio-ui"
 import { firstSlide, hymnSlides, SAMPLE_HYMN } from "./hymn"
@@ -323,20 +324,22 @@ function endDragOnRelease() {
  * step per drag, not one per pointer move.
  */
 export function colourEdit<T = string>(apply: (value: T) => void) {
-  return (value: T, final: boolean) => {
-    // An undo since the drag began took its step away. The release of that
-    // drag writes nothing, and any other change takes a new step.
+  return (value: T, final: ColourStep) => {
+    // A drag's step is gone once an undo took it or the drag was let go.
     const open = !!colourDrag && themeUi.get().past.at(-1) === colourDrag
-    if (final) stopWatching?.()
-    if (final && colourDrag && !open) {
+    if (final === false) {
+      if (!open) {
+        step()
+        endDragOnRelease()
+      }
+      colourDrag = themeUi.get().past.at(-1) ?? null
+    } else {
+      stopWatching?.()
       colourDrag = null
-      return
+      // The end of a drag only finishes its own step. A change on its own takes one.
+      if (final === "end" && !open) return
+      if (final === true) step()
     }
-    if (!open) {
-      step()
-      if (!final) endDragOnRelease()
-    }
-    colourDrag = final ? null : (themeUi.get().past.at(-1) ?? null)
     apply(value)
   }
 }

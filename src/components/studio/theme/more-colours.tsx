@@ -6,7 +6,7 @@
 import { PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { StudioPopover } from "../shell"
-import { ColourPicker } from "../colour-picker"
+import { ColourPicker, type ColourStep } from "../colour-picker"
 import { draft, themeColours } from "./actions"
 import { themeUi } from "./studio-ui"
 
@@ -19,7 +19,7 @@ export function MoreColours({
   value: string
   /** The colours the row already shows. */
   listed: string[]
-  onChange: (hex: string, final: boolean) => void
+  onChange: (hex: string, final: ColourStep) => void
   label?: string
 }) {
   const custom = !listed.some((c) => c.toLowerCase() === value.toLowerCase())

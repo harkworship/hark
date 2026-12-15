@@ -567,6 +567,32 @@ describe("Theme Studio", () => {
       removed.mockRestore()
     })
 
+    it("keeps an angle undone mid-drag off the screen when the window loses focus later", async () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      // Undo is clicked with the key still down, and the key comes up over it.
+      const undoButton = get("button", "Undo")
+      pointer(undoButton, "pointerdown")
+      pointer(undoButton, "pointerup")
+      click(undoButton)
+      await wait(0)
+      act(() => {
+        undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+        window.dispatchEvent(new Event("blur"))
+      })
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
+    })
+
     it("leaves a colour undone mid-drag as it was on release", async () => {
       click(get("button", "Background"))
       click(get("button", "More colours"))

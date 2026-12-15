@@ -52,7 +52,7 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Chip, Helper, Section, SidePanel as PanelFrame } from "../shell"
 import { NumberField, SliderRow, Stepper, SwitchRow, Tile } from "../fields"
-import { ColourPicker, Swatch } from "../colour-picker"
+import { ColourPicker, Swatch, type ColourStep } from "../colour-picker"
 import { documentColours } from "../colour"
 import { GradientEditor } from "../gradient-editor"
 import { gradientFrom, withStops } from "../gradient"
@@ -535,7 +535,12 @@ function ColourPanel() {
   // While a box is open the picker starts on the typed selection's colour,
   // as the toolbar's dot shows it.
   const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
-  const scope = [masterMode, slide?.id, target, ...sel.map((e) => e.id)].join(" ")
+  // A background stays the same thing to edit whatever is selected on it.
+  const scope = [
+    masterMode ? "master" : slide?.id,
+    target,
+    ...(target === "background" ? [] : sel.map((e) => e.id)),
+  ].join(" ")
   const step = useOneStep(scope)
   const [docColours] = useState(() => deckColours(usePresentationStore.getState().draft))
 
@@ -559,7 +564,7 @@ function ColourPanel() {
   const gradient = saved && withStops(saved, value)
   const canGradient = target === "background" || target === "fill"
 
-  const setGradient = (g: SlideGradient, final: boolean) => {
+  const setGradient = (g: SlideGradient, final: ColourStep) => {
     const history = step(final)
     if (history === null) return
     if (target === "background") {
@@ -579,7 +584,7 @@ function ColourPanel() {
     )
   }
 
-  const onChange = (hex: string, final: boolean) => {
+  const onChange = (hex: string, final: ColourStep) => {
     if (target === "background") {
       if (!bg) return
       const history = step(final)
@@ -590,6 +595,8 @@ function ColourPanel() {
       // Typed selections change on release, so a drag doesn't nest spans.
       if (final && liveText.current.style("color", hex)) return
       if (!final) return
+      // The drag wrote nothing live, so its end is a change on its own.
+      final = true
     }
     const history = step(final)
     if (history === null) return
@@ -623,15 +630,14 @@ function ColourPanel() {
         </div>
       )}
       {gradient ? (
-        // Keyed on what it edits, so a drag going on can't land on the next slide or item.
         <GradientEditor
-          key={scope}
           value={gradient}
           onChange={setGradient}
           documentColours={docColours}
+          scope={scope}
         />
       ) : (
-        <ColourPicker key={scope} value={value} onChange={onChange} documentColours={docColours} />
+        <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
       )}
     </>
   )

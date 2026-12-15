@@ -37,7 +37,7 @@ import {
   type MenuSpec,
 } from "../shell"
 import { SliderRow, Stepper } from "../fields"
-import { ColourPicker } from "../colour-picker"
+import { ColourPicker, type ColourStep } from "../colour-picker"
 import { chorusOnShow, themeUi, useThemeUi } from "./studio-ui"
 import { familyName } from "./fonts"
 import { useLayoutAlign, useSongMode, useVerseName, useVerseText } from "./words"
@@ -77,7 +77,7 @@ function ColourButton({
 }: {
   label: string
   value: string
-  onChange: (hex: string, final: boolean) => void
+  onChange: (hex: string, final: ColourStep) => void
 }) {
   return (
     <StudioPopover

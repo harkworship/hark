@@ -267,6 +267,40 @@ describe("reading the Slides page", () => {
     read.mockRestore()
   })
 
+  it("mixes a half see-through photo with what's behind it", () => {
+    show([{ id: "p1", type: "image", rotation: 0, src: "a.png", fit: "cover" } as SlideElement])
+    const wrap = document.createElement("div")
+    wrap.dataset.eid = "p1"
+    const img = document.createElement("img")
+    wrap.appendChild(img)
+    page.appendChild(wrap)
+    elementsFromPoint = () => [img, wrap, page]
+    // White at half strength over the #123456 background.
+    const read = vi.spyOn(dropper, "imageHexAt").mockReturnValue("#ffffff80")
+    expect(sampleSlide(5, 5)).toBe(dropper.mixHex("#ffffff", "#123456", 0x80 / 255))
+    read.mockRestore()
+  })
+
+  it("shows a see-through background photo over black, as the screens do", () => {
+    usePresentationStore.setState({
+      draft: {
+        slides: [
+          {
+            id: "a",
+            background: { type: "image", color: "#ff0000", image: { src: "a.png", fit: "cover" } },
+            elements: [],
+          },
+        ],
+        master: { background: { type: "solid", color: "#000000" }, elements: [] },
+      },
+      masterMode: false,
+      activeSlideId: "a",
+    } as never)
+    const read = vi.spyOn(dropper, "pictureHexAt").mockReturnValue("#ffffff80")
+    expect(sampleSlide(5, 5)).toBe("#808080")
+    read.mockRestore()
+  })
+
   it("falls back to the background where nothing is drawn", () => {
     show([])
     expect(sampleSlide(5, 5)).toBe("#123456")

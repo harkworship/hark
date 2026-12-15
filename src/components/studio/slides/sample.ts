@@ -16,7 +16,9 @@ import {
   gradientHexAt,
   imageHexAt,
   mixHex,
+  over,
   pictureHexAt,
+  seeThrough,
   videoHexAt,
   type Sample,
 } from "../dropper"
@@ -56,17 +58,15 @@ function shapeGradientHex(g: SlideGradient, x: number, y: number, w: number, h: 
 /** A colour and how much of it shows; null to look at what's under it, false when unreadable. */
 type Paint = { hex: string; alpha: number } | null | false
 
-const opaque = (s: Sample): Paint => (typeof s === "string" ? { hex: s, alpha: 1 } : s)
-
 /** The colour of one item under the point. */
 function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number, y: number): Paint {
   if (el.type === "image") {
     const img = node.querySelector("img")
-    return img ? opaque(imageHexAt(img, x, y, { x: el.flipX, y: el.flipY })) : null
+    return img ? seeThrough(imageHexAt(img, x, y, { x: el.flipX, y: el.flipY })) : null
   }
   if (el.type === "video") {
     const video = node.querySelector("video")
-    return video ? opaque(videoHexAt(video, x, y)) : null
+    return video ? seeThrough(videoHexAt(video, x, y)) : null
   }
   if (el.type === "text") {
     // The run under the point has the colour it was drawn in, rich text included.
@@ -86,7 +86,7 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
     style.fill.startsWith("url(")
   ) {
     const r = node.getBoundingClientRect()
-    return opaque(shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height))
+    return seeThrough(shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height))
   }
   return cssColour(style.fill) ?? cssColour(style.stroke)
 }
@@ -219,11 +219,12 @@ function backgroundHex(bg: Page["background"], page: Element, x: number, y: numb
   if (bg.type === "image" && bg.image) {
     const fit = bg.image.fit === "stretch" ? "fill" : bg.image.fit
     // An imported deck names its photo by a path inside its media folder.
-    return pictureHexAt(mediaUrl(bg.image.src), r, fit, x, y)
+    // The screens show black behind a see-through photo or video.
+    return over(pictureHexAt(mediaUrl(bg.image.src), r, fit, x, y), "#000000")
   }
   if (bg.type === "video") {
     const video = page.querySelector<HTMLVideoElement>("[data-background-video]")
-    return video && videoHexAt(video, x, y)
+    return video && over(videoHexAt(video, x, y), "#000000")
   }
   return null
 }
