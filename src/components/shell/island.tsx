@@ -508,12 +508,12 @@ function AirPill() {
     return (
       <span
         role="group"
-        aria-label={`No screen on. ${what ? `${what} is taken. ` : ""}${why}`}
+        aria-label={`Room screen off. ${what ? `${what} is taken. ` : ""}${why}`}
         title={why}
         className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
       >
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-        No screen on
+        Room screen off
         {what && (
           <span className="max-w-48 truncate font-medium text-text-2" title={what}>
             {what}

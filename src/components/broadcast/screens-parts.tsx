@@ -17,7 +17,7 @@ import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
-import { useNdiFeeds } from "@/stores/ndi-store"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
@@ -115,9 +115,15 @@ function LivePicture() {
   )
 }
 
+/** A checkerboard, for the parts of a see-through feed that are clear. */
+const SEE_THROUGH =
+  "bg-black bg-[repeating-conic-gradient(rgb(255_255_255/0.1)_0_25%,transparent_0_50%)] bg-size-[16px_16px]"
+
 /**
  * What the NDI stream sends: the verse or lyric layer only. Slides, media and
- * countdowns never reach NDI, and with no verse up it sends black, as here.
+ * countdowns never reach NDI, and with no verse up it sends black, or nothing
+ * at all on a see-through feed, as here. A see-through feed has no theme
+ * background either.
  */
 function NdiPicture() {
   const themes = useBroadcastStore((s) => s.themes)
@@ -126,10 +132,20 @@ function NdiPicture() {
   const programKind = useBroadcastStore((s) => s.programKind)
   const program = useBroadcastStore((s) => s.program)
   const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
+  const seeThrough = useNdiStore((s) => s.audience.alphaMode !== "noneOpaque")
   const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
+  const backdrop = seeThrough ? SEE_THROUGH : "bg-black"
   if (other || !program)
-    return <div className={cn("aspect-video w-full rounded-md bg-black", STAGE_FIT)} />
-  return <CanvasVerse className={STAGE_FIT} theme={theme} verse={program} video={false} />
+    return <div className={cn("aspect-video w-full rounded-md", backdrop, STAGE_FIT)} />
+  return (
+    <CanvasVerse
+      className={cn(STAGE_FIT, seeThrough && SEE_THROUGH)}
+      theme={theme}
+      verse={program}
+      video={false}
+      layer={seeThrough ? "foreground" : "all"}
+    />
+  )
 }
 
 function useOnAir() {

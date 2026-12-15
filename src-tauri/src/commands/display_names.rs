@@ -13,12 +13,15 @@ pub struct DisplayLabel {
     pub label: String,
 }
 
-/// The monitor names for the displays that are on now.
+/// The monitor names for the displays that are on now. Async, so the display
+/// calls stay off the main thread while a display is plugged in.
 #[tauri::command]
-pub fn display_labels() -> Vec<DisplayLabel> {
+pub async fn display_labels() -> Vec<DisplayLabel> {
     #[cfg(windows)]
     {
-        windows_labels()
+        let mut labels = windows_labels();
+        number_twins(&mut labels);
+        labels
     }
     #[cfg(not(windows))]
     {
@@ -44,6 +47,22 @@ fn label_for(built_in: bool, monitor: &str) -> Option<String> {
     }
 }
 
+/// Two displays of the same model would read the same, so each of those gets
+/// the number Windows gives it, like "Samsung TV (Display 3)".
+#[cfg(any(windows, test))]
+fn number_twins(labels: &mut [DisplayLabel]) {
+    let twins: Vec<bool> = labels
+        .iter()
+        .map(|l| labels.iter().filter(|o| o.label == l.label).count() > 1)
+        .collect();
+    for (l, twin) in labels.iter_mut().zip(twins) {
+        let number = l.name.trim_start_matches(r"\\.\DISPLAY");
+        if twin && number != l.name {
+            l.label = format!("{} (Display {number})", l.label);
+        }
+    }
+}
+
 #[cfg(windows)]
 fn windows_labels() -> Vec<DisplayLabel> {
     use windows::Win32::Devices::Display::{
@@ -54,33 +73,42 @@ fn windows_labels() -> Vec<DisplayLabel> {
         DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
         QDC_ONLY_ACTIVE_PATHS,
     };
-    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
 
-    let mut paths_len = 0u32;
-    let mut modes_len = 0u32;
-    // SAFETY: both pointers are to live u32s.
-    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) }
-        != ERROR_SUCCESS
-    {
-        return Vec::new();
-    }
-    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
-    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); modes_len as usize];
-    // SAFETY: the buffers hold as many entries as the lengths say, and
-    // Windows writes back how many it filled.
-    let read = unsafe {
-        QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut paths_len,
-            paths.as_mut_ptr(),
-            &mut modes_len,
-            modes.as_mut_ptr(),
-            None,
-        )
+    // A display plugged in between the two calls changes how many paths
+    // there are, and the query then asks for bigger buffers. Ask again.
+    let mut tries = 0;
+    let (mut paths, paths_len) = loop {
+        let mut paths_len = 0u32;
+        let mut modes_len = 0u32;
+        // SAFETY: both pointers are to live u32s.
+        if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len) }
+            != ERROR_SUCCESS
+        {
+            return Vec::new();
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); modes_len as usize];
+        // SAFETY: the buffers hold as many entries as the lengths say, and
+        // Windows writes back how many it filled.
+        let read = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut paths_len,
+                paths.as_mut_ptr(),
+                &mut modes_len,
+                modes.as_mut_ptr(),
+                None,
+            )
+        };
+        tries += 1;
+        if read == ERROR_SUCCESS {
+            break (paths, paths_len);
+        }
+        if read != ERROR_INSUFFICIENT_BUFFER || tries == 3 {
+            return Vec::new();
+        }
     };
-    if read != ERROR_SUCCESS {
-        return Vec::new();
-    }
     paths.truncate(paths_len as usize);
 
     let mut labels = Vec::new();
@@ -129,6 +157,19 @@ mod tests {
         let mut w: Vec<u16> = "HP M27fw".encode_utf16().collect();
         w.extend([0, 65, 66]);
         assert_eq!(from_wide(&w), "HP M27fw");
+    }
+
+    #[test]
+    fn two_of_the_same_model_get_their_numbers() {
+        let label = |name: &str, label: &str| DisplayLabel { name: name.into(), label: label.into() };
+        let mut labels = vec![
+            label(r"\\.\DISPLAY1", "Built-in screen"),
+            label(r"\\.\DISPLAY2", "Samsung TV"),
+            label(r"\\.\DISPLAY3", "Samsung TV"),
+        ];
+        number_twins(&mut labels);
+        let shown: Vec<&str> = labels.iter().map(|l| l.label.as_str()).collect();
+        assert_eq!(shown, ["Built-in screen", "Samsung TV (Display 2)", "Samsung TV (Display 3)"]);
     }
 
     #[test]

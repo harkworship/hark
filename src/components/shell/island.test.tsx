@@ -327,7 +327,7 @@ describe("Island", () => {
 
   it("is not red while no screen reaches the room", () => {
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
-    expect(text()).toContain("No screen onJohn 3:16")
+    expect(text()).toContain("Room screen offJohn 3:16")
     expect(text()).not.toContain("On air")
     act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
     expect(text()).toContain("On airJohn 3:16")
