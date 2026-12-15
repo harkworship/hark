@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { useBroadcastStore } from "@/stores"
 import { useBrandStore } from "@/stores/brand-store"
+import { WORD_SIZE_MIN, useSettingsStore } from "@/stores/settings-store"
 import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { makeEffect } from "@/lib/text-effects"
 import { LINES_PER_SLIDE, slideSettingsLine } from "@/lib/song-slides"
@@ -210,6 +211,8 @@ export function LayoutsDrawer() {
   const chorusLayout = useSong("chorusLayout")
   const titleSlide = useSong("titleSlide")
   const linesPerSlide = useSong("linesPerSlide")
+  const large = useSettingsStore((s) => s.keepWordsLarge)
+  const wordSize = useSettingsStore((s) => s.wordSize)
   const fit = useThemeUi((s) => s.fit)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
   const [settings, setSettings] = useState(false)
@@ -250,6 +253,12 @@ export function LayoutsDrawer() {
         >
           {fitLine(fit)}
         </p>
+        {wordSize !== WORD_SIZE_MIN && (
+          <Helper>
+            Word size in Settings is {wordSize}%, so the screens show these words bigger than here
+            and split them into more slides.
+          </Helper>
+        )}
         {fitChip(fit) && <span className="sr-only">{fitChip(fit)}</span>}
       </Section>
       <div className="mt-5 border-t border-hairline" />
@@ -296,12 +305,15 @@ export function LayoutsDrawer() {
                   on={linesPerSlide === n}
                   onClick={() => setSong({ linesPerSlide: n })}
                 >
-                  {n ? `${n} lines` : "No limit"}
+                  {n ? `${n} lines` : "Auto"}
                 </Chip>
               ))}
             </div>
             <p className="mt-1.5 text-compact text-text-2">
-              Longer verses and choruses split at line breaks, as Verse 1a and Verse 1b.
+              Longer verses and choruses split at line breaks, as Verse 1a and Verse 1b.{" "}
+              {large
+                ? "Keep words large is on in Settings, so a part that would shrink splits again."
+                : "Keep words large is off in Settings, so a part shrinks to three quarters of its size before it splits again."}
             </p>
           </div>
           <SwitchRow

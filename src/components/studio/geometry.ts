@@ -4,6 +4,8 @@
  * No DOM, no React, so it is easy to test.
  */
 
+import { EDGE_INSET } from "@/lib/screen-geometry"
+
 export interface Box {
   x: number
   y: number
@@ -200,11 +202,18 @@ export function snapMove(
   others: Box[],
   slide: { w: number; h: number },
   threshold: number,
+  { edgeGuide, hold }: { edgeGuide?: boolean; hold?: "x" | "y" } = {},
 ): SnapResult {
   const page: Box = { x: 0, y: 0, w: slide.w, h: slide.h }
   const targets = [page, ...others]
-  const sx = snapAxis(moving, targets, "x", threshold)
-  const sy = snapAxis(moving, targets, "y", threshold)
+  if (edgeGuide) {
+    const x = slide.w * EDGE_INSET
+    const y = slide.h * EDGE_INSET
+    targets.push({ x, y, w: slide.w - 2 * x, h: slide.h - 2 * y })
+  }
+  const fixed = { delta: 0, lines: [] }
+  const sx = hold === "x" ? fixed : snapAxis(moving, targets, "x", threshold)
+  const sy = hold === "y" ? fixed : snapAxis(moving, targets, "y", threshold)
   const moved = { ...moving, x: moving.x + sx.delta, y: moving.y + sy.delta }
   const guides = [
     ...sx.lines.map((at) => guideFor(at, "x", moved, targets)),

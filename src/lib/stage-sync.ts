@@ -4,6 +4,9 @@ import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/sche
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { stageKey } from "@/lib/screen-geometry"
+import { useOutputStore } from "@/stores/output-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { formatRemaining } from "@/lib/countdown"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, ScheduleItem, ScheduleSlide, Slide, TextElement } from "@/types"
@@ -94,7 +97,21 @@ export function initStageSync(): void {
   useScheduleStore.subscribe(push)
   useStageStore.subscribe(push)
   useBroadcastStore.subscribe((state, prev) => {
-    if (state.scriptureThemeId !== prev.scriptureThemeId || state.themes !== prev.themes) push()
+    if (
+      state.scriptureThemeId !== prev.scriptureThemeId ||
+      state.songThemeId !== prev.songThemeId ||
+      state.themes !== prev.themes
+    )
+      push()
+  })
+  // Passages and hymns split for the main screen's shape, so a new shape can
+  // change the next slide.
+  useOutputStore.subscribe((state, prev) => {
+    if (stageKey(state.monitor?.size) !== stageKey(prev.monitor?.size)) push()
+  })
+  // So do Keep words large and Word size.
+  useSettingsStore.subscribe((state, prev) => {
+    if (state.keepWordsLarge !== prev.keepWordsLarge || state.wordSize !== prev.wordSize) push()
   })
   // A deck saved in the Studio can change the next slide, or hide every slide
   // of the next deck so Next passes over it. A save of the live deck waits for

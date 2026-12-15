@@ -312,8 +312,8 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
   const first = presentation.slides[0]
   // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
   const slide = useMemo(
-    () => (first ? flattenForDisplay(first, presentation.master) : null),
-    [first, presentation.master],
+    () => (first ? flattenForDisplay(first, presentation.master, presentation.size) : null),
+    [first, presentation.master, presentation.size],
   )
   return slide ? (
     <ScaledSlideView slide={slide} />

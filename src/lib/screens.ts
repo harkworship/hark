@@ -66,6 +66,11 @@ export function isOwnName(name: string | null): name is string {
   )
 }
 
+/** Whether a display name is a bare hex hardware ID such as `0x1394`. */
+export function isHardwareId(name: string | null | undefined): boolean {
+  return !!name && /^0x[0-9a-f]+$/i.test(name)
+}
+
 /** Whether `m` has a name of its own that no other display in `list` has. */
 export function nameIsOwn(list: Display[], m: Display): boolean {
   return isOwnName(m.name) && list.filter((o) => o.name === m.name).length === 1

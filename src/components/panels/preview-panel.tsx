@@ -8,6 +8,8 @@ import { ArrowUpRightIcon, CornerDownLeftIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
 import { pickThemeForKind } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
+import { isNonWide } from "@/lib/screen-geometry"
 
 /**
  * Preview shows what the operator is lining up. Selecting a verse, stanza,
@@ -24,6 +26,8 @@ export function PreviewPanel() {
   const preview = useBroadcastStore((s) => s.preview)
   const previewMedia = useBroadcastStore((s) => s.previewMedia)
   const previewSlide = useBroadcastStore((s) => s.previewSlide)
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
+  const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
 
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, previewKind)
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
@@ -43,7 +47,8 @@ export function PreviewPanel() {
         <Monitor tag={hasPreview && <NextTag />}>
           {hasPreview ? (
             <StagePreview
-              className={STAGE_FIT}
+              className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
+              screenSize={screenSize}
               theme={activeTheme}
               verse={preview}
               media={previewMedia}

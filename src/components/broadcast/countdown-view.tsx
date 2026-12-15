@@ -58,7 +58,7 @@ export function CountdownView({
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        containerType: "inline-size",
+        containerType: "size",
       }}
     >
       {bgPath && (
@@ -83,6 +83,7 @@ export function CountdownView({
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
+          padding: "0 5cqw",
           fontFamily,
           color,
           textAlign: "center",
@@ -90,14 +91,24 @@ export function CountdownView({
         }}
       >
         {showEndMessage ? (
-          <span style={{ fontSize: "max(7px, 10.8cqw)", fontWeight: 700, lineHeight: 1.1 }}>
+          <span
+            style={{
+              fontSize: "max(7px, min(10.8cqw, 16cqh))",
+              fontWeight: 700,
+              lineHeight: 1.1,
+            }}
+          >
             {countdown.endMessage || "Starting now"}
           </span>
         ) : (
           <>
             {countdown.message && (
               <span
-                style={{ fontSize: "max(8px, 5cqw)", opacity: 0.9, marginBottom: "max(3px, 2cqw)" }}
+                style={{
+                  fontSize: "max(8px, min(5cqw, 8cqh))",
+                  opacity: 0.9,
+                  marginBottom: "max(3px, min(2cqw, 3cqh))",
+                }}
               >
                 {countdown.message}
               </span>
@@ -106,7 +117,7 @@ export function CountdownView({
               key={endsAtEpochMs}
               ref={bindClock}
               style={{
-                fontSize: "max(12px, 18cqw)",
+                fontSize: "max(12px, min(18cqw, 26cqh))",
                 fontWeight: 700,
                 lineHeight: 1,
                 fontVariantNumeric: "tabular-nums",

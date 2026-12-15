@@ -25,7 +25,7 @@ import {
 } from "@/components/presentation/slide-view"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
-import { SLIDE_H, SLIDE_W, type Slide, type SlideElement } from "@/types/presentation"
+import { type Slide, type SlideElement } from "@/types/presentation"
 import {
   aabb,
   bounds,
@@ -59,6 +59,7 @@ import {
 import { elementMenu, emptyMenu } from "./menus"
 import { elementLabel, focusStops, withGroups } from "./ops"
 import { studioUi, useStudioUi } from "./studio-ui"
+import { EdgeGuide } from "@/components/ui/edge-guide"
 import { TextEditor } from "./text-editor"
 import { CropLayer } from "./crop-layer"
 import { setSlideSampler } from "../dropper"
@@ -126,10 +127,12 @@ export function SlidesCanvas() {
     (s) => s.draft?.slides.find((x) => x.id === s.activeSlideId) ?? null,
   )
   const master = usePresentationStore((s) => s.draft?.master ?? null)
+  const slideSize = usePresentationStore((s) => s.draft?.size ?? SLIDE)
   const masterMode = usePresentationStore((s) => s.masterMode)
   const selectedIds = usePresentationStore((s) => s.selectedIds)
   const buildPreviewing = usePresentationStore((s) => s.buildPreviewing)
   const buildPreviewToken = usePresentationStore((s) => s.buildPreviewToken)
+  const edgeGuide = useStudioUi((s) => s.edgeGuide)
   const zoom = useStudioUi((s) => s.zoom)
   const editingTextId = useStudioUi((s) => s.editingTextId)
   const crop = useStudioUi((s) => s.crop)
@@ -155,16 +158,17 @@ export function SlidesCanvas() {
         id: "master-preview",
         background: master.background,
         elements: master.elements,
+        size: slideSize,
       }
-    return slide ? flattenForDisplay(slide, master) : null
-  }, [buildPreviewing, master, masterMode, slide])
+    return slide ? flattenForDisplay(slide, master, slideSize) : null
+  }, [buildPreviewing, master, masterMode, slide, slideSize])
   // A template on trial shows over the slide. It is not in the deck.
   const trialSlide: Slide | null = useMemo(
     () =>
       trial && master && !masterMode && trial.slideId === activeSlideId
-        ? flattenForDisplay({ id: trial.slideId, ...trial.content }, master)
+        ? flattenForDisplay({ id: trial.slideId, ...trial.content }, master, slideSize)
         : null,
-    [trial, master, masterMode, activeSlideId],
+    [trial, master, masterMode, activeSlideId, slideSize],
   )
 
   // Pick from slide reads this page while the designer is open.
@@ -172,38 +176,41 @@ export function SlidesCanvas() {
 
   // Stage size, measured by an observer that lives as long as the stage node.
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const stageRef = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    const ro = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect
-      setSize({ w: width, h: height })
-      const fit = Math.min((width - PAD * 2) / SLIDE_W, (height - PAD * 2) / SLIDE_H)
-      if (fit > 0) studioUi.set({ fitScale: fit })
-    })
-    ro.observe(node)
-    // Ctrl and the wheel zoom, like everywhere else.
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
-      e.preventDefault()
-      const ui = studioUi.get()
-      const cur = ui.zoom ?? ui.fitScale
-      const next = Math.min(2, Math.max(0.1, cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1)))
-      studioUi.set({ zoom: Math.round(next * 100) / 100 })
-    }
-    node.addEventListener("wheel", onWheel, { passive: false })
-    return () => {
-      ro.disconnect()
-      node.removeEventListener("wheel", onWheel)
-    }
-  }, [])
+  const stageRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      const ro = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect
+        setSize({ w: width, h: height })
+        const fit = Math.min((width - PAD * 2) / slideSize.w, (height - PAD * 2) / slideSize.h)
+        if (fit > 0) studioUi.set({ fitScale: fit })
+      })
+      ro.observe(node)
+      // Ctrl and the wheel zoom, like everywhere else.
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return
+        e.preventDefault()
+        const ui = studioUi.get()
+        const cur = ui.zoom ?? ui.fitScale
+        const next = Math.min(2, Math.max(0.1, cur * (e.deltaY < 0 ? 1.1 : 1 / 1.1)))
+        studioUi.set({ zoom: Math.round(next * 100) / 100 })
+      }
+      node.addEventListener("wheel", onWheel, { passive: false })
+      return () => {
+        ro.disconnect()
+        node.removeEventListener("wheel", onWheel)
+      }
+    },
+    [slideSize.w, slideSize.h],
+  )
 
   const fit =
     size.w > 0
-      ? Math.max(0.05, Math.min((size.w - PAD * 2) / SLIDE_W, (size.h - PAD * 2) / SLIDE_H))
+      ? Math.max(0.05, Math.min((size.w - PAD * 2) / slideSize.w, (size.h - PAD * 2) / slideSize.h))
       : 0
   const k = zoom ?? fit
-  const pageW = SLIDE_W * k
-  const pageH = SLIDE_H * k
+  const pageW = slideSize.w * k
+  const pageH = slideSize.h * k
   const sizerW = Math.max(size.w, pageW + PAD * 2)
   const sizerH = Math.max(size.h, pageH + PAD * 2)
 
@@ -294,19 +301,14 @@ export function SlidesCanvas() {
             else mx = 0
           }
           const b = { ...startBounds, x: startBounds.x + mx, y: startBounds.y + my }
-          if (!ev.altKey) {
-            const snap = snapMove(b, others, SLIDE, SNAP_PX / k)
-            // An axis held by Shift stays put, so only the free axis snaps.
-            const holdX = ev.shiftKey && mx === 0
-            const holdY = ev.shiftKey && my === 0
-            if (!holdX) mx += snap.dx
-            if (!holdY) my += snap.dy
-            drawGuides(
-              guideRef.current,
-              k,
-              snap.guides.filter((g) => (g.axis === "x" ? !holdX : !holdY)),
-              snap.chips,
-            )
+          if (!ev.altKey && !(ev.shiftKey && mx === 0 && my === 0)) {
+            const snap = snapMove(b, others, slideSize, SNAP_PX / k, {
+              edgeGuide,
+              hold: ev.shiftKey ? (mx === 0 ? "x" : "y") : undefined,
+            })
+            mx += snap.dx
+            my += snap.dy
+            drawGuides(guideRef.current, k, snap.guides, snap.chips)
           } else drawGuides(guideRef.current, k, [], [])
           dx = mx
           dy = my
@@ -625,8 +627,8 @@ export function SlidesCanvas() {
               <div
                 className="absolute top-0 left-0 overflow-hidden"
                 style={{
-                  width: SLIDE_W,
-                  height: SLIDE_H,
+                  width: slideSize.w,
+                  height: slideSize.h,
                   transform: `scale(${k})`,
                   transformOrigin: "0 0",
                   ...slideBackgroundStyle(editing.background),
@@ -711,6 +713,7 @@ export function SlidesCanvas() {
 
               {/* Screen-space overlay: selection frame, guides, marquee and the size readout. */}
               <div className="pointer-events-none absolute inset-0 overflow-visible">
+                {edgeGuide && !crop && !buildPreviewing && !trialSlide && <EdgeGuide />}
                 {frame && !editingTextId && !crop && !buildPreviewing && !trialSlide && (
                   <SelectionFrame
                     ref={frameRef}

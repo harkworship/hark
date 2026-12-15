@@ -1,5 +1,6 @@
 import type { Presentation, Slide, SlideMaster, TextElement } from "@/types"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
+import { reflowSlideElements } from "@/lib/screen-geometry"
 
 const BASE_FONT = 52
 const MIN_FONT = 36
@@ -12,9 +13,9 @@ const GLYPH_W = 0.6
 const FILL = 0.7
 
 /** How many characters fit the text box at a font size, with a margin. */
-export function charsThatFit(fontSize: number): number {
-  const lines = Math.floor(BOX_H / (fontSize * LINE_HEIGHT))
-  const perLine = Math.floor(BOX_W / (fontSize * GLYPH_W))
+export function charsThatFit(fontSize: number, boxW = BOX_W, boxH = BOX_H): number {
+  const lines = Math.floor(boxH / (fontSize * LINE_HEIGHT))
+  const perLine = Math.floor(boxW / (fontSize * GLYPH_W))
   return Math.floor(lines * perLine * FILL)
 }
 
@@ -37,8 +38,13 @@ function clip(text: string, max: number): string {
  * slide at the largest smaller size that fits, down to the minimum, and is cut
  * at a word break with an ellipsis if it still does not.
  */
-export function fitPoint(text: string, base: number = BASE_FONT): Part[] {
-  const limit = charsThatFit(base)
+export function fitPoint(
+  text: string,
+  base: number = BASE_FONT,
+  boxW = BOX_W,
+  boxH = BOX_H,
+): Part[] {
+  const limit = charsThatFit(base, boxW, boxH)
   const minSize = Math.min(MIN_FONT, base)
   const body = text.trim()
   if (body.length <= limit) return [{ text, fontSize: base }]
@@ -53,8 +59,8 @@ export function fitPoint(text: string, base: number = BASE_FONT): Part[] {
     if (sentence.length > limit) {
       flush()
       let size = base
-      while (size > minSize && charsThatFit(size) < sentence.length) size -= 2
-      parts.push({ text: clip(sentence, charsThatFit(size)), fontSize: size })
+      while (size > minSize && charsThatFit(size, boxW, boxH) < sentence.length) size -= 2
+      parts.push({ text: clip(sentence, charsThatFit(size, boxW, boxH)), fontSize: size })
     } else if (run && run.length + 1 + sentence.length > limit) {
       flush()
       run = sentence
@@ -84,30 +90,46 @@ export function summaryToPresentation(
   master: SlideMaster,
   now: number,
   dateLabel: string,
+  size: { w: number; h: number } = { w: SLIDE_W, h: SLIDE_H },
 ): Presentation {
   // Never return an empty deck. An empty summary still presents one blank slide.
   const bodies = paragraphs.length > 0 ? paragraphs : [""]
   // Split and size from the theme's own size, so the text fits the box it is drawn at.
   const themeFontSize = master.textDefaults.fontSize ?? BASE_FONT
+  const box = {
+    x: Math.round((size.w * 160) / SLIDE_W),
+    y: Math.round((size.h * 140) / SLIDE_H),
+    w: Math.round((size.w * BOX_W) / SLIDE_W),
+    h: Math.round((size.h * BOX_H) / SLIDE_H),
+  }
 
   // A long point runs over several slides. The first keeps the point's id, so
   // presenting again still finds it. The rest are numbered after it.
   const slides: Slide[] = bodies.flatMap((paragraph, i) =>
-    fitPoint(paragraph, themeFontSize).map((part, n) => {
+    fitPoint(paragraph, themeFontSize, box.w, box.h).map((part, n) => {
       const id = `${presentationId}-${ids[i] ?? "blank"}${n === 0 ? "" : `-part${n + 1}`}`
       return {
         id,
         background: structuredClone(master.background),
-        elements: [summarySlideText(`${id}-text`, part.text, master.textDefaults, part.fontSize)],
+        elements: [
+          summarySlideText(`${id}-text`, part.text, master.textDefaults, part.fontSize, box),
+        ],
       }
     }),
+  )
+
+  const clonedMaster = structuredClone(master)
+  clonedMaster.elements = reflowSlideElements(
+    clonedMaster.elements,
+    { w: SLIDE_W, h: SLIDE_H },
+    size,
   )
 
   return {
     id: presentationId,
     title: `Sermon Summary · ${dateLabel}`,
-    size: { w: SLIDE_W, h: SLIDE_H },
-    master: structuredClone(master),
+    size: { w: size.w, h: size.h },
+    master: clonedMaster,
     slides,
     createdAt: now,
     updatedAt: now,
@@ -126,14 +148,15 @@ function summarySlideText(
   paragraph: string,
   textDefaults: Partial<TextElement>,
   fontSize: number,
+  box: { x: number; y: number; w: number; h: number },
 ): TextElement {
   return {
     id,
     type: "text",
-    x: 160,
-    y: 140,
-    w: 1600,
-    h: 800,
+    x: box.x,
+    y: box.y,
+    w: box.w,
+    h: box.h,
     rotation: 0,
     opacity: 1,
     zIndex: 1,

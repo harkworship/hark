@@ -9,6 +9,7 @@ import {
   ImageIcon,
   LayersIcon,
   LayoutTemplateIcon,
+  ScanIcon,
   ShapesIcon,
   TypeIcon,
   UploadIcon,
@@ -19,7 +20,7 @@ import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import { useLiveOnAir, useScheduleStore } from "@/stores/schedule-store"
 import { saveBeforeLeaving } from "@/lib/save-on-close"
-import { HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
+import { Tip, HintRow, StudioRail, StudioTopBar, type RailTab } from "../shell"
 import { KEY } from "../keys"
 import { SlidesCanvas } from "./canvas"
 import { ContextToolbar } from "./toolbars"
@@ -271,6 +272,7 @@ function TemplateBar() {
 /** The slide, its toolbar and hints. The theme Studio has no page strip: its slide is the master. */
 export function Stage() {
   const themeMode = useThemeMode()
+  const edgeGuide = useStudioUi((s) => s.edgeGuide)
   const masterMode = usePresentationStore((s) => s.masterMode)
   const count = usePresentationStore((s) => s.draft?.slides.length ?? 0)
   const index = usePresentationStore(
@@ -297,7 +299,21 @@ export function Stage() {
       </div>
       <SlidesCanvas />
       <div className="flex h-9 shrink-0 items-center px-6">
-        <StageHints />
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <StageHints />
+        </div>
+        <Tip label="Screen edge guide · Snap to the 5% margin">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="size-9 aria-pressed:bg-chalk aria-pressed:text-ink"
+            aria-label="Screen edge guide"
+            aria-pressed={edgeGuide}
+            onClick={() => studioUi.set({ edgeGuide: !edgeGuide })}
+          >
+            <ScanIcon />
+          </Button>
+        </Tip>
       </div>
       {!themeMode && <PageStrip />}
     </main>

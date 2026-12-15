@@ -35,6 +35,7 @@ import { formatBinding } from "@/lib/hotkeys"
 import { useBindings } from "@/lib/hotkeys-live"
 import { totalClickSteps } from "@/lib/element-builds"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { useSlideFit } from "@/hooks/use-slide-fit"
 import { cn } from "@/lib/utils"
 import { EmptyObject } from "@/components/ui/empty-state"
 import type { ActionId } from "@/lib/hotkeys"
@@ -230,13 +231,14 @@ const EMPTY: Omit<SideView, "status" | "blankName"> = {
   ending: null,
 }
 
-/** The themes passages and songs are split by, as the screen splits them. */
+/** A passage or song split by its theme, the main screen and Keep words large, as the screen splits it. */
 function useSlidesOf(item: ScheduleItem | null): ScheduleSlide[] {
   const scriptureTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.scriptureThemeId))
   const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
+  const fit = useSlideFit()
   return useMemo(
-    () => (item ? slidesForItem(item, scriptureTheme, songTheme) : []),
-    [item, scriptureTheme, songTheme],
+    () => (item ? slidesForItem(item, scriptureTheme, songTheme, fit) : []),
+    [item, scriptureTheme, songTheme, fit],
   )
 }
 

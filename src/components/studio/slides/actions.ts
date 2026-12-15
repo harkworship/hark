@@ -313,7 +313,8 @@ export const act = {
   /** Line up the selection. One item, or `toSlide`, lines up with the slide. */
   align(mode: AlignMode, toSlide = false) {
     if (ids().length === 0) return
-    commit((els) => alignEls(els, ids(), mode, toSlide))
+    const size = ps().draft?.size ?? SLIDE
+    commit((els) => alignEls(els, ids(), mode, toSlide, size))
   },
   distribute(axis: "x" | "y") {
     if (ids().length < 3) return

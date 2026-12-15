@@ -35,6 +35,18 @@ export function clampSermonMinutes(value: unknown): number {
   return Math.min(MAX_SERMON_MINUTES, Math.max(1, Math.round(value)))
 }
 
+/** Word size runs from the theme's own size to twice it, in steps of a tenth. */
+export const WORD_SIZE_MIN = 100
+export const WORD_SIZE_MAX = 200
+export const WORD_SIZE_STEP = 10
+
+/** A word size in percent on the slider's steps. Anything that is not a number gets 100. */
+export function clampWordSize(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return WORD_SIZE_MIN
+  const step = Math.round(value / WORD_SIZE_STEP) * WORD_SIZE_STEP
+  return Math.min(WORD_SIZE_MAX, Math.max(WORD_SIZE_MIN, step))
+}
+
 interface SettingsState {
   deepgramApiKey: string | null
   audioDeviceId: string | null
@@ -86,6 +98,13 @@ interface SettingsState {
   hotkeys: Overrides
   /** The key layout last seen, so a moved key is announced once. See KEY_LAYOUT. */
   keyLayout: number
+  /** Verses and hymns stay at their theme's full size on screen. What doesn't
+   *  fit goes on to the next slide, in whole lines. Off, words shrink to fit,
+   *  down to three quarters of their size, before they move on. */
+  keepWordsLarge: boolean
+  /** How big verses and hymn words draw on the screens, in percent of their
+   *  theme's size, 100 to 200. Slides split for the bigger words. */
+  wordSize: number
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -109,6 +128,8 @@ interface SettingsState {
   setSetupDone: (done: boolean) => void
   setTourOffered: (offered: boolean) => void
   setHotkeys: (hotkeys: Overrides) => void
+  setKeepWordsLarge: (large: boolean) => void
+  setWordSize: (percent: number) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -135,6 +156,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   tourOffered: false,
   hotkeys: {},
   keyLayout: KEY_LAYOUT,
+  keepWordsLarge: true,
+  wordSize: WORD_SIZE_MIN,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -168,6 +191,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSetupDone: (setupDone) => set({ setupDone }),
   setTourOffered: (tourOffered) => set({ tourOffered }),
   setHotkeys: (hotkeys) => set({ hotkeys }),
+  setKeepWordsLarge: (keepWordsLarge) => set({ keepWordsLarge }),
+  setWordSize: (percent) => set({ wordSize: clampWordSize(percent) }),
 }))
 
 const PERSISTED_KEYS = [
@@ -191,6 +216,8 @@ const PERSISTED_KEYS = [
   "tourOffered",
   "hotkeys",
   "keyLayout",
+  "keepWordsLarge",
+  "wordSize",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 /** What changed in the keys since the operator last opened Hark. */
@@ -241,6 +268,8 @@ export function hydrateSettings(): Promise<void> {
     if (patch.sermonTargetMinutes !== undefined) {
       patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
+    if (typeof patch.keepWordsLarge !== "boolean") delete patch.keepWordsLarge
+    if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
     // A saved key that is not a binding, or clashes, falls back to its default.
     const savedKeys = patch.hotkeys
     if (savedKeys !== undefined) patch.hotkeys = sanitizeOverrides(savedKeys)

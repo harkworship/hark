@@ -22,7 +22,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import type { Display, Screen } from "@/lib/screens"
+import { isHardwareId, type Display, type Screen } from "@/lib/screens"
+import { screenFitNote } from "@/lib/screen-geometry"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useStageStore } from "@/lib/stage-sync"
@@ -31,6 +32,7 @@ import { TransitionFields } from "@/components/broadcast/transition-fields"
 import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
 import {
   DisplayPicker,
+  FitPreview,
   MainPreview,
   NdiPreview,
   ScreenColumn,
@@ -47,7 +49,7 @@ import { useNdiOutput } from "@/lib/use-ndi-output"
 import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import { useFitScale } from "@/lib/use-fit-scale"
 import { FieldLabel, Field } from "@/components/settings/parts"
-import { CheckIcon, InfoIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import { ScanIcon, CheckIcon, InfoIcon, PaletteIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import type { TransitionType } from "@/types/transition"
 import type { ScreensTab } from "@/stores/ui-store"
@@ -99,11 +101,14 @@ export function BroadcastSettings({
   const ndiOn = useNdiOutput("audience").cfg.enabled
   const ndiSending = useNdiFeeds((s) => s.audience.on)
 
+  const scan = useRef(0)
   const fetchMonitors = useCallback(async () => {
+    const request = ++scan.current
     try {
-      setMonitors(await availableMonitors())
+      const list = await availableMonitors()
+      if (request === scan.current) setMonitors(list)
     } catch {
-      setMonitors([])
+      if (request === scan.current) setMonitors([])
     }
   }, [])
   const lookAgain = useCallback(() => {
@@ -131,20 +136,20 @@ export function BroadcastSettings({
   )
 
   /**
-   * The picker's value: the chosen display's key in the list, or none while it
-   * is lost or not in the list. A display with a name of its own that moved
-   * or changed size is still found, as Show finds it. Settings saved before
-   * the display was kept have only an index, so that is read against the list.
+   * Match the saved display as Show does. Older settings only have an index.
+   * Never let a new display take the place of a lost one.
    */
-  const keyAt = (display: Display | null, index: number, lostName: string | null) => {
+  const displayAt = (display: Display | null, index: number, lostName: string | null) => {
     const m = monitors[display ? matchDisplay(monitors, display) : index]
-    return !lostName && m ? displayKey(m) : ""
+    return lostName ? undefined : m
   }
   /** The name to show as not found: the island's lost one, or a choice that left. */
   const missing = (display: Display | null, lostName: string | null) =>
     lostName ??
     (display && monitors.length > 0 && matchDisplay(monitors, display) === -1
-      ? (display.name ?? "Chosen display")
+      ? display.name && !isHardwareId(display.name)
+        ? display.name
+        : "Chosen display"
       : null)
 
   // The watch keeps a moved display's new place, and the list it was found in
@@ -199,6 +204,8 @@ export function BroadcastSettings({
   }
 
   const single = monitors.length === 1
+  const main = displayAt(monitor, monitorIndex, liveLost)
+  const stage = displayAt(stageMonitor, stageMonitorIndex, stageLost)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -207,10 +214,24 @@ export function BroadcastSettings({
         ref={onOpened}
         onKeyDown={onKeyDown}
         showCloseButton={false}
-        className="flex max-h-[calc(100vh-1rem)] w-[1040px] max-w-none flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-none"
+        className="flex max-h-[calc(100vh-1rem)] w-[min(1040px,calc(100vw-1.5rem))] max-w-none flex-col gap-0 overflow-hidden rounded-2xl bg-surface p-0 sm:max-w-none"
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
           <DialogTitle className="flex-1 text-[22px]">Screens</DialogTitle>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="secondary" className="h-9">
+                <ScanIcon /> Guides
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              aria-label="Main screen guides"
+              className="w-[520px] max-w-[90vw]"
+            >
+              <FitPreview display={main?.size} />
+            </PopoverContent>
+          </Popover>
           <DialogClose asChild>
             <Button variant="outline" size="icon" className="short:size-9">
               <XIcon />
@@ -224,7 +245,8 @@ export function BroadcastSettings({
           className="flex min-h-0 flex-col gap-4 overflow-y-auto px-6 py-5 short:gap-3 short:py-3.5 tight:gap-2.5 tight:py-3"
         >
           <DialogDescription className="text-sm text-text-2">
-            Choose what each screen or stream is showing.
+            {screenFitNote(main?.size) ??
+              "Choose a display for each screen and check the picture before the service."}
           </DialogDescription>
 
           <div ref={followChoice} className="flex items-stretch gap-3">
@@ -235,7 +257,7 @@ export function BroadcastSettings({
               titleId="screens-main"
               number={1}
               name="Main screen"
-              preview={<MainPreview open={outputOpen} />}
+              preview={<MainPreview open={outputOpen} size={main?.size} />}
               toggle={
                 <Switch
                   aria-labelledby="screens-main"
@@ -248,7 +270,7 @@ export function BroadcastSettings({
                 <DisplayPicker
                   screen="Main screen"
                   monitors={monitors}
-                  value={keyAt(monitor, monitorIndex, liveLost)}
+                  value={main ? displayKey(main) : ""}
                   missing={missing(monitor, liveLost)}
                   onPick={(key) => pick("live", key)}
                   onLookAgain={lookAgain}
@@ -265,7 +287,7 @@ export function BroadcastSettings({
               titleId="screens-stage"
               number={2}
               name="Stage screen"
-              preview={<StagePicture open={stageOpen} />}
+              preview={<StagePicture open={stageOpen} size={stage?.size} />}
               toggle={
                 <Switch
                   aria-labelledby="screens-stage"
@@ -278,7 +300,7 @@ export function BroadcastSettings({
                 <DisplayPicker
                   screen="Stage screen"
                   monitors={monitors}
-                  value={keyAt(stageMonitor, stageMonitorIndex, stageLost)}
+                  value={stage ? displayKey(stage) : ""}
                   missing={missing(stageMonitor, stageLost)}
                   onPick={(key) => pick("stage", key)}
                   onLookAgain={lookAgain}

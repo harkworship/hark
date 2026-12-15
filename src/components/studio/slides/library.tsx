@@ -34,6 +34,8 @@ import { notify } from "@/engine/notify"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { playable } from "@/lib/playable"
+import { reflowSlideElements } from "@/lib/screen-geometry"
+import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Helper, Section, StudioDrawer, Tip } from "../shell"
 import { Swatch } from "../colour-picker"
@@ -84,16 +86,24 @@ export function StudioLibrary() {
 
 // Templates
 
-function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) {
+function TemplateTile({
+  t,
+  master,
+  size,
+}: {
+  t: SlideTemplate
+  master: SlideMaster
+  size: { w: number; h: number }
+}) {
   const preview = useMemo(
-    () => flattenForDisplay({ id: t.id, ...buildTemplate(t, master) }, master),
-    [t, master],
+    () => flattenForDisplay({ id: t.id, ...buildTemplate(t, master, size) }, master, size),
+    [t, master, size],
   )
   const on = useStudioUi((s) => s.templatePreview?.name === t.name)
   const addAsSlide = () => {
     const s = ps()
     if (!s.draft) return
-    s.insertSlide(s.activeSlideId, templateSlide(t, s.draft.master))
+    s.insertSlide(s.activeSlideId, templateSlide(t, s.draft.master, s.draft.size))
   }
   return (
     <div className="group relative">
@@ -102,12 +112,13 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
         onClick={(e) => (e.shiftKey ? addAsSlide() : previewTemplate(t))}
         aria-pressed={on}
         aria-label={`Try ${t.name} on this slide`}
+        style={{ aspectRatio: `${size.w} / ${size.h}` }}
         className={cn(
           "block w-full overflow-hidden rounded-md bg-ink outline-none focus-visible:shadow-focus",
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={preview} className="aspect-video w-full" />
+        <ScaledSlideView slide={preview} className="size-full" />
       </button>
       <div className="mt-1.5 text-compact text-text-2">{t.name}</div>
       <Tip label="Add as a new slide">
@@ -126,15 +137,16 @@ function TemplateTile({ t, master }: { t: SlideTemplate; master: SlideMaster }) 
 
 function TemplatesTab() {
   const master = usePresentationStore((s) => s.draft?.master)
+  const size = usePresentationStore((s) => s.draft?.size)
   const masterMode = usePresentationStore((s) => s.masterMode)
-  if (!master) return null
+  if (!master || !size) return null
   if (masterMode) return <Helper>Templates fill a slide. Leave the master to use them.</Helper>
   return (
     <>
       <Helper>Click to try one on this slide. Shift-click or the + adds it as a new slide.</Helper>
       <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-4">
         {TEMPLATES.map((t) => (
-          <TemplateTile key={t.id} t={t} master={master} />
+          <TemplateTile key={t.id} t={t} master={master} size={size} />
         ))}
       </div>
     </>
@@ -156,7 +168,10 @@ function ElementsTab() {
             <button
               key={e.id}
               type="button"
-              onClick={() => ps().addElements([e.make(d)])}
+              onClick={() => {
+                const size = ps().draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
+                ps().addElements(reflowSlideElements([e.make(d)], { w: SLIDE_W, h: SLIDE_H }, size))
+              }}
               aria-label={`Add ${e.label.toLowerCase()}`}
               className="flex flex-col items-center gap-1.5 rounded-tile outline-none focus-visible:shadow-focus"
             >
@@ -207,7 +222,10 @@ function TextTab() {
         <button
           key={t.id}
           type="button"
-          onClick={() => ps().addElements([textStyleEl(t, master)])}
+          onClick={() => {
+            const size = ps().draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
+            ps().addElements([textStyleEl(t, master, size)])
+          }}
           className="flex min-h-12 items-center rounded-md bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           style={{
             fontFamily: font,

@@ -188,10 +188,11 @@ export function alignEls(
   ids: string[],
   mode: AlignMode,
   toSlide = false,
+  size: { w: number; h: number } = { w: SLIDE_W, h: SLIDE_H },
 ): SlideElement[] {
   const want = new Set(ids)
   const picked = els.filter((e) => want.has(e.id) && !e.locked)
-  const slide = { x: 0, y: 0, w: SLIDE_W, h: SLIDE_H }
+  const slide = { x: 0, y: 0, w: size.w, h: size.h }
   const pos = align(picked, mode, toSlide || picked.length === 1 ? slide : undefined)
   return els.map((e) => (pos[e.id] ? { ...e, ...pos[e.id] } : e))
 }

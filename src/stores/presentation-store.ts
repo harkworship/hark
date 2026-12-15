@@ -29,7 +29,9 @@ import { flattenParagraphs, stripRunProp, RUN_STYLE_KEYS, type RunStyleKey } fro
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useOutputStore } from "@/stores/output-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
+import { reflowSlideElements, stageResolution } from "@/lib/screen-geometry"
 import type { TransitionSpec } from "@/types/transition"
 
 function uid(): string {
@@ -77,17 +79,23 @@ function nextZ(elements: SlideElement[]): number {
   return elements.reduce((m, e) => Math.max(m, e.zIndex), 0) + 1
 }
 
-function centered(w: number, h: number) {
-  return { x: Math.round((SLIDE_W - w) / 2), y: Math.round((SLIDE_H - h) / 2) }
+const DEFAULT_SIZE = { w: SLIDE_W, h: SLIDE_H }
+
+function centered(w: number, h: number, size: { w: number; h: number } = DEFAULT_SIZE) {
+  return { x: Math.round((size.w - w) / 2), y: Math.round((size.h - h) / 2) }
 }
 
-function makeText(elements: SlideElement[], defaults: Partial<TextElement> = {}): TextElement {
-  const w = 1000
-  const h = 200
+function makeText(
+  elements: SlideElement[],
+  defaults: Partial<TextElement> = {},
+  size: { w: number; h: number } = DEFAULT_SIZE,
+): TextElement {
+  const w = Math.min(1000, Math.round(size.w * 0.85))
+  const h = Math.min(200, Math.round(size.h * 0.25))
   return {
     id: uid(),
     type: "text",
-    ...centered(w, h),
+    ...centered(w, h, size),
     w,
     h,
     rotation: 0,
@@ -116,16 +124,17 @@ function makeImage(
   src: string,
   naturalW: number,
   naturalH: number,
+  size: { w: number; h: number } = DEFAULT_SIZE,
 ): ImageElement {
-  const maxW = SLIDE_W * 0.7
-  const maxH = SLIDE_H * 0.7
+  const maxW = size.w * 0.7
+  const maxH = size.h * 0.7
   const ratio = Math.min(maxW / naturalW, maxH / naturalH, 1)
-  const w = Math.round(naturalW * ratio) || 600
-  const h = Math.round(naturalH * ratio) || 400
+  const w = Math.round(naturalW * ratio) || Math.min(600, Math.round(size.w * 0.55))
+  const h = Math.round(naturalH * ratio) || Math.min(400, Math.round(size.h * 0.4))
   return {
     id: uid(),
     type: "image",
-    ...centered(w, h),
+    ...centered(w, h, size),
     w,
     h,
     rotation: 0,
@@ -137,13 +146,18 @@ function makeImage(
   }
 }
 
-function makeVideo(elements: SlideElement[], src: string, path?: string): VideoElement {
-  const w = Math.round(SLIDE_W * 0.5)
+function makeVideo(
+  elements: SlideElement[],
+  src: string,
+  path?: string,
+  size: { w: number; h: number } = DEFAULT_SIZE,
+): VideoElement {
+  const w = Math.round(size.w * 0.5)
   const h = Math.round((w * 9) / 16)
   return {
     id: uid(),
     type: "video",
-    ...centered(w, h),
+    ...centered(w, h, size),
     w,
     h,
     rotation: 0,
@@ -259,6 +273,8 @@ interface PresentationState {
   buildPreviewing: boolean
   previewBuilds: () => void
   setTitle: (title: string) => void
+  /** Change the draft deck's canvas shape (e.g. 16:9, 4:3, 1:1) and reflow elements. */
+  setDeckSize: (size: { w: number; h: number }) => void
 
   snapshot: () => void
   undo: () => void
@@ -407,6 +423,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (!theme || !draft) return
     get().snapshot()
     const master = structuredClone(theme.master)
+    master.elements = reflowSlideElements(master.elements, DEFAULT_SIZE, draft.size)
     // Slides still on the old master background follow the theme. Slides with
     // their own background keep it.
     const old = draft.master.background
@@ -419,6 +436,8 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const { draft, themes } = get()
     if (!draft) return
     const now = Date.now()
+    const master = structuredClone(draft.master)
+    master.elements = reflowSlideElements(master.elements, draft.size, DEFAULT_SIZE)
     const theme: PresentationTheme = {
       id: uid(),
       name: name.trim() || "Untitled theme",
@@ -426,7 +445,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       pinned: false,
       createdAt: now,
       updatedAt: now,
-      master: structuredClone(draft.master),
+      master,
     }
     set({ themes: [...themes, theme], activeThemeId: theme.id })
   },
@@ -435,10 +454,10 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (!draft) return
     const theme = themes.find((t) => t.id === id)
     if (!theme || theme.builtin) return // built-ins can't be overwritten
+    const master = structuredClone(draft.master)
+    master.elements = reflowSlideElements(master.elements, draft.size, DEFAULT_SIZE)
     set({
-      themes: themes.map((t) =>
-        t.id === id ? { ...t, master: structuredClone(draft.master), updatedAt: Date.now() } : t,
-      ),
+      themes: themes.map((t) => (t.id === id ? { ...t, master, updatedAt: Date.now() } : t)),
     })
   },
   deleteTheme: (id) =>
@@ -543,6 +562,8 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
 
   openNew: () => {
     const p = blankPresentation()
+    const target = stageResolution(useOutputStore.getState().monitor?.size)
+    p.size = { w: target.width, h: target.height }
     // Seed the new deck from the default presentation theme, if one is set.
     const { defaultPresentationThemeId, themes } = get()
     const theme = defaultPresentationThemeId
@@ -550,6 +571,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       : null
     if (theme) {
       p.master = structuredClone(theme.master)
+      p.master.elements = reflowSlideElements(p.master.elements, DEFAULT_SIZE, p.size)
       p.slides = p.slides.map((s) => ({
         ...s,
         background: structuredClone(theme.master.background),
@@ -623,7 +645,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const s = get()
     if (!s.draft) return
     s.snapshot()
-    const el = makeText(editableElements(get()), get().draft!.master.textDefaults)
+    const el = makeText(editableElements(get()), get().draft!.master.textDefaults, s.draft.size)
     set({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
       selectedIds: [el.id],
@@ -638,7 +660,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
       : s.draft.slides.find((x) => x.id === at.slideId)?.elements
     if (!there) return
     s.snapshot()
-    const el = makeImage(there, src, naturalW, naturalH)
+    const el = makeImage(there, src, naturalW, naturalH, s.draft.size)
     // Select the photo only when it lands on the slide in view.
     const here = at.masterMode ? s.masterMode : !s.masterMode && at.slideId === s.activeSlideId
     set({
@@ -650,7 +672,7 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const s = get()
     if (!s.draft) return
     s.snapshot()
-    const el = makeVideo(editableElements(get()), src, path)
+    const el = makeVideo(editableElements(get()), src, path, s.draft.size)
     set({
       draft: withEditableElements(get().draft!, s.masterMode, s.activeSlideId, (e) => [...e, el]),
       selectedIds: [el.id],
@@ -750,6 +772,27 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     const { draft } = get()
     if (!draft) return
     set({ draft: { ...draft, title } })
+  },
+  setDeckSize: (size) => {
+    const { draft } = get()
+    if (!draft || (draft.size.w === size.w && draft.size.h === size.h)) return
+    get().snapshot()
+    const from = draft.size
+    set({
+      draft: {
+        ...draft,
+        size,
+        master: {
+          ...draft.master,
+          elements: reflowSlideElements(draft.master.elements, from, size),
+        },
+        slides: draft.slides.map((s) => ({
+          ...s,
+          elements: reflowSlideElements(s.elements, from, size),
+        })),
+        updatedAt: Date.now(),
+      },
+    })
   },
 
   undo: () => {

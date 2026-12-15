@@ -215,6 +215,16 @@ describe("showing a screen on the picked display", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("doesn't report a refused move as a confirmed placement", async () => {
+    backend.list = [LAPTOP, PROJECTOR, TV]
+    await outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    invoke.mockResolvedValueOnce({ chosen: true, display: TV, index: 2, on: PROJECTOR })
+    expect(await chooseScreen("live", 2, TV)).toBe(false)
+    expect(useOutputStore.getState().shownAs.live.unconfirmed).toBe(true)
+    expect(useOutputStore.getState().monitor).toMatchObject(PROJECTOR)
+  })
+
   it("refuses to show when the picked display is gone, and says so", async () => {
     backend.list = [LAPTOP, TV]
     await outputs.toggle("live")

@@ -16,6 +16,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { LayeredTransition } from "@/components/broadcast/transition-compositor"
 import { slideLayers } from "@/components/broadcast/slide-layers"
+import { fitScreen } from "@/lib/screen-geometry"
 import { HintRow } from "../shell"
 
 interface Place {
@@ -29,7 +30,10 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
   const draft = usePresentationStore((s) => s.draft)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
   const globalTransition = useSettingsStore((s) => s.defaultTransition)
-  const slides = useMemo(() => (draft ? outputSlides(draft.slides, draft.master) : []), [draft])
+  const slides = useMemo(
+    () => (draft ? outputSlides(draft.slides, draft.master, draft.size) : []),
+    [draft],
+  )
   const [place, setPlace] = useState<Place>(() => ({
     at: Math.max(
       0,
@@ -107,9 +111,15 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
         }
         className="fixed inset-0 z-[80] flex flex-col bg-black outline-none"
       >
-        <div className="relative min-h-0 flex-1" onClick={() => step(1)}>
+        <div
+          className="[container-type:size] relative flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+          onClick={() => step(1)}
+        >
           {slide && transition ? (
-            <div className="absolute inset-0 m-auto aspect-video max-h-full max-w-full">
+            <div
+              className="relative shrink-0 overflow-hidden"
+              style={fitScreen({ width: draft.size.w, height: draft.size.h })}
+            >
               <LayeredTransition
                 transition={transition}
                 {...slideFrameKeys(slide)}
@@ -117,7 +127,7 @@ export function DeckPreview({ onClose }: { onClose: () => void }) {
               />
             </div>
           ) : (
-            <p className="absolute inset-0 m-auto h-fit text-center text-[15px] text-text-2">
+            <p className="text-center text-[15px] text-text-2">
               Every slide is hidden, so nothing shows on screen.
             </p>
           )}

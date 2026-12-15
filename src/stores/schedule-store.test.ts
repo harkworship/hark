@@ -14,6 +14,16 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
+// Tests have no canvas to measure hymn words with. Here a square screen holds
+// one line a slide and a wide one holds any section, so the auto split shows.
+vi.mock("@/lib/measure-canvas", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/measure-canvas")>()),
+  makeSongFits:
+    (theme: BroadcastTheme) =>
+    (render: VerseRenderData): boolean =>
+      theme.resolution.width >= theme.resolution.height * 1.5 ||
+      render.segments.flatMap((g) => g.text.split("\n")).length <= 1,
+}))
 
 import {
   useScheduleStore,
@@ -31,6 +41,8 @@ import { useBibleStore } from "./bible-store"
 import { usePresentationStore } from "./presentation-store"
 import { island } from "@/engine/island"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { useOutputStore } from "./output-store"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 
 const SONG: Song = {
   id: 7,
@@ -191,6 +203,87 @@ describe("schedule live flow", () => {
       useBroadcastStore.setState({ themes: [plain] })
       expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
       expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("keeps a live and cued hymn's place when the main screen changes shape", () => {
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    const screen = (width: number, height: number) =>
+      useOutputStore.setState({
+        monitor: { name: "Projector", position: { x: 0, y: 0 }, size: { width, height } },
+      })
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    screen(1920, 1080)
+    const stop = startSongFollow()
+    try {
+      // Live on the refrain, the second verse cued.
+      scheduleActions.cueSong(SONG, 1)
+      scheduleActions.commitLive()
+      scheduleActions.cueSong(SONG, 2)
+
+      // A square projector: every two-line section splits.
+      screen(1080, 1080)
+      const labels = songSlides(SONG).map((x) => x.label)
+      expect(labels).toEqual(["Verse 1a", "Verse 1b", "Refrain a", "Refrain b", "Verse 2"])
+      const st = useScheduleStore.getState()
+      expect(labels[st.liveSlideIndex]).toBe("Refrain a")
+      expect(labels[st.cuedIndex]).toBe("Verse 2")
+      expect(useBroadcastStore.getState().preview?.song?.label).toBe("Verse 2")
+      scheduleActions.liveAdvance(1)
+      expect(useBroadcastStore.getState().program?.song?.label).toBe("Refrain b")
+
+      // Back to wide: the part goes back to its whole section.
+      screen(1920, 1080)
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
+      expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    } finally {
+      stop()
+      useOutputStore.setState({ monitor: null })
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("keeps the room's words when a hymn's lines are split another way", () => {
+    const base = BUILTIN_THEMES[1]
+    const two = {
+      ...base,
+      id: "song-two",
+      song: { ...songDesignOf(base), titleSlide: false, linesPerSlide: 2 },
+    }
+    const long: Song = {
+      ...SONG,
+      sections: [
+        { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b\nline c\nline d" },
+      ],
+    }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [two], songThemeId: two.id })
+    const stop = startSongFollow()
+    const bs = () => useBroadcastStore.getState()
+    try {
+      // Lines c and d on screen.
+      scheduleActions.cueSong(long, 1)
+      scheduleActions.commitLive()
+      expect(bs().program?.segments.map((x) => x.text)).toEqual(["line c\nline d"])
+
+      // One line a slide: the cursor sits on line c, so Next airs line d
+      // and never takes the room back to line b.
+      useBroadcastStore.setState({ themes: [{ ...two, song: { ...two.song, linesPerSlide: 1 } }] })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+      // The room still sees the hymn, so its row stays red.
+      const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+      expect(programShows(bs(), liveItem, liveSlideIndex)).toBe(true)
+      scheduleActions.liveAdvance(1)
+      expect(bs().program?.segments.map((x) => x.text)).toEqual(["line d"])
+
+      // Back to two lines a slide from line d: the part that holds it.
+      useBroadcastStore.setState({ themes: [two] })
+      expect(useScheduleStore.getState().liveSlideIndex).toBe(1)
     } finally {
       stop()
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })

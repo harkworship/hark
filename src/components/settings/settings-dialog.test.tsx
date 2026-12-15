@@ -135,6 +135,7 @@ const NAV = [
   "Speech to text",
   "Bible version",
   "Verse detection",
+  "Words on screen",
   "Remote control",
   "Video feed",
   "Service keys",
@@ -580,6 +581,55 @@ describe("SettingsDialog", () => {
     expect(useSettingsDialogStore.getState().isOpen).toBe(false)
     expect(useUiStore.getState().screens).toBe("ndi")
     act(() => useUiStore.getState().closeScreens())
+  })
+})
+
+describe("Words on screen", () => {
+  it("turns Keep words large off and says words shrink before they move on", () => {
+    useSettingsStore.setState({ keepWordsLarge: true })
+    open("words")
+    const toggle = document.getElementById("keep-words-large")!
+    expect(toggle.getAttribute("aria-checked")).toBe("true")
+    expect(dialog().textContent).toContain("Words stay at their theme's size.")
+    act(() => toggle.click())
+    expect(useSettingsStore.getState().keepWordsLarge).toBe(false)
+    expect(toggle.getAttribute("aria-checked")).toBe("false")
+    expect(dialog().textContent).toContain("down to three quarters of their size")
+  })
+})
+
+describe("Word size", () => {
+  afterEach(() => useSettingsStore.setState({ wordSize: 100 }))
+
+  const thumb = () => dialog().querySelector<HTMLElement>("[role=slider]")!
+  const key = (k: string) =>
+    act(() => {
+      thumb().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }))
+    })
+
+  it("starts at the theme's size and makes words bigger a step at a time", () => {
+    useSettingsStore.setState({ wordSize: 100 })
+    open("words")
+    expect(nameOf(thumb())).toBe("Word size")
+    expect(thumb().getAttribute("aria-valuenow")).toBe("100")
+    expect(thumb().getAttribute("aria-valuemax")).toBe("200")
+    expect(dialog().textContent).toContain("100%")
+    expect(dialog().textContent).toContain("Bigger words split into more slides.")
+
+    key("ArrowRight")
+    expect(useSettingsStore.getState().wordSize).toBe(110)
+    expect(dialog().textContent).toContain("110%")
+    key("End")
+    expect(useSettingsStore.getState().wordSize).toBe(200)
+    key("Home")
+    expect(useSettingsStore.getState().wordSize).toBe(100)
+  })
+
+  it("shows a Word size set somewhere else", () => {
+    open("words")
+    act(() => useSettingsStore.getState().setWordSize(160))
+    expect(thumb().getAttribute("aria-valuenow")).toBe("160")
+    expect(dialog().textContent).toContain("160%")
   })
 })
 

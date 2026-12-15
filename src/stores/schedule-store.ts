@@ -23,10 +23,16 @@ import type {
   Presentation,
   Slide,
 } from "@/types"
-import { passageSpan, slidesForItem } from "@/lib/schedule-slides"
+import {
+  currentFit,
+  passageSpan,
+  sameFit,
+  slidesForItem,
+  type SlideFit,
+} from "@/lib/schedule-slides"
+import { useOutputStore } from "@/stores/output-store"
 import { knownTranslationAbbrev } from "@/hooks/use-broadcast"
 import { cachedChapter, fetchChapter } from "@/lib/chapters"
-import { songSlideRules } from "@/lib/song-slides"
 import {
   currentPreviewRevision,
   currentProgramRevision,
@@ -131,6 +137,7 @@ interface ScheduleState {
     slides: Slide[],
     title: string,
     live?: boolean,
+    size?: { w: number; h: number },
   ) => boolean
 }
 
@@ -245,6 +252,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         title: presentation.title,
         slides: visibleSlides(presentation.slides),
         master: presentation.master,
+        size: presentation.size,
         source: opts?.source ?? "manual",
         confidence: 1,
         addedAt: Date.now(),
@@ -347,7 +355,7 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     return found
   },
 
-  updatePresentationItem: (presentationId, slides, title, live = false) => {
+  updatePresentationItem: (presentationId, slides, title, live = false, size) => {
     let found = false
     set((state) => {
       // A cued copy of this deck picks up the new slides, even a one-off cue
@@ -356,17 +364,16 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       // changes only on Take.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
+      const patch = size ? { slides, title, size } : { slides, title }
       const liveItem =
-        live && sameDeck(state.liveItem) ? { ...state.liveItem!, slides, title } : state.liveItem
-      const cuedItem = sameDeck(state.cuedItem)
-        ? { ...state.cuedItem!, slides, title }
-        : state.cuedItem
+        live && sameDeck(state.liveItem) ? { ...state.liveItem!, ...patch } : state.liveItem
+      const cuedItem = sameDeck(state.cuedItem) ? { ...state.cuedItem!, ...patch } : state.cuedItem
 
       const idx = state.items.findIndex(sameDeck)
       if (idx === -1) return { liveItem, cuedItem }
       found = true
       const items = [...state.items]
-      items[idx] = { ...state.items[idx], slides, title } as ScheduleItem
+      items[idx] = { ...state.items[idx], ...patch } as ScheduleItem
       return { items, liveItem, cuedItem }
     })
     return found
@@ -458,8 +465,9 @@ export function songSlides(
   song: Song,
   opts?: SongDisplayOpts,
   theme: BroadcastTheme | null | undefined = songTheme(),
+  fit: SlideFit = currentFit(),
 ): ScheduleSlide[] {
-  return slidesForItem(songItem(song, opts), undefined, theme)
+  return slidesForItem(songItem(song, opts), undefined, theme, fit)
 }
 
 function mediaItem(media: MediaItem): MediaScheduleItem {
@@ -481,6 +489,7 @@ function presentationItem(p: Presentation): PresentationScheduleItem {
     title: p.title,
     slides: visibleSlides(p.slides),
     master: p.master,
+    size: p.size,
     source: "manual",
     confidence: 1,
     addedAt: 0,
@@ -531,7 +540,13 @@ export function currentItem(item: ScheduleItem): ScheduleItem {
   if (item.kind !== "presentation") return item
   const deck = usePresentationStore.getState().items.find((p) => p.id === item.presentationId)
   if (!deck) return item
-  return { ...item, title: deck.title, slides: visibleSlides(deck.slides), master: deck.master }
+  return {
+    ...item,
+    title: deck.title,
+    slides: visibleSlides(deck.slides),
+    master: deck.master,
+    size: deck.size,
+  }
 }
 
 /**
@@ -719,25 +734,55 @@ function songThemeIn(s: ReturnType<typeof useBroadcastStore.getState>) {
 }
 
 /**
- * Where a hymn's cursor goes when its slide settings change. The slide keeps
- * its section and part when the new slides have it. Otherwise it goes to the
- * first slide of its section. The title slide goes to the new title slide, or
- * to the first slide when there is none.
+ * Where a hymn's cursor goes when its slides change, after a slide setting,
+ * a new size, a new main screen shape, Keep words large or Word size. It goes
+ * to the new slide that starts with, or holds, the first word the old slide
+ * showed, so Next goes on from the words on screen, never back to the lines
+ * before them.
+ * The title slide goes to the new title slide, or to the first slide when
+ * there is none.
  */
 function followSong(
   item: ScheduleItem | null,
   index: number,
   before: BroadcastTheme | undefined,
   after: BroadcastTheme | undefined,
+  fitBefore: SlideFit,
+  fitAfter: SlideFit,
 ): { index: number; was: ScheduleSlide; now: ScheduleSlide | undefined } | null {
   if (item?.kind !== "song") return null
-  const was = slidesForItem(item, undefined, before)[index]
+  const old = slidesForItem(item, undefined, before, fitBefore)
+  const was = old[index]
   if (!was) return null
-  const slides = slidesForItem(item, undefined, after)
-  const same = slides.findIndex((x) => x.id === was.id)
-  const section = slides.findIndex((x) => x.section === was.section)
-  const to = same >= 0 ? same : section >= 0 ? section : 0
+  const slides = slidesForItem(item, undefined, after, fitAfter)
+  const to = slideWithWords(old, index, slides)
   return { index: to, was, now: slides[to] }
+}
+
+/** How many words a song slide shows, in the language on show. */
+function wordsOn(slide: ScheduleSlide): number {
+  return slide.render.segments.reduce((n, g) => n + g.text.split(/\s+/).filter(Boolean).length, 0)
+}
+
+/**
+ * The slide in `slides` that shows the first word `old[index]` shows. Both
+ * lists split the same section, so the words before it there say where it
+ * starts. A slide's id can't: a part's id is its place among however many
+ * parts the section has.
+ */
+function slideWithWords(old: ScheduleSlide[], index: number, slides: ScheduleSlide[]): number {
+  const was = old[index]
+  const first = slides.findIndex((x) => x.section === was.section)
+  if (first < 0) return 0
+  if (was.section === undefined || was.section < 0) return first
+  let before = 0
+  for (let i = 0; i < index; i++) if (old[i].section === was.section) before += wordsOn(old[i])
+  let seen = 0
+  for (let i = first; i < slides.length && slides[i].section === was.section; i++) {
+    seen += wordsOn(slides[i])
+    if (seen > before) return i
+  }
+  return first
 }
 
 /** Whether Preview shows these words: the same reference, lines and slide. */
@@ -749,33 +794,90 @@ function previewShows(
 }
 
 /**
- * Keep a live or cued hymn's place when the song theme's slide settings
- * change, such as a save in the Song designer. The live and cued index point
- * at the same words in the new slides, so Next airs what follows them.
+ * Call `follow` with the old and new fit when the main screen changes shape,
+ * Keep words large is turned on or off, or Word size moves.
+ */
+function onFitChange(follow: (before: SlideFit, after: SlideFit) => void): () => void {
+  type Words = { keepWordsLarge: boolean; wordSize: number }
+  const words = (s: Words) => ({ large: s.keepWordsLarge, size: s.wordSize / 100 })
+  const screen = () => useOutputStore.getState().monitor?.size
+  const check = (before: SlideFit, after: SlideFit) => {
+    if (!sameFit(before, after)) follow(before, after)
+  }
+  const unScreen = useOutputStore.subscribe((s, prev) => {
+    const now = words(useSettingsStore.getState())
+    check({ screen: prev.monitor?.size, ...now }, { screen: s.monitor?.size, ...now })
+  })
+  const unLarge = useSettingsStore.subscribe((s, prev) =>
+    check({ screen: screen(), ...words(prev) }, { screen: screen(), ...words(s) }),
+  )
+  return () => {
+    unScreen()
+    unLarge()
+  }
+}
+
+/**
+ * Keep a live or cued hymn's place when its slides change: the song theme's
+ * slide settings or size change, such as a save in the Song designer, the
+ * main screen changes shape, or Keep words large or Word size changes. The
+ * live and cued index point at the same words in the new slides, so Next airs
+ * what follows them. On screen keeps what it shows until the operator moves
+ * on.
  */
 export function startSongFollow(): () => void {
-  return useBroadcastStore.subscribe((s, prev) => {
-    if (s.themes === prev.themes && s.songThemeId === prev.songThemeId) return
-    const before = songThemeIn(prev)
-    const after = songThemeIn(s)
-    const a = songSlideRules(before)
-    const b = songSlideRules(after)
-    if (a.titleSlide === b.titleSlide && a.linesPerSlide === b.linesPerSlide) return
+  const follow = (
+    before: BroadcastTheme | undefined,
+    after: BroadcastTheme | undefined,
+    fitBefore: SlideFit,
+    fitAfter: SlideFit,
+  ) => {
     const st = useScheduleStore.getState()
-    const live = followSong(st.liveItem, st.liveSlideIndex, before, after)
-    const cued = followSong(st.cuedItem, st.cuedIndex, before, after)
-    if (live === null && cued === null) return
-    useScheduleStore.setState({
-      ...(live !== null && { liveSlideIndex: live.index }),
-      ...(cued !== null && { cuedIndex: cued.index }),
-    })
+    const live = followSong(st.liveItem, st.liveSlideIndex, before, after, fitBefore, fitAfter)
+    const cued = followSong(st.cuedItem, st.cuedIndex, before, after, fitBefore, fitAfter)
+    const liveMoved = live !== null && live.index !== st.liveSlideIndex
+    const cuedMoved = cued !== null && cued.index !== st.cuedIndex
+    if (liveMoved || cuedMoved) {
+      useScheduleStore.setState({
+        ...(liveMoved && { liveSlideIndex: live.index }),
+        ...(cuedMoved && { cuedIndex: cued.index }),
+      })
+    }
+    // The room still sees the hymn, split the old way. Program's key follows
+    // the cursor so its schedule row keeps its red.
+    if (liveMoved && st.liveItem) {
+      const bs = useBroadcastStore.getState()
+      if (bs.programSource === programSourceKey(st.liveItem, st.liveSlideIndex)) {
+        useBroadcastStore.setState({ programSource: programSourceKey(st.liveItem, live.index) })
+      }
+    }
     // Preview follows the cue while it still shows the cued slide, so Take
     // airs the words Preview shows.
     const bs = useBroadcastStore.getState()
-    if (cued?.now && previewShows(bs.preview, cued.was.render)) {
+    if (
+      cued?.now &&
+      previewShows(bs.preview, cued.was.render) &&
+      !previewShows(bs.preview, cued.now.render)
+    ) {
       bs.setPreview(cued.now.render, null, null, "song")
     }
+  }
+  const unTheme = useBroadcastStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes && s.songThemeId === prev.songThemeId) return
+    const before = songThemeIn(prev)
+    const after = songThemeIn(s)
+    if (before === after) return
+    const fit = currentFit()
+    follow(before, after, fit, fit)
   })
+  const unFit = onFitChange((before, after) => {
+    const theme = songThemeIn(useBroadcastStore.getState())
+    follow(theme, theme, before, after)
+  })
+  return () => {
+    unTheme()
+    unFit()
+  }
 }
 
 /** The scripture default theme in a broadcast store state. */
@@ -784,19 +886,25 @@ function scriptureThemeIn(s: ReturnType<typeof useBroadcastStore.getState>) {
 }
 
 /**
- * Keep a cued passage's place when the scripture theme changes how it splits,
- * such as a new font size. While Preview shows the cued page, the cue moves
- * to the page that now holds its first words and Preview shows it, so
- * the monitor, the Slides bar and Take agree.
+ * Keep a cued passage's place when its pages change: the scripture theme
+ * splits it differently, such as at a new font size, the main screen changes
+ * shape, or Keep words large or Word size changes. While Preview shows the
+ * cued page, the cue moves to the page that now holds its first words and
+ * Preview shows it, so the monitor, the Slides bar and Take agree.
  */
 export function startPassageFollow(): () => void {
-  return useBroadcastStore.subscribe((s, prev) => {
-    if (s.themes === prev.themes && s.scriptureThemeId === prev.scriptureThemeId) return
+  const follow = (
+    before: BroadcastTheme | undefined,
+    after: BroadcastTheme | undefined,
+    fitBefore: SlideFit,
+    fitAfter: SlideFit,
+  ) => {
     const { cuedItem: item, cuedIndex } = useScheduleStore.getState()
     if (item?.kind !== "scripture") return
-    const was = slidesForItem(item, scriptureThemeIn(prev))[cuedIndex]
-    if (!was || !previewShows(s.preview, was.render)) return
-    const slides = slidesForItem(item, scriptureThemeIn(s))
+    const bs = useBroadcastStore.getState()
+    const was = slidesForItem(item, before, undefined, fitBefore)[cuedIndex]
+    if (!was || !previewShows(bs.preview, was.render)) return
+    const slides = slidesForItem(item, after, undefined, fitAfter)
     const start = passageSpan(was.render)?.start
     const holds = slides.findIndex(({ render }) => {
       const span = passageSpan(render)
@@ -804,10 +912,23 @@ export function startPassageFollow(): () => void {
     })
     const to = holds >= 0 ? holds : clamp(cuedIndex, 0, slides.length - 1)
     const now = slides[to]
-    if (!now || (to === cuedIndex && previewShows(s.preview, now.render))) return
+    if (!now || (to === cuedIndex && previewShows(bs.preview, now.render))) return
     useScheduleStore.setState({ cuedIndex: to })
-    s.setPreview(now.render, now.media ?? null, now.slide ?? null, "scripture")
+    bs.setPreview(now.render, now.media ?? null, now.slide ?? null, "scripture")
+  }
+  const unTheme = useBroadcastStore.subscribe((s, prev) => {
+    if (s.themes === prev.themes && s.scriptureThemeId === prev.scriptureThemeId) return
+    const fit = currentFit()
+    follow(scriptureThemeIn(prev), scriptureThemeIn(s), fit, fit)
   })
+  const unFit = onFitChange((before, after) => {
+    const theme = scriptureThemeIn(useBroadcastStore.getState())
+    follow(theme, theme, before, after)
+  })
+  return () => {
+    unTheme()
+    unFit()
+  }
 }
 
 /**

@@ -454,14 +454,16 @@ describe("Song theme studio", () => {
     })
 
     it("shows the fit, never below 24 pt", async () => {
-      act(() => bs().updateDraft({ verseText: { ...d().verseText, fontSize: 400 } }))
+      // Big enough that one word runs over. Below that, a line is cut into
+      // pieces that keep the layout size, and there's no fit to show.
+      act(() => bs().updateDraft({ verseText: { ...d().verseText, fontSize: 1200 } }))
       await frames()
       const fit = themeUi.get().fit!
-      expect(fit.layout).toBe(400)
+      expect(fit.layout).toBe(1200)
       expect(fit.size).toBeGreaterThanOrEqual(24)
-      expect(fit.size).toBeLessThan(400)
+      expect(fit.size).toBeLessThan(1200)
       const chip = document.querySelector("[data-testid=fit-chip]")!
-      expect(chip.textContent).toBe(`Layout 400 pt · Fitted to ${fit.size} pt`)
+      expect(chip.textContent).toBe(`Layout 1200 pt · Fitted to ${fit.size} pt`)
       // Outside the slide, in the row with the layout bar.
       const row = document.querySelector("[data-testid=stage-toolbar-row]")!
       expect(row.contains(chip)).toBe(true)
@@ -715,14 +717,14 @@ describe("Song theme studio stage in a small window", () => {
     globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
   })
 
-  /** The Layouts drawer open, Include choruses on, and the fit chip showing. */
+  /** The Layouts drawer open, Include choruses on, and the fit chip showing, with one word too wide. */
   async function crowdedRow(stage: { width: number; height: number }) {
     MeasuredObserver.stage = stage
     open()
     await settle()
     click(get("button", "Layouts"))
     click(get("switch", "Include choruses"))
-    act(() => bs().updateDraft({ verseText: { ...d().verseText, fontSize: 400 } }))
+    act(() => bs().updateDraft({ verseText: { ...d().verseText, fontSize: 1200 } }))
     await frames()
     expect(q("fit-chip")).not.toBeNull()
     MeasuredObserver.fireAll()
@@ -919,8 +921,12 @@ describe("Song theme studio hymns and slides", () => {
     await settle()
     click(get("button", "Layouts"))
     const settings = get("button", /^Slide settings/)
-    expect(settings.textContent).toContain("Title slide off · Footer on · No line limit")
+    expect(settings.textContent).toContain("Title slide off · Footer on · Long parts split to fit")
     click(settings)
+    // The help line says what Keep words large in Settings does to a long part.
+    expect(studio().textContent).toContain(
+      "Keep words large is on in Settings, so a part that would shrink splits again.",
+    )
     click(get("switch", "Title slide"))
     click(get("button", "2 lines"))
     expect(get("button", /^Slide settings/).textContent).toContain(

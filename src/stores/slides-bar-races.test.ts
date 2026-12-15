@@ -17,6 +17,7 @@ import { oneLineScriptureTheme as packed } from "@/test/scripture-theme"
 import { useBroadcastStore } from "./broadcast-store"
 import { scheduleActions, startPassageFollow, useScheduleStore } from "./schedule-store"
 import { useSettingsStore } from "./settings-store"
+import { useOutputStore } from "./output-store"
 
 const verse = (n: number, text = `Verse ${n} of the chapter, with a few words in it.`): Verse => ({
   id: n,
@@ -41,7 +42,7 @@ const sized = (id: string, scale: number) => ({
 })
 // Small type fits three verses on one page. Big type needs a page per verse.
 const SMALL = sized("small-type", 0.5)
-const BIG = sized("big-type", 3)
+const BIG = sized("big-type", 2.5)
 
 const VIDEO: MediaItem = {
   id: "clip",
@@ -104,6 +105,8 @@ beforeEach(() => {
   invokeMock.mockReset()
   invokeMock.mockResolvedValue(undefined)
   forgetChapters()
+  // These pages were measured with words shrinking before they split.
+  useSettingsStore.setState({ keepWordsLarge: false })
   useScheduleStore.setState({
     items: [],
     activeItemId: null,
@@ -125,7 +128,7 @@ beforeEach(() => {
 describe("a step that waits for its chapter", () => {
   it("plays queued steps through the pages of a long verse before the next verse", async () => {
     const answer = deferChapter()
-    const theme = packed("narrow", 14)
+    const theme = packed("narrow", 18)
     const long = verse(2, "alpha beta gamma delta epsilon zeta eta theta")
     const chapter = [verse(1, "Start"), long, verse(3, "Finish")]
     useBroadcastStore.setState({ themes: [theme], scriptureThemeId: theme.id })
@@ -358,8 +361,8 @@ describe("a passage the theme split differently since it went up", () => {
   })
 
   it("continues from the words already read on an unnumbered page after reflow", () => {
-    const tight = packed("tight", 14)
-    const looser = packed("looser", 19)
+    const tight = packed("tight", 18)
+    const looser = packed("looser", 24)
     const passage = [
       verse(1, "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"),
       verse(2, "After"),
@@ -373,9 +376,9 @@ describe("a passage the theme split differently since it went up", () => {
     ])
     useBroadcastStore.setState({ scriptureThemeId: looser.id })
     scheduleActions.liveAdvance(1)
-    expect(programWords()).toEqual(["zeta eta theta iota kappa"])
+    expect(programWords()).toEqual(["zeta eta theta iota kappa lambda"])
     scheduleActions.liveAdvance(1)
-    expect(programWords()).toEqual(["lambda"])
+    expect(programWords()).toEqual(["After"])
   })
 
   it("steps on from the words on screen, not the old page number", () => {
@@ -456,6 +459,115 @@ describe("Take airs what Preview shows", () => {
       scheduleActions.commitLive()
       expect(programWords()).toEqual(shown)
     } finally {
+      stop()
+    }
+  })
+})
+
+describe("a new main screen shape", () => {
+  afterEach(() => useOutputStore.setState({ monitor: null }))
+  const WORDS = "In the beginning was the Word, and the Word was with God, and the Word was God."
+  const shape = (width: number, height: number) =>
+    useOutputStore.setState({
+      monitor: { name: "Projector", position: { x: 0, y: 0 }, size: { width, height } },
+    })
+
+  it("keeps Preview on the same words, and Take airs them", () => {
+    const stop = startPassageFollow()
+    try {
+      shape(1920, 1080)
+      useBroadcastStore.setState({ scriptureThemeId: BUILTIN_THEMES[0].id })
+      const passage = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => verse(n, WORDS))
+      scheduleActions.cuePassage(passage, "John 1:1-8")
+      const cued = useScheduleStore.getState().cuedItem!
+      const wide = slidesForItem(cued, BUILTIN_THEMES[0], undefined, {
+        screen: { width: 1920, height: 1080 },
+        large: true,
+      })
+      expect(wide.length).toBeGreaterThan(1)
+      scheduleActions.previewSlide(1)
+      const first = useBroadcastStore.getState().preview!.segments[0].verseNumber
+
+      shape(1080, 1080)
+      const square = slidesForItem(cued, BUILTIN_THEMES[0], undefined, {
+        screen: { width: 1080, height: 1080 },
+        large: true,
+      })
+      expect(square.length).toBeGreaterThan(wide.length)
+      const { cuedIndex } = useScheduleStore.getState()
+      expect(square[cuedIndex].render.segments.map((g) => g.verseNumber)).toContain(first)
+      expect(previewWords()).toEqual(square[cuedIndex].render.segments.map((g) => g.text))
+
+      scheduleActions.commitLive()
+      expect(programWords()).toEqual(square[cuedIndex].render.segments.map((g) => g.text))
+    } finally {
+      stop()
+    }
+  })
+
+  it("keeps Preview on the same words when Keep words large is turned on, and leaves On screen", () => {
+    const stop = startPassageFollow()
+    try {
+      shape(1080, 1080)
+      useSettingsStore.setState({ keepWordsLarge: false })
+      useBroadcastStore.setState({ scriptureThemeId: BUILTIN_THEMES[0].id })
+      // Two sentences a verse fit a square slide at three quarters size, not at full size.
+      const passage = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => verse(n, `${WORDS} ${WORDS}`))
+      scheduleActions.cuePassage(passage, "John 1:1-8")
+      const cued = useScheduleStore.getState().cuedItem!
+      const fit = (large: boolean) => ({ screen: { width: 1080, height: 1080 }, large })
+      const small = slidesForItem(cued, BUILTIN_THEMES[0], undefined, fit(false))
+      scheduleActions.commitLive()
+      const onAir = programWords()
+      // Take moved Preview on, so cue the passage again at its last page.
+      scheduleActions.cuePassage(passage, "John 1:1-8")
+      scheduleActions.previewSlide(small.length - 1)
+      const last = useBroadcastStore.getState().preview!.segments.at(-1)!.verseNumber
+
+      useSettingsStore.setState({ keepWordsLarge: true })
+      const large = slidesForItem(cued, BUILTIN_THEMES[0], undefined, fit(true))
+      expect(large.length).toBeGreaterThan(small.length)
+      const { cuedIndex } = useScheduleStore.getState()
+      const shown = large[cuedIndex].render.segments
+      expect(shown.map((g) => g.verseNumber)).toContain(last)
+      expect(previewWords()).toEqual(shown.map((g) => g.text))
+      expect(programWords()).toEqual(onAir)
+    } finally {
+      useSettingsStore.setState({ keepWordsLarge: true })
+      stop()
+    }
+  })
+
+  it("keeps Preview on the same words when Word size goes up, and leaves On screen", () => {
+    const stop = startPassageFollow()
+    try {
+      shape(1080, 1080)
+      useSettingsStore.setState({ keepWordsLarge: true, wordSize: 100 })
+      useBroadcastStore.setState({ scriptureThemeId: BUILTIN_THEMES[0].id })
+      const passage = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => verse(n, WORDS))
+      scheduleActions.cuePassage(passage, "John 1:1-8")
+      const cued = useScheduleStore.getState().cuedItem!
+      const fit = (size: number) => ({ screen: { width: 1080, height: 1080 }, large: true, size })
+      const normal = slidesForItem(cued, BUILTIN_THEMES[0], undefined, fit(1))
+      scheduleActions.commitLive()
+      const onAir = useBroadcastStore.getState().program!
+      scheduleActions.cuePassage(passage, "John 1:1-8")
+      scheduleActions.previewSlide(normal.length - 1)
+      const last = useBroadcastStore.getState().preview!.segments.at(-1)!.verseNumber
+
+      useSettingsStore.getState().setWordSize(150)
+      const big = slidesForItem(cued, BUILTIN_THEMES[0], undefined, fit(1.5))
+      expect(big.length).toBeGreaterThan(normal.length)
+      const { cuedIndex } = useScheduleStore.getState()
+      const shown = big[cuedIndex].render.segments
+      expect(shown.map((g) => g.verseNumber)).toContain(last)
+      expect(previewWords()).toEqual(shown.map((g) => g.text))
+      expect(useBroadcastStore.getState().preview!.textScale).toBe(1.5)
+      // On screen keeps the slide the room sees, at the size it went up at.
+      expect(useBroadcastStore.getState().program).toBe(onAir)
+      expect(onAir.textScale).toBeUndefined()
+    } finally {
+      useSettingsStore.setState({ wordSize: 100 })
       stop()
     }
   })
