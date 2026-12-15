@@ -288,6 +288,8 @@ export function themeColours(t: BroadcastTheme | null): string[] {
 
 /** The undo step the colour drag going on took, if one is. */
 let colourDrag: unknown = null
+/** Removes the release listeners of the drag going on. */
+let stopWatching: (() => void) | null = null
 
 /**
  * End the drag when the pointer is released anywhere, even when the picker
@@ -296,14 +298,20 @@ let colourDrag: unknown = null
  * event, so the picker's own last call still counts as part of the drag.
  */
 function endDragOnRelease() {
+  stopWatching?.()
   const end = () => {
-    window.removeEventListener("pointerup", end, true)
-    window.removeEventListener("pointercancel", end, true)
-    window.removeEventListener("blur", end)
+    stop()
     setTimeout(() => {
       colourDrag = null
     })
   }
+  const stop = () => {
+    window.removeEventListener("pointerup", end, true)
+    window.removeEventListener("pointercancel", end, true)
+    window.removeEventListener("blur", end)
+    if (stopWatching === stop) stopWatching = null
+  }
+  stopWatching = stop
   window.addEventListener("pointerup", end, true)
   window.addEventListener("pointercancel", end, true)
   // Switching away mid-drag sends no release, so the next edit would join this step.
@@ -316,8 +324,15 @@ function endDragOnRelease() {
  */
 export function colourEdit<T = string>(apply: (value: T) => void) {
   return (value: T, final: boolean) => {
-    // An undo since the drag began took its step away, so this change takes a new one.
-    if (!colourDrag || themeUi.get().past.at(-1) !== colourDrag) {
+    // An undo since the drag began took its step away. The release of that
+    // drag writes nothing, and any other change takes a new step.
+    const open = !!colourDrag && themeUi.get().past.at(-1) === colourDrag
+    if (final) stopWatching?.()
+    if (final && colourDrag && !open) {
+      colourDrag = null
+      return
+    }
+    if (!open) {
       step()
       if (!final) endDragOnRelease()
     }

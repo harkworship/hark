@@ -56,15 +56,17 @@ export function useActiveSlide(): Slide | null {
  * Colour drags take one undo step: the first live change snapshots, the rest
  * write without history, and a single click is one normal step. A drag whose
  * step an undo took away, or that moved on to another `scope` (another item
- * or slide), starts a new step.
+ * or slide), starts a new step, and its release returns null: write nothing.
  */
 export function useOneStep(scope = "") {
   const started = useRef<{ snap: Presentation | undefined; scope: string } | null>(null)
-  return (final: boolean): boolean => {
+  return (final: boolean): boolean | null => {
     const d = started.current
     const open = !!d && d.scope === scope && usePresentationStore.getState().past.at(-1) === d.snap
     if (final) {
       started.current = null
+      // The drag's step was undone, or it was on something else: its release writes nothing.
+      if (d && !open) return null
       return !open
     }
     if (!open) {

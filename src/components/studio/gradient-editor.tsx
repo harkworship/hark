@@ -27,7 +27,6 @@ import {
   moveStop,
   removeStop,
   reverseStops,
-  sameGradient,
   setStopColour,
   type Edit,
 } from "./gradient"
@@ -53,18 +52,14 @@ export function GradientEditor({
   // The angle slider has no end callback, so its last value waits for the release.
   // A drag can also end with no release, when the window loses focus mid-drag.
   // Ending it then keeps a stale angle from landing on top of later edits.
-  // An undo in the middle of a drag takes its edit away, and a closing editor
-  // may already show another slide, so neither gets the edit written back.
+  // A closing editor writes nothing: its edit is already on show. The caller
+  // drops a release whose drag an undo took away.
   const angleEdit = useRef<SlideGradient | null>(null)
-  const latest = useRef({ onChange, value })
+  const latest = useRef(onChange)
   useLayoutEffect(() => {
-    latest.current = { onChange, value }
+    latest.current = onChange
   })
-  /** Ends a drag on `g`, unless the gradient on show is no longer the one it left. */
-  const finish = useCallback((g: SlideGradient) => {
-    const { onChange, value } = latest.current
-    if (sameGradient(g, value)) onChange(g, true)
-  }, [])
+  const finish = useCallback((g: SlideGradient) => latest.current(g, true), [])
   const endAngle = useCallback(
     (closing = false) => {
       const g = angleEdit.current

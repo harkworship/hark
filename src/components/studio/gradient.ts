@@ -124,16 +124,17 @@ export function gradientFrom(colour: string): SlideGradient {
   }
 }
 
-/** True when two gradients paint the same thing. */
+/** True when two gradients paint the same thing. A saved one may have no stops. */
 export function sameGradient(a: SlideGradient, b: SlideGradient): boolean {
+  const as = a.stops ?? []
+  const bs = b.stops ?? []
   return (
     a.type === b.type &&
     (a.type === "radial" || a.angle === b.angle) &&
-    a.stops.length === b.stops.length &&
-    a.stops.every(
+    as.length === bs.length &&
+    as.every(
       (s, i) =>
-        s.position === b.stops[i].position &&
-        s.color.toLowerCase() === b.stops[i].color.toLowerCase(),
+        s.position === bs[i].position && s.color.toLowerCase() === bs[i].color.toLowerCase(),
     )
   )
 }

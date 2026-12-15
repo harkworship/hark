@@ -535,7 +535,8 @@ function ColourPanel() {
   // While a box is open the picker starts on the typed selection's colour,
   // as the toolbar's dot shows it.
   const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
-  const step = useOneStep([masterMode, slide?.id, target, ...sel.map((e) => e.id)].join(" "))
+  const scope = [masterMode, slide?.id, target, ...sel.map((e) => e.id)].join(" ")
+  const step = useOneStep(scope)
   const [docColours] = useState(() => deckColours(usePresentationStore.getState().draft))
 
   const bg = masterMode ? masterBg : slide?.background
@@ -560,6 +561,7 @@ function ColourPanel() {
 
   const setGradient = (g: SlideGradient, final: boolean) => {
     const history = step(final)
+    if (history === null) return
     if (target === "background") {
       if (bg)
         ps().setSlideBackground(
@@ -580,7 +582,8 @@ function ColourPanel() {
   const onChange = (hex: string, final: boolean) => {
     if (target === "background") {
       if (!bg) return
-      ps().setSlideBackground({ ...bg, type: "solid", color: hex }, step(final))
+      const history = step(final)
+      if (history !== null) ps().setSlideBackground({ ...bg, type: "solid", color: hex }, history)
       return
     }
     if (target === "text" && liveText.current) {
@@ -589,6 +592,7 @@ function ColourPanel() {
       if (!final) return
     }
     const history = step(final)
+    if (history === null) return
     patchSelected((e) => {
       if (target === "text") return e.type === "text" ? { color: hex } : null
       if (e.type !== "shape") return null
@@ -619,9 +623,15 @@ function ColourPanel() {
         </div>
       )}
       {gradient ? (
-        <GradientEditor value={gradient} onChange={setGradient} documentColours={docColours} />
+        // Keyed on what it edits, so a drag going on can't land on the next slide or item.
+        <GradientEditor
+          key={scope}
+          value={gradient}
+          onChange={setGradient}
+          documentColours={docColours}
+        />
       ) : (
-        <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
+        <ColourPicker key={scope} value={value} onChange={onChange} documentColours={docColours} />
       )}
     </>
   )

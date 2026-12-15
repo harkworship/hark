@@ -38,7 +38,7 @@ import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
-import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache } from "./actions"
+import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
 
 declare global {
@@ -522,6 +522,65 @@ describe("Theme Studio", () => {
       // The next change is a step of its own.
       key(angle, "ArrowRight")
       expect(themeUi.get().past).toHaveLength(past + 1)
+    })
+
+    it("leaves an angle moved and brought back, then undone, clean when the key comes up", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      key(angle, "ArrowLeft")
+      click(get("button", "Undo"))
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }))
+      })
+      expect(isDirty()).toBe(false)
+    })
+
+    it("lets go of its release listeners when an angle key comes up", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle = get("slider", "Angle")
+      const added = vi.spyOn(window, "addEventListener")
+      const removed = vi.spyOn(window, "removeEventListener")
+      for (let i = 0; i < 3; i++) {
+        key(angle, "ArrowRight")
+        act(() => {
+          angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+        })
+      }
+      const ups = (calls: unknown[][]) => calls.filter(([type]) => type === "pointerup").length
+      expect(ups(added.mock.calls)).toBe(3)
+      expect(ups(removed.mock.calls)).toBe(3)
+      added.mockRestore()
+      removed.mockRestore()
+    })
+
+    it("leaves a colour undone mid-drag as it was on release", async () => {
+      click(get("button", "Background"))
+      click(get("button", "More colours"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      pointer(square, "pointerdown", { clientX: 20, clientY: 20 })
+      expect(d().background.color).not.toBe(before.color)
+      act(() => undo())
+      pointer(square, "pointerup", { clientX: 30, clientY: 30 })
+      await wait(0)
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
     })
 
     it("offers Edit on the gradient already in use", () => {
