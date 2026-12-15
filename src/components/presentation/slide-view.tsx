@@ -260,7 +260,9 @@ export const ElementContent = memo(function ElementContent({
           display: "flex",
           flexDirection: "column",
           justifyContent: justify,
-          overflow: "hidden",
+          // Text that outgrows its box runs past it, as in PowerPoint, so a
+          // tall title is never cut off on the screen.
+          overflow: "visible",
         }}
       >
         <div

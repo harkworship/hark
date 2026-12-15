@@ -982,6 +982,8 @@ struct Style {
     underline: bool,
     color: String,
     letter_spacing: f64,
+    /// `cap="all"`. The text is written in capitals on import.
+    all_caps: bool,
 }
 
 fn global_style() -> Style {
@@ -993,6 +995,7 @@ fn global_style() -> Style {
         underline: false,
         color: "#000000".into(),
         letter_spacing: 0.0,
+        all_caps: false,
     }
 }
 
@@ -1018,6 +1021,9 @@ fn apply_rpr(style: &mut Style, rpr: &XmlNode, ctx: &DeckCtx) {
     }
     if let Some(u) = rpr.attr("u") {
         style.underline = !matches!(u, "none" | "0" | "false");
+    }
+    if let Some(cap) = rpr.attr("cap") {
+        style.all_caps = cap == "all";
     }
     if let Some(spc) = rpr.attr("spc").and_then(parse_f) {
         style.letter_spacing = (spc * 127.0 * ctx.text_scale()).round();
@@ -1220,6 +1226,7 @@ fn parse_txbody(
             if let Some(rpr) = rpr {
                 apply_rpr(&mut st, rpr, ctx);
             }
+            let text = if st.all_caps { text.to_uppercase() } else { text };
             runs.push((text, st));
         }
         raw.push(RawPara { runs, align, list });
@@ -3461,6 +3468,29 @@ mod tests {
         // The title still takes its box from the layout placeholder.
         let title = texts(&deck).into_iter().find(|t| t.text == "Title").unwrap();
         assert_eq!((title.w, title.h), (1000.0, 100.0));
+    }
+
+    #[test]
+    fn all_caps_text_is_written_in_capitals() {
+        let master = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+          <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+          <p:cSld><p:spTree/></p:cSld>
+          <p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr cap="all"/></a:lvl1pPr></p:titleStyle></p:txStyles>
+        </p:sldMaster>"#;
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p><a:r><a:t>Sermon </a:t></a:r><a:r><a:rPr cap="none"/><a:t>notes</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:rPr cap="all"/><a:t>Text: </a:t></a:r><a:r><a:rPr cap="small"/><a:t>Psalms</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master),
+            ("ppt/slides/slide1.xml", slide),
+        ]))
+        .unwrap();
+        let all: Vec<String> = texts(&deck).iter().map(|t| t.text.clone()).collect();
+        assert!(all.contains(&"SERMON notes".to_string()), "{all:?}");
+        assert!(all.contains(&"TEXT: Psalms".to_string()), "{all:?}");
     }
 
     /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.
