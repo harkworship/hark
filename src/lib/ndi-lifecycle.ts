@@ -7,7 +7,9 @@ import {
   type NdiFeed,
   type NdiOutputId,
 } from "@/stores/ndi-store"
-import { NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "./ndi-status"
+import { notify } from "@/engine/notify"
+import { useUiStore } from "@/stores/ui-store"
+import { NDI_CONFIG_EVENT, NDI_OUTPUT_IDS, ndiErrorText } from "./ndi-status"
 
 /** Each output's starts and stops run one after another. */
 const queues: Partial<Record<NdiOutputId, Promise<void>>> = {}
@@ -95,6 +97,21 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
         error: String(e),
         failed: cfg.enabled ? "start" : "stop",
       })
+      // Only the latest request's failure reaches the operator, once.
+      if (cfg.enabled && latest[id] === req) {
+        notify.warn(
+          id === "stage" ? "Stage NDI feed couldn't start" : "NDI stream couldn't start",
+          {
+            id: id === "stage" ? "ndi-failed-stage" : "ndi-failed",
+            detail: ndiErrorText(String(e)),
+            action: {
+              label: "Open Screens",
+              run: () => useUiStore.getState().openScreensMenu(),
+              focus: ['[data-tour="screens"]'],
+            },
+          },
+        )
+      }
       // A start that failed with nothing running leaves the feed off, so the
       // switch goes off too, unless a later request has taken it over.
       if (cfg.enabled && on === false && latest[id] === req) {

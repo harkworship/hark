@@ -29,6 +29,7 @@ import {
 } from "@/lib/screens"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { CountdownView } from "@/components/broadcast/countdown-view"
+import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
@@ -230,6 +231,7 @@ export function LiveOutputView() {
         foregroundKey={payload?.foregroundKey ?? null}
         foreground={frame.foreground}
       />
+      <IdentifyBadge screen="live" />
     </div>
   )
 }

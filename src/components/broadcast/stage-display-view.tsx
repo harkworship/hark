@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event"
 import { followState, hideSelf } from "@/lib/screens"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
+import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
 
@@ -168,6 +169,7 @@ export function StageDisplayView() {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black p-[4vmin] font-sans text-white">
+      <IdentifyBadge screen="stage" />
       {/* Hidden canvas for the stage NDI source. */}
       <canvas
         ref={ndiCanvasRef}

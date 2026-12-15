@@ -1,0 +1,228 @@
+import { useEffect, useState, type ReactNode } from "react"
+import { MonitorIcon, SettingsIcon, XIcon } from "lucide-react"
+import { outputs } from "@/engine"
+import { identifyScreens, useIdentify } from "@/engine/identify"
+import { mainSwitch, useMainSwitch } from "@/engine/main-switch"
+import {
+  SCREEN_NAMES,
+  type ScreenName,
+  firstProblem,
+  screenSummary,
+  setUpScreen,
+  useScreenRows,
+  type ScreenRow,
+} from "@/engine/screen-status"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Switch } from "@/components/ui/switch"
+import { MainOffAsk } from "@/components/broadcast/main-off-ask"
+import { ScreenThumb, StatusDot } from "@/components/broadcast/screens-parts"
+import { FieldLabel } from "@/components/settings/parts"
+import { useNdiOutput } from "@/lib/use-ndi-output"
+import { ndiErrorText } from "@/lib/ndi-status"
+import { useStageStore } from "@/lib/stage-sync"
+import { useNdiFeeds } from "@/stores/ndi-store"
+import { useUiStore } from "@/stores/ui-store"
+
+const PLACE = { main: "projector", stage: "stage screen", ndi: "" } as const
+
+/**
+ * The quick menu on the top bar's Screens button: what each screen is doing,
+ * a switch for each, the stage message, and the way into the setup window.
+ * `children` is the button that opens it.
+ */
+export function ScreensMenu({
+  children,
+  onCloseAutoFocus,
+}: {
+  children: ReactNode
+  onCloseAutoFocus?: (e: Event) => void
+}) {
+  const open = useUiStore((s) => s.screensMenu)
+  const rows = useScreenRows()
+  const { onCount, problems } = screenSummary(rows)
+  const main = useMainSwitch()
+  const left = useIdentify((s) => s.left)
+  const ndi = useNdiOutput("audience")
+  const feed = useNdiFeeds((s) => s.audience)
+
+  // A closed menu forgets a question it asked.
+  useEffect(() => {
+    if (!open) mainSwitch.keepOn()
+  }, [open])
+
+  const toggle = (screen: ScreenName, on: boolean) => {
+    if (screen === "main") main.change(on)
+    else if (screen === "stage") void outputs.toggle("stage")
+    else ndi.toggle(on)
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) =>
+        next ? useUiStore.getState().openScreensMenu() : useUiStore.getState().closeScreensMenu()
+      }
+    >
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        aria-label="Screens"
+        className="max-h-(--radix-popover-content-available-height) w-[400px] max-w-[96vw] gap-4 overflow-y-auto p-4"
+        onEscapeKeyDown={(e) => {
+          // Esc closes the ask first, and the menu on the next press.
+          if (mainSwitch.isAsking()) {
+            e.preventDefault()
+            main.keepOn()
+          }
+        }}
+        onCloseAutoFocus={(e) => {
+          // The setup window opens in the same moment and keeps focus.
+          if (useUiStore.getState().screens !== null) e.preventDefault()
+          else onCloseAutoFocus?.(e)
+        }}
+      >
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="font-display text-[22px] leading-none font-semibold text-text">Screens</h2>
+          <p className="text-compact text-text-2">
+            {onCount} of 3 on
+            {problems > 0 && (
+              <span className="text-warning">
+                {" · "}
+                {problems} {problems === 1 ? "problem" : "problems"}
+              </span>
+            )}
+          </p>
+        </div>
+
+        <ul className="flex flex-col gap-3">
+          {rows.map((row) => (
+            <li key={row.screen} className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <ScreenThumb screen={row.screen} problem={row.problem} />
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span id={`menu-${row.screen}`} className="truncate text-sm font-semibold">
+                    {SCREEN_NAMES[row.screen]}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1.5 text-compact text-text-2">
+                    <StatusDot dot={row.dot} />
+                    <span className="truncate">{row.status}</span>
+                  </span>
+                </div>
+                <Switch
+                  aria-labelledby={`menu-${row.screen}`}
+                  checked={row.on}
+                  onCheckedChange={(on) => toggle(row.screen, on)}
+                  ref={row.screen === "main" ? main.switchRef : undefined}
+                />
+              </div>
+              {row.screen === "main" && <MainOffAsk main={main} />}
+              <Problem row={row} error={feed.unknown ? null : feed.error} />
+            </li>
+          ))}
+        </ul>
+
+        <StageMessage />
+
+        <div className="flex gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
+            onClick={() => identifyScreens()}
+          >
+            <MonitorIcon />
+            {left > 0 ? `Showing numbers · ${left}s` : "Identify screens"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="flex-1"
+            onClick={() => setUpScreen(firstProblem(rows))}
+          >
+            <SettingsIcon />
+            Set up screens
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** What went wrong with a screen, and the one way to deal with it. */
+function Problem({ row, error }: { row: ScreenRow; error: string | null }) {
+  if (!row.problem) return null
+  if (row.screen === "ndi") {
+    return (
+      <div className="flex flex-col items-start gap-2 rounded-md bg-inset p-3">
+        <p className="text-compact text-text-2">
+          {error
+            ? `NDI couldn't start: ${ndiErrorText(error)}`
+            : "Hark can't tell whether NDI is still sending."}
+        </p>
+        <Button variant="secondary" size="sm" onClick={() => setUpScreen("ndi")}>
+          Set up NDI
+        </Button>
+      </div>
+    )
+  }
+  const name = row.lost ?? SCREEN_NAMES[row.screen]
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-md bg-inset p-3">
+      <p className="text-compact text-text-2">
+        {name} went away. Check the cable at the laptop and at the {PLACE[row.screen]}. The switch
+        stays on, and the picture comes back by itself when it returns.
+      </p>
+      <Button variant="secondary" size="sm" onClick={() => setUpScreen(row.screen)}>
+        Choose another display
+      </Button>
+    </div>
+  )
+}
+
+/** A line to the stage that goes out on Enter, so half a sentence never reaches the preacher. */
+function StageMessage() {
+  const message = useStageStore((s) => s.message)
+  const [draft, setDraft] = useState(message)
+  const sent = draft.trim() === message
+  const helper =
+    message === ""
+      ? "Press Enter to send it to the stage."
+      : sent
+        ? "On the stage now. Press Enter to send a change."
+        : "Press Enter to send the change."
+  return (
+    <div className="flex flex-col gap-2">
+      <FieldLabel htmlFor="screens-menu-message">Message to the stage</FieldLabel>
+      <div className="flex gap-2">
+        <Input
+          id="screens-menu-message"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return
+            e.preventDefault()
+            useStageStore.getState().setMessage(draft.trim())
+          }}
+          placeholder="Type a message, like Wrap up in 2 min"
+        />
+        {message !== "" && (
+          <Button
+            variant="secondary"
+            className="h-10"
+            onClick={() => {
+              useStageStore.getState().setMessage("")
+              setDraft("")
+            }}
+          >
+            <XIcon />
+            Clear
+          </Button>
+        )}
+      </div>
+      <p className="text-compact text-text-3">{helper}</p>
+    </div>
+  )
+}

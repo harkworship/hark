@@ -191,13 +191,15 @@ Start, Pause and Reset work it by hand. Reset can be undone from the island. Whe
 
 ## Screens and themes
 
-The Screens button in the top bar opens the Screens window. It has one card per output:
+The Screens button in the top bar opens the Screens menu. It lists the three outputs, each with a small picture, a status line and a switch:
 
-- **Main**, the room's projector or TV.
-- **Stage**, the confidence monitor facing the preacher.
+- **Main screen**, the room's projector or TV.
+- **Stage screen**, the confidence monitor facing the preacher.
 - **NDI stream**, the video feed for streaming or recording.
 
-Each card shows its status ("Connected · HDMI 1"), its scripture and song themes, and whether it's showing. Stage and NDI changes apply straight away. Main asks before changing while it's on air. Identify screens puts a number on each connected screen.
+A red dot means on air, white means on, grey means off and amber means something is wrong. An amber dot on the Screens button says a screen needs attention, and the menu explains it in a line with one button to fix it. Turning Main off asks first, since the projector goes back to the desktop, and offers Blank instead while something is on air. The menu also sends a message to the stage on Enter, and has Identify screens and Set up screens.
+
+Set up screens is a window with Main, Stage and NDI down the left and the chosen one beside it: its switch, its picture, its display, and for Main the transition for video, pictures and slides and the default scripture and song themes. Scripture and songs come in with their own theme's transition. Identify screens puts a number on the stage display and on Main, but leaves Main alone while the room can see it.
 
 The Theme library uses a split button such as "Use on Main for scripture". Its menu names what each choice replaces.
 

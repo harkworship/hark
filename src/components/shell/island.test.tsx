@@ -1360,7 +1360,7 @@ describe("Island", () => {
     expect(alert().textContent).not.toContain("On screen when Hark noticed")
   })
 
-  it("opens the Output tab from Choose screen, and hides down to the pill", () => {
+  it("opens the lost screen's setup from Choose screen, and hides down to the pill", () => {
     useUiStore.setState({ screens: null })
     act(() =>
       island.setScreenLost([
@@ -1369,7 +1369,7 @@ describe("Island", () => {
     )
     expect(page().textContent).not.toContain("On screen when Hark noticed")
     act(() => button("Choose screen")!.click())
-    expect(useUiStore.getState().screens).toBe("output")
+    expect(useUiStore.getState().screens).toBe("stage")
 
     act(() => button("Hide details")!.click())
     expect(page().querySelector('div[role="alert"]')).toBeNull()

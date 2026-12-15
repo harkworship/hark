@@ -319,12 +319,7 @@ function Hearing() {
           className="-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-full px-2 outline-none hover:bg-white/8 focus-visible:shadow-focus"
         >
           <LevelMeter tone="hear" bars={10} className="items-center" />
-          <span
-            className={cn(
-              "text-sm font-semibold whitespace-nowrap",
-              late && "text-warning",
-            )}
-          >
+          <span className={cn("text-sm font-semibold whitespace-nowrap", late && "text-warning")}>
             {screenLost ? "Still listening" : "Listening"}
             {late && ", words late"}
           </span>
@@ -611,7 +606,13 @@ function ScreenLostCard() {
         <LostPart key={l.screen} lost={l} />
       ))}
       <div className="flex items-center justify-end gap-2">
-        <Button onClick={() => useUiStore.getState().openScreens("output")}>
+        <Button
+          onClick={() =>
+            useUiStore
+              .getState()
+              .openScreens(lost.screens[0]?.screen === "stage" ? "stage" : "main")
+          }
+        >
           <TvIcon />
           Choose screen
         </Button>

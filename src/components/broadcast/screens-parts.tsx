@@ -15,6 +15,8 @@ import { computeNext, currentOf, useStageStore } from "@/lib/stage-sync"
 import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
+import { useOutputStore } from "@/stores/output-store"
+import { useNdiFeeds } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
 
 /** What a display is called in the picker. A lone display is this computer's. */
@@ -25,7 +27,7 @@ function displayName(m: DisplayInfo, index: number, count: number): string {
 const LOOK_AGAIN = "__look-again"
 
 /**
- * The display chip under a screen's name. Its list is the connected displays
+ * The Display field of a screen. Its list is the connected displays
  * and a "Look for screens again" row, which reads the list again and changes
  * no choice. `value` is the chosen display's key, or empty while it is lost or
  * not in the list, and `missing` names a display to show as not found.
@@ -52,7 +54,7 @@ export function DisplayPicker({
       : missing
         ? `${missing} not found`
         : index >= 0
-          ? displayName(monitors[index], index, monitors.length)
+          ? `${displayName(monitors[index], index, monitors.length)} · ${monitors[index].size.width} × ${monitors[index].size.height}`
           : "Choose a display"
   const trouble = monitors.length === 0 || !!missing
   return (
@@ -62,12 +64,8 @@ export function DisplayPicker({
     >
       <SelectTrigger
         aria-label={`Display for ${screen}`}
-        className={cn(
-          "h-7 w-auto max-w-full rounded-md border-hairline bg-raised px-2.5 text-compact",
-          trouble && "text-warning",
-        )}
+        className={cn("w-full", trouble && "border-warning text-warning")}
       >
-        <MonitorIcon className="size-4" aria-hidden />
         <SelectValue placeholder={label}>{label}</SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="min-w-80">
@@ -88,71 +86,6 @@ export function DisplayPicker({
         </SelectItem>
       </SelectContent>
     </Select>
-  )
-}
-
-/** One column: a preview, the name row with its switch, then the settings. */
-export function ScreenColumn({
-  index,
-  selected,
-  onSelect,
-  preview,
-  titleId,
-  number,
-  name,
-  toggle,
-  sub,
-  children,
-}: {
-  index: number
-  selected: boolean
-  onSelect: () => void
-  preview: ReactNode
-  titleId: string
-  number?: number
-  name: string
-  toggle: ReactNode
-  sub: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section
-      data-screen={index}
-      data-selected={selected || undefined}
-      aria-labelledby={titleId}
-      onFocusCapture={onSelect}
-      onPointerDownCapture={onSelect}
-      className={cn(
-        "flex min-w-0 flex-1 flex-col gap-3 rounded-lg border-2 bg-inset p-3 short:gap-2.5 short:p-2.5 tight:gap-2",
-        selected ? "border-sel-edge" : "border-transparent",
-      )}
-    >
-      {preview}
-      <div className="flex flex-col gap-1.5 short:gap-1">
-        <div className="flex items-center gap-3">
-          {number !== undefined && (
-            <span
-              aria-hidden
-              className="grid size-7 shrink-0 place-items-center rounded-full border-[1.5px] border-text-dim text-sm font-semibold text-text-2"
-            >
-              {number}
-            </span>
-          )}
-          <h3
-            id={titleId}
-            className="min-w-0 flex-1 truncate font-display text-[22px] leading-tight font-medium text-text"
-          >
-            {name}
-          </h3>
-          {toggle}
-        </div>
-        <div className={cn("flex min-h-7 items-center", number !== undefined && "pl-10")}>
-          {sub}
-        </div>
-      </div>
-      <hr className="border-card-edge" />
-      {children}
-    </section>
   )
 }
 
@@ -187,41 +120,150 @@ function useOnAir() {
   return isOnAir({ program, programMedia, programSlide, programCountdown })
 }
 
-/** Dark cover over a monitor, with an icon and a word. */
-function Cover({ icon: Icon, children }: { icon: typeof MonitorIcon; children: ReactNode }) {
+/** Dark cover over a monitor, with an icon and a word. A thumbnail has the icon alone. */
+function Cover({
+  icon: Icon,
+  thumb,
+  children,
+}: {
+  icon: typeof MonitorIcon
+  thumb?: boolean
+  children: ReactNode
+}) {
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#050508] text-sm text-text-2">
-      <Icon className="size-6" aria-hidden />
-      {children}
+      <Icon className={thumb ? "size-4" : "size-6"} aria-hidden />
+      {!thumb && children}
     </div>
   )
 }
 
-/** The Main screen: what the room sees, ringed red while it is on air. */
-export function MainPreview({ open }: { open: boolean }) {
+/**
+ * The Main screen: what the room sees, ringed red while it is on air and
+ * amber while its display is lost. A thumbnail drops the tag and the words.
+ */
+export function MainPreview({
+  open,
+  waitingFor = null,
+  thumb = false,
+}: {
+  open: boolean
+  /** The name of the lost display, while Main waits for it. */
+  waitingFor?: string | null
+  thumb?: boolean
+}) {
   const onAir = useOnAir()
-  const live = open && onAir
+  const live = open && onAir && !waitingFor
   return (
-    <Monitor live={live} tag={live && <OnAirTag />} className={SHRINK}>
+    <Monitor
+      live={live}
+      warn={!!waitingFor}
+      tag={
+        !thumb &&
+        (live ? (
+          <OnAirTag />
+        ) : (
+          waitingFor && (
+            <span className="inline-flex h-6 items-center rounded-full bg-warning px-2.5 text-sm font-semibold text-ink">
+              Waiting for {waitingFor}
+            </span>
+          )
+        ))
+      }
+      className={SHRINK}
+    >
       <LivePicture />
-      {open && !onAir && <Cover icon={MonitorIcon}>Nothing on screen</Cover>}
-      {!open && <Cover icon={MonitorIcon}>Off</Cover>}
+      {open && !onAir && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Nothing on screen
+        </Cover>
+      )}
+      {!open && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Off
+        </Cover>
+      )}
     </Monitor>
   )
 }
 
-/** The picture NDI sends, or "Not sending". */
-export function NdiPreview({ sending }: { sending: boolean }) {
+/**
+ * The picture NDI sends, or a dashed box while it is not sending. `trouble`
+ * says why it is not, in place of the usual line.
+ */
+export function NdiPreview({
+  sending,
+  thumb = false,
+  trouble,
+}: {
+  sending: boolean
+  thumb?: boolean
+  trouble?: { title: string; line: string }
+}) {
+  if (sending) {
+    return (
+      <Monitor className={SHRINK}>
+        <LivePicture />
+      </Monitor>
+    )
+  }
   return (
-    <Monitor className={SHRINK}>
-      <LivePicture />
-      {!sending && <Cover icon={CastIcon}>Not sending</Cover>}
-    </Monitor>
+    <div
+      className={cn(
+        "flex aspect-[11/6] w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed text-center",
+        trouble ? "border-warning" : "border-hairline",
+        // A thumbnail is dark like a screen, so it reads on the selected card too.
+        thumb && "bg-[#050508]",
+        SHRINK,
+      )}
+    >
+      <CastIcon className={thumb ? "size-4 text-text-2" : "size-6 text-text-2"} aria-hidden />
+      {!thumb && (
+        <>
+          <p className="text-sm font-semibold text-text">{trouble?.title ?? "Not sending"}</p>
+          <p className="max-w-[80%] text-compact text-text-2">
+            {trouble?.line ?? "Turn it on to send verses and lyrics to the stream PC."}
+          </p>
+        </>
+      )}
+    </div>
   )
 }
 
 /** A short window narrows the monitor, as it does in the Preview and On screen pieces. */
 const SHRINK = "short:max-h-[132px] tight:max-h-[104px]"
+
+/**
+ * The 96 by 54 picture beside a screen's name in the menu and the setup rail.
+ * A screen in trouble is an amber dashed box with its icon.
+ */
+export function ScreenThumb({
+  screen,
+  problem,
+}: {
+  screen: "main" | "stage" | "ndi"
+  problem: boolean
+}) {
+  const mainOpen = useOutputStore((s) => s.outputOpen)
+  const stageOpen = useOutputStore((s) => s.stageOpen)
+  const sending = useNdiFeeds((s) => s.audience.on)
+  const Icon = screen === "ndi" ? CastIcon : MonitorIcon
+  return (
+    <div aria-hidden className="pointer-events-none w-24 shrink-0">
+      {problem ? (
+        <div className="grid aspect-[11/6] w-full place-items-center rounded-md border border-dashed border-warning bg-[#050508]">
+          <Icon className="size-4 text-text-2" />
+        </div>
+      ) : screen === "main" ? (
+        <MainPreview open={mainOpen} thumb />
+      ) : screen === "stage" ? (
+        <StagePicture open={stageOpen} thumb />
+      ) : (
+        <NdiPreview sending={sending} thumb />
+      )}
+    </div>
+  )
+}
 
 function useClock() {
   const [now, setNow] = useState(() => Date.now())
@@ -233,7 +275,7 @@ function useClock() {
 }
 
 /** The stage view: Now, the clock, the live words, the message and Next. */
-export function StagePicture({ open }: { open: boolean }) {
+export function StagePicture({ open, thumb = false }: { open: boolean; thumb?: boolean }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -275,7 +317,40 @@ export function StagePicture({ open }: { open: boolean }) {
           <span className="font-normal text-white/70">{next ? next.label : "End of plan"}</span>
         </p>
       </div>
-      {!open && <Cover icon={MonitorIcon}>Off</Cover>}
+      {!open && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Off
+        </Cover>
+      )}
     </Monitor>
+  )
+}
+
+const DOT: Record<"live" | "on" | "off" | "warn", string> = {
+  live: "bg-live",
+  on: "bg-text",
+  off: "bg-text-3",
+  warn: "bg-warning",
+}
+
+/**
+ * The dot beside a status: red is on air, white is on, grey is off, amber is
+ * wrong. On a selected card, which is white, "on" takes the card's text colour.
+ */
+export function StatusDot({
+  dot,
+  selected = false,
+}: {
+  dot: "live" | "on" | "off" | "warn"
+  selected?: boolean
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "size-2 shrink-0 rounded-full",
+        selected && dot === "on" ? "bg-sel-text" : DOT[dot],
+      )}
+    />
   )
 }

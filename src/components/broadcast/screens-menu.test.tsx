@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(null)),
+  convertFileSrc: (p: string) => p,
+}))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(() => Promise.resolve(() => {})),
+  emit: vi.fn(() => Promise.resolve()),
+}))
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
+}))
+vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: vi.fn(() => Promise.resolve([])),
+  primaryMonitor: vi.fn(() => Promise.resolve(null)),
+}))
+
+import { invoke } from "@tauri-apps/api/core"
+import { island } from "@/engine/island"
+import { mainSwitch } from "@/engine/main-switch"
+import { useStageStore } from "@/lib/stage-sync"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
+import { useOutputStore } from "@/stores/output-store"
+import { useUiStore } from "@/stores/ui-store"
+import { ScreensMenu } from "./screens-menu"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+let root: Root
+let host: HTMLElement
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+})
+
+beforeEach(() => {
+  island.reset()
+  useOutputStore.setState({ outputOpen: false, stageOpen: false })
+  useStageStore.setState({ message: "" })
+  useUiStore.setState({ screens: null, screensMenu: true })
+  useNdiFeeds.setState((s) => ({
+    audience: { ...s.audience, on: false, unknown: false, error: null, failed: undefined },
+  }))
+  host = document.body.appendChild(document.createElement("div"))
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  mainSwitch.keepOn()
+  act(() => root.unmount())
+  host.remove()
+  island.reset()
+  vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+})
+
+async function openMenu() {
+  await act(async () =>
+    root.render(
+      <ScreensMenu>
+        <button type="button">Screens</button>
+      </ScreensMenu>,
+    ),
+  )
+  await act(async () => {})
+}
+
+const menu = () => document.querySelector<HTMLElement>('[data-slot="popover-content"]')!
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === label,
+  )!
+const typeInto = async (input: HTMLInputElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+const press = async (el: Element, key: string) =>
+  act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
+
+describe("the Screens menu", () => {
+  it("lists each screen with its status and counts what is on", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openMenu()
+    expect(menu().textContent).toContain("Screens")
+    expect(menu().textContent).toContain("1 of 3 on")
+    expect(menu().textContent).not.toContain("problem")
+    const rows = [...menu().querySelectorAll("li")].map((li) => li.textContent)
+    expect(rows[0]).toContain("Main screen")
+    expect(rows[0]).toContain("On")
+    expect(rows[1]).toContain("Stage screen")
+    expect(rows[1]).toContain("Off")
+    expect(rows[2]).toContain("NDI stream")
+    expect(rows[2]).toContain("Off · ")
+    for (const id of ["main", "stage", "ndi"]) {
+      expect(document.querySelector(`[role="switch"][aria-labelledby="menu-${id}"]`)).toBeTruthy()
+    }
+  })
+
+  it("explains a lost screen and opens Set up on it", async () => {
+    island.setScreenLost([
+      { screen: "stage", name: "Samsung TV", onScreen: null, kept: false, why: "missing" },
+    ])
+    await openMenu()
+    expect(menu().textContent).toContain("1 of 3 on")
+    expect(menu().textContent).toContain("1 problem")
+    expect(menu().textContent).toContain("Samsung TV went away. Check the cable at the laptop")
+    expect(menu().textContent).toContain("at the stage screen")
+    await act(async () => button("Choose another display").click())
+    expect(useUiStore.getState().screens).toBe("stage")
+    expect(useUiStore.getState().screensMenu).toBe(false)
+  })
+
+  it("shows why NDI did not start and opens Set up on NDI", async () => {
+    useNdiFeeds.setState((s) => ({
+      audience: { ...s.audience, error: "port in use", failed: "start" },
+    }))
+    await openMenu()
+    expect(menu().textContent).toContain("NDI couldn't start:")
+    await act(async () => button("Set up NDI").click())
+    expect(useUiStore.getState().screens).toBe("ndi")
+  })
+
+  it("says when it can't tell whether NDI is still sending", async () => {
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: true } }))
+    await openMenu()
+    expect(menu().textContent).toContain("Hark can't tell whether NDI is still sending.")
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: false } }))
+  })
+
+  it("asks before turning the main screen off", async () => {
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "live_output_is_open" ? true : null),
+    )
+    useOutputStore.setState({ outputOpen: true })
+    await openMenu()
+    vi.mocked(invoke).mockClear()
+    await act(async () =>
+      document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-main"]')!.click(),
+    )
+    expect(menu().textContent).toContain("Turn off the main screen?")
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(false)
+    await act(async () => button("Turn off").click())
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(true)
+  })
+
+  it("keeps the menu open when Esc answers the ask", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    await openMenu()
+    await act(async () =>
+      document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-main"]')!.click(),
+    )
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+    expect(menu().textContent).not.toContain("Turn off the main screen?")
+    expect(useUiStore.getState().screensMenu).toBe(true)
+  })
+
+  it("sends the stage message only on Enter, and clears it", async () => {
+    await openMenu()
+    const input = document.getElementById("screens-menu-message") as HTMLInputElement
+    expect(menu().textContent).toContain("Press Enter to send it to the stage.")
+    expect(button("Clear")).toBeUndefined()
+
+    await typeInto(input, "Wrap up in 2 minutes")
+    expect(useStageStore.getState().message).toBe("")
+
+    await press(input, "Enter")
+    expect(useStageStore.getState().message).toBe("Wrap up in 2 minutes")
+    expect(menu().textContent).toContain("On the stage now. Press Enter to send a change.")
+
+    await typeInto(input, "Wrap up now")
+    expect(useStageStore.getState().message).toBe("Wrap up in 2 minutes")
+    expect(menu().textContent).toContain("Press Enter to send the change.")
+
+    await act(async () => button("Clear").click())
+    expect(useStageStore.getState().message).toBe("")
+    expect(input.value).toBe("")
+  })
+
+  it("starts the draft from the message on the stage", async () => {
+    useStageStore.setState({ message: "Five minutes" })
+    await openMenu()
+    expect((document.getElementById("screens-menu-message") as HTMLInputElement).value).toBe(
+      "Five minutes",
+    )
+  })
+
+  it("opens Set up screens on Main, or on the first screen with a problem", async () => {
+    await openMenu()
+    await act(async () => button("Set up screens").click())
+    expect(useUiStore.getState().screens).toBe("main")
+    expect(useUiStore.getState().screensMenu).toBe(false)
+
+    useUiStore.setState({ screens: null, screensMenu: true })
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: true } }))
+    await act(async () => {})
+    await act(async () => button("Set up screens").click())
+    expect(useUiStore.getState().screens).toBe("ndi")
+    useNdiFeeds.setState((s) => ({ audience: { ...s.audience, unknown: false } }))
+  })
+
+  it("turns the NDI stream on from its switch", async () => {
+    await openMenu()
+    await act(async () =>
+      document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-ndi"]')!.click(),
+    )
+    expect(useNdiStore.getState().audience.enabled).toBe(true)
+    await act(async () =>
+      document.querySelector<HTMLElement>('[role="switch"][aria-labelledby="menu-ndi"]')!.click(),
+    )
+  })
+})

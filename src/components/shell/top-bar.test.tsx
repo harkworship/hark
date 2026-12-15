@@ -49,7 +49,7 @@ beforeAll(() => {
 beforeEach(() => {
   desks.reset()
   island.reset()
-  useUiStore.setState({ screens: null })
+  useUiStore.setState({ screens: null, screensMenu: false })
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30))
   host = document.body.appendChild(document.createElement("div"))
@@ -240,10 +240,10 @@ describe("TopBar", () => {
 
   it.each([
     ["Esc", false],
-    ["a click on its backdrop", true],
+    ["a click outside it", true],
   ])(
-    "gives Enter back to Screens when %s closes the dialog it opened from the keyboard",
-    async (_, backdrop) => {
+    "puts focus back on Screens when %s closes the menu it opened from the keyboard",
+    async (_, outside) => {
       vi.useRealTimers()
       const stop = startKeymap()
       const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
@@ -262,14 +262,11 @@ describe("TopBar", () => {
         const dialog = document.querySelector('[role="dialog"]')!
         expect(dialog.contains(document.activeElement)).toBe(true)
 
-        if (backdrop) {
-          // Radix starts watching for presses outside the dialog a tick after it opens.
+        if (outside) {
+          // Radix starts watching for presses outside the menu a tick after it opens.
           await act(() => new Promise<void>((r) => setTimeout(r, 0)))
-          // The dimmed backdrop is beside the dialog, not inside it.
-          const overlay = document.querySelector('[data-slot="dialog-overlay"]')!
-          expect(dialog.contains(overlay)).toBe(false)
           await act(async () => {
-            overlay.dispatchEvent(
+            document.body.dispatchEvent(
               new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
             )
           })
@@ -283,9 +280,12 @@ describe("TopBar", () => {
         }
         expect(document.querySelector('[role="dialog"]')).toBeNull()
         expect(document.activeElement).toBe(screens)
-        // Enter opens Screens again rather than taking Preview.
-        expect(enter().defaultPrevented).toBe(false)
-        expect(take).not.toHaveBeenCalled()
+        // After Esc, Enter opens Screens again rather than taking Preview. A click
+        // outside moved on with the pointer, so it has no keys to give back.
+        if (!outside) {
+          expect(enter().defaultPrevented).toBe(false)
+          expect(take).not.toHaveBeenCalled()
+        }
       } finally {
         take.mockRestore()
         stop()
@@ -588,27 +588,30 @@ describe("TopBar", () => {
 const screens = () => host.querySelector<HTMLButtonElement>('[data-tour="screens"]')!
 
 describe("the Screens button", () => {
-  it("opens the Screens dialog as usual", () => {
+  it("opens the Screens menu", () => {
     expect(screens().title).toBe("Screens")
+    expect(screens().querySelector('[aria-hidden="true"].bg-warning')).toBeNull()
     act(() => screens().click())
-    expect(useUiStore.getState().screens).toBe("themes")
+    expect(useUiStore.getState().screensMenu).toBe(true)
+    expect(useUiStore.getState().screens).toBeNull()
   })
 
-  it("shows a lost screen and opens the Output tab until it is back", () => {
+  it("marks a lost screen with an amber dot until it is back", () => {
     act(() =>
       island.setScreenLost([
         { screen: "live", name: "Epson Projector", onScreen: null, kept: false, why: "missing" },
       ]),
     )
-    expect(screens().title).toBe("Screens: a screen is disconnected")
-    expect(screens().textContent).toContain("a screen is disconnected")
-    expect(screens().querySelector(".text-warning")).not.toBeNull()
+    expect(screens().title).toBe("Screens: a screen needs attention")
+    expect(screens().textContent).toContain("a screen needs attention")
+    expect(screens().querySelector('[aria-hidden="true"].bg-warning')).not.toBeNull()
+    // The button opens the same menu, which holds the way to fix it.
     act(() => screens().click())
-    expect(useUiStore.getState().screens).toBe("output")
+    expect(useUiStore.getState().screensMenu).toBe(true)
 
     act(() => island.setScreenLost(null))
     expect(screens().title).toBe("Screens")
-    expect(screens().querySelector(".text-warning")).toBeNull()
+    expect(screens().querySelector('[aria-hidden="true"].bg-warning')).toBeNull()
   })
 })
 
