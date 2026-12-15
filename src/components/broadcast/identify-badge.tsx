@@ -6,8 +6,16 @@ import { IDENTIFY_EVENT, type IdentifyPayload } from "@/lib/identify-event"
  * A big number over a screen window while Identify runs, so the operator can
  * tell which screen is which. It is a DOM overlay, so it never reaches NDI.
  */
-export function IdentifyBadge({ screen }: { screen: "live" | "stage" }) {
+export function IdentifyBadge({
+  screen,
+  hide = false,
+}: {
+  screen: "live" | "stage"
+  /** Something reaches the room, so the number goes at once and stays away. */
+  hide?: boolean
+}) {
   const [shown, setShown] = useState<number | null>(null)
+  if (hide && shown !== null) setShown(null)
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -22,7 +30,7 @@ export function IdentifyBadge({ screen }: { screen: "live" | "stage" }) {
     }
   }, [screen])
 
-  if (shown === null) return null
+  if (shown === null || hide) return null
   return (
     <div
       aria-hidden

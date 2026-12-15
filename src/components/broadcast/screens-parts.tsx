@@ -112,6 +112,25 @@ function LivePicture() {
   )
 }
 
+/**
+ * What the NDI stream sends: the verse or lyric layer only. Slides, media and
+ * countdowns never reach NDI, and with no verse up it sends black, as here.
+ */
+function NdiPicture() {
+  const themes = useBroadcastStore((s) => s.themes)
+  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
+  const songThemeId = useBroadcastStore((s) => s.songThemeId)
+  const programKind = useBroadcastStore((s) => s.programKind)
+  const program = useBroadcastStore((s) => s.program)
+  const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
+  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
+  if (other || !program)
+    return <div className={cn("aspect-video w-full rounded-md bg-black", STAGE_FIT)} />
+  return (
+    <StagePreview className={STAGE_FIT} theme={theme} verse={program} media={null} slide={null} />
+  )
+}
+
 function useOnAir() {
   const program = useBroadcastStore((s) => s.program)
   const programMedia = useBroadcastStore((s) => s.programMedia)
@@ -203,7 +222,7 @@ export function NdiPreview({
   if (sending) {
     return (
       <Monitor className={SHRINK}>
-        <LivePicture />
+        <NdiPicture />
       </Monitor>
     )
   }

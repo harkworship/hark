@@ -419,11 +419,11 @@ describe("the Set up screens window", () => {
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(false)
   })
 
-  it("asks from the rail with Space on the Main tab", async () => {
+  it("leaves Main alone on Space in the rail, since a held key repeats", async () => {
     useOutputStore.setState({ outputOpen: true })
     await openScreens()
     await key(tabEl("main"), " ")
-    expect(document.body.textContent).toContain("Turn off the main screen?")
+    expect(document.body.textContent).not.toContain("Turn off the main screen?")
   })
 
   it("starts and stops the NDI stream from its switch", async () => {

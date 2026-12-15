@@ -62,6 +62,14 @@ describe("Main", () => {
   it("never marks a closed screen red", () => {
     expect(rows({ main: { onAir: true } })[0].dot).toBe("off")
   })
+
+  it("keeps why the display watch lost it", () => {
+    expect(rows({ main: { open: true, lost: "Epson", lostWhy: "unconfirmed" } })[0]).toMatchObject({
+      lost: "Epson",
+      lostWhy: "unconfirmed",
+      problem: true,
+    })
+  })
 })
 
 describe("Stage", () => {
@@ -109,6 +117,11 @@ describe("NDI", () => {
       "failed to start",
       { enabled: false, feed: { error: "boom" } },
       { on: false, dot: "warn", status: "Couldn't start", problem: true },
+    ],
+    [
+      "failed to stop while still sending",
+      { enabled: false, feed: { on: true, error: "boom", failed: "stop" as const } },
+      { on: false, dot: "warn", status: "Couldn't stop", problem: true },
     ],
     [
       "not known",

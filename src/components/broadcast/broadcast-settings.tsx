@@ -213,7 +213,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
     else ndi.toggle(!ndi.cfg.enabled)
   }
 
-  /** Up and down walk the rail. Space turns the chosen screen on or off. */
+  /** Up and down walk the rail. The switch turns the chosen screen on or off. */
   const onRailKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     const at = TABS.indexOf(selected)
@@ -227,14 +227,10 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
             : e.key === "End"
               ? TABS.length - 1
               : null
-    if (to !== null) {
-      e.preventDefault()
-      setSelected(TABS[to])
-      e.currentTarget.querySelector<HTMLElement>(`#screens-tab-${TABS[to]}`)?.focus()
-    } else if (e.key === " ") {
-      e.preventDefault()
-      toggle(selected)
-    }
+    if (to === null) return
+    e.preventDefault()
+    setSelected(TABS[to])
+    e.currentTarget.querySelector<HTMLElement>(`#screens-tab-${TABS[to]}`)?.focus()
   }
 
   const single = monitors.length === 1
@@ -416,8 +412,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
       <footer className="flex shrink-0 items-center gap-2 border-t border-card-edge px-6 py-3 short:py-2 tight:py-1.5">
         <p className="min-w-0 flex-1 text-compact text-text-2">
           <b className="font-semibold text-text">Esc</b> Close{" · "}
-          <b className="font-semibold text-text">{"↑↓"}</b> Choose screen{" · "}
-          <b className="font-semibold text-text">Space</b> Turn on or off (Main asks first)
+          <b className="font-semibold text-text">{"↑↓"}</b> Choose screen
         </p>
         <DialogClose asChild>
           <Button>

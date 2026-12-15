@@ -231,7 +231,15 @@ export function LiveOutputView() {
         foregroundKey={payload?.foregroundKey ?? null}
         foreground={frame.foreground}
       />
-      <IdentifyBadge screen="live" />
+      <IdentifyBadge
+        screen="live"
+        hide={
+          !!(
+            payload?.theme &&
+            (payload.slide || payload.media || payload.countdown || payload.verse)
+          )
+        }
+      />
     </div>
   )
 }

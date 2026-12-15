@@ -1,4 +1,4 @@
-import { useIsland } from "./island"
+import { useIsland, type LostWhy } from "./island"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore, type NdiFeed } from "@/stores/ndi-store"
@@ -19,6 +19,8 @@ export interface ScreenRow {
   problem: boolean
   /** The display that went away, for a lost Main or Stage. */
   lost: string | null
+  /** Why it is lost, as the display watch said. */
+  lostWhy?: LostWhy
 }
 
 export interface StatusInput {
@@ -26,6 +28,7 @@ export interface StatusInput {
     open: boolean
     /** The name of its display while it is lost. */
     lost: string | null
+    lostWhy?: LostWhy
     /** Something reaches the room: Program, or a frame the room kept. */
     onAir: boolean
     /** Blank is holding what was up. */
@@ -36,13 +39,14 @@ export interface StatusInput {
   stage: {
     open: boolean
     lost: string | null
+    lostWhy?: LostWhy
     message: boolean
     display: string | null
   }
   ndi: {
     enabled: boolean
     sourceName: string
-    feed: Pick<NdiFeed, "on" | "unknown" | "error" | "busy">
+    feed: Pick<NdiFeed, "on" | "unknown" | "error" | "busy" | "failed">
   }
 }
 
@@ -64,6 +68,7 @@ export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
         status: `Waiting for ${main.lost}`,
         problem: true,
         lost: main.lost,
+        lostWhy: main.lostWhy,
       })
     : !main.open
       ? row({ screen: "main", on: false, dot: "off", status: "Off", problem: false })
@@ -86,6 +91,7 @@ export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
         status: `Waiting for ${stage.lost}`,
         problem: true,
         lost: stage.lost,
+        lostWhy: stage.lostWhy,
       })
     : !stage.open
       ? row({ screen: "stage", on: false, dot: "off", status: "Off", problem: false })
@@ -114,23 +120,31 @@ export function screenRows({ main, stage, ndi }: StatusInput): ScreenRow[] {
           status: "Couldn't start",
           problem: true,
         })
-      : feed.on
+      : feed.on && feed.failed === "stop" && feed.error && !enabled && !feed.busy
         ? row({
             screen: "ndi",
-            on: enabled,
-            dot: "on",
-            status: enabled ? `Sending as ${sourceName}` : "Stopping",
-            problem: false,
+            on: false,
+            dot: "warn",
+            status: "Couldn't stop",
+            problem: true,
           })
-        : enabled && feed.busy
-          ? row({ screen: "ndi", on: true, dot: "on", status: "Starting", problem: false })
-          : row({
+        : feed.on
+          ? row({
               screen: "ndi",
               on: enabled,
-              dot: "off",
-              status: `Off · ${sourceName}`,
+              dot: "on",
+              status: enabled ? `Sending as ${sourceName}` : "Stopping",
               problem: false,
             })
+          : enabled && feed.busy
+            ? row({ screen: "ndi", on: true, dot: "on", status: "Starting", problem: false })
+            : row({
+                screen: "ndi",
+                on: enabled,
+                dot: "off",
+                status: `Off · ${sourceName}`,
+                problem: false,
+              })
 
   return [mainRow, stageRow, ndiRow]
 }
@@ -146,6 +160,7 @@ export function screenSummary(rows: ScreenRow[]): { onCount: number; problems: n
 /** The row for each screen, live. */
 export function useScreenRows(): ScreenRow[] {
   const lost = useIsland((s) => s.screenLost)
+  const lostOf = (screen: "live" | "stage") => lost?.screens.find((l) => l.screen === screen)
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const retained = useOutputStore(roomShowsRetained)
@@ -159,14 +174,16 @@ export function useScreenRows(): ScreenRow[] {
   return screenRows({
     main: {
       open: outputOpen,
-      lost: lost?.screens.find((l) => l.screen === "live")?.name ?? null,
+      lost: lostOf("live")?.name ?? null,
+      lostWhy: lostOf("live")?.why,
       onAir: onAir || retained,
       blanked: !onAir && held,
       display: liveName,
     },
     stage: {
       open: stageOpen,
-      lost: lost?.screens.find((l) => l.screen === "stage")?.name ?? null,
+      lost: lostOf("stage")?.name ?? null,
+      lostWhy: lostOf("stage")?.why,
       message,
       display: stageName,
     },

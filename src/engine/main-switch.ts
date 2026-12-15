@@ -62,6 +62,10 @@ export function useMainSwitch() {
       mainSwitch.blankInstead()
       backToSwitch()
     },
-    turnOff: mainSwitch.turnOff,
+    turnOff() {
+      // The ask goes with its buttons, so focus moves to the switch first.
+      backToSwitch()
+      mainSwitch.turnOff()
+    },
   }
 }

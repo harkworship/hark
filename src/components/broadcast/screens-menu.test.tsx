@@ -155,6 +155,10 @@ describe("the Screens menu", () => {
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(false)
     await act(async () => button("Turn off").click())
     expect(vi.mocked(invoke).mock.calls.some(([c]) => c === "hide_live_output")).toBe(true)
+    // The ask went with its buttons, so focus is on the Main switch, not the page.
+    expect(document.activeElement).toBe(
+      document.querySelector('[role="switch"][aria-labelledby="menu-main"]'),
+    )
   })
 
   it("keeps the menu open when Esc answers the ask", async () => {
@@ -173,6 +177,7 @@ describe("the Screens menu", () => {
   })
 
   it("sends the stage message only on Enter, and clears it", async () => {
+    useOutputStore.setState({ stageOpen: true })
     await openMenu()
     const input = document.getElementById("screens-menu-message") as HTMLInputElement
     expect(menu().textContent).toContain("Press Enter to send it to the stage.")
@@ -192,6 +197,43 @@ describe("the Screens menu", () => {
     await act(async () => button("Clear").click())
     expect(useStageStore.getState().message).toBe("")
     expect(input.value).toBe("")
+    // The button went with the message, so focus stays in the menu.
+    expect(document.activeElement).toBe(input)
+  })
+
+  it("says a message waits when the stage screen is off", async () => {
+    await openMenu()
+    const input = document.getElementById("screens-menu-message") as HTMLInputElement
+    await typeInto(input, "Wrap up")
+    await press(input, "Enter")
+    expect(menu().textContent).toContain("Saved. The stage shows it when the stage screen is on.")
+    expect(menu().textContent).not.toContain("On the stage now")
+  })
+
+  it("offers Try again when Hark couldn't confirm the screen moved", async () => {
+    island.setScreenLost([
+      { screen: "live", name: "Epson", onScreen: null, kept: false, why: "unconfirmed" },
+    ])
+    await openMenu()
+    expect(menu().textContent).toContain(
+      "Epson is connected, but Hark couldn't confirm the projector is showing on it.",
+    )
+    expect(menu().textContent).not.toContain("comes back by itself")
+    expect(button("Try again")).toBeTruthy()
+  })
+
+  it("shows a failed NDI stop as a problem, with a way to stop it again", async () => {
+    useNdiFeeds.setState((s) => ({
+      audience: { ...s.audience, on: true, error: "timed out", failed: "stop" },
+    }))
+    await openMenu()
+    expect(menu().textContent).toContain("1 problem")
+    expect(menu().textContent).toContain("Couldn't stop")
+    expect(menu().textContent).toContain("NDI couldn't stop, so it may still be sending")
+    vi.mocked(invoke).mockClear()
+    await act(async () => button("Try stopping again").click())
+    await act(async () => {})
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => String(c).includes("ndi"))).toBe(true)
   })
 
   it("starts the draft from the message on the stage", async () => {

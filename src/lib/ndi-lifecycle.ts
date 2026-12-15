@@ -106,7 +106,13 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
             detail: ndiErrorText(String(e)),
             action: {
               label: "Open Screens",
-              run: () => useUiStore.getState().openScreensMenu(),
+              // The menu has no row for the stage feed, and it would open
+              // behind a setup window that is already up, so both go to setup.
+              run: () => {
+                const ui = useUiStore.getState()
+                if (id === "stage" || ui.screens !== null) ui.openScreens("ndi")
+                else ui.openScreensMenu()
+              },
               focus: ['[data-tour="screens"]'],
             },
           },
