@@ -1159,14 +1159,70 @@ describe("phone page: the live picture", () => {
     expect(text()).toContain("held behind Blank")
     expect(text()).toContain("John 3:17")
 
-    // After Blank, a fresh picture, never the one from before.
+    // Hark's picture from before Blank, told again, is not taken after it.
     const before = fetched().length
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 4, live: next }))
-    await flush()
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fetched()).toHaveLength(before)
     expect(document.querySelector("img.pimg")).toBeNull()
-    await vi.advanceTimersByTimeAsync(1_600)
+    // The first frame Hark takes after Blank is.
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "2" } })
+    streams[0].write(picture(2))
+    await vi.advanceTimersByTimeAsync(100)
     expect(fetched()).toHaveLength(before + 1)
     expect(document.querySelector(".pic.air img.pimg")).not.toBeNull()
+  })
+
+  it("fetches nothing during Blank, so its black frame can't come back after it", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
+    await flush()
+    const before = fetched().length
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["black"]), { headers: { "X-Hark-Picture": "2" } })
+    streams[0].write(picture(2))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetched()).toHaveLength(before)
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(fetched()).toHaveLength(before)
+    expect(document.querySelector("img.pimg")).toBeNull()
+    expect(text()).toContain("John 3:16")
+  })
+
+  it("drops a picture older than the unblank even when it arrives after it", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(5))
+    await vi.advanceTimersByTimeAsync(10)
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
+    await flush()
+    // Told of a new one, but the fetch answers with the picture from before Blank.
+    answers["/api/v1/picture"] = () =>
+      new Response(new Blob(["jpeg"]), { headers: { "X-Hark-Picture": "5" } })
+    streams[0].write(picture(6))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(document.querySelector("img.pimg")).toBeNull()
+  })
+
+  it("keeps full screen open behind Blank, with no picture in it", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(10)
+    click('[data-a="full"]')
+    await flush()
+    expect(document.querySelector(".full img.pimg")).not.toBeNull()
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
+    await flush()
+    expect(document.querySelector(".full")).not.toBeNull()
+    expect(document.querySelector(".full img")).toBeNull()
   })
 
   it("drops a picture still loading when Blank comes", async () => {

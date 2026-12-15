@@ -492,6 +492,14 @@ impl Hub {
         self.clients.lock().unwrap_or_else(PoisonError::into_inner).relay.operator
     }
 
+    /// Whether the screen is blanked, and its `screen_rev`, as last pushed.
+    /// The capture loop reads it so it never sends a picture from the wrong side
+    /// of a change.
+    pub fn screen_state(&self) -> (bool, u64) {
+        let status = self.status.borrow();
+        (status.blanked, status.screen_rev)
+    }
+
     /// The number of operator phones, LAN and relay together. Changes as
     /// phones come and go; the capture loop runs only while it is above zero.
     pub fn watch_operators(&self) -> watch::Receiver<u32> {

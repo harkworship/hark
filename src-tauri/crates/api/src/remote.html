@@ -211,7 +211,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,unblT:0};
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,picHeard:0,picFloor:0};
 var DELAYS=[1000,2000,5000,10000];
 var NO_ANSWER="No answer from Hark. Check the screen before you try again.";
 var NO_PAIR="Hark didn't answer. Check the phone's connection and try again.";
@@ -389,8 +389,11 @@ function forget(msg){for(var q in S.reqs)clearTimeout(S.reqs[q].t);S.reqs={};lea
 function onPicture(raw){
   if(S.role!=="operator")return false;
   var j;try{j=JSON.parse(raw)}catch(e){return false}
-  var was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
-  if(S.picState==="ok"){if(was!=="ok")render();if(j.seq!==S.picSeq)getPicture(j.seq)}
+  var n=+j.seq||0,was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
+  // Numbers only go up while Hark runs. A lower one means Hark started again.
+  if(n<S.picHeard)S.picFloor=0;
+  S.picHeard=n;
+  if(S.picState==="ok"){if(was!=="ok")render();if(n!==S.picSeq&&n>S.picFloor&&!(S.snap&&S.snap.blanked))getPicture(n)}
   else{dropPicture();if(was!==S.picState){say(S.picState==="closed"?"The main screen is closed in Hark":"No picture from Hark");render()}}
   return true;
 }
@@ -409,6 +412,7 @@ function getPicture(seq,tries){
     dl.done();
     if(!x||gen!==S.gen||S.role!=="operator"||S.picState!=="ok")return;
     got=true;
+    if(x.n<=S.picFloor)return;
     var u=URL.createObjectURL(x.b),im=new Image();
     im.onload=function(){showPicture(u,x.n,ticket)};
     im.onerror=function(){URL.revokeObjectURL(u);picMissed();picFailed(seq,tries)};
@@ -421,7 +425,7 @@ function getPicture(seq,tries){
   });
 }
 function picFailed(seq,tries){
-  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2)return;
+  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2||(S.snap&&S.snap.blanked))return;
   setTimeout(function(){if(seq!==S.picSeq&&!S.picBusy)getPicture(seq,(tries||0)+1)},1000);
 }
 function picMissed(){
@@ -442,16 +446,15 @@ function showPicture(u,n,ticket){
   if(img.length&&old&&!was){for(var i=0;i<img.length;i++)img[i].src=u}else render();
   if(old)setTimeout(function(){URL.revokeObjectURL(old)},1000);
 }
-/* A picture only says when it loaded, not which item Hark caught, so none can be trusted to
-   show what Blank holds. Blank drops it and any fetch still on its way, and the words show.
-   After Blank, Hark sends the next picture when the screen differs from its last one. A blank
-   too short for Hark to catch leaves nothing to send, so the phone asks once the picture has
-   had a capture (1 s) to catch up. */
+/* A picture can't prove it shows what Blank holds, and one fetched around Blank may be from
+   either side of it. So Blank drops the picture and the words show, nothing is fetched during
+   it, and both edges drop any fetch still on its way. After Blank the phone takes only a picture
+   Hark numbered after every one it had heard of. Hark takes none behind Blank, waits for a change
+   to draw, and always sends the first frame after it (picture.rs). */
 function blankChanged(bl){
-  clearTimeout(S.unblT);
   if(S.role!=="operator")return;
-  if(bl){dropPicture();S.picShown=S.picTicket+1;return}
-  S.unblT=setTimeout(function(){if(S.role==="operator"&&S.picState==="ok"&&!S.picUrl&&S.snap&&!S.snap.blanked)getPicture(S.picSeq)},1500);
+  S.picShown=S.picTicket+1;S.picWant=0;
+  if(bl)dropPicture();else S.picFloor=S.picHeard;
 }
 function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0;S.picLate=false;S.picMiss=0}
 function leavePicture(){dropPicture();S.picState="";S.full=false}
@@ -615,14 +618,14 @@ function vtick(){
 function picBox(air,bl,it){
   var late=stat()!=="ok"||S.picLate;
   return '<div class="pic'+(air?" air":"")+(bl?" held":"")+(late?" stale":"")+'"><img class="pimg" src="'+S.picUrl+'" alt="'+(bl?"What is held behind Blank":"What the main screen shows now")+'">'+
-    (late?'<span class="tag2">Last picture '+esc(clock(S.picAt))+'</span>':it&&it.video&&!bl?'<span class="chip">'+ic("play")+'Video</span>':"")+
+    (late&&S.picUrl?'<span class="tag2">Last picture '+esc(clock(S.picAt))+'</span>':it&&it.video&&!bl?'<span class="chip">'+ic("play")+'Video</span>':"")+
     (bl?'<span class="mid"><span>'+ic("sq")+'Blank</span></span>':"")+
     '<button class="fs" data-a="full" aria-label="Full screen">'+ic("full")+'</button></div>';
 }
 function fullView(s){
   var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box=picBox(air,bl,it).replace(/<button class="fs"[^]*?<\/button>/,"");
   // No picture behind Blank (see blankChanged). The room is black then anyway.
-  if(closed()||bl)box=box.replace(/<img [^>]*>/,"");
+  if(closed()||bl||!S.picUrl)box=box.replace(/<img [^>]*>/,"");
   return '<div class="full" role="dialog" aria-modal="true" aria-label="Main screen">'+
     '<div class="side l"><button class="rb" data-a="fullx"><i>'+ic("x")+'</i>Close</button><button class="rb" data-a="prev"'+(off?" disabled":"")+'><i>'+ic("l")+'</i>Previous</button></div>'+
     box+
@@ -640,7 +643,7 @@ function operatorView(){
    (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
    '<div class="docks">'+(items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"")+
    '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
-  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&S.picUrl&&s.live?fullView(s):"");
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&s.live?fullView(s):"");
 }
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';

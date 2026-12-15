@@ -4,6 +4,12 @@
 //! the main screen about once a second and hands it to the phone server's hub.
 //! With nobody watching it does nothing at all. A still verse costs one send,
 //! because a frame that matches the last one is not new.
+//!
+//! Phones must never show a picture from the wrong side of a change, so
+//! nothing is taken while the screen is blanked, a change gets time to draw
+//! before it is taken, a frame taken while the screen changed is thrown away,
+//! and the first frame after a change is always sent, even if it looks the
+//! same. A phone takes only a picture newer than the unblank.
 
 use std::collections::hash_map::DefaultHasher;
 use std::future::Future;
@@ -26,6 +32,9 @@ const GIVE_UP: Duration = Duration::from_secs(5);
 pub const WIDTH: u32 = 720;
 /// JPEG quality, 0 to 100. Words stay readable on a phone at 60.
 pub const QUALITY: u8 = 60;
+/// Time for the screen window to start drawing a change before it is taken.
+/// A frame caught in a fade after that still shows the right item.
+const SETTLE: Duration = Duration::from_millis(300);
 /// The window shown on the room's screen.
 const SCREEN: &str = crate::commands::live_output::LIVE_LABEL;
 
@@ -63,6 +72,9 @@ pub trait Stage: Send + Sync + 'static {
     fn publish(&self, update: Option<PictureUpdate>);
     /// The phone server has stopped for good.
     fn stopped(&self) -> bool;
+    /// Whether the screen is blanked, and its `screen_rev`, which changes on
+    /// every change, Blank included.
+    fn screen(&self) -> (bool, u64);
 }
 
 impl Stage for Hub {
@@ -77,6 +89,10 @@ impl Stage for Hub {
 
     fn stopped(&self) -> bool {
         self.is_stopped()
+    }
+
+    fn screen(&self) -> (bool, u64) {
+        self.screen_state()
     }
 }
 
@@ -133,10 +149,33 @@ async fn watch_screen(
     // A slow capture never queues ticks up behind it.
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut sent = Sent::Nothing;
+    let mut rev = None;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             gone = operators.wait_for(|n| *n == 0) => return gone.is_ok(),
+        }
+        let (blanked, now) = stage.screen();
+        if blanked {
+            // The room sees black and phones show the words. The first frame
+            // after Blank is sent whatever it looks like.
+            sent = Sent::Nothing;
+            rev = Some(now);
+            continue;
+        }
+        if rev != Some(now) {
+            let first = rev.is_none();
+            rev = Some(now);
+            sent = Sent::Nothing;
+            if !first {
+                tokio::select! {
+                    () = tokio::time::sleep(SETTLE) => {}
+                    gone = operators.wait_for(|n| *n == 0) => return gone.is_ok(),
+                }
+                if stage.screen() != (false, now) {
+                    continue;
+                }
+            }
         }
         // The capture is awaited here, so two can never overlap. The last
         // operator leaving drops one that is still running.
@@ -145,6 +184,11 @@ async fn watch_screen(
             result = timeout(GIVE_UP, capturer.capture()) => result,
             gone = operators.wait_for(|n| *n == 0) => return gone.is_ok(),
         };
+        // A frame taken while the screen changed may show either side of it.
+        // The next tick sees the new screen_rev and takes it again.
+        if stage.screen() != (false, now) {
+            continue;
+        }
         let result = match result {
             Ok(result) => result,
             Err(_) => Err(CaptureError::Window("it took too long".into())),
@@ -641,11 +685,16 @@ mod tests {
     #[derive(Default)]
     struct Recorder {
         seen: Mutex<Vec<Option<PictureUpdate>>>,
+        screen: Mutex<(bool, u64)>,
     }
 
     impl Recorder {
         fn seen(&self) -> Vec<Option<PictureUpdate>> {
             self.seen.lock().unwrap().clone()
+        }
+
+        fn set_screen(&self, blanked: bool, rev: u64) {
+            *self.screen.lock().unwrap() = (blanked, rev);
         }
     }
 
@@ -656,6 +705,10 @@ mod tests {
 
         fn stopped(&self) -> bool {
             false
+        }
+
+        fn screen(&self) -> (bool, u64) {
+            *self.screen.lock().unwrap()
         }
     }
 
@@ -789,6 +842,40 @@ mod tests {
         // 10 s at 2.5 s a capture, plus the one in flight. Not one a second.
         assert!(fake.takes() <= 5, "ticks were skipped, not queued: {}", fake.takes());
         assert!(fake.takes() >= 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_taken_while_blanked_and_the_first_frame_after_is_sent_even_if_the_same() {
+        let fake = Fake::new(vec![frame(7)]);
+        let (tx, stage, _task) = start(&fake);
+        tx.send(1).unwrap();
+        settle().await;
+        stage.set_screen(true, 1);
+        seconds(1).await;
+        let before = fake.takes();
+        seconds(5).await;
+        assert_eq!(fake.takes(), before, "nothing is taken behind Blank");
+        stage.set_screen(false, 2);
+        seconds(1).await;
+        assert_eq!(fake.takes(), before, "the change gets time to draw first");
+        tokio::time::advance(SETTLE).await;
+        settle().await;
+        assert_eq!(stage.seen(), vec![frame_update(7), frame_update(7)], "sent again after Blank");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_taken_while_the_screen_changed_is_thrown_away() {
+        let fake = Fake::slow(vec![frame(1), frame(2)], Duration::from_millis(500));
+        let (tx, stage, _task) = start(&fake);
+        tx.send(1).unwrap();
+        settle().await;
+        stage.set_screen(false, 1);
+        tokio::time::advance(Duration::from_millis(500)).await;
+        settle().await;
+        assert_eq!(stage.seen(), vec![], "the frame from across the change is dropped");
+        // The next tick sees the change, waits for it to draw, then takes it.
+        seconds(3).await;
+        assert_eq!(stage.seen(), vec![frame_update(2)]);
     }
 
     #[tokio::test(start_paused = true)]
