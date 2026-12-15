@@ -163,8 +163,9 @@ export function ProgramPanel() {
             data-slot="program-place"
             title={staleText ?? (placeLabel || undefined)}
             className={cn(
-              "min-w-0 flex-1 truncate text-sm leading-[1.3] font-semibold tabular-nums",
-              staleText ? "text-warning" : "text-text-2",
+              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums",
+              // The operator reads why the room still has old words without hovering.
+              staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
             )}
           >
             {staleText ?? placeLabel}
