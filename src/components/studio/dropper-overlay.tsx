@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { sampleSlideAt as read, stopReading } from "./dropper"
+import { onSlideAt, sampleSlideAt as read, stopReading } from "./dropper"
 
 /** How long a click or the loupe waits for a picture or video copy to load: 30 looks, 100 ms apart. */
 const RETRIES = 30
 const RETRY_MS = 100
 
 /**
- * Covers the window while you pick a colour off the slide. Click to pick, Esc
- * or a right-click to stop. It renders through a portal but stays inside the
- * picker's React tree, so a popover around the picker stays open.
+ * Covers the window while you pick a colour off the slide. Click to pick. A
+ * click anywhere else, Esc or a right-click stops without picking, so a click
+ * meant for the island or a panel never writes a colour. It renders through a
+ * portal but stays inside the picker's React tree, so a popover around the
+ * picker stays open.
  */
 export function DropperOverlay({
   onPick,
@@ -36,6 +38,7 @@ export function DropperOverlay({
   // as false. Both the loupe and a click look again for a moment before
   // calling it unreadable.
   const look = (x: number, y: number, tries = 0) => {
+    if (!onSlideAt(x, y)) return setHover(null)
     const hex = read(x, y)
     setHover({ x, y, hex })
     if (hex === false && tries < RETRIES) {
@@ -80,7 +83,7 @@ export function DropperOverlay({
       onPointerDown={(e: ReactPointerEvent) => {
         e.preventDefault()
         e.stopPropagation()
-        if (e.button !== 0) return done.current()
+        if (e.button !== 0 || !onSlideAt(e.clientX, e.clientY)) return done.current()
         window.clearTimeout(picking.current)
         take(e.clientX, e.clientY)
       }}
@@ -100,7 +103,7 @@ export function DropperOverlay({
           ? "There's no colour to pick there. Click on the slide, or press Esc."
           : missed === "unreadable"
             ? "Hark can't read the colour of that picture or video. Try another spot, or press Esc."
-            : "Click a colour on the slide. Esc stops."}
+            : "Click a colour on the slide. Click anywhere else or press Esc to stop."}
       </p>
       {hover?.hex && (
         <span

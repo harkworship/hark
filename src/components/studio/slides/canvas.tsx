@@ -607,6 +607,7 @@ export function SlidesCanvas() {
             <div
               ref={attachPage}
               data-studio-canvas
+              data-pick-stage
               tabIndex={0}
               role="application"
               aria-roledescription="slide canvas"

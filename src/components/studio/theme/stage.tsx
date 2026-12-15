@@ -904,6 +904,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
             <div
               role="group"
               aria-label="Slide"
+              data-pick-stage
               tabIndex={0}
               onPointerDown={pickBackground}
               onDoubleClick={startMovePhoto}

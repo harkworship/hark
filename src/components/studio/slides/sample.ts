@@ -223,23 +223,23 @@ export function sampleSlide(x: number, y: number): Sample {
 }
 
 /**
- * The screens show black behind a background photo or video, where it's
- * see-through and around it when it doesn't fill the page.
+ * The screens show black behind the background, where it's see-through and
+ * around a photo or video that doesn't fill the page.
  */
 const onBlack = (s: Sample): Sample => over(s, "#000000") ?? "#000000"
 
-/** The slide background under (x, y). */
+/** The slide background under (x, y). An imported deck's colour can be see-through. */
 function backgroundHex(bg: Page["background"], page: Element, x: number, y: number): Sample {
   const r = page.getBoundingClientRect()
-  if (bg.type === "solid") return bg.color
+  if (bg.type === "solid") return onBlack(bg.color)
   if (bg.type === "gradient") {
     const g = bg.gradient
-    if (!g?.stops?.length) return bg.color
+    if (!g?.stops?.length) return onBlack(bg.color)
     // CSS sizes a circle to the corner farthest from its centre.
     const cx = ((g.cx ?? 50) / 100) * r.width
     const cy = ((g.cy ?? 50) / 100) * r.height
     const circle = Math.hypot(Math.max(cx, r.width - cx), Math.max(cy, r.height - cy))
-    return gradientHexAt(g, x - r.left, y - r.top, r.width, r.height, circle)
+    return onBlack(gradientHexAt(g, x - r.left, y - r.top, r.width, r.height, circle))
   }
   if (bg.type === "image" && bg.image) {
     const fit = bg.image.fit === "stretch" ? "fill" : bg.image.fit

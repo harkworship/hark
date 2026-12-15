@@ -33,15 +33,27 @@ function rgb(hex: string): [number, number, number] {
   return [1, 3, 5].map((i) => parseInt(n.slice(i, i + 2), 16)) as [number, number, number]
 }
 
-/** The colour `t` (0..1) of the way from `a` to `b`. */
+/** How opaque a `#rrggbbaa` colour is, 0..1. Any other colour is opaque. */
+function alphaOf(hex: string): number {
+  const v = hex.trim().replace(/^#/, "")
+  return /^[0-9a-f]{8}$/i.test(v) ? parseInt(v.slice(6), 16) / 255 : 1
+}
+
+const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
+
+/**
+ * The colour `t` (0..1) of the way from `a` to `b`. A see-through stop, as an
+ * imported deck can have, blends the way CSS draws it and comes back as
+ * `#rrggbbaa`.
+ */
 export function mixHex(a: string, b: string, t: number): string {
-  const [ar, ag, ab] = rgb(a)
-  const [br, bg, bb] = rgb(b)
-  const ch = (x: number, y: number) =>
-    Math.round(x + (y - x) * t)
-      .toString(16)
-      .padStart(2, "0")
-  return `#${ch(ar, br)}${ch(ag, bg)}${ch(ab, bb)}`
+  const [aa, ba] = [alphaOf(a), alphaOf(b)]
+  const alpha = aa + (ba - aa) * t
+  const [x, y] = [rgb(a), rgb(b)]
+  const ch = (i: number) => hex2(alpha === 0 ? 0 : (x[i] * aa * (1 - t) + y[i] * ba * t) / alpha)
+  const solid = `#${ch(0)}${ch(1)}${ch(2)}`
+  const end = Math.round(alpha * 255)
+  return end === 255 ? solid : `${solid}${hex2(end)}`
 }
 
 /** The gradient's colour at `position`, from the stops either side of it. */

@@ -25,6 +25,9 @@ describe("gradient edits", () => {
   it("mixes two colours", () => {
     expect(mixHex("#000000", "#ffffff", 0.5)).toBe("#808080")
     expect(mixHex("#ff0000", "#0000ff", 0)).toBe("#ff0000")
+    // A see-through stop blends the way CSS draws it, and keeps its see-through part.
+    expect(mixHex("#00000000", "#ffffffff", 0.5)).toBe("#ffffff80")
+    expect(mixHex("#ff000080", "#ff000080", 0.3)).toBe("#ff000080")
   })
 
   it("reads the colour at a position between stops", () => {

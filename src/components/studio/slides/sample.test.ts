@@ -367,6 +367,17 @@ describe("reading the Slides page", () => {
     expect(sampleSlide(5, 5)).toBe("#ffffff")
   })
 
+  it("shows a see-through background colour over black, as the screens do", () => {
+    show([])
+    usePresentationStore.setState((s) => ({
+      draft: {
+        ...s.draft!,
+        slides: [{ ...s.draft!.slides[0], background: { type: "solid", color: "#12345680" } }],
+      },
+    }))
+    expect(sampleSlide(5, 5)).toBe("#091a2b")
+  })
+
   it("falls back to the background where nothing is drawn", () => {
     show([])
     expect(sampleSlide(5, 5)).toBe("#123456")
