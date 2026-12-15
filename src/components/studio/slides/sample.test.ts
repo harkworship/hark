@@ -49,9 +49,13 @@ describe("reading the Slides page", () => {
     document.body.appendChild(page)
     elementsFromPoint = () => [page]
     document.elementsFromPoint = (x, y) => elementsFromPoint(x, y)
+    // jsdom lays nothing out, so every line of words sits at the top left.
+    Range.prototype.getClientRects = () =>
+      [{ left: 0, top: 0, right: 10, bottom: 10 }] as unknown as DOMRectList
   })
   afterEach(() => {
     page.remove()
+    delete (Range.prototype as Partial<Range>).getClientRects
     vi.unstubAllGlobals()
     studioUi.set({ templatePreview: null, editingTextId: null })
   })
@@ -73,6 +77,7 @@ describe("reading the Slides page", () => {
     wrap.style.pointerEvents = "none"
     const run = document.createElement("span")
     run.style.color = "rgb(10, 20, 30)"
+    run.textContent = "Words"
     wrap.appendChild(run)
     page.appendChild(wrap)
     // The browser only reports it while it takes the mouse.
@@ -141,6 +146,7 @@ describe("reading the Slides page", () => {
     wrap.setAttribute(attr, id)
     const run = document.createElement("span")
     run.style.color = colour
+    run.textContent = "Words"
     wrap.appendChild(run)
     return { wrap, run }
   }
@@ -175,6 +181,7 @@ describe("reading the Slides page", () => {
     editor.setAttribute("data-studio-text-editor", "")
     const run = document.createElement("span")
     run.style.color = "rgb(200, 0, 0)"
+    run.textContent = "Words"
     editor.appendChild(run)
     page.appendChild(editor)
     elementsFromPoint = () => [run, editor, page]
@@ -343,6 +350,21 @@ describe("reading the Slides page", () => {
     const read = vi.spyOn(dropper, "imageHexAt").mockReturnValue("#ff0000")
     expect(sampleSlide(5, 5)).toBe("#123456")
     read.mockRestore()
+  })
+
+  it("looks past a text box where it has no words", () => {
+    show([{ id: "t1", type: "text", rotation: 0, opacity: 1 } as SlideElement])
+    const { wrap, run } = textBox("data-eid", "t1", "rgb(255, 255, 255)")
+    // The paragraph fills the box's width, so the browser reports it beside a short line.
+    const paragraph = document.createElement("div")
+    paragraph.style.color = "rgb(255, 255, 255)"
+    paragraph.appendChild(run)
+    wrap.appendChild(paragraph)
+    page.appendChild(wrap)
+    elementsFromPoint = () => [paragraph, wrap, page]
+    expect(sampleSlide(40, 5)).toBe("#123456")
+    elementsFromPoint = () => [run, paragraph, wrap, page]
+    expect(sampleSlide(5, 5)).toBe("#ffffff")
   })
 
   it("falls back to the background where nothing is drawn", () => {

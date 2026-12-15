@@ -178,16 +178,19 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
 function useDrag2d(onMove: (fx: number, fy: number, final: ColourStep) => void) {
   const ref = useRef<HTMLDivElement>(null)
   const active = useRef(false)
+  // Where the drag last was. A cancel or lost capture can come with no real place.
+  const last = useRef<[number, number]>([0, 0])
   const at = (e: ReactPointerEvent, final: ColourStep) => {
     const r = ref.current!.getBoundingClientRect()
     const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
     const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
+    last.current = [fx, fy]
     onMove(fx, fy, final)
   }
-  const end = (e: ReactPointerEvent) => {
+  const end = () => {
     if (!active.current) return
     active.current = false
-    at(e, "end")
+    onMove(...last.current, "end")
   }
   return {
     ref,

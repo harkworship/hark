@@ -196,6 +196,14 @@ export function GradientEditor({
       </Section>
       {value.type === "linear" && (
         <div
+          // A new press or key starts a new angle drag, even when the last one's
+          // release went elsewhere, such as to another window.
+          onPointerDownCapture={() => {
+            angleOn.current = null
+          }}
+          onKeyDownCapture={(e) => {
+            if (!e.repeat) angleOn.current = null
+          }}
           onPointerUp={() => endAngle()}
           onPointerCancel={() => endAngle()}
           onLostPointerCapture={() => endAngle()}

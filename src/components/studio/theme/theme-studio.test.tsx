@@ -535,7 +535,7 @@ describe("Theme Studio", () => {
       act(() => themeUi.set({ savedDraft: d() }))
       const angle = get("slider", "Angle")
       key(angle, "ArrowRight")
-      key(angle, "ArrowLeft")
+      key(angle, "ArrowLeft", { repeat: true })
       click(get("button", "Undo"))
       act(() => {
         angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }))
@@ -555,12 +555,34 @@ describe("Theme Studio", () => {
       const start = themeUi.get().past.length
       for (let i = 0; i < 3; i++) {
         key(angle, "ArrowRight")
-        key(angle, "ArrowRight")
+        key(angle, "ArrowRight", { repeat: true })
         act(() => {
           angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
         })
       }
       expect(themeUi.get().past.length).toBe(start + 3)
+    })
+
+    it("starts a new angle step after the window lost focus with the key down", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      const once = d().background.gradient!.angle
+      // The key comes up in another window, so this one never hears it.
+      act(() => void window.dispatchEvent(new Event("blur")))
+      key(angle, "ArrowRight")
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background.gradient!.angle).not.toBe(once)
+      click(get("button", "Undo"))
+      expect(d().background.gradient!.angle).toBe(once)
     })
 
     it("keeps an angle undone mid-drag off the screen when the window loses focus later", async () => {

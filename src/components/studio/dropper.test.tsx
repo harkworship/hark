@@ -213,6 +213,24 @@ describe("Pick from slide", () => {
     vi.restoreAllMocks()
   })
 
+  it("keeps a copy of each of two videos read in turn", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {})
+    const front = document.createElement("video")
+    front.src = "http://127.0.0.1:1/front.ogv"
+    const back = document.createElement("video")
+    back.src = "http://127.0.0.1:1/back.ogv"
+    videoHexAt(front, 0, 0)
+    videoHexAt(back, 0, 0)
+    const copies = [...document.querySelectorAll("video")]
+    expect(copies).toHaveLength(2)
+    // Reading the first again uses the copy it already has.
+    videoHexAt(front, 0, 0)
+    expect([...document.querySelectorAll("video")]).toEqual(copies)
+    stopReadingVideo()
+    expect(document.querySelectorAll("video")).toHaveLength(0)
+    vi.restoreAllMocks()
+  })
+
   it("stops on Esc without picking", () => {
     stop = setSlideSampler(() => "#38d6ff")
     const onChange = vi.fn()

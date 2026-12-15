@@ -71,10 +71,7 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
     const video = node.querySelector("video")
     return video && hit === video ? seeThrough(videoHexAt(video, x, y)) : null
   }
-  if (el.type === "text") {
-    // The run under the point has the colour it was drawn in, rich text included.
-    return hit !== node ? cssColour(getComputedStyle(hit).color) : null
-  }
+  if (el.type === "text") return wordsAt(hit, x, y)
   // A shape: only its drawn part counts, so a click in an ellipse's corner falls through.
   if (el.type !== "shape" || !(hit instanceof SVGGeometryElement)) return null
   const style = getComputedStyle(hit)
@@ -92,6 +89,25 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
     return seeThrough(shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height))
   }
   return cssColour(style.fill) ?? cssColour(style.stroke)
+}
+
+/**
+ * The colour of the words drawn at (x, y), rich text included, or null where
+ * the box is empty, such as above a short line in a tall box.
+ */
+function wordsAt(hit: Element, x: number, y: number): Paint {
+  const walk = document.createTreeWalker(hit, NodeFilter.SHOW_TEXT)
+  const range = document.createRange()
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    if (!t.textContent?.trim() || !t.parentElement) continue
+    range.selectNodeContents(t)
+    for (const r of range.getClientRects()) {
+      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+        return cssColour(getComputedStyle(t.parentElement).color)
+      }
+    }
+  }
+  return null
 }
 
 /** Whether (x, y) in the window lands on the border the shape draws. */

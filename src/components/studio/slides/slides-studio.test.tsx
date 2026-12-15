@@ -1417,6 +1417,27 @@ describe("SlidesStudio", () => {
       expect(sizeInput().value).toBe("52")
     })
 
+    it("keeps the colour a typed-text drag ended on when the square loses the pointer", () => {
+      openBox([{ runs: [{ text: "Grace" }] }])
+      click(get("button", "Text colour"))
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      square.setPointerCapture = () => {}
+      square.hasPointerCapture = () => true
+      const pointer = (type: string, x: number) => {
+        const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+        Object.defineProperty(ev, "pointerId", { value: 1 })
+        act(() => void square.dispatchEvent(ev))
+      }
+      pointer("pointerdown", 20)
+      pointer("pointermove", 30)
+      // The browser takes the pointer back with no place of its own.
+      pointer("lostpointercapture", 0)
+      const colour = runs()[0][0].color
+      expect(colour).toMatch(/^#[0-9a-f]{6}$/)
+      expect(colour).not.toBe("#ffffff")
+    })
+
     it("shows the font and colour of a typed selection, not the box's own", () => {
       openBox([{ runs: [{ text: "Grace", fontFamily: "Georgia", color: "#ff0000" }] }])
       const dot = () =>
@@ -3519,6 +3540,23 @@ describe("colour panel", () => {
     expect(slideBackground()).toEqual(before)
   })
 
+  it("starts a new angle step after the window lost focus with the key down", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    const once = slideBackground().gradient!.angle
+    // The key comes up in another window, so this one never hears it.
+    act(() => void window.dispatchEvent(new Event("blur")))
+    key(angle, "ArrowRight")
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient!.angle).not.toBe(once)
+    act(() => ps().undo())
+    expect(slideBackground().gradient!.angle).toBe(once)
+  })
+
   it("keeps a slide with its own background when a master drag passes it", () => {
     const g = (angle: number) => ({
       type: "gradient" as const,
@@ -3544,7 +3582,7 @@ describe("colour panel", () => {
     act(() => studioUi.openColour("background"))
     const angle = get("slider", "Angle")
     key(angle, "ArrowRight")
-    key(angle, "ArrowRight")
+    key(angle, "ArrowRight", { repeat: true })
     act(() => {
       angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
     })

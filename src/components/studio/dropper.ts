@@ -219,8 +219,42 @@ export function pictureHexAt(
   return p && dotHex(img, p.u, p.v, filter)
 }
 
-/** A copy of the video being read, kept with the clip on show. */
-let clip: { src: string; video: HTMLVideoElement } | null = null
+/**
+ * Copies of the videos being read, the one read last at the end. Two cover a
+ * see-through video over a video background, without one reader throwing
+ * away the other's copy on every look.
+ */
+const clips: { src: string; video: HTMLVideoElement }[] = []
+const MAX_CLIPS = 2
+
+function copyOfVideo(src: string): HTMLVideoElement {
+  const i = clips.findIndex((c) => c.src === src)
+  if (i >= 0) {
+    const [c] = clips.splice(i, 1)
+    clips.push(c)
+    return c.video
+  }
+  while (clips.length >= MAX_CLIPS) drop(clips.shift()!.video)
+  const video = document.createElement("video")
+  video.crossOrigin = "anonymous"
+  video.muted = true
+  video.loop = true
+  video.preload = "auto"
+  video.setAttribute("aria-hidden", "true")
+  video.style.cssText =
+    "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
+  video.src = src
+  document.body.appendChild(video)
+  clips.push({ src, video })
+  return video
+}
+
+/** Stops a copy so it lets go of its decoder. */
+function drop(video: HTMLVideoElement) {
+  video.removeAttribute("src")
+  video.load()
+  video.remove()
+}
 
 /**
  * The video's colour under (x, y) in the window. It reads a copy that asks
@@ -236,21 +270,7 @@ let clip: { src: string; video: HTMLVideoElement } | null = null
 export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: Flip = {}): Sample {
   const src = shown.currentSrc || shown.src
   if (!src) return null
-  if (clip?.src !== src) {
-    stopReadingVideo()
-    const video = document.createElement("video")
-    video.crossOrigin = "anonymous"
-    video.muted = true
-    video.loop = true
-    video.preload = "auto"
-    video.setAttribute("aria-hidden", "true")
-    video.style.cssText =
-      "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none"
-    video.src = src
-    document.body.appendChild(video)
-    clip = { src, video }
-  }
-  const v = clip.video
+  const v = copyOfVideo(src)
   v.playbackRate = shown.playbackRate
   if (shown.paused !== v.paused) {
     if (shown.paused) v.pause()
@@ -266,19 +286,15 @@ export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: 
   return p && dotHex(v, p.u, p.v, css.filter)
 }
 
-/** Lets go of the video copy, so it stops holding a decoder once picking ends. */
 /** Lets go of the copies Pick from slide read through, once picking ends. */
 export function stopReading() {
   stopReadingVideo()
   copies.clear()
 }
 
+/** Lets go of the video copies, so they stop holding decoders. */
 export function stopReadingVideo() {
-  if (!clip) return
-  clip.video.removeAttribute("src")
-  clip.video.load()
-  clip.video.remove()
-  clip = null
+  for (const c of clips.splice(0)) drop(c.video)
 }
 
 /**
