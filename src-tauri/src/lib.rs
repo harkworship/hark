@@ -140,6 +140,8 @@ pub fn run() {
             commands::cloud::cloud_summarize,
             commands::cloud::cloud_open_portal,
             commands::cloud::summary_folder_exists,
+            commands::cloud::summary_write_file,
+            commands::cloud::summary_open_file,
             commands::broadcast::list_monitors,
             commands::broadcast::start_ndi,
             commands::broadcast::stop_ndi,

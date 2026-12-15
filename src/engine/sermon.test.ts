@@ -12,7 +12,6 @@ import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { useUiStore } from "@/stores/ui-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
@@ -97,6 +96,7 @@ vi.mock("./notify", async (importOriginal) => {
       success: vi.fn(notify.success),
       warn: vi.fn(notify.warn),
       clear: vi.fn(notify.clear),
+      busy: vi.fn(notify.busy),
     },
   }
 })
@@ -137,7 +137,6 @@ beforeEach(async () => {
   calls.length = 0
   vi.mocked(notify.error).mockClear()
   useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
-  useUiStore.setState({ keyPrompt: null })
   useSermonSummaryStore.setState({ enabled: false })
   useTranscriptStore.setState({
     isTranscribing: false,
@@ -583,7 +582,13 @@ describe("sermon.exportSummary", () => {
     const [path, text] = writeTextFile.mock.calls[0]!
     expect(path).toBe("/tmp/notes.txt")
     expect(text).toMatch(/^Sermon summary\n.* · 0 words heard\n\na\n\nb\n$/)
-    expect(notify.success).toHaveBeenCalledWith("Summary saved", { detail: "/tmp/notes.txt" })
+    expect(notify.success).toHaveBeenCalledWith(
+      "Summary saved",
+      expect.objectContaining({
+        detail: "/tmp/notes.txt",
+        action: expect.objectContaining({ label: "Open" }),
+      }),
+    )
 
     saveDialog.mockResolvedValueOnce("/tmp/notes.md")
     await sermon.exportSummary()
@@ -638,7 +643,12 @@ describe("offering to save at the end", () => {
   })
 
   const saveOffers = () =>
-    vi.mocked(notify.info).mock.calls.filter(([title]) => title === "Sermon summary is ready")
+    vi
+      .mocked(notify.info)
+      .mock.calls.filter(
+        ([title]) =>
+          title === "Sermon summary is ready" || title === "Last sermon's summary isn't saved",
+      )
 
   it("offers a save when listening stops with points in hand", () => {
     const stop = startSermonLoop()
@@ -742,7 +752,7 @@ describe("offering to save at the end", () => {
     // The error has its own row, so the offer stays up with its Save.
     expect(island.get().errors[0]?.title).toBe("Summary was not saved")
     island.clearNotice(island.get().errors[0]!.id)
-    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    expect(island.get().notice?.title).toBe("Last sermon's summary isn't saved")
 
     // Save from the offer, as the island does: the notice goes, then it runs.
     saveDialog.mockResolvedValueOnce("/tmp/summary.txt")
@@ -887,7 +897,9 @@ describe("offering to save at the end", () => {
     // The new sermon starts clean, and the old one can still be saved.
     expect(useSermonSummaryStore.getState().paragraphs).toEqual([])
     expect(saveOffers()).toHaveLength(1)
-    expect(saveOffers()[0]![1]!.detail).toBe("The summary from before the new sermon started.")
+    expect(saveOffers()[0]![1]!.detail).toBe(
+      "It's from before this sermon started. Save it to keep it.",
+    )
     expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
   })
 
@@ -921,7 +933,9 @@ describe("offering to save at the end", () => {
     later()
     listen(true)
     expect(saveOffers()).toHaveLength(2)
-    expect(saveOffers()[1]![1]!.detail).toBe("The summary from before the new sermon started.")
+    expect(saveOffers()[1]![1]!.detail).toBe(
+      "It's from before this sermon started. Save it to keep it.",
+    )
 
     // Saved from the offer, so the next restart does not ask again.
     expect(await saveFromOffer()).toMatch(/Old point\.\n$/)
@@ -998,7 +1012,7 @@ describe("offering to save at the end", () => {
     })
     // The same sermon carries on, so its offer is gone.
     island.clearNotice(error)
-    expect(island.get().notice).toBeNull()
+    expect(island.get().notice?.title).toBe("Sermon picked up again")
 
     segments("the first half", "and the second")
     useSermonSummaryStore
@@ -1030,7 +1044,10 @@ describe("offering to save at the end", () => {
 
     island.clearNotice(error)
     const offer = island.get().notice
-    expect(offer).toMatchObject({ title: "Sermon summary is ready", action: { label: "Save" } })
+    expect(offer).toMatchObject({
+      title: "Last sermon's summary isn't saved",
+      action: { label: "Save" },
+    })
     saveDialog.mockResolvedValueOnce("/tmp/old.txt")
     writeTextFile.mockClear().mockResolvedValue(undefined)
     island.clearNotice(offer!.id)
@@ -1082,7 +1099,12 @@ describe("Sermon off and on with the mic left on", () => {
   })
 
   const offers = () =>
-    vi.mocked(notify.info).mock.calls.filter(([title]) => title === "Sermon summary is ready")
+    vi
+      .mocked(notify.info)
+      .mock.calls.filter(
+        ([title]) =>
+          title === "Sermon summary is ready" || title === "Last sermon's summary isn't saved",
+      )
   const sermonOn = (on: boolean) => useSermonSummaryStore.setState({ enabled: on })
 
   /** Listening by hand, then Sermon on: a minute of points and timer, then Sermon off. */
@@ -1140,7 +1162,9 @@ describe("Sermon off and on with the mic left on", () => {
     expect(sermonTimer.elapsed()).toBeLessThan(1000)
     expect(notify.info).toHaveBeenCalledWith("Sermon timer started again", expect.anything())
     // The old points are offered again, since the piece no longer shows them.
-    expect(offers().at(-1)![1]!.detail).toBe("The summary from before the new sermon started.")
+    expect(offers().at(-1)![1]!.detail).toBe(
+      "It's from before this sermon started. Save it to keep it.",
+    )
 
     sermonOn(false)
     useTranscriptStore.setState({ isTranscribing: false })
@@ -1163,7 +1187,9 @@ describe("Sermon off and on with the mic left on", () => {
       paragraphs: [],
     })
     expect(sermonTimer.elapsed()).toBeLessThan(1000)
-    expect(offers().at(-1)![1]!.detail).toBe("The summary from before the new sermon started.")
+    expect(offers().at(-1)![1]!.detail).toBe(
+      "It's from before this sermon started. Save it to keep it.",
+    )
 
     sermonOn(false)
     useTranscriptStore.setState({ isTranscribing: false })
@@ -1928,7 +1954,7 @@ describe("the last rewrite at the stop", () => {
     stop()
 
     const [offer] = offered("Sermon summary is ready")
-    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    expect(offered("Sermon summary is a draft")).toHaveLength(0)
     expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace\.\n\nThe close\.\n$/)
   })
 
@@ -1958,7 +1984,7 @@ describe("the last rewrite at the stop", () => {
     useTranscriptStore.setState({ isTranscribing: false })
     stop()
 
-    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    expect(offered("Sermon summary is a draft")).toHaveLength(0)
     const [offer] = offered("Sermon summary is ready")
     expect(await save(offer!)).toMatch(/· 7 words heard\n\nGrace comes first\.\n\nThe close\.\n$/)
   })
@@ -1971,14 +1997,12 @@ describe("the last rewrite at the stop", () => {
     stop()
 
     expect(offered("Sermon summary is ready")).toHaveLength(0)
-    const [offer] = offered("Sermon summary misses the end")
+    const [offer] = offered("Sermon summary is a draft")
     expect(offer![1]!.detail).toMatch(
-      /^Words after the last rewrite are not in it, so it saves as a draft\./,
+      /^The last few minutes didn't reach Hark Cloud, so the ending is missing\./,
     )
     // A draft is a warning, in amber.
-    expect(vi.mocked(notify.warn).mock.calls.map(([t]) => t)).toEqual([
-      "Sermon summary misses the end",
-    ])
+    expect(vi.mocked(notify.warn).mock.calls.map(([t]) => t)).toEqual(["Sermon summary is a draft"])
     const text = await save(offer!)
     expect(text).toMatch(/· 7 words heard\n\nDraft: it misses the end of the sermon/)
     expect(text).toMatch(/\n\nGrace\.\n$/)
@@ -2014,20 +2038,19 @@ describe("the last rewrite at the stop", () => {
     expect(calls).toEqual([])
     expect(useSermonSummaryStore.getState().status).toBe("idle")
     expect(offered("Sermon summary is ready")).toHaveLength(0)
-    expect(offered("Sermon summary misses the end")).toHaveLength(0)
+    expect(offered("Sermon summary is a draft")).toHaveLength(0)
   })
 
   it("offers a draft when signed out of Hark Cloud for the words after the last rewrite", async () => {
     useCloudStore.setState({ phase: "signedOut" })
-    useUiStore.setState({ keyPrompt: null })
     const stop = startSermonLoop()
     stopAfterClosingPoint()
     stop()
 
     expect(calls).toEqual([])
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(island.get().notice?.id).not.toBe("sermon-sign-in")
     expect(offered("Sermon summary is ready")).toHaveLength(0)
-    const [offer] = offered("Sermon summary misses the end")
+    const [offer] = offered("Sermon summary is a draft")
     expect(await save(offer!)).toMatch(/· 7 words heard\n\nDraft: /)
     writeTextFile.mockClear()
     await sermon.exportSummary()
@@ -2046,7 +2069,7 @@ describe("the last rewrite at the stop", () => {
     stop()
 
     expect(offered("Sermon summary is ready")).toHaveLength(0)
-    expect(offered("Sermon summary misses the end")).toHaveLength(1)
+    expect(offered("Sermon summary is a draft")).toHaveLength(1)
   })
 
   it("marks a Save from the piece as a draft while the last rewrite is out", async () => {
@@ -2073,7 +2096,7 @@ describe("the last rewrite at the stop", () => {
     stopAfterClosingPoint()
     failSummary(down())
     await tick()
-    expect(offered("Sermon summary misses the end")).toHaveLength(1)
+    expect(offered("Sermon summary is a draft")).toHaveLength(1)
 
     const retry = sermon.refresh()
     expect(summaryArgs.at(-1)).toMatchObject({
@@ -2183,10 +2206,8 @@ describe("the last rewrite at the stop", () => {
     stop()
 
     expect(offered("Sermon summary is ready")).toHaveLength(0)
-    const [offer] = offered("Sermon summary misses the end")
-    expect(offer![1]!.detail).toBe(
-      "Words after the last rewrite are not in it, so it saves as a draft. The summary from before the new sermon started.",
-    )
+    const [offer] = offered("Last sermon's summary isn't saved")
+    expect(offer![1]!.detail).toBe("It's from before this sermon started. Save it to keep it.")
     const text = await save(offer!)
     expect(text).toMatch(/\nDraft: /)
     expect(text.endsWith(`\n\n${c.end}\n`)).toBe(true)
@@ -2213,9 +2234,9 @@ describe("the last rewrite at the stop", () => {
 
     // A's rewrite holds the only slot, so B is offered at once, as a draft.
     expect(calls).toEqual([])
-    const [draft] = offered("Sermon summary misses the end")
+    const [draft] = offered("Sermon summary is a draft")
     expect(draft![1]!.detail).toBe(
-      "Words after the last rewrite are not in it, so it saves as a draft. Save it to keep it. After 10 minutes, the next start is a new sermon.",
+      "The last few minutes didn't reach Hark Cloud, so the ending is missing.",
     )
     expect(offered("Sermon summary is ready")).toHaveLength(0)
 
@@ -2226,7 +2247,7 @@ describe("the last rewrite at the stop", () => {
     expect(calls).toEqual(["cloud_summarize"])
     expect(summaryArgs.at(-1)).toMatchObject({ transcript: "sermon b closing words" })
     expect(notify.clear).toHaveBeenCalledWith(draft![1]!.id)
-    expect(offered("Sermon summary is ready")).toHaveLength(1)
+    expect(offered("Last sermon's summary isn't saved")).toHaveLength(1)
 
     finishSummary({ text: "B point.\n\nB close.", paragraphs: ["B point.", "B close."] })
     await tick()

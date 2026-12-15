@@ -30,7 +30,7 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
   return (
     <div className={cn(inDialog && "[&>*:first-child]:border-t-0")}>
       {errors.slice(0, ERRORS_SHOWN).map((n) => (
-        <NoticeLine key={n.id} notice={n} />
+        <NoticeLine key={n.id} notice={n} inDialog={inDialog} />
       ))}
       {older > 0 && (
         <div className="mx-4 flex items-center gap-3 border-t border-hairline py-2 text-sm text-text-2">
@@ -40,7 +40,7 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
           </Button>
         </div>
       )}
-      {notice && <NoticeLine key={notice.id} notice={notice} />}
+      {notice && <NoticeLine key={notice.id} notice={notice} inDialog={inDialog} />}
     </div>
   )
 }
@@ -130,11 +130,16 @@ function NoticeBar({ value, label }: { value: number; label: string }) {
   )
 }
 
-function NoticeLine({ notice }: { notice: Notice }) {
+function NoticeLine({ notice, inDialog }: { notice: Notice; inDialog?: boolean }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
   const plain = alarm && notice.amberIcon
   const bar = notice.tone === "busy" ? (notice.progress ?? undefined) : undefined
+  // Under a heard card, Show is the one Glacier button, so a notice shrinks to
+  // its title and one grey button.
+  const underHeard = useIsland((s) => s.heard.length > 0) && !inDialog
+  const detail = underHeard ? undefined : notice.detail
+  const buttons = [notice.alt, notice.action].filter((a) => a !== undefined)
 
   return (
     // The island's live lines read notices out, so this one stays quiet.
@@ -148,32 +153,36 @@ function NoticeLine({ notice }: { notice: Notice }) {
         <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
           {notice.title}
         </p>
-        {notice.detail && (
-          <p className="line-clamp-4 text-sm break-words text-text-2" title={notice.detail}>
-            {notice.detail}
+        {detail && (
+          <p className="line-clamp-4 text-sm break-words text-text-2" title={detail}>
+            {detail}
           </p>
         )}
         {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
       </div>
-      {notice.action && (
+      {buttons.map((action) => (
         <Button
-          variant="secondary"
+          key={action.label}
+          variant={action.primary && !underHeard ? "default" : "secondary"}
           size="sm"
           onClick={(e) => {
-            handOffFocus(e.currentTarget, notice.action?.focus)
+            handOffFocus(e.currentTarget, action.focus)
             island.clearNotice(notice.id)
-            notice.action?.run()
+            action.run()
           }}
         >
-          {notice.action.label}
+          {action.label}
         </Button>
-      )}
+      ))}
       {notice.tone !== "busy" && (
         <Button
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
-          onClick={() => island.clearNotice(notice.id)}
+          onClick={() => {
+            island.clearNotice(notice.id)
+            notice.onDismiss?.()
+          }}
         >
           <XIcon />
         </Button>

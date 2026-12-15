@@ -164,3 +164,79 @@ pub fn cloud_open_portal() -> Result<(), String> {
 pub fn summary_folder_exists(path: String) -> bool {
     !path.is_empty() && std::path::Path::new(&path).is_dir()
 }
+
+/// A file name that stays inside the folder: no separators, no dots-only name.
+fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+}
+
+/// Write a sermon summary into the folder Settings holds, so the window needs
+/// no wider file access. A name that is already taken by an earlier sermon
+/// goes to `alt` instead, unless `overwrite` says this sermon owns the file.
+/// Returns the path it wrote.
+#[tauri::command]
+pub fn summary_write_file(
+    folder: String,
+    name: String,
+    alt: String,
+    text: String,
+    overwrite: bool,
+) -> Result<String, String> {
+    let dir = std::path::Path::new(&folder);
+    if !dir.is_dir() {
+        return Err("The folder is not there.".into());
+    }
+    if !plain_file_name(&name) || !plain_file_name(&alt) {
+        return Err("The file name is not valid.".into());
+    }
+    let mut path = dir.join(&name);
+    if !overwrite && path.exists() {
+        path = dir.join(&alt);
+    }
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Open a saved summary in the program the computer uses for it.
+#[tauri::command]
+pub fn summary_open_file(path: String) -> Result<(), String> {
+    let file = std::path::Path::new(&path);
+    // Only summaries, so the window can't open a program through this.
+    if file.extension().and_then(|e| e.to_str()) != Some("md") {
+        return Err("Only a saved summary opens here.".into());
+    }
+    if !file.is_file() {
+        return Err("The file is not there.".into());
+    }
+    open::that_detached(&path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod summary_file_tests {
+    use super::*;
+
+    #[test]
+    fn names_stay_in_the_folder() {
+        assert!(plain_file_name("Sermon summary 2026-12-15.md"));
+        assert!(!plain_file_name("../x.md"));
+        assert!(!plain_file_name("a\\b.md"));
+        assert!(!plain_file_name(".."));
+        assert!(!plain_file_name(""));
+    }
+
+    #[test]
+    fn a_taken_name_goes_to_the_alternative() {
+        let dir = std::env::temp_dir().join(format!("hark-summary-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let first = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "one".into(), false).unwrap();
+        let second = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "two".into(), false).unwrap();
+        let again = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "three".into(), true).unwrap();
+        assert!(first.ends_with("a.md") && second.ends_with("b.md") && again.ends_with("a.md"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "three");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

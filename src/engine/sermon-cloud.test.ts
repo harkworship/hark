@@ -4,7 +4,6 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
 import { accountOf, GRACE, noonOn } from "@/test/cloud-account"
 import { sermon, startSermonLoop } from "./sermon"
@@ -62,6 +61,7 @@ function preaching() {
 }
 
 const summary = () => useSermonSummaryStore.getState()
+const asking = () => island.get().notice?.id === "sermon-sign-in"
 const shown = () => [...island.get().errors, island.get().notice].filter((n) => n !== null)
 
 beforeEach(() => {
@@ -72,7 +72,6 @@ beforeEach(() => {
   cloud.reply = good()
   cloud.error = null
   useCloudStore.setState({ phase: "signedIn", email: "ama@example.org", account: accountOf() })
-  useUiStore.setState({ keyPrompt: null })
   useDetectionStore.setState({ heardAt: {} })
   useSermonSummaryStore.setState({ enabled: false })
   summary().reset()
@@ -164,8 +163,6 @@ describe("what the island says when Hark Cloud says no", () => {
     expect(useCloudStore.getState().phase).toBe("signedOut")
     expect(titles()).toEqual(["Signed out of Hark Cloud"])
     expect(shown()[0]!.action?.label).toBe("Sign in")
-    // The notice asks, so the dialog stays shut.
-    expect(useUiStore.getState().keyPrompt).toBeNull()
     expect(summary().status).toBe("idle")
     shown()[0]!.action!.run()
     expect(cloud.calls).toContain("cloud_sign_in")
@@ -254,7 +251,7 @@ describe("what the island says when Hark Cloud says no", () => {
     ["refused", "wouldn't write this summary"],
     ["bad_request", "had a problem with the summary"],
     ["internal", "had a problem with the summary"],
-  ])("says %s in plain words, offers Retry and keeps the last points", async (kind, words) => {
+  ])("says %s in plain words, offers Try again and keeps the last points", async (kind, words) => {
     cloud.error = fail(kind)
     preaching()
     summary().applyResult("Old.", ["Old."], 1, 1)
@@ -264,7 +261,7 @@ describe("what the island says when Hark Cloud says no", () => {
       title: "Sermon summary isn't updating",
       detail: expect.stringContaining(words),
     })
-    expect(shown()[0]!.action?.label).toBe("Retry")
+    expect(shown()[0]!.action?.label).toBe("Try again")
     expect(summary()).toMatchObject({ status: "error", paragraphs: ["Old."] })
   })
 
@@ -283,14 +280,19 @@ describe("what the island says when Hark Cloud says no", () => {
 describe("while signed out", () => {
   beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, account: null }))
 
-  it("opens the sign-in prompt once when Sermon is turned on, and never calls Hark Cloud", async () => {
+  it("asks to sign in once when Sermon is turned on, and never calls Hark Cloud", async () => {
     sermon.toggle()
-    expect(useUiStore.getState().keyPrompt).toBe("cloud")
+    expect(asking()).toBe(true)
+    expect(island.get().notice).toMatchObject({
+      title: "Sign in for a sermon summary",
+      action: { label: "Sign in", primary: true },
+      alt: { label: "Timer only" },
+    })
 
-    useUiStore.setState({ keyPrompt: null })
+    island.clearNotice("sermon-sign-in")
     preaching()
     await vi.advanceTimersByTimeAsync(60 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(asking()).toBe(false)
     expect(cloud.requests).toHaveLength(0)
     expect(summary().status).not.toBe("updating")
   })
@@ -298,13 +300,13 @@ describe("while signed out", () => {
   it("asks once a sermon when the words arrive with Sermon already on, and again on Try again", async () => {
     preaching()
     await vi.advanceTimersByTimeAsync(4 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBe("cloud")
-    useUiStore.setState({ keyPrompt: null })
+    expect(asking()).toBe(true)
+    island.clearNotice("sermon-sign-in")
     await vi.advanceTimersByTimeAsync(60 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(asking()).toBe(false)
 
     await sermon.refresh()
-    expect(useUiStore.getState().keyPrompt).toBe("cloud")
+    expect(asking()).toBe(true)
     expect(cloud.requests).toHaveLength(0)
   })
 
@@ -312,7 +314,7 @@ describe("while signed out", () => {
     useCloudStore.setState({ phase: "signingIn" })
     preaching()
     await sermon.refresh()
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(asking()).toBe(false)
     expect(cloud.requests).toHaveLength(0)
   })
 })
@@ -331,10 +333,10 @@ describe("with Sermon summaries turned off", () => {
   it("never asks to sign in, signed out, when Sermon goes on or the words arrive", async () => {
     useCloudStore.setState({ phase: "signedOut", email: null, account: null })
     sermon.toggle()
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(asking()).toBe(false)
     preaching()
     await vi.advanceTimersByTimeAsync(60 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(asking()).toBe(false)
     expect(cloud.requests).toHaveLength(0)
   })
 

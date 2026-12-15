@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
-import { ScrollTextIcon } from "lucide-react"
+import { HistoryIcon, ScrollTextIcon } from "lucide-react"
 import { elapsed } from "@/engine/island"
 import { useIsland } from "@/engine/island"
-import { sermon, showSummaryProblem } from "@/engine/sermon"
+import { sermon, showSummaryProblem, useResumeWindow } from "@/engine/sermon"
 import { sermonTimer, useSermonClock } from "@/engine/sermon-timer"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { BUSY_SHOWS_AFTER_MS, summaryChip, type Chip } from "@/lib/summary-chip"
@@ -52,12 +52,21 @@ export function SermonButton() {
   const heard = on && linked && !lost
   const key = useKeyLabel("sermon")
   const aria = useAriaKeys("sermon")
+  // For ten minutes after End the button offers to carry on. The timer is
+  // left out then: it stands still, and the button never changes width.
+  const resume = useResumeWindow()
+  const resuming = !on && resume !== null
+  const Icon = resuming ? HistoryIcon : ScrollTextIcon
   return (
     <button
       type="button"
       aria-pressed={on}
       aria-keyshortcuts={aria}
-      title={`${on ? "End the sermon" : "Start the sermon"} (${key})`}
+      title={
+        resuming
+          ? `Resume the sermon (${resume.minutes} min) (${key})`
+          : `${on ? "End the sermon" : "Start the sermon"} (${key})`
+      }
       data-slot="sermon-button"
       data-hearing={heard ? "" : undefined}
       onClick={() => sermon.toggle()}
@@ -67,9 +76,9 @@ export function SermonButton() {
         on && (heard ? "border-action text-action" : "border-text text-text"),
       )}
     >
-      <ScrollTextIcon aria-hidden className="size-4.5 shrink-0" />
-      Sermon
-      <SermonTime />
+      <Icon aria-hidden className="size-4.5 shrink-0" />
+      {resuming ? "Resume sermon" : "Sermon"}
+      {!resuming && <SermonTime />}
     </button>
   )
 }

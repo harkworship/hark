@@ -51,7 +51,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(()
 const segment = (text: string) => useTranscriptStore.getState().addSegment({ text } as never)
 const store = () => useSermonSummaryStore.getState()
 const failed = () => island.get().errors.find((n) => n.id === "sermon-summary-failed")
-const offered = () => island.get().notice?.title === "Sermon summary misses the end"
+const offered = () => island.get().notice?.title === "Sermon summary is a draft"
 let stop: () => void
 
 beforeEach(async () => {
@@ -111,11 +111,11 @@ describe("the last rewrite when Hark Cloud is busy", () => {
   it("holds the save offer back while it waits", async () => {
     await stopAndGetBusy()
     expect(island.get().notice?.title).not.toBe("Sermon summary is ready")
-    expect(island.get().notice?.title).not.toBe("Sermon summary misses the end")
+    expect(island.get().notice?.title).not.toBe("Sermon summary is a draft")
     await vi.advanceTimersByTimeAsync(5_100)
   })
 
-  it("is tried only once: a second busy keeps the last version and offers Retry", async () => {
+  it("is tried only once: a second busy keeps the last version and offers Try again", async () => {
     await stopAndGetBusy()
     await vi.advanceTimersByTimeAsync(5_100)
     expect(cloud.sent).toBe(2)
@@ -124,7 +124,7 @@ describe("the last rewrite when Hark Cloud is busy", () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(cloud.sent).toBe(2)
     expect(store().paragraphs).toEqual(["Grace."])
-    expect(failed()?.action?.label).toBe("Retry")
+    expect(failed()?.action?.label).toBe("Try again")
   })
 
   it("still gets its own retry when a rewrite sent before the stop comes back busy", async () => {

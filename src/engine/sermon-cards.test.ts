@@ -1,0 +1,376 @@
+// @vitest-environment jsdom
+import { createElement, act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useCloudStore } from "@/stores/cloud-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useTranscriptStore } from "@/stores/transcript-store"
+import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
+import { freeAccount } from "@/test/cloud-account"
+import { island } from "./island"
+import {
+  LONG_SERMON_MS,
+  OFF_GRACE_MS,
+  resetSermonState,
+  sermon,
+  startSermonLoop,
+  useResumeWindow,
+  WRITE_GIVE_UP_MS,
+} from "./sermon"
+import { transcription } from "./transcription"
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), ask: vi.fn(), open: vi.fn() }))
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
+
+const cloud = vi.hoisted(() => ({
+  sent: 0,
+  /** The next summary call never answers, until `release`. */
+  hold: false,
+  release: () => {},
+  minutesLeft: 30,
+  folderThere: true,
+  writes: [] as { folder: string; name: string; alt: string; overwrite: boolean; text: string }[],
+  opened: [] as string[],
+  startDone: () => {},
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args: Record<string, unknown>) => {
+    if (cmd === "cloud_summarize") {
+      cloud.sent++
+      const answer = () =>
+        Promise.resolve({
+          title: "Grace",
+          points: [`Grace, in full ${cloud.sent}.`],
+          minutes_left: cloud.minutesLeft,
+        })
+      if (!cloud.hold) return answer()
+      cloud.hold = false
+      return new Promise((done) => {
+        cloud.release = () => done(answer())
+      })
+    }
+    if (cmd === "start_transcription")
+      return new Promise<void>((resolve) => {
+        cloud.startDone = resolve
+      })
+    if (cmd === "summary_folder_exists") return Promise.resolve(cloud.folderThere)
+    if (cmd === "summary_write_file") {
+      const w = args as (typeof cloud.writes)[number]
+      cloud.writes.push(w)
+      return Promise.resolve(`${w.folder}/${w.name}`)
+    }
+    if (cmd === "summary_open_file") {
+      cloud.opened.push(args.path as string)
+      return Promise.resolve()
+    }
+    return Promise.resolve()
+  },
+}))
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
+
+const SEC = 1000
+const MIN = 60 * SEC
+/** Enough new words for the rolling summary to want a rewrite. */
+function manyWords() {
+  for (const [i, timestamp] of [0, 10_000, 20_000].entries()) {
+    useTranscriptStore.getState().addSegment({
+      id: `many${i}`,
+      text: "word ".repeat(70),
+      is_final: true,
+      confidence: 1,
+      words: [],
+      timestamp,
+    } as never)
+  }
+}
+const segment = (text: string) => useTranscriptStore.getState().addSegment({ text } as never)
+const notice = () => island.get().notice
+const listening = (on: boolean) =>
+  useTranscriptStore.setState({
+    isTranscribing: on,
+    connectionStatus: on ? "connected" : "disconnected",
+  })
+let stop: () => void
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 15, 18, 5, 0) })
+  resetSermonState()
+  island.reset()
+  cloud.sent = 0
+  cloud.hold = false
+  cloud.minutesLeft = 30
+  cloud.folderThere = true
+  cloud.writes = []
+  cloud.opened = []
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c", account: null })
+  useSettingsStore.setState({ summariesEnabled: true, autoSaveSummaries: false, summaryFolder: "" })
+  useSermonSummaryStore.setState({ enabled: false, earlier: [] })
+  useSermonSummaryStore.getState().reset()
+  useTranscriptStore.setState({
+    segments: [],
+    isTranscribing: false,
+    isStarting: false,
+    connectionStatus: "disconnected",
+  })
+  stop = startSermonLoop()
+  sermon.toggle()
+  cloud.startDone()
+  await vi.advanceTimersByTimeAsync(0)
+  listening(true)
+  segment("grace comes first and then some more words")
+  useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 1, Date.now())
+})
+
+afterEach(async () => {
+  stop()
+  useSermonSummaryStore.setState({ enabled: false })
+  await transcription.stop()
+  vi.useRealTimers()
+})
+
+/** Listening stops, and the last rewrite and its offer have had time to go by. */
+async function endSermon() {
+  listening(false)
+  await vi.advanceTimersByTimeAsync(OFF_GRACE_MS + 2 * SEC)
+}
+
+/** Another stretch of the same sermon: it listens again and says something. */
+async function listenAgain() {
+  listening(true)
+  await vi.advanceTimersByTimeAsync(0)
+  segment("and a few more words after the break")
+}
+
+describe("the wait for the last rewrite", () => {
+  it("shows Writing, then Still writing, and gives up with a draft after two minutes", async () => {
+    cloud.hold = true
+    listening(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.sent).toBe(1)
+    expect(notice()).toMatchObject({ tone: "busy", title: "Writing the sermon summary" })
+
+    await vi.advanceTimersByTimeAsync(40 * SEC)
+    expect(notice()).toMatchObject({ tone: "busy", title: "Still writing the sermon summary" })
+
+    await vi.advanceTimersByTimeAsync(WRITE_GIVE_UP_MS - 40 * SEC - 1)
+    expect(notice()?.title).toBe("Still writing the sermon summary")
+    await vi.advanceTimersByTimeAsync(2)
+    expect(notice()).toMatchObject({
+      tone: "warn",
+      title: "Sermon summary is a draft",
+      detail: "The last few minutes didn't reach Hark Cloud, so the ending is missing.",
+      action: { label: "Save" },
+    })
+  })
+
+  it("gives up in 120 seconds and no later", () => {
+    expect(WRITE_GIVE_UP_MS).toBe(2 * MIN)
+  })
+
+  it("skips the writing card and offers the draft at once when Hark Cloud is out of reach", async () => {
+    useCloudStore.setState({ offline: true })
+    try {
+      listening(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(cloud.sent).toBe(0)
+      expect(notice()?.title).toBe("Sermon summary is a draft")
+    } finally {
+      useCloudStore.setState({ offline: false })
+    }
+  })
+})
+
+describe("saving into the summary folder", () => {
+  beforeEach(() => {
+    useSettingsStore.setState({
+      autoSaveSummaries: true,
+      summaryFolder: "/home/ama/Documents/Sermons",
+    })
+  })
+
+  it("writes the file with no dialog, names it by date and offers Open", async () => {
+    await endSermon()
+    expect(cloud.writes).toHaveLength(1)
+    expect(cloud.writes[0]).toMatchObject({
+      folder: "/home/ama/Documents/Sermons",
+      name: "Sermon summary 2026-12-15.md",
+      overwrite: false,
+    })
+    expect(cloud.writes[0]!.text).toContain("Grace, in full 1.")
+    expect(notice()).toMatchObject({
+      tone: "success",
+      title: "Summary saved in Sermons",
+      detail: "Sermon summary 2026-12-15.md",
+      action: { label: "Open" },
+    })
+    notice()!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.opened).toEqual(["/home/ama/Documents/Sermons/Sermon summary 2026-12-15.md"])
+  })
+
+  it("falls back to the Save offer when the folder is gone", async () => {
+    cloud.folderThere = false
+    await endSermon()
+    expect(cloud.writes).toHaveLength(0)
+    expect(notice()).toMatchObject({ title: "Sermon summary is ready", action: { label: "Save" } })
+  })
+
+  it("keeps the Save offer when auto-save is off", async () => {
+    useSettingsStore.setState({ autoSaveSummaries: false })
+    await endSermon()
+    expect(cloud.writes).toHaveLength(0)
+    expect(notice()?.action?.label).toBe("Save")
+  })
+
+  it("resuming writes over the same file", async () => {
+    await endSermon()
+    await listenAgain()
+    await endSermon()
+    expect(cloud.writes.map((w) => [w.name, w.overwrite])).toEqual([
+      ["Sermon summary 2026-12-15.md", false],
+      ["Sermon summary 2026-12-15.md", true],
+    ])
+  })
+
+  it("adds the start time to a second sermon on the same day", async () => {
+    await endSermon()
+    // Past the resume window, so the next start is a new sermon.
+    await vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS + MIN)
+    listening(true)
+    await vi.advanceTimersByTimeAsync(0)
+    segment("a second service with its own words")
+    useSermonSummaryStore.getState().applyResult("Second.", ["Second."], 1, Date.now())
+    await endSermon()
+    expect(cloud.writes).toHaveLength(2)
+    expect(cloud.writes[1]!.overwrite).toBe(false)
+    expect(cloud.writes[1]!.name).toMatch(/^Sermon summary 2026-12-15 \d\d-\d\d\.md$/)
+  })
+})
+
+describe("the window to resume", () => {
+  let seen: ({ minutes: number } | null)[] = []
+  let unmount = () => {}
+  beforeEach(() => {
+    seen = []
+    const host = document.createElement("div")
+    const root = createRoot(host)
+    function Probe() {
+      seen.push(useResumeWindow())
+      return null
+    }
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    act(() => root.render(createElement(Probe)))
+    unmount = () => act(() => root.unmount())
+  })
+  afterEach(() => unmount())
+  const now = () => seen.at(-1)
+
+  it("opens at the stop with the minutes so far, and closes after ten minutes", async () => {
+    expect(now()).toBeNull()
+    await act(async () => endSermon())
+    expect(now()).toEqual({ minutes: expect.any(Number) })
+    const used = OFF_GRACE_MS + 2 * SEC
+    await act(async () => vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS - used - SEC))
+    expect(now()).not.toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(2 * SEC))
+    expect(now()).toBeNull()
+  })
+
+  it("closes when the End card is closed, and the next start is a new sermon", async () => {
+    await act(async () => endSermon())
+    const card = notice()!
+    expect(card.title).toBe("Sermon summary is ready")
+    expect(now()).not.toBeNull()
+    act(() => {
+      island.clearNotice(card.id)
+      card.onDismiss!()
+    })
+    expect(now()).toBeNull()
+
+    const before = useSermonSummaryStore.getState().generation
+    await act(async () => listenAgain())
+    expect(notice()?.title).not.toBe("Sermon picked up again")
+    expect(useSermonSummaryStore.getState().generation).not.toBe(before)
+  })
+
+  it("a start inside the window picks the sermon up and says so", async () => {
+    await act(async () => endSermon())
+    const before = useSermonSummaryStore.getState().generation
+    await act(async () => listenAgain())
+    expect(now()).toBeNull()
+    expect(useSermonSummaryStore.getState().generation).toBe(before)
+    expect(notice()).toMatchObject({ title: "Sermon picked up again" })
+  })
+})
+
+describe("asking to sign in", () => {
+  beforeEach(() => useCloudStore.setState({ phase: "signedOut", email: null, account: null }))
+
+  it("asks once a sermon, with Sign in as the primary and Timer only beside it", async () => {
+    manyWords()
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    expect(notice()).toMatchObject({
+      title: "Sign in for a sermon summary",
+      action: { label: "Sign in", primary: true },
+      alt: { label: "Timer only" },
+    })
+    island.clearNotice(notice()!.id)
+    await vi.advanceTimersByTimeAsync(3 * MIN)
+    expect(notice()?.title).not.toBe("Sign in for a sermon summary")
+  })
+
+  it("Timer only turns summaries off for good", async () => {
+    manyWords()
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    const card = notice()
+    expect(card?.title).toBe("Sign in for a sermon summary")
+    card!.alt!.run()
+    expect(useSettingsStore.getState().summariesEnabled).toBe(false)
+  })
+})
+
+describe("minutes running low", () => {
+  it("says so once a sermon, however many rewrites follow", async () => {
+    cloud.minutesLeft = 5
+    await sermon.refresh()
+    expect(notice()).toMatchObject({ title: "5 minutes of summaries left this month" })
+    island.clearNotice(notice()!.id)
+
+    segment("more words arrive")
+    await sermon.refresh()
+    expect(cloud.sent).toBe(2)
+    expect(notice()?.title).not.toBe("5 minutes of summaries left this month")
+  })
+
+  it("says for your church on a church plan", async () => {
+    useCloudStore.setState({
+      account: {
+        ...freeAccount(),
+        church: { id: "c1", name: "Grace Chapel", role: "owner" },
+        plan: { kind: "active", period_end: null, renews: true },
+      },
+    })
+    cloud.minutesLeft = 5
+    await sermon.refresh()
+    expect(notice()?.title).toMatch(/^5 minutes of summaries left for your church$/)
+  })
+
+  it("stays quiet with plenty left", async () => {
+    cloud.minutesLeft = 6
+    await sermon.refresh()
+    expect(notice()?.title ?? "").not.toMatch(/left/)
+  })
+})
+
+describe("a long sermon", () => {
+  it("asks at three hours whether the service is over", async () => {
+    await vi.advanceTimersByTimeAsync(LONG_SERMON_MS - SEC)
+    expect(notice()?.title).not.toBe("The sermon has run for 3 hours")
+    await vi.advanceTimersByTimeAsync(2 * SEC)
+    expect(notice()).toMatchObject({
+      title: "The sermon has run for 3 hours",
+      action: { label: "End sermon" },
+    })
+  })
+})

@@ -1804,4 +1804,46 @@ describe("Island Sermon button and summary chip", () => {
     })
     expect(chip()).toBeNull()
   })
+
+  describe("notice buttons", () => {
+    const notice = (extra: object = {}) =>
+      act(
+        () =>
+          void island.notify({
+            tone: "info",
+            title: "Sign in for a sermon summary",
+            detail: "Summaries need a free Hark Cloud account.",
+            action: { label: "Sign in", primary: true, run: vi.fn() },
+            alt: { label: "Timer only", run: vi.fn() },
+            ms: 0,
+            ...extra,
+          }),
+      )
+    const primary = () => button("Sign in")!
+
+    it("draws the primary action as the one Glacier button, with the alt beside it", () => {
+      notice()
+      expect(primary().className).toContain("bg-action")
+      expect(button("Timer only")!.className).not.toContain("bg-action")
+    })
+
+    it("under a heard card shows the title and buttons only, all grey", () => {
+      act(() => island.hear(item("John 3:16", 1, { title: "John 3:16", text: "For God so loved" })))
+      notice()
+      const line = page().querySelector('[data-slot="notice"]')!.textContent
+      expect(line).toContain("Sign in for a sermon summary")
+      expect(line).not.toContain("Summaries need a free Hark Cloud account.")
+      expect(primary().className).not.toContain("bg-action")
+    })
+
+    it("runs onDismiss when the notice is closed with its ×, and not when it is cleared", () => {
+      const onDismiss = vi.fn()
+      notice({ onDismiss })
+      act(() => island.clearNotice(island.get().notice!.id))
+      expect(onDismiss).not.toHaveBeenCalled()
+      notice({ onDismiss })
+      act(() => button("Dismiss")!.click())
+      expect(onDismiss).toHaveBeenCalledOnce()
+    })
+  })
 })
