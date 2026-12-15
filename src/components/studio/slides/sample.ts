@@ -8,6 +8,7 @@
  */
 import { usePresentationStore } from "@/stores/presentation-store"
 import { flattenForDisplay } from "@/lib/flatten-slide"
+import { mediaUrl } from "@/lib/media-ref"
 import type { Slide, SlideElement, SlideGradient } from "@/types/presentation"
 import { colourAt } from "../gradient"
 import {
@@ -74,6 +75,11 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
   // A shape: only its drawn part counts, so a click in an ellipse's corner falls through.
   if (el.type !== "shape" || !(hit instanceof SVGGeometryElement)) return null
   const style = getComputedStyle(hit)
+  // A line is all border, and a shape's border is drawn over its fill.
+  if (el.shape === "line" || onStroke(hit, x, y)) {
+    const stroke = cssColour(style.stroke)
+    if (stroke || el.shape === "line") return stroke
+  }
   if (
     el.fillType === "gradient" &&
     el.fillGradient?.stops.length &&
@@ -83,6 +89,18 @@ function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number,
     return opaque(shapeGradientHex(el.fillGradient, x - r.left, y - r.top, r.width, r.height))
   }
   return cssColour(style.fill) ?? cssColour(style.stroke)
+}
+
+/** Whether (x, y) in the window lands on the border the shape draws. */
+function onStroke(shape: SVGGeometryElement, x: number, y: number): boolean {
+  try {
+    const screen = shape.getScreenCTM()
+    if (!screen || typeof shape.isPointInStroke !== "function") return false
+    const m = screen.inverse()
+    return shape.isPointInStroke({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f })
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -200,7 +218,8 @@ function backgroundHex(bg: Page["background"], page: Element, x: number, y: numb
   }
   if (bg.type === "image" && bg.image) {
     const fit = bg.image.fit === "stretch" ? "fill" : bg.image.fit
-    return pictureHexAt(bg.image.src, r, fit, x, y)
+    // An imported deck names its photo by a path inside its media folder.
+    return pictureHexAt(mediaUrl(bg.image.src), r, fit, x, y)
   }
   if (bg.type === "video") {
     const video = page.querySelector<HTMLVideoElement>("[data-background-video]")

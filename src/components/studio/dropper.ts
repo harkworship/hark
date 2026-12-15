@@ -251,6 +251,12 @@ export function videoHexAt(shown: HTMLVideoElement, x: number, y: number, flip: 
 }
 
 /** Lets go of the video copy, so it stops holding a decoder once picking ends. */
+/** Lets go of the copies Pick from slide read through, once picking ends. */
+export function stopReading() {
+  stopReadingVideo()
+  copies.clear()
+}
+
 export function stopReadingVideo() {
   if (!clip) return
   clip.video.removeAttribute("src")

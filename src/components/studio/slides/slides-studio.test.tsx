@@ -3329,6 +3329,35 @@ describe("colour panel", () => {
     )
   })
 
+  it("opens a saved gradient that has no stops", () => {
+    act(() =>
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#123456",
+        gradient: { type: "linear", angle: 180, stops: [] },
+      }),
+    )
+    act(() => studioUi.openColour("background"))
+    expect(get("button", "Stop 1, 0%")).toBeTruthy()
+    expect(get("button", "Stop 2, 100%")).toBeTruthy()
+  })
+
+  it("keeps an undo made mid-drag when the angle is let go", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    expect(slideBackground().gradient?.angle).toBe(181)
+    act(() => ps().undo())
+    expect(slideBackground().gradient?.angle).toBe(180)
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(180)
+    act(() => ps().redo())
+    expect(slideBackground().gradient?.angle).toBe(181)
+  })
+
   it("moves a stop from its handle with the keyboard", () => {
     act(() => studioUi.openColour("background"))
     click(get("button", "Gradient"))

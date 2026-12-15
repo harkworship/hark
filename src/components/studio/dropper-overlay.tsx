@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { sampleSlideAt as read, stopReadingVideo } from "./dropper"
+import { sampleSlideAt as read, stopReading } from "./dropper"
 
 /** How long a click or the loupe waits for a picture or video copy to load: 30 looks, 100 ms apart. */
 const RETRIES = 30
@@ -68,7 +68,7 @@ export function DropperOverlay({
       cancelAnimationFrame(frame.current)
       window.clearTimeout(looking.current)
       window.clearTimeout(picking.current)
-      stopReadingVideo()
+      stopReading()
     }
   }, [])
 

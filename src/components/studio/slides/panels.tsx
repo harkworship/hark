@@ -55,7 +55,7 @@ import { NumberField, SliderRow, Stepper, SwitchRow, Tile } from "../fields"
 import { ColourPicker, Swatch } from "../colour-picker"
 import { documentColours } from "../colour"
 import { GradientEditor } from "../gradient-editor"
-import { gradientFrom } from "../gradient"
+import { gradientFrom, withStops } from "../gradient"
 import { normalizeDeg } from "../geometry"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, alignItems, transitionName } from "./menus"
@@ -547,7 +547,7 @@ function ColourPanel() {
   else if (target === "stroke" && first?.type === "shape") value = first.stroke
   else return <Helper>Pick an item that has this colour first.</Helper>
 
-  const gradient: SlideGradient | null =
+  const saved: SlideGradient | null =
     target === "background"
       ? bg?.type === "gradient" && bg.gradient
         ? bg.gradient
@@ -555,6 +555,7 @@ function ColourPanel() {
       : target === "fill" && first?.type === "shape" && first.fillType === "gradient"
         ? (first.fillGradient ?? null)
         : null
+  const gradient = saved && withStops(saved, value)
   const canGradient = target === "background" || target === "fill"
 
   const setGradient = (g: SlideGradient, final: boolean) => {

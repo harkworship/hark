@@ -11,6 +11,7 @@ import {
   reverseStops,
   sameGradient,
   setStopColour,
+  withStops,
 } from "./gradient"
 
 const g = (...stops: [string, number][]): SlideGradient => ({
@@ -66,6 +67,35 @@ describe("gradient edits", () => {
     expect(positions(edit.gradient)).toEqual([0, 70, 100])
     expect(edit.gradient.stops.map((s) => s.color)).toEqual(["#333333", "#222222", "#111111"])
     expect(edit.selected).toBe(1)
+  })
+
+  it("reverses a hard edge, where two stops share a position", () => {
+    const edit = reverseStops(
+      g(["#000000", 0], ["#ff0000", 50], ["#0000ff", 50], ["#ffffff", 100]),
+      1,
+    )
+    expect(positions(edit.gradient)).toEqual([0, 50, 50, 100])
+    expect(edit.gradient.stops.map((s) => s.color)).toEqual([
+      "#ffffff",
+      "#0000ff",
+      "#ff0000",
+      "#000000",
+    ])
+    // The red stop is still the one picked.
+    expect(edit.selected).toBe(2)
+  })
+
+  it("gives a saved gradient with too few stops two that draw the same", () => {
+    expect(withStops(g(), "#123456").stops).toEqual([
+      { color: "#123456", position: 0 },
+      { color: "#123456", position: 100 },
+    ])
+    expect(withStops(g(["#abcdef", 40]), "#000000").stops.map((s) => s.color)).toEqual([
+      "#abcdef",
+      "#abcdef",
+    ])
+    const ok = g(["#000000", 0], ["#ffffff", 100])
+    expect(withStops(ok, "#123456")).toBe(ok)
   })
 
   it("changes one stop's colour without moving it", () => {

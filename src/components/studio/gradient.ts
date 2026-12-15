@@ -84,8 +84,25 @@ export function removeStop(g: SlideGradient, index: number): Edit {
 }
 
 export function reverseStops(g: SlideGradient, selected: number): Edit {
-  const stops = g.stops.map((s) => ({ ...s, position: 100 - s.position }))
-  return sorted({ ...g, stops }, selected)
+  // Walked from the end, so stops that share a position swap places too.
+  const stops = g.stops.map((s) => ({ ...s, position: 100 - s.position })).reverse()
+  return sorted({ ...g, stops }, stops.length - 1 - selected)
+}
+
+/**
+ * A gradient with at least two stops, for the editor. A saved file can hold
+ * fewer, which draws as `colour`, so the stops it gains draw the same.
+ */
+export function withStops(g: SlideGradient, colour: string): SlideGradient {
+  if (g.stops.length >= MIN_STOPS) return g
+  const c = g.stops[0]?.color ?? colour
+  return {
+    ...g,
+    stops: [
+      { color: c, position: 0 },
+      { color: c, position: 100 },
+    ],
+  }
 }
 
 /** A linear gradient that starts at `colour` and fades to a darker one, or a lighter one for a near black. */

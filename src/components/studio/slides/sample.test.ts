@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setMediaRoot } from "@/lib/media-ref"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { SlideElement } from "@/types/presentation"
-import { fitPoint } from "../dropper"
+import * as dropper from "../dropper"
 import { sampleSlide } from "./sample"
 import { studioUi } from "./studio-ui"
 
@@ -13,22 +14,24 @@ const box = (left: number, top: number, width: number, height: number) =>
 describe("where a point lands on a picture", () => {
   it("follows cover, contain, position and a flip", () => {
     // A 200 by 100 picture covering a 100 by 100 box loses 50 on each side.
-    expect(fitPoint(200, 100, box(0, 0, 100, 100), "cover", "50% 50%", 0, 0)).toEqual({
+    expect(dropper.fitPoint(200, 100, box(0, 0, 100, 100), "cover", "50% 50%", 0, 0)).toEqual({
       u: 50,
       v: 0,
     })
     // Pushed to the left, the picture's left edge shows.
-    expect(fitPoint(200, 100, box(0, 0, 100, 100), "cover", "0% 50%", 0, 0)).toEqual({
+    expect(dropper.fitPoint(200, 100, box(0, 0, 100, 100), "cover", "0% 50%", 0, 0)).toEqual({
       u: 0,
       v: 0,
     })
     // Contain leaves bars above and below, and they miss the picture.
-    expect(fitPoint(200, 100, box(0, 0, 100, 100), "contain", "50% 50%", 50, 10)).toBeNull()
-    expect(fitPoint(200, 100, box(0, 0, 100, 100), "contain", "50% 50%", 50, 50)).toEqual({
+    expect(dropper.fitPoint(200, 100, box(0, 0, 100, 100), "contain", "50% 50%", 50, 10)).toBeNull()
+    expect(dropper.fitPoint(200, 100, box(0, 0, 100, 100), "contain", "50% 50%", 50, 50)).toEqual({
       u: 100,
       v: 50,
     })
-    expect(fitPoint(100, 100, box(0, 0, 100, 100), "fill", "", 10, 20, { x: true })).toEqual({
+    expect(
+      dropper.fitPoint(100, 100, box(0, 0, 100, 100), "fill", "", 10, 20, { x: true }),
+    ).toEqual({
       u: 90,
       v: 20,
     })
@@ -204,6 +207,64 @@ describe("reading the Slides page", () => {
     elementsFromPoint = () => [...looks().slice(2), under.run, under.wrap, page]
     expect(sampleSlide(5, 5)).toBe("#abcdef")
     expect(trial.style.pointerEvents).toBe("none")
+  })
+
+  const lineOrBox = (shape: "rect" | "line", style: string, onBorder: boolean) => {
+    show([{ id: "s1", type: "shape", shape, rotation: 0, fillType: "solid" } as SlideElement])
+    const wrap = document.createElement("div")
+    wrap.dataset.eid = "s1"
+    const drawn = document.createElementNS(SVG, shape) as SVGGeometryElement
+    drawn.setAttribute("style", style)
+    Object.assign(drawn, {
+      getScreenCTM: () => ({ inverse: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) }),
+      isPointInStroke: () => onBorder,
+    })
+    wrap.appendChild(drawn)
+    page.appendChild(wrap)
+    elementsFromPoint = () => [drawn, wrap, page]
+  }
+
+  it("reads a shape's border where the border is drawn, and its fill inside", () => {
+    lineOrBox("rect", "fill: rgb(255, 0, 0); stroke: rgb(0, 0, 255)", true)
+    expect(sampleSlide(5, 5)).toBe("#0000ff")
+    page.replaceChildren()
+    lineOrBox("rect", "fill: rgb(255, 0, 0); stroke: rgb(0, 0, 255)", false)
+    expect(sampleSlide(5, 5)).toBe("#ff0000")
+  })
+
+  it("reads a line by its colour, not the black SVG fills it with", () => {
+    lineOrBox("line", "fill: rgb(0, 0, 0); stroke: rgb(0, 200, 0)", false)
+    expect(sampleSlide(5, 5)).toBe("#00c800")
+  })
+
+  it("reads an imported deck's background photo from its media folder", () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {
+      convertFileSrc: (p: string) => `asset://localhost/${p}`,
+    })
+    setMediaRoot("/data/hark")
+    const read = vi.spyOn(dropper, "pictureHexAt").mockReturnValue("#445566")
+    usePresentationStore.setState({
+      draft: {
+        slides: [
+          {
+            id: "a",
+            background: {
+              type: "image",
+              color: "#000000",
+              image: { src: "deck-media/0123456789abcdef.png", fit: "cover" },
+            },
+            elements: [],
+          },
+        ],
+        master: { background: { type: "solid", color: "#000000" }, elements: [] },
+      },
+      masterMode: false,
+      activeSlideId: "a",
+    } as never)
+    expect(sampleSlide(5, 5)).toBe("#445566")
+    expect(read.mock.calls[0][0]).not.toBe("deck-media/0123456789abcdef.png")
+    expect(read.mock.calls[0][0]).toContain("/data/hark/deck-media/0123456789abcdef.png")
+    read.mockRestore()
   })
 
   it("falls back to the background where nothing is drawn", () => {

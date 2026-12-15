@@ -21,7 +21,7 @@ import { Chip, Helper, Section, SidePanel } from "../shell"
 import { SliderRow, SwitchRow } from "../fields"
 import { ColourPicker, Swatch } from "../colour-picker"
 import { GradientEditor } from "../gradient-editor"
-import { gradientFrom } from "../gradient"
+import { gradientFrom, withStops } from "../gradient"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { BUNDLED_FONTS, fontKind, type FontInfo } from "./fonts"
 import { EffectThumb } from "./thumb"
@@ -473,7 +473,8 @@ function AdjustPanel() {
 function ColourPanel() {
   const bg = useBroadcastStore((s) => s.draftTheme?.background)
   if (!bg) return null
-  const gradient = bg.type === "gradient" && bg.gradient ? editorGradient(bg.gradient) : null
+  const gradient =
+    bg.type === "gradient" && bg.gradient ? withStops(editorGradient(bg.gradient), bg.color) : null
   const picture = bg.type === "image" || bg.type === "video"
   return (
     <SidePanel title="Background" onClose={close}>

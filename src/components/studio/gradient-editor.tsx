@@ -26,6 +26,7 @@ import {
   moveStop,
   removeStop,
   reverseStops,
+  sameGradient,
   setStopColour,
   type Edit,
 } from "./gradient"
@@ -51,21 +52,27 @@ export function GradientEditor({
   // The angle slider has no end callback, so its last value waits for the release.
   // A drag can also end with no release, when the window loses focus mid-drag.
   // Ending it then keeps a stale angle from landing on top of later edits.
+  // An undo in the middle of a drag takes its edit away, so the release then
+  // ends the step on what's there now instead of putting the edit back.
   const angleEdit = useRef<SlideGradient | null>(null)
-  const latest = useRef(onChange)
+  const latest = useRef({ onChange, value })
   useEffect(() => {
-    latest.current = onChange
+    latest.current = { onChange, value }
   })
-  const endAngle = useCallback(() => {
+  const endAngle = useCallback((closing = false) => {
     const g = angleEdit.current
     angleEdit.current = null
-    if (g) latest.current(g, true)
+    if (!g) return
+    const { onChange, value } = latest.current
+    if (sameGradient(g, value)) onChange(g, true)
+    else if (!closing) onChange(value, true)
   }, [])
   useEffect(() => {
-    window.addEventListener("blur", endAngle)
+    const blur = () => endAngle()
+    window.addEventListener("blur", blur)
     return () => {
-      window.removeEventListener("blur", endAngle)
-      endAngle()
+      window.removeEventListener("blur", blur)
+      endAngle(true)
     }
   }, [endAngle])
 
@@ -213,10 +220,10 @@ export function GradientEditor({
       </Section>
       {value.type === "linear" && (
         <div
-          onPointerUp={endAngle}
-          onPointerCancel={endAngle}
-          onLostPointerCapture={endAngle}
-          onKeyUp={endAngle}
+          onPointerUp={() => endAngle()}
+          onPointerCancel={() => endAngle()}
+          onLostPointerCapture={() => endAngle()}
+          onKeyUp={() => endAngle()}
         >
           <SliderRow
             label="Angle"
