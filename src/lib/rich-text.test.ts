@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import {
+  cssFamily,
   flattenParagraphs,
   plainToParagraphs,
   hasRichText,
@@ -122,5 +123,16 @@ describe("rich-text helpers", () => {
       fontSize: 72,
       fontStyle: "italic",
     })
+  })
+})
+
+describe("cssFamily", () => {
+  it("quotes a name CSS can't take bare and leaves the rest alone", () => {
+    expect(cssFamily("Source Serif 4 Variable")).toBe('"Source Serif 4 Variable"')
+    expect(cssFamily("Source Serif 4 Variable", "'")).toBe("'Source Serif 4 Variable'")
+    expect(cssFamily("Arial")).toBe("Arial")
+    expect(cssFamily("Barlow Condensed")).toBe("Barlow Condensed")
+    expect(cssFamily('"Inter", sans-serif')).toBe('"Inter", sans-serif')
+    expect(cssFamily("")).toBe("")
   })
 })
