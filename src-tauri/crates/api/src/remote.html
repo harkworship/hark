@@ -2,115 +2,879 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <title>Hark remote</title>
 <style>
-  :root { --bg: #000; --card: #161616; --text: #fff; --dim: #a3a3a3; --action: #38d6ff; --live: #ff3b30; }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
-    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-  header { display: flex; align-items: center; justify-content: space-between; }
-  h1 { font-size: 20px; margin: 0; }
-  #air { font-size: 14px; color: var(--dim); }
-  #air.on { color: var(--live); font-weight: 600; }
-  #now { background: var(--card); border-radius: 22px; padding: 16px; min-height: 72px; }
-  #now small { display: block; color: var(--dim); font-size: 13px; }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  button { font: inherit; font-weight: 600; border: 0; border-radius: 22px; padding: 22px 12px;
-    background: var(--card); color: var(--text); touch-action: manipulation; }
-  button.go { background: var(--action); color: #000; }
-  button:active { opacity: .7; }
-  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  #msg { color: var(--dim); font-size: 13px; min-height: 18px; }
+:root{--bg:#000;--card:#0b0b0b;--raise:#161616;--line:#2a2a2a;--text:#fff;--dim:#9a9a9a;--glacier:#38d6ff;--red:#ff3b30;--amber:#ffb020;--ink:#0b0b0b;--r:22px;
+--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--serif:Georgia,"Times New Roman",serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 var(--sans);overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#root{height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom);max-width:560px;margin:0 auto}
+h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em;text-align:center}
+.sub{color:var(--dim);text-align:center;margin:8px 0 0}
+.logo{display:block;margin:0 auto 12px;width:76px;height:76px}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--raise);border-radius:999px;padding:8px 16px;font-size:15px;max-width:100%}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--glacier);flex:none}
+.chip.off i{background:#666}
+.chip.mono{font:13px var(--mono);color:#aaa}
+.center{text-align:center;padding-top:14px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;border-radius:999px;border:1.5px solid #3a3a3a;background:var(--raise);font-weight:700;font-size:17px;padding:0 16px;width:100%}
+.btn.go{background:var(--glacier);border-color:var(--glacier);color:var(--ink)}
+.btn.sel{background:#fff;border-color:#fff;color:var(--ink)}
+.btn.out{background:none}
+.btn.sm{min-height:48px;font-size:16px}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.busy{opacity:.6;pointer-events:none}
+.link{color:var(--dim);min-height:48px;padding:0 16px;font-size:16px}
+/* code entry */
+.code{position:relative;display:flex;justify-content:center;gap:8px;margin:26px 0 0}
+.code b{width:46px;height:62px;border:1.5px solid var(--line);background:var(--raise);border-radius:12px;display:flex;align-items:center;justify-content:center;font:600 32px var(--mono)}
+.code b:nth-child(3){margin-right:20px}
+.code b.cur{border-color:var(--glacier)}
+.code.bad b{border-color:var(--amber)}
+.code input{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;border:0;background:none}
+.warn{margin:16px 0 0;border:1px solid #5a4210;background:#1e1606;color:var(--amber);border-radius:12px;padding:12px 14px;display:flex;gap:10px;font-size:15px}
+.warn:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--amber);margin-top:7px;flex:none}
+.foot{margin-top:auto;padding:16px 0 18px;text-align:center}
+.foot p{color:var(--dim);font-size:13px;margin:12px 0 0}
+/* app */
+.top{display:flex;align-items:center;gap:8px;padding:12px 0 8px;min-height:64px}
+.pill{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:0 14px;min-height:40px;font-weight:700;font-size:16px;white-space:nowrap;min-width:0;flex:0 1 auto;overflow:hidden}
+.pill span{overflow:hidden;text-overflow:ellipsis}
+.pill.air{background:var(--red);color:var(--ink)}
+.pill.air:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--ink)}
+.pill.off{border:1.5px solid #3a3a3a;background:var(--raise)}
+.pill.off svg{width:16px;height:16px}
+.meta{margin-left:auto;display:flex;align-items:center;gap:2px;color:var(--dim);font-size:14px;flex:none}
+.meta>span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.meta svg{width:16px;height:16px}
+.meta .dot{width:7px;height:7px;border-radius:50%;background:var(--glacier)}
+.menu{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--dim);border-radius:50%}
+.pop{position:absolute;right:16px;top:60px;background:var(--raise);border:1px solid #333;border-radius:16px;padding:6px;z-index:5;width:min(300px,calc(100vw - 32px))}
+.pop .who{padding:10px 14px 0;font-weight:700;font-size:16px}
+.pop .why{margin:2px 0 6px;padding:0 14px 8px;color:var(--dim);font-size:14px;border-bottom:1px solid #2a2a2a}
+.pop button{display:block;width:100%;text-align:left;padding:0 14px;min-height:48px;border-radius:10px;font-size:16px}
+.pop button:hover{background:#222}
+.scroll{flex:1;overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:12px;padding-bottom:8px;-webkit-overflow-scrolling:touch}
+.scroll.grey{opacity:.45}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;flex:none}
+.card.grow{flex:1 0 auto;display:flex;flex-direction:column}
+.card .hd{display:flex;align-items:center;gap:8px;font-size:14px;color:#ddd}
+.card .hd em{margin-left:auto;font:normal 13px var(--mono);color:var(--dim)}
+.card .hd i{width:8px;height:8px;border-radius:50%;background:var(--red)}
+.card .hd .hold{width:10px;height:10px;border:1.5px solid #aaa;border-radius:2px;background:none}
+.card h2{margin:10px 0 6px;font-size:26px;line-height:1.15;letter-spacing:-.01em}
+.card h3{margin:6px 0 2px;font-size:19px;letter-spacing:-.01em}
+.card .tx{font-family:var(--serif);font-size:21px;line-height:1.45;margin:0;color:#eee;overflow-wrap:anywhere}
+.card.dim .tx,.card.dim h2{color:#8a8a8a}
+.card.small .tx{font-size:16px;color:#bbb;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card.next{background:none}
+.card.next .hd{color:var(--dim)}
+.card.msg{display:flex;align-items:center;gap:12px;border-radius:22px;background:var(--raise);border:0}
+.card.msg small{display:block;color:#ccc;font-size:13px}
+.card.msg b{font-size:22px;letter-spacing:-.01em}
+.seg{display:flex;gap:6px;margin-top:auto;padding-top:14px}
+.seg i{flex:1;height:4px;border-radius:2px;background:#2d2d2d}
+.seg i.on{background:#fff}
+.heard{background:#08222a;border-color:var(--glacier)}
+.heard .hd{color:var(--glacier)}
+.heard .tx{font-size:17px;color:#d6e8ee;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.heard .acts{display:flex;gap:10px;margin-top:12px}
+.heard .acts .btn{flex:1}
+.heard .acts .link{flex:none;color:#fff;min-width:96px;padding:0 8px}
+.empty{color:var(--dim);margin:6px 0 0;font-size:15px}
+.nav{display:flex;gap:12px;padding-top:6px}
+.nav .btn{min-height:68px;font-size:20px}
+.nav .p{flex:35}
+.nav .n{flex:65}
+.row2{display:flex;gap:12px;margin-top:12px}
+.row2 .btn{flex:1}
+.hint{text-align:center;font-size:14px;margin:8px 0 0}
+.note{position:relative;margin:0 0 8px;border-radius:12px;padding:10px 14px;font-size:15px;background:#1e1606;color:var(--amber);border:1px solid #5a4210;flex:none}
+.note.calm{background:var(--raise);color:#ddd;border-color:var(--line)}
+.dock{padding:12px 0 12px;flex:none}
+.sched{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;margin-top:10px;padding:0 16px;background:var(--raise);border-radius:18px;font-weight:600}
+.sched em{margin-left:auto;font:normal 13px var(--mono);color:var(--dim);white-space:nowrap}
+.docks{display:flex;gap:12px;margin-top:10px}
+.docks .sched{width:auto;margin:0;flex:1.6 1 0;min-width:0;overflow:hidden}
+.docks .sched.find{flex:1 1 0;justify-content:center}
+.back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:8}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:0 auto;max-height:82dvh;background:#0d0d0d;border:1px solid #2a2a2a;border-bottom:0;border-radius:28px 28px 0 0;z-index:9;display:flex;flex-direction:column;padding:10px 12px env(safe-area-inset-bottom)}
+.grab{width:44px;height:5px;border-radius:3px;background:#444;margin:0 auto 10px}
+.sheet header{display:flex;align-items:flex-start;gap:8px;padding:0 6px 8px}
+.sheet header div{flex:1}
+.sheet h2{margin:0;font-size:20px}
+.sheet header p{margin:2px 0 0;color:var(--dim);font-size:14px}
+.sheet header button{width:48px;height:48px;border-radius:50%;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none}
+.list{overflow-y:auto;padding:0 0 10px}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:60px;padding:6px 10px;border-radius:14px;border:2px solid transparent}
+.item:disabled{opacity:.45}
+.item.prev{border-color:#fff}
+.item .ic{width:40px;height:40px;border-radius:10px;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none;color:#ccc}
+.item .t{flex:1;min-width:0}
+.item b{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item small{display:block;color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:13px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.tag.air:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--red)}
+.big{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:10px;color:var(--dim)}
+.big b{color:#fff;font-size:20px}
+/* search sheet */
+.sheet.find{height:82dvh;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.find .list{flex:1;min-height:0;overscroll-behavior:contain}
+.frow{display:flex;gap:10px;align-items:center;margin:0 0 12px}
+.field{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:56px;padding:0 8px 0 16px;background:#121212;border:1.5px solid var(--line);border-radius:20px;color:var(--dim)}
+.field:focus-within{border-color:#fff;box-shadow:0 0 0 1px #fff}
+.field input{flex:1;min-width:0;height:52px;padding:0;border:0;background:none;color:#fff;font:18px var(--sans);outline:none;-webkit-appearance:none;appearance:none}
+.field input::placeholder{color:#8a8a8a}
+.field input::-webkit-search-cancel-button{display:none}
+.field .clr{width:40px;height:40px;border-radius:50%;background:var(--raise);display:flex;align-items:center;justify-content:center;flex:none;color:#ddd}
+.field .clr[hidden]{display:none}
+.frow .x2{display:none;width:48px;height:48px;border-radius:50%;border:1.5px solid #333;background:var(--raise);align-items:center;justify-content:center;flex:none}
+.tabs{display:flex;background:var(--raise);border-radius:999px;padding:4px;margin:0 0 12px;flex:none}
+.tabs button{flex:1;min-height:48px;border-radius:999px;font-weight:700;font-size:17px;color:var(--dim)}
+.tabs button[aria-selected=true]{background:#f4f4f4;color:var(--ink)}
+.lab{color:var(--dim);font-size:14px;margin:4px 6px 6px}
+.fmsg{font-size:18px;line-height:1.4;color:#ddd;margin:14px 6px}
+.list.wait{opacity:.6}
+.fail{border:1px solid #5a4210;background:var(--raise);border-radius:18px;padding:14px 16px}
+.fail b{display:flex;gap:10px;align-items:center;color:var(--amber);font-size:18px}
+.fail p{margin:4px 0 12px 30px;font-size:18px}
+.fail .btn{display:inline-flex;width:auto;min-height:48px;margin-left:30px;background:#222;border-color:#222}
+.vc{display:block;width:100%;text-align:left;background:var(--raise);border:2px solid var(--line);border-radius:18px;padding:12px 14px}
+.vc.prev{border-color:#fff}
+.vc .ic{width:40px;height:40px;border-radius:10px;background:#222;display:flex;align-items:center;justify-content:center;flex:none;color:#ccc}
+.vc .top2{display:flex;align-items:center;gap:12px}
+.vc .tx{font-family:var(--serif);font-size:20px;line-height:1.45;margin:10px 0 0;color:#eee}
+.vc:disabled{opacity:.45}
+.sheet.tight{padding-top:8px}
+.sheet.tight .grab{margin-bottom:6px}
+.sheet.tight header,.sheet.tight .lab{display:none}
+.sheet.tight .frow .x2{display:flex}
+.sheet.tight .field{min-height:52px}
+@media (max-width:400px){.docks .sched{gap:8px;padding:0 12px}.docks .sched:not(.find)>svg:last-child{display:none}}
+/* live picture */
+.pic{position:relative;margin-top:12px;aspect-ratio:16/9;border-radius:14px;overflow:hidden;background:#000;border:2px solid #333}
+.pic img{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+.pic.air{border-color:var(--red)}
+.pic.stale img{opacity:.6}
+.pic.stale.air{border-color:#5c1f1b}
+.pic .tag2{position:absolute;left:8px;top:8px;background:rgba(0,0,0,.7);color:#ddd;border-radius:999px;padding:3px 10px;font-size:13px}
+.pic .mid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.pic .mid span{display:inline-flex;align-items:center;gap:8px;background:rgba(0,0,0,.75);border:1.5px solid #555;border-radius:999px;padding:8px 18px;font-weight:700;font-size:16px}
+.pic .mid svg{width:16px;height:16px}
+.pic .chip{position:absolute;left:8px;top:8px;display:inline-flex;align-items:center;gap:6px;background:rgba(0,0,0,.7);color:#fff;border-radius:999px;padding:4px 12px 4px 9px;font-weight:700;font-size:15px}
+.pic .chip svg{width:16px;height:16px}
+.pic .wd{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px 20px;text-align:center;overflow:hidden}
+.pic .wd b{font-size:20px}
+.pic .wd p{margin:0;color:var(--dim);font-size:15px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.pic .wd em{font-style:normal;display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:14px}
+.pic .wd em.amb{color:var(--amber)}
+.pic .wd svg{width:14px;height:14px}
+.vbar{height:4px;border-radius:2px;background:#2d2d2d;margin-top:12px;overflow:hidden}
+.vbar i{display:block;height:100%;background:#fff;transition:width 1s linear}
+.fs{position:absolute;right:8px;bottom:8px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.65);border:1.5px solid #555;display:flex;align-items:center;justify-content:center;color:#fff}
+.ptitle{margin:12px 0 0;font-size:24px;line-height:1.15;font-weight:800;letter-spacing:-.01em;overflow-wrap:anywhere}
+.pwarn{margin:10px 0 0;display:flex;gap:8px;align-items:flex-start;color:var(--amber);font-size:14px}
+.pwarn:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--amber);margin-top:6px;flex:none}
+.pinfo{margin:10px 0 0;color:var(--dim);font-size:14px}
+.nopic{margin-top:12px;aspect-ratio:16/9;min-height:120px;border:1.5px dashed #3a3a3a;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px;color:var(--dim);padding:12px}
+.nopic svg{width:28px;height:28px}
+.nopic b{color:#fff;font-size:17px}
+.nopic span{font-size:14px}
+.card.dash{border-style:dashed;background:none}
+.pill.amb{border:1.5px solid #5a4210;background:#1e1606;color:var(--amber)}
+.pill.amb:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--amber)}
+/* full screen picture */
+.full{position:fixed;inset:0;z-index:20;background:#000;display:flex;align-items:center;justify-content:center}
+.full .pic{margin:0;width:min(calc(100vw - 208px),calc((100dvh - 24px)*16/9));max-height:calc(100dvh - 24px)}
+.full .side{position:absolute;top:0;bottom:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:max(14px,env(safe-area-inset-top)) 8px max(14px,env(safe-area-inset-bottom));width:104px}
+.full .side.l{left:0}.full .side.r{right:0}
+.full .rb{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;color:#ddd}
+.full .rb i{width:56px;height:56px;border-radius:50%;background:var(--raise);border:1.5px solid #3a3a3a;display:flex;align-items:center;justify-content:center;color:#fff;font-style:normal}
+.full .rb:disabled{opacity:.4}
+.full .where{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px;color:#ddd;text-align:center;white-space:nowrap}
+.full .where em{font:normal 13px var(--mono);color:var(--dim)}
+.full .where i{width:9px;height:9px;border-radius:50%;background:var(--red)}
+@media (orientation:portrait){.full{flex-direction:column;justify-content:center}.full .pic{width:100%}.full .side{position:static;flex-direction:row;width:100%;padding:18px 20px}.full .side.r{order:2}.full .side.l{order:3}.full .where{order:1}.full .pic{order:0}}
+@media (max-height:480px){.logo{display:none}.nav .btn{min-height:56px}.card h2{font-size:22px}.card .tx{font-size:18px}.top{min-height:52px;padding:6px 0}h1{font-size:26px}}
+@media (max-width:380px){.row2 .btn{font-size:16px;padding:0 10px;gap:6px}}
+@media (max-width:340px){.code b{width:40px;height:56px}.code b:nth-child(3){margin-right:12px}.pill{font-size:14px;padding:0 10px}}
+@media (prefers-reduced-motion:no-preference){.btn,.scroll{transition:opacity .2s,background-color .2s,border-color .2s}}
 </style>
 </head>
 <body>
-<header><h1>Hark</h1><span id="air">Connecting</span></header>
-<div id="now"><small>On screen</small><span id="verse">Nothing yet</span></div>
-<div class="row">
-  <button data-c="prev">Previous</button>
-  <button data-c="next" class="go">Next</button>
-</div>
-<div class="row">
-  <button data-c="hide">Clear screen</button>
-  <button data-c="show">Show</button>
-</div>
-<div id="msg" role="status"></div>
+<div id="root"></div>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
 <script>
-  const air = document.getElementById("air")
-  const verse = document.getElementById("verse")
-  const msg = document.getElementById("msg")
-  // The link in Hark's QR code carries a key after the #, which the browser
-  // never sends to the server. Hark only takes requests that send it in the
-  // X-Hark-Key header. The page keeps it for this tab and takes it out of the
-  // address, so it is not left in history or in a link shared from here.
-  const linked = new URLSearchParams(location.hash.slice(1)).get("key")
-  if (linked) {
-    try {
-      sessionStorage.setItem("hark-key", linked)
-    } catch {}
-    history.replaceState(null, "", location.pathname)
+"use strict";
+(function(){
+var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,picEv:null,fresh:false};
+var DELAYS=[1000,2000,5000,10000];
+var NO_ANSWER="No answer from Hark. Check the screen before you try again.";
+var NO_PAIR="Hark didn't answer. Check the phone's connection and try again.";
+
+/* storage */
+function roleOf(v){return v==="preacher"||v==="operator"?v:null}
+function load(){try{var o=JSON.parse(localStorage.getItem("hark-remote")||"null");if(o&&typeof o.key==="string"&&o.key){S.key=o.key;S.host=o.host||null;S.role=roleOf(o.role)}}catch(e){}}
+function save(){try{if(S.key)localStorage.setItem("hark-remote",JSON.stringify({key:S.key,host:S.host,role:S.role}));else localStorage.removeItem("hark-remote")}catch(e){}}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function say(t){liveEl.textContent="";setTimeout(function(){liveEl.textContent=t},30)}
+
+/* icons */
+var P={book:'<path d="M12 6v13M12 6c-2-1.5-5-2-8-1.5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5v-13C17 4 14 4.500 12 6z"/>',
+screen:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+note:'<path d="M9 18V5l11-2v13"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>',
+img:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="M21 16l-5-5-9 9"/>',
+timer:'<circle cx="12" cy="13.500" r="7.500"/><path d="M12 9v5M9.500 2.500h5"/>',
+list:'<path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/>',
+eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/>',
+sq:'<rect x="4" y="4" width="16" height="16" rx="2"/>',
+l:'<path d="M15 18l-6-6 6-6"/>',r:'<path d="M9 6l6 6-6 6"/>',up:'<path d="M6 15l6-6 6 6"/>',down:'<path d="M6 9l6 6 6-6"/>',
+full:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',play:'<path d="M7 4.5v15l12-7.5z"/>',
+dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
+search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',
+warn:'<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>'};
+function ic(n){return '<svg viewBox="0 0 24 24" aria-hidden="true">'+P[n]+'</svg>'}
+var KIND={verse:"book",song:"note",hymn:"note",slide:"screen",media:"img",countdown:"timer",other:"list"};
+var LOGO='<svg class="logo" viewBox="0 0 80 80" aria-hidden="true" style="stroke:none"><g fill="#8a8a8a"><path d="M40 6l10 3-5 24z" fill="#bbb"/><path d="M24 12l6-3 8 24z"/><path d="M12 24l4-4 18 18z" fill="#777"/><path d="M6 38l1-6 24 6z" fill="#666"/><path d="M8 50l-1-5 22 0z" fill="#555"/><path d="M16 62l-3-4 17-10z" fill="#444"/><path d="M30 72l-4-5 10-14z" fill="#333"/></g><path d="M52 40h6v-5h5v5h6v5h-6v14h-5V45h-6z" fill="#38d6ff"/></svg>';
+
+/* ---------- boot ---------- */
+function boot(){
+  load();
+  var h=location.hash.replace(/^#/,"");
+  if(h){var q=new URLSearchParams(h),k=q.get("key");
+    if(k){S.key=k;S.host=q.get("host")||null;S.role=roleOf(q.get("role"));save()}
+    try{history.replaceState(null,"",location.pathname+location.search)}catch(e){}}
+  if(S.key){startStream();route()}else showCode();
+}
+function route(){
+  if(!S.key){showCode();return}
+  S.screen="app";render();wake()
+}
+
+/* ---------- code entry ---------- */
+var C={digits:"",busy:false,err:"",bad:false,until:0,tm:0};
+function showCode(notice){
+  closeFind();stopStream();S.screen="code";S.snap=null;S.sheet=S.menu=false;
+  C.digits="";C.busy=false;C.err=notice||"";C.bad=false;C.until=0;clearInterval(C.tm);
+  root.innerHTML='<div class="center"><span class="chip mono">'+esc(location.host||"hark")+'</span></div>'+
+  '<div style="padding-top:34px">'+LOGO+'<h1>Connect to Hark</h1><p class="sub">Enter the 6-digit code from Hark Settings</p></div>'+
+  '<form id="cf" autocomplete="off"><div class="code" id="cb"><b></b><b></b><b></b><b></b><b></b><b></b>'+
+  '<input id="ci" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="one-time-code" aria-label="6-digit code" aria-describedby="ce"></div>'+
+  '<div id="ce" role="alert"></div>'+
+  '<div class="foot"><button class="btn go" id="cgo" type="submit">Connect</button><p>Codes expire after 5 minutes or when Hark closes.</p></div></form>';
+  var inp=$("#ci");
+  inp.addEventListener("input",function(){var d=inp.value.replace(/\D/g,"").slice(0,6);inp.value=d;C.digits=d;C.err="";C.bad=false;C.until=0;clearInterval(C.tm);paintCode();if(d.length===6)submitCode()});
+  inp.addEventListener("focus",paintCode);inp.addEventListener("blur",paintCode);
+  $("#cf").addEventListener("submit",function(e){e.preventDefault();submitCode()});
+  $("#cb").addEventListener("click",function(){inp.focus()});
+  paintCode();
+  if(!/Android|iPhone|iPad/.test(navigator.userAgent))inp.focus();
+}
+function paintCode(){
+  var b=document.querySelectorAll("#cb b"),i=$("#ci");if(!b.length)return;
+  for(var n=0;n<6;n++){b[n].textContent=C.digits[n]||"";b[n].className=document.activeElement===i&&n===Math.min(C.digits.length,5)?"cur":""}
+  $("#cb").className="code"+(C.bad?" bad":"");
+  var cooling=C.until>Date.now();
+  $("#ce").innerHTML=C.err?'<p class="warn">'+esc(C.err)+'</p>':"";
+  var g=$("#cgo");g.disabled=C.busy||cooling||C.digits.length<6;g.textContent=C.busy?"Connecting…":"Connect";
+}
+/* A phone on a bad connection can wait for ever, so each call has a deadline. */
+function deadline(ms){
+  var c=window.AbortController?new AbortController():null,o={signal:c&&c.signal,late:false,t:null};
+  if(c)o.t=setTimeout(function(){o.late=true;c.abort()},ms);
+  o.done=function(){clearTimeout(o.t)};
+  return o;
+}
+function submitCode(){
+  if(C.busy||C.digits.length<6||C.until>Date.now())return;
+  C.busy=true;C.err="";C.bad=false;paintCode();
+  var dl=deadline(15000);
+  fetch("/api/v1/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:C.digits}),cache:"no-store",signal:dl.signal}).then(function(r){
+    return r.json().catch(function(){return{}}).then(function(j){return{s:r.status,j:j}})
+  }).then(function(x){
+    dl.done();C.busy=false;
+    if(x.s===200&&x.j.key){S.key=x.j.key;S.host=x.j.host||null;S.role=roleOf(x.j.role);save();startStream();route();return}
+    /* 504: the relay heard nothing back from Hark. The code may be fine. */
+    if(x.s===504){C.bad=false;C.err=NO_PAIR;paintCode();return}
+    C.bad=true;
+    if(x.s===401)C.err="That code didn't match, or it has expired. Check Hark Settings for the current code.";
+    else if(x.s===429){tooMany(+x.j.retry_after||60);return}
+    else if(x.s===503)C.err="Hark isn't connected. Check Hark is open with the phone remote on.";
+    else{C.bad=false;C.err="Hark didn't accept that code. Try again."}
+    paintCode();
+  }).catch(function(){dl.done();C.busy=false;C.bad=false;C.err=dl.late?NO_PAIR:"Can't reach Hark. Check this phone's Wi-Fi or data, then try again.";paintCode()});
+}
+function tooMany(sec){
+  C.until=Date.now()+sec*1000;clearInterval(C.tm);
+  function tick(){var left=Math.ceil((C.until-Date.now())/1000);
+    if(left<=0){clearInterval(C.tm);C.err="";C.bad=false;C.until=0}
+    else C.err="Too many tries. Wait "+left+" second"+(left===1?"":"s")+" and try again.";
+    paintCode()}
+  tick();C.tm=setInterval(tick,1000);
+}
+
+/* ---------- stream ---------- */
+function hdrs(extra){var h={"X-Hark-Key":S.key};if(S.role)h["X-Hark-Role"]=S.role;if(S.host)h["X-Hark-Host"]=S.host;if(extra)for(var k in extra)h[k]=extra[k];return h}
+function stopStream(){S.gen++;clearTimeout(S.wd);clearTimeout(S.lostT);if(S.ac){try{S.ac.abort()}catch(e){}S.ac=null}S.ok=false;S.lostAt=0}
+function startStream(){stopStream();if(!S.key)return;S.lostAt=Date.now();S.lostT=setTimeout(function(){if(!S.ok)render()},20100);run(S.gen)}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+async function run(gen){
+  var fails=0;
+  while(gen===S.gen){
+    var ac=new AbortController();S.ac=ac;
+    /* A connect that stalls before any answer, as when Wi-Fi hands over to mobile
+       data, is dropped and tried again rather than left waiting on the browser. */
+    watch(ac,15000);
+    try{
+      var r=await fetch("/api/v1/events",{headers:hdrs({Accept:"text/event-stream"}),signal:ac.signal,cache:"no-store"});
+      if(gen!==S.gen)return;
+      if(r.status===401){lost401();return}
+      if(r.status===403){wrongRole();return}
+      S.away=r.status===503;
+      if(!r.ok||!r.body)throw 0;
+      newStream();
+      var rd=r.body.getReader(),dec=new TextDecoder(),buf="";
+      watch(ac);
+      for(;;){var c=await rd.read();if(c.done||gen!==S.gen)break;watch(ac);buf+=dec.decode(c.value,{stream:true}).replace(/\r\n?/g,"\n");
+        var parts=buf.split("\n\n");buf=parts.pop();
+        for(var i=0;i<parts.length;i++)if(onBlock(parts[i]))fails=0}
+    }catch(e){}
+    clearTimeout(S.wd);
+    if(gen!==S.gen)return;
+    setOk(false);
+    await sleep(DELAYS[Math.min(fails++,3)]);
   }
-  let key = linked || ""
-  if (!key) {
-    try {
-      key = sessionStorage.getItem("hark-key") || ""
-    } catch {}
+}
+function watch(ac,ms){clearTimeout(S.wd);S.wd=setTimeout(function(){try{ac.abort()}catch(e){}},ms||40000)}
+function onBlock(b){
+  var ev="message",data=[];
+  b.split("\n").forEach(function(l){if(!l||l[0]===":")return;var i=l.indexOf(":"),f=i<0?l:l.slice(0,i),v=i<0?"":l.slice(i+1).replace(/^ /,"");
+    if(f==="event")ev=v;else if(f==="data")data.push(v)});
+  if(!data.length)return false;
+  if(ev==="picture")return onPicture(data.join("\n"));
+  if(ev!=="status")return false;
+  var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
+  var old=S.snap,re=roleOf(j.role),q,now=Date.now();S.snap=j;S.vAt=now;S.busy={};setOk(true,true);
+  if(S.fresh||!old||j.screen_rev!==old.screen_rev||j.blanked!==old.blanked)screenChanged();
+  S.fresh=false;
+  for(q in S.reqs)S.busy[S.reqs[q].k]=1;
+  settle();
+  // The server says which view this phone has. A phone that asked for none gets it from its key.
+  if(re&&re!==S.role){leavePicture();S.role=re;save()}else re=null;
+  if(j.heard&&S.hidden.id&&S.hidden.id!==j.heard.id)S.hidden={};
+  if(old&&(old.on_air!==j.on_air||old.blanked!==j.blanked))say(j.blanked?"Screen blanked":j.on_air&&!closed()?"On air":"Off air");
+  if(old&&S.role!=="operator"&&!old.screen_closed!==!j.screen_closed)say(j.screen_closed?"The main screen is closed in Hark":"The main screen is open");
+  if(S.screen==="app")render();
+  if(re)startStream();
+  return true;
+}
+function setOk(v,noRender){
+  var was=S.ok;S.ok=v;
+  if(v){S.lostAt=0;clearTimeout(S.lostT)}
+  else if(!S.lostAt){S.lostAt=Date.now();clearTimeout(S.lostT);S.lostT=setTimeout(function(){if(!S.ok)render()},20100)}
+  if(was!==v){say(v?"Connected":"Reconnecting");if(!noRender&&S.screen==="app")render()}
+}
+function lost401(){forget("This phone was disconnected from Hark. Enter a new code.")}
+function wrongRole(){forget("This phone can't open the view it asked for. Enter a new code from the booth.")}
+function forget(msg){for(var q in S.reqs)clearTimeout(S.reqs[q].t);S.reqs={};leavePicture();S.key=null;S.host=null;S.role=null;save();showCode(msg)}
+
+/* ---------- live picture ---------- */
+/* Only the operator view has one. The server sends a small "picture" event when the
+   picture changes and the phone fetches it then. It never polls.
+   Every JPEG carries the screen_rev it was taken at. The phone shows one only while its
+   status has that screen_rev and the screen isn't blanked, so a picture of the last item,
+   or one from before Blank, never shows as what the room sees now. Until a picture of
+   this screen arrives the words show. Hark takes none behind Blank, waits for a change
+   to draw and always sends the first frame after it (picture.rs). */
+function onPicture(raw){
+  if(S.role!=="operator")return false;
+  var j;try{j=JSON.parse(raw)}catch(e){return false}
+  var was=S.picState;S.picState=j.state==="ok"||j.state==="closed"||j.state==="failed"?j.state:"";
+  S.picEv={seq:+j.seq||0,rev:typeof j.rev==="number"?j.rev:-1};
+  if(S.picState==="ok"){if(was!=="ok")render();wantPicture()}
+  else{dropPicture();if(was!==S.picState){say(S.picState==="closed"?"The main screen is closed in Hark":"No picture from Hark");render()}}
+  return true;
+}
+/* Whether a picture taken at rev shows the screen as it is now. */
+function fits(rev){return !!S.snap&&!S.snap.blanked&&rev===S.snap.screen_rev}
+/* Fetch the newest picture Hark told of, if it is of this screen and not the one shown. */
+function wantPicture(){
+  var e=S.picEv;
+  if(S.role==="operator"&&S.picState==="ok"&&e&&e.seq!==S.picSeq&&fits(e.rev))getPicture(e.seq);
+}
+/* A fetch that fails is tried twice more. Three misses in a row mark the picture as old,
+   counting fetches for newer frames too, since Hark sends no new event while the screen
+   stays the same. */
+function getPicture(seq,tries){
+  if(S.picBusy){S.picWant=seq;return}
+  S.picBusy=true;var gen=S.gen,dl=deadline(10000),got=false,ticket=++S.picTicket;
+  fetch("/api/v1/picture",{headers:hdrs(),cache:"no-store",signal:dl.signal}).then(function(r){
+    if(r.status===401){lost401();return null}
+    if(r.status!==200)return null;
+    var n=+r.headers.get("X-Hark-Picture")||seq,v=r.headers.get("X-Hark-Picture-Rev");
+    return r.blob().then(function(b){return{b:b,n:n,rev:v===null||v===""?-1:+v}})
+  }).then(function(x){
+    dl.done();
+    if(!x||gen!==S.gen||S.role!=="operator"||S.picState!=="ok")return;
+    got=true;
+    if(!fits(x.rev))return;
+    var u=URL.createObjectURL(x.b),im=new Image();
+    im.onload=function(){showPicture(u,x.n,x.rev,ticket)};
+    im.onerror=function(){URL.revokeObjectURL(u);picMissed();picFailed(seq,tries)};
+    im.src=u;
+  }).catch(function(){dl.done()}).then(function(){
+    S.picBusy=false;var w=S.picWant,miss=!got&&gen===S.gen;S.picWant=0;
+    if(miss)picMissed();
+    if(w)wantPicture();
+    else if(miss)picFailed(seq,tries);
+  });
+}
+function picFailed(seq,tries){
+  if(S.role!=="operator"||S.picState!=="ok"||seq===S.picSeq||(tries||0)>=2)return;
+  // Looked at again when the time comes: the screen may have changed or blanked by then.
+  setTimeout(function(){var e=S.picEv;if(e&&e.seq===seq&&seq!==S.picSeq&&!S.picBusy&&S.picState==="ok"&&fits(e.rev))getPicture(seq,(tries||0)+1)},1000);
+}
+function picMissed(){
+  if(S.role!=="operator"||S.picState!=="ok")return;
+  if(++S.picMiss>=3&&!S.picLate){S.picLate=true;render()}
+}
+/* The old picture stays up until the new one has loaded, while both show this screen.
+   Fetches run one at a time but decode on their own, so an older one that finishes
+   decoding last is dropped. */
+function showPicture(u,n,rev,ticket){
+  if(S.role!=="operator"||S.picState!=="ok"||ticket<S.picShown||!fits(rev)){URL.revokeObjectURL(u);return}
+  S.picShown=ticket;
+  S.picSeq=n;S.picMiss=0;var was=S.picLate;S.picLate=false;
+  var old=S.picUrl,img=document.querySelectorAll("img.pimg");
+  S.picUrl=u;S.picAt=Date.now();
+  if(img.length&&old&&!was){for(var i=0;i<img.length;i++)img[i].src=u}else render();
+  if(old)setTimeout(function(){URL.revokeObjectURL(old)},1000);
+}
+/* The screen changed, Blank and unblank included. The picture shows the screen before, so it
+   goes and the words show, and any fetch on its way is dropped. */
+function screenChanged(){
+  if(S.role!=="operator")return;
+  S.picShown=S.picTicket+1;S.picWant=0;
+  dropPicture();
+  wantPicture();
+}
+/* A new stream, after a reconnect or a new pairing. Hark may have restarted, so nothing heard
+   before counts. The status comes first, then the picture Hark has now. */
+function newStream(){S.picEv=null;S.fresh=true;screenChanged()}
+function dropPicture(){if(S.picUrl)URL.revokeObjectURL(S.picUrl);S.picUrl=null;S.picSeq=0;S.picAt=0;S.picLate=false;S.picMiss=0}
+function leavePicture(){dropPicture();S.picState="";S.picEv=null;S.full=false}
+function clock(t){try{return new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}catch(e){return""}}
+
+/* ---------- commands ---------- */
+function note(t,calm){clearTimeout(S.noteT);S.note={t:t,calm:calm};render();S.noteT=setTimeout(function(){S.note=null;render()},6000)}
+/* `fail` takes the reason when the caller shows it itself, as the search sheet does.
+   A 200 only means Hark took the command. What came of it arrives in the next status
+   under the id sent with it, and only then does `after` run or the reason show. */
+function send(cmd,val,after,fail){
+  if(!S.ok)return;
+  var k=cmd+JSON.stringify(val==null?null:val),now=Date.now();
+  if(k===S.lastK&&now-S.lastT<300)return;
+  S.lastK=k;S.lastT=now;
+  S.busy[k]=1;S.note=null;render();
+  var req=Math.random().toString(36).slice(2,12)+Date.now().toString(36);
+  var body={command:cmd,req:req};if(val!==undefined)body.value=val;
+  /* An unblank names the screen this phone showed, so a late one can't bring back
+     something the booth put up and hid meanwhile. */
+  if(cmd==="blank"&&S.snap)body.screen_rev=S.snap.screen_rev;
+  var dl=deadline(10000);
+  fetch("/api/v1/control",{method:"POST",headers:hdrs({"Content-Type":"application/json"}),body:JSON.stringify(body),cache:"no-store",signal:dl.signal}).then(function(r){
+    dl.done();
+    if(r.status===401){lost401();return}
+    if(r.ok){S.reqs[req]={k:k,ok:after,no:tell,t:setTimeout(function(){unheard(req)},10000)};settle();return}
+    if(r.status===403)return r.json().catch(function(){return{}}).then(function(j){
+      if(j&&j.error==="wrong_role"){wrongRole();return}
+      delete S.busy[k];tell("The booth hasn't allowed this from the pulpit.")});
+    delete S.busy[k];
+    /* 504: the relay heard nothing back, so the command may still have run. */
+    tell(r.status===503?"Hark isn't connected. "+AWAY:r.status===504?NO_ANSWER:r.status===400?"Hark didn't understand that. Try again.":"Hark couldn't do that. Try again.")
+  }).catch(function(){dl.done();delete S.busy[k];tell(dl.late?NO_ANSWER:"Couldn't reach Hark. Check this phone's Wi-Fi or data.")});
+  function tell(m){if(fail){render();fail(m)}else note(m)}
+}
+/* Run what each of this phone's commands came to, from the outcomes in the status. */
+function settle(){
+  var o=S.snap&&S.snap.outcomes||[],i,p;
+  for(i=0;i<o.length;i++){
+    p=S.reqs[o[i].req];if(!p)continue;
+    delete S.reqs[o[i].req];clearTimeout(p.t);delete S.busy[p.k];
+    if(o[i].why==null){if(p.ok)p.ok();render()}else p.no(o[i].why);
   }
-  const headers = { "X-Hark-Key": key }
-  const rescan = "Scan the code in Hark's Settings again."
-  function locked() {
-    air.textContent = "Not connected"
-    air.className = ""
-    msg.textContent = rescan
+}
+function unheard(req){
+  var p=S.reqs[req];if(!p)return;
+  delete S.reqs[req];delete S.busy[p.k];
+  p.no(NO_ANSWER);
+}
+function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
+
+/* ---------- views ---------- */
+/* Closed in Hark, by the picture or by the status (preachers get only the status). The room sees nothing then, so no red. */
+function closed(){return S.picState==="closed"||!!(S.snap&&S.snap.screen_closed)}
+function stat(){return !S.ok?(Date.now()-S.lostAt>=20000?"offline":"retry"):"ok"}
+function render(){
+  if(S.screen!=="app")return;
+  var a=document.activeElement,key=a&&a.dataset&&a.dataset.a?a.dataset.a+"|"+(a.dataset.id||""):"",sc=$(".scroll"),top=sc?sc.scrollTop:0;
+  root.innerHTML=S.role==="operator"?operatorView():preacherView();
+  sc=$(".scroll");if(sc)sc.scrollTop=top;
+  if(key){var els=document.querySelectorAll("#root [data-a]");for(var i=0;i<els.length;i++)if(els[i].dataset.a+"|"+(els[i].dataset.id||"")===key&&!els[i].disabled){els[i].focus();break}}
+  paintFind();
+  vtick();
+}
+function topBar(isOp){
+  var s=S.snap||{},pill;
+  // The pill only says the state. What's on screen has its own card, so a long reference can't push the menu off.
+  if(closed())pill='<span class="pill amb">Main screen closed</span>';
+  else if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
+  // Red only while Hark says the room can see it. Out of touch, we only know what was up.
+  else if(s.on_air&&!S.ok)pill='<span class="pill off">Was on air</span>';
+  else if(s.on_air)pill='<span class="pill air">On air</span>';
+  else pill='<span class="pill off">Off air</span>';
+  var meta=isOp?'<span><i class="dot"></i>Operator</span>':(S.wl?'<span>'+ic("sun")+'Screen stays on</span>':"");
+  return '<div class="top">'+pill+'<div class="meta">'+meta+'<button class="menu" data-a="menu" aria-label="Menu" aria-expanded="'+(S.menu?"true":"false")+'">'+ic("dots")+'</button></div></div>'+
+  (S.menu?'<div class="pop" role="menu">'+whoAmI()+'<button role="menuitem" data-a="disc">Disconnect</button></div>':"");
+}
+/* The code sets the view. This says which one this phone has, and how to get the other. */
+function whoAmI(){
+  var r=S.role;if(!r)return"";
+  var me=r==="operator"?"Operator":"Preacher",other=r==="operator"?"Preacher":"Operator";
+  return '<p class="who">'+me+'</p><p class="why">This code opens '+me+' only. For '+other+', ask the booth for '+(other==="Operator"?"an":"a")+' '+other+' code.</p>';
+}
+function banner(){
+  var st=stat(),h="";
+  if(st==="retry")h='<p class="note calm">Reconnecting…</p>';
+  else if(st==="offline")h='<p class="note">'+esc(lostWhy())+'</p>';
+  if(S.note)h+='<p class="note'+(S.note.calm?" calm":"")+'">'+esc(S.note.t)+'</p>';
+  return h;
+}
+function segs(it){
+  var n=it&&it.slide_count,i=it&&it.slide_index;if(!n||n<2||i==null)return"";
+  if(n>12)return'<div class="seg" aria-hidden="true"><i style="flex:none;width:'+(100*(i+1)/n)+'%;background:#fff"></i><i></i></div>';
+  var h='<div class="seg" aria-hidden="true">';for(var k=0;k<n;k++)h+='<i'+(k===i?' class="on"':"")+'></i>';return h+"</div>";
+}
+function slideOf(it){return it&&it.slide_count?"Slide "+((it.slide_index||0)+1)+" of "+it.slide_count:""}
+function btn(cls,act,id,label,dis,icon,cmd,val){
+  var b=cmd?isBusy(cmd,val):0;
+  return '<button class="btn '+cls+(b?" busy":"")+'" data-a="'+act+'"'+(id!=null?' data-id="'+esc(id)+'"':"")+((dis||!S.ok)?" disabled":"")+(b?' aria-busy="true"':"")+'>'+(icon?ic(icon):"")+esc(label)+'</button>';
+}
+function heardCard(isOp){
+  var s=S.snap,h=s.heard;if(!h||S.hidden.id===h.id)return"";
+  var bl=s.blanked;
+  return '<section class="card heard" aria-label="Heard just now"><div class="hd">'+ic("mic")+'Heard just now</div><h3>'+esc(h.title)+'</h3>'+(h.text?'<p class="tx">'+esc(h.text)+'</p>':"")+
+  '<div class="acts">'+(isOp?btn("out sm","pvh",h.id,"Preview",bl,"eye","preview_heard",h.id)+btn("out sm","sh",h.id,"Show",bl,"screen","show_heard",h.id):
+   btn("out sm","sh",h.id,"Show",bl,"screen","show_heard",h.id)+'<button class="link" data-a="nn" data-id="'+esc(h.id)+'">Not now</button>')+'</div></section>';
+}
+function preacherView(){
+  var s=S.snap,h=topBar(false);
+  if(!s)return h+bigWait();
+  var live=s.live,bl=s.blanked,nx=s.next,b="";
+  if(s.stage_message)b+='<section class="card msg" aria-label="From the booth">'+ic("timer")+'<div><small>From the booth</small><b>'+esc(s.stage_message)+'</b></div></section>';
+  b+=live?'<section class="card grow'+(bl?" dim":"")+'" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(S.ok&&!closed()?'<i></i>':"")+'On screen')+'<em>'+esc(slideOf(live))+'</em></div><h2>'+esc(live.title)+'</h2>'+(live.text?'<p class="tx">'+esc(live.text)+'</p>':"")+segs(live)+'</section>':
+    '<section class="card grow"><div class="hd">On screen</div><p class="empty">Nothing on screen.</p></section>';
+  b+=heardCard(false);
+  b+=nx?'<section class="card next small" aria-label="Up next"><div class="hd">Up next</div><h3>'+esc(nx.title)+'</h3>'+(nx.text?'<p class="tx">'+esc(nx.text)+'</p>':"")+'</section>':
+    '<section class="card next small"><div class="hd">Up next</div><p class="empty">'+(live?"This is the last slide of this item.":"Nothing after this.")+'</p></section>';
+  var foot=(bl?'<p class="hint">Next and Previous wait until the booth shows the screen again.</p>':"")+
+   (s.policy&&s.policy.preacher_blank?'<div style="padding-top:8px">'+blankBtn(bl)+'</div>':"")+
+   '<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("go n","next",null,"Next",bl,"r","next")+'</div>';
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>';
+}
+function blankBtn(bl){return btn(bl?"sel sm":"out sm","blank",null,bl?"Show screens":"Blank screen",false,bl?"eye":"sq","blank",!bl)}
+function bigWait(){var st=stat();return '<div class="big"><b>'+(st!=="offline"?"Connecting…":S.away?"Hark isn't connected":"Can't reach Hark")+'</b><span>'+(st!=="offline"?"Waiting for Hark.":S.away?AWAY:"Check this phone's Wi-Fi or data.")+'</span></div>'}
+/* Hark answers 503 when its remote is off, or through the relay when Hark is closed or restarted. A restart needs a new code. */
+var AWAY="Check Hark is open with the phone remote on. If Hark was restarted, ask the booth for a new code.";
+function lostWhy(){return S.away?"Hark isn't connected. "+AWAY:"Can't reach Hark. Check this phone's Wi-Fi or data."}
+/* No red while Hark's main screen is closed: the room can't see it, and the pill says so in amber. */
+function card(label,it,kind,note){
+  if(!it)return '<section class="card small'+(kind==="pv"?" pv dash":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked&&S.ok&&!closed()?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
+}
+/* The On screen card: the picture when there is one, else the words. */
+function liveCard(s){
+  var it=s.live,bl=s.blanked;
+  if(!it)return '<section class="card" aria-label="On screen"><div class="hd">On screen</div><div class="nopic">'+ic("screen")+'<b>Nothing on screen yet</b><span>Put something in Preview, then tap Show.</span></div></section>';
+  if(!(S.picUrl&&S.picState==="ok")||closed()||bl)return card(bl?"On screen · held behind Blank":"On screen",it,"live",closed()?'<p class="pwarn">No picture. The main screen is closed in Hark.</p>':S.picState==="failed"?'<p class="pinfo">Picture didn\'t load. Showing the words instead.</p>':"");
+  var air=s.on_air&&S.ok;
+  return '<section class="card" aria-label="On screen"><div class="hd">'+(air?'<i></i>':"")+'On screen'+count(it)+'</div>'+
+    picBox(air,false,it)+'<h2 class="ptitle">'+esc(it.title)+'</h2>'+segs(it)+vbar(it)+'</section>';
+}
+/* A video's time counts on here between statuses. Hark sends the time again only when it jumps. Out of touch, it stops where Hark was last heard. */
+function vpos(v){var now=S.ok?Date.now():Math.max(S.vAt,S.lostAt||S.vAt),t=v.playing?v.pos+(now-S.vAt)/1000:v.pos;return v.dur>0?Math.min(t,v.dur):t}
+function mmss(t){t=Math.max(0,Math.floor(t));var h=Math.floor(t/3600),m=Math.floor(t/60)%60,x=t%60;return(h?h+":"+(m<10?"0":""):"")+m+":"+(x<10?"0":"")+x}
+function vtime(v){return mmss(vpos(v))+(v.dur>0?" / "+mmss(v.dur):"")}
+function count(it){
+  if(it&&it.video)return '<em class="vt">'+vtime(it.video)+'</em>';
+  return '<em>'+(it&&it.slide_count?((it.slide_index||0)+1)+" / "+it.slide_count:"")+'</em>';
+}
+function vbar(it){var v=it&&it.video;if(!v||!(v.dur>0))return"";return '<div class="vbar" aria-hidden="true"><i class="vb" style="width:'+(100*vpos(v)/v.dur).toFixed(1)+'%"></i></div>'}
+function vtick(){
+  var v=S.role==="operator"&&S.snap&&S.snap.live&&S.snap.live.video;
+  if(v&&v.playing&&!S.vT)S.vT=setInterval(function(){
+    var w=S.snap&&S.snap.live&&S.snap.live.video;if(!w||!w.playing){clearInterval(S.vT);S.vT=0;return}
+    var t=document.querySelectorAll("em.vt"),b=document.querySelectorAll("i.vb"),i;
+    for(i=0;i<t.length;i++)t[i].textContent=vtime(w);
+    if(w.dur>0)for(i=0;i<b.length;i++)b[i].style.width=(100*vpos(w)/w.dur).toFixed(1)+"%";
+  },1000);
+  else if(!(v&&v.playing)&&S.vT){clearInterval(S.vT);S.vT=0}
+}
+function picBox(air,bl,it){
+  var late=stat()!=="ok"||S.picLate;
+  return '<div class="pic'+(air?" air":"")+(bl?" held":"")+(late?" stale":"")+'"><img class="pimg" src="'+S.picUrl+'" alt="'+(bl?"What is held behind Blank":"What the main screen shows now")+'">'+
+    (late&&S.picUrl?'<span class="tag2">Last picture '+esc(clock(S.picAt))+'</span>':it&&it.video&&!bl?'<span class="chip">'+ic("play")+'Video</span>':"")+
+    (bl?'<span class="mid"><span>'+ic("sq")+'Blank</span></span>':"")+
+    '<button class="fs" data-a="full" aria-label="Full screen">'+ic("full")+'</button></div>';
+}
+function wordsBox(air,bl,it){
+  var top=closed()?'<em class="amb">No picture. The main screen is closed in Hark.</em>':bl?'<em>'+ic("sq")+'Held behind Blank</em>':"";
+  return '<div class="pic words'+(air?" air":"")+'"><div class="wd">'+top+(it?'<b>'+esc(it.title)+'</b>'+(it.text?'<p>'+esc(it.text)+'</p>':""):'<p>Nothing on screen.</p>')+'</div></div>';
+}
+function fullView(s){
+  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box;
+  // With no picture of this screen (Blank, closed, or one not come yet) the words show.
+  if(closed()||bl||!S.picUrl||S.picState!=="ok")box=wordsBox(air,bl,it);
+  else box=picBox(air,false,it).replace(/<button class="fs"[^]*?<\/button>/,"");
+  return '<div class="full" role="dialog" aria-modal="true" aria-label="Main screen">'+
+    '<div class="side l"><button class="rb" data-a="fullx"><i>'+ic("x")+'</i>Close</button><button class="rb" data-a="prev"'+(off?" disabled":"")+'><i>'+ic("l")+'</i>Previous</button></div>'+
+    box+
+    '<div class="side r"><div class="where">'+(bl?"Blank":(air?'<i></i>':"")+'On screen')+count(it)+'</div><button class="rb" data-a="next"'+(off?" disabled":"")+'><i>'+ic("r")+'</i>Next</button></div></div>';
+}
+function operatorView(){
+  var s=S.snap,h=topBar(true);
+  if(!s)return h+bigWait();
+  var bl=s.blanked,sc=s.schedule,items=sc&&sc.items||[],b="";
+  b+=heardCard(true);
+  b+=liveCard(s);
+  b+=card("Preview",s.preview,"pv");
+  var foot='<div class="nav">'+btn("out p","prev",null,"Previous",bl,"l","prev")+btn("out n","next",null,"Next",bl,"r","next")+'</div>'+
+   '<div class="row2">'+blankBtn(bl)+btn("go","show",null,"Show",bl||!s.can_show,"screen","show")+'</div>'+
+   (bl?'<p class="hint">Screen is blanked. Tap Show screens to bring it back.</p>':"")+
+   '<div class="docks">'+(items.length?'<button class="sched" data-a="sheet" aria-haspopup="dialog">'+ic("list")+'Schedule<em>'+(sc.index!=null?(sc.index+1)+" of ":"")+items.length+'</em>'+ic(S.sheet?"down":"up")+'</button>':"")+
+   '<button class="sched find" data-a="find" aria-haspopup="dialog">'+ic("search")+'Search</button></div>';
+  return h+banner()+'<div class="scroll'+(S.ok?"":" grey")+'">'+b+'</div><div class="dock">'+foot+'</div>'+(S.sheet&&items.length?sheet(items,bl):"")+(S.full&&s.live?fullView(s):"");
+}
+function sheet(items,bl){
+  var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
+  items.forEach(function(it){
+    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok&&!closed()?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
+    h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(it.kind)+'</small></span>'+tag+'</button>';
+  });
+  return h+'</div></div>';
+}
+
+/* ---------- search ---------- */
+/* The sheet sits outside #root, which render() rebuilds on every status, so the field keeps its focus and the keyboard stays up. */
+var F={open:false,tab:"songs",q:"",qs:"",st:"idle",rows:[],next:[],ver:"",seq:0,tm:0,tapped:[],picks:0,note:"",err:"",items:[],last:""};
+function findHtml(){
+  return '<div class="back" data-a="fx"></div><div class="sheet find" role="dialog" aria-modal="true" aria-label="Search">'+
+  '<div class="grab"></div><header><div><h2>Search</h2><p id="fsub"></p></div><button data-a="fx" aria-label="Close search">'+ic("down")+'</button></header>'+
+  '<div class="frow"><div class="field">'+ic("search")+'<input id="qi" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="80" aria-label="Search">'+
+  '<button class="clr" id="qc" data-a="fclr" aria-label="Clear search" hidden>'+ic("x")+'</button></div>'+
+  '<button class="x2" data-a="fx" aria-label="Close search">'+ic("down")+'</button></div>'+
+  '<div class="tabs" role="tablist"><button role="tab" id="t-songs" data-a="ftab" data-id="songs">Songs</button><button role="tab" id="t-bible" data-a="ftab" data-id="bible">Bible</button></div>'+
+  '<div class="list" id="fr" aria-live="polite"></div></div>';
+}
+function openFind(){
+  if(F.open||S.role!=="operator")return;
+  F.open=true;S.sheet=S.menu=false;F.note="";F.last="";
+  var d=document.createElement("div");d.id="fnd";d.innerHTML=findHtml();document.body.appendChild(d);
+  root.inert=true;
+  var qi=$("#qi");qi.value=F.q;
+  qi.addEventListener("input",function(){
+    F.q=qi.value;F.note="";F.seq++;clearTimeout(F.tm);
+    if(!F.q.trim()){F.st="idle";F.rows=[];F.next=[];paintFind();return}
+    F.tm=setTimeout(runFind,200);paintFind();
+  });
+  qi.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();runFind();qi.blur()}});
+  fit();render();
+  if(F.q.trim())runFind();
+}
+function closeFind(){
+  if(!F.open)return;
+  F.open=false;F.seq++;clearTimeout(F.tm);
+  var d=$("#fnd");if(d)d.remove();
+  root.inert=false;
+  if(S.screen==="app"){render();var q=$('[data-a="find"]');if(q)q.focus()}
+}
+function fit(){
+  var sh=$("#fnd .sheet"),v=window.visualViewport;if(!sh||!v)return;
+  var tight=v.height<480,h=Math.round(v.height*(tight?.97:.82));
+  sh.classList.toggle("tight",tight);
+  sh.style.bottom=Math.max(0,Math.round(window.innerHeight-v.height-v.offsetTop))+"px";
+  sh.style.height=sh.style.maxHeight=h+"px";
+}
+function runFind(){
+  clearTimeout(F.tm);
+  var q=F.q.trim(),n=++F.seq;
+  if(!q){F.st="idle";F.rows=[];F.next=[];paintFind();return}
+  F.st="loading";F.err="";paintFind();
+  var dl=deadline(10000);
+  fetch("/api/v1/search?kind="+F.tab+"&q="+encodeURIComponent(q),{headers:hdrs(),cache:"no-store",signal:dl.signal}).then(function(r){
+    dl.done();
+    if(r.status===401){if(n===F.seq)lost401();return}
+    if(!r.ok)throw r.status;
+    return r.json().then(function(j){
+      if(n!==F.seq)return;
+      F.rows=j.results||[];F.next=j.next||[];F.ver=j.version||"";F.qs=q;F.st=F.rows.length?"ok":"none";paintFind();
+    });
+  }).catch(function(e){
+    dl.done();if(n!==F.seq)return;
+    F.st="failed";
+    F.err=typeof e==="number"?(e===403?"Only the operator view can search.":e===429?"Hark is busy with other searches. Try again.":"Hark couldn't look that up. Try again."):dl.late?"Hark didn't answer. Try again.":"Couldn't reach Hark. Check this phone's Wi-Fi or data.";
+    paintFind();
+  });
+}
+/* What shows with an empty field: what this phone has put in Preview, then today's schedule. Nothing is kept past this visit. */
+function recents(){
+  var out=[],seen={},want=F.tab==="songs"?{song:1,hymn:1}:{verse:1},sc=S.snap&&S.snap.schedule;
+  F.tapped.forEach(function(t){if(want[t.kind]&&!seen[t.title]){seen[t.title]=1;out.push(t)}});
+  (sc&&sc.items||[]).forEach(function(x){if(want[x.kind]&&!seen[x.title]){seen[x.title]=1;out.push({act:"cue_item",id:x.id,kind:x.kind,title:x.title,detail:"In today's schedule"})}});
+  return out.slice(0,6);
+}
+function inPreview(e){
+  var s=S.snap,p=s&&s.preview;if(!p)return false;
+  if(e.act==="cue_item"){var its=s.schedule&&s.schedule.items||[];for(var i=0;i<its.length;i++)if(its[i].id===e.id)return its[i].state==="preview";return false}
+  if(e.kind==="verse"){var t=p.title||"";return p.kind==="verse"&&t.indexOf(e.title)===0&&!/^[\d–-]/.test(t.slice(e.title.length))}
+  if(p.kind!=="song"&&p.kind!=="hymn")return false;
+  return p.song_id?p.song_id===e.id:p.title===e.title;
+}
+function rowOf(e,dis,big){
+  var i=F.items.push(e)-1,pv=inPreview(e),busy=isBusy(e.act,e.id);
+  var tag=pv?'<span class="tag">In Preview</span>':"";
+  if(big&&e.kind==="verse"&&e.text)return '<button class="vc'+(pv?" prev":"")+(busy?" busy":"")+'" data-a="hit" data-id="'+i+'"'+(dis?" disabled":"")+'><span class="top2"><span class="ic">'+ic("book")+'</span><span class="t" style="flex:1;min-width:0"><b style="display:block;font-size:17px">'+esc(e.title)+'</b><small style="color:var(--dim);font-size:13px">'+esc(e.detail)+'</small></span>'+tag+'</span><p class="tx">'+esc(e.text)+'</p></button>';
+  return '<button class="item'+(pv?" prev":"")+(busy?" busy":"")+'" data-a="hit" data-id="'+i+'"'+(dis?" disabled":"")+'><span class="ic">'+ic(e.kind==="verse"?"book":"note")+'</span><span class="t"><b>'+esc(e.title)+'</b><small>'+esc(e.text&&e.kind==="verse"?e.text:e.detail)+'</small></span>'+tag+'</button>';
+}
+function hits(list,act){return list.map(function(h){return{act:act,id:h.id,kind:h.kind,title:h.title,detail:h.detail,text:h.text}})}
+function paintFind(){
+  if(!F.open||S.role!=="operator")return;
+  var bl=!!(S.snap&&S.snap.blanked),dis=bl||!S.ok,songs=F.tab==="songs",h="";
+  F.items=[];
+  if(F.note)h+='<p class="note" role="alert">'+esc(F.note)+'</p>';
+  var typed=!!F.q.trim();
+  if(!typed){
+    var rc=recents();
+    h+=rc.length?'<p class="lab">Recent</p>'+rc.map(function(e){return rowOf(e,dis)}).join(""):
+      '<p class="fmsg">'+(songs?"Type a song title, a hymn number or the first line.":"Type a book, chapter and verse, such as John 3:16.")+'</p>';
+  }else if(F.st==="failed"){
+    h+='<div class="fail" role="alert"><b>'+ic("warn")+'Search didn\'t work.</b><p>'+esc(F.err)+'</p><button class="btn sm" data-a="fretry">Try again</button></div>';
+  }else if(F.st==="none"&&F.qs){
+    h+='<p class="fmsg">'+(songs?"No songs match “"+esc(F.qs)+"”. Check the spelling or try the hymn number.":"No verse matches “"+esc(F.qs)+"”. Try a book, chapter and verse, such as John 3:16.")+'</p>';
+  }else if(!F.rows.length){
+    h+='<p class="fmsg">Searching…</p>';
+  }else if(songs){
+    h+='<p class="lab">'+F.rows.length+(F.rows.length===1?" song":" songs")+'</p>'+hits(F.rows,"cue_song").map(function(e){return rowOf(e,dis)}).join("");
+  }else{
+    h+='<p class="lab">Bible version: '+esc(F.ver||"Bible")+'</p>'+hits(F.rows,"cue_verse").map(function(e){return rowOf(e,dis,true)}).join("");
+    if(F.next.length)h+='<p class="lab" style="margin-top:14px">Next verses</p>'+hits(F.next,"cue_verse").map(function(e){return rowOf(e,dis)}).join("");
   }
-  // Reads can overlap, and an older one can reply last. A reply older than
-  // the last one shown is dropped, so a stale On air or verse does not come
-  // back. Every other reply is shown, even when a newer read is still out.
-  let asked = 0
-  let applied = 0
-  async function status() {
-    const read = ++asked
-    try {
-      const r = await fetch("/api/v1/status", { headers })
-      if (read < applied) return
-      applied = read
-      if (r.status === 401) return locked()
-      const s = await r.json()
-      if (read < applied) return
-      applied = read
-      air.textContent = s.on_air ? "On air" : "Off air"
-      air.className = s.on_air ? "on" : ""
-      verse.textContent = s.live_verse || "Nothing yet"
-      msg.textContent = ""
-    } catch {
-      if (read < applied) return
-      applied = read
-      air.textContent = "Not connected"
-      air.className = ""
-      msg.textContent = "Hark is not answering. Check that remote control is on."
-    }
-  }
-  document.querySelectorAll("button[data-c]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      try {
-        const r = await fetch("/api/v1/control", {
-          method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ command: b.dataset.c }),
-        })
-        if (r.status === 401) return locked()
-        msg.textContent = r.ok ? "" : "Hark could not do that."
-      } catch {
-        msg.textContent = "Hark is not answering."
-      }
-      status()
-    }),
-  )
-  status()
-  setInterval(status, 2000)
+  var qi=$("#qi"),fr=$("#fr");
+  qi.placeholder=songs?"Title, hymn number or first line":"Book, chapter and verse";
+  $("#qc").hidden=!F.q;
+  $("#fsub").textContent=bl?"Items wait while the screen is blanked.":"Tap a result to put it in Preview.";
+  ["songs","bible"].forEach(function(k){$("#t-"+k).setAttribute("aria-selected",F.tab===k?"true":"false")});
+  fr.classList.toggle("wait",F.st==="loading"&&typed&&F.rows.length>0);
+  if(h===F.last)return;
+  F.last=h;
+  var a=document.activeElement,keep=a&&a.dataset&&a.dataset.a==="hit"&&fr.contains(a)?a.dataset.id:null;
+  fr.innerHTML=h;
+  if(keep!==null){var b=fr.querySelector('[data-id="'+keep+'"]');if(b&&!b.disabled)b.focus()}
+}
+function cueHit(i){
+  var e=F.items[i];
+  if(!e||!S.ok||(S.snap&&S.snap.blanked))return;
+  F.note="";var pick=++F.picks;
+  send(e.act,e.id,function(){
+    if(e.act!=="cue_item"){F.tapped=[e].concat(F.tapped.filter(function(t){return t.id!==e.id})).slice(0,5)}
+    if(pick===F.picks)F.note="";
+    say(e.title+" is in Preview");paintFind();
+  },function(m){if(pick===F.picks){F.note=m;paintFind()}});
+}
+function findClick(a,id){
+  if(a==="find"){openFind();return true}
+  if(!F.open)return false;
+  if(a==="fx")closeFind();
+  else if(a==="fclr"){F.q="";F.seq++;clearTimeout(F.tm);F.st="idle";F.rows=[];F.next=[];F.note="";paintFind();$("#qi").value="";$("#qi").focus()}
+  else if(a==="ftab"){if(F.tab!==id){F.tab=id;F.rows=[];F.next=[];F.st="idle";F.note="";F.seq++;clearTimeout(F.tm);if(F.q.trim())runFind();else paintFind()}}
+  else if(a==="fretry")runFind();
+  else if(a==="hit")cueHit(+id);
+  else return false;
+  return true;
+}
+if(window.visualViewport){window.visualViewport.addEventListener("resize",fit);window.visualViewport.addEventListener("scroll",fit)}
+
+/* ---------- events ---------- */
+document.addEventListener("click",function(e){
+  var t=e.target.closest?e.target.closest("[data-a]"):null;
+  if(!t){if(S.menu){S.menu=false;render()}return}
+  var a=t.dataset.a,id=t.dataset.id;
+  if(findClick(a,id))return;
+  if(a==="menu"){S.menu=!S.menu;render();return}
+  if(S.menu){S.menu=false}
+  if(a==="disc"){forget()}
+  else if(a==="show")send("show",S.snap?S.snap.preview_rev:undefined);
+  else if(a==="prev"||a==="next")send(a);
+  else if(a==="blank")send("blank",!(S.snap&&S.snap.blanked));
+  else if(a==="pvh")send("preview_heard",id);
+  else if(a==="sh")send("show_heard",id);
+  else if(a==="nn"){S.hidden={id:id};render()}
+  else if(a==="sheet"){S.sheet=true;render()}
+  else if(a==="sheetx"){S.sheet=false;render();var q=$('[data-a="sheet"]');if(q)q.focus()}
+  else if(a==="cue")send("cue_item",id,function(){S.sheet=false;render()});
+  else if(a==="full")openFull();
+  else if(a==="fullx")closeFull();
+  if(a!=="menu"&&a!=="sheet"&&a!=="cue"&&a!=="prev"&&a!=="next"&&a!=="show"&&a!=="blank"&&a!=="pvh"&&a!=="sh"&&a!=="nn")render();
+});
+document.addEventListener("keydown",function(e){
+  var tg=e.target,tn=tg&&tg.tagName;
+  if(e.key==="Escape"&&F.open){closeFind();return}
+  if(e.key==="Escape"&&S.full){closeFull();return}
+  if(e.key==="Escape"&&(S.sheet||S.menu)){S.sheet=S.menu=false;render();return}
+  if(S.screen!=="app"||!S.snap||!S.ok||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(tn==="INPUT"||tn==="TEXTAREA"||S.sheet||F.open)return;
+  var k=e.key,btnFocus=tn==="BUTTON",bl=S.snap.blanked;
+  if(k==="ArrowRight"||k==="PageDown"||(k===" "&&!btnFocus)){e.preventDefault();if(!bl)send("next")}
+  else if(k==="ArrowLeft"||k==="PageUp"){e.preventDefault();if(!bl)send("prev")}
+  else if((k==="b"||k==="B")&&(S.role==="operator"||(S.snap.policy&&S.snap.policy.preacher_blank))){e.preventDefault();send("blank",!bl)}
+});
+/* Full screen picture: ask the browser for real full screen and landscape, but the overlay works without either (iPhone refuses both). */
+function openFull(){
+  S.full=true;
+  try{var d=document.documentElement;if(d.requestFullscreen)d.requestFullscreen().catch(function(){})}catch(x){}
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock("landscape").catch(function(){})}catch(x){}
+}
+function closeFull(){
+  S.full=false;
+  try{if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock()}catch(x){}
+  try{if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(function(){})}catch(x){}
+}
+document.addEventListener("fullscreenchange",function(){if(!document.fullscreenElement&&S.full){S.full=false;render()}});
+document.addEventListener("visibilitychange",function(){
+  if(document.visibilityState!=="visible")return;
+  if(S.key&&!S.ok&&S.screen!=="code")startStream();
+  wake();
+});
+
+/* wake lock */
+function wake(){
+  if(S.screen!=="app"||S.role!=="preacher"||!navigator.wakeLock||document.visibilityState!=="visible"||S.wl)return;
+  navigator.wakeLock.request("screen").then(function(l){S.wl=l;l.addEventListener("release",function(){S.wl=null;render()});render()}).catch(function(){S.wl=null});
+}
+boot();
+})();
 </script>
 </body>
 </html>

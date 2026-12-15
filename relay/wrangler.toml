@@ -1,0 +1,22 @@
+name = "hark-remote-relay"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+# Hark connects here by default (RELAY_URL in src-tauri/crates/api/src/relay.rs).
+routes = [{ pattern = "remote-hark.jtechinnovations.tech", custom_domain = true }]
+
+# The phone page is imported as a string.
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
+[durable_objects]
+bindings = [
+  { name = "HOST_ROOM", class_name = "HostRoom" },
+  { name = "CODE_DIRECTORY", class_name = "CodeDirectory" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HostRoom", "CodeDirectory"]

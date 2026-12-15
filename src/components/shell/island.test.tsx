@@ -445,7 +445,7 @@ describe("Island", () => {
 
   it("keeps focus in the island when a card closes under it, and swallows the next Enter", async () => {
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       act(() => island.hear(item("John 3:16", 1)))
       const notNow = button("Not now")!
@@ -477,7 +477,7 @@ describe("Island", () => {
 
   it("puts only the first hit on air while Enter is held on Show", async () => {
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       const first = item("John 3:16", 1)
       const second = item("Romans 8:28", 2)
@@ -528,7 +528,7 @@ describe("Island", () => {
     // The card's own timers run here, so the first verse can run out.
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       const first = item("John 3:16", 1)
       const second = item("Romans 8:28", 2)
@@ -678,7 +678,7 @@ describe("Island", () => {
 
   it("acts on a later click after the keymap took a press as Take and the card moved on", async () => {
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       const first = item("John 3:16", 1)
       const second = item("Romans 8:28", 2)
@@ -711,7 +711,7 @@ describe("Island", () => {
 
   it("waits out the Show guard after a dialog closes on a verse that changed under it", async () => {
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       act(() => island.hear(item("John 3:16", 1, { tag: "KJV", text: "For God so loved" })))
       settle()
@@ -941,7 +941,7 @@ describe("Island", () => {
     "gives Enter back to Fix mic when the Settings it opened from the keyboard closes%s",
     async (_, mode) => {
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       // Settings measures the window and its meters. jsdom has neither.
       vi.stubGlobal("matchMedia", () => ({
         matches: false,
@@ -1054,7 +1054,7 @@ describe("Island", () => {
     "gives Enter to the Settings gear when Fix mic left while its Settings was open, closed%s",
     async (_, mode) => {
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       // Settings measures the window and its meters. jsdom has neither.
       vi.stubGlobal("matchMedia", () => ({
         matches: false,
@@ -1188,7 +1188,7 @@ describe("Island", () => {
     let take: ReturnType<typeof vi.spyOn>
     beforeEach(() => {
       stopKeys = startKeymap()
-      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     })
     afterEach(() => {
       stopKeys()

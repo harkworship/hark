@@ -55,7 +55,7 @@ describe("focus after a select or menu closes", () => {
     Element.prototype.hasPointerCapture = () => false
     Element.prototype.releasePointerCapture = () => {}
     document.body.innerHTML = ""
-    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     stopKeys = startKeymap()
     root = createRoot(document.body.appendChild(document.createElement("div")))
     await act(async () =>

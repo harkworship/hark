@@ -896,8 +896,8 @@ function sayNothingToShow(item: ScheduleItem, slides: unknown[]): void {
   })
 }
 
-/** Cue an item's slide into Preview on single click. Nothing airs. */
-function cueItem(scheduled: ScheduleItem, index: number): void {
+/** Cue an item's slide into Preview on single click. Nothing airs. False when it has no such slide. */
+function cueItem(scheduled: ScheduleItem, index: number): boolean {
   const item = currentItem(scheduled)
   const slides = slidesForItem(item, scriptureTheme(), songTheme())
   sayNothingToShow(item, slides)
@@ -911,6 +911,7 @@ function cueItem(scheduled: ScheduleItem, index: number): void {
       slide?.slide ?? null,
       themeKindOf(item),
     )
+  return !!slide
 }
 
 /**
@@ -1366,13 +1367,14 @@ function cueAfterTake(taken: ScheduleItem | null): void {
 
 /**
  * Put Preview on screen and move Preview on. With Preview empty this does
- * nothing, so Take never airs what the operator cleared.
+ * nothing, so Take never airs what the operator cleared. False when nothing
+ * went up.
  */
-function takePreview(): void {
-  if (!hasPreview(useBroadcastStore.getState())) return
+function takePreview(): boolean {
+  if (!hasPreview(useBroadcastStore.getState())) return false
   const s = useScheduleStore.getState()
   if (s.cuedItem) {
-    if (!takeCued(s.cuedItem, s.cuedIndex)) return
+    if (!takeCued(s.cuedItem, s.cuedIndex)) return false
   } else {
     // Nothing was cued from the schedule. Publish whatever Preview holds as
     // a one-off with no live item, so the strip stays empty.
@@ -1380,6 +1382,7 @@ function takePreview(): void {
     useBroadcastStore.getState().take()
   }
   cueAfterTake(s.cuedItem)
+  return true
 }
 
 /** When a Take last moved Preview on to the next row, and Preview's counter then. */
@@ -1397,21 +1400,29 @@ function justMovedOn(): boolean {
 
 export const scheduleActions = {
   /** Cue a Bible verse into Preview. `source` says where it came from, such as the heard card. */
-  cueVerse: (verse: Verse, reference: string, source?: ScheduleSource) =>
-    cueItem(verseItem(verse, reference, source), 0),
+  cueVerse: (verse: Verse, reference: string, source?: ScheduleSource) => {
+    cueItem(verseItem(verse, reference, source), 0)
+  },
   /** Cue a multi-verse passage into Preview (slide 0 of its reflow). */
-  cuePassage: (verses: Verse[], reference: string) => cueItem(passageItem(verses, reference), 0),
+  cuePassage: (verses: Verse[], reference: string) => {
+    cueItem(passageItem(verses, reference), 0)
+  },
   /**
    * Cue a song's stanza into Preview. `opts` carries the bilingual display mode
    * and sibling, so the cued snapshot drives Preview and, on Take, Program
    * through `slidesForItem`. Preview needs no separate override.
    */
-  cueSong: (song: Song, index: number, opts?: CueSongOpts) => cueItem(songItem(song, opts), index),
+  cueSong: (song: Song, index: number, opts?: CueSongOpts) => {
+    cueItem(songItem(song, opts), index)
+  },
   /** Cue an image/video into Preview. */
-  cueMedia: (media: MediaItem) => cueItem(mediaItem(media), 0),
+  cueMedia: (media: MediaItem) => {
+    cueItem(mediaItem(media), 0)
+  },
   /** Cue a presentation's slide into Preview. */
-  cuePresentation: (presentation: Presentation, index: number) =>
-    cueItem(presentationItem(presentation), index),
+  cuePresentation: (presentation: Presentation, index: number) => {
+    cueItem(presentationItem(presentation), index)
+  },
 
   /**
    * Put a verse on screen now, leaving Preview as it is. The heard card's
@@ -1425,13 +1436,17 @@ export const scheduleActions = {
     liveGoto(songItem(song, opts), index)
   },
 
-  /** Single-click a schedule item to cue it into Preview, at its first slide or at `index`. */
-  selectItem: (id: string, index = 0) => {
+  /**
+   * Single-click a schedule item to cue it into Preview, at its first slide or
+   * at `index`. False when Preview got nothing, such as a deck with every
+   * slide hidden.
+   */
+  selectItem: (id: string, index = 0): boolean => {
     const s = useScheduleStore.getState()
     const item = s.items.find((i) => i.id === id)
-    if (!item) return
+    if (!item) return false
     s.setActiveItem(id)
-    cueItem(item, index)
+    return cueItem(item, index)
   },
   /** Double-click a schedule item to cue it and take it live. */
   takeItem: (id: string) => {
@@ -1547,16 +1562,15 @@ export const scheduleActions = {
    * Send the cued item to the live program. It becomes the live item, and
    * Preview moves on to the next schedule item or empties. With Preview
    * empty this does nothing, so Take never airs what the operator cleared.
+   * False when nothing went up.
    */
-  commitLive: () => {
-    if (!justMovedOn()) {
-      takePreview()
-      return
-    }
+  commitLive: (): boolean => {
+    if (!justMovedOn()) return takePreview()
     notify.info("Preview just moved on", {
       id: "take-settle",
       detail: "Check the next item in Preview, then Show it.",
     })
+    return false
   },
 
   /**

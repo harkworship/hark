@@ -32,7 +32,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Summarise the sermon into points you can edit and show as slides. This needs an OpenRouter key.
 - Send output to a second screen, a stage display and NDI at 24, 30 or 60 fps, with or without alpha.
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
-- Take commands from a Stream Deck, TouchOSC or a script over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
+- Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
 Ten translations come bundled: KJV, NIV, ESV, NASB, NKJV, NLT, AMP, Spanish RV, French JND and Portuguese Bíblia Livre. Hymnals include the SDA Hymnal, a Twi SDA hymnal with the Nkekaho supplement, and about 200 public domain hymns.
 
@@ -134,8 +134,9 @@ src-tauri/           Tauri shell and Rust workspace
   crates/bible       SQLite Bible, full-text search, cross references, hymnals
   crates/detection   reference parsing, embeddings search, reading mode, songs
   crates/broadcast   NDI output
-  crates/api         OSC and HTTP remote control
+  crates/api         phone server, relay client, OSC and HTTP remote control
   crates/notes       sermon summaries through OpenRouter
+relay/               Cloudflare Worker that lets phones reach Hark from any network
 data/                setup scripts for Bibles, hymnals, models and embeddings
 documentation/       product and integration docs
 ```

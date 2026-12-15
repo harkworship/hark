@@ -17,6 +17,7 @@ pub mod search;
 pub mod crossref;
 pub mod songs;
 pub mod hymnals;
+pub mod reference;
 pub mod packs;
 
 pub use models::*;
@@ -25,6 +26,7 @@ pub use db::*;
 pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
 pub use songs::{Song, SongPreview, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
+pub use reference::{parse_typed_reference, TypedReference};
 pub use packs::BiblePack;
 
 /// Test fixture helpers, available with the `testing` feature. Integration
@@ -153,6 +155,17 @@ pub mod testing {
         drop(conn);
         let db = BibleDb::open(file.path()).unwrap();
         (db, file)
+    }
+
+    /// Add John `chapter`:`verse` to a translation made by [`bible_with`].
+    pub fn add_john_verse(file: &TempDb, translation: i64, chapter: i32, verse: i32, text: &str) {
+        let conn = Connection::open(file.path()).unwrap();
+        conn.execute(
+            "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) \
+             VALUES (?1, ?2, 43, 'John', 'Joh', ?3, ?4, ?5)",
+            rusqlite::params![translation, translation * 100 + 43, chapter, verse, text],
+        )
+        .unwrap();
     }
 
     /// [`bible_with`] plus the word index, so live word search can find John 3:16.

@@ -46,7 +46,7 @@ describe("operator keys", () => {
 
   beforeEach(() => {
     document.body.innerHTML = ""
-    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
     black = vi.fn<() => void>()
     useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
@@ -914,7 +914,7 @@ describe("show the top of Heard today", () => {
       ),
     )
     showVerse = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
-    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     useBroadcastStore.setState({ isDesignerOpen: false })
     useDetectionStore.getState().clearDetections()
     useDetectionStore.getState().addDetection(heard)
@@ -1142,7 +1142,7 @@ describe("desk keys", () => {
     press(document.body, { key: "Escape", code: "Escape" })
     await new Promise((r) => requestAnimationFrame(r))
     expect(document.activeElement).toBe(document.body)
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     press(document.body, { code: "Space", key: " " })
     expect(take).toHaveBeenCalledTimes(1)
     take.mockRestore()
@@ -1220,7 +1220,7 @@ describe("desk keys", () => {
 
     beforeEach(() => {
       black.mockClear()
-      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
       useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     })

@@ -1937,9 +1937,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "cairo-rs",
  "crossbeam-channel",
  "dotenvy",
  "fontdb",
+ "gdk-pixbuf",
  "hark-api",
  "hark-audio",
  "hark-bible",
@@ -1965,9 +1967,13 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-log",
  "tauri-plugin-store",
+ "thiserror 2.0.18",
  "tokio",
  "tokio-util",
  "uuid",
+ "webkit2gtk",
+ "webview2-com",
+ "windows 0.61.3",
  "zip",
 ]
 
@@ -1976,12 +1982,17 @@ name = "hark-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "fastrand",
+ "futures-util",
  "log",
  "rosc",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]

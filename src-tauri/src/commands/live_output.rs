@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, Monitor};
 const MAIN_LABEL: &str = "main";
 
 /// Tauri window label for the main live output window.
-const LIVE_LABEL: &str = "live-output";
+pub(crate) const LIVE_LABEL: &str = "live-output";
 
 /// Event broadcast to all windows whenever the live content changes.
 const LIVE_CHANGED_EVENT: &str = "live-output-changed";

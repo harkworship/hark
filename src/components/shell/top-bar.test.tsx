@@ -23,6 +23,7 @@ import { startKeymap } from "@/engine/keymap"
 import { outputs } from "@/engine/outputs"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -245,7 +246,7 @@ describe("TopBar", () => {
     async (_, backdrop) => {
       vi.useRealTimers()
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const screens = host.querySelector<HTMLButtonElement>('[title="Screens"]')!
         const enter = () => {
@@ -311,7 +312,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         const key = (k: string) => {
@@ -376,7 +377,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         const key = (k: string) => {
@@ -461,7 +462,7 @@ describe("TopBar", () => {
         },
       )
       const stop = startKeymap()
-      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+      const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         await press(more)
@@ -500,7 +501,7 @@ describe("TopBar", () => {
   it("gives Enter back to More after a menu item picked from the keyboard", async () => {
     vi.useRealTimers()
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
     const key = (k: string) => {
       const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })
@@ -537,7 +538,7 @@ describe("TopBar", () => {
   it("leaves Space to Take after a menu item picked with the mouse", async () => {
     vi.useRealTimers()
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     const item = () =>
       [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
         el.textContent?.startsWith("Switch to"),
@@ -756,5 +757,29 @@ describe("the Blank button", () => {
     } finally {
       act(() => useSettingsStore.setState({ hotkeys: {} }))
     }
+  })
+})
+
+describe("the Remote pill", () => {
+  const pill = () =>
+    [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.title.startsWith("Remote"))
+
+  afterEach(() =>
+    act(() =>
+      useRemoteStore.setState({ servers: SERVERS_OFF, clients: { preacher: 0, operator: 0 } }),
+    ),
+  )
+
+  it("is not there while the phone server is off", () => {
+    expect(pill()).toBeUndefined()
+  })
+
+  it("shows while the phone server runs, with the count of phones, and opens Remote settings", () => {
+    act(() => useRemoteStore.setState({ servers: { ...SERVERS_OFF, running: true } }))
+    expect(pill()!.textContent).toBe("Remote")
+    act(() => useRemoteStore.setState({ clients: { preacher: 1, operator: 2 } }))
+    expect(pill()!.title).toBe("Remote: 3 connected")
+    expect(pill()!.textContent).toBe("Remote3")
+    expect(pill()!.className).not.toContain("red")
   })
 })

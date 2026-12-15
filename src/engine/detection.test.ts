@@ -538,7 +538,7 @@ describe("reading mode in hands-off mode", () => {
   function takes() {
     const live: Array<number | undefined> = []
     const push = () => void live.push(useBibleStore.getState().selectedVerse?.verse)
-    vi.spyOn(scheduleActions, "commitLive").mockImplementation(push)
+    vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => (push(), true))
     vi.spyOn(scheduleActions, "showVerse").mockImplementation(push)
     return live
   }

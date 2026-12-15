@@ -161,7 +161,7 @@ describe("a piece that crashes with focus inside it", () => {
   it("moves focus to Try again, where Space does not Take", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     try {
       const button = piece("transcript").querySelector("button")!
       button.focus()
@@ -279,7 +279,7 @@ describe("DeskView", () => {
 
   it("takes focus out of a field when ⌥N moves to a desk without its piece", () => {
     const stop = startKeymap()
-    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    const take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     const toggleBlack = useBroadcastStore.getState().toggleBlack
     const black = vi.fn<() => void>()
     useBroadcastStore.setState({ toggleBlack: black })
@@ -412,7 +412,7 @@ describe("DeskView", () => {
         bar = createRoot(document.body.appendChild(document.createElement("div")))
         act(() => bar.render(<TopBar />))
         stop = startKeymap()
-        take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+        take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
       })
 
       afterEach(() => {

@@ -109,7 +109,7 @@ describe("desk button dialogs, by keyboard", () => {
   let take: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
-    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => {})
+    take = vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => true)
     stopKeys = startKeymap()
     act(() => root.render(<DeskButton />))
   })

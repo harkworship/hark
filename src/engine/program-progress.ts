@@ -23,7 +23,7 @@ export function setProgress(next: Progress) {
   for (const l of listeners) l()
 }
 
-function subscribe(listener: () => void) {
+export function subscribeProgress(listener: () => void) {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
@@ -46,14 +46,14 @@ export function programEnded(): boolean {
 }
 
 export function useProgramEnded(): boolean {
-  return useSyncExternalStore(subscribe, programEnded)
+  return useSyncExternalStore(subscribeProgress, programEnded)
 }
 
 export function useProgramProgress(): Progress {
-  return useSyncExternalStore(subscribe, getProgress)
+  return useSyncExternalStore(subscribeProgress, getProgress)
 }
 
 /** Just the clip length, which changes rarely, so a tick does not render the caller. */
 export function useProgramDuration(): number {
-  return useSyncExternalStore(subscribe, () => progress.duration)
+  return useSyncExternalStore(subscribeProgress, () => progress.duration)
 }
