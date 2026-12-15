@@ -60,13 +60,16 @@ type Paint = { hex: string; alpha: number } | null | false
 
 /** The colour of one item under the point. */
 function itemPaint(el: SlideElement, node: HTMLElement, hit: Element, x: number, y: number): Paint {
+  // A picture counts only where it's hit itself, not in the corners its frame clips off.
   if (el.type === "image") {
     const img = node.querySelector("img")
-    return img ? seeThrough(imageHexAt(img, x, y, { x: el.flipX, y: el.flipY })) : null
+    return img && hit === img
+      ? seeThrough(imageHexAt(img, x, y, { x: el.flipX, y: el.flipY }))
+      : null
   }
   if (el.type === "video") {
     const video = node.querySelector("video")
-    return video ? seeThrough(videoHexAt(video, x, y)) : null
+    return video && hit === video ? seeThrough(videoHexAt(video, x, y)) : null
   }
   if (el.type === "text") {
     // The run under the point has the colour it was drawn in, rich text included.
@@ -203,6 +206,12 @@ export function sampleSlide(x: number, y: number): Sample {
   return from(0)
 }
 
+/**
+ * The screens show black behind a background photo or video, where it's
+ * see-through and around it when it doesn't fill the page.
+ */
+const onBlack = (s: Sample): Sample => over(s, "#000000") ?? "#000000"
+
 /** The slide background under (x, y). */
 function backgroundHex(bg: Page["background"], page: Element, x: number, y: number): Sample {
   const r = page.getBoundingClientRect()
@@ -219,12 +228,11 @@ function backgroundHex(bg: Page["background"], page: Element, x: number, y: numb
   if (bg.type === "image" && bg.image) {
     const fit = bg.image.fit === "stretch" ? "fill" : bg.image.fit
     // An imported deck names its photo by a path inside its media folder.
-    // The screens show black behind a see-through photo or video.
-    return over(pictureHexAt(mediaUrl(bg.image.src), r, fit, x, y), "#000000")
+    return onBlack(pictureHexAt(mediaUrl(bg.image.src), r, fit, x, y))
   }
   if (bg.type === "video") {
     const video = page.querySelector<HTMLVideoElement>("[data-background-video]")
-    return video && over(videoHexAt(video, x, y), "#000000")
+    return video && onBlack(videoHexAt(video, x, y))
   }
   return null
 }

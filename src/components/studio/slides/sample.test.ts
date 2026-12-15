@@ -301,6 +301,50 @@ describe("reading the Slides page", () => {
     read.mockRestore()
   })
 
+  it("shows black where a background photo is clear", () => {
+    usePresentationStore.setState({
+      draft: {
+        slides: [
+          {
+            id: "a",
+            background: { type: "image", color: "#ff0000", image: { src: "a.png", fit: "cover" } },
+            elements: [
+              { id: "p1", type: "image", rotation: 0, src: "b.png", fit: "cover" } as SlideElement,
+            ],
+          },
+        ],
+        master: { background: { type: "solid", color: "#000000" }, elements: [] },
+      },
+      masterMode: false,
+      activeSlideId: "a",
+    } as never)
+    const wrap = document.createElement("div")
+    wrap.dataset.eid = "p1"
+    const img = document.createElement("img")
+    wrap.appendChild(img)
+    page.appendChild(wrap)
+    elementsFromPoint = () => [img, wrap, page]
+    const back = vi.spyOn(dropper, "pictureHexAt").mockReturnValue(null)
+    const front = vi.spyOn(dropper, "imageHexAt").mockReturnValue("#ffffff80")
+    expect(sampleSlide(5, 5)).toBe("#808080")
+    back.mockRestore()
+    front.mockRestore()
+  })
+
+  it("looks past a photo's frame where the frame clips the photo off", () => {
+    show([{ id: "p1", type: "image", rotation: 0, src: "a.png", fit: "cover" } as SlideElement])
+    const wrap = document.createElement("div")
+    wrap.dataset.eid = "p1"
+    const img = document.createElement("img")
+    wrap.appendChild(img)
+    page.appendChild(wrap)
+    // A round frame's corner: the box is hit, the photo inside it isn't.
+    elementsFromPoint = () => [wrap, page]
+    const read = vi.spyOn(dropper, "imageHexAt").mockReturnValue("#ff0000")
+    expect(sampleSlide(5, 5)).toBe("#123456")
+    read.mockRestore()
+  })
+
   it("falls back to the background where nothing is drawn", () => {
     show([])
     expect(sampleSlide(5, 5)).toBe("#123456")

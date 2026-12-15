@@ -3452,6 +3452,53 @@ describe("colour panel", () => {
     expect(slideBackground()).toEqual(before)
   })
 
+  it("stops a colour square drag at the slide it started on", () => {
+    act(() => studioUi.openColour("background"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!.id
+    const square = get("slider", "Saturation and brightness")
+    square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    square.setPointerCapture = () => {}
+    square.hasPointerCapture = () => true
+    const pointer = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        square.dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 20)
+    pointer("pointermove", 30)
+    const before = structuredClone(ps().draft!.slides.find((s) => s.id === next)!.background)
+    // The operator moves to the next slide with the button still held.
+    act(() => ps().setActiveSlide(next))
+    pointer("pointermove", 60)
+    pointer("pointerup", 60)
+    expect(slideBackground()).toEqual(before)
+  })
+
+  it("gives a drag after a cancelled one its own undo step", () => {
+    act(() => studioUi.openColour("background"))
+    const square = get("slider", "Saturation and brightness")
+    square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    square.setPointerCapture = () => {}
+    const pointer = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        square.dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 20)
+    pointer("pointercancel", 20)
+    const first = slideBackground().color
+    pointer("pointerdown", 60)
+    pointer("pointerup", 60)
+    expect(slideBackground().color).not.toBe(first)
+    act(() => ps().undo())
+    expect(slideBackground().color).toBe(first)
+  })
+
   it("keeps an undo made while dragging a colour", () => {
     act(() => studioUi.openColour("background"))
     const before = structuredClone(slideBackground())

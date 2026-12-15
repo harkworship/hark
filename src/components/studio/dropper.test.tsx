@@ -124,7 +124,7 @@ describe("Pick from slide", () => {
     expect(overlay()!.textContent).toContain("There's no colour to pick there")
 
     press(overlay()!)
-    expect(onChange).toHaveBeenCalledWith("#38d6ff", true)
+    expect(onChange).toHaveBeenCalledWith("#38d6ff", "once")
     expect(overlay()).toBeNull()
   })
 
@@ -146,7 +146,7 @@ describe("Pick from slide", () => {
       act(() => pickButton()!.click())
       expect(open).not.toHaveBeenCalled()
       press(overlay()!)
-      expect(onChange).toHaveBeenCalledWith("#38d6ff", true)
+      expect(onChange).toHaveBeenCalledWith("#38d6ff", "once")
     } finally {
       vi.unstubAllGlobals()
     }
@@ -191,7 +191,7 @@ describe("Pick from slide", () => {
       expect(onChange).not.toHaveBeenCalled()
       sample.mockReturnValue("#00c000")
       act(() => vi.advanceTimersByTime(100))
-      expect(onChange).toHaveBeenCalledWith("#00c000", true)
+      expect(onChange).toHaveBeenCalledWith("#00c000", "once")
       expect(overlay()).toBeNull()
     } finally {
       vi.useRealTimers()

@@ -289,57 +289,20 @@ export function themeColours(t: BroadcastTheme | null): string[] {
 
 /** The undo step the colour drag going on took, if one is. */
 let colourDrag: unknown = null
-/** Removes the release listeners of the drag going on. */
-let stopWatching: (() => void) | null = null
-
-/**
- * End the drag when the pointer is released anywhere, even when the picker
- * closed under it and never made its last call. The capture listener sees the
- * release before any handler can stop it, and clears the flag after the
- * event, so the picker's own last call still counts as part of the drag.
- */
-function endDragOnRelease() {
-  stopWatching?.()
-  const end = () => {
-    stop()
-    setTimeout(() => {
-      colourDrag = null
-    })
-  }
-  const stop = () => {
-    window.removeEventListener("pointerup", end, true)
-    window.removeEventListener("pointercancel", end, true)
-    window.removeEventListener("blur", end)
-    if (stopWatching === stop) stopWatching = null
-  }
-  stopWatching = stop
-  window.addEventListener("pointerup", end, true)
-  window.addEventListener("pointercancel", end, true)
-  // Switching away mid-drag sends no release, so the next edit would join this step.
-  window.addEventListener("blur", end)
-}
 
 /**
  * A change handler for ColourPicker or GradientEditor that takes one undo
- * step per drag, not one per pointer move.
+ * step per drag, not one per pointer move. A drag's end only closes its
+ * step: its value is already on show.
  */
 export function colourEdit<T = string>(apply: (value: T) => void) {
   return (value: T, final: ColourStep) => {
-    // A drag's step is gone once an undo took it or the drag was let go.
+    // A move after an undo took the drag's step starts a new one.
     const open = !!colourDrag && themeUi.get().past.at(-1) === colourDrag
-    if (final === false) {
-      if (!open) {
-        step()
-        endDragOnRelease()
-      }
-      colourDrag = themeUi.get().past.at(-1) ?? null
-    } else {
-      stopWatching?.()
-      colourDrag = null
-      // The end of a drag only finishes its own step. A change on its own takes one.
-      if (final === "end" && !open) return
-      if (final === true) step()
-    }
+    if (final === "end" || final === "once") colourDrag = null
+    if (final === "end") return
+    if (final === "once" || final === "start" || !open) step()
+    if (final !== "once") colourDrag = themeUi.get().past.at(-1) ?? null
     apply(value)
   }
 }

@@ -3,15 +3,7 @@
  * the colour of the stop you picked. `onChange` follows the colour picker's
  * `ColourStep`, so the caller can keep one undo step per gesture.
  */
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react"
+import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
 import { ArrowLeftRightIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -36,55 +28,30 @@ export function GradientEditor({
   value,
   onChange,
   documentColours,
-  scope = "",
 }: {
   value: SlideGradient
   onChange: (g: SlideGradient, final: ColourStep) => void
   documentColours: string[]
-  /** What the editor edits. When it changes, a drag going on stops without writing. */
-  scope?: string
 }) {
   const [picked, setPicked] = useState(0)
   const selected = Math.min(picked, value.stops.length - 1)
   const bar = useRef<HTMLDivElement>(null)
   const handles = useRef<(HTMLButtonElement | null)[]>([])
   // The stop being dragged and the gradient as the drag last left it.
-  const drag = useRef<{ index: number; gradient: SlideGradient; moved: boolean } | null>(null)
-
-  // The angle slider has no end callback, so its last value waits for the release.
-  // A drag can also end with no release, when the window loses focus mid-drag.
-  // Ending it then keeps a stale angle from landing on top of later edits.
-  // A closing editor writes nothing: its edit is already on show. The caller
-  // drops the end of a drag an undo took away.
-  const angleEdit = useRef<SlideGradient | null>(null)
-  const latest = useRef(onChange)
-  useLayoutEffect(() => {
-    latest.current = onChange
-  })
-  // Each drag holds the gradient it started on, which isn't the one now on show.
-  useLayoutEffect(() => {
-    drag.current = null
-    angleEdit.current = null
-  }, [scope])
-  const finish = useCallback((g: SlideGradient) => latest.current(g, "end"), [])
-  const endAngle = useCallback(
-    (closing = false) => {
-      const g = angleEdit.current
-      angleEdit.current = null
-      if (g && !closing) finish(g)
-    },
-    [finish],
-  )
-  useEffect(() => {
-    const blur = () => endAngle()
-    window.addEventListener("blur", blur)
-    return () => {
-      window.removeEventListener("blur", blur)
-      endAngle(true)
-    }
-  }, [endAngle])
+  const drag = useRef<{ index: number; gradient: SlideGradient; started: boolean } | null>(null)
+  // The angle slider sends only values, so its drag starts at the first one
+  // and ends when the pointer or key is let go. A release it never sees, such
+  // as a key let go over another button, leaves it to the next gesture.
+  const angleOn = useRef<SlideGradient | null>(null)
+  const endAngle = () => {
+    const g = angleOn.current
+    angleOn.current = null
+    if (g) onChange(g, "end")
+  }
 
   const apply = (edit: Edit, final: ColourStep) => {
+    // Any other gesture here ends the angle's, so its release can't close the new one.
+    if (final === "start" || final === "once") angleOn.current = null
     setPicked(edit.selected)
     onChange(edit.gradient, final)
   }
@@ -98,7 +65,7 @@ export function GradientEditor({
     const handle = (e.target as HTMLElement).closest<HTMLElement>("[data-stop]")
     let index: number
     let gradient = value
-    let moved = false
+    let started = false
     if (handle) {
       index = Number(handle.dataset.stop)
       setPicked(index)
@@ -106,10 +73,10 @@ export function GradientEditor({
       const edit = addStop(value, positionAt(e.clientX))
       index = edit.selected
       gradient = edit.gradient
-      moved = true
-      apply(edit, false)
+      started = true
+      apply(edit, "start")
     }
-    drag.current = { index, gradient, moved }
+    drag.current = { index, gradient, started }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   const move = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -117,13 +84,13 @@ export function GradientEditor({
     if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return
     const edit = moveStop(d.gradient, d.index, positionAt(e.clientX))
     if (edit.gradient.stops[edit.selected].position === d.gradient.stops[d.index].position) return
-    drag.current = { index: edit.selected, gradient: edit.gradient, moved: true }
-    apply(edit, false)
+    drag.current = { index: edit.selected, gradient: edit.gradient, started: true }
+    apply(edit, d.started ? "move" : "start")
   }
   const up = () => {
     const d = drag.current
     drag.current = null
-    if (d?.moved) finish(d.gradient)
+    if (d?.started) onChange(d.gradient, "end")
   }
 
   const key = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -133,14 +100,14 @@ export function GradientEditor({
       e.stopPropagation()
       const at = value.stops[index].position + (e.key === "ArrowLeft" ? -step : step)
       const edit = moveStop(value, index, at)
-      apply(edit, true)
+      apply(edit, "once")
       queueMicrotask(() => handles.current[edit.selected]?.focus())
     } else if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault()
       e.stopPropagation()
       if (!canRemove(value)) return
       const edit = removeStop(value, index)
-      apply(edit, true)
+      apply(edit, "once")
       queueMicrotask(() => handles.current[edit.selected]?.focus())
     }
   }
@@ -156,7 +123,7 @@ export function GradientEditor({
               key={type}
               on={value.type === type}
               onClick={() => {
-                if (value.type !== type) onChange({ ...value, type }, true)
+                if (value.type !== type) apply({ gradient: { ...value, type }, selected }, "once")
               }}
             >
               {type === "linear" ? "Linear" : "Radial"}
@@ -173,6 +140,7 @@ export function GradientEditor({
             onPointerMove={move}
             onPointerUp={up}
             onPointerCancel={up}
+            onLostPointerCapture={up}
           >
             <div
               aria-hidden
@@ -211,7 +179,7 @@ export function GradientEditor({
             variant="outline"
             size="sm"
             disabled={!canRemove(value)}
-            onClick={() => apply(removeStop(value, selected), true)}
+            onClick={() => apply(removeStop(value, selected), "once")}
           >
             <Trash2Icon />
             Remove stop
@@ -219,7 +187,7 @@ export function GradientEditor({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => apply(reverseStops(value, selected), true)}
+            onClick={() => apply(reverseStops(value, selected), "once")}
           >
             <ArrowLeftRightIcon />
             Reverse
@@ -240,8 +208,9 @@ export function GradientEditor({
             max={360}
             unit="°"
             onChange={(angle) => {
-              angleEdit.current = { ...value, angle }
-              onChange(angleEdit.current, false)
+              const first = !angleOn.current
+              angleOn.current = { ...value, angle }
+              onChange(angleOn.current, first ? "start" : "move")
             }}
           />
         </div>

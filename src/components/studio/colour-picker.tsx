@@ -40,12 +40,12 @@ export function Swatch({
 }
 
 /**
- * How a colour change lands: `false` while a drag goes on, `"end"` for the
- * drag's last call, and `true` for a change on its own, such as a click, a key
- * or a typed hex. A caller keeps one undo step per drag. A drag's end only
- * finishes the step its drag took, so one an undo took away writes nothing.
+ * Where a colour change sits in a gesture. A drag sends `"start"`, then
+ * `"move"`s, then `"end"`. A click, a key or a typed hex is one `"once"`.
+ * A caller takes one undo step per start or once. The end only closes the
+ * drag: its value is already on show, so callers that write live ignore it.
  */
-export type ColourStep = boolean | "end"
+export type ColourStep = "start" | "move" | "end" | "once"
 
 /** `onChange` fires as `ColourStep` says. */
 export function ColourPicker({
@@ -76,7 +76,7 @@ export function ColourPicker({
     setSeen(hex)
     onChange(hex, final)
   }
-  const pick = (c: string) => onChange(c, true)
+  const pick = (c: string) => onChange(c, "once")
 
   return (
     <div>
@@ -174,25 +174,35 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   )
 }
 
-/** Drag on a 2D control. Writes go through `onMove`, the last one is the end. */
+/** Drag on a 2D control. Writes go through `onMove`, from start to end. */
 function useDrag2d(onMove: (fx: number, fy: number, final: ColourStep) => void) {
   const ref = useRef<HTMLDivElement>(null)
+  const active = useRef(false)
   const at = (e: ReactPointerEvent, final: ColourStep) => {
     const r = ref.current!.getBoundingClientRect()
     const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
     const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
     onMove(fx, fy, final)
   }
+  const end = (e: ReactPointerEvent) => {
+    if (!active.current) return
+    active.current = false
+    at(e, "end")
+  }
   return {
     ref,
     onPointerDown: (e: ReactPointerEvent) => {
       e.currentTarget.setPointerCapture(e.pointerId)
-      at(e, false)
+      active.current = true
+      at(e, "start")
     },
     onPointerMove: (e: ReactPointerEvent) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) at(e, false)
+      if (active.current && e.currentTarget.hasPointerCapture(e.pointerId)) at(e, "move")
     },
-    onPointerUp: (e: ReactPointerEvent) => at(e, "end"),
+    onPointerUp: end,
+    // A cancelled drag keeps what it showed last, and the next one starts its own step.
+    onPointerCancel: end,
+    onLostPointerCapture: end,
   }
 }
 
@@ -201,7 +211,7 @@ function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: Colou
   const step = (ds: number, dv: number) =>
     onChange(
       { ...hsv, s: Math.min(1, Math.max(0, hsv.s + ds)), v: Math.min(1, Math.max(0, hsv.v + dv)) },
-      true,
+      "once",
     )
   return (
     <div
@@ -262,7 +272,7 @@ function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: Colou
         if (!d) return
         e.preventDefault()
         e.stopPropagation()
-        onChange({ ...hsv, h: (hsv.h + d * (e.shiftKey ? 15 : 3) + 360) % 360 }, true)
+        onChange({ ...hsv, h: (hsv.h + d * (e.shiftKey ? 15 : 3) + 360) % 360 }, "once")
       }}
       className="relative mt-3 h-4 w-full cursor-pointer touch-none rounded-full outline-none focus-visible:shadow-focus"
       style={{

@@ -593,10 +593,10 @@ function ColourPanel() {
     }
     if (target === "text" && liveText.current) {
       // Typed selections change on release, so a drag doesn't nest spans.
-      if (final && liveText.current.style("color", hex)) return
-      if (!final) return
+      if (final === "start" || final === "move") return
+      if (liveText.current.style("color", hex)) return
       // The drag wrote nothing live, so its end is a change on its own.
-      final = true
+      final = "once"
     }
     const history = step(final)
     if (history === null) return
@@ -614,7 +614,7 @@ function ColourPanel() {
           <Chip
             on={!gradient}
             onClick={() => {
-              if (gradient) onChange(gradient.stops[0].color, true)
+              if (gradient) onChange(gradient.stops[0].color, "once")
             }}
           >
             Solid
@@ -622,22 +622,23 @@ function ColourPanel() {
           <Chip
             on={!!gradient}
             onClick={() => {
-              if (!gradient) setGradient(gradientFrom(value), true)
+              if (!gradient) setGradient(gradientFrom(value), "once")
             }}
           >
             Gradient
           </Chip>
         </div>
       )}
+      {/* A new scope gets new editors, so a drag held on the last one stops there. */}
       {gradient ? (
         <GradientEditor
+          key={scope}
           value={gradient}
           onChange={setGradient}
           documentColours={docColours}
-          scope={scope}
         />
       ) : (
-        <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
+        <ColourPicker key={scope} value={value} onChange={onChange} documentColours={docColours} />
       )}
     </>
   )

@@ -248,7 +248,8 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const stopSampling = setSlideSampler((x, y) =>
         canvasHexAt(canvas, x, y, () => {
           const video = canvas.parentElement?.querySelector<HTMLVideoElement>("[data-theme-video]")
-          return video ? over(videoHexAt(video, x, y), "#000000") : null
+          // Black shows where the video is see-through or doesn't reach.
+          return video ? (over(videoHexAt(video, x, y), "#000000") ?? "#000000") : null
         }),
       )
       const unsubDraft = useBroadcastStore.subscribe((s, prev) => {

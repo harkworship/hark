@@ -543,7 +543,7 @@ describe("Theme Studio", () => {
       expect(isDirty()).toBe(false)
     })
 
-    it("lets go of its release listeners when an angle key comes up", () => {
+    it("takes one undo step for each angle key press", () => {
       act(() =>
         bs().updateDraft({
           background: { ...d().background, type: "solid", color: "#203040", gradient: null },
@@ -552,19 +552,15 @@ describe("Theme Studio", () => {
       click(get("button", "Background"))
       click(get("button", "Make your own"))
       const angle = get("slider", "Angle")
-      const added = vi.spyOn(window, "addEventListener")
-      const removed = vi.spyOn(window, "removeEventListener")
+      const start = themeUi.get().past.length
       for (let i = 0; i < 3; i++) {
+        key(angle, "ArrowRight")
         key(angle, "ArrowRight")
         act(() => {
           angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
         })
       }
-      const ups = (calls: unknown[][]) => calls.filter(([type]) => type === "pointerup").length
-      expect(ups(added.mock.calls)).toBe(3)
-      expect(ups(removed.mock.calls)).toBe(3)
-      added.mockRestore()
-      removed.mockRestore()
+      expect(themeUi.get().past.length).toBe(start + 3)
     })
 
     it("keeps an angle undone mid-drag off the screen when the window loses focus later", async () => {
@@ -591,6 +587,38 @@ describe("Theme Studio", () => {
       })
       expect(d().background).toEqual(before)
       expect(isDirty()).toBe(false)
+    })
+
+    it("keeps a colour drag made after an undone angle when the window loses focus", async () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle0 = d().background.gradient!.angle
+      key(get("slider", "Angle"), "ArrowRight")
+      // Undo is clicked with the key still down, and the key comes up over it.
+      const undoButton = get("button", "Undo")
+      pointer(undoButton, "pointerdown")
+      pointer(undoButton, "pointerup")
+      click(undoButton)
+      await wait(0)
+      act(() => {
+        undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background.gradient!.angle).toBe(angle0)
+      // Then a drag on the stop colour, and the operator switches windows.
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      pointer(square, "pointerdown", { clientX: 20, clientY: 20 })
+      const dragged = structuredClone(d().background)
+      act(() => {
+        window.dispatchEvent(new Event("blur"))
+      })
+      expect(d().background).toEqual(dragged)
+      expect(d().background.gradient!.angle).toBe(angle0)
     })
 
     it("leaves a colour undone mid-drag as it was on release", async () => {
@@ -679,15 +707,9 @@ describe("Theme Studio", () => {
       const under = document.createElement("div")
       under.addEventListener("pointerup", (e) => e.stopPropagation())
       document.body.append(under)
-      const removed = vi.spyOn(window, "removeEventListener")
       pointer(under, "pointerup", { clientX: 60, clientY: 40 })
       under.remove()
       await wait(0)
-      // The release listeners go once they have run.
-      expect(removed.mock.calls.filter(([type]) => /^pointer(up|cancel)$/.test(type))).toHaveLength(
-        2,
-      )
-      removed.mockRestore()
       click(get("button", "Undo"))
       expect(d().background).not.toEqual(held)
       expect(themeUi.get().future).toHaveLength(1)
