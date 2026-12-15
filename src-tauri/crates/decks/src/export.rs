@@ -173,7 +173,7 @@ fn family_names(css: &str) -> impl Iterator<Item = String> + '_ {
         .filter(|f| !f.is_empty() && !is_skipped_family(f))
 }
 
-fn is_skipped_family(name: &str) -> bool {
+pub(crate) fn is_skipped_family(name: &str) -> bool {
     let lower = name.to_lowercase();
     let base = lower.strip_suffix(" variable").unwrap_or(&lower);
     SKIPPED_FAMILIES.contains(&base)

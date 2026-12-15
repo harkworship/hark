@@ -61,6 +61,10 @@ pub fn read_fonts_index(root: &Path) -> Result<Vec<FontEntry>> {
     }
 }
 
+/// Changes to `fonts/index.json` take turns, so two imports at once can't each
+/// read the old list and drop the other's face.
+pub(crate) static FONTS_INDEX_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn write_fonts_index(root: &Path, entries: &[FontEntry]) -> Result<()> {
     let text = serde_json::to_string_pretty(entries)?;
     write_atomic(&fonts_dir(root).join(INDEX_FILE), text.as_bytes())

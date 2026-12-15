@@ -14,9 +14,10 @@ interface DeckFont {
 const added = new Set<string>()
 
 /**
- * Add every font that came with a deck to this window. A FontFace downloads
- * only when some text uses it, so adding them all costs a few objects, not
- * the files. Safe to call again: a face already added is skipped.
+ * Add every font that came with a deck to this window and load it now, so a
+ * slide never reaches the screen in a fallback font and then changes. Faces
+ * are usually a few hundred KB each. Safe to call again: a face already added
+ * is skipped.
  */
 export async function loadDeckFonts(): Promise<void> {
   if (typeof FontFace === "undefined" || typeof document === "undefined") return

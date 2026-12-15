@@ -10,10 +10,11 @@ use serde_json::Value;
 use zip::ZipArchive;
 
 use crate::container::{
-    fonts_dir, is_font_style, is_media_ext, read_fonts_index, stored_ext, write_fonts_index, FontEntry,
+    fonts_dir, is_media_ext, read_fonts_index, stored_ext, write_fonts_index, FontEntry, FONTS_INDEX_LOCK,
     FONT_EXTS, MIMETYPE, READS_UP_TO,
 };
 use crate::error::{DeckError, Result};
+use crate::fonts::is_sane_face;
 use crate::media::{media_dir, put_stream, MEDIA_FOLDER};
 
 const MAX_ENTRIES: usize = 10_000;
@@ -70,7 +71,7 @@ fn classify(name: &str) -> Option<(Kind, &str)> {
     }
 }
 
-fn is_font_head(head: &[u8]) -> bool {
+pub(crate) fn is_font_head(head: &[u8]) -> bool {
     matches!(head, [0, 1, 0, 0] | b"OTTO" | b"ttcf" | b"true")
 }
 
@@ -129,14 +130,11 @@ fn record_fonts(
     if listed.is_empty() {
         return Ok((families, new_fonts));
     }
+    let _turn = FONTS_INDEX_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut index = read_fonts_index(root)?;
     for f in listed {
         let family = f.family.trim();
-        let sane = !family.is_empty()
-            && family.len() <= 128
-            && !family.chars().any(char::is_control)
-            && (1..=1000).contains(&f.weight)
-            && is_font_style(&f.style);
+        let sane = is_sane_face(family, f.weight, &f.style);
         let Some(file) = font_names.get(&f.file).filter(|_| sane) else { continue };
         let entry = FontEntry {
             family: family.to_owned(),
