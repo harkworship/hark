@@ -1307,6 +1307,19 @@ fn lookup_placeholder<T>(
         .or_else(|| map.iter().filter(|((_, idx), _)| idx == &key.1).find_map(|(_, i)| get(i)))
 }
 
+/// The first value `get` finds in the master placeholder of the same type.
+/// Masters match by type only: their index numbers belong to other kinds of
+/// placeholder, such as the date at idx 2.
+fn lookup_master<T>(
+    map: &PhMap,
+    key: &(String, String),
+    get: impl Fn(&PhInfo) -> Option<T>,
+) -> Option<T> {
+    map.get(key)
+        .and_then(&get)
+        .or_else(|| map.iter().filter(|((ty, _), _)| ty == &key.0).find_map(|(_, i)| get(i)))
+}
+
 /// Geometry for a shape. Uses its own `a:xfrm`, then the matching layout or
 /// master placeholder, then a default box.
 fn shape_geometry(
@@ -1321,7 +1334,7 @@ fn shape_geometry(
     }
     if let Some(key) = ph_key(sp) {
         if let Some(b) = lookup_placeholder(layout_ph, &key, |i| i.xfrm)
-            .or_else(|| lookup_placeholder(master_ph, &key, |i| i.xfrm))
+            .or_else(|| lookup_master(master_ph, &key, |i| i.xfrm))
         {
             return b;
         }
@@ -1501,14 +1514,14 @@ fn parse_sp(
             .as_ref()
             .and_then(|key| {
                 lookup_placeholder(layout_ph, key, |i| i.ln)
-                    .or_else(|| lookup_placeholder(master_ph, key, |i| i.ln))
+                    .or_else(|| lookup_master(master_ph, key, |i| i.ln))
             })
             .or_else(|| ln_spc(lvl1, ctx));
         let base_list = key
             .as_ref()
             .and_then(|key| {
                 lookup_placeholder(layout_ph, key, |i| i.list)
-                    .or_else(|| lookup_placeholder(master_ph, key, |i| i.list))
+                    .or_else(|| lookup_master(master_ph, key, |i| i.list))
             })
             .or_else(|| paragraph_list(lvl1));
         let pt = parse_txbody(
@@ -1525,11 +1538,7 @@ fn parse_sp(
             .map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
-        let list = pt
-            .paragraphs
-            .iter()
-            .find_map(|p| p.list.clone())
-            .unwrap_or_else(|| "none".into());
+        let list = element_list(&pt.paragraphs);
         let s = &pt.box_style;
         out.push(Element::Text(TextEl {
             id: new_id(),
@@ -1557,6 +1566,16 @@ fn parse_sp(
             outline: None,
         }));
     }
+}
+
+/// The box's list kind: the first line with text that sets one. Empty lines
+/// always say "none", so they're skipped.
+fn element_list(paragraphs: &[Para]) -> String {
+    paragraphs
+        .iter()
+        .filter(|p| p.runs.iter().any(|r| !r.text.trim().is_empty()))
+        .find_map(|p| p.list.clone())
+        .unwrap_or_else(|| "none".into())
 }
 
 fn p_text(p: &XmlNode) -> String {
@@ -1740,11 +1759,7 @@ fn parse_table(
                             .map(|p| p.runs.iter().map(|r| r.text.as_str()).collect::<String>())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let list = pt
-                            .paragraphs
-                            .iter()
-                            .find_map(|p| p.list.clone())
-                            .unwrap_or_else(|| "none".into());
+                        let list = element_list(&pt.paragraphs);
                         let s = &pt.box_style;
                         out.push(Element::Text(TextEl {
                             id: new_id(),
@@ -2397,7 +2412,7 @@ fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
     for font in list.children_named("p:embeddedFont") {
         let Some(family) = font.child("p:font").and_then(|f| f.attr("typeface")) else { continue };
         for (slot, weight, style) in slots {
-            if out.len() >= MAX_EMBEDDED_FACES {
+            if out.len() >= MAX_EMBEDDED_FACES || budget == 0 {
                 return out;
             }
             let Some(target) = font.child(slot).and_then(|s| s.attr("r:id")).and_then(|id| rels.target_id(id)) else {
@@ -2407,10 +2422,7 @@ fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let Some(raw) = read_capped(&mut zip, &path, MAX_EMBEDDED_FACE_BYTES.min(budget)) else {
-                continue;
-            };
-            budget -= raw.len() as u64;
+            let Some(raw) = read_capped(&mut zip, &path, &mut budget) else { continue };
             let Some(data) = font_from_fntdata(raw) else { continue };
             out.push(EmbeddedFace { family: family.trim().to_string(), weight, style, data });
         }
@@ -2418,13 +2430,19 @@ fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
     out
 }
 
-fn read_capped(zip: &mut Zip, name: &str, max: u64) -> Option<Vec<u8>> {
+/// One font part, up to a face's limit and what's left of `budget`. Every
+/// byte read counts against the budget, even from a part that turns out too
+/// big, so a file can't make Hark unpack more than the budget in all.
+fn read_capped(zip: &mut Zip, name: &str, budget: &mut u64) -> Option<Vec<u8>> {
+    let max = MAX_EMBEDDED_FACE_BYTES.min(*budget);
     let f = zip.by_name(name).ok()?;
     if f.size() > max {
         return None;
     }
     let mut buf = Vec::new();
-    f.take(max + 1).read_to_end(&mut buf).ok()?;
+    let read = f.take(max + 1).read_to_end(&mut buf);
+    *budget = budget.saturating_sub(buf.len() as u64);
+    read.ok()?;
     (buf.len() as u64 <= max).then_some(buf)
 }
 
@@ -3550,6 +3568,62 @@ mod tests {
         assert_eq!(lists("One"), vec![some("bullet"), some("none"), some("number")], "the master's bullets, none on the empty line");
         assert_eq!(lists("Plain"), vec![some("none")], "the layout's placeholder wins over the master");
         assert_eq!(lists("Box"), vec![None], "a plain text box takes no bullets from the master");
+    }
+
+    #[test]
+    fn master_placeholders_match_by_type_not_index() {
+        // A second content box (idx 3) matches the master's body, not its
+        // footer, which happens to share the index.
+        let master = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+          <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+          <p:cSld><p:spTree>
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:txBody><a:lstStyle><a:lvl1pPr><a:buAutoNum type="arabicPeriod"/></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type="ftr" idx="3"/></p:nvPr></p:nvSpPr>
+              <p:txBody><a:lstStyle><a:lvl1pPr><a:buNone/></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+          </p:spTree></p:cSld>
+        </p:sldMaster>"#;
+        let layout = br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="3"/></p:nvPr></p:nvSpPr><p:txBody><a:p/></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldLayout>"#;
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="3"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p/><a:p><a:r><a:t>Second</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master),
+            ("ppt/slideLayouts/slideLayout1.xml", layout),
+            ("ppt/slides/slide1.xml", slide),
+        ]))
+        .unwrap();
+        let t = texts(&deck).into_iter().find(|t| t.text.contains("Second")).unwrap();
+        let lists: Vec<_> = t.paragraphs.as_ref().unwrap().iter().map(|p| p.list.clone()).collect();
+        assert_eq!(lists, vec![Some("none".to_string()), Some("number".to_string())]);
+        assert_eq!(t.list, "number", "a leading empty line doesn't set the box's list");
+    }
+
+    #[test]
+    fn font_reads_count_against_the_budget_even_when_too_big() {
+        let data = vec![7u8; 4096];
+        let mut buf = Vec::new();
+        {
+            let mut zip = ZipWriter::new(Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("f.fntdata", opts).unwrap();
+            zip.write_all(&data).unwrap();
+            zip.finish().unwrap();
+        }
+        // Make the headers claim the part is empty, as a hostile file could.
+        for sig in [&b"PK\x03\x04"[..], &b"PK\x01\x02"[..]] {
+            let at = buf.windows(4).position(|w| w == sig).unwrap();
+            let size_at = at + if sig[2] == 3 { 22 } else { 24 };
+            buf[size_at..size_at + 4].copy_from_slice(&0u32.to_le_bytes());
+        }
+        let mut zip = ZipArchive::new(Cursor::new(buf.as_slice())).unwrap();
+        let mut budget = 1000;
+        assert!(read_capped(&mut zip, "f.fntdata", &mut budget).is_none());
+        assert_eq!(budget, 0, "the bytes unpacked before giving up are spent");
+        assert!(read_capped(&mut zip, "f.fntdata", &mut budget).is_none());
     }
 
     /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.
