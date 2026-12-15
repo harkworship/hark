@@ -77,13 +77,13 @@ export function NextTag() {
 }
 
 /** The "On air" tag on On screen (Tag Live). */
-/** Taken, but Main and its NDI feed are off, so the room sees nothing. */
+/** Taken, but Main is off and the NDI feed isn't carrying it, so the room sees nothing. */
 export function RoomOffTag() {
   return (
     <Badge
       data-slot="monitor-tag"
       variant="destructive"
-      title="Main and its NDI feed are off. Turn Main on in Set up screens."
+      title="Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
     >
       Room screen off
     </Badge>

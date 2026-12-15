@@ -331,6 +331,13 @@ describe("Island", () => {
     expect(text()).not.toContain("On air")
     act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
     expect(text()).toContain("On airJohn 3:16")
+    // The feed draws verses and song words only, so a video reaches nobody.
+    const media = { name: "Intro.mp4" } as NonNullable<
+      ReturnType<typeof useBroadcastStore.getState>["programMedia"]
+    >
+    act(() => useBroadcastStore.setState({ program: null, programMedia: media }))
+    expect(text()).toContain("Room screen offIntro.mp4")
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16"), programMedia: null }))
     act(() => useNdiFeeds.setState({ audience: NDI_FEED_OFF }))
     act(() => useOutputStore.setState({ outputOpen: true }))
     expect(text()).toContain("On airJohn 3:16")

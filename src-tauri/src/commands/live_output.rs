@@ -443,8 +443,10 @@ fn read_back_unless_hidden(
 
 /// Why a screen can't go on the display the other screen window covers. The
 /// one shown last would hide the other, and the room would see the stage.
-fn share_refusal(label: &str) -> &'static str {
-    if label == STAGE_LABEL {
+fn share_refusal(label: &str, displays: usize) -> &'static str {
+    if displays < 2 {
+        "Main and Stage each need a display of their own, and only one is connected. Connect another display to use both."
+    } else if label == STAGE_LABEL {
         "Main is already on that display. Main and Stage each need a display of their own, so pick another one for Stage in Set up screens."
     } else {
         "Stage is already on that display. Main and Stage each need a display of their own, so pick another one for Main in Set up screens, or turn Stage off."
@@ -505,7 +507,7 @@ fn show_fullscreen_window(
             .filter(|o| o.is_visible().unwrap_or(false))
             .and_then(|o| o.current_monitor().ok().flatten());
         if other_on.is_some_and(|o| o.position() == m.position()) {
-            return Err(share_refusal(label).to_string());
+            return Err(share_refusal(label, monitors.len()).to_string());
         }
         let pos = m.position();
         let size = m.size();

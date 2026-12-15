@@ -23,7 +23,7 @@ import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
-import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { feedCarries, isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
@@ -462,7 +462,9 @@ function AirPill() {
   // Main and its NDI feed are what the room sees. With both off, what was
   // taken reaches nobody, and red would say it does.
   const mainOn = useOutputStore((s) => s.outputOpen)
-  const feedOn = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
+  // The feed draws verses and song words only.
+  const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
+  const feedOn = useBroadcastStore(feedCarries) && feedRuns
   const what = label ?? liveTitle
 
   if (air === "off" && retained) {
@@ -503,8 +505,9 @@ function AirPill() {
     )
   }
   if (!mainOn && !feedOn) {
-    const why =
-      "Main and its NDI feed are off, so the room sees nothing. Turn Main on in Set up screens."
+    const why = feedRuns
+      ? "Main is off, and the NDI feed carries only verses and song words, so the room sees nothing. Turn Main on in Set up screens."
+      : "Main and its NDI feed are off, so the room sees nothing. Turn Main on in Set up screens."
     return (
       <span
         role="group"

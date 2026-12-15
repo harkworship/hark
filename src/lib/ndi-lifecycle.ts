@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { emit } from "@tauri-apps/api/event"
 import {
+  firstSeeThroughStart,
   NDI_FEED_OFF,
   useNdiFeeds,
   useNdiStore,
@@ -75,6 +76,14 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
         })
         confirmed[id] = true
         report({ on: true, unknown: false, error: null, failed: undefined })
+        if (id === "audience" && cfg.alphaMode !== "noneOpaque" && firstSeeThroughStart()) {
+          notify.info("The NDI feed is see-through", {
+            id: "ndi-see-through",
+            detail:
+              "It sends the words over a clear background. For the whole slide with its background, pick Solid under Background in Set up screens.",
+            action: { label: "Open Screens", run: () => useUiStore.getState().openScreens("ndi") },
+          })
+        }
       } else {
         await invoke("stop_ndi", { outputId })
         confirmed[id] = false

@@ -14,7 +14,7 @@ import {
   RoomOffTag,
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
-import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
+import { feedCarries, isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { totalClickSteps } from "@/lib/element-builds"
@@ -67,7 +67,10 @@ export function ProgramPanel() {
   const outputOpen = useOutputStore((s) => s.outputOpen)
   // With Main and its NDI feed both off, what was taken reaches nobody, so the
   // monitor goes amber instead of red, as the island pill does.
-  const feedOn = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
+  // The feed draws verses and song words only.
+  const feedOn =
+    useNdiFeeds((s) => s.audience.on || s.audience.unknown) &&
+    feedCarries({ program, programMedia, programSlide, programCountdown })
   const reachesRoom = outputOpen || feedOn
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
