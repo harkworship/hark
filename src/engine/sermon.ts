@@ -959,9 +959,12 @@ function startedOf(e: Ended | undefined, fallback: Date): Date {
 async function openSaved(path: string): Promise<void> {
   try {
     await invoke("summary_open_file", { path })
-  } catch {
+  } catch (e) {
     notify.warn("Couldn't open the summary", {
-      detail: "Hark can't find the file now. Look for it in the folder it was saved to.",
+      detail:
+        typeof e === "string" && e
+          ? e
+          : "Hark can't find the file now. Look for it in the folder it was saved to.",
     })
   }
 }

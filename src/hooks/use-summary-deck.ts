@@ -74,10 +74,12 @@ export function useSummaryRowMeta(presentationId: string | null) {
   const enabled = useSermonSummaryStore((s) => s.enabled)
   const stopped = useSermonSummaryStore((s) => s.wordsAtStop !== null)
   const failed = useSermonSummaryStore((s) => s.capped || s.status === "error")
+  // Nothing is summarised until sign-in finishes, so a row mid sign-in isn't updating either.
+  const signingIn = useCloudStore((s) => s.phase === "signingIn")
   const chip = useChipInput()
   if (!info || !presentationId) return null
   // The row agrees with the island chip, even while a mic problem has the island instead.
-  const problem = failed || summaryChip({ ...chip, micProblem: false }) !== null
+  const problem = failed || signingIn || summaryChip({ ...chip, micProblem: false }) !== null
   const live = presentationId === current && enabled && !stopped && chip.summariesOn
   const state: RowState = !live ? "plain" : problem ? "problem" : "updating"
   return deckMeta({

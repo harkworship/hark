@@ -74,3 +74,8 @@ it("says neither when summaries are off in Settings", () => {
   act(() => useSettingsStore.setState({ summariesEnabled: false }))
   expect(host.textContent).not.toContain("pdating")
 })
+
+it("reads Not updating while sign-in is still going", () => {
+  act(() => useCloudStore.setState({ phase: "signingIn" }))
+  expect(host.textContent).toContain("Not updating")
+})

@@ -3,7 +3,7 @@ import { createElement, act } from "react"
 import { createRoot } from "react-dom/client"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { invokeMock, warnMock, successMock, files } = vi.hoisted(() => {
+const { invokeMock, warnMock, successMock, infoMock, files } = vi.hoisted(() => {
   /** A saved data file. `save` copies what was `set` into `disk`. */
   const file = () => {
     const f = {
@@ -23,6 +23,7 @@ const { invokeMock, warnMock, successMock, files } = vi.hoisted(() => {
     invokeMock: vi.fn(),
     warnMock: vi.fn(),
     successMock: vi.fn(),
+    infoMock: vi.fn(),
     files: { "presentations-library.json": file(), "schedule.json": file() },
   }
 })
@@ -31,7 +32,7 @@ vi.mock("@/engine/notify", () => ({
     warn: warnMock,
     success: successMock,
     error: vi.fn(),
-    info: vi.fn(),
+    info: infoMock,
     busy: () => ({ done: () => {} }),
   },
 }))
@@ -73,6 +74,7 @@ import {
 } from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useSummaryDeck } from "@/engine/summary-deck"
 import type { Presentation, Slide } from "@/types"
 
 const paths = ["/r/1.png", "/r/2.png", "/r/3.png"]
@@ -340,6 +342,36 @@ describe("refreshRenderedDeck when PowerPoint fails to render", () => {
     const item = useScheduleStore.getState().items[0]
     // The row's slides are the deck's shown slides, a new array, so compare by value.
     expect(item.kind === "presentation" && item.slides).toEqual(deck.slides)
+  })
+})
+
+describe("editing today's summary deck", () => {
+  it("stays out of the Studio and says where to change it", async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const deck = seedDeck()
+    useSummaryDeck.setState({
+      decks: { deck: { startedAt: 1, points: 3, title: "", themeId: null } },
+    })
+    let api: ReturnType<typeof usePresentations> | null = null
+    const Probe = ({ onApi }: { onApi: (a: ReturnType<typeof usePresentations>) => void }) => {
+      onApi(usePresentations())
+      return null
+    }
+    const root = createRoot(document.createElement("div"))
+    await act(async () => root.render(createElement(Probe, { onApi: (a) => (api = a) })))
+
+    act(() => api!.edit(deck.id))
+    expect(usePresentationStore.getState().isEditorOpen).toBe(false)
+    expect(infoMock).toHaveBeenCalledWith(
+      "The summary changes with each rewrite",
+      expect.anything(),
+    )
+
+    useSummaryDeck.setState({ decks: {} })
+    act(() => api!.edit(deck.id))
+    expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+    usePresentationStore.setState({ isEditorOpen: false })
+    act(() => root.unmount())
   })
 })
 

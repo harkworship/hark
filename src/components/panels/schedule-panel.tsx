@@ -151,7 +151,13 @@ function ScheduleRow({
           ? summaryDeck.cueDeck(item.presentationId)
           : scheduleActions.selectItem(item.id)
       }
-      onDoubleClick={() => scheduleActions.takeItem(item.id)}
+      onDoubleClick={() => {
+        // A summary row takes the point a click cued, never point 1 again.
+        if (summary && item.kind === "presentation") {
+          summaryDeck.cueDeck(item.presentationId)
+          scheduleActions.commitLive()
+        } else scheduleActions.takeItem(item.id)
+      }}
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.

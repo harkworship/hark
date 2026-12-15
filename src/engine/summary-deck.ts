@@ -74,6 +74,9 @@ const textOf = (slide: Slide | null | undefined): string => {
   return (points.length > 0 ? points : all).map((e) => e.text).join("\n")
 }
 
+/** Words with the cut-off ellipsis and line breaks of a split slide taken out, to compare with the point. */
+const wordsOf = (text: string): string => text.replace(/…/g, " ").replace(/\s+/g, " ").trim()
+
 const rowOf = (presentationId: string) =>
   useScheduleStore
     .getState()
@@ -371,9 +374,19 @@ function staleOf(presentationId: string, onAir: Slide): Stale | null {
     slides.map((s) => s.id),
   )
   const now = slides.find((s) => s.id === onAir.id)
+  const at = slidePoint(presentationId, onAir.id)
+  const point =
+    at && keys.includes(at.key)
+      ? tracked.get(presentationId)?.find((t) => t.key === at.key)
+      : undefined
   let reason: Stale["reason"]
   let into: number | null = null
-  if (now) {
+  if (point) {
+    // A theme can split or join a point's slides, so judge the words on air
+    // against the whole point, not the one slide with the same id.
+    if (wordsOf(point.text).includes(wordsOf(textOf(onAir)))) return null
+    reason = "older"
+  } else if (now) {
     if (textOf(now) === textOf(onAir)) return null
     reason = "older"
   } else {

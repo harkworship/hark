@@ -215,18 +215,39 @@ fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: boo
 pub fn summary_open_file(path: String) -> Result<(), String> {
     let file = std::path::Path::new(&path);
     // Only summaries, so the window can't open a program through this.
-    if file.extension().and_then(|e| e.to_str()) != Some("md") {
-        return Err("Only a saved summary opens here.".into());
+    if !summary_extension(file) {
+        return Err("Hark only opens summaries saved as .md or .txt.".into());
     }
     if !file.is_file() {
-        return Err("The file is not there.".into());
+        return Err(
+            "Hark can't find the file now. Look for it in the folder it was saved to.".into(),
+        );
     }
-    open::that_detached(&path).map_err(|e| e.to_string())
+    open::that_detached(&path)
+        .map_err(|_| "No program on this computer opened the file. Open it from its folder.".into())
+}
+
+/// A summary is saved as Markdown or plain text, in any letter case.
+fn summary_extension(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("txt"))
 }
 
 #[cfg(test)]
 mod summary_file_tests {
     use super::*;
+
+    #[test]
+    fn opens_markdown_and_plain_text_only() {
+        use std::path::Path;
+        assert!(summary_extension(Path::new("C:/notes/Sermon.md")));
+        assert!(summary_extension(Path::new("/home/a/notes.TXT")));
+        assert!(summary_extension(Path::new("/home/a/notes.Md")));
+        assert!(!summary_extension(Path::new("/home/a/notes")));
+        assert!(!summary_extension(Path::new("/home/a/run.exe")));
+        assert!(!summary_extension(Path::new("/home/a/notes.md.bat")));
+    }
 
     #[test]
     fn names_stay_in_the_folder() {

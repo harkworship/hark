@@ -442,6 +442,35 @@ describe("parts of a long point", () => {
   })
 })
 
+describe("parts of a long point on air", () => {
+  const sentence = (n: number) =>
+    `Sentence ${n} says that the people who gather here are asked to listen, to pray and to serve their neighbours well.`
+  const long = Array.from({ length: 14 }, (_, i) => sentence(i + 1)).join(" ")
+  const stale = () => useSummaryDeck.getState().stale
+  function airLast() {
+    rewrite([G, long])
+    summaryDeck.add()
+    const last = row()!.slides.length - 1
+    scheduleActions.selectItem(row()!.id, last)
+    scheduleActions.commitLive()
+    expect(summaryLabel(bs().programSlide!.id)).toMatch(/^Point 2 · part (\d+) of \1$/)
+  }
+
+  it("a point that lost the part on air is older wording, not dropped", () => {
+    airLast()
+    sum().editPoint(1, long, sentence(1))
+    expect(stale()?.reason).toBe("older")
+    expect(summaryPillFor(bs().programSlide!.id, stale())).toBe("Summary · older wording")
+  })
+
+  it("says nothing when the words on air are still in the point, on fewer slides", () => {
+    airLast()
+    sum().editPoint(1, long, air()!)
+    expect(row()!.slides).toHaveLength(2)
+    expect(stale()).toBeNull()
+  })
+})
+
 describe("detaching and new sermons", () => {
   it("stops updating when the row is removed, and Add rebuilds from every point", () => {
     rewrite([G, P])
