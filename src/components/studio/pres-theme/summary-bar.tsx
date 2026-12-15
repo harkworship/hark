@@ -94,6 +94,8 @@ export function SummaryBar() {
   const picture = !!master && hasPhoto(master)
   const label = SAMPLE_CHIPS.find((c) => c.id === sample)?.label ?? ""
   const hard = (id: SampleId) => {
+    // Today's summary is judged only while it's picked, so its dot agrees with the line below.
+    if (id === sample) return bad
     const i = READ_SAMPLES.indexOf(id as (typeof READ_SAMPLES)[number])
     return i >= 0 && !!readings[i] && !readings[i]!.ok
   }

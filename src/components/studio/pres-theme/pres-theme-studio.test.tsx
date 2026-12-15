@@ -49,6 +49,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { island } from "@/engine/island"
 import {
   hydratePresentations,
@@ -915,6 +916,29 @@ describe("Sermon summary theme Studio", () => {
     click(radio("Sermon title", "Off"))
     click(radio("Point number", "Off"))
     expect(master().summary).toMatchObject({ title: "off", number: "off" })
+  })
+
+  it("marks Today's summary hard to read on its chip, the same as the line below", () => {
+    act(() =>
+      useSermonSummaryStore.setState({ paragraphs: ["Grace comes first."], title: "Grace" }),
+    )
+    act(() =>
+      usePresentationStore.setState((s) => ({
+        draft: {
+          ...s.draft!,
+          master: {
+            ...s.draft!.master,
+            background: { type: "solid", color: "#2a2620", gradient: null, image: null },
+          },
+        },
+      })),
+    )
+    click(get("button", /^Today's summary/))
+    expect(document.body.textContent).toContain("Hard to read · Today's summary")
+    expect(get("button", /^Today's summary/).getAttribute("aria-label")).toBe(
+      "Today's summary, hard to read",
+    )
+    act(() => useSermonSummaryStore.setState({ paragraphs: [], title: "" }))
   })
 
   it("says Part 1 of N under the long sample, for the operator only", () => {
