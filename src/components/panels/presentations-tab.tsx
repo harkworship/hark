@@ -659,9 +659,14 @@ function Actions({
   )
 }
 
-/** Enter does what a click does, from the keyboard. */
+/**
+ * Enter does what a click does, from the keyboard. It stops there, so the
+ * page's Enter (Take) never also runs and sends the deck on screen.
+ */
 const selectOnEnter = (onSelect: () => void) => (e: React.KeyboardEvent) => {
-  if (e.target === e.currentTarget && e.key === "Enter") onSelect()
+  if (e.target !== e.currentTarget || e.key !== "Enter") return
+  e.preventDefault()
+  onSelect()
 }
 
 /** Card for the large, medium and small views. `dense` hides the title bar. */

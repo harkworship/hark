@@ -133,6 +133,7 @@ describe("cssFamily", () => {
     expect(cssFamily("Arial")).toBe("Arial")
     expect(cssFamily("Barlow Condensed")).toBe("Barlow Condensed")
     expect(cssFamily('"Inter", sans-serif')).toBe('"Inter", sans-serif')
+    expect(cssFamily('"Source Serif 4 Display"')).toBe('"Source Serif 4 Display"')
     expect(cssFamily("")).toBe("")
   })
 })

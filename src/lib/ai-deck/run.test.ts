@@ -95,7 +95,7 @@ afterEach(() => {
 })
 
 describe("a Hark Builder job", () => {
-  it("shows the notes stage first when notes are attached, then planning, layout and verses", async () => {
+  it("shows the notes stage first when notes are attached, then planning, verses and layout", async () => {
     const h = harness({
       verses: vi.fn(async () => ({
         verses: { 1: [{ text: "For God so loved the world", reference: "John 3:16" }] },
@@ -127,8 +127,8 @@ describe("a Hark Builder job", () => {
     expect(lines).toEqual([
       "Reading your notes",
       "Planning the slides, 1 so far",
-      "Laying out slides",
       "Adding the verses",
+      "Laying out slides",
       "Saving the presentation",
     ])
     expect(h.deps.verses).toHaveBeenCalledTimes(1)

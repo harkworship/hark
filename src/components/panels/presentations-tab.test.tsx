@@ -241,6 +241,18 @@ describe("PresentationsTab selecting", () => {
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
   })
+
+  it("stages Preview on Enter and keeps the key from the page, so it never takes", async () => {
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    card.focus()
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    await act(async () => void card.dispatchEvent(enter))
+    expect(enter.defaultPrevented).toBe(true)
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
 })
 
 describe("PresentationsTab drops", () => {

@@ -27,9 +27,15 @@ const ZIP64_AT: u64 = 3 * 1024 * 1024 * 1024;
 /// Families Hark ships itself (see the `@import` and `@font-face` lines in
 /// `src/index.css`), the four CSS stacks the font picker offers first, and
 /// the generic CSS names. None of these travel in a file.
-const SKIPPED_FAMILIES: [&str; 29] = [
+const SKIPPED_FAMILIES: [&str; 35] = [
     "inter",
     "source serif 4",
+    "source serif 4 display",
+    "abril fatface",
+    "archivo black",
+    "instrument serif",
+    "cormorant garamond",
+    "libre caslon text",
     "barlow condensed",
     "geist",
     "geist mono",
@@ -499,4 +505,27 @@ pub fn export_deck(
         return Err(e);
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_skipped_family;
+
+    /// A font Hark bundles is in every copy of Hark, so it never travels in a file
+    /// or gets flagged as missing from this computer.
+    #[test]
+    fn every_bundled_family_is_skipped() {
+        let css = include_str!("../../../../src/index.css");
+        let families: Vec<&str> = css
+            .split("@font-face")
+            .skip(1)
+            .filter_map(|block| block.split("font-family:").nth(1))
+            .filter_map(|rest| rest.split(';').next())
+            .map(|f| f.trim().trim_matches(['"', '\'']))
+            .collect();
+        assert!(families.len() >= 6, "found {families:?}");
+        for f in families {
+            assert!(is_skipped_family(f), "{f} is bundled but not skipped");
+        }
+    }
 }

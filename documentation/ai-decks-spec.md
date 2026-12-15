@@ -141,7 +141,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **The building card.** While a job runs, a card for it sits first in the grid. It shows the title, the stage line and Cancel until saving begins. When the job is done the card becomes the new deck.
 
-**The island.** All states use the same notice, and the stage lines run in this order, showing only the ones that apply: "Reading your notes", "Planning the slides", "Laying out slides", "Adding the verses", "Saving the presentation". There are no time estimates.
+**The island.** All states use the same notice, and the stage lines run in this order, showing only the ones that apply: "Reading your notes", "Planning the slides", "Adding the verses", "Laying out slides", "Saving the presentation". There are no time estimates.
 
 - Working: "Hark Builder is making Easter Sunday", the stage line, a progress bar once the size is known, and Cancel. The bar never moves on its own, since a looping animation redraws the whole window on WebKitGTK. Glacier, because it's an action under way and nothing is on air. While the plan is coming in, the line adds the count, "Planning the slides, 7 of 25", or "7 so far" when the count is Auto.
 - Done: the deck's name and "Show in Presentations". It doesn't open the Studio or touch Preview.

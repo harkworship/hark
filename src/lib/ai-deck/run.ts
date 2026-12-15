@@ -342,7 +342,6 @@ async function run(
     planned = true
     if (stopped()) return clearJob()
 
-    setStage("layout", 0.88)
     const now = deps.now()
     let deck: Presentation
     {
@@ -352,9 +351,12 @@ async function run(
         slides: spec.slides,
         kit: spec.kit,
       })
-      const { buildFromBriefInSteps } = await import("./build-kit")
       const hasVerses = plan.slides.some((s) => s.role === "scripture" && s.reference)
       const hasRefs = hasVerses || plan.slides.some((s) => s.role === "title" && s.reference)
+      // The plan is back, so the stage moves on now. Cancel reads it to know
+      // there is nothing left to stop at the service.
+      setStage(hasVerses ? "verses" : "layout", 0.88)
+      const { buildFromBriefInSteps } = await import("./build-kit")
       const fontsReady = deps.kitFonts(plan.kit).then(
         () => null,
         (err: unknown) => err,
@@ -363,7 +365,6 @@ async function run(
       let refs: VerseResult["refs"] = {}
       let missing: string[] = []
       if (hasRefs) {
-        if (hasVerses) setStage("verses", 0.93)
         const found = await deps.verses(plan).catch(() => ({
           verses: {},
           refs: {},
@@ -378,6 +379,7 @@ async function run(
       if (stopped()) return clearJob()
       const fontErr = await fontsReady
       if (fontErr) throw fontErr
+      if (hasVerses) setStage("layout", 0.93)
       deck = await buildFromBriefInSteps(plan, {
         now,
         newId: deps.newId,
@@ -390,12 +392,12 @@ async function run(
           ]),
         ),
       })
-      rememberKit(plan.kit)
       put({ missing })
+      // Cancel after the plan came back still leaves no deck.
+      if (stopped()) return clearJob()
+      rememberKit(plan.kit)
     }
 
-    // Cancel after the plan came back still leaves no deck.
-    if (stopped()) return clearJob()
     if (!deck.slides.length) throw new PlanError("The deck has no slides.")
     deps.save(deck)
     put({ title: deck.title })

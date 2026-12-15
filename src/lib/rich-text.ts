@@ -80,7 +80,7 @@ export function mergeRuns(runs: TextRun[]): TextRun[] {
  */
 export function cssFamily(family: string, quote = '"'): string {
   const bare = /^-?[A-Za-z_][\w-]*(\s+-?[A-Za-z_][\w-]*)*$/
-  if (!family || family.includes(",") || bare.test(family)) return family
+  if (!family || family.includes(",") || /^["']/.test(family) || bare.test(family)) return family
   return `${quote}${family}${quote}`
 }
 
