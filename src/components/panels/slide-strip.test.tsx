@@ -124,7 +124,8 @@ describe("slide strip", () => {
       scriptureThemeId: SMALL.id,
     })
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
-    useSettingsStore.setState({ hotkeys: {} })
+    // The pages below were measured with words shrinking before they split.
+    useSettingsStore.setState({ hotkeys: {}, keepWordsLarge: false })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
@@ -144,10 +145,10 @@ describe("slide strip", () => {
     const onAir = useBroadcastStore.getState().program
     await act(async () => useBroadcastStore.getState().setDefaultTheme("scripture", BIG.id))
 
-    // Program still holds verses 1 to 3. The first new page is verse 1 alone.
+    // Program still holds verses 1 to 3. The first new page starts verse 1 alone.
     expect(useBroadcastStore.getState().program).toBe(onAir)
     expect(rows("screen").length).toBeGreaterThan(1)
-    expect(rows("screen")[0].getAttribute("aria-label")).toMatch(/^1, There was a man/)
+    expect(rows("screen")[0].getAttribute("aria-label")).toMatch(/^1, There was a/)
     expect(states("screen")).not.toContain("on-screen")
     // The first row stays the Tab stop.
     expect(rows("screen")[0].tabIndex).toBe(0)
@@ -648,7 +649,7 @@ describe("slide strip", () => {
     })
 
     it("outlines only the page held, and ends the chapter only on the final page", async () => {
-      const theme = oneLineScriptureTheme("two-parts", 14)
+      const theme = oneLineScriptureTheme("two-parts", 18)
       const long = verse(5, "alpha beta gamma delta epsilon zeta eta theta")
       vi.mocked(invoke).mockImplementation(((cmd: string) =>
         Promise.resolve(

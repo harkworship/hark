@@ -33,6 +33,7 @@ function GridTile({
   slide,
   index,
   master,
+  size,
   picked,
   active,
   tabbable,
@@ -43,6 +44,7 @@ function GridTile({
   slide: Slide
   index: number
   master: SlideMaster
+  size?: { w: number; h: number }
   /** Selected, or the current slide while nothing is: what the grid's actions act on. */
   picked: boolean
   /** The slide the canvas shows. */
@@ -53,6 +55,7 @@ function GridTile({
   onPick: (e: MouseEvent, id: string) => void
 }) {
   const title = slideTitle(slide.elements)
+  const aspect = size && size.w > 0 && size.h > 0 ? `${size.w} / ${size.h}` : "16 / 9"
   return (
     // The button is the option. The list item only lays the tile out, so the
     // listbox holds options, and the menu button stays a Tab stop of its own.
@@ -81,15 +84,16 @@ function GridTile({
         aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}`}
         onClick={(e) => onPick(e, slide.id)}
         onDoubleClick={() => openSlide(slide.id)}
+        style={{ aspectRatio: aspect }}
         className={cn(
-          "relative block aspect-video w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
+          "relative block w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
           picked
             ? "ring-2 ring-chalk ring-offset-2 ring-offset-surface"
             : "ring-1 ring-hairline hover:ring-text-3",
         )}
       >
         <span className={cn("absolute inset-0", slide.hidden && "opacity-50")}>
-          <SlideThumb slide={slide} master={master} />
+          <SlideThumb slide={slide} master={master} size={size} />
         </span>
         <TransitionMark slide={slide} />
         {slide.hidden && <HiddenBadge />}
@@ -127,6 +131,7 @@ function openSlide(id: string) {
 export function SlideGrid() {
   const slides = usePresentationStore((s) => s.draft?.slides)
   const master = usePresentationStore((s) => s.draft?.master)
+  const size = usePresentationStore((s) => s.draft?.size)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
   const sel = useStudioUi((s) => s.slideSel)
   const [zoomAt, setZoomAt] = useState(COLUMNS.indexOf(FIT))
@@ -340,6 +345,7 @@ export function SlideGrid() {
               slide={s}
               index={i}
               master={master}
+              size={size}
               picked={picked.length > 0 ? picked.includes(s.id) : s.id === current}
               active={s.id === activeSlideId}
               tabbable={s.id === current}

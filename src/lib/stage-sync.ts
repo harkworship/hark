@@ -1,10 +1,23 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/schedule-store"
+import {
+  currentItem,
+  itemSlides,
+  liveStepTarget,
+  neighborWithSlides,
+  liveSteps,
+  nextChapterVerse,
+  rowOf,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { slidesForItem } from "@/lib/schedule-slides"
+import { stageKey } from "@/lib/screen-geometry"
+import { useOutputStore } from "@/stores/output-store"
+import { useSettingsStore } from "@/stores/settings-store"
+import { onChapterLoaded } from "@/lib/chapters"
 import { formatRemaining } from "@/lib/countdown"
+import { onFontsLoaded } from "@/lib/measure-canvas"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, ScheduleItem, ScheduleSlide, Slide, TextElement } from "@/types"
 
@@ -38,37 +51,57 @@ export interface StageData {
 
 const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
 
+/**
+ * The words a frame shows, for the stage and phones. A part of a two-language
+ * hymn can hold only the second language.
+ */
+export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">): string {
+  const words = textOf(render.segments)
+  return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
+}
+
 /** The slide Next would put on screen, with the item it belongs to and its place in it. */
 export interface NextTarget {
   item: ScheduleItem
   index: number
   slide: ScheduleSlide
+  /** Whether Next puts it up. Only the booth's Show reaches the next schedule item. */
+  reached: boolean
 }
 
-/** The slide after the live one. That is the next slide in the live item, or
- *  else the first slide of the next schedule item. */
+/** The slide Next puts up after the live one. That is the next slide in the
+ *  live item, worked out the way Next does it, or the first page of a single
+ *  verse's next verse, or else the first slide of the next schedule item.
+ *  Null while a verse's chapter loads, since Next reads on through it then.
+ *  Under a countdown, or once the screen is cleared, Next does nothing, so
+ *  only the next schedule item is named. */
 export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
-  const bs = useBroadcastStore.getState()
-  const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
-  const songTheme = bs.themes.find((t) => t.id === bs.songThemeId)
+  if (liveSteps()) {
+    const live = currentItem(s.liveItem)
+    const slides = itemSlides(s.liveItem)
+    const index = liveStepTarget(slides, 1)
+    const within = index >= 0 ? slides[index] : undefined
+    if (within) return { item: live, index, slide: within, reached: true }
 
-  const live = currentItem(s.liveItem)
-  const slides = slidesForItem(live, theme, songTheme)
-  const within = slides[s.liveSlideIndex + 1]
-  if (within) return { item: live, index: s.liveSlideIndex + 1, slide: within }
+    const verse = nextChapterVerse(s.liveItem)
+    if (verse === undefined) return null
+    const page = verse && itemSlides(verse)[0]
+    if (verse && page) return { item: verse, index: 0, slide: page, reached: true }
+  }
 
-  // Next skips a deck with every slide hidden, so the stage does too.
-  const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
+  // Next skips a deck with every slide hidden, so the stage does too. A verse
+  // stepped to from a row goes on to the row after it.
+  const idx = rowOf(s.items, s.liveItem)
   const neighbor = idx >= 0 ? neighborWithSlides(s.items, idx, 1) : null
   const first = neighbor?.slides[0]
-  return neighbor && first ? { item: neighbor.item, index: 0, slide: first } : null
+  return neighbor && first ? { item: neighbor.item, index: 0, slide: first, reached: false } : null
 }
 
 export function computeNext(): StageNext | null {
   const next = computeNextTarget()
-  return next ? { label: next.slide.label, text: textOf(next.slide.render.segments) } : null
+  return next ? { label: next.slide.label, text: wordsOf(next.slide.render) } : null
 }
 
 let started = false
@@ -94,8 +127,31 @@ export function initStageSync(): void {
   useScheduleStore.subscribe(push)
   useStageStore.subscribe(push)
   useBroadcastStore.subscribe((state, prev) => {
-    if (state.scriptureThemeId !== prev.scriptureThemeId || state.themes !== prev.themes) push()
+    if (
+      state.scriptureThemeId !== prev.scriptureThemeId ||
+      state.songThemeId !== prev.songThemeId ||
+      state.themes !== prev.themes ||
+      // Next steps from the words the room has seen, which can lag the cursor
+      // after the passage or hymn is split again.
+      state.program !== prev.program ||
+      state.preBlackProgram !== prev.preBlackProgram
+    )
+      push()
   })
+  // Passages and hymns split for the main screen's shape, so a new shape can
+  // change the next slide.
+  useOutputStore.subscribe((state, prev) => {
+    if (stageKey(state.monitor?.size) !== stageKey(prev.monitor?.size)) push()
+  })
+  // So do Keep words large and Word size.
+  useSettingsStore.subscribe((state, prev) => {
+    if (state.keepWordsLarge !== prev.keepWordsLarge || state.wordSize !== prev.wordSize) push()
+  })
+  // And a font that finishes loading. The push waits for the live cursor to
+  // follow the new split first.
+  onFontsLoaded(() => queueMicrotask(push))
+  // A live verse's Next is the next verse once its chapter loads.
+  onChapterLoaded(push)
   // A deck saved in the Studio can change the next slide, or hide every slide
   // of the next deck so Next passes over it. A save of the live deck waits for
   // the deck follow to move the live cursor onto the saved slides. That change
@@ -144,7 +200,7 @@ export function currentOf(p: LivePayload | null, now: number): StageCurrent {
   if (p.verse) {
     return {
       label: p.verse.reference,
-      text: p.verse.segments.map((s) => s.text).join(" "),
+      text: wordsOf(p.verse),
     }
   }
   return { label: "", text: "" }

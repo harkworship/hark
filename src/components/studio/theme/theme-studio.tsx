@@ -26,14 +26,17 @@ import {
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore, useSongStore } from "@/stores"
 import { isEditingOnScreen } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { songOf } from "@/search/data"
 import { isChorusSlide, slideDeps } from "@/lib/song-style"
 import { songSlideRules } from "@/lib/song-slides"
+import { isNonWide, SCREEN_SHAPES, screenShape, stageResolution } from "@/lib/screen-geometry"
 import { cn } from "@/lib/utils"
 import type { SongSummary } from "@/types"
 import { hydrateBrandKit } from "@/stores/brand-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { Chip, HintRow, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
+import { Chip, HintRow, StudioMenu, StudioRail, StudioTopBar, Tip, type RailTab } from "../shell"
 import { stepZoom } from "../slides/studio-ui"
 import { makeStudioKey } from "../slides/studio-keys"
 import { ThemeStage } from "./stage"
@@ -70,6 +73,8 @@ import {
   onStage,
   playTransition,
   rebuildHymn,
+  scheduleRebuild,
+  cancelRebuild,
   redo,
   save,
   scheduleMeasure,
@@ -140,17 +145,22 @@ function startStudio(mode: ThemeMode): () => void {
   scheduleMeasure(0)
   const unDraft = useBroadcastStore.subscribe((s, prev) => {
     if (s.draftTheme && s.draftTheme !== prev.draftTheme) scheduleMeasure()
-    // A title slide or a line limit changes the hymn's slides.
+    // A title slide or a line limit changes the hymn's slides now. Any other
+    // change can make a part too long for one slide, so it splits again once
+    // edits settle.
     if (mode === "song" && s.draftTheme !== prev.draftTheme) {
       const a = songSlideRules(s.draftTheme)
       const b = songSlideRules(prev.draftTheme)
       if (a.titleSlide !== b.titleSlide || a.linesPerSlide !== b.linesPerSlide) rebuildHymn()
+      else scheduleRebuild()
     }
     // Moving the photo ends when the photo goes.
     if (themeUi.get().movePhoto && !hasPicture(s.draftTheme)) themeUi.set({ movePhoto: false })
   })
   const unUi = useThemeUi.subscribe((s, prev) => {
     if (s.trial !== prev.trial || s.samples !== prev.samples) scheduleMeasure(0)
+    // Another screen shape splits long sections differently.
+    if (mode === "song" && s.previewShape !== prev.previewShape) rebuildHymn()
     // Moving the photo ends when something else is picked or a look goes on trial.
     if (s.movePhoto && (s.sel !== "background" || s.trial)) themeUi.set({ movePhoto: false })
     // A tile that unmounts under the pointer sends no leave, so closing the
@@ -158,11 +168,20 @@ function startStudio(mode: ThemeMode): () => void {
     const tiles = s.tab === "looks" || s.tab === "layouts"
     if (s.hover && (!tiles || !s.drawerOpen || s.panel)) unhoverLook()
   })
+  const unScreen = useOutputStore.subscribe((s, prev) => {
+    if (mode === "song" && s.monitor?.size !== prev.monitor?.size) rebuildHymn()
+  })
+  const unLarge = useSettingsStore.subscribe((s, prev) => {
+    if (mode === "song" && s.keepWordsLarge !== prev.keepWordsLarge) rebuildHymn()
+  })
   return () => {
     live = false
     unDraft()
     unUi()
+    unScreen()
+    unLarge()
     cancelMeasure()
+    cancelRebuild()
     unhoverLook()
     stopPlay()
   }
@@ -646,8 +665,57 @@ function ZoomControls() {
   )
 }
 
+function ScreenShapeButton() {
+  const override = useThemeUi((s) => s.previewShape)
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
+  const effective = override ?? (isNonWide(monitorSize) ? stageResolution(monitorSize) : null)
+  const activeLabel = effective ? screenShape(effective) : "16:9"
+  const spec = () => [
+    ...(isNonWide(monitorSize) && monitorSize
+      ? [
+          {
+            label: `Main screen · ${screenShape(monitorSize)}`,
+            checked: override === null,
+            onSelect: () => themeUi.set({ previewShape: null }),
+          },
+          "separator" as const,
+        ]
+      : []),
+    ...SCREEN_SHAPES.map((s) => ({
+      label: s.label,
+      hint: s.hint,
+      checked:
+        override !== null
+          ? override.width === s.size.width && override.height === s.size.height
+          : !isNonWide(monitorSize) && s.label === "16:9",
+      onSelect: () => themeUi.set({ previewShape: s.size }),
+    })),
+  ]
+  return (
+    <StudioMenu
+      align="end"
+      spec={spec}
+      onOpenChange={(menuOpen) => themeUi.set({ menuOpen })}
+      trigger={
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 tabular-nums"
+          aria-label={`Preview screen shape: ${activeLabel}`}
+        >
+          {activeLabel}
+        </Button>
+      }
+    />
+  )
+}
+
 function Stage({ kind }: { kind: ThemeMode }) {
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
+  const override = useThemeUi((s) => s.previewShape)
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
+  const effective = override ?? (isNonWide(monitorSize) ? stageResolution(monitorSize) : null)
+  const shapeLabel = effective ? screenShape(effective) : "16:9"
   const song = kind === "song"
   return (
     <main
@@ -668,7 +736,7 @@ function Stage({ kind }: { kind: ThemeMode }) {
           className="flex h-[72px] shrink-0 items-center justify-between gap-3 px-4 @min-[1200px]/stage:grid @min-[1200px]/stage:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
         >
           <span className="hidden truncate pl-2 text-compact text-text-2 @min-[1200px]/stage:block">
-            Main screen · 16:9
+            Main screen · {shapeLabel}
           </span>
           <ThemeToolbar />
           <Tip label="Screen edge guide" side="bottom">
@@ -688,7 +756,10 @@ function Stage({ kind }: { kind: ThemeMode }) {
       <ThemeStage toolbar={song ? <ThemeToolbar /> : undefined} />
       <div className="flex min-h-9 shrink-0 items-center justify-between gap-4 px-6 py-1">
         <StageHints />
-        <ReadabilityLine />
+        <div className="flex shrink-0 items-center gap-3">
+          <ScreenShapeButton />
+          <ReadabilityLine />
+        </div>
       </div>
       <div
         data-testid="stage-bottom-bar"

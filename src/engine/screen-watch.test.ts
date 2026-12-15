@@ -412,12 +412,36 @@ describe("screen watch", () => {
     expect(success).not.toHaveBeenCalled()
   })
 
+  it("identifies the actual display after a refused move between hardware IDs", async () => {
+    const here = display("0x1394", 0)
+    const square = { ...display("0x1394", 1920), size: { width: 1080, height: 1080 } }
+    monitors.list = [here, square]
+    useOutputStore.setState({ monitorIndex: 0, monitor: here })
+    await openScreen()
+    show.mockResolvedValue({ chosen: true, display: square, index: 1, on: here })
+    expect(await pickScreen("live", displayKey(square))).toBe(false)
+    expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
+      detail: expect.stringContaining("1920×1080"),
+    })
+    expect(useOutputStore.getState().monitorIndex).toBe(0)
+  })
+
+  it("names a lost hardware-ID display as Display N instead of its hex code", async () => {
+    const hex = { ...display("0x1394", 1920), size: { width: 1080, height: 1080 } }
+    monitors.list = [display("Built-in Display", 0), hex]
+    useOutputStore.setState({ monitorIndex: 1, monitor: hex })
+    await openScreen()
+    monitors.list = [display("Built-in Display", 0)]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toMatchObject({ name: "Display 2", why: "missing" })
+  })
+
   it("says so when a picked move is read back on another display", async () => {
     await openScreen()
     show.mockResolvedValue({ chosen: true, display: LAPTOP, index: 0, on: PROJECTOR })
     expect(await chooseScreen("live", 0, LAPTOP)).toBe(false)
     expect(error).toHaveBeenCalledWith("Couldn't move the room screen", {
-      detail: "The window is still on Epson Projector.",
+      detail: expect.stringContaining("The window is still on Epson Projector (1920×1080)"),
     })
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })

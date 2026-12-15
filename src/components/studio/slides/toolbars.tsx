@@ -52,6 +52,7 @@ import type {
 import { flipPatch } from "@/lib/element-look"
 import { cssFamily } from "@/lib/rich-text"
 import { gradientCss } from "@/lib/slide-style"
+import { SCREEN_SHAPES, screenShape } from "@/lib/screen-geometry"
 import { cn } from "@/lib/utils"
 import {
   BarDivider,
@@ -923,9 +924,25 @@ function LockedBar() {
 
 // Nothing selected
 
+const SHAPE_NAMES: Record<string, string> = {
+  "16:9": "Widescreen",
+  "4:3": "Standard",
+  "5:4": "Tall standard",
+  "1:1": "Square",
+}
+
 function SlideBar() {
   const masterMode = usePresentationStore((s) => s.masterMode)
+  const deckSize = usePresentationStore((s) => s.draft?.size)
   const themeMode = useThemeMode()
+  const currentShape = deckSize ? screenShape({ width: deckSize.w, height: deckSize.h }) : "16:9"
+  const shapeSpec: MenuSpec = SCREEN_SHAPES.map((s) => ({
+    label: `${s.label} · ${SHAPE_NAMES[s.label] ?? ""}`,
+    hint: s.hint,
+    checked: deckSize !== undefined && deckSize.w === s.size.width && deckSize.h === s.size.height,
+    onSelect: () => ps().setDeckSize({ w: s.size.width, h: s.size.height }),
+  }))
+
   return (
     <FloatingBar label={masterMode ? "Master tools" : "Slide tools"}>
       <ToolButton
@@ -945,6 +962,22 @@ function SlideBar() {
       >
         <Words>More backgrounds</Words>
       </ToolButton>
+      {!themeMode && (
+        <>
+          <BarDivider />
+          <StudioMenu
+            spec={shapeSpec}
+            title="Slide shape"
+            onOpenChange={(menuOpen) => studioUi.set({ menuOpen })}
+            trigger={
+              <ToolButton label={`Slide shape: ${currentShape}`} tip="Change slide shape">
+                <span className="tabular-nums">{currentShape}</span>
+                <ChevronDownIcon className="size-4 text-text-3" aria-hidden />
+              </ToolButton>
+            }
+          />
+        </>
+      )}
       {themeMode && (
         <>
           <BarDivider />

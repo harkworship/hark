@@ -20,6 +20,8 @@ import {
 } from "@/lib/media-frame"
 import { playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
+import { useOutputStore } from "@/stores/output-store"
+import { isNonWide } from "@/lib/screen-geometry"
 import type { MediaFrame, MediaItem } from "@/types"
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
@@ -190,6 +192,9 @@ function FramePad({
 }) {
   const padRef = useRef<HTMLDivElement>(null)
   const grab = useRef<{ dx: number; dy: number } | null>(null)
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
+  const nonWide = isNonWide(monitorSize)
+  const padAspect = nonWide && monitorSize ? monitorSize.width / monitorSize.height : undefined
   const size = 100 / frame.zoom
   const left = frame.x * (100 - size)
   const top = frame.y * (100 - size)
@@ -274,10 +279,12 @@ function FramePad({
       }}
       onPointerCancel={() => (grab.current = null)}
       className={cn(
-        "relative aspect-video w-36 shrink-0 touch-none overflow-hidden rounded-md bg-black outline-none",
+        "relative shrink-0 touch-none overflow-hidden rounded-md bg-black outline-none",
+        nonWide ? "h-24" : "aspect-video w-36",
         "focus-visible:ring-2 focus-visible:ring-action",
         frame.zoom > 1 && "cursor-move",
       )}
+      style={padAspect ? { aspectRatio: padAspect } : undefined}
     >
       {media.kind === "image" ? (
         <img src={media.src} alt="" draggable={false} className="h-full w-full" style={look} />

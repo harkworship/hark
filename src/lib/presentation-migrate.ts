@@ -6,7 +6,7 @@ import type {
   SlideMaster,
   ImageElement,
 } from "@/types/presentation"
-import { PRESENTATION_VERSION } from "@/types/presentation"
+import { PRESENTATION_VERSION, SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { limitCrop } from "@/lib/image-crop"
 
 function num(v: unknown, fallback: number): number {
@@ -86,11 +86,14 @@ export function migratePresentation(
   defaultMaster: () => SlideMaster,
 ): Presentation {
   const slides = Array.isArray(p.slides) ? p.slides.map(migrateSlide) : []
+  // Decks saved before decks had a size are all 1920x1080.
+  const size = p.size as Presentation["size"] | undefined
   return {
     ...p,
     title: typeof p.title === "string" ? p.title : "Untitled",
     master: migrateMaster(p.master, defaultMaster),
     slides,
+    size: size && size.w > 0 && size.h > 0 ? size : { w: SLIDE_W, h: SLIDE_H },
     version: PRESENTATION_VERSION,
   }
 }

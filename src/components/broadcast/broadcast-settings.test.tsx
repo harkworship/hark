@@ -93,6 +93,58 @@ describe("the Screens dialog", () => {
     expect(roomPicker().textContent).not.toContain("Samsung TV")
   })
 
+  it("distinguishes two hardware IDs and shows the selected square geometry", async () => {
+    const square = { ...display("0x1394", 1920), size: { width: 1080, height: 1080 } }
+    monitors.list = [display("0x1394", 0), square]
+    useOutputStore.setState({ monitorIndex: 1, monitor: square })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Display 2")
+    expect(roomPicker().textContent).toContain("1080×1080")
+    expect(roomPicker().textContent).toContain("1:1")
+    await act(async () => {
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const rows = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)
+    expect(rows[0]).toContain("Display 1")
+    expect(rows[1]).toContain("Display 2")
+  })
+
+  it("lets the operator try display shapes in Guides without changing the display or Program", async () => {
+    const square = { ...display("0x1394", 1920), size: { width: 1080, height: 1080 } }
+    monitors.list = [display("Built-in Display", 0), square]
+    useOutputStore.setState({ monitorIndex: 1, monitor: square, outputOpen: true })
+    useBroadcastStore.setState({ program: null })
+    await openScreens()
+
+    const guides = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Guides"),
+    )!
+    await act(async () => guides.click())
+    expect(document.querySelector('[data-testid="edge-guide"]')).toBeTruthy()
+    expect(document.body.textContent).toContain("1080×1080 · 1:1")
+
+    const btn43 = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "4:3",
+    )!
+    await act(async () => btn43.click())
+    expect(btn43.getAttribute("aria-pressed")).toBe("true")
+    expect(useOutputStore.getState().monitorIndex).toBe(1)
+    expect(useOutputStore.getState().monitor).toEqual(square)
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
+  it("doesn't show a raw hex hardware ID when a chosen display is missing", async () => {
+    monitors.list = [display("Built-in Display", 0)]
+    useOutputStore.setState({
+      monitorIndex: 1,
+      monitor: display("0x1394", 1920),
+      outputOpen: false,
+    })
+    await openScreens()
+    expect(roomPicker().textContent).toContain("Chosen display not found")
+    expect(roomPicker().textContent).not.toContain("0x1394")
+  })
+
   it("shows the chosen display while nothing is lost", async () => {
     await openScreens()
     expect(roomPicker().textContent).toContain("Samsung TV")

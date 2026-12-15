@@ -72,6 +72,56 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().hotkeys).toEqual({ blank: "KeyH" })
   })
 
+  it("keeps words large by default, saves Keep words large and loads it back", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "keepWordsLarge" ? "yes" : null))
+    const first = await import("./settings-store")
+    await first.hydrateSettings()
+    // A saved value that is not on or off falls back to on.
+    expect(first.useSettingsStore.getState().keepWordsLarge).toBe(true)
+
+    first.useSettingsStore.getState().setKeepWordsLarge(false)
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("keepWordsLarge", false)
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "keepWordsLarge" ? false : null))
+    const next = await import("./settings-store")
+    await next.hydrateSettings()
+    expect(next.useSettingsStore.getState().keepWordsLarge).toBe(false)
+  })
+
+  it("shows words at their theme's size by default, saves Word size and loads it back", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "wordSize" ? "big" : null))
+    const first = await import("./settings-store")
+    await first.hydrateSettings()
+    // A saved value that is not a number falls back to the theme's size.
+    expect(first.useSettingsStore.getState().wordSize).toBe(100)
+
+    first.useSettingsStore.getState().setWordSize(150)
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("wordSize", 150)
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "wordSize" ? 150 : null))
+    const next = await import("./settings-store")
+    await next.hydrateSettings()
+    expect(next.useSettingsStore.getState().wordSize).toBe(150)
+  })
+
+  it("keeps Word size between the theme's size and twice it, in tens", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "wordSize" ? 900 : null))
+    const { clampWordSize, hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().wordSize).toBe(200)
+
+    useSettingsStore.getState().setWordSize(40)
+    expect(useSettingsStore.getState().wordSize).toBe(100)
+    useSettingsStore.getState().setWordSize(134)
+    expect(useSettingsStore.getState().wordSize).toBe(130)
+    expect(clampWordSize(Number.NaN)).toBe(100)
+    expect(clampWordSize(Infinity)).toBe(100)
+  })
+
   it("boots with a saved hotkeys value that is not a map", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "hotkeys" ? "KeyH" : null))
 

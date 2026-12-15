@@ -40,9 +40,8 @@ import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
 import type { ColourStep } from "../colour-picker"
 import { applyLook, applySongLook, type Look } from "./looks"
-import { chorusOnShow, sampleOf, themeUi } from "./studio-ui"
+import { chorusOnShow, previewSize, sampleOf, themeUi } from "./studio-ui"
 import { firstSlide, hymnSlides, SAMPLE_HYMN } from "./hymn"
-import { songSlideRules } from "@/lib/song-slides"
 import { createSave } from "../theme-session"
 
 const bs = () => useBroadcastStore.getState()
@@ -762,6 +761,23 @@ export function cancelMeasure(): void {
   measureTimer = null
 }
 
+let rebuildTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Split the hymn again once edits settle. A bigger size or a smaller box can
+ * make a section too long to read on one slide, and measuring every section
+ * on each step of a drag would slow it.
+ */
+export function scheduleRebuild(delay = 120): void {
+  if (rebuildTimer) clearTimeout(rebuildTimer)
+  rebuildTimer = setTimeout(rebuildHymn, delay)
+}
+
+export function cancelRebuild(): void {
+  if (rebuildTimer) clearTimeout(rebuildTimer)
+  rebuildTimer = null
+}
+
 /** Darken the photo one notch, for the Hard to read banner. */
 export function darkenPhoto(): void {
   const t = draft()
@@ -885,7 +901,7 @@ export function showPart(chorus: boolean): boolean {
 export function showHymn(song: Song | null): void {
   const sample = !song || !song.sections.length
   const s = sample ? SAMPLE_HYMN : song
-  const samples = hymnSlides(s, sample, songSlideRules(draft()))
+  const samples = hymnSlides(s, sample, draft(), previewSize())
   themeUi.set({
     samples,
     hymn: { title: s.title, number: s.number, sample, song: s },
@@ -898,13 +914,16 @@ export function showHymn(song: Song | null): void {
 }
 
 /**
- * Build the hymn's slides again after the slide settings changed. The stage
- * stays on the same section, or the title slide when it was on that.
+ * Build the hymn's slides again after the slide settings, the size or the
+ * screen changed. The stage stays on the same section, or the title slide
+ * when it was on that. Slides that come out the same are kept.
  */
 export function rebuildHymn(): void {
+  cancelRebuild()
   const { hymn, samples, sample } = themeUi.get()
   if (!hymn) return
-  const next = hymnSlides(hymn.song, hymn.sample, songSlideRules(draft()))
+  const next = hymnSlides(hymn.song, hymn.sample, draft(), previewSize())
+  if (next.length === samples.length && next.every((s, i) => s.id === samples[i].id)) return
   const was = samples[sample]
   const same = next.findIndex((s) => s.id === was?.id)
   const section = next.findIndex((s) => s.section === was?.section)

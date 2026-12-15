@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { SongSection, SongSummary } from "@/types/song"
 import type { SongScheduleItem } from "@/types/schedule"
 import { BUILTIN_THEMES } from "./builtin-themes"
@@ -229,11 +229,193 @@ describe("buildSongSlides", () => {
   })
 })
 
+/** Lines a slide shows, in both languages. */
+const linesShown = (render: VerseRenderData) =>
+  [...render.segments, ...(render.secondary?.segments ?? [])]
+    .flatMap((g) => g.text.split("\n"))
+    .filter((l) => l.trim()).length
+
+describe("splitting a section too long to read", () => {
+  const EIGHT: SongSection[] = [
+    { position: 1, label: "Verse 1", kind: "verse", text: "1\n2\n3\n4\n5\n6\n7\n8" },
+    { position: 2, label: "Chorus", kind: "chorus", text: "a\nb" },
+  ]
+  const eight = { song: SONG, sections: EIGHT, id: "e" }
+
+  it("keeps every section whole when its words fit", () => {
+    const slides = buildSongSlides(eight, PLAIN_RULES, () => true)
+    expect(slides.map((s) => s.id)).toEqual(["e:0", "e:1"])
+  })
+
+  it("puts a long section on the fewest even parts that fit", () => {
+    // Three lines fit. Two parts of four don't, so it takes three: 3, 3, 2.
+    const slides = buildSongSlides(eight, PLAIN_RULES, (r) => linesShown(r) <= 3)
+    expect(slides.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b", "Verse 1c", "Chorus"])
+    expect(slides.map((s) => linesShown(s.render))).toEqual([3, 3, 2, 2])
+    // The words are all there, in order.
+    expect(slides.slice(0, 3).flatMap((s) => s.render.segments.map((g) => g.text))).toEqual([
+      "1\n2\n3",
+      "4\n5\n6",
+      "7\n8",
+    ])
+  })
+
+  it("stops at one line a slide", () => {
+    const slides = buildSongSlides(eight, PLAIN_RULES, () => false)
+    expect(slides).toHaveLength(10)
+    expect(slides.every((s) => linesShown(s.render) === 1)).toBe(true)
+  })
+
+  it("keeps the operator's line limit when the parts fit", () => {
+    const rules = { titleSlide: false, linesPerSlide: 4 }
+    expect(buildSongSlides(eight, rules, () => true).map((s) => s.label)).toEqual([
+      "Verse 1a",
+      "Verse 1b",
+      "Chorus",
+    ])
+  })
+
+  it("splits further than the line limit rather than shrink the words", () => {
+    // Four lines a slide is the most. Only three fit, so it takes 3, 3, 2.
+    const rules = { titleSlide: false, linesPerSlide: 4 }
+    const slides = buildSongSlides(eight, rules, (r) => linesShown(r) <= 3)
+    expect(slides.map((s) => linesShown(s.render))).toEqual([3, 3, 2, 2])
+    expect(slides.slice(0, 3).flatMap((s) => s.render.segments.map((g) => g.text))).toEqual([
+      "1\n2\n3",
+      "4\n5\n6",
+      "7\n8",
+    ])
+  })
+
+  it("counts both languages, so neither side runs over", () => {
+    const short: SongSection[] = [{ position: 1, label: "Verse 1", kind: "verse", text: "a\nb" }]
+    const long: SongSection[] = [{ ...short[0], text: "1\n2\n3\n4\n5\n6" }]
+    const slides = buildSongSlides(
+      { song: SONG, id: "u", sections: short, mode: "both", paired: long },
+      PLAIN_RULES,
+      (r) => linesShown(r) <= 3,
+    )
+    // Two parts would show three lines and a fourth. Three parts show 1+2, 1+2, 2.
+    expect(slides.map((s) => linesShown(s.render))).toEqual([3, 3, 2])
+    expect(slides.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b", "Verse 1c"])
+  })
+
+  describe("a line too long on its own", () => {
+    const one = (text: string) => [{ position: 1, label: "Verse 1", kind: "verse" as const, text }]
+    const shortLines = (most: number) => (r: VerseRenderData) =>
+      [...r.segments, ...(r.secondary?.segments ?? [])].every((g) => g.text.length <= most)
+    const texts = (slides: ReturnType<typeof buildSongSlides>) =>
+      slides.map((s) => s.render.segments[0].text)
+
+    it("cuts after a comma, with every word kept in order", () => {
+      const line = "When the trumpet of the Lord shall sound, and time shall be no more,"
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(`${line}\nAnd the morning breaks`) },
+        PLAIN_RULES,
+        shortLines(45),
+      )
+      expect(texts(slides)).toEqual([
+        "When the trumpet of the Lord shall sound,",
+        "and time shall be no more,",
+        "And the morning breaks",
+      ])
+      expect(slides.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b", "Verse 1c"])
+      expect(new Set(slides.map((s) => s.id)).size).toBe(3)
+      expect(slides.every((s) => s.render.song?.label === s.label)).toBe(true)
+    })
+
+    it("cuts evenly when the comma would leave a piece too long", () => {
+      const line = "Abide with me, fast falls the eventide and darkness deepens"
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(line) },
+        PLAIN_RULES,
+        shortLines(40),
+      )
+      expect(texts(slides)).toEqual([
+        "Abide with me, fast falls the",
+        "eventide and darkness deepens",
+      ])
+    })
+
+    it("cuts the language on show", () => {
+      const twi = [{ ...one("a")[0], text: "Ɔdɔ a ɛyɛ nwonwa, Yesu dɔ a ɛkɔ akyiri" }]
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one("Love"), mode: "secondary", paired: twi },
+        PLAIN_RULES,
+        shortLines(24),
+      )
+      expect(texts(slides)).toEqual(["Ɔdɔ a ɛyɛ nwonwa,", "Yesu dɔ a ɛkɔ akyiri"])
+      expect(slides.map((s) => s.label)).toEqual(["Verse 1a", "Verse 1b"])
+    })
+
+    it("keeps both languages whole, side by side", () => {
+      const long = "When the trumpet of the Lord shall sound, and time shall be no more,"
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(long), mode: "both", paired: one(long) },
+        PLAIN_RULES,
+        shortLines(45),
+      )
+      expect(texts(slides)).toEqual([long])
+    })
+
+    it("keeps the line whole when a word on its own runs over", () => {
+      let asked = 0
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one("Hallelujah to the Lamb of God") },
+        PLAIN_RULES,
+        () => (asked++, false),
+      )
+      expect(texts(slides)).toEqual(["Hallelujah to the Lamb of God"])
+      expect(slides[0].label).toBe("Verse 1")
+      expect(asked).toBeLessThan(20)
+    })
+
+    it("cuts a very long line with a bounded number of measurements", () => {
+      // 72 words on one line, as a hymn pasted without line breaks.
+      const words = Array.from({ length: 72 }, (_, i) => `word${i}`)
+      let asked = 0
+      const fits = shortLines(40)
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(words.join(" ")) },
+        PLAIN_RULES,
+        (r) => (asked++, fits(r)),
+      )
+      expect(slides.flatMap((s) => texts([s])[0].split(" "))).toEqual(words)
+      expect(slides.every((s) => s.render.segments[0].text.length <= 40)).toBe(true)
+      // About one measurement a word, plus a few tries at even pieces.
+      expect(asked).toBeLessThan(250)
+    })
+
+    it("cuts a line of hundreds of short words without stalling", () => {
+      // One word a slide fits. Trying every count of pieces took minutes here.
+      const words = Array.from({ length: 300 }, () => "la")
+      const started = performance.now()
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(words.join(" ")) },
+        PLAIN_RULES,
+        shortLines(4),
+      )
+      expect(performance.now() - started).toBeLessThan(1000)
+      expect(texts(slides)).toEqual(words)
+    })
+  })
+
+  it("keeps the title slide whole", () => {
+    const seen: string[] = []
+    const slides = buildSongSlides(eight, { titleSlide: true, linesPerSlide: null }, (r) => {
+      seen.push(r.song?.kind ?? "")
+      return true
+    })
+    expect(slides[0].label).toBe("Title")
+    expect(seen).not.toContain("title")
+  })
+})
+
 describe("slide settings", () => {
   it("reads the line under Slide settings", () => {
     expect(slideSettingsLine(true, true, 2)).toBe("Title slide on · Footer on · 2 lines max")
     expect(slideSettingsLine(false, false, null)).toBe(
-      "Title slide off · Footer off · No line limit",
+      "Title slide off · Footer off · Long parts split to fit",
     )
   })
 

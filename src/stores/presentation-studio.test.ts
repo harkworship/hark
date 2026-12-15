@@ -251,6 +251,15 @@ describe("migration", () => {
     expect(shape).toMatchObject({ w: 1, rotation: 0, opacity: 1, zIndex: 1 })
     expect(image).toMatchObject({ opacity: 1, zIndex: 2, fit: "contain" })
     expect("locked" in image).toBe(false)
+    // Decks from before decks had a size are 1920x1080.
+    expect(p.size).toEqual({ w: 1920, h: 1080 })
+  })
+
+  it("keeps a deck's own size", async () => {
+    const { migratePresentation } = await import("@/lib/presentation-migrate")
+    const { SAMPLE_PRESENTATION } = await import("@/lib/sample-presentation")
+    const square = { ...structuredClone(SAMPLE_PRESENTATION), size: { w: 1024, h: 768 } }
+    expect(migratePresentation(square, master).size).toEqual({ w: 1024, h: 768 })
   })
 
   it("keeps a crop inside the picture", async () => {

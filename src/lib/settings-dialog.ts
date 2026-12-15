@@ -11,6 +11,7 @@ export const SETTINGS_SECTIONS = [
   "speech",
   "bible",
   "detection",
+  "words",
   "remote",
   "ndi",
   "api-keys",

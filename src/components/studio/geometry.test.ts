@@ -24,6 +24,18 @@ describe("snapMove", () => {
     expect(r.guides).toContainEqual(expect.objectContaining({ axis: "x", at: 960 }))
   })
 
+  it("snaps to visible safe edges without measuring them as neighbouring elements", () => {
+    const box = { x: 100, y: 50, w: 300, h: 200 }
+    expect(snapMove(box, [], SLIDE, 6)).toMatchObject({ dx: 0, dy: 0 })
+    const snap = snapMove(box, [], SLIDE, 6, { edgeGuide: true })
+    expect(snap).toMatchObject({ dx: -4, dy: 4 })
+    expect(snap.chips.map((c) => c.value)).toEqual([96, 1524, 54, 826])
+    const held = snapMove(box, [], SLIDE, 6, { edgeGuide: true, hold: "y" })
+    expect(held.dy).toBe(0)
+    expect(held.guides.every((g) => g.axis === "x")).toBe(true)
+    expect(held.chips.map((c) => c.value)).toEqual([96, 1524, 50, 830])
+  })
+
   it("leaves a box alone outside the threshold", () => {
     const r = snapMove({ x: 500, y: 400, w: 200, h: 100 }, [], SLIDE, 6)
     expect(r).toMatchObject({ dx: 0, dy: 0, guides: [] })

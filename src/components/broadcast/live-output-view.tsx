@@ -8,6 +8,7 @@ import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/br
 import type { MediaItem, Slide } from "@/types"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
+import { adaptThemeToScreen, WIDE, type ScreenSize } from "@/lib/screen-geometry"
 import { mediaStyle } from "@/lib/media-frame"
 import {
   atEnd,
@@ -106,6 +107,7 @@ export function LiveOutputView() {
   const [payload, setPayload] = useState<LivePayload | null>(null)
   /** Bumped by a cut, so the old frame is dropped rather than animated out. */
   const [cuts, setCuts] = useState(0)
+  const [viewport, setViewport] = useState<ScreenSize>(WIDE)
   const rootRef = useRef<HTMLDivElement>(null)
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
@@ -165,9 +167,30 @@ export function LiveOutputView() {
     }
     window.addEventListener("keydown", onKey)
 
+    // Follow the projector window's real shape so verses and songs fill square
+    // or 4:3 displays without letterboxing.
+    const node = rootRef.current
+    const updateSize = (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return
+      const w = Math.round(width)
+      const h = Math.round(height)
+      setViewport((prev) =>
+        prev.width === w && prev.height === h ? prev : { width: w, height: h },
+      )
+    }
+    if (node) updateSize(node.clientWidth, node.clientHeight)
+    const ro =
+      node && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(([entry]) => {
+            updateSize(entry.contentRect.width, entry.contentRect.height)
+          })
+        : null
+    if (node) ro?.observe(node)
+
     return () => {
       unfollow()
       window.removeEventListener("keydown", onKey)
+      ro?.disconnect()
     }
   }, [apply])
 
@@ -201,11 +224,16 @@ export function LiveOutputView() {
     }
   }, [])
 
-  const frame = renderFrame(payload)
+  const frame = renderFrame(payload, viewport)
   return (
     <div
       ref={rootRef}
-      style={{ position: "fixed", inset: 0, background: "#000", overflow: "hidden" }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "#000",
+        overflow: "hidden",
+      }}
     >
       {/* NDI reads this canvas with drawImage, which uses the backing store,
           so opacity 0 still captures. It takes no part in the transition. */}
@@ -239,7 +267,10 @@ export function LiveOutputView() {
  * after it. The frame shows the first of slide, media, countdown, verse or
  * black. Media, countdown and black have no separate foreground.
  */
-function renderFrame(payload: LivePayload | null): {
+function renderFrame(
+  payload: LivePayload | null,
+  viewport: ScreenSize = WIDE,
+): {
   background: ReactNode
   foreground: ReactNode | null
 } {
@@ -260,7 +291,13 @@ function renderFrame(payload: LivePayload | null): {
       foreground: null,
     }
   }
-  if (verse) return verseFrames(theme, verse, payload.transition ?? DEFAULT_TRANSITION)
+  if (verse) {
+    return verseFrames(
+      adaptThemeToScreen(theme, viewport),
+      verse,
+      payload.transition ?? DEFAULT_TRANSITION,
+    )
+  }
   return { background: <BlackFrame />, foreground: null }
 }
 
@@ -378,8 +415,8 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
   }
 
   const style = {
-    width: "100vw",
-    height: "100vh",
+    width: "100%",
+    height: "100%",
     ...mediaStyle(media),
     display: "block",
   } as const

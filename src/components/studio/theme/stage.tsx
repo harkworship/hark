@@ -11,8 +11,11 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
+import { EdgeGuide } from "@/components/ui/edge-guide"
+import { adaptThemeToScreen, isNonWide, stageResolution } from "@/lib/screen-geometry"
 import type { BroadcastTheme, ThemeBackgroundFocus } from "@/types/broadcast"
 import { useBroadcastStore } from "@/stores"
+import { useOutputStore } from "@/stores/output-store"
 import {
   isLayerHidden,
   labelRect,
@@ -30,7 +33,14 @@ import { verseFrames } from "@/components/broadcast/verse-frames"
 import { StudioContextMenu, type MenuSpec } from "../shell"
 import { track } from "../gesture"
 import { resizeBox, type Handle } from "../geometry"
-import { chorusOnShow, sampleOf, themeUi, useThemeUi, type ThemeTarget } from "./studio-ui"
+import {
+  chorusOnShow,
+  previewSize,
+  sampleOf,
+  themeUi,
+  useThemeUi,
+  type ThemeTarget,
+} from "./studio-ui"
 import { fitChip } from "@/lib/song-style"
 import { loadThemeFonts, themeFaces } from "@/lib/theme-fonts"
 import {
@@ -179,10 +189,11 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         frame = 0
         if (!alive) return
         const onTop = onStage()
-        const theme =
+        const raw =
           onTop && focusDrag
             ? { ...onTop, background: { ...onTop.background, focus: focusDrag } }
             : onTop
+        const theme = raw ? adaptThemeToScreen(raw, previewSize()) : null
         const ctx = canvas.getContext("2d")
         if (!theme || !ctx) return
         const ui = themeUi.get()
@@ -264,11 +275,15 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
           s.sample === prev.sample &&
           s.samples === prev.samples &&
           s.compare === prev.compare &&
-          s.compareAt === prev.compareAt
+          s.compareAt === prev.compareAt &&
+          s.previewShape === prev.previewShape
         )
           return
         if (s.trial !== prev.trial || s.hover !== prev.hover) prime()
         redraw()
+      })
+      const unsubOut = useOutputStore.subscribe((s, prev) => {
+        if (s.monitor?.size !== prev.monitor?.size && !themeUi.get().previewShape) redraw()
       })
       return () => {
         alive = false
@@ -278,6 +293,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         stopSampling()
         unsubDraft()
         unsubUi()
+        unsubOut()
       }
     },
     [k, width, height],
@@ -697,7 +713,8 @@ function PlayLayer() {
   }, [])
   if (!run) return null
   const spec = playSpec(run.theme)
-  const frames = run.on ? verseFrames(run.theme, run.verse, spec) : null
+  const playTheme = adaptThemeToScreen(run.theme, previewSize())
+  const frames = run.on ? verseFrames(playTheme, run.verse, spec) : null
   return (
     <div
       key={run.id}
@@ -797,11 +814,16 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
   const row = toolbar ? TOOLBAR_ROW + (chipLine ? CHIP_LINE : 0) : 0
   const zoom = useThemeUi((s) => s.zoom)
   const edgeGuide = useThemeUi((s) => s.edgeGuide)
+  const previewShape = useThemeUi((s) => s.previewShape)
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
   const bgPicked = useThemeUi((s) => s.sel === "background")
   const hasLogo = useBroadcastStore((s) => !!logoOf(s.draftTheme))
   const hasLabel = useBroadcastStore((s) => !!s.draftTheme?.label?.text)
-  const resW = useBroadcastStore((s) => s.draftTheme?.resolution.width ?? 1920)
-  const resH = useBroadcastStore((s) => s.draftTheme?.resolution.height ?? 1080)
+  const themeW = useBroadcastStore((s) => s.draftTheme?.resolution.width ?? 1920)
+  const themeH = useBroadcastStore((s) => s.draftTheme?.resolution.height ?? 1080)
+  const preview = previewShape ?? (isNonWide(monitorSize) ? stageResolution(monitorSize) : null)
+  const resW = preview?.width ?? themeW
+  const resH = preview?.height ?? themeH
   const [size, setSize] = useState({ w: 0, h: 0 })
 
   const stageRef = useCallback(
@@ -917,13 +939,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
             >
               <StageVideo />
               <StageCanvas k={k} width={pageW} height={pageH} />
-              {edgeGuide && (
-                <div
-                  aria-hidden
-                  data-testid="edge-guide"
-                  className="pointer-events-none absolute inset-[5%] rounded-xs border border-dashed border-white/50"
-                />
-              )}
+              {edgeGuide && <EdgeGuide />}
               <span
                 data-compare-handle
                 aria-hidden

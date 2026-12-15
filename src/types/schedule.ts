@@ -80,6 +80,8 @@ export interface PresentationScheduleItem extends ScheduleItemBase {
   title: string
   slides: Slide[]
   master: SlideMaster
+  /** Deck canvas size (defaults to 1920×1080 when omitted in saved schedules). */
+  size?: { w: number; h: number }
 }
 
 export type ScheduleItem =

@@ -2,7 +2,19 @@ import { useEffect, useState, type ReactNode } from "react"
 import type { Monitor as DisplayInfo } from "@tauri-apps/api/window"
 import { CastIcon, MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { Monitor, OnAirTag } from "@/components/ui/monitor"
-import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
+import { StageLayout } from "./stage-layout"
+import { EdgeGuide } from "@/components/ui/edge-guide"
+import { Button } from "@/components/ui/button"
+import {
+  fitScreen,
+  isNonWide,
+  SCREEN_SHAPES,
+  screenShape,
+  screenSize,
+  type ScreenSize,
+} from "@/lib/screen-geometry"
+import { isHardwareId } from "@/lib/screens"
+import { StagePreview } from "@/components/ui/stage-preview"
 import {
   Select,
   SelectContent,
@@ -18,8 +30,11 @@ import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { cn } from "@/lib/utils"
 
 /** What a display is called in the picker. A lone display is this computer's. */
-function displayName(m: DisplayInfo, index: number, count: number): string {
-  return count === 1 ? "This computer" : (m.name ?? `Display ${index + 1}`)
+function displayName(monitors: DisplayInfo[], index: number) {
+  if (monitors.length === 1) return "This computer"
+  const name = monitors[index].name
+  if (!name || isHardwareId(name)) return `Display ${index + 1}`
+  return monitors.some((m, i) => i !== index && m.name === name) ? `${index + 1} · ${name}` : name
 }
 
 const LOOK_AGAIN = "__look-again"
@@ -52,7 +67,7 @@ export function DisplayPicker({
       : missing
         ? `${missing} not found`
         : index >= 0
-          ? displayName(monitors[index], index, monitors.length)
+          ? displayName(monitors, index)
           : "Choose a display"
   const trouble = monitors.length === 0 || !!missing
   return (
@@ -63,21 +78,26 @@ export function DisplayPicker({
       <SelectTrigger
         aria-label={`Display for ${screen}`}
         className={cn(
-          "h-7 w-auto max-w-full rounded-md border-hairline bg-raised px-2.5 text-compact",
+          "h-9 w-full border-hairline bg-raised px-2.5 text-compact",
           trouble && "text-warning",
         )}
       >
         <MonitorIcon className="size-4" aria-hidden />
-        <SelectValue placeholder={label}>{label}</SelectValue>
+        <SelectValue placeholder={label}>
+          <span className="truncate">{label}</span>
+        </SelectValue>
+        {index >= 0 && (
+          <span className="ml-auto shrink-0 text-xs text-text-2 tabular-nums">
+            {screenSize(monitors[index].size)}
+          </span>
+        )}
       </SelectTrigger>
       <SelectContent position="popper" className="min-w-80">
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span>{displayName(m, i, monitors.length)}</span>
-              <span className="text-text-3 tabular-nums">
-                {m.size.width}&times;{m.size.height}
-              </span>
+              <span title={m.name ?? undefined}>{displayName(monitors, i)}</span>
+              <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
         ))}
@@ -146,9 +166,7 @@ export function ScreenColumn({
           </h3>
           {toggle}
         </div>
-        <div className={cn("flex min-h-7 items-center", number !== undefined && "pl-10")}>
-          {sub}
-        </div>
+        <div className="flex min-h-9 items-center">{sub}</div>
       </div>
       <hr className="border-card-edge" />
       {children}
@@ -157,7 +175,7 @@ export function ScreenColumn({
 }
 
 /** The picture a monitor shows: the live frame the Program piece shows. */
-function LivePicture() {
+function LivePicture({ ndi = false, size }: { ndi?: boolean; size?: ScreenSize }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -167,9 +185,12 @@ function LivePicture() {
   const programSlide = useBroadcastStore((s) => s.programSlide)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
   const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
+  const verseOnly = program && !programMedia && !programSlide && !programCountdown
+  if (ndi && !verseOnly) return null
   return (
     <StagePreview
-      className={STAGE_FIT}
+      className="size-full rounded-none"
+      screenSize={ndi ? undefined : size}
       theme={theme}
       verse={program}
       media={programMedia}
@@ -197,31 +218,65 @@ function Cover({ icon: Icon, children }: { icon: typeof MonitorIcon; children: R
   )
 }
 
-/** The Main screen: what the room sees, ringed red while it is on air. */
-export function MainPreview({ open }: { open: boolean }) {
+interface ScreenPreviewProps {
+  open: boolean
+  size?: ScreenSize
+}
+
+function ScreenFrame({
+  size,
+  outlined = isNonWide(size),
+  children,
+}: {
+  size?: ScreenSize
+  outlined?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      className={cn(
+        "[container-type:size] relative flex shrink-0 items-center justify-center overflow-hidden bg-black",
+        outlined && "ring-1 ring-white/25",
+      )}
+      style={fitScreen(size)}
+    >
+      {children}
+    </div>
+  )
+}
+
+/** A short window narrows the monitor, as it does in Preview and On screen. */
+const SHRINK = "short:max-h-[132px] tight:max-h-[104px]"
+
+export function MainPreview({ open, size }: ScreenPreviewProps) {
   const onAir = useOnAir()
   const live = open && onAir
   return (
     <Monitor live={live} tag={live && <OnAirTag />} className={SHRINK}>
-      <LivePicture />
-      {open && !onAir && <Cover icon={MonitorIcon}>Nothing on screen</Cover>}
-      {!open && <Cover icon={MonitorIcon}>Off</Cover>}
+      {live ? (
+        <ScreenFrame size={size}>
+          <LivePicture size={size} />
+        </ScreenFrame>
+      ) : (
+        <Cover icon={MonitorIcon}>{open ? "Nothing on screen" : "Off"}</Cover>
+      )}
     </Monitor>
   )
 }
 
-/** The picture NDI sends, or "Not sending". */
 export function NdiPreview({ sending }: { sending: boolean }) {
   return (
     <Monitor className={SHRINK}>
-      <LivePicture />
-      {!sending && <Cover icon={CastIcon}>Not sending</Cover>}
+      {sending ? (
+        <ScreenFrame>
+          <LivePicture ndi />
+        </ScreenFrame>
+      ) : (
+        <Cover icon={CastIcon}>Not sending</Cover>
+      )}
     </Monitor>
   )
 }
-
-/** A short window narrows the monitor, as it does in the Preview and On screen pieces. */
-const SHRINK = "short:max-h-[132px] tight:max-h-[104px]"
 
 function useClock() {
   const [now, setNow] = useState(() => Date.now())
@@ -233,7 +288,7 @@ function useClock() {
 }
 
 /** The stage view: Now, the clock, the live words, the message and Next. */
-export function StagePicture({ open }: { open: boolean }) {
+export function StagePicture({ open, size }: ScreenPreviewProps) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -253,29 +308,75 @@ export function StagePicture({ open }: { open: boolean }) {
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>
-      {/* Sizes follow the width, capped by the height for the short monitor of a
-          short window, so the words never run into Next. */}
-      <div className="absolute inset-0 flex flex-col justify-between gap-1 px-[5cqw] py-[min(4cqw,7cqh)] text-left text-white">
-        <div className="flex items-baseline justify-between text-[min(4.2cqw,8cqh)] font-semibold">
-          <span>Now</span>
-          <span className="tabular-nums">{clock}</span>
-        </div>
-        <div className="flex min-h-0 flex-col gap-[min(2cqw,3cqh)] overflow-hidden">
-          <p className="line-clamp-3 font-display text-[min(6.4cqw,12cqh)] leading-[1.1] font-medium">
-            {current.text || <span className="text-white/50">Nothing on screen</span>}
-          </p>
-          {message && (
-            <p className="w-fit max-w-full truncate rounded-sm bg-white/15 px-[2.4cqw] py-[1cqw] text-[min(4.2cqw,8cqh)]">
-              {message}
-            </p>
-          )}
-        </div>
-        <p className="shrink-0 truncate text-[min(4.2cqw,8cqh)] font-semibold">
-          Next{"  "}
-          <span className="font-normal text-white/70">{next ? next.label : "End of plan"}</span>
-        </p>
-      </div>
+      <ScreenFrame size={size}>
+        <StageLayout current={current} clock={clock} next={next} message={message} />
+      </ScreenFrame>
       {!open && <Cover icon={MonitorIcon}>Off</Cover>}
     </Monitor>
+  )
+}
+
+/** Try a shape against Preview without changing the display choice or Program. */
+export function FitPreview({ display }: { display?: ScreenSize }) {
+  const [shape, setShape] = useState<string | null>(null)
+  const selected = shape ?? (display ? "Display" : "16:9")
+  const size = SCREEN_SHAPES.find((s) => s.label === selected)?.size ?? display
+  const theme = useBroadcastStore((s) =>
+    pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.previewKind),
+  )
+  const verse = useBroadcastStore((s) => s.preview)
+  const slide = useBroadcastStore((s) => s.previewSlide)
+  const media = useBroadcastStore((s) => s.previewMedia)
+  const activeShape = size ? screenShape(size) : "16:9"
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-semibold">Main screen fit</h3>
+          {selected === "Display" && display && (
+            <p className="text-xs text-text-2 tabular-nums">{screenSize(display)}</p>
+          )}
+        </div>
+        <div role="group" aria-label="Try a display shape" className="flex gap-1">
+          {["Display", ...SCREEN_SHAPES.map((s) => s.label)].map((label) => (
+            <Button
+              key={label}
+              size="sm"
+              variant="ghost"
+              className="h-9 aria-pressed:bg-chalk aria-pressed:text-ink"
+              disabled={label === "Display" && !display}
+              aria-pressed={label === selected}
+              onClick={() => setShape(label)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="[container-type:size] flex h-[min(38vh,320px)] items-center justify-center rounded-md bg-inset p-2">
+        <ScreenFrame size={size} outlined>
+          {verse || media || slide ? (
+            <StagePreview
+              className="size-full rounded-none"
+              screenSize={size}
+              theme={theme}
+              verse={verse}
+              media={media}
+              slide={slide}
+            />
+          ) : (
+            <div className="absolute inset-0 grid place-items-center bg-action/15 font-semibold text-action">
+              {activeShape} screen
+            </div>
+          )}
+          <EdgeGuide />
+        </ScreenFrame>
+      </div>
+      <p className="text-compact text-text-2">
+        {verse || slide || media ? "Showing Preview." : "Put an item in Preview to check its fit."}{" "}
+        The dashed line marks a 5% safe margin. Trying a shape here leaves the room unchanged.
+      </p>
+    </>
   )
 }

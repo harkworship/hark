@@ -276,6 +276,8 @@ export interface Slide {
   id: string
   background: SlideBackground
   elements: SlideElement[]
+  /** Canvas size when rendered outside its deck (defaults to 1920×1080). */
+  size?: { w: number; h: number }
   /** Per-slide transition override. Falls back to the master, then theme, then global. */
   transition?: TransitionSpec
   /** Hidden slides stay in the deck but are skipped in the service and on air. */

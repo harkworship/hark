@@ -16,7 +16,11 @@ export function previewTemplate(t: SlideTemplate) {
   const slide = s.draft?.slides.find((x) => x.id === s.activeSlideId)
   if (!s.draft || !slide || s.masterMode) return
   studioUi.set({
-    templatePreview: { slideId: slide.id, name: t.name, content: buildTemplate(t, s.draft.master) },
+    templatePreview: {
+      slideId: slide.id,
+      name: t.name,
+      content: buildTemplate(t, s.draft.master, s.draft.size),
+    },
     panel: null,
     crop: null,
     editingTextId: null,

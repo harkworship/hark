@@ -9,6 +9,7 @@ import {
   MonitorIcon,
   SmartphoneIcon,
   SparklesIcon,
+  TypeIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -37,12 +38,14 @@ import { RemoteSection } from "./remote-section"
 import { ShortcutsSection } from "./shortcuts-section"
 import { SpeechSection } from "./speech-section"
 import { VideoSection } from "./video-section"
+import { WordsSection } from "./words-section"
 
 const SECTIONS: Record<SettingsSection, { name: string; icon: LucideIcon; body: ComponentType }> = {
   audio: { name: "Microphone", icon: MicIcon, body: MicrophoneSection },
   speech: { name: "Speech to text", icon: ListIcon, body: SpeechSection },
   bible: { name: "Bible version", icon: BookOpenIcon, body: BibleSection },
   detection: { name: "Verse detection", icon: SparklesIcon, body: DetectionSection },
+  words: { name: "Words on screen", icon: TypeIcon, body: WordsSection },
   remote: { name: "Remote control", icon: SmartphoneIcon, body: RemoteSection },
   ndi: { name: "Video feed", icon: MonitorIcon, body: VideoSection },
   "api-keys": { name: "Service keys", icon: KeyRoundIcon, body: KeysSection },
@@ -92,8 +95,8 @@ export function SettingsDialog() {
             Settings
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Microphone, speech, Bible, detection, remote control, video feed, keys, shortcuts and
-            help.
+            Microphone, speech, Bible, detection, words on screen, remote control, video feed, keys,
+            shortcuts and help.
           </DialogDescription>
           <DialogClose asChild>
             <Button variant="outline" size="icon" aria-label="Close">
