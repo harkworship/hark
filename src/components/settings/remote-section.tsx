@@ -188,7 +188,7 @@ const ROLE_NAME: Record<RemoteRole, string> = { preacher: "Preacher", operator: 
 /** What each role's code gives a phone, said beside the control that picks the role. */
 const ROLE_ABOUT: Record<RemoteRole, string> = {
   preacher:
-    "Sees On screen and what's next, and steps through slides. Can't blank or show heard verses and hymns unless you allow it below.",
+    "Sees On screen and what's next, and steps through slides. Can't blank or show heard verses, hymns or songs unless you allow it below.",
   operator:
     "Full control: Preview, Show, Blank, the schedule and search. Give this code only to whoever runs the screens.",
 }
@@ -313,7 +313,7 @@ function PreacherRules() {
     <Card className="gap-3">
       <SwitchRow
         id="preacher-heard"
-        title="Allow preacher to show heard verses and hymns"
+        title="Allow preacher to show heard verses, hymns and songs"
         detail="Their Show works like Show on your heard card. Your Preview stays as it is."
       >
         <Switch id="preacher-heard" checked={heard} onCheckedChange={setHeard} />

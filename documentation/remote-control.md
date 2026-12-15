@@ -6,7 +6,7 @@ Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk
 
 Open Settings, then Remote control, and turn on Phone & tablet remote. Above the QR code, choose who the code is for:
 
-- **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse or hymn unless the booth allows it with the two switches under the code.
+- **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse, hymn or song unless the booth allows it with the two switches under the code.
 - **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule, and a small live picture of the main screen.
 
 Hark shows the QR code and the 6-digit code for that role only. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. The code sets the view: a phone that pairs with a Preacher code is a Preacher phone, and one that pairs with an Operator code is an Operator phone. The phone has no way to switch. Its menu shows which view it has, a line saying how to get the other one, and Disconnect. To change a phone's view, press Disconnect on it and pair again with the other code.
@@ -29,7 +29,7 @@ A code typed at the relay is looked up among every Hark that has a code up at th
 
 ### The picture of the main screen
 
-While an operator phone is connected, Hark takes a picture of the main screen about once a second and sends it to the phone. It is a small JPEG (about 720 pixels wide, roughly 10 to 25 KB), sent only when the screen has changed. The picture has a red outline while the screen is on air. The button at its bottom right opens it full screen, in landscape with Previous and Next at the sides. When the screen is blanked the phone keeps the last picture, dimmed, and says it is held behind Blank, because the room is seeing black. If the main screen window is closed, or Hark can't take the picture, the phone says so and shows the words of the slide instead. If pictures stop arriving, or the phone loses touch with Hark, the picture loses its red outline and is marked with the time it was taken.
+While an operator phone is connected, Hark takes a picture of the main screen about once a second and sends it to the phone. It is a small JPEG (about 720 pixels wide, roughly 10 to 25 KB), sent only when the screen has changed. The picture has a red outline while the screen is on air. The button at its bottom right opens it full screen, in landscape with Previous and Next at the sides. When the screen is blanked the phone shows the words of what Blank holds instead of a picture, because the room is seeing black and a picture can't prove which slide it caught. The picture comes back after Blank. If the main screen window is closed, or Hark can't take the picture, the phone says so and shows the words of the slide instead. If pictures stop arriving, or the phone loses touch with Hark, the picture loses its red outline and is marked with the time it was taken.
 
 Nothing is captured when no operator phone is connected, and the preacher view never asks for a picture. Pictures are made on Windows and Linux. On macOS the phone shows the words instead until a capture method is added there.
 
@@ -115,7 +115,7 @@ Hark has two keys, one for each role, and the key sets the role. Phones send `X-
 
 On the relay, a Preacher key is always a Preacher phone whatever the header says, and the relay doesn't return a 403.
 
-A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses and hymns, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
+A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, hymns and songs, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
 
 The Preacher key keeps a pastor from blanking the room, because a phone that paired with the Preacher code can't ask for more. Anyone who has the Operator key can still do everything, so don't give out the Operator code freely.
 
@@ -166,7 +166,7 @@ What Hark is doing right now, cut down for the caller's role.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
 - `state` on a schedule row is `on_screen`, `preview` or `null`.
 - Text fields are cut to 280 characters.
-- A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses and hymns.
+- A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses, hymns and songs.
 - `active_theme`, `live_verse`, `queue_length` and `confidence_threshold` are kept from the first version of the API.
 
 ### GET /api/v1/events

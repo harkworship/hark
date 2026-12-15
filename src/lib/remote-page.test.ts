@@ -1130,16 +1130,76 @@ describe("phone page: the live picture", () => {
     expect(text()).toContain("John 3:16")
   })
 
-  it("holds the picture behind Blank when it surely shows the held item", async () => {
-    loadable()
+  it("shows the held item's words behind Blank, not a picture that may be another slide", async () => {
+    // John 3:16's picture is slow, so it finishes loading after John 3:17 goes up.
+    const waits = [1_500]
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null
+        set src(_: string) {
+          setTimeout(() => this.onload?.(), waits.shift() ?? 0)
+        }
+      },
+    )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:picture")
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     await as("operator")
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
     streams[0].write(picture(1))
-    await vi.advanceTimersByTimeAsync(2_500)
+    await vi.advanceTimersByTimeAsync(100)
+    const next = { ...SNAP.next, text: "For God sent not his Son" }
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, live: next }))
+    await vi.advanceTimersByTimeAsync(2_200)
+    streams[0].write(
+      status({ ...SNAP, role: "operator", screen_rev: 3, live: next, blanked: true }),
+    )
+    await flush()
+    expect(document.querySelector("img.pimg")).toBeNull()
+    expect(text()).toContain("held behind Blank")
+    expect(text()).toContain("John 3:17")
+
+    // After Blank, a fresh picture, never the one from before.
+    const before = fetched().length
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 4, live: next }))
+    await flush()
+    expect(document.querySelector("img.pimg")).toBeNull()
+    await vi.advanceTimersByTimeAsync(1_600)
+    expect(fetched()).toHaveLength(before + 1)
+    expect(document.querySelector(".pic.air img.pimg")).not.toBeNull()
+  })
+
+  it("drops a picture still loading when Blank comes", async () => {
+    const waits = [1_000]
+    vi.stubGlobal(
+      "Image",
+      class {
+        onload: (() => void) | null = null
+        set src(_: string) {
+          setTimeout(() => this.onload?.(), waits.shift() ?? 0)
+        }
+      },
+    )
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:picture")
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    await as("operator")
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(100)
     streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
     await flush()
-    expect(document.querySelector(".pic.held img.pimg")).not.toBeNull()
-    expect(text()).toContain("Held behind Blank")
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 3 }))
+    await vi.advanceTimersByTimeAsync(1_000)
+    // It was fetched before Blank, so it isn't shown after it either.
+    expect(document.querySelector("img.pimg")).toBeNull()
+  })
+
+  it("doesn't announce On air while the main screen is closed", async () => {
+    await as("preacher")
+    streams[0].write(status({ ...SNAP, on_air: false, screen_closed: true }))
+    await flush()
+    streams[0].write(status({ ...SNAP, on_air: true, screen_closed: true }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(announced()).toBe("Off air")
   })
 
   it("shows the held item's words when Blank comes before its picture", async () => {
