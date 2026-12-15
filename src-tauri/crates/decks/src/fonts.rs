@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use crate::container::{fonts_dir, is_font_style, read_fonts_index, write_fonts_index, FontEntry};
+use crate::container::{
+    fonts_dir, is_font_style, read_fonts_index, write_fonts_index, FontEntry, FONTS_INDEX_LOCK,
+};
 use crate::error::{DeckError, Result};
 use crate::export::is_skipped_family;
 use crate::import::is_font_head;
@@ -22,13 +24,15 @@ pub(crate) fn is_sane_face(family: &str, weight: u16, style: &str) -> bool {
 }
 
 /// Keep `data` as a face of `family` for decks. Returns false when nothing was
-/// added: the face is already there, the family is one Hark bundles, or the
-/// font's licence says it may only be used where it was installed.
+/// added: the face is already there, the family is one Hark bundles, the
+/// font's licence says it may only be used where it was installed, or it is
+/// cut down to the letters one file used.
 pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]) -> Result<bool> {
     let family = family.trim();
     if !is_sane_face(family, weight, style) || is_skipped_family(family) {
         return Ok(false);
     }
+    let _turn = FONTS_INDEX_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut index = read_fonts_index(root)?;
     let have = index
         .iter()
@@ -39,7 +43,7 @@ pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]
     if data.starts_with(b"ttcf") || !data.get(..4).is_some_and(is_font_head) {
         return Err(DeckError::BadFile("a font inside it is not a font".into()));
     }
-    if restricted(data)? {
+    if restricted(data)? || is_letter_subset(data) {
         return Ok(false);
     }
     let ext = if data.starts_with(b"OTTO") { "otf" } else { "ttf" };
@@ -52,6 +56,22 @@ pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]
     });
     write_fonts_index(root, &index)?;
     Ok(true)
+}
+
+/// True when the font has some of the letters A to Z and a to z but not all.
+/// A file can embed only the characters it uses without marking the font as
+/// a subset, and since deck fonts are shared, such a face would drop letters
+/// in every other deck. Symbol, icon and non-Latin fonts have none of these
+/// letters and are kept.
+fn is_letter_subset(data: &[u8]) -> bool {
+    let Ok(face) = ttf_parser::Face::parse(data, 0) else { return true };
+    misses_some_letters(|c| face.glyph_index(c).is_some_and(|g| g.0 != 0))
+}
+
+fn misses_some_letters(has: impl Fn(char) -> bool) -> bool {
+    let letters = ('A'..='Z').chain('a'..='z');
+    let covered = letters.clone().filter(|&c| has(c)).count();
+    covered > 0 && covered < letters.count()
 }
 
 /// True when the OS/2 `fsType` is Restricted License only (0x0002 without the
@@ -121,6 +141,16 @@ mod tests {
         assert!(fonts_dir(dir.path()).join(&index[0].file).is_file());
         // The same bytes are stored once.
         assert_eq!(index[0].file, index[1].file);
+    }
+
+    #[test]
+    fn a_face_with_only_some_letters_is_a_subset() {
+        assert!(!misses_some_letters(|_| true));
+        assert!(!misses_some_letters(|_| false), "a symbol font has no letters and is kept");
+        assert!(misses_some_letters(|c| c != 'q'));
+        if let Some(data) = some_ttf() {
+            assert!(!is_letter_subset(&data));
+        }
     }
 
     #[test]

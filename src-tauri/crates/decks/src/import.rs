@@ -10,7 +10,7 @@ use serde_json::Value;
 use zip::ZipArchive;
 
 use crate::container::{
-    fonts_dir, is_media_ext, read_fonts_index, stored_ext, write_fonts_index, FontEntry,
+    fonts_dir, is_media_ext, read_fonts_index, stored_ext, write_fonts_index, FontEntry, FONTS_INDEX_LOCK,
     FONT_EXTS, MIMETYPE, READS_UP_TO,
 };
 use crate::error::{DeckError, Result};
@@ -130,6 +130,7 @@ fn record_fonts(
     if listed.is_empty() {
         return Ok((families, new_fonts));
     }
+    let _turn = FONTS_INDEX_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut index = read_fonts_index(root)?;
     for f in listed {
         let family = f.family.trim();

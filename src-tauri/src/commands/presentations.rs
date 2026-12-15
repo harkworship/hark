@@ -30,7 +30,7 @@
 //! concrete values the editor understands. Embedded images become base64
 //! data URLs so the deck needs no other files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -947,10 +947,10 @@ fn placeholders(root: &XmlNode, ctx: &DeckCtx) -> PhMap {
                 .descendant("p:txBody")
                 .and_then(|b| b.child("a:lstStyle"))
                 .and_then(|s| s.child("a:lvl1pPr"));
-            map.entry(key).or_insert(PhInfo {
-                xfrm: sp.descendant("a:xfrm").and_then(read_xfrm_emu),
-                ln: ln_spc(lvl1, ctx),
-            });
+            // When two placeholders share a key, the first that sets a value wins.
+            let info = map.entry(key).or_insert(PhInfo { xfrm: None, ln: None });
+            info.xfrm = info.xfrm.or_else(|| sp.descendant("a:xfrm").and_then(read_xfrm_emu));
+            info.ln = info.ln.or_else(|| ln_spc(lvl1, ctx));
         }
     }
     map
@@ -1214,7 +1214,7 @@ fn parse_txbody(
             // A break or tab without its own properties takes the text before
             // it, so it can't make its line taller than the text around it.
             let mut st = match (rpr, runs.last()) {
-                (None, Some((_, prev))) if text.trim().is_empty() => prev.clone(),
+                (None, Some((_, prev))) if matches!(child.local(), "br" | "tab") => prev.clone(),
                 _ => p_style.clone(),
             };
             if let Some(rpr) = rpr {
@@ -1876,28 +1876,58 @@ fn is_placeholder_or_hidden(item: &XmlNode) -> bool {
     hidden || nv.child("p:nvPr").and_then(|p| p.child("p:ph")).is_some()
 }
 
+/// The shape outlines Hark draws as PowerPoint does. Any other outline is
+/// drawn as a rectangle.
+const DRAWN_PRESETS: [&str; 5] = ["rect", "roundRect", "ellipse", "line", "straightConnector1"];
+
+/// False when `item` holds a shape whose outline Hark can't draw, such as a
+/// freeform or a triangle.
+fn has_drawable_outlines(item: &XmlNode) -> bool {
+    if item.local() == "sp" {
+        let Some(sppr) = item.child("p:spPr") else { return true };
+        if sppr.child("a:custGeom").is_some() {
+            return false;
+        }
+        return sppr
+            .child("a:prstGeom")
+            .and_then(|g| g.attr("prst"))
+            .map_or(true, |p| DRAWN_PRESETS.contains(&p));
+    }
+    item.children.iter().all(has_drawable_outlines)
+}
+
 /// The shapes and pictures a layout or master draws on every slide that uses
 /// it, such as a full-slide colour block, a logo or a rule. Placeholders are
-/// left out: they only say where the slide's own text goes.
+/// left out: they only say where the slide's own text goes. So is decoration
+/// Hark can't draw the right shape for: a theme's freeform sweep drawn as a
+/// box would cover the edge of every slide.
 fn part_decor(
     zip: &mut Zip,
-    part: Part,
+    (part, path): (Part, &str),
     ctx: &DeckCtx,
     master: Option<&XmlNode>,
-    layout_ph: &PhMap,
-    master_ph: &PhMap,
+    (layout_ph, master_ph): (&PhMap, &PhMap),
+    media_cache: &mut HashMap<String, HashMap<String, String>>,
 ) -> Vec<Element> {
     let (node, rels, dir) = part;
     let mut out = Vec::new();
     let Some(tree) = node.descendant("p:spTree") else {
         return out;
     };
-    for item in tree.children.iter().filter(|c| !is_placeholder_or_hidden(c)) {
+    let drawn = tree
+        .children
+        .iter()
+        .filter(|c| !is_placeholder_or_hidden(c) && has_drawable_outlines(c));
+    for item in drawn {
         parse_item(item, Xf::IDENTITY, &mut out, ctx, master, layout_ph, master_ph);
     }
     if out.iter().any(|e| matches!(e, Element::Image(_))) {
-        let media = collect_media(zip, tree, rels, dir);
-        resolve_images(&mut out, &media);
+        // Every slide on this layout or master shares its pictures, so they
+        // are read from the file once.
+        let media = media_cache
+            .entry(path.to_string())
+            .or_insert_with(|| collect_media(zip, tree, rels, dir));
+        resolve_images(&mut out, media);
     }
     out
 }
@@ -2139,6 +2169,7 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
     let pres_rels = read_rels(&mut zip, &pres_path)?;
 
     let mut slides = Vec::new();
+    let mut decor_media = HashMap::new();
     for rid in rids {
         let Some(target) = pres_rels.target_id(&rid) else {
             continue;
@@ -2198,11 +2229,13 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         let master_part = master.as_ref().zip(master_dir.as_ref()).map(|(n, d)| (n, &master_rels, d.as_str()));
         let layout_part = layout.as_ref().zip(layout_dir.as_ref()).map(|(n, d)| (n, &layout_rels, d.as_str()));
         if shows_master_shapes(&slide) {
-            if let Some(m) = master_part.filter(|_| layout.as_ref().map_or(true, shows_master_shapes)) {
-                elements.extend(part_decor(&mut zip, m, &ctx, master.as_ref(), &layout_ph, &master_ph));
+            let phs = (&layout_ph, &master_ph);
+            let master_shown = layout.as_ref().map_or(true, shows_master_shapes);
+            if let Some(m) = master_part.zip(master_path.as_deref()).filter(|_| master_shown) {
+                elements.extend(part_decor(&mut zip, m, &ctx, master.as_ref(), phs, &mut decor_media));
             }
-            if let Some(l) = layout_part {
-                elements.extend(part_decor(&mut zip, l, &ctx, master.as_ref(), &layout_ph, &master_ph));
+            if let Some(l) = layout_part.zip(layout_path.as_deref()) {
+                elements.extend(part_decor(&mut zip, l, &ctx, master.as_ref(), phs, &mut decor_media));
             }
         }
 
@@ -2302,14 +2335,19 @@ struct EmbeddedFace {
     data: Vec<u8>,
 }
 
-/// The most faces, and the largest face, Hark takes from one file.
+/// The most faces, the largest face and the most font bytes in all that Hark
+/// takes from one file. Embedded faces are rarely over a few hundred KB, and
+/// the total keeps a small hostile file from holding a gigabyte of memory.
 const MAX_EMBEDDED_FACES: usize = 32;
-const MAX_EMBEDDED_FACE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_EMBEDDED_FACE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_EMBEDDED_FONT_BYTES: u64 = 48 * 1024 * 1024;
 
 /// The font faces the file carries. Fonts are a nicety, so anything odd about
 /// them is skipped rather than failing the import.
 fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut budget = MAX_EMBEDDED_FONT_BYTES;
     let Ok(mut zip) = ZipArchive::new(Cursor::new(bytes)) else { return out };
     let Ok(root_rels) = read_rels(&mut zip, "") else { return out };
     let pres_path = root_rels.target_type("officeDocument").map_or_else(
@@ -2336,9 +2374,14 @@ fn pptx_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
                 continue;
             };
             let path = resolve_rel(&pres_dir, target);
-            let Some(data) = read_capped(&mut zip, &path, MAX_EMBEDDED_FACE_BYTES).and_then(font_from_fntdata) else {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Some(raw) = read_capped(&mut zip, &path, MAX_EMBEDDED_FACE_BYTES.min(budget)) else {
                 continue;
             };
+            budget -= raw.len() as u64;
+            let Some(data) = font_from_fntdata(raw) else { continue };
             out.push(EmbeddedFace { family: family.trim().to_string(), weight, style, data });
         }
     }
@@ -2430,11 +2473,17 @@ async fn import_all<T: Send + 'static>(
         let mut decks = Vec::with_capacity(items.len());
         let mut fonts = 0;
         for item in &items {
-            let (json, added) = deck_json(&root, &read(item)?, &installed)?;
-            decks.push(json);
-            fonts += added;
+            match read(item).and_then(|bytes| deck_json(&root, &bytes, &installed)) {
+                Ok((json, added)) => {
+                    decks.push(json);
+                    fonts += added;
+                }
+                // Fonts from the files before this one are kept, so the
+                // windows still hear about them.
+                Err(e) => return Ok((Err(e), fonts)),
+            }
         }
-        Ok::<_, String>((decks, fonts))
+        Ok::<_, String>((Ok(decks), fonts))
     })
     .await?;
     if fonts > 0 {
@@ -2442,7 +2491,7 @@ async fn import_all<T: Send + 'static>(
             log::warn!("[pptx] couldn't tell the windows about new fonts: {e}");
         }
     }
-    Ok(decks)
+    decks
 }
 
 #[tauri::command]
@@ -3255,6 +3304,45 @@ mod tests {
     }
 
     #[test]
+    fn decor_with_outlines_hark_cannot_draw_is_left_out() {
+        let shape = |geom: &str, color: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="D"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="6858000"/></a:xfrm>{geom}
+                <a:solidFill><a:srgbClr val="{color}"/></a:solidFill></p:spPr></p:sp>"#
+            )
+        };
+        let tree = [
+            shape("<a:custGeom><a:pathLst/></a:custGeom>", "111111"),
+            shape(r#"<a:prstGeom prst="triangle"/>"#, "222222"),
+            format!("<p:grpSp><p:grpSpPr/>{}</p:grpSp>", shape(r#"<a:prstGeom prst="chevron"/>"#, "333333")),
+            shape(r#"<a:prstGeom prst="ellipse"/>"#, "444444"),
+        ]
+        .concat();
+        let master = String::from_utf8(DECOR_MASTER.to_vec())
+            .unwrap()
+            .replacen("<p:cSld><p:spTree>", &format!("<p:cSld><p:spTree>{tree}"), 1);
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master.as_bytes()),
+            ("ppt/slideLayouts/slideLayout1.xml", DECOR_LAYOUT),
+            ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", LAYOUT_RELS),
+            ("ppt/media/badge.png", &[0x89, b'P', b'N', b'G']),
+            ("ppt/slides/slide1.xml", decor_slide("").as_bytes()),
+        ]))
+        .unwrap();
+        assert_eq!(
+            layers(&deck),
+            [
+                "shape #444444",
+                "shape #abcdef",
+                "shape #23403b",
+                "image data:image/png;base64",
+                "text Protect life"
+            ]
+        );
+    }
+
+    #[test]
     fn show_master_sp_off_hides_the_parts_above() {
         let parts = |slide: &'static [u8], layout: &'static [u8]| {
             parse_pptx(&pptx_with(&[
@@ -3421,6 +3509,7 @@ mod tests {
           <p:embeddedFontLst>
             <p:embeddedFont><p:font typeface="Commissioner SemiBold"/><p:regular r:id="rF1"/><p:bold r:id="rF2"/><p:italic r:id="rMissing"/></p:embeddedFont>
             <p:embeddedFont><p:font typeface="Broken"/><p:regular r:id="rF3"/></p:embeddedFont>
+            <p:embeddedFont><p:font typeface="Again"/><p:regular r:id="rF1"/></p:embeddedFont>
           </p:embeddedFontLst></p:presentation>"#;
         let rels = br#"<Relationships xmlns="rel">
           <Relationship Id="rId1" Type="http://x/slide" Target="slides/slide1.xml"/>
