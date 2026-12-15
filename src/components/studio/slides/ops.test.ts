@@ -148,6 +148,25 @@ describe("labels", () => {
     expect(slideTitle(els)).toBe("Welcome home")
     expect(slideTitle([])).toBe("Untitled")
     expect(slideTitle([textEl({ text: "x".repeat(40), x: 0, y: 0, w: 1, h: 1 })])).toHaveLength(24)
+    const lockup = [
+      {
+        ...textEl({ text: "the", x: 158, y: 200, w: 100, h: 60, fontSize: 64 }),
+        name: "Series title connector",
+      },
+      {
+        ...textEl({ text: "Lantern", x: 134, y: 260, w: 500, h: 160, fontSize: 160 }),
+        name: "Series title",
+      },
+      {
+        ...textEl({ text: "on the", x: 158, y: 420, w: 140, h: 60, fontSize: 64 }),
+        name: "Series title connector",
+      },
+      {
+        ...textEl({ text: "Path", x: 134, y: 480, w: 400, h: 160, fontSize: 160 }),
+        name: "Series title",
+      },
+    ]
+    expect(slideTitle(lockup)).toBe("The Lantern on the Path")
   })
 })
 

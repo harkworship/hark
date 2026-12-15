@@ -14,8 +14,20 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), ask: vi.fn(), save: vi.fn() }))
+const { importDroppedPptx } = vi.hoisted(() => ({
+  importDroppedPptx: vi.fn((files: File[]) => Promise.resolve(void files)),
+}))
+vi.mock("@/hooks/use-presentations", async (orig) => {
+  const real = await orig<typeof import("@/hooks/use-presentations")>()
+  return { ...real, usePresentations: () => ({ ...real.usePresentations(), importDroppedPptx }) }
+})
 
+import { invoke } from "@tauri-apps/api/core"
+import { draft, useDraft } from "@/lib/ai-deck/draft"
+import { resetJobs, useJobStore } from "@/lib/ai-deck/run"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { menuItem, openMenu, settle } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
 
 declare global {
@@ -27,6 +39,9 @@ let host: HTMLElement
 
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  Element.prototype.scrollIntoView = () => {}
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => {}
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -47,7 +62,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  document.body.innerHTML = ""
   usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
+  resetJobs()
+  draft.clear()
 })
 
 const button = (name: string) =>
@@ -84,26 +102,28 @@ describe("PresentationsTab deck card", () => {
 describe("PresentationsTab saved view", () => {
   beforeEach(() => localStorage.clear())
 
+  const pill = (name: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === name)!
+
   it("saves the view when it is picked, not before", async () => {
     await act(async () => root.render(<PresentationsTab />))
     expect(localStorage.getItem("hark.presView")).toBeNull()
+    expect(pill("View").textContent).toContain("View: Medium")
 
-    const large = host.querySelector<HTMLButtonElement>('button[aria-pressed="false"][title]')!
-    await act(async () => large.click())
-    expect(localStorage.getItem("hark.presView")).toBe(large.title.toLowerCase())
+    openMenu(pill("View"))
+    await act(async () => menuItem("Large")!.click())
+    expect(localStorage.getItem("hark.presView")).toBe("large")
+    expect(pill("View").textContent).toContain("View: Large")
   })
 
   it("saves the sort when it is changed", async () => {
     await act(async () => root.render(<PresentationsTab />))
-    const select = host.querySelector<HTMLSelectElement>('select[title="Sort"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(
-        select,
-        "name",
-      )
-      select.dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    expect(pill("Sort").textContent).toContain("Sort: Newest")
+    openMenu(pill("Sort"))
+    expect(menuItem("Newest")!.getAttribute("aria-checked")).toBe("true")
+    await act(async () => menuItem("Name")!.click())
     expect(localStorage.getItem("hark.presSort")).toBe("name")
+    expect(pill("Sort").textContent).toContain("Sort: Name")
   })
 })
 
@@ -113,5 +133,253 @@ describe("PresentationsTab rename field", () => {
     await act(async () => button("Rename").click())
     const field = host.querySelector<HTMLInputElement>("input")!
     expect(field.className).toContain("focus-visible:shadow-focus")
+  })
+})
+
+/** jsdom's File can't read its own bytes, so give it the method. */
+const upload = (name: string) => {
+  const f = new File(["x"], name)
+  Object.defineProperty(f, "arrayBuffer", {
+    value: () => Promise.resolve(new TextEncoder().encode("x").buffer),
+  })
+  return f
+}
+
+const click = (el: Element) => act(async () => (el as HTMLElement).click())
+
+describe("PresentationsTab with the Builder", () => {
+  // The tab loads these on first use. Loading them once here keeps the tests
+  // from racing the first import.
+  beforeAll(async () => {
+    await Promise.all([
+      import("@/components/panels/builder/composer"),
+      import("@/components/panels/builder/builder-bar"),
+      import("@/components/panels/builder/job-card"),
+    ])
+  })
+  beforeEach(() => localStorage.clear())
+
+  it("puts the bar, then the row, above the grid", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+    expect(host.querySelector('section[aria-label="Hark Builder"]')).toBeTruthy()
+    const text = host.textContent!
+    expect(text).toContain("Your presentations")
+    for (const label of ["Start blank", "Import PowerPoint", "Sort: Newest", "View: Medium"]) {
+      expect(text).toContain(label)
+    }
+    // The empty view's big composer is not here when there is a deck.
+    expect(host.querySelector("textarea")).toBeNull()
+  })
+
+  it("shows the building card first in the grid while a job runs", async () => {
+    useJobStore.setState({ phase: "running", kind: "builder", title: "Easter", line: "Planning" })
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+    const grid = host.querySelector('[data-testid="building-card"]')!.parentElement!
+    expect(grid.firstElementChild).toBe(host.querySelector('[data-testid="building-card"]'))
+    expect(grid.children.length).toBe(2)
+  })
+
+  it("keeps the failed card in the grid beside the decks", async () => {
+    useJobStore.setState({
+      phase: "failed",
+      kind: "builder",
+      title: "Easter",
+      error: { kind: "offline", message: "No internet. Try again when you're online." },
+    })
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+    expect(host.querySelector('[data-testid="failed-card"]')).toBeTruthy()
+    expect(host.textContent).toContain("No internet. Try again when you're online.")
+    expect(host.textContent).toContain("Sunday")
+  })
+
+  it("shows the empty view when there are no decks, and the card instead of it during a job", async () => {
+    usePresentationStore.setState({ items: [] })
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+    expect(host.textContent).toContain("Make your first presentation")
+    expect(host.querySelector("textarea")).toBeTruthy()
+
+    await act(async () => useJobStore.setState({ phase: "running", kind: "builder", title: "x" }))
+    expect(host.textContent).not.toContain("Make your first presentation")
+    expect(host.querySelector('[data-testid="building-card"]')).toBeTruthy()
+  })
+
+  it("selects a finished deck so it shows as a normal selected card", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    expect(host.querySelector('[role="toolbar"]')).toBeNull()
+    const id = usePresentationStore.getState().items[0]!.id
+    await act(async () =>
+      useJobStore.setState({ phase: "done", kind: "builder", title: "Sunday", deckId: id }),
+    )
+    expect(host.querySelector('[role="toolbar"]')).toBeTruthy()
+  })
+})
+
+describe("PresentationsTab selecting", () => {
+  it("selects on click and shows the action bar, without sending anything to Preview", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    expect(host.querySelector('[role="toolbar"]')).toBeNull()
+    const title = [...host.querySelectorAll("*")].find(
+      (el) => el.children.length === 0 && el.textContent === "Sunday",
+    )!
+    await click(title)
+    const bar = host.querySelector('[role="toolbar"]')!
+    expect(bar.getAttribute("aria-label")).toBe("Sunday actions")
+    const names = [...bar.querySelectorAll("button")].map((b) => b.textContent?.trim())
+    expect(names).toEqual(
+      expect.arrayContaining(["Add to schedule", "Open in Studio", "Send first slide to Preview"]),
+    )
+  })
+})
+
+describe("PresentationsTab drops", () => {
+  const dropOf = (files: File[], types = ["Files"]) => {
+    const e = new Event("drop", { bubbles: true, cancelable: true })
+    Object.assign(e, {
+      dataTransfer: { types, files, items: files.map((f) => ({ type: f.type })) },
+    })
+    return e
+  }
+  const over = (types: string[], items: { type: string }[]) => {
+    const e = new Event("dragover", { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer: { types, items, files: [] } })
+    return e
+  }
+  const fire = (e: Event) => act(async () => void host.firstElementChild!.dispatchEvent(e))
+
+  beforeEach(() => {
+    importDroppedPptx.mockClear()
+    vi.mocked(invoke).mockReset()
+    vi.mocked(invoke).mockResolvedValue([])
+  })
+
+  it("sends a .pptx to Import and nothing to the notes", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    const f = new File(["x"], "Sunday.pptx")
+    await fire(dropOf([f]))
+    expect(importDroppedPptx).toHaveBeenCalledWith([f])
+    expect(useDraft.getState().notes).toBeNull()
+  })
+
+  it("attaches a .docx as notes, through the stash, and imports nothing", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "stash_notes" ? "/data/notes-drop/Psalm 23.docx" : [],
+    )
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([upload("Psalm 23.docx")]))
+    await settle()
+    expect(importDroppedPptx).not.toHaveBeenCalled()
+    expect(useDraft.getState().notes).toEqual({
+      path: "/data/notes-drop/Psalm 23.docx",
+      name: "Psalm 23.docx",
+    })
+    expect(host.textContent).toContain("Psalm 23.docx")
+  })
+
+  it("attaches a .pdf as notes too", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "stash_notes" ? "/data/notes-drop/n.pdf" : [],
+    )
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([upload("n.pdf")]))
+    await settle()
+    expect(useDraft.getState().notes?.name).toBe("n.pdf")
+  })
+
+  it("says why in the island when Hark can't keep a notes file, and attaches nothing", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "stash_notes") throw "That file is too big."
+      return []
+    })
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([upload("big.docx")]))
+    await settle()
+    expect(useDraft.getState().notes).toBeNull()
+  })
+
+  it("gives anything else the Wrong file state and keeps it until Esc", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([new File(["x"], "Cross.png")]))
+    const alert = host.querySelector('[role="alert"]')!
+    expect(alert.textContent).toContain("Hark can’t use this file")
+    expect(alert.textContent).toContain("Cross.png")
+    expect(alert.textContent).toContain("Nothing was imported")
+    expect(importDroppedPptx).not.toHaveBeenCalled()
+    expect(useDraft.getState().notes).toBeNull()
+
+    await act(
+      async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    )
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it("keeps Esc from closing the Library behind the Wrong file card", async () => {
+    // Radix's dialog listens for Esc on the document, in the capture phase.
+    const dialogSees = vi.fn()
+    document.addEventListener("keydown", dialogSees, true)
+    try {
+      await act(async () => root.render(<PresentationsTab />))
+      await fire(dropOf([new File(["x"], "Cross.png")]))
+      await act(
+        async () =>
+          void document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+          ),
+      )
+      expect(host.querySelector('[role="alert"]')).toBeNull()
+      expect(dialogSees).not.toHaveBeenCalled()
+
+      // With the card gone, the next Esc reaches the dialog as usual.
+      await act(
+        async () =>
+          void document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+          ),
+      )
+      expect(dialogSees).toHaveBeenCalledTimes(1)
+    } finally {
+      document.removeEventListener("keydown", dialogSees, true)
+    }
+  })
+
+  it("does not take a drop with no files", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([], ["text/plain"]))
+    expect(importDroppedPptx).not.toHaveBeenCalled()
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it("says what a drag will do while it is over the tab", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(
+      over(
+        ["Files"],
+        [{ type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }],
+      ),
+    )
+    expect(host.textContent).toContain("Drop to build from your notes")
+    await fire(over(["Files"], [{ type: "image/png" }]))
+    expect(host.textContent).toContain("Hark can’t use this file")
+    await fire(
+      over(
+        ["Files"],
+        [{ type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }],
+      ),
+    )
+    expect(host.textContent).toContain("Drop to import")
+  })
+
+  it("takes drops in the empty view as well", async () => {
+    usePresentationStore.setState({ items: [] })
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "stash_notes" ? "/d/n.docx" : [],
+    )
+    await act(async () => root.render(<PresentationsTab />))
+    await fire(dropOf([upload("n.docx")]))
+    await settle()
+    expect(host.textContent).toContain("n.docx")
   })
 })

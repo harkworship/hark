@@ -12,6 +12,12 @@ export const BUNDLED_FONTS: FontInfo[] = [
   { family: "Barlow Condensed", kind: "sans" },
   { family: "Geist Mono", kind: "other" },
   { family: "Caveat", kind: "other" },
+  // The series kits' faces, see src/lib/kit-fonts.ts.
+  { family: "Abril Fatface", kind: "serif" },
+  { family: "Archivo Black", kind: "sans" },
+  { family: "Instrument Serif", kind: "serif" },
+  { family: "Cormorant Garamond", kind: "serif" },
+  { family: "Libre Caslon Text", kind: "serif" },
 ]
 
 const SERIF_NAMES =

@@ -1,7 +1,5 @@
-import { memo, useMemo, useRef, useState } from "react"
-import { EmptyState } from "@/components/ui/empty-state"
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import {
-  MonitorPlayIcon,
   ListPlusIcon,
   Trash2Icon,
   PencilIcon,
@@ -9,24 +7,45 @@ import {
   PaletteIcon,
   RefreshCwIcon,
   DownloadIcon,
-  LayersIcon,
   PlusIcon,
-  FileUpIcon,
-  Grid2x2Icon,
-  LayoutGridIcon,
-  Grid3x3Icon,
-  LayoutListIcon,
-  ListIcon,
+  FolderOpenIcon,
+  ChevronDownIcon,
+  CheckIcon,
+  ArrowUpRightIcon,
+  FileTextIcon,
+  TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
+import { draft } from "@/lib/ai-deck/draft"
+import { dragCarries, route, stashDropped, type DropKind } from "@/lib/ai-deck/drop"
+import { useJobStore } from "@/lib/ai-deck/job-store"
 import { usePresentations } from "@/hooks/use-presentations"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore, scheduleActions } from "@/stores"
 import type { Presentation } from "@/types"
+
+// The Hark Builder's parts load the first time the Slides tab shows them, so
+// the main window doesn't carry them for operators who never open it.
+const Composer = lazy(() =>
+  import("@/components/panels/builder/composer").then((m) => ({ default: m.Composer })),
+)
+const BuilderBar = lazy(() =>
+  import("@/components/panels/builder/builder-bar").then((m) => ({ default: m.BuilderBar })),
+)
+const JobCard = lazy(() =>
+  import("@/components/panels/builder/job-card").then((m) => ({ default: m.JobCard })),
+)
 
 type PresView = "large" | "medium" | "small" | "tiles" | "list"
 type PresSort = "newest" | "name"
@@ -41,19 +60,44 @@ const GRID_COLS: Record<"large" | "medium" | "small" | "tiles", string> = {
   tiles: "grid-cols-1 sm:grid-cols-2",
 }
 
-const VIEWS: { value: PresView; label: string; Icon: typeof LayersIcon }[] = [
-  { value: "large", label: "Large", Icon: Grid2x2Icon },
-  { value: "medium", label: "Medium", Icon: LayoutGridIcon },
-  { value: "small", label: "Small", Icon: Grid3x3Icon },
-  { value: "tiles", label: "Tiles", Icon: LayoutListIcon },
-  { value: "list", label: "List", Icon: ListIcon },
+const VIEWS: { value: PresView; label: string }[] = [
+  { value: "large", label: "Large" },
+  { value: "medium", label: "Medium" },
+  { value: "small", label: "Small" },
+  { value: "tiles", label: "Tiles" },
+  { value: "list", label: "List" },
 ]
 
+const SORTS: { value: PresSort; label: string }[] = [
+  { value: "newest", label: "Newest" },
+  { value: "name", label: "Name" },
+]
+
+/** The pill the Sort, View and row buttons share. */
+const PILL =
+  "h-9 gap-2 rounded-full border border-field-edge bg-transparent px-3.5 text-compact font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus aria-expanded:bg-control-hover"
+
+/** "6 slides · Hark · 17 Nov", with PowerPoint for a deck that was imported. */
+function meta(p: Presentation): string {
+  const n = p.slides.length
+  const from = p.source?.kind === "pptx" ? "PowerPoint" : "Hark"
+  const date = new Date(p.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+  return `${n} ${n === 1 ? "slide" : "slides"} · ${from} · ${date}`
+}
+
+interface DropState {
+  kind: DropKind
+  /** The file's name, known once it has been dropped. */
+  name?: string
+  /** Stays up after the drop until it is dismissed, because nothing was imported. */
+  held?: boolean
+}
+
 /**
- * Presentation library tab. Click a deck to stage its first slide in Preview,
- * double-click to take it live, or add it to the schedule. The view switcher
- * and sort work like the Media tab. PowerPoint files import from the button or
- * by dropping them on the panel.
+ * Presentation library tab. The Hark Builder sits above the grid. Click a
+ * deck to select it, then send its first slide to Preview, add it to the
+ * schedule or open it in the Studio. Double-click takes it live. Drop a deck
+ * to import it or a notes file to attach it to the Builder.
  */
 export function PresentationsTab() {
   const {
@@ -68,7 +112,11 @@ export function PresentationsTab() {
     rerender,
     exportDeck,
   } = usePresentations()
-  const [dragOver, setDragOver] = useState(false)
+  const phase = useJobStore((s) => s.phase)
+  const doneId = useJobStore((s) => s.deckId)
+  const [drop, setDrop] = useState<DropState | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [seenDone, setSeenDone] = useState<string | null>(null)
   const [view, setViewState] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
@@ -77,6 +125,12 @@ export function PresentationsTab() {
     const saved = localStorage.getItem(SORT_STORAGE_KEY) as PresSort | null
     return saved === "name" || saved === "newest" ? saved : "newest"
   })
+
+  // A deck the Builder just finished is picked, so it is the one in view.
+  if (phase === "done" && doneId && doneId !== seenDone) {
+    setSeenDone(doneId)
+    setSelectedId(doneId)
+  }
 
   // The choice is saved where it is made, not in an effect.
   const setView = (v: PresView) => {
@@ -95,28 +149,60 @@ export function PresentationsTab() {
     return list
   }, [items, sort])
 
-  // Accept .pptx files dragged in from the OS file manager. Tauri's drag-drop
-  // handling is off for this window, so we take the native HTML5 drop, read the
-  // file bytes and pass them to the backend parser.
+  const selected = items.find((p) => p.id === selectedId) ?? null
+
+  // A refusal that was held stays until it is dismissed with Esc or a click.
+  // The Library dialog closes on Esc too, so this takes the key first, in the
+  // capture phase, and stops it there: one Esc closes the card, the next closes the Library.
+  const held = drop?.held
+  useEffect(() => {
+    if (!held) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return
+      e.stopPropagation()
+      setDrop(null)
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [held])
+
+  // Files come from the OS file manager. Tauri's drag-drop handling is off for
+  // this window, so we take the native HTML5 drop and read the bytes.
   const onDragOver = (e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes("Files")) return
+    const kind = dragCarries(e.dataTransfer.types, e.dataTransfer.items)
+    if (!kind) return
     e.preventDefault()
-    setDragOver(true)
+    setDrop((d) => (d && !d.held && d.kind === kind ? d : { kind }))
   }
   const onDragLeave = (e: React.DragEvent) => {
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
-    setDragOver(false)
+    setDrop((d) => (d?.held ? d : null))
   }
   const onDrop = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes("Files")) return
     e.preventDefault()
-    setDragOver(false)
-    void importDroppedPptx(Array.from(e.dataTransfer.files))
+    const { decks, notes, other } = route(Array.from(e.dataTransfer.files))
+    if (decks.length > 0) {
+      setDrop(null)
+      void importDroppedPptx(decks)
+    } else if (notes) {
+      setDrop(null)
+      stashDropped(notes)
+        .then(draft.setNotes)
+        .catch((err) =>
+          notify.error(`Hark couldn't use ${notes.name}`, {
+            detail: typeof err === "string" ? err : "Try saving it again, or choose it instead.",
+          }),
+        )
+    } else {
+      setDrop({ kind: "other", name: other[0]?.name, held: true })
+    }
   }
 
   const itemProps = (p: Presentation) => ({
     presentation: p,
-    onPresent: () => present(p),
+    selected: p.id === selectedId,
+    onSelect: () => setSelectedId(p.id),
     onTake: () => {
       present(p)
       scheduleActions.commitLive()
@@ -131,6 +217,9 @@ export function PresentationsTab() {
     onRemove: () => remove(p.id),
   })
 
+  const jobShowing = phase === "running" || phase === "failed"
+  const empty = items.length === 0 && !jobShowing
+
   return (
     <div
       className="relative flex min-h-0 flex-auto flex-col"
@@ -138,102 +227,229 @@ export function PresentationsTab() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {dragOver && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-action/60 bg-action/10">
-          <span className="text-xs font-medium text-action">Drop .pptx or .harkpres to import</span>
-        </div>
-      )}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
-        <span className="text-xs text-text-3">
-          {items.length} {items.length === 1 ? "presentation" : "presentations"}
-        </span>
+      {drop && <DropOverlay {...drop} onDismiss={() => setDrop(null)} />}
 
-        <div className="flex items-center gap-2">
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as PresSort)}
-            title="Sort"
-            className="h-7 rounded-md border border-control-line bg-control px-1.5 text-2xs text-text hover:border-field-edge"
-          >
-            <option value="newest">Newest</option>
-            <option value="name">Name</option>
-          </select>
-
-          <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">
-            {VIEWS.map(({ value, label, Icon }) => (
-              <button
-                key={value}
-                title={label}
-                aria-pressed={view === value}
-                onClick={() => setView(value)}
-                className={cn(
-                  "flex size-6 items-center justify-center rounded transition-colors",
-                  view === value ? "bg-sel text-sel-text" : "text-text-3 hover:text-text",
-                )}
-              >
-                <Icon className="size-3.5" />
-              </button>
-            ))}
-          </div>
-
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => void importPptx()}
-            title="Import a PowerPoint (.pptx) file"
-          >
-            <FileUpIcon className="size-3.5" />
-            Import
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={() => createAndEdit()}
-          >
-            <PlusIcon className="size-3.5" />
-            New
-          </Button>
-        </div>
-      </div>
-
-      {items.length === 0 ? (
-        <EmptyState
-          object="slides"
-          title="No presentations yet"
-          detail="Make a presentation for announcements or song words, or import a PowerPoint file."
-        >
-          <Button variant="secondary" onClick={() => createAndEdit()}>
-            <PlusIcon />
-            New presentation
-          </Button>
-        </EmptyState>
-      ) : view === "list" || view === "tiles" ? (
-        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
-          <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
-            {shown.map((p) => (
-              <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
-            ))}
-          </div>
-        </div>
+      {empty ? (
+        <Suspense fallback={null}>
+          <Composer onStartBlank={createAndEdit} onImport={() => void importPptx()} />
+        </Suspense>
       ) : (
-        <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
-          <div className={cn("grid gap-2", GRID_COLS[view])}>
-            {shown.map((p) => (
-              <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
-            ))}
+        <>
+          <Suspense fallback={null}>
+            <BuilderBar />
+          </Suspense>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-3 pb-2">
+            <h2 className="mr-auto text-compact font-semibold text-text">Your presentations</h2>
+            <Button variant="outline" size="sm" className={PILL} onClick={createAndEdit}>
+              <PlusIcon />
+              Start blank
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className={PILL}
+              onClick={() => void importPptx()}
+              title="Import a PowerPoint (.pptx) file"
+            >
+              <FolderOpenIcon />
+              Import PowerPoint
+            </Button>
+            <Pick name="Sort" value={sort} options={SORTS} onPick={setSort} />
+            <Pick name="View" value={view} options={VIEWS} onPick={setView} />
           </div>
-        </div>
+
+          {view === "list" || view === "tiles" ? (
+            <div className="min-h-0 grow basis-12 overflow-y-auto px-2 pb-2">
+              <div
+                className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}
+              >
+                {jobShowing && (
+                  <Suspense fallback={null}>
+                    <JobCard wide />
+                  </Suspense>
+                )}
+                {shown.map((p) => (
+                  <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="min-h-0 grow basis-12 overflow-y-auto px-2 pb-2">
+              <div className={cn("grid gap-2", GRID_COLS[view])}>
+                {jobShowing && (
+                  <Suspense fallback={null}>
+                    <JobCard />
+                  </Suspense>
+                )}
+                {shown.map((p) => (
+                  <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {selected && (
+            <ActionBar
+              presentation={selected}
+              onPreview={() => present(selected)}
+              onAdd={() => useScheduleStore.getState().addPresentation(selected)}
+              onEdit={() =>
+                selected.source?.kind === "pptx" ? editInPowerPoint(selected) : edit(selected.id)
+              }
+            />
+          )}
+        </>
       )}
+    </div>
+  )
+}
+
+/** A pill that opens a short menu: "Sort: Newest", "View: Medium". */
+function Pick<T extends string>({
+  name,
+  value,
+  options,
+  onPick,
+}: {
+  name: string
+  value: T
+  options: { value: T; label: string }[]
+  onPick: (v: T) => void
+}) {
+  const label = options.find((o) => o.value === value)?.label
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className={PILL} title={name}>
+          {name}: {label}
+          <ChevronDownIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-40">
+        {options.map((o) => (
+          <DropdownMenuItem
+            key={o.value}
+            role="menuitemradio"
+            aria-checked={o.value === value}
+            onSelect={() => onPick(o.value)}
+          >
+            <span className="flex-1">{o.label}</span>
+            {o.value === value && <CheckIcon />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+const DROP_COPY = {
+  deck: {
+    title: "Drop to import",
+    detail: "Hark imports .pptx and .harkpres files",
+    foot: "Release to import · Esc to cancel",
+  },
+  notes: {
+    title: "Drop to build from your notes",
+    detail: "Hark Builder makes slides from this document",
+    foot: "Release to attach · Esc to cancel",
+  },
+  unknown: {
+    title: "Drop a presentation or notes",
+    detail: "Hark imports decks and attaches notes to Hark Builder.",
+    foot: "Esc to cancel",
+  },
+  other: {
+    title: "Hark can’t use this file",
+    detail: "Use .pptx or .harkpres for decks, or .docx, .pdf, .txt, .md or .markdown for notes.",
+    foot: "Nothing will be imported · Esc to cancel",
+  },
+}
+
+/** What a drag over the tab will do, said over the tab. A refusal is amber and names the file. */
+function DropOverlay({ kind, name, held, onDismiss }: DropState & { onDismiss: () => void }) {
+  const wrong = kind === "other"
+  const { title, detail, foot } = DROP_COPY[kind]
+  const Icon = wrong ? TriangleAlertIcon : FileTextIcon
+  return (
+    <div
+      role={held ? "alert" : undefined}
+      onClick={held ? onDismiss : undefined}
+      className={cn(
+        "absolute inset-2 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-popup/95 px-6 text-center",
+        wrong ? "border-warning" : "border-action",
+        held ? "cursor-pointer" : "pointer-events-none",
+      )}
+    >
+      <span
+        className={cn(
+          "flex size-14 items-center justify-center rounded-full [&_svg]:size-6",
+          wrong ? "bg-warning/25 text-warning" : "bg-action/20 text-action",
+        )}
+      >
+        <Icon aria-hidden />
+      </span>
+      <p className="font-display text-2xl leading-[1.1] text-text">{title}</p>
+      <p className="max-w-md text-sm text-text-2">{detail}</p>
+      {name && (
+        <span
+          className={cn(
+            "rounded-full border px-3 py-1 text-compact",
+            wrong ? "border-warning text-warning" : "border-action text-action",
+          )}
+        >
+          {name}
+        </span>
+      )}
+      <p className="absolute inset-x-0 bottom-3 text-compact text-text-2">
+        {held ? "Nothing was imported · Esc or click to close" : foot}
+      </p>
+    </div>
+  )
+}
+
+/** The selected deck's actions. Sending to Preview is the one Glacier primary. */
+function ActionBar({
+  presentation,
+  onPreview,
+  onAdd,
+  onEdit,
+}: {
+  presentation: Presentation
+  onPreview: () => void
+  onAdd: () => void
+  onEdit: () => void
+}) {
+  const n = presentation.slides.length
+  return (
+    <div
+      role="toolbar"
+      aria-label={`${presentation.title} actions`}
+      className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-3 py-2.5"
+    >
+      <div className="mr-auto flex min-w-0 flex-col">
+        <span className="truncate text-compact font-semibold text-text">{presentation.title}</span>
+        <span className="text-2xs text-text-3">
+          {n} {n === 1 ? "slide" : "slides"}
+        </span>
+      </div>
+      <Button variant="outline" size="sm" className={PILL} onClick={onAdd}>
+        Add to schedule
+      </Button>
+      <Button variant="outline" size="sm" className={PILL} onClick={onEdit}>
+        {presentation.source?.kind === "pptx" ? "Edit in PowerPoint" : "Open in Studio"}
+      </Button>
+      <Button size="sm" className="h-9" onClick={onPreview} disabled={n === 0}>
+        <ArrowUpRightIcon />
+        Send first slide to Preview
+      </Button>
     </div>
   )
 }
 
 interface ItemProps {
   presentation: Presentation
-  onPresent: () => void
+  selected: boolean
+  onSelect: () => void
   onTake: () => void
   onAdd: () => void
   onEdit: () => void
@@ -332,17 +548,25 @@ function CardAction({
   icon: Icon,
   onClick,
   className,
+  selected,
 }: {
   label: string
   icon: LucideIcon
   onClick: () => void
   className?: string
+  /** On the selected card, which is white in both themes. */
+  selected?: boolean
 }) {
   return (
     <Button
       variant="ghost"
       size="icon-xs"
-      className={cn("size-5 shrink-0 focus-visible:opacity-100", REVEAL_IN_ROW, className)}
+      className={cn(
+        "size-5 shrink-0 focus-visible:opacity-100",
+        REVEAL_IN_ROW,
+        selected && "text-sel-text hover:bg-sel-text/10 hover:text-sel-text",
+        className,
+      )}
       title={label}
       aria-label={label}
       onClick={(e) => {
@@ -364,6 +588,7 @@ function Actions({
   onExport,
   onStartRename,
   onRemove,
+  selected,
 }: {
   isPptx: boolean
   onAdd: () => void
@@ -373,39 +598,67 @@ function Actions({
   onExport: () => void
   onStartRename?: () => void
   onRemove: () => void
+  selected?: boolean
 }) {
   return (
     <>
       {isPptx ? (
         <>
-          <CardAction label="Edit in PowerPoint" icon={PencilIcon} onClick={onEditPpt} />
+          <CardAction
+            label="Edit in PowerPoint"
+            icon={PencilIcon}
+            onClick={onEditPpt}
+            selected={selected}
+          />
           <CardAction
             label="Refresh slides from PowerPoint"
             icon={RefreshCwIcon}
             onClick={onRerender}
+            selected={selected}
           />
         </>
       ) : (
         // The palette reads as "open the designer", unlike Rename's pencil.
-        <CardAction label="Edit slides" icon={PaletteIcon} onClick={onEdit} />
+        <CardAction label="Edit slides" icon={PaletteIcon} onClick={onEdit} selected={selected} />
       )}
-      <CardAction label="Add to schedule" icon={ListPlusIcon} onClick={onAdd} />
-      {onStartRename && <CardAction label="Rename" icon={PencilLineIcon} onClick={onStartRename} />}
-      {!isPptx && <CardAction label="Export as .harkpres" icon={DownloadIcon} onClick={onExport} />}
+      <CardAction label="Add to schedule" icon={ListPlusIcon} onClick={onAdd} selected={selected} />
+      {onStartRename && (
+        <CardAction
+          label="Rename"
+          icon={PencilLineIcon}
+          onClick={onStartRename}
+          selected={selected}
+        />
+      )}
+      {!isPptx && (
+        <CardAction
+          label="Export as .harkpres"
+          icon={DownloadIcon}
+          onClick={onExport}
+          selected={selected}
+        />
+      )}
       <CardAction
         label="Remove from library"
         icon={Trash2Icon}
         onClick={onRemove}
+        selected={selected}
         className="hover:text-warning"
       />
     </>
   )
 }
 
+/** Enter selects a deck from the keyboard, as a click does. */
+const selectOnEnter = (onSelect: () => void) => (e: React.KeyboardEvent) => {
+  if (e.target === e.currentTarget && e.key === "Enter") onSelect()
+}
+
 /** Card for the large, medium and small views. `dense` hides the title bar. */
 function PresentationCard({
   presentation,
-  onPresent,
+  selected,
+  onSelect,
   onTake,
   onAdd,
   onEdit,
@@ -421,39 +674,53 @@ function PresentationCard({
   return (
     <div
       draggable
+      tabIndex={0}
+      aria-current={selected || undefined}
       onDragStart={dragStart(presentation)}
-      onClick={onPresent}
+      onClick={onSelect}
       onDoubleClick={onTake}
-      className="group cursor-pointer overflow-hidden rounded-md border border-hairline transition-colors hover:border-action/50"
+      onKeyDown={selectOnEnter(onSelect)}
+      className={cn(
+        "group cursor-pointer rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
+        selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
+      )}
     >
-      <div className="relative aspect-video bg-black">
+      <div className="relative aspect-video overflow-hidden rounded-md bg-black">
         <Thumb presentation={presentation} />
-        {presentation.slides.length > 0 && (
-          <span className="absolute top-1.5 right-1.5 rounded bg-black/60 px-1.5 py-0.5 text-2xs text-white">
+        {dense && presentation.slides.length > 0 && (
+          <span className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-2xs text-white">
             {presentation.slides.length}
           </span>
         )}
       </div>
       {!dense && (
-        <div className="flex items-center gap-1 px-2 py-1.5">
-          <MonitorPlayIcon className="size-3.5 shrink-0 text-text-3" />
-          <DeckName
-            title={presentation.title}
-            editing={editing}
-            onCommit={onRename}
-            onDone={() => setEditing(false)}
-            className="flex-1 truncate text-xs text-text"
-          />
-          <Actions
-            isPptx={isPptx}
-            onAdd={onAdd}
-            onEdit={onEdit}
-            onEditPpt={onEditPpt}
-            onRerender={onRerender}
-            onExport={onExport}
-            onStartRename={() => setEditing(true)}
-            onRemove={onRemove}
-          />
+        <div className="flex flex-col px-1 pt-1.5 pb-0.5">
+          <div className="flex items-center gap-1">
+            <DeckName
+              title={presentation.title}
+              editing={editing}
+              onCommit={onRename}
+              onDone={() => setEditing(false)}
+              className={cn(
+                "flex-1 truncate text-compact font-semibold",
+                selected ? "text-sel-text" : "text-text",
+              )}
+            />
+            <Actions
+              isPptx={isPptx}
+              onAdd={onAdd}
+              onEdit={onEdit}
+              onEditPpt={onEditPpt}
+              onRerender={onRerender}
+              onExport={onExport}
+              onStartRename={() => setEditing(true)}
+              onRemove={onRemove}
+              selected={selected}
+            />
+          </div>
+          <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
+            {meta(presentation)}
+          </span>
         </div>
       )}
     </div>
@@ -463,7 +730,8 @@ function PresentationCard({
 /** Row for the list and tiles views. Tiles use a larger thumbnail beside the title. */
 function PresentationRow({
   presentation,
-  onPresent,
+  selected,
+  onSelect,
   onTake,
   onAdd,
   onEdit,
@@ -479,13 +747,22 @@ function PresentationRow({
   return (
     <div
       draggable
+      tabIndex={0}
+      aria-current={selected || undefined}
       onDragStart={dragStart(presentation)}
-      onClick={onPresent}
+      onClick={onSelect}
       onDoubleClick={onTake}
-      className="group flex cursor-pointer items-center gap-2.5 rounded-md border border-hairline p-1.5 transition-colors hover:bg-control-hover"
+      onKeyDown={selectOnEnter(onSelect)}
+      className={cn(
+        "group flex cursor-pointer items-center gap-2.5 rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
+        selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
+      )}
     >
       <div
-        className={cn("shrink-0 overflow-hidden rounded bg-black", big ? "h-14 w-24" : "h-9 w-16")}
+        className={cn(
+          "shrink-0 overflow-hidden rounded-md bg-black",
+          big ? "h-14 w-24" : "h-9 w-16",
+        )}
       >
         <Thumb presentation={presentation} />
       </div>
@@ -495,14 +772,18 @@ function PresentationRow({
           editing={editing}
           onCommit={onRename}
           onDone={() => setEditing(false)}
-          className="truncate text-xs text-text"
+          className={cn(
+            "truncate text-compact font-semibold",
+            selected ? "text-sel-text" : "text-text",
+          )}
         />
-        <span className="text-2xs text-text-3">
-          {presentation.slides.length} {presentation.slides.length === 1 ? "slide" : "slides"}
+        <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
+          {meta(presentation)}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         <Actions
+          selected={selected}
           isPptx={isPptx}
           onAdd={onAdd}
           onEdit={onEdit}

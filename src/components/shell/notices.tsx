@@ -109,9 +109,32 @@ function handOffFocus(from: HTMLElement, to: string[] = []) {
   }
 }
 
+/** Glacier, because the work is an action under way and nothing is on air. */
+function NoticeBar({ value, label }: { value: number | null; label: string }) {
+  const pct = value === null ? undefined : Math.round(Math.min(1, Math.max(0, value)) * 100)
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      className="mt-2 h-1 overflow-hidden rounded-full bg-control-hover"
+    >
+      {pct === undefined ? (
+        <div className="h-full w-1/3 animate-pulse rounded-full bg-action" />
+      ) : (
+        <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
+      )}
+    </div>
+  )
+}
+
 function NoticeLine({ notice }: { notice: Notice }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
+  const plain = alarm && notice.amberIcon
+  const bar = notice.tone === "busy" ? notice.progress : undefined
 
   return (
     // The island's live lines read notices out, so this one stays quiet.
@@ -122,7 +145,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
         <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", alarm && "text-warning")} />
       )}
       <div className="min-w-0 flex-1 select-text">
-        <p className={cn("text-sm font-semibold break-words", alarm && "text-warning")}>
+        <p className={cn("text-sm font-semibold break-words", alarm && !plain && "text-warning")}>
           {notice.title}
         </p>
         {notice.detail && (
@@ -130,6 +153,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
             {notice.detail}
           </p>
         )}
+        {bar !== undefined && <NoticeBar value={bar} label={notice.title} />}
       </div>
       {notice.action && (
         <Button
