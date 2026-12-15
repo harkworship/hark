@@ -23,7 +23,7 @@ vi.mock("@/engine/screen-watch", async (actual) => ({
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { outputs, startOutputEvents } from "@/engine/outputs"
-import { startSermonLoop } from "@/engine/sermon"
+import { sermon, startSermonLoop } from "@/engine/sermon"
 import { sermonTimer } from "@/engine/sermon-timer"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
@@ -40,6 +40,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { openSettings } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useCloudStore } from "@/stores/cloud-store"
 import { Island } from "./island"
 
 declare global {
@@ -1739,5 +1740,68 @@ describe("Island", () => {
     expect(page().querySelector('div[role="alert"]')).toBeNull()
     expect(button("Screen lost")).toBeUndefined()
     expect(page().textContent).not.toContain("Still listening")
+  })
+})
+
+describe("Island Sermon button and summary chip", () => {
+  const sermonButton = () => page().querySelector<HTMLElement>('[data-slot="sermon-button"]')!
+  const chip = () => page().querySelector<HTMLElement>('[data-slot="summary-chip"]')
+  const heardPoint = { title: "Mic lost", detail: "", label: "Mic disconnected" }
+
+  afterEach(() => {
+    act(() => {
+      useSermonSummaryStore.setState({ enabled: false })
+      useSermonSummaryStore.getState().clearCloudProblems()
+      useCloudStore.setState({ phase: "signedOut", offline: false })
+      useSettingsStore.setState({ summariesEnabled: true })
+    })
+  })
+
+  it("is plain while Sermon is off, Glacier while it hears, and white while it can't", () => {
+    expect(sermonButton().getAttribute("aria-pressed")).toBe("false")
+    expect(sermonButton().dataset.hearing).toBeUndefined()
+    act(() => useSermonSummaryStore.setState({ enabled: true }))
+    expect(sermonButton().getAttribute("aria-pressed")).toBe("true")
+    expect(sermonButton().dataset.hearing).toBe("")
+    expect(sermonButton().className).toContain("border-action")
+    act(() => useTranscriptStore.setState({ connectionStatus: "disconnected" }))
+    expect(sermonButton().dataset.hearing).toBeUndefined()
+    expect(sermonButton().className).toContain("border-text")
+  })
+
+  it("starts and ends the sermon with one press, and names its key", () => {
+    const toggle = vi.spyOn(sermon, "toggle").mockImplementation(() => {})
+    expect(sermonButton().title).toContain("Alt")
+    act(() => sermonButton().click())
+    expect(toggle).toHaveBeenCalledOnce()
+  })
+
+  it("shows the sermon time in a fixed-width tick node", () => {
+    const tick = sermonButton().querySelector("[data-tick]")!
+    expect(tick.textContent).toMatch(/^\d+:\d{2}$/)
+  })
+
+  it("shows one chip for the first problem, and hides it with the mic problem", () => {
+    act(() => {
+      useSermonSummaryStore.setState({ enabled: true })
+      useCloudStore.setState({ phase: "signedOut" })
+    })
+    expect(chip()?.dataset.kind).toBe("signedOut")
+    act(() => useCloudStore.setState({ phase: "signedIn", offline: true }))
+    expect(chip()?.dataset.kind).toBe("offline")
+    act(() => island.setProblem(heardPoint))
+    expect(chip()).toBeNull()
+    act(() => island.setProblem(null))
+    expect(chip()?.dataset.kind).toBe("offline")
+  })
+
+  it("shows no chip while summaries are off or Sermon is off", () => {
+    act(() => useCloudStore.setState({ phase: "signedOut" }))
+    expect(chip()).toBeNull()
+    act(() => {
+      useSermonSummaryStore.setState({ enabled: true })
+      useSettingsStore.setState({ summariesEnabled: false })
+    })
+    expect(chip()).toBeNull()
   })
 })

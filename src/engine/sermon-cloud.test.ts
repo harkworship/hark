@@ -3,6 +3,7 @@ import { minutesLeftOf, useCloudStore } from "@/stores/cloud-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
 import { accountOf, GRACE, noonOn } from "@/test/cloud-account"
@@ -313,5 +314,57 @@ describe("while signed out", () => {
     await sermon.refresh()
     expect(useUiStore.getState().keyPrompt).toBeNull()
     expect(cloud.requests).toHaveLength(0)
+  })
+})
+
+describe("with Sermon summaries turned off", () => {
+  beforeEach(() => useSettingsStore.setState({ summariesEnabled: false }))
+  afterEach(() => useSettingsStore.setState({ summariesEnabled: true }))
+
+  it("never calls Hark Cloud while the words arrive", async () => {
+    preaching()
+    await vi.advanceTimersByTimeAsync(60 * SEC)
+    await sermon.refresh()
+    expect(cloud.requests).toHaveLength(0)
+  })
+
+  it("never asks to sign in, signed out, when Sermon goes on or the words arrive", async () => {
+    useCloudStore.setState({ phase: "signedOut", email: null, account: null })
+    sermon.toggle()
+    expect(useUiStore.getState().keyPrompt).toBeNull()
+    preaching()
+    await vi.advanceTimersByTimeAsync(60 * SEC)
+    expect(useUiStore.getState().keyPrompt).toBeNull()
+    expect(cloud.requests).toHaveLength(0)
+  })
+
+  it("still turns Sermon on and off", () => {
+    sermon.toggle()
+    expect(summary().enabled).toBe(true)
+    sermon.toggle()
+    expect(summary().enabled).toBe(false)
+  })
+})
+
+describe("the summary problems the chip reads", () => {
+  it("keeps the first busy time across busy replies and clears it on a good one", async () => {
+    cloud.error = fail("busy")
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    const first = summary().busySince
+    expect(first).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    expect(summary().busySince).toBe(first)
+    cloud.error = null
+    await vi.advanceTimersByTimeAsync(70 * SEC)
+    expect(summary().busySince).toBeNull()
+    expect(summary().cloudProblem).toBeNull()
+  })
+
+  it("notes the free hour used", async () => {
+    cloud.error = fail("free_hour_used")
+    preaching()
+    await vi.advanceTimersByTimeAsync(4 * SEC)
+    expect(summary().cloudProblem?.kind).toBe("free_hour_used")
   })
 })

@@ -150,3 +150,17 @@ pub async fn cloud_summarize(
 ) -> Result<SummaryReply, CloudError> {
     state.client.summarize(&request).await
 }
+
+/// Open Hark Cloud's web portal in the browser, where owners manage the plan.
+#[tauri::command]
+pub fn cloud_open_portal() -> Result<(), String> {
+    open::that_detached(format!("{}/cloud", base_url())).map_err(|e| e.to_string())
+}
+
+/// Whether the folder Settings holds for saved summaries is there now. A
+/// window can't tell by itself: the file plugin only reaches folders the
+/// operator picked this session.
+#[tauri::command]
+pub fn summary_folder_exists(path: String) -> bool {
+    !path.is_empty() && std::path::Path::new(&path).is_dir()
+}

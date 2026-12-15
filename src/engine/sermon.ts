@@ -2,6 +2,7 @@ import { ask, save } from "@tauri-apps/plugin-dialog"
 import { writeTextFile } from "@tauri-apps/plugin-fs"
 import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/lib/sermon-export"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
+import type { ChipKind } from "@/lib/summary-chip"
 import { saveSermonReload, takeSermonReload } from "@/lib/sermon-reload"
 import { spokenSeconds } from "@/lib/spoken-seconds"
 import { summaryToPresentation } from "@/lib/summary-presentation"
@@ -14,6 +15,7 @@ import {
   guidance,
   keepMine,
   sermonPart,
+  type CloudProblem,
   type Points,
   shouldRefresh,
   useSermonSummaryStore,
@@ -22,6 +24,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useCloudStore, isSignedIn } from "@/stores/cloud-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { TranscriptSegment } from "@/types/transcript"
@@ -347,6 +350,28 @@ function reportFailure(err: CloudError, ended: boolean) {
   }
 }
 
+/** Put a chip's card back up, for the operator who closed it. Clicking the chip calls this. */
+export function showSummaryProblem(kind: ChipKind): void {
+  const problem = useSermonSummaryStore.getState().cloudProblem
+  if (kind === "signedOut") {
+    reportFailure({ kind: "unauthorized", message: "", resets_at: null }, false)
+  } else if (kind === "busy") {
+    notify.info("Sermon summary is waiting", {
+      id: FAILED_ID,
+      detail:
+        "Hark Cloud is busy with another summary. The summary keeps its last version, and Hark tries again by itself.",
+    })
+  } else if (problem) {
+    notify.clear(FAILED_ID)
+    reportFailure(
+      { kind: problem.kind, message: problem.message, resets_at: problem.resets_at },
+      false,
+    )
+  } else {
+    reportFailure({ kind: "offline", message: "", resets_at: null }, false)
+  }
+}
+
 /** The seconds this sermon's segments cover, for Hark Cloud's minutes. */
 function secondsOf(segments: readonly TranscriptSegment[]): number {
   return spokenSeconds(segments.map((s) => s.timestamp))
@@ -368,8 +393,14 @@ function askToSignIn() {
   useUiStore.getState().setKeyPrompt("cloud")
 }
 
+/** Settings > Hark Cloud has sermon summaries on. With it off nothing goes to Hark Cloud. */
+export function summariesOn(): boolean {
+  return useSettingsStore.getState().summariesEnabled
+}
+
 async function summarize(force: boolean): Promise<void> {
   if (sermonState.inFlight !== null) return
+  if (!summariesOn()) return
 
   const store = useSermonSummaryStore.getState()
   // After the stop, the sermon is the transcript it had then.
@@ -431,6 +462,7 @@ async function summarize(force: boolean): Promise<void> {
     noteMinutesLeft(reply.minutes_left, church)
     // Hark Cloud and the network work, so the standing failure notice is over.
     notify.clear(FAILED_ID)
+    useSermonSummaryStore.getState().clearCloudProblems()
     if (!current()) return
     if (!unedited()) {
       // The reply is set aside, so words before Sermon on that only it took in leave the sermon.
@@ -452,6 +484,7 @@ async function summarize(force: boolean): Promise<void> {
       sermonState.askedToSignIn = generation
     }
     if (!current()) return
+    noteCloudAnswer(err)
     const quiet = { status: "idle", errorMessage: null, failedAt: null, failures: 0 } as const
     if (sermonState.skipOnFail) {
       // It was a rewrite of words before Sermon on. With them out, there is
@@ -488,6 +521,24 @@ async function summarize(force: boolean): Promise<void> {
     sermonState.skipOnFail = null
     settled(generation, revision, rewrite, words)
   }
+}
+
+/**
+ * Keep what a failed rewrite says about Hark Cloud for the island's chip: the
+ * minutes used up or no answer at all stand until a rewrite works, and busy
+ * replies are timed from the first of a run. Any other answer ends a run.
+ */
+function noteCloudAnswer(err: CloudError) {
+  const store = useSermonSummaryStore.getState()
+  const stands =
+    err.kind === "free_hour_used" || err.kind === "allowance_used" || err.kind === "offline"
+  store.setCloudProblem(
+    stands
+      ? { kind: err.kind as CloudProblem["kind"], message: err.message, resets_at: err.resets_at }
+      : null,
+  )
+  if (err.kind === "busy") store.noteBusy(Date.now())
+  else useSermonSummaryStore.setState({ busySince: null })
 }
 
 /**
@@ -614,7 +665,8 @@ export const sermon = {
       }
       setEnabled(true)
       // The summary needs a Hark Cloud account, so ask now, not 150 words in.
-      if (!isSignedIn()) {
+      // With summaries off Sermon only runs the timer, so there is nothing to sign in for.
+      if (summariesOn() && !isSignedIn()) {
         sermonState.askedToSignIn = "toggle"
         askToSignIn()
       }

@@ -93,6 +93,7 @@ export function shortcutList(bindings: Bindings): Shortcut[] {
     { label: "Previous or next schedule item, into Preview", keys: both("prevItem", "nextItem") },
     { label: "First or last part on screen", keys: both("firstSlide", "lastSlide") },
     { label: ACTIONS.blank.label, keys: k("blank") },
+    { label: ACTIONS.sermon.label, keys: k("sermon") },
     { label: "Find a hymn or song", keys: k("findSong") },
     { label: "Open the Bible", keys: k("openBible") },
     { label: ACTIONS.openLibrary.label, keys: k("openLibrary") },

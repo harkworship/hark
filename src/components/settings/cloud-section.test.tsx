@@ -10,11 +10,13 @@ const rust = vi.hoisted(() => ({
   change: null as unknown,
   hold: false,
   statusHangs: false,
+  folderThere: true,
   release: null as null | (() => void),
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: unknown) => {
     rust.calls.push(args ? `${cmd} ${JSON.stringify(args)}` : cmd)
+    if (cmd === "summary_folder_exists") return Promise.resolve(rust.folderThere)
     if (cmd === "cloud_sign_in") return new Promise(() => {})
     if (cmd === "cloud_status")
       return rust.statusHangs ? new Promise(() => {}) : Promise.resolve(rust.status)
@@ -41,7 +43,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }))
 
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
+
 import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { accountOf, freeAccount, GRACE, noonOn } from "@/test/cloud-account"
 import { CloudSection } from "./cloud-section"
 
@@ -59,6 +64,7 @@ beforeEach(() => {
   rust.change = null
   rust.hold = false
   rust.statusHangs = false
+  rust.folderThere = true
   rust.release = null
   host = document.body.appendChild(document.createElement("div"))
   root = createRoot(host)
@@ -303,7 +309,7 @@ describe("a church plan", () => {
       }),
     )
     expect(text()).toContain("Grace Chapel · ama@example.com")
-    expect(text()).not.toContain("other")
+    expect(text()).not.toMatch(/\bother\b/)
     expect(badge()).toBe("Plan")
     expect(text()).toContain("10h 20m")
   })
@@ -491,5 +497,82 @@ describe("signing out", () => {
     await signedIn(accountOf())
     await act(async () => button("Sign out")!.click())
     expect(rust.calls).toContain("cloud_sign_out")
+  })
+})
+
+describe("the summary switches", () => {
+  const sw = (id: string) => host.querySelector<HTMLElement>(`#${id}`)!
+
+  beforeEach(() => {
+    useSettingsStore.setState({
+      summariesEnabled: true,
+      autoSaveSummaries: false,
+      summaryFolder: "",
+    })
+  })
+
+  it("shows the privacy line and Sermon summaries on when signed in", async () => {
+    await signedIn(freeAccount())
+    expect(text()).toContain("never the words or the summary")
+    expect(sw("summaries-enabled").getAttribute("aria-checked")).toBe("true")
+  })
+
+  it("turns the setting off and on", async () => {
+    await signedIn(freeAccount())
+    await act(async () => sw("summaries-enabled").click())
+    expect(useSettingsStore.getState().summariesEnabled).toBe(false)
+  })
+
+  it("shows both off and disabled when signed out, and keeps the stored choice", async () => {
+    useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church" })
+    await show({ phase: "signedOut" })
+    expect(sw("summaries-enabled").getAttribute("aria-checked")).toBe("false")
+    expect(sw("summaries-enabled").hasAttribute("disabled")).toBe(true)
+    expect(sw("summaries-autosave").getAttribute("aria-checked")).toBe("false")
+    expect(text()).toContain("Sign in to use these. Hark keeps your choices for when you do.")
+    expect(useSettingsStore.getState().summariesEnabled).toBe(true)
+    expect(useSettingsStore.getState().autoSaveSummaries).toBe(true)
+  })
+
+  it("says why auto-save is off while summaries are off", async () => {
+    useSettingsStore.setState({ summariesEnabled: false })
+    await signedIn(freeAccount())
+    expect(text()).toContain("Turn on Sermon summaries to save them.")
+    expect(sw("summaries-autosave").hasAttribute("disabled")).toBe(true)
+  })
+
+  it("says the folder is missing when the check says so", async () => {
+    useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church/Sermons" })
+    rust.folderThere = false
+    await signedIn(freeAccount())
+    expect(text()).toContain("this folder isn't there now")
+    expect(text()).toContain("mnt › church › Sermons")
+    expect(sw("summaries-autosave").getAttribute("aria-checked")).toBe("false")
+    expect(useSettingsStore.getState().autoSaveSummaries).toBe(true)
+  })
+})
+
+describe("the web button", () => {
+  const web = () => button("Get more on the web") ?? button("Manage church on the web")
+
+  it("is Get more on the web for the free plan, and opens the portal", async () => {
+    await signedIn(freeAccount())
+    expect(button("Get more on the web")).toBeDefined()
+    await act(async () => button("Get more on the web")!.click())
+    expect(rust.calls).toContain("cloud_open_portal")
+  })
+
+  it("is Manage church on the web for a church owner", async () => {
+    const church = { ...GRACE, role: "owner" as const }
+    await signedIn(accountOf({ church, churches: [church] }))
+    expect(button("Manage church on the web")).toBeDefined()
+  })
+
+  it("is hidden from an operator and while offline", async () => {
+    const church = { ...GRACE, role: "operator" as const }
+    await signedIn(accountOf({ church, churches: [church] }))
+    expect(web()).toBeUndefined()
+    await signedIn(freeAccount(), { offline: true })
+    expect(web()).toBeUndefined()
   })
 })

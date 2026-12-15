@@ -101,6 +101,12 @@ interface SettingsState {
   /** How big verses and hymn words draw on the screens, in percent of their
    *  theme's size, 100 to 200. Slides split for the bigger words. */
   wordSize: number
+  /** Sermon asks Hark Cloud for a summary. Off, Sermon still runs the timer and sends nothing. */
+  summariesEnabled: boolean
+  /** When a sermon ends, its summary is saved as a file in `summaryFolder`. */
+  autoSaveSummaries: boolean
+  /** The folder auto-save writes to. Empty until the operator chooses one. */
+  summaryFolder: string
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -124,6 +130,9 @@ interface SettingsState {
   setHotkeys: (hotkeys: Overrides) => void
   setKeepWordsLarge: (large: boolean) => void
   setWordSize: (percent: number) => void
+  setSummariesEnabled: (on: boolean) => void
+  setAutoSaveSummaries: (on: boolean) => void
+  setSummaryFolder: (folder: string) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -150,6 +159,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   keyLayout: KEY_LAYOUT,
   keepWordsLarge: true,
   wordSize: WORD_SIZE_MIN,
+  summariesEnabled: true,
+  autoSaveSummaries: false,
+  summaryFolder: "",
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -183,6 +195,9 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setHotkeys: (hotkeys) => set({ hotkeys }),
   setKeepWordsLarge: (keepWordsLarge) => set({ keepWordsLarge }),
   setWordSize: (percent) => set({ wordSize: clampWordSize(percent) }),
+  setSummariesEnabled: (summariesEnabled) => set({ summariesEnabled }),
+  setAutoSaveSummaries: (autoSaveSummaries) => set({ autoSaveSummaries }),
+  setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
 }))
 
 const PERSISTED_KEYS = [
@@ -206,6 +221,9 @@ const PERSISTED_KEYS = [
   "keyLayout",
   "keepWordsLarge",
   "wordSize",
+  "summariesEnabled",
+  "autoSaveSummaries",
+  "summaryFolder",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 /**
@@ -270,6 +288,9 @@ export function hydrateSettings(): Promise<void> {
       patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
     if (typeof patch.keepWordsLarge !== "boolean") delete patch.keepWordsLarge
+    if (typeof patch.summariesEnabled !== "boolean") delete patch.summariesEnabled
+    if (typeof patch.autoSaveSummaries !== "boolean") delete patch.autoSaveSummaries
+    if (typeof patch.summaryFolder !== "string") delete patch.summaryFolder
     if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
     // A saved key that is not a binding, or clashes, falls back to its default.
     const savedKeys = patch.hotkeys

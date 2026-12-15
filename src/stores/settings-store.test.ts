@@ -232,6 +232,43 @@ describe("settings store", () => {
     expect(settings.takeKeyNotice()).toBeNull()
   })
 
+  it("defaults the summary settings and keeps good saved ones", async () => {
+    mockGet.mockImplementation(async () => null)
+    let settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    let s = settings.useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([true, false, ""])
+
+    vi.resetModules()
+    const saved: Record<string, unknown> = {
+      summariesEnabled: false,
+      autoSaveSummaries: true,
+      summaryFolder: "/home/a/Sermons",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    s = settings.useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([
+      false,
+      true,
+      "/home/a/Sermons",
+    ])
+  })
+
+  it("drops summary settings of the wrong shape from an old or edited file", async () => {
+    const saved: Record<string, unknown> = {
+      summariesEnabled: "yes",
+      autoSaveSummaries: 1,
+      summaryFolder: { path: "/x" },
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    const s = useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([true, false, ""])
+  })
+
   it("ignores a saved cooldownMs, which is a fixed value now", async () => {
     mockGet.mockImplementation(async (key: string) => (key === "cooldownMs" ? 9000 : null))
 

@@ -11,6 +11,7 @@ import { actionFor } from "@/lib/hotkeys-live"
 import type { ActionId } from "@/lib/hotkeys"
 import { showTopHeard } from "./heard-today"
 import { island } from "./island"
+import { sermon } from "./sermon"
 
 /**
  * Operator keys, bound once on the main window. These are the defaults. All
@@ -30,6 +31,7 @@ import { island } from "./island"
  *   ⌥Enter / Alt+Enter  show the top row of Heard today
  *   B              blank every screen, or bring them back
  *   ⌥1 to ⌥9       go to a desk (fixed)
+ *   ⌥S / Alt+S     start or end the sermon
  *   ⌥E             edit the desk, or save the edit
  *   Esc            while editing a desk: put back a dragged piece, else ask
  *                  before dropping the changes (none made ends the edit)
@@ -413,6 +415,9 @@ function runPageAction(action: ActionId, e: KeyboardEvent): void {
   } else if (action === "blank") {
     e.preventDefault()
     if (!e.repeat) useBroadcastStore.getState().toggleBlack()
+  } else if (action === "sermon") {
+    e.preventDefault()
+    if (!e.repeat) sermon.toggle()
   } else if (action === "help") {
     e.preventDefault()
     useUiStore.getState().toggleHelp()

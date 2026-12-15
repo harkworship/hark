@@ -333,3 +333,15 @@ export interface SummaryReply {
 export function summarizeOnCloud(request: SummaryRequest): Promise<SummaryReply> {
   return invoke<SummaryReply>("cloud_summarize", { request })
 }
+
+/** Open the Hark Cloud page on the web in the browser. */
+export async function openCloudPortal(): Promise<void> {
+  try {
+    await invoke("cloud_open_portal")
+  } catch {
+    notify.warn("Couldn't open Hark Cloud", {
+      detail: "Your browser didn't open. Try again, or go to Hark Cloud on the web yourself.",
+      id: "cloud-portal",
+    })
+  }
+}

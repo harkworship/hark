@@ -32,6 +32,17 @@ export function capTranscript(text: string, max = MAX_TRANSCRIPT_CHARS): string 
   return space < 0 ? tail : tail.slice(space).trimStart()
 }
 
+/**
+ * Why Hark Cloud can't write summaries right now, from its last answer: the
+ * free hour or the church's minutes are used up, or nothing answered at all.
+ */
+export interface CloudProblem {
+  kind: "free_hour_used" | "allowance_used" | "offline"
+  message: string
+  /** When the minutes come back, as the server wrote it (ISO 8601). */
+  resets_at: string | null
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -65,6 +76,10 @@ interface SermonSummaryState {
    * limit for one sermon. The points stay as they were. Cleared by a new sermon.
    */
   capped: boolean
+  /** Why Hark Cloud last turned a rewrite down, until one works or a new sermon starts. */
+  cloudProblem: CloudProblem | null
+  /** Epoch ms of the first busy reply in the current run of them, null when the last wasn't busy. */
+  busySince: number | null
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -125,6 +140,11 @@ interface SermonSummaryState {
   ) => void
   setError: (message: string, now?: number) => void
   setCapped: (capped: boolean) => void
+  setCloudProblem: (problem: CloudProblem | null) => void
+  /** Note a busy reply: starts the run if none is on, keeps its start otherwise. */
+  noteBusy: (now: number) => void
+  /** Hark Cloud answered, so no problem and no busy run stands. */
+  clearCloudProblems: () => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
   /** Leave segments `from` up to `to` out of this sermon. */
@@ -342,6 +362,8 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   title: "",
   sermonId: crypto.randomUUID(),
   capped: false,
+  cloudProblem: null,
+  busySince: null,
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -382,11 +404,16 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       errorMessage: null,
       failedAt: null,
       failures: 0,
+      cloudProblem: null,
+      busySince: null,
     })
   },
   setError: (errorMessage, failedAt = Date.now()) =>
     set((state) => ({ status: "error", errorMessage, failedAt, failures: state.failures + 1 })),
   setCapped: (capped) => set({ capped }),
+  setCloudProblem: (cloudProblem) => set({ cloudProblem }),
+  noteBusy: (now) => set((state) => ({ busySince: state.busySince ?? now })),
+  clearCloudProblems: () => set({ cloudProblem: null, busySince: null }),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
@@ -401,6 +428,8 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       title: "",
       sermonId: crypto.randomUUID(),
       capped: false,
+      cloudProblem: null,
+      busySince: null,
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
