@@ -83,7 +83,7 @@ describe("the Sermon block a phone reads", () => {
     const b = sermonBlock(facts({ didntStart: true })).banner!
     expect(b.title).toBe("Sermon didn't start")
     expect(b.tone).toBe("problem")
-    expect(b.detail).toContain("Fix the mic on the computer")
+    expect(b.detail).toContain("The computer says why")
     expect(sermonBlock(facts({ didntStart: false })).banner).toBeUndefined()
   })
 

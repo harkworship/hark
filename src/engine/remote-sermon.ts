@@ -85,7 +85,9 @@ function bannerOf(f: SermonFacts): Banner | undefined {
     return {
       title: "Sermon didn't start",
       detail:
-        "The computer couldn't open the microphone. Fix the mic on the computer, then press Sermon again.",
+        // A refused start can be the mic, a speech key or a missing model, so
+        // the phone points at the computer, whose island says which.
+        "Hark couldn't start listening. The computer says why. Fix it there, then press Sermon again.",
       tone: "problem",
     }
   }

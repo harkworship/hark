@@ -110,18 +110,20 @@ function Tile({
           <StarIcon className={cn("size-4", isDefault && "fill-current")} aria-hidden />
         </button>
         {!theme.builtin && (
-          <Button
-            type="button"
-            aria-label={`Delete ${theme.name}`}
-            title={inUse ? "In use today. Pick another theme first." : "Delete"}
-            disabled={inUse}
-            onClick={() => presThemeUi.set({ deleting: theme.id })}
-            variant="ghost"
-            size="icon"
-            className="size-7 text-text-2"
-          >
-            <Trash2Icon className="size-4" aria-hidden />
-          </Button>
+          // The wrapper carries the tip, because a disabled button takes no pointer events.
+          <span title={inUse ? "In use today. Pick another theme first." : "Delete"}>
+            <Button
+              type="button"
+              aria-label={`Delete ${theme.name}`}
+              disabled={inUse}
+              onClick={() => presThemeUi.set({ deleting: theme.id })}
+              variant="ghost"
+              size="icon"
+              className="size-7 text-text-2"
+            >
+              <Trash2Icon className="size-4" aria-hidden />
+            </Button>
+          </span>
         )}
       </div>
     </div>
