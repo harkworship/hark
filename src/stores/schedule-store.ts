@@ -107,7 +107,10 @@ interface ScheduleState {
     opts?: { source?: ScheduleSource; confidence?: number; again?: boolean } & SongDisplayOpts,
   ) => void
   addMedia: (media: MediaItem, opts?: { source?: ScheduleSource }) => void
-  addPresentation: (presentation: Presentation, opts?: { source?: ScheduleSource }) => void
+  addPresentation: (
+    presentation: Presentation,
+    opts?: { source?: ScheduleSource; at?: number },
+  ) => void
   removeItem: (id: string) => void
   reorderItems: (fromIndex: number, toIndex: number) => void
   clearSchedule: () => void
@@ -262,7 +265,10 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
         confidence: 1,
         addedAt: Date.now(),
       }
-      return { items: [...state.items, item] }
+      if (opts?.at === undefined) return { items: [...state.items, item] }
+      const items = [...state.items]
+      items.splice(Math.max(0, Math.min(opts.at, items.length)), 0, item)
+      return { items }
     }),
 
   removeItem: (id) => {

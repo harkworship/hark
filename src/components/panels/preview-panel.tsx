@@ -3,7 +3,9 @@ import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import { Monitor, MONITOR_CONTENT, MONITOR_CONTROLS, NextTag } from "@/components/ui/monitor"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
 import { ArrowUpRightIcon, CornerDownLeftIcon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useBroadcastStore, scheduleActions } from "@/stores"
@@ -30,6 +32,10 @@ export function PreviewPanel() {
   const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
 
   const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, previewKind)
+  const newWording = useSummaryDeck(
+    (s) => s.newWording !== null && s.newWording === previewSlide?.id,
+  )
+  const pointLabel = summaryLabel(previewSlide?.id)
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
@@ -44,7 +50,17 @@ export function PreviewPanel() {
         }
       />
       <div data-slot="preview-content" className={MONITOR_CONTENT}>
-        <Monitor tag={hasPreview && <NextTag />}>
+        <Monitor
+          tag={
+            hasPreview && (
+              <span className="flex gap-1.5">
+                <NextTag />
+                {pointLabel && <Badge data-slot="point-tag">{pointLabel}</Badge>}
+                {newWording && <Badge data-slot="new-wording-tag">New wording</Badge>}
+              </span>
+            )
+          }
+        >
           {hasPreview ? (
             <StagePreview
               className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}

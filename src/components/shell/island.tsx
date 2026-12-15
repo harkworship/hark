@@ -20,6 +20,7 @@ import { activeDesk, desks, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { elapsed, HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
 import { retryScreen } from "@/engine/screen-watch"
+import { summaryPillFor, useSummaryDeck } from "@/engine/summary-deck"
 import { transcription } from "@/engine/transcription"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
@@ -520,6 +521,9 @@ function AirPill() {
   const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
   const feedOn = useBroadcastStore(feedCarries) && feedRuns
   const what = label ?? liveTitle
+  const onAirSlide = useBroadcastStore((s) => (isOnAir(s) ? (s.programSlide?.id ?? null) : null))
+  const stale = useSummaryDeck((s) => s.stale)
+  const summary = onAirSlide ? summaryPillFor(onAirSlide, stale) : null
 
   if (air === "off" && retained) {
     return (
@@ -583,10 +587,24 @@ function AirPill() {
     <span className="flex h-9 min-w-0 items-center gap-2 rounded-full bg-live px-3.5 text-sm font-semibold whitespace-nowrap text-on-live">
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
       On air
-      {what && (
-        <span className="max-w-48 truncate font-medium" title={what}>
-          {what}
+      {summary ? (
+        <span
+          data-slot="summary-pill"
+          className={
+            stale
+              ? "max-w-48 truncate rounded-full bg-warning px-2 py-0.5 text-xs font-semibold text-on-live"
+              : "max-w-48 truncate font-medium"
+          }
+          title={summary}
+        >
+          {summary}
         </span>
+      ) : (
+        what && (
+          <span className="max-w-48 truncate font-medium" title={what}>
+            {what}
+          </span>
+        )
       )}
     </span>
   )

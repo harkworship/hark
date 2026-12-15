@@ -1,12 +1,21 @@
-import { useId, useRef, useState } from "react"
-import { DownloadIcon, MonitorUpIcon, RefreshCwIcon, SparklesIcon } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
+import {
+  CalendarPlusIcon,
+  DownloadIcon,
+  MonitorUpIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { PieceMore } from "@/components/ui/panel-header"
 import { Textarea } from "@/components/ui/textarea"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { signIn } from "@/engine/cloud"
 import { notify } from "@/engine/notify"
-import { UNDO_MS } from "@/engine/sermon-timer"
 import { useHeardAny, useSermonSummary, useWordsHeard } from "@/hooks/use-sermon-summary"
+import { useDeckMarks } from "@/hooks/use-summary-deck"
+import { updatedAgo } from "@/lib/summary-points"
 import {
   closestPoint,
   type EarlierSummary,
@@ -148,6 +157,9 @@ function announceRewrites(el: HTMLElement | null) {
   })
 }
 
+/** How long the Undo for a dropped point stays in the island. */
+const DROP_UNDO_MS = 8_000
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -159,10 +171,9 @@ function dropPoint(index: number, was: string): boolean {
   }
   if (!store.dropPoint(index, was)) return false
   const after = useSermonSummaryStore.getState().paragraphs
-  notify.info("Point dropped", {
+  notify.info(`Point ${index + 1} dropped`, {
     id: "sermon-point-dropped",
-    // As long as the other Undos. A dropped point stays out of rewrites.
-    ms: UNDO_MS,
+    ms: DROP_UNDO_MS,
     action: {
       label: "Undo",
       run: () => {
@@ -189,6 +200,7 @@ export function SummaryPiece() {
   const editing = useSermonSummaryStore((s) => s.editing)
   const setEditing = useSermonSummaryStore.getState().setEditing
   const earlier = useSermonSummaryStore((s) => s.earlier)
+  const dropped = useSermonSummaryStore((s) => s.dropped.length)
   const updating = sermon.status === "updating"
   const count = sermon.paragraphs.length
   const signedOut = sermon.cloud === "signedOut" || sermon.cloud === "signingIn"
@@ -201,11 +213,20 @@ export function SummaryPiece() {
   const at = editing === null || stale ? -1 : rowOf(editing, sermon.paragraphs)
   const gone = editing !== null && at < 0
   const heading = useRef<HTMLHeadingElement>(null)
+  const marks = useDeckMarks()
   const keys = pointKeys(sermon.paragraphs)
   // The button to focus once the editor closes or a point goes, so focus
   // never falls to the page, where Space and Enter are Take. `held` says
   // whether the keys were the operator's, as after Tab or while typing.
   const focusNext = useRef<{ index: number; part: FocusPart; held: boolean } | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  // Keep the on-air point in view, so the operator sees where the sermon is.
+  useEffect(() => {
+    if (marks.onAir < 0) return
+    list.current
+      ?.querySelector<HTMLElement>("[data-on-air]")
+      ?.scrollIntoView?.({ block: "nearest" })
+  }, [marks.onAir])
 
   /** Focus a part of point `i` once it renders, if it is the one waiting. */
   const focusRef = (i: number, part: FocusPart) => (el: HTMLElement | null) => {
@@ -387,6 +408,7 @@ export function SummaryPiece() {
         )}
 
         <div
+          ref={list}
           data-part="points"
           className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
         >
@@ -414,6 +436,7 @@ export function SummaryPiece() {
                   <li
                     key={i === at ? EDITING : keys[i]}
                     ref={holdFocus}
+                    data-on-air={i === marks.onAir ? "" : undefined}
                     className="flex items-start gap-3 rounded-md bg-inset px-3 py-2.5"
                   >
                     <span
@@ -436,6 +459,20 @@ export function SummaryPiece() {
                       <>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm leading-relaxed text-text">{text}</p>
+                          {(i === marks.onAir || (i === marks.preview && marks.newWording)) && (
+                            <span className="mt-1 flex gap-1.5">
+                              {i === marks.onAir && (
+                                <span className="inline-block rounded-full bg-live px-2 py-0.5 text-2xs font-semibold text-on-live">
+                                  On air
+                                </span>
+                              )}
+                              {i === marks.preview && marks.newWording && (
+                                <span className="inline-block rounded-full bg-control px-2 py-0.5 text-2xs font-semibold text-text">
+                                  New wording
+                                </span>
+                              )}
+                            </span>
+                          )}
                           {sermon.mine[i] && (
                             <span className="mt-1 inline-block rounded-full bg-control px-2 py-0.5 text-2xs font-semibold text-text-2">
                               Your wording
@@ -506,10 +543,12 @@ export function SummaryPiece() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
-          <p className="mr-auto text-sm text-text-2">
+          <p data-part="hint" className="mr-auto text-sm text-text-2">
             {count === 0
-              ? "No points yet."
-              : `${plural(count, "point is", "points are")} ready to send.`}
+              ? "No points yet. Add to schedule works once the first points are in."
+              : marks.inSchedule
+                ? `${plural(count, "point", "points")}. The deck in the schedule updates with each rewrite.`
+                : `${plural(count, "point", "points")}. Add to schedule makes a deck. Nothing goes to the screen.`}
           </p>
           <Button
             ref={updating || !heardAny ? undefined : holdFocus}
@@ -531,17 +570,27 @@ export function SummaryPiece() {
             <DownloadIcon />
             Save summary
           </Button>
-          <Button
-            ref={count === 0 ? undefined : holdFocus}
-            size="sm"
-            onClick={sermon.present}
-            disabled={count === 0}
-          >
-            <MonitorUpIcon />
-            {count === 0
-              ? "Send to Preview"
-              : `Send ${plural(count, "point", "points")} to Preview`}
-          </Button>
+          {marks.inSchedule ? (
+            <Button ref={holdFocus} size="sm" onClick={sermon.cueInPreview}>
+              <MonitorUpIcon />
+              Cue in Preview
+            </Button>
+          ) : (
+            <Button
+              ref={count === 0 ? undefined : holdFocus}
+              size="sm"
+              onClick={sermon.addToSchedule}
+              disabled={count === 0}
+            >
+              <CalendarPlusIcon />
+              Add to schedule
+            </Button>
+          )}
+          <PieceMore title="Sermon summary">
+            <DropdownMenuItem disabled={dropped === 0} onSelect={sermon.bringBackDropped}>
+              Bring back dropped points
+            </DropdownMenuItem>
+          </PieceMore>
         </div>
       </div>
     </div>
@@ -631,15 +680,28 @@ function StatusText({
   if (!enabled) return "Sermon is off"
   if (signedOut) return `Signed out of Hark Cloud · ${heard}`
   if (capped) return `Summary stopped for this sermon · ${heard}`
-  if (lastUpdatedAt !== null) {
-    const at = new Date(lastUpdatedAt).toLocaleTimeString([], {
-      hour: "numeric",
-      minute: "2-digit",
-    })
-    return `Updated ${at} · ${heard}`
-  }
+  if (lastUpdatedAt !== null) return <UpdatedText at={lastUpdatedAt} heard={heard} />
   if (listening) return `Listening · ${heard}`
   return "Not listening"
+}
+
+/**
+ * "Updated 40 s ago", kept current by writing the text node every few
+ * seconds, so the piece does not render for a clock.
+ */
+function UpdatedText({ at, heard }: { at: number; heard: string }) {
+  const el = useRef<HTMLSpanElement>(null)
+  const text = (now: number) => `${updatedAgo(at, now)} · ${heard}`
+  useEffect(() => {
+    const tick = () => {
+      if (el.current) el.current.textContent = text(Date.now())
+    }
+    tick()
+    const timer = setInterval(tick, 5_000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at, heard])
+  return <span ref={el}>{text(Date.now())}</span>
 }
 
 function FirstPoints({ updating, listening }: { updating: boolean; listening: boolean }) {

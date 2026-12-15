@@ -1048,6 +1048,16 @@ describe("updatePresentationItem", () => {
     expect(after.slides[0].id).toBe("s2")
   })
 
+  it("adds at an index without selecting it or touching Preview", () => {
+    useScheduleStore.getState().addPresentation(deck("d1", "One", [slide("s1", "one")]))
+    useScheduleStore.getState().setActiveItem(null)
+    useScheduleStore.getState().addPresentation(deck("d2", "Two", [slide("s2", "two")]), { at: 0 })
+    const { items, activeItemId, cuedItem } = useScheduleStore.getState()
+    expect(items.map((i) => i.kind === "presentation" && i.presentationId)).toEqual(["d2", "d1"])
+    expect(activeItemId).toBeNull()
+    expect(cuedItem).toBeNull()
+  })
+
   it("returns false and leaves items untouched when no item carries that id", () => {
     useScheduleStore.getState().addPresentation(deck("d1", "Old", [slide("s1", "old")]))
     const itemsBefore = useScheduleStore.getState().items

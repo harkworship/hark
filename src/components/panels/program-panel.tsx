@@ -1,4 +1,7 @@
 import { outputs } from "@/engine"
+import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
+import { staleNote } from "@/lib/summary-points"
+import { cn } from "@/lib/utils"
 import { PanelHeader } from "@/components/ui/panel-header"
 import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -85,9 +88,12 @@ export function ProgramPanel() {
   // A multi-slide item counts its slides. A single verse names what is on
   // screen instead, as the reference bar over the monitor used to.
   const builds = totalBuilds > 0 ? `Build ${programBuildStep} of ${totalBuilds}` : null
+  const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
+  const stale = useSummaryDeck((s) => s.stale)
+  const staleText = stale && onAir ? staleNote(stale) : null
   const placeLabel = (
     liveSlideCount > 1 || inGap
-      ? [`Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
+      ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
       : [onAir ? program?.reference : null, builds]
   )
     .filter(Boolean)
@@ -155,10 +161,13 @@ export function ProgramPanel() {
         <div data-slot="program-controls" className={MONITOR_CONTROLS}>
           <span
             data-slot="program-place"
-            title={placeLabel || undefined}
-            className="min-w-0 flex-1 truncate text-sm leading-[1.3] font-semibold text-text-2 tabular-nums"
+            title={staleText ?? (placeLabel || undefined)}
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm leading-[1.3] font-semibold tabular-nums",
+              staleText ? "text-warning" : "text-text-2",
+            )}
           >
-            {placeLabel}
+            {staleText ?? placeLabel}
           </span>
           {/* Clear slide takes the room screen to black without closing it,
               including a frame the room kept across a reload. In a narrow

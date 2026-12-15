@@ -14,11 +14,6 @@ import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import type { ChipKind } from "@/lib/summary-chip"
 import { saveSermonReload, takeSermonReload } from "@/lib/sermon-reload"
 import { spokenSeconds } from "@/lib/spoken-seconds"
-import { summaryToPresentation } from "@/lib/summary-presentation"
-import { stageResolution } from "@/lib/screen-geometry"
-import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
-import { useOutputStore } from "@/stores/output-store"
-import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import {
   capTranscript,
   guidance,
@@ -30,7 +25,6 @@ import {
   useSermonSummaryStore,
 } from "@/stores/sermon-summary-store"
 import { useAudioStore } from "@/stores/audio-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useCloudStore, isSignedIn } from "@/stores/cloud-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -49,6 +43,7 @@ import {
 import { elapsed, island, type NoticeAction } from "./island"
 import { restartingService, serviceRestart } from "./mic"
 import { notify } from "./notify"
+import { syncSummaryDeck } from "./summary-deck"
 import {
   clockForReload,
   followSermon,
@@ -128,7 +123,14 @@ interface Ended {
    * words their last rewrite heard.
    */
   points:
-    | (Points & { revision: number; wordCount: number; startedAt: number; title: string })
+    | (Points & {
+        revision: number
+        wordCount: number
+        startedAt: number
+        title: string
+        /** The deck its points were put in the schedule as. */
+        deckId: string
+      })
     | null
   /** Whether the last rewrite, run at the stop for the words after the one before, was tried. */
   final: boolean
@@ -766,6 +768,9 @@ function settled(generation: number, revision: number, rewrite: Rewrite | null, 
         revision,
         wordCount: words,
       }
+      // The deck in the schedule takes the sermon's last words too.
+      const { deckId, title, startedAt } = e.points
+      syncSummaryDeck(deckId, e.points, title, startedAt)
     }
     keepEarlier(e, e.points.wordCount)
     // A newer sermon has begun, so nothing else will look this one up.
@@ -897,69 +902,6 @@ export const sermon = {
     }
     if (stopping) void transcription.stop()
     sermonState.owned = null
-  },
-
-  /**
-   * Put the summary into the schedule as a deck, refreshing it if it is
-   * already there, and cue it into Preview. Program does not change.
-   */
-  present(): void {
-    const s = useSermonSummaryStore.getState()
-    if (s.paragraphs.length === 0) {
-      notify.info("No summary yet")
-      return
-    }
-
-    const { defaultPresentationThemeId, themes } = usePresentationStore.getState()
-    const theme = defaultPresentationThemeId
-      ? themes.find((t) => t.id === defaultPresentationThemeId)
-      : null
-    const master = theme ? structuredClone(theme.master) : defaultMaster()
-
-    const target = stageResolution(useOutputStore.getState().monitor?.size)
-    const deck = summaryToPresentation(
-      s.presentationId,
-      s.paragraphs,
-      s.ids,
-      master,
-      Date.now(),
-      new Date().toLocaleDateString(),
-      s.title,
-      { w: target.width, h: target.height },
-    )
-    usePresentationStore.getState().upsert(deck)
-
-    const schedule = useScheduleStore.getState()
-    if (!schedule.updatePresentationItem(deck.id, deck.slides, deck.title, false, deck.size)) {
-      schedule.addPresentation(deck)
-    }
-
-    // Cue it so the points wait in Preview for the operator to take. If an
-    // older copy of this deck is on air, it stays there until Take.
-    const item = useScheduleStore
-      .getState()
-      .items.find((i) => i.kind === "presentation" && i.presentationId === deck.id)
-    if (!item) return
-    // With this deck on air, cue the slide on air, so Take keeps the place.
-    // After Clear the deck is still the live item, but nothing of it is on air.
-    // A point on air that was dropped is no longer in the deck. It stays on
-    // air, and the cue goes to the point after it, which is what Next airs.
-    const { liveItem, liveSlideIndex, liveGap, liveSlideId } = useScheduleStore.getState()
-    const onAir =
-      liveItem?.kind === "presentation" &&
-      liveItem.presentationId === deck.id &&
-      programShows(
-        useBroadcastStore.getState(),
-        liveItem,
-        liveSlideIndex,
-        liveGap ? liveSlideId : null,
-      )
-    const cue = liveGap ? liveSlideIndex + 1 : liveSlideIndex
-    scheduleActions.selectItem(
-      item.id,
-      onAir ? Math.max(0, Math.min(cue, deck.slides.length - 1)) : 0,
-    )
-    useScheduleStore.getState().flashItem(item.id)
   },
 
   exportSummary: (): Promise<boolean> => exportSummary(),
@@ -1615,6 +1557,7 @@ function beginSermon() {
       wordCount: s.wordCountAtLastRun,
       startedAt: s.startedAt ?? e.at.getTime(),
       title: s.title,
+      deckId: s.presentationId,
     }
     // The points stay in the piece until they are saved or dismissed, not
     // only for as long as the offer in the island.

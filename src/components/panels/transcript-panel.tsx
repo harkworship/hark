@@ -235,11 +235,11 @@ export function TranscriptPanel() {
               variant="outline"
               size="sm"
               className="h-6 text-xs"
-              onClick={sermon.present}
+              onClick={sermon.addToSchedule}
               disabled={sermon.paragraphs.length === 0}
             >
               <MonitorUpIcon className="size-3" />
-              Send to Preview
+              Add to schedule
             </Button>
           </div>
         </div>

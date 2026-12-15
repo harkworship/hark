@@ -160,6 +160,11 @@ interface SermonSummaryState {
   /** Take point `index` out, if it still reads `was`. */
   dropPoint: (index: number, was: string) => boolean
   /**
+   * Put the points the operator dropped back at the end, as their own, and
+   * forget the drops. Returns how many came back.
+   */
+  bringBackDropped: () => number
+  /**
    * Undo: put back the points from before an edit, if nothing has changed
    * them since. `after` is the `paragraphs` array the edit left.
    */
@@ -233,14 +238,14 @@ function wordsOf(text: string): string[] {
 }
 
 /** The words of a point that carry its meaning. */
-function words(text: string): Set<string> {
+export function words(text: string): Set<string> {
   const all = wordsOf(text)
   const long = all.filter((w) => w.length > 3)
   return new Set(long.length > 0 ? long : all)
 }
 
 /** How much of two points' longer words they share, 0 to 1. */
-function likeness(a: string, b: string): number {
+export function likeness(a: string, b: string): number {
   const x = words(a)
   const y = words(b)
   if (x.size === 0 || y.size === 0) return 0
@@ -482,6 +487,23 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       ids: ids.filter((_, i) => i !== index),
     })
     return true
+  },
+  bringBackDropped: () => {
+    const { paragraphs, mine, dropped, ids } = get()
+    // Dropping an edited point also leaves Hark's older wording in `dropped`.
+    // It comes right after the operator's own, so a likeness to the one before
+    // it is the same point, and only the operator's wording comes back.
+    const back = dropped.filter(
+      (text, i) => !paragraphs.includes(text) && (i === 0 || likeness(dropped[i - 1]!, text) < 0.6),
+    )
+    if (back.length === 0 && dropped.length === 0) return 0
+    commit(set, {
+      paragraphs: [...paragraphs, ...back],
+      mine: [...mine, ...back.map(() => ({ replaced: null }))],
+      dropped: [],
+      ids: [...ids, ...back.map(newId)],
+    })
+    return back.length
   },
   restorePoints: (before, after) => {
     if (get().paragraphs !== after) return false
