@@ -157,3 +157,18 @@ describe("Word size on scripture", () => {
     }
   })
 })
+
+describe("the theme drawn on the main screen", () => {
+  it("keeps the passage's larger words while a hymn asks for the same theme", () => {
+    // Scripture asks at the Word size and hymns at their own size, and by
+    // default they share one theme. Neither may throw the other's copy out,
+    // or a long passage is split again from scratch.
+    const theme = BUILTIN_THEMES[0]
+    const screen = { width: 1024, height: 768 }
+    const passage = themeForScreen(theme, screen, 1.5)
+    const hymn = themeForScreen(theme, screen)
+    expect(themeForScreen(theme, screen, 1.5)).toBe(passage)
+    expect(themeForScreen(theme, screen)).toBe(hymn)
+    expect(hymn).not.toBe(passage)
+  })
+})

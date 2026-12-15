@@ -95,13 +95,16 @@ export function sameFit(a: SlideFit, b: SlideFit): boolean {
   )
 }
 
-const shaped = new WeakMap<BroadcastTheme, { key: string; theme: BroadcastTheme }>()
+const shaped = new WeakMap<BroadcastTheme, Map<string, BroadcastTheme>>()
+/** Shapes kept per theme: scripture asks at the Word size and hymns at 1,
+ * on the screen now and the one before. */
+const SHAPES_KEPT = 4
 
 /**
  * A theme as a screen of `size` draws it, with its words `words` times their
- * size. The same object comes back while the theme, the shape and the word
- * size stay, so measurements made against it are reused. With no main screen
- * known yet, the theme's own canvas.
+ * size. The same object comes back for the same theme, shape and word size,
+ * so measurements made against it are reused. With no main screen known yet,
+ * the theme's own canvas.
  */
 export function themeForScreen(
   theme: BroadcastTheme,
@@ -110,8 +113,9 @@ export function themeForScreen(
 ): BroadcastTheme {
   if (!size && words === 1) return theme
   const key = `${size ? stageKey(size) : ""}|${words}`
-  const hit = shaped.get(theme)
-  if (hit?.key === key) return hit.theme
+  let kept = shaped.get(theme)
+  const hit = kept?.get(key)
+  if (hit) return hit
   const fitted = size ? adaptThemeToScreen(theme, size) : theme
   const out =
     words === 1
@@ -120,7 +124,9 @@ export function themeForScreen(
           ...fitted,
           verseText: { ...fitted.verseText, fontSize: fitted.verseText.fontSize * words },
         }
-  shaped.set(theme, { key, theme: out })
+  if (!kept) shaped.set(theme, (kept = new Map()))
+  if (kept.size >= SHAPES_KEPT) kept.delete(kept.keys().next().value!)
+  kept.set(key, out)
   return out
 }
 
