@@ -568,6 +568,15 @@ struct DeckCtx {
     sy: f64,
 }
 
+impl DeckCtx {
+    /// The scale for text sizes. A deck that isn't 16:9 is stretched to fill
+    /// the slide, but text can't stretch, so it takes the smaller factor and
+    /// still fits its box the way it did in PowerPoint.
+    fn text_scale(&self) -> f64 {
+        self.sx.min(self.sy)
+    }
+}
+
 fn sys_default(name: &str) -> &'static str {
     match name {
         "window" | "windowBackground" => "FFFFFF",
@@ -917,16 +926,31 @@ fn ph_key(sp: &XmlNode) -> Option<(String, String)> {
     Some((ty, idx))
 }
 
-/// Map `(type, idx)` to `EmuBox` for every placeholder in a layout or master tree.
-fn placeholder_geometry(root: &XmlNode) -> HashMap<(String, String), EmuBox> {
+/// What a slide placeholder takes from the matching layout or master one.
+#[derive(Clone, Copy)]
+struct PhInfo {
+    xfrm: Option<EmuBox>,
+    ln: Option<LnSpc>,
+}
+
+/// Placeholders by `(type, idx)`.
+type PhMap = HashMap<(String, String), PhInfo>;
+
+/// Every placeholder in a layout or master tree: its box and the line spacing
+/// its own list style sets.
+fn placeholders(root: &XmlNode, ctx: &DeckCtx) -> PhMap {
     let mut map = HashMap::new();
     if let Some(tree) = root.descendant("p:spTree") {
         for sp in tree.children_named("p:sp") {
-            if let (Some(key), Some(xfrm)) = (ph_key(sp), sp.descendant("a:xfrm")) {
-                if let Some(b) = read_xfrm_emu(xfrm) {
-                    map.entry(key).or_insert(b);
-                }
-            }
+            let Some(key) = ph_key(sp) else { continue };
+            let lvl1 = sp
+                .descendant("p:txBody")
+                .and_then(|b| b.child("a:lstStyle"))
+                .and_then(|s| s.child("a:lvl1pPr"));
+            map.entry(key).or_insert(PhInfo {
+                xfrm: sp.descendant("a:xfrm").and_then(read_xfrm_emu),
+                ln: ln_spc(lvl1, ctx),
+            });
         }
     }
     map
@@ -984,7 +1008,7 @@ fn resolve_typeface(tf: &str, ctx: &DeckCtx) -> String {
 /// Apply the properties of an `a:rPr` or `a:defRPr` element to a style in place.
 fn apply_rpr(style: &mut Style, rpr: &XmlNode, ctx: &DeckCtx) {
     if let Some(sz) = rpr.attr("sz").and_then(parse_f) {
-        style.font_size = (sz * 127.0 * ctx.sx).round();
+        style.font_size = (sz * 127.0 * ctx.text_scale()).round();
     }
     if let Some(b) = rpr.attr("b") {
         style.font_weight = if xml_bool(b) { 700 } else { 400 };
@@ -996,7 +1020,7 @@ fn apply_rpr(style: &mut Style, rpr: &XmlNode, ctx: &DeckCtx) {
         style.underline = !matches!(u, "none" | "0" | "false");
     }
     if let Some(spc) = rpr.attr("spc").and_then(parse_f) {
-        style.letter_spacing = (spc * 127.0 * ctx.sx).round();
+        style.letter_spacing = (spc * 127.0 * ctx.text_scale()).round();
     }
     if let Some(c) = solid_fill_color(rpr, ctx) {
         style.color = c;
@@ -1101,7 +1125,7 @@ fn ln_spc(ppr: Option<&XmlNode>, ctx: &DeckCtx) -> Option<LnSpc> {
         return (pct > 0.0).then_some(LnSpc::Pct(pct));
     }
     let pts = l.child("a:spcPts").and_then(|p| p.attr("val")).and_then(parse_f)?;
-    (pts > 0.0).then_some(LnSpc::Px(pts * 127.0 * ctx.sx))
+    (pts > 0.0).then_some(LnSpc::Px(pts * 127.0 * ctx.text_scale()))
 }
 
 /// A CSS line height for `font_size`, kept within a range text stays readable in.
@@ -1171,27 +1195,32 @@ fn parse_txbody(
             .map_or_else(|| base_align.to_string(), map_align);
         let list = paragraph_list(ppr);
 
+        let mut p_style = base.clone();
+        if let Some(dr) = p_defrpr {
+            apply_rpr(&mut p_style, dr, ctx);
+        }
         let mut runs: Vec<(String, Style)> = Vec::new();
         for child in &p.children {
-            match child.local() {
-                "r" | "fld" => {
-                    let text = child.child("a:t").map(|t| t.text.clone()).unwrap_or_default();
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let mut st = base.clone();
-                    if let Some(dr) = p_defrpr {
-                        apply_rpr(&mut st, dr, ctx);
-                    }
-                    if let Some(rpr) = child.child("a:rPr") {
-                        apply_rpr(&mut st, rpr, ctx);
-                    }
-                    runs.push((text, st));
-                }
-                "br" => runs.push(("\n".to_string(), base.clone())),
-                "tab" => runs.push(("    ".to_string(), base.clone())),
-                _ => {}
+            let text = match child.local() {
+                "r" | "fld" => child.child("a:t").map(|t| t.text.clone()).unwrap_or_default(),
+                "br" => "\n".to_string(),
+                "tab" => "    ".to_string(),
+                _ => continue,
+            };
+            if text.is_empty() {
+                continue;
             }
+            let rpr = child.child("a:rPr");
+            // A break or tab without its own properties takes the text before
+            // it, so it can't make its line taller than the text around it.
+            let mut st = match (rpr, runs.last()) {
+                (None, Some((_, prev))) if text.trim().is_empty() => prev.clone(),
+                _ => p_style.clone(),
+            };
+            if let Some(rpr) = rpr {
+                apply_rpr(&mut st, rpr, ctx);
+            }
+            runs.push((text, st));
         }
         raw.push(RawPara { runs, align, list });
     }
@@ -1243,30 +1272,30 @@ fn parse_txbody(
 
 // ── Shape, picture and group parsing ─────────────────────────────────────────
 
-fn lookup_placeholder(
-    map: &HashMap<(String, String), EmuBox>,
+/// The first value `get` finds in the placeholder matching `key`: the same
+/// type and index, then the same type, then the same index.
+fn lookup_placeholder<T>(
+    map: &PhMap,
     key: &(String, String),
-) -> Option<EmuBox> {
-    if let Some(b) = map.get(key) {
-        return Some(*b);
+    get: impl Fn(&PhInfo) -> Option<T>,
+) -> Option<T> {
+    if let Some(v) = map.get(key).and_then(&get) {
+        return Some(v);
     }
-    if !key.1.is_empty() {
-        if let Some(b) = map.get(&(key.0.clone(), String::new())) {
-            return Some(*b);
-        }
-        if let Some((_, b)) = map.iter().find(|((_, idx), _)| idx == &key.1) {
-            return Some(*b);
-        }
+    if key.1.is_empty() {
+        return None;
     }
-    None
+    map.get(&(key.0.clone(), String::new()))
+        .and_then(&get)
+        .or_else(|| map.iter().filter(|((_, idx), _)| idx == &key.1).find_map(|(_, i)| get(i)))
 }
 
 /// Geometry for a shape. Uses its own `a:xfrm`, then the matching layout or
 /// master placeholder, then a default box.
 fn shape_geometry(
     sp: &XmlNode,
-    layout_ph: &HashMap<(String, String), EmuBox>,
-    master_ph: &HashMap<(String, String), EmuBox>,
+    layout_ph: &PhMap,
+    master_ph: &PhMap,
 ) -> EmuBox {
     if let Some(b) = sp.descendant("a:xfrm").and_then(read_xfrm_emu) {
         if b.cx > 0.0 && b.cy > 0.0 {
@@ -1274,8 +1303,8 @@ fn shape_geometry(
         }
     }
     if let Some(key) = ph_key(sp) {
-        if let Some(b) = lookup_placeholder(layout_ph, &key)
-            .or_else(|| lookup_placeholder(master_ph, &key))
+        if let Some(b) = lookup_placeholder(layout_ph, &key, |i| i.xfrm)
+            .or_else(|| lookup_placeholder(master_ph, &key, |i| i.xfrm))
         {
             return b;
         }
@@ -1325,8 +1354,8 @@ fn parse_sp(
     out: &mut Vec<Element>,
     ctx: &DeckCtx,
     master: Option<&XmlNode>,
-    layout_ph: &HashMap<(String, String), EmuBox>,
-    master_ph: &HashMap<(String, String), EmuBox>,
+    layout_ph: &PhMap,
+    master_ph: &PhMap,
 ) {
     let geom = shape_geometry(sp, layout_ph, master_ph);
     let (x, y, w, h, rotation) = xf.to_px(geom, ctx);
@@ -1447,7 +1476,13 @@ fn parse_sp(
                 base.color = c;
             }
         }
-        let base_ln = ph.and_then(|_| placeholder_ln_spc(master, cat, ctx));
+        // A placeholder's spacing comes from the layout's placeholder, then the
+        // master's, then the master's text styles.
+        let base_ln = ph_key(sp).and_then(|key| {
+            lookup_placeholder(layout_ph, &key, |i| i.ln)
+                .or_else(|| lookup_placeholder(master_ph, &key, |i| i.ln))
+                .or_else(|| placeholder_ln_spc(master, cat, ctx))
+        });
         let pt = parse_txbody(
             txbody.unwrap(),
             &base,
@@ -1779,8 +1814,8 @@ fn parse_tree(
     out: &mut Vec<Element>,
     ctx: &DeckCtx,
     master: Option<&XmlNode>,
-    layout_ph: &HashMap<(String, String), EmuBox>,
-    master_ph: &HashMap<(String, String), EmuBox>,
+    layout_ph: &PhMap,
+    master_ph: &PhMap,
 ) {
     for child in &tree.children {
         parse_item(child, xf, out, ctx, master, layout_ph, master_ph);
@@ -1795,8 +1830,8 @@ fn parse_item(
     out: &mut Vec<Element>,
     ctx: &DeckCtx,
     master: Option<&XmlNode>,
-    layout_ph: &HashMap<(String, String), EmuBox>,
-    master_ph: &HashMap<(String, String), EmuBox>,
+    layout_ph: &PhMap,
+    master_ph: &PhMap,
 ) {
     match child.local() {
         "sp" => parse_sp(child, xf, out, ctx, master, layout_ph, master_ph),
@@ -1849,8 +1884,8 @@ fn part_decor(
     part: Part,
     ctx: &DeckCtx,
     master: Option<&XmlNode>,
-    layout_ph: &HashMap<(String, String), EmuBox>,
-    master_ph: &HashMap<(String, String), EmuBox>,
+    layout_ph: &PhMap,
+    master_ph: &PhMap,
 ) -> Vec<Element> {
     let (node, rels, dir) = part;
     let mut out = Vec::new();
@@ -2155,8 +2190,8 @@ fn parse_pptx(bytes: &[u8]) -> Result<Presentation, String> {
         let mut ctx = build_ctx(theme.as_ref(), master.as_ref(), sx, sy);
         apply_clr_map_ovr(layout.as_ref(), &mut ctx.clr_map);
         apply_clr_map_ovr(Some(&slide), &mut ctx.clr_map);
-        let layout_ph = layout.as_ref().map(placeholder_geometry).unwrap_or_default();
-        let master_ph = master.as_ref().map(placeholder_geometry).unwrap_or_default();
+        let layout_ph = layout.as_ref().map(|l| placeholders(l, &ctx)).unwrap_or_default();
+        let master_ph = master.as_ref().map(|m| placeholders(m, &ctx)).unwrap_or_default();
 
         // The master's shapes go at the back, then the layout's, then the slide's own.
         let mut elements = Vec::new();
@@ -3114,7 +3149,7 @@ mod tests {
                     </pic>
                     <sp>
                       <spPr><dml:xfrm><dml:off x="4572000" y="3429000"/><dml:ext cx="4572000" cy="3429000"/></dml:xfrm></spPr>
-                      <txBody><dml:p><dml:r><dml:t>Strict 4:3</dml:t></dml:r></dml:p></txBody>
+                      <txBody><dml:p><dml:r><dml:rPr sz="2400"/><dml:t>Strict 4:3</dml:t></dml:r></dml:p></txBody>
                     </sp>
                   </spTree></cSld></sld>"#,
             );
@@ -3133,6 +3168,7 @@ mod tests {
         let t = texts(&deck).into_iter().find(|t| t.text == "Strict 4:3").unwrap();
         assert_eq!(t.x, 960.0, "half of 4:3 width scales to 960px");
         assert_eq!(t.y, 540.0, "half of 4:3 height scales to 540px");
+        assert_eq!(t.font_size, 48.0, "24 pt text keeps its height on a stretched 4:3 slide");
         assert!(
             !deck.slides[0].elements.iter().any(|e| matches!(e, Element::Image(_))),
             "unsupported .emf image should be dropped cleanly without failing import"
@@ -3276,6 +3312,67 @@ mod tests {
         assert_eq!(lh("Points"), 1.0);
         assert_eq!(lh("Title"), 1.08);
         assert_eq!(lh("Plain"), 1.2);
+    }
+
+    #[test]
+    fn line_breaks_take_the_size_of_the_text_around_them() {
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p>
+              <a:r><a:rPr sz="2100"><a:latin typeface="Segoe UI"/></a:rPr><a:t>One</a:t></a:r>
+              <a:br><a:rPr sz="2100"><a:latin typeface="Segoe UI"/></a:rPr></a:br>
+              <a:r><a:rPr sz="2100"><a:latin typeface="Segoe UI"/></a:rPr><a:t>Two</a:t></a:r>
+              <a:br/><a:tab/>
+              <a:r><a:rPr sz="2100"><a:latin typeface="Segoe UI"/></a:rPr><a:t>Three</a:t></a:r>
+            </a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&single_slide_pptx(slide, None, &[])).unwrap();
+        let t = texts(&deck).into_iter().next().unwrap();
+        assert_eq!(t.font_size, 42.0);
+        let runs = &t.paragraphs.as_ref().unwrap()[0].runs;
+        assert_eq!(runs.len(), 6);
+        for r in runs {
+            assert!(r.font_size.is_none() && r.font_family.is_none(), "{:?} has its own size or font", r.text);
+        }
+    }
+
+    #[test]
+    fn placeholders_take_spacing_from_the_layout_then_the_master() {
+        let master = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+          <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+          <p:cSld><p:spTree>
+            <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+              <p:txBody><a:lstStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="110000"/></a:lnSpc></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+          </p:spTree></p:cSld>
+          <p:txStyles><p:titleStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="90000"/></a:lnSpc></a:lvl1pPr></p:titleStyle></p:txStyles>
+        </p:sldMaster>"#;
+        let layout = br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+            <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:lstStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="80000"/></a:lnSpc></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldLayout>"#;
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p><a:r><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:lstStyle><a:lvl1pPr><a:lnSpc><a:spcPct val="100000"/></a:lnSpc></a:lvl1pPr></a:lstStyle>
+            <a:p><a:r><a:t>Own</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master),
+            ("ppt/slideLayouts/slideLayout1.xml", layout),
+            ("ppt/slides/slide1.xml", slide),
+        ]))
+        .unwrap();
+        let lh = |text: &str| texts(&deck).iter().find(|t| t.text == text).unwrap().line_height;
+        assert_eq!(lh("Title"), 0.96, "the layout's title placeholder wins over the master's title style");
+        assert_eq!(lh("Body"), 1.32, "the master's body placeholder");
+        assert_eq!(lh("Own"), 1.2, "the slide's own list style wins");
+        // The title still takes its box from the layout placeholder.
+        let title = texts(&deck).into_iter().find(|t| t.text == "Title").unwrap();
+        assert_eq!((title.w, title.h), (1000.0, 100.0));
     }
 
     /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.
