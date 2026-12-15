@@ -90,6 +90,7 @@ import { useSetupCovers } from "@/lib/setup-covers"
 import { tour, useTour } from "@/lib/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useBibleStore } from "@/stores/bible-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -2483,7 +2484,7 @@ describe("the tour offer after setup", () => {
     resetSermonState()
     const stopSermon = startSermonLoop()
     try {
-      act(() => useSettingsStore.setState({ openrouterApiKey: "or-key" }))
+      act(() => useCloudStore.setState({ phase: "signedIn", email: "ama@example.com" }))
       await toTry()
       await act(async () =>
         emit("transcript_final", {
@@ -2498,11 +2499,11 @@ describe("the tour offer after setup", () => {
       act(() => button("Skip setup for now")!.click())
       invoke.mockClear()
       await act(async () => sermon.refresh())
-      expect(invoke).not.toHaveBeenCalledWith("summarize_transcript", expect.anything())
+      expect(invoke).not.toHaveBeenCalledWith("cloud_summarize", expect.anything())
     } finally {
       stopSermon()
       resetSermonState()
-      act(() => useSettingsStore.setState({ openrouterApiKey: null }))
+      act(() => useCloudStore.setState({ phase: "unknown", email: null }))
     }
   })
 

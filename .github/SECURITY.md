@@ -18,7 +18,7 @@ Codes typed at the relay are matched against every Hark that has a code up, and 
 
 The control pad server (OSC, UDP, default port 8000) has no authentication, so while it's on anyone on the same network can change slides or blank the room. Settings warns about this next to its switch. Only turn it on for a network you trust, or block the port at the firewall. See [remote-control.md](../documentation/remote-control.md).
 
-The Rust side makes all outbound calls: Deepgram for speech recognition and OpenRouter for sermon summaries. The webview can't reach the internet, because the content security policy limits `connect-src` to the app itself.
+The Rust side makes all outbound calls: Deepgram for speech recognition and Hark Cloud for sermon summaries. The webview can't reach the internet, because the content security policy limits `connect-src` to the app itself.
 
 API keys are saved in the app's settings file in its data folder. They're not encrypted, so anyone with access to the user account can read them.
 

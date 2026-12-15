@@ -1,7 +1,7 @@
 import { create } from "zustand"
 
-/** Which missing-key prompt is open, if any. */
-export type KeyPrompt = "deepgram" | "openrouter" | null
+/** Which prompt for a missing key is open, if any. */
+export type KeyPrompt = "deepgram" | null
 
 /** Which screen the Set up screens window opens on. */
 export type ScreensTab = "main" | "stage" | "ndi"

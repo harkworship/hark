@@ -2,6 +2,7 @@ import { useCallback } from "react"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
+import { isSummaryDeck } from "@/engine/summary-deck"
 import {
   usePresentationStore,
   afterDeckCleanup,
@@ -392,6 +393,14 @@ export function usePresentations() {
 
   /** Open a parsed/blank deck in the object editor. */
   const edit = useCallback((id: string) => {
+    // Each rewrite redraws today's summary deck, so edits made in the Studio would be lost.
+    if (isSummaryDeck(id)) {
+      notify.info("The summary changes with each rewrite", {
+        detail:
+          "Edit its points in the Sermon summary piece. Change its look from Theme in that piece's menu.",
+      })
+      return
+    }
     usePresentationStore.getState().openEditor(id)
   }, [])
 

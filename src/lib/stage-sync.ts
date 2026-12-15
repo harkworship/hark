@@ -184,10 +184,9 @@ export interface StageCurrent {
 export function currentOf(p: LivePayload | null, now: number): StageCurrent {
   if (!p?.theme) return { label: "", text: "" }
   if (p.slide) {
-    const texts = p.slide.elements
-      .filter((e): e is TextElement => e.type === "text")
-      .map((e) => e.text)
-      .filter(Boolean)
+    const all = p.slide.elements.filter((e): e is TextElement => e.type === "text")
+    const points = all.filter((e) => e.role === "summaryPoint")
+    const texts = (points.length > 0 ? points : all).map((e) => e.text).filter(Boolean)
     return { label: "Slide", text: texts.join("   ") }
   }
   if (p.media) return { label: "Media", text: p.media.name }

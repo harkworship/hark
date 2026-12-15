@@ -93,6 +93,76 @@ pub struct Outcome {
     pub why: Option<String>,
 }
 
+/// The sermon timer in whole seconds. The phone counts on from `elapsed` while
+/// `running` between statuses, and each status puts it right.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SermonTimer {
+    pub elapsed: u64,
+    pub running: bool,
+}
+
+/// How a banner's dot is drawn: amber for a problem, grey for an ask or news.
+/// Anything a newer Hark adds reads as `info` on a phone that doesn't know it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Problem,
+    #[default]
+    #[serde(other)]
+    Info,
+}
+
+/// The one line the phone shows under its top bar, the island's card in the
+/// phone's words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SermonBanner {
+    pub title: String,
+    pub detail: Option<String>,
+    pub tone: Tone,
+}
+
+/// What End does, for the words on the phone's End sheet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AfterEnd {
+    /// Summaries are off, so End only stops the timer.
+    #[default]
+    Timer,
+    /// The summary is written and saved to the folder.
+    Save,
+    /// The summary is written and saved on the computer.
+    Ask,
+}
+
+/// For ten minutes after End a press carries the same sermon on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SermonResume {
+    /// How long the sermon ran, in whole minutes.
+    pub minutes: u32,
+}
+
+/// Sermon on the computer, as the phone's Sermon chip and banner show it. A
+/// Hark from before Sermon sends none and the phone shows neither.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sermon {
+    pub on: bool,
+    /// Hark hears the sermon: on, listening and the mic is there.
+    pub hearing: bool,
+    /// Only while on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timer: Option<SermonTimer>,
+    /// Only while the ten minutes after End last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume: Option<SermonResume>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub banner: Option<SermonBanner>,
+    pub after_end: AfterEnd,
+}
+
 /// Snapshot of the current application state. The frontend pushes the full
 /// operator version. `GET /api/v1/status` and the event stream send the
 /// version for the caller's role.
@@ -127,14 +197,17 @@ pub struct StatusSnapshot {
     /// What came of the last few phone commands that carried an id.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<Outcome>,
+    /// Only an operator gets it, and only from a Hark that has Sermon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sermon: Option<Sermon>,
     /// Who this copy was made for. Filled on output, ignored on input.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
 }
 
 impl StatusSnapshot {
-    /// The copy `role` may see. A preacher gets no schedule and no Preview,
-    /// and sees the heard card only when the policy lets them show it.
+    /// The copy `role` may see. A preacher gets no schedule, no Preview and
+    /// no Sermon, and sees the heard card only when the policy lets them show it.
     #[must_use]
     pub fn for_role(&self, role: Role) -> Self {
         let mut copy = self.clone();
@@ -142,6 +215,7 @@ impl StatusSnapshot {
         if role == Role::Preacher {
             copy.schedule = None;
             copy.preview = None;
+            copy.sermon = None;
             if !copy.policy.preacher_heard {
                 copy.heard = None;
             }
@@ -211,6 +285,77 @@ mod tests {
         assert_eq!(seen.live.unwrap().title, "John 3:16");
         assert_eq!(seen.next.unwrap().title, "John 3:17");
         assert_eq!(seen.stage_message.as_deref(), Some("Two minutes"));
+    }
+
+    fn sermon() -> Sermon {
+        Sermon {
+            on: true,
+            hearing: true,
+            timer: Some(SermonTimer { elapsed: 2050, running: true }),
+            resume: None,
+            banner: Some(SermonBanner {
+                title: "Sermon summary isn't updating".into(),
+                detail: Some("The timer keeps running.".into()),
+                tone: Tone::Problem,
+            }),
+            after_end: AfterEnd::Save,
+        }
+    }
+
+    #[test]
+    fn only_an_operator_gets_the_sermon_block() {
+        let snapshot = StatusSnapshot { sermon: Some(sermon()), ..full() };
+        assert!(snapshot.for_role(Role::Preacher).sermon.is_none());
+        assert_eq!(snapshot.for_role(Role::Operator).sermon, Some(sermon()));
+    }
+
+    #[test]
+    fn the_sermon_block_has_the_shape_the_phone_reads() {
+        let snapshot = StatusSnapshot { sermon: Some(sermon()), ..full() };
+        let wire = serde_json::to_value(snapshot.for_role(Role::Operator)).unwrap();
+        assert_eq!(
+            wire["sermon"],
+            json!({
+                "on": true,
+                "hearing": true,
+                "timer": {"elapsed": 2050, "running": true},
+                "banner": {"title": "Sermon summary isn't updating", "detail": "The timer keeps running.", "tone": "problem"},
+                "after_end": "save"
+            })
+        );
+        let resting = Sermon { resume: Some(SermonResume { minutes: 34 }), ..Sermon::default() };
+        let wire = serde_json::to_value(resting).unwrap();
+        assert_eq!(wire, json!({"on": false, "hearing": false, "resume": {"minutes": 34}, "after_end": "timer"}));
+    }
+
+    #[test]
+    fn a_hark_without_sermon_sends_none_and_an_unknown_tone_reads_as_info() {
+        // The status a Hark from before Sermon pushes has no block, and none goes out.
+        let old: StatusSnapshot = serde_json::from_str(r#"{"on_air":true}"#).unwrap();
+        assert!(old.sermon.is_none());
+        let wire = serde_json::to_value(old.for_role(Role::Operator)).unwrap();
+        assert!(wire.get("sermon").is_none());
+        // A block with fields this build doesn't know still reads.
+        let newer: StatusSnapshot = serde_json::from_str(
+            r#"{"sermon":{"on":true,"hearing":false,"banner":{"title":"x","tone":"urgent","icon":"bell"},"extra":1}}"#,
+        )
+        .unwrap();
+        let block = newer.sermon.unwrap();
+        assert!(block.on && !block.hearing && block.timer.is_none());
+        assert_eq!(block.banner.unwrap().tone, Tone::Info);
+    }
+
+    #[test]
+    fn a_new_sermon_block_wakes_phones_once() {
+        let status = new_shared_status();
+        let mut rx = status.subscribe();
+        push_status(&status, full());
+        rx.borrow_and_update();
+        push_status(&status, StatusSnapshot { sermon: Some(sermon()), ..full() });
+        assert!(rx.has_changed().unwrap());
+        rx.borrow_and_update();
+        push_status(&status, StatusSnapshot { sermon: Some(sermon()), ..full() });
+        assert!(!rx.has_changed().unwrap());
     }
 
     #[test]

@@ -5,9 +5,12 @@
  */
 import { create } from "zustand"
 import { useBroadcastStore } from "@/stores"
+import { summaryDeck } from "@/engine/summary-deck"
 import { flushPresentationThemes, usePresentationStore } from "@/stores/presentation-store"
 import type { SlideMaster } from "@/types/presentation"
 import { sameValue } from "@/lib/same-value"
+import { presentationThemes, resolvedSummaryId } from "@/lib/summary-theme"
+import { useSettingsStore } from "@/stores/settings-store"
 import { studioUi } from "../slides/studio-ui"
 import type { DesignerTab } from "../theme-kind"
 import { createSave } from "../theme-session"
@@ -49,8 +52,8 @@ function resetView(): void {
 }
 
 /** Open a saved theme, or a new one, and start its history again. */
-export function openTheme(id?: string): void {
-  ps().openThemeDesigner(id)
+export function openTheme(id?: string, kind?: "presentation" | "summary"): void {
+  ps().openThemeDesigner(id, kind)
   const s = ps()
   presThemeUi.set({
     ...initial,
@@ -60,12 +63,23 @@ export function openTheme(id?: string): void {
   resetView()
 }
 
-/** The theme Studio's first open: the default theme, unless a draft is already open. */
-export function openFirstTheme(): void {
+/** Open the theme a kind starts from: the default one, or the summary theme Settings picks. */
+function openDefault(kind: "presentation" | "summary"): void {
   const s = ps()
-  if (s.themeEditingId !== null) return
+  if (kind === "summary") {
+    const id = resolvedSummaryId(s.themes, useSettingsStore.getState().summaryThemeId)
+    openTheme(id ?? undefined, kind)
+    return
+  }
   const id = s.defaultPresentationThemeId
-  openTheme(s.themes.some((t) => t.id === id) ? (id ?? undefined) : s.themes[0]?.id)
+  openTheme(
+    s.themes.some((t) => t.id === id) ? (id ?? undefined) : presentationThemes(s.themes)[0]?.id,
+  )
+}
+
+/** The theme Studio's first open, unless a draft is already open. */
+export function openFirstTheme(kind: "presentation" | "summary" = "presentation"): void {
+  if (ps().themeEditingId === null) openDefault(kind)
 }
 
 /** Unsaved when the master or the name is not what was opened or last saved, by value. */
@@ -134,6 +148,8 @@ async function write(): Promise<boolean> {
     return true
   }
   presThemeUi.set({ saving: null, savedMaster: master, savedName: themeDraftName })
+  const from = themes.find((t) => t.id === editingBefore)
+  if (from?.builtin && from.kind === "summary") summaryDeck.themeCopied(from.id, assigned!)
   return true
 }
 
@@ -144,15 +160,9 @@ async function write(): Promise<boolean> {
 export function deleteTheme(id: string): void {
   presThemeUi.set({ deleting: null })
   const wasOpen = ps().themeEditingId === id
+  const kind = ps().themeDraftKind
   ps().deleteTheme(id)
-  if (wasOpen) {
-    const s = ps()
-    openTheme(
-      s.themes.some((t) => t.id === s.defaultPresentationThemeId)
-        ? (s.defaultPresentationThemeId ?? undefined)
-        : s.themes[0]?.id,
-    )
-  }
+  if (wasOpen) openDefault(kind)
 }
 
 /** Drop the scratch draft and everything the Studio kept for it. */
@@ -173,8 +183,11 @@ export function leave(): void {
  * in their own Studio. Unsaved changes are dropped, so callers ask first.
  */
 export function switchKind(to: DesignerTab): void {
-  if (to === "presentation") return
   dropDraft()
+  if (to === "presentation" || to === "summary") {
+    bs().setDesignerTab(to)
+    return
+  }
   const s = bs()
   const id = to === "song" ? s.songThemeId : s.scriptureThemeId
   const theme = s.themes.find((t) => t.id === id) ?? s.themes[0]

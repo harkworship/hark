@@ -29,7 +29,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Catch hymn numbers in the church's chosen hymnal and song titles after a cue like "let's sing".
 - Search the Bible by reference or by full text, search songs by title or first line, and browse media and presentations.
 - Import PowerPoint decks and hymnals. [documentation/hymnal-import-format.md](documentation/hymnal-import-format.md) lists the hymnal formats.
-- Summarise the sermon into points you can edit and show as slides. This needs an OpenRouter key.
+- Summarise the sermon into points you can edit and show as slides. This needs a free Hark Cloud account.
 - Send output to a second screen, a stage display and NDI at 24, 30 or 60 fps, with or without alpha.
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
@@ -135,7 +135,7 @@ src-tauri/           Tauri shell and Rust workspace
   crates/detection   reference parsing, embeddings search, reading mode, songs
   crates/broadcast   NDI output
   crates/api         phone server, relay client, OSC and HTTP remote control
-  crates/notes       sermon summaries through OpenRouter
+  crates/notes       the Hark Cloud client: sign-in and sermon summaries
 relay/               Cloudflare Worker that lets phones reach Hark from any network
 data/                setup scripts for Bibles, hymnals, models and embeddings
 documentation/       product and integration docs

@@ -41,6 +41,8 @@ export interface NoticeAction {
    * next Space is Take.
    */
   focus?: string[]
+  /** Glacier instead of grey. For the one button the card is asking for. */
+  primary?: boolean
 }
 
 export interface Notice {
@@ -49,6 +51,10 @@ export interface Notice {
   title: string
   detail?: string
   action?: NoticeAction
+  /** A second button, to the left of `action`, for the other answer to the same question. */
+  alt?: NoticeAction
+  /** Runs when the operator presses its ×, and not when it times out or is replaced. */
+  onDismiss?: () => void
   /** How long it stays up, when not the usual time for its tone. */
   ms?: number
   /** Shown but not read out, because its words are read out on another line. */

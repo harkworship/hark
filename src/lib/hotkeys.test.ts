@@ -195,3 +195,21 @@ describe("saved overrides", () => {
     expect(withBinding({}, "blank", parseBinding("KeyH")!)).toEqual({ blank: "KeyH" })
   })
 })
+
+describe("the sermon key", () => {
+  it("is Alt+S on the key code, and a press of it finds the action", () => {
+    expect(ACTIONS.sermon.default).toBe("Alt+KeyS")
+    expect(matchAction(resolveBindings({}), key({ code: "KeyS", altKey: true }))).toBe("sermon")
+  })
+
+  it("can be rebound, and the old key then does nothing", () => {
+    const rebound = resolveBindings({ sermon: "Alt+KeyM" })
+    expect(matchAction(rebound, key({ code: "KeyM", altKey: true }))).toBe("sermon")
+    expect(matchAction(rebound, key({ code: "KeyS", altKey: true }))).toBeNull()
+  })
+
+  it("clashes with no other default", () => {
+    const b = resolveBindings({})
+    expect(conflictOf("sermon", parseBinding("Alt+KeyS")!, b)).toBeNull()
+  })
+})

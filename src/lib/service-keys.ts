@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
 import { useSettingsStore } from "@/stores/settings-store"
 
-export type KeyService = "deepgram" | "openrouter"
+export type KeyService = "deepgram"
 
 /**
  * What the service said about a key, from `check_service_key`.
@@ -38,20 +38,13 @@ const IDLE: Entry = { status: "idle", draft: "", request: 0 }
 /** Numbers each check. */
 let checks = 0
 
-export const useServiceKeys = create<KeysState>(() => ({ deepgram: IDLE, openrouter: IDLE }))
+export const useServiceKeys = create<KeysState>(() => ({ deepgram: IDLE }))
 
 const put = (service: KeyService, entry: Partial<Entry>) =>
   useServiceKeys.setState((s) => ({ [service]: { ...s[service], ...entry } }))
 
-const save = (service: KeyService, key: string | null) => {
-  const settings = useSettingsStore.getState()
-  if (service === "deepgram") settings.setDeepgramApiKey(key)
-  else settings.setOpenrouterApiKey(key)
-}
-
-export const savedKey = (service: KeyService): string | null => {
-  const s = useSettingsStore.getState()
-  return service === "deepgram" ? s.deepgramApiKey : s.openrouterApiKey
+const save = (key: string | null) => {
+  useSettingsStore.getState().setDeepgramApiKey(key)
 }
 
 /** The last four characters, which is enough to tell two keys apart. */
@@ -94,7 +87,7 @@ export const serviceKeys = {
     const now = useServiceKeys.getState()[service]
     if (now.status !== "checking" || now.request !== request) return now.status
     if (verdict === "ok") {
-      save(service, key)
+      save(key)
       put(service, IDLE)
       return "idle"
     }
@@ -107,18 +100,17 @@ export const serviceKeys = {
    * already out for checking is still saved if its service accepts it.
    */
   cancelDrafts(): void {
-    for (const service of ["deepgram", "openrouter"] as const) {
+    for (const service of ["deepgram"] as const) {
       if (useServiceKeys.getState()[service].status !== "checking") put(service, IDLE)
     }
   },
 
   /** Forget the saved key. */
   remove(service: KeyService): void {
-    save(service, null)
+    save(null)
     put(service, IDLE)
   },
 }
 
 /** Some new key was turned down, which Settings marks on Service keys. */
-export const anyRejected = (s: KeysState) =>
-  s.deepgram.status === "rejected" || s.openrouter.status === "rejected"
+export const anyRejected = (s: KeysState) => s.deepgram.status === "rejected"

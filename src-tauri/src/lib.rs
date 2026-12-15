@@ -126,10 +126,22 @@ pub fn run() {
             commands::whisper_model::cancel_whisper_download,
             commands::whisper_model::delete_whisper_model,
             commands::whisper_model::check_whisper_speed,
-            commands::notes::summarize_transcript,
             commands::claude::claude_design,
             commands::claude::claude_cancel,
             commands::claude::stash_notes,
+            commands::cloud::cloud_status,
+            commands::cloud::cloud_sign_in,
+            commands::cloud::cloud_cancel_sign_in,
+            commands::cloud::cloud_sign_out,
+            commands::cloud::cloud_account,
+            commands::cloud::cloud_switch_church,
+            commands::cloud::cloud_accept_invite,
+            commands::cloud::cloud_decline_invite,
+            commands::cloud::cloud_summarize,
+            commands::cloud::cloud_open_portal,
+            commands::cloud::summary_folder_exists,
+            commands::cloud::summary_write_file,
+            commands::cloud::summary_open_file,
             commands::broadcast::list_monitors,
             commands::broadcast::start_ndi,
             commands::broadcast::stop_ndi,
@@ -200,6 +212,18 @@ pub fn run() {
                 });
             }
             memstats::spawn();
+
+            let cloud_dir = match app.path().app_local_data_dir() {
+                Ok(dir) => dir.join("cloud"),
+                Err(e) => {
+                    log::warn!(
+                        "No data folder for the Hark Cloud sign-in ({e}). \
+                         It will not last past this run"
+                    );
+                    std::env::temp_dir().join("hark-cloud")
+                }
+            };
+            app.manage(commands::cloud::CloudState::new(cloud_dir));
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
             if let Ok(dir) = app.path().resource_dir() {

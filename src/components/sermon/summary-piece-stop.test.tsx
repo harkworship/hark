@@ -5,11 +5,13 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 // The real engine runs. Only the calls into the app's Rust side are stood in for.
 const { pending } = vi.hoisted(() => ({
-  pending: { finish: (() => {}) as (r: { text: string; paragraphs: string[] }) => void },
+  pending: {
+    finish: (() => {}) as (r: { title: string; points: string[]; minutes_left: null }) => void,
+  },
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string) =>
-    cmd === "summarize_transcript"
+    cmd === "cloud_summarize"
       ? new Promise((resolve) => (pending.finish = resolve))
       : Promise.resolve(),
   ),
@@ -20,8 +22,8 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }))
 
 import { island } from "@/engine/island"
 import { startSermonLoop } from "@/engine/sermon"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { SummaryPiece } from "./summary-piece"
 
@@ -35,7 +37,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   island.reset()
-  useSettingsStore.setState({ openrouterApiKey: "key" })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useSermonSummaryStore.getState().reset()
   useTranscriptStore.setState({ isTranscribing: false, segments: [] })
   stopLoop = startSermonLoop()
@@ -49,7 +51,7 @@ afterEach(async () => {
   host.remove()
   act(() => useTranscriptStore.setState({ isTranscribing: false }))
   // A stop can send a last rewrite. Let it land, so the next test can send one.
-  await act(async () => pending.finish({ text: "", paragraphs: [] }))
+  await act(async () => pending.finish({ title: "", points: [], minutes_left: null }))
   pending.finish = () => {}
   stopLoop()
 })
@@ -71,7 +73,7 @@ it("counts the stop's words, not the announcements, while the last rewrite after
   hear("coffee is in the hall")
   expect(host.textContent).toContain("Updating · 6 words heard")
 
-  await act(async () => pending.finish({ text: "Grace.", paragraphs: ["Grace."] }))
+  await act(async () => pending.finish({ title: "", points: ["Grace."], minutes_left: null }))
 })
 
 it("keeps Rewrite now off when Sermon off stopped a sermon with no words and an announcement follows", () => {

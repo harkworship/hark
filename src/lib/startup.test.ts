@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
+import { ALL_BUILTIN_THEMES, BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
 import { BUILTIN_THEMES } from "./builtin-themes"
 
 const { mockLoad, mockInvoke, broken } = vi.hoisted(() => ({
@@ -370,7 +370,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
         import("@/stores/broadcast-store"),
         import("@/stores/schedule-store"),
       ])
-      expect(usePresentationStore.getState().themes).toEqual(BUILTIN_PRESENTATION_THEMES)
+      expect(usePresentationStore.getState().themes).toEqual(ALL_BUILTIN_THEMES)
       usePresentationStore.setState({
         items: [],
         themes: [...usePresentationStore.getState().themes],

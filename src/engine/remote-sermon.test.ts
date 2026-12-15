@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest"
+import { ENDED_BANNER_MS, sermonBlock, type SermonFacts } from "./remote-sermon"
+
+const facts = (over: Partial<SermonFacts> = {}): SermonFacts => ({
+  on: false,
+  transcribing: false,
+  connected: false,
+  sourceLost: false,
+  micProblem: false,
+  didntStart: false,
+  summariesOn: true,
+  autoSave: false,
+  signedOut: false,
+  accountOffline: false,
+  cloudProblem: null,
+  busySince: null,
+  resume: null,
+  elapsedMs: 0,
+  running: false,
+  now: 1_000_000,
+  ...over,
+})
+const running = {
+  on: true,
+  transcribing: true,
+  connected: true,
+  elapsedMs: 2_050_900,
+  running: true,
+}
+
+describe("the Sermon block a phone reads", () => {
+  it("is plain while off, with no timer", () => {
+    expect(sermonBlock(facts())).toEqual({ on: false, hearing: false, after_end: "ask" })
+  })
+
+  it("hears by the island button's rule", () => {
+    expect(sermonBlock(facts(running)).hearing).toBe(true)
+    expect(sermonBlock(facts({ ...running, connected: false })).hearing).toBe(false)
+    expect(sermonBlock(facts({ ...running, transcribing: false })).hearing).toBe(false)
+    expect(sermonBlock(facts({ ...running, sourceLost: true })).hearing).toBe(false)
+    expect(sermonBlock(facts({ transcribing: true, connected: true })).hearing).toBe(false)
+  })
+
+  it("carries the timer in whole seconds while on", () => {
+    expect(sermonBlock(facts(running)).timer).toEqual({ elapsed: 2050, running: true })
+    expect(sermonBlock(facts({ ...running, running: false })).timer).toEqual({
+      elapsed: 2050,
+      running: false,
+    })
+  })
+
+  it("says what End does from the summary settings", () => {
+    expect(sermonBlock(facts({ summariesOn: false })).after_end).toBe("timer")
+    expect(sermonBlock(facts({ autoSave: true })).after_end).toBe("save")
+    expect(sermonBlock(facts()).after_end).toBe("ask")
+  })
+
+  it("offers Resume only while off, with the minutes", () => {
+    const resume = { minutes: 34, stoppedAt: 1_000_000 - 60_000 }
+    expect(sermonBlock(facts({ resume })).resume).toEqual({ minutes: 34 })
+    expect(sermonBlock(facts({ ...running, resume })).resume).toBeUndefined()
+  })
+
+  it("says Sermon ended for twenty seconds, then drops it while Resume stays", () => {
+    const stoppedAt = 1_000_000
+    const at = (ms: number, summariesOn = true) =>
+      sermonBlock(facts({ summariesOn, resume: { minutes: 34, stoppedAt }, now: stoppedAt + ms }))
+    expect(at(1000).banner).toEqual({
+      title: "Sermon ended at 34 minutes",
+      detail: "The computer is writing the summary. Resume sermon works for 10 minutes.",
+      tone: "info",
+    })
+    expect(at(1000, false).banner!.detail).toBe("Resume sermon works for 10 minutes.")
+    expect(at(ENDED_BANNER_MS).banner).toBeUndefined()
+    expect(at(ENDED_BANNER_MS).resume).toEqual({ minutes: 34 })
+  })
+
+  it("drops the ended banner when the resume window closes early", () => {
+    expect(sermonBlock(facts({ resume: null })).banner).toBeUndefined()
+  })
+
+  it("says Sermon didn't start, in amber, until a start goes through", () => {
+    const b = sermonBlock(facts({ didntStart: true })).banner!
+    expect(b.title).toBe("Sermon didn't start")
+    expect(b.tone).toBe("problem")
+    expect(b.detail).toContain("The computer says why")
+    expect(sermonBlock(facts({ didntStart: false })).banner).toBeUndefined()
+  })
+
+  it("sends a mic problem to the computer and keeps it above summary news", () => {
+    const b = sermonBlock(facts({ ...running, micProblem: true, signedOut: true })).banner!
+    expect(b).toMatchObject({ title: "Hark can't hear the sermon", tone: "problem" })
+    expect(b.detail).toContain("Fix the mic on the computer")
+  })
+
+  it("draws asks and news grey and cloud trouble amber, each while it lasts", () => {
+    const tone = (over: Partial<SermonFacts>) => sermonBlock(facts({ ...running, ...over })).banner
+    expect(tone({ signedOut: true })).toMatchObject({ tone: "info" })
+    expect(tone({ cloudProblem: "free_hour_used" })).toMatchObject({ tone: "info" })
+    expect(tone({ cloudProblem: "allowance_used" })).toMatchObject({ tone: "info" })
+    expect(tone({ cloudProblem: "offline" })).toMatchObject({
+      title: "Sermon summary isn't updating",
+      tone: "problem",
+    })
+    expect(tone({ accountOffline: true })).toMatchObject({ tone: "problem" })
+    expect(tone({})).toBeUndefined()
+  })
+
+  it("waits three minutes of busy replies before saying so", () => {
+    const busy = (ago: number) =>
+      sermonBlock(facts({ ...running, busySince: 1_000_000 - ago })).banner
+    expect(busy(179_000)).toBeUndefined()
+    expect(busy(180_000)).toMatchObject({ title: "Sermon summary is waiting", tone: "problem" })
+  })
+
+  it("has no summary banner with summaries off", () => {
+    expect(
+      sermonBlock(facts({ ...running, summariesOn: false, signedOut: true })).banner,
+    ).toBeUndefined()
+  })
+})

@@ -84,10 +84,6 @@ interface SettingsState {
   /** AI inference device: "auto" tries the GPU (DirectML/Vulkan) and falls
    *  back to CPU; "cpu" keeps all AI work on the processor. */
   aiAcceleration: "auto" | "cpu"
-  /** OpenRouter API key for the AI sermon summary. */
-  openrouterApiKey: string | null
-  /** OpenRouter model id to use for rolling sermon summaries. */
-  summaryModel: string
   /** How long the sermon should run, in whole minutes. The Sermon timer warns near it. */
   sermonTargetMinutes: number
   /** First launch setup is finished, or was never needed, so it never shows again. */
@@ -105,6 +101,14 @@ interface SettingsState {
   /** How big verses and hymn words draw on the screens, in percent of their
    *  theme's size, 100 to 200. Slides split for the bigger words. */
   wordSize: number
+  /** Sermon asks Hark Cloud for a summary. Off, Sermon still runs the timer and sends nothing. */
+  summariesEnabled: boolean
+  /** When a sermon ends, its summary is saved as a file in `summaryFolder`. */
+  autoSaveSummaries: boolean
+  /** The folder auto-save writes to. Empty until the operator chooses one. */
+  summaryFolder: string
+  /** Look for sermon summary slides. Empty means the Notes built-in. */
+  summaryThemeId: string
 
   setDeepgramApiKey: (key: string | null) => void
   setAudioDeviceId: (id: string | null) => void
@@ -122,14 +126,16 @@ interface SettingsState {
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
   setAiAcceleration: (mode: "auto" | "cpu") => void
-  setOpenrouterApiKey: (key: string | null) => void
-  setSummaryModel: (model: string) => void
   setSermonTargetMinutes: (minutes: number) => void
   setSetupDone: (done: boolean) => void
   setTourOffered: (offered: boolean) => void
   setHotkeys: (hotkeys: Overrides) => void
   setKeepWordsLarge: (large: boolean) => void
   setWordSize: (percent: number) => void
+  setSummariesEnabled: (on: boolean) => void
+  setAutoSaveSummaries: (on: boolean) => void
+  setSummaryFolder: (folder: string) => void
+  setSummaryThemeId: (id: string) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -149,8 +155,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
   aiAcceleration: "auto",
-  openrouterApiKey: null,
-  summaryModel: "anthropic/claude-haiku-4.5",
   sermonTargetMinutes: DEFAULT_SERMON_MINUTES,
   setupDone: false,
   tourOffered: false,
@@ -158,6 +162,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   keyLayout: KEY_LAYOUT,
   keepWordsLarge: true,
   wordSize: WORD_SIZE_MIN,
+  summariesEnabled: true,
+  autoSaveSummaries: false,
+  summaryFolder: "",
+  summaryThemeId: "",
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setAudioDeviceId: (audioDeviceId) => set({ audioDeviceId }),
@@ -183,8 +191,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set({ aiAcceleration })
     void invoke("set_ai_acceleration", { mode: aiAcceleration })
   },
-  setOpenrouterApiKey: (openrouterApiKey) => set({ openrouterApiKey }),
-  setSummaryModel: (summaryModel) => set({ summaryModel }),
   setSermonTargetMinutes: (minutes) => {
     if (Number.isFinite(minutes)) set({ sermonTargetMinutes: clampSermonMinutes(minutes) })
   },
@@ -193,6 +199,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setHotkeys: (hotkeys) => set({ hotkeys }),
   setKeepWordsLarge: (keepWordsLarge) => set({ keepWordsLarge }),
   setWordSize: (percent) => set({ wordSize: clampWordSize(percent) }),
+  setSummariesEnabled: (summariesEnabled) => set({ summariesEnabled }),
+  setAutoSaveSummaries: (autoSaveSummaries) => set({ autoSaveSummaries }),
+  setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
+  setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
 }))
 
 const PERSISTED_KEYS = [
@@ -209,8 +219,6 @@ const PERSISTED_KEYS = [
   "defaultTransition",
   "numberHymnal",
   "aiAcceleration",
-  "openrouterApiKey",
-  "summaryModel",
   "sermonTargetMinutes",
   "setupDone",
   "tourOffered",
@@ -218,7 +226,21 @@ const PERSISTED_KEYS = [
   "keyLayout",
   "keepWordsLarge",
   "wordSize",
+  "summariesEnabled",
+  "autoSaveSummaries",
+  "summaryFolder",
+  "summaryThemeId",
 ] as const satisfies readonly (keyof SettingsState)[]
+
+/**
+ * Settings an older Hark saved that no longer exist: the key and the model for
+ * the summary service it used before Hark Cloud. They are not read, and the
+ * next save takes them out of the file, so the old key does not stay on disk.
+ */
+const RETIRED_KEYS = ["openrouterApiKey", "summaryModel"]
+
+/** The file still holds a retired setting, so the next save takes it out. */
+let retiredOnDisk = false
 
 /** What changed in the keys since the operator last opened Hark. */
 export interface KeyNotice {
@@ -261,6 +283,9 @@ export function hydrateSettings(): Promise<void> {
         ;(patch as Record<string, unknown>)[key] = value
       }
     }
+    for (const key of RETIRED_KEYS) {
+      if ((await store.get(key)) != null) retiredOnDisk = true
+    }
     // A threshold saved by an older version can sit below the floor.
     if (patch.confidenceThreshold !== undefined) {
       patch.confidenceThreshold = clampThreshold(patch.confidenceThreshold)
@@ -269,6 +294,10 @@ export function hydrateSettings(): Promise<void> {
       patch.sermonTargetMinutes = clampSermonMinutes(patch.sermonTargetMinutes)
     }
     if (typeof patch.keepWordsLarge !== "boolean") delete patch.keepWordsLarge
+    if (typeof patch.summariesEnabled !== "boolean") delete patch.summariesEnabled
+    if (typeof patch.autoSaveSummaries !== "boolean") delete patch.autoSaveSummaries
+    if (typeof patch.summaryFolder !== "string") delete patch.summaryFolder
+    if (typeof patch.summaryThemeId !== "string") delete patch.summaryThemeId
     if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
     // A saved key that is not a binding, or clashes, falls back to its default.
     const savedKeys = patch.hotkeys
@@ -312,7 +341,7 @@ export function hydrateSettings(): Promise<void> {
       if (PERSISTED_KEYS.some((k) => state[k] !== prevState[k])) scheduleSave()
     })
     // Save what the one-time notice announced.
-    if (moved || clashed.length > 0) scheduleSave()
+    if (moved || clashed.length > 0 || retiredOnDisk) scheduleSave()
   })()
   return hydrationPromise
 }
@@ -348,6 +377,10 @@ function persistAll(state: SettingsState): Promise<void> {
     for (const key of PERSISTED_KEYS) {
       await store.set(key, state[key] as unknown)
     }
+    if (retiredOnDisk) {
+      for (const key of RETIRED_KEYS) await store.delete(key)
+    }
     await store.save()
+    retiredOnDisk = false
   })
 }

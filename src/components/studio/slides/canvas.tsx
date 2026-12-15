@@ -64,6 +64,9 @@ import { TextEditor } from "./text-editor"
 import { CropLayer } from "./crop-layer"
 import { setSlideSampler } from "../dropper"
 import { sampleSlide } from "./sample"
+import { sampleElements } from "@/lib/summary-theme"
+import { sampleFill } from "@/lib/summary-samples"
+import { useLiveSample } from "../pres-theme/use-live-sample"
 
 /** Room around the page when it fits the stage, in screen pixels. */
 const PAD = 40
@@ -139,11 +142,19 @@ export function SlidesCanvas() {
   const trial = useStudioUi((s) => s.templatePreview)
 
   const editing = masterMode && master ? master : slide
-  const elements = useMemo(
-    () =>
-      [...(editing?.elements ?? [])].filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex),
-    [editing?.elements],
+  // A summary theme shows its roles filled with the sample, with Off roles hidden.
+  const summarySample = usePresentationStore(
+    (s) => s.themeDraftKind === "summary" && s.themeEditingId !== null,
   )
+  const sampleId = useStudioUi((s) => s.sample)
+  const liveSample = useLiveSample()
+  const elements = useMemo(() => {
+    const list =
+      summarySample && masterMode && master
+        ? sampleElements(master, sampleFill(master, sampleId, liveSample).fill)
+        : (editing?.elements ?? [])
+    return [...list].filter((e) => !e.hidden).sort((a, b) => a.zIndex - b.zIndex)
+  }, [editing?.elements, summarySample, masterMode, master, sampleId, liveSample])
   const masterEls = useMemo(
     () =>
       !masterMode && master

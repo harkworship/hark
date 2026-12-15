@@ -546,9 +546,9 @@ describe("sermon timer", () => {
     expect(island.get().notice).toBeNull()
 
     sermonOn(true)
-    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    expect(island.get().notice?.title).toBe("Last sermon's summary isn't saved")
     vi.advanceTimersByTime(19_000)
-    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    expect(island.get().notice?.title).toBe("Last sermon's summary isn't saved")
     vi.advanceTimersByTime(1000)
     // The Undo gets its own 20 seconds once the offer is done.
     expect(island.get().notice).toMatchObject({
@@ -576,7 +576,7 @@ describe("sermon timer", () => {
     // timer's notice waits behind the offer.
     expect(island.get().errors[0]?.title).toBe("Output lost")
     expect(island.get().notice).toMatchObject({
-      title: "Sermon summary is ready",
+      title: "Last sermon's summary isn't saved",
       action: { label: "Save" },
     })
     vi.advanceTimersByTime(20_000)
@@ -595,7 +595,7 @@ describe("sermon timer", () => {
     sermonOn(false)
     vi.advanceTimersByTime(11 * MIN)
     sermonOn(true)
-    expect(island.get().notice?.title).toBe("Sermon summary is ready")
+    expect(island.get().notice?.title).toBe("Last sermon's summary isn't saved")
 
     // Save, as the island presses it: the offer goes, the Undo comes up, and
     // the write fails while the Undo is up.
@@ -621,7 +621,7 @@ describe("sermon timer", () => {
     expect(time()).toBe(30 * MIN + 19_999)
     vi.advanceTimersByTime(20_000)
     expect(island.get().notice).toMatchObject({
-      title: "Sermon summary is ready",
+      title: "Last sermon's summary isn't saved",
       action: { label: "Save" },
     })
   })

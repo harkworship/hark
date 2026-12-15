@@ -11,6 +11,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
 import { island } from "./island"
+import { currentSermon, type RemoteSermon } from "./remote-sermon"
 import { getProgress, programEnded } from "./program-progress"
 
 /**
@@ -78,6 +79,8 @@ export interface RemoteSnapshot {
   confidence_threshold: number
   /** What came of the last few phone commands that carried an id. */
   outcomes?: RemoteOutcome[]
+  /** Sermon on the computer. Only the operator phone reads it. */
+  sermon?: RemoteSermon
 }
 
 /** A phone's command by its id: ran (`why` null) or refused and why. */
@@ -417,6 +420,7 @@ export function snapshot(): RemoteSnapshot {
     active_theme: theme?.name ?? null,
     live_verse: b.program?.reference ?? null,
     queue_length: s.items.length,
+    sermon: currentSermon(),
     confidence_threshold: settings.confidenceThreshold,
     ...(outcomes.length > 0 && { outcomes }),
   }

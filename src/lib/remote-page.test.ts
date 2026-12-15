@@ -1384,3 +1384,250 @@ describe("phone page: the live picture", () => {
     expect(document.querySelector("img.pimg")).toBeNull()
   })
 })
+
+describe("phone page: Sermon", () => {
+  const OP = { ...SNAP, role: "operator" }
+  const sermon = (over: object = {}) => ({
+    on: false,
+    hearing: false,
+    after_end: "timer",
+    ...over,
+  })
+  const chip = () => root().querySelector<HTMLElement>('[data-a="sermon"]')
+  const sheet = () => root().querySelector<HTMLElement>(".es")
+  const controls = () => requests.filter((r) => r.url === "/api/v1/control")
+  const banner = () => root().querySelector<HTMLElement>(".sb")
+
+  async function as(role: string, snap: object) {
+    localStorage.setItem("hark-remote", JSON.stringify({ key: "k3y", host: null, role }))
+    await open("/")
+    streams[0].write(status({ ...snap, role }))
+    await flush()
+  }
+
+  it("shows no chip, banner or End sheet when Hark sends no Sermon block", async () => {
+    await as("operator", OP)
+    expect(chip()).toBeNull()
+    expect(banner()).toBeNull()
+    expect(root().querySelector(".meta")!.textContent).toBe("Operator")
+  })
+
+  it("gives the chip its place and lets the role word step aside, keeping the dot", async () => {
+    await as("operator", { ...OP, sermon: sermon() })
+    expect(chip()!.textContent).toBe("Sermon")
+    const meta = root().querySelector(".meta")!
+    expect(meta.querySelector(".dot")).not.toBeNull()
+    expect(meta.querySelector(".sr")!.textContent).toBe("Operator")
+  })
+
+  it("never shows a preacher the chip, even if a block arrives", async () => {
+    await as("preacher", { ...SNAP, sermon: sermon({ on: true, hearing: true }) })
+    expect(chip()).toBeNull()
+    expect(banner()).toBeNull()
+  })
+
+  it("draws Glacier while hearing, white while on and not hearing, plain while off", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, hearing: true, timer: { elapsed: 2050, running: true } }),
+    })
+    expect(chip()!.className).toBe("sc hear")
+    expect(chip()!.textContent).toBe("Sermon34:10")
+    streams[0].write(
+      status({
+        ...OP,
+        sermon: sermon({ on: true, hearing: false, timer: { elapsed: 2050, running: true } }),
+      }),
+    )
+    await flush()
+    expect(chip()!.className).toBe("sc on")
+    streams[0].write(status({ ...OP, sermon: sermon() }))
+    await flush()
+    expect(chip()!.className).toBe("sc")
+  })
+
+  it("counts the time on itself between statuses and stops when out of touch", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, hearing: true, timer: { elapsed: 3599, running: true } }),
+    })
+    expect(chip()!.textContent).toBe("Sermon59:59")
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(chip()!.textContent).toBe("Sermon1:00:01")
+  })
+
+  it("holds the time still when the timer isn't running", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, timer: { elapsed: 60, running: false } }),
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(chip()!.textContent).toBe("Sermon1:00")
+  })
+
+  it("starts Sermon from the chip when it is off", async () => {
+    await as("operator", { ...OP, sermon: sermon() })
+    chip()!.click()
+    await flush()
+    expect(controls().map(command)).toEqual([{ command: "sermon_start" }])
+  })
+
+  it("says Resume sermon for the ten minutes after End and sends a resume", async () => {
+    await as("operator", { ...OP, sermon: sermon({ resume: { minutes: 34 } }) })
+    expect(chip()!.textContent).toBe("Resume sermon")
+    chip()!.click()
+    await flush()
+    expect(controls().map(command)).toEqual([{ command: "sermon_resume" }])
+  })
+
+  it("opens the End sheet above the controls without a backdrop or dimming", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({
+        on: true,
+        hearing: true,
+        timer: { elapsed: 2050, running: true },
+        after_end: "save",
+      }),
+    })
+    chip()!.click()
+    await flush()
+    expect(controls()).toHaveLength(0)
+    const s = sheet()!
+    expect(s.parentElement!.className).toBe("dock")
+    expect(s.textContent).toContain("End the sermon?")
+    expect(s.textContent).toContain("34 minutes in. Hark writes the summary and saves it.")
+    expect(s.textContent).toContain("You can resume within 10 minutes.")
+    expect(s.querySelector(".btn.gr")!.textContent).toBe("End sermon")
+    expect(s.querySelector(".btn.go")).toBeNull()
+    expect(root().querySelector(".back")).toBeNull()
+    expect(root().querySelector(".scroll")!.className).toBe("scroll")
+    expect(root().querySelector(".pill.air")).not.toBeNull()
+    // Show stays live behind it.
+    expect(root().querySelector<HTMLButtonElement>('[data-a="show"]')).not.toBeNull()
+  })
+
+  it("words the End sheet for summaries off and for saving on the computer", async () => {
+    const on = { on: true, timer: { elapsed: 60, running: true } }
+    await as("operator", { ...OP, sermon: sermon({ ...on, after_end: "timer" }) })
+    chip()!.click()
+    await flush()
+    expect(sheet()!.textContent).toContain(
+      "1 minute in. Summaries are off, so this only ends the timer.",
+    )
+    streams[0].write(status({ ...OP, sermon: sermon({ ...on, after_end: "ask" }) }))
+    await flush()
+    expect(sheet()!.textContent).toContain("Hark writes the summary. Save it on the computer.")
+  })
+
+  it("closes the sheet with Keep going, a tap outside, Escape and a press on the chip", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, timer: { elapsed: 600, running: true } }),
+    })
+    for (const close of [
+      () => click('[data-a="endx"]'),
+      () => document.body.click(),
+      () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+      () => chip()!.click(),
+    ]) {
+      chip()!.click()
+      await flush()
+      expect(sheet()).not.toBeNull()
+      close()
+      await flush()
+      expect(sheet()).toBeNull()
+    }
+    expect(controls()).toHaveLength(0)
+  })
+
+  it("sends End only from the End sermon button and closes the sheet once Hark has done it", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, timer: { elapsed: 600, running: true } }),
+    })
+    chip()!.click()
+    await flush()
+    click('[data-a="endgo"]')
+    await flush()
+    expect(controls().map(command)).toEqual([{ command: "sermon_end" }])
+    expect(sheet()).not.toBeNull()
+    streams[0].write(
+      status({ ...OP, sermon: sermon(), outcomes: [{ req: reqOf(controls()[0]), why: null }] }),
+    )
+    await flush()
+    expect(sheet()).toBeNull()
+    expect(chip()!.textContent).toBe("Sermon")
+  })
+
+  it("drops the sheet when the sermon ends on the computer", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ on: true, timer: { elapsed: 600, running: true } }),
+    })
+    chip()!.click()
+    await flush()
+    streams[0].write(status({ ...OP, sermon: sermon({ resume: { minutes: 10 } }) }))
+    await flush()
+    expect(sheet()).toBeNull()
+    streams[0].write(
+      status({ ...OP, sermon: sermon({ on: true, timer: { elapsed: 5, running: true } }) }),
+    )
+    await flush()
+    expect(sheet()).toBeNull()
+  })
+
+  it("lets Show and Blank work while the sheet is open", async () => {
+    await as("operator", {
+      ...OP,
+      can_show: true,
+      preview: { kind: "verse", title: "John 3:17", text: null },
+      sermon: sermon({ on: true, timer: { elapsed: 600, running: true } }),
+    })
+    chip()!.click()
+    await flush()
+    click('[data-a="blank"]')
+    await flush()
+    expect(controls().map(command)).toEqual([{ command: "blank", value: true, screen_rev: 0 }])
+  })
+
+  it("shows a problem banner with an amber dot and no close button", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({
+        on: true,
+        timer: { elapsed: 600, running: true },
+        banner: {
+          title: "Hark can't hear the sermon",
+          detail: "Mic disconnected on the computer. Fix the mic on the computer.",
+          tone: "problem",
+        },
+      }),
+    })
+    expect(banner()!.className).toBe("sb problem")
+    expect(banner()!.textContent).toContain("Hark can't hear the sermon")
+    expect(banner()!.querySelector("button")).toBeNull()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(announced()).toContain("Hark can't hear the sermon")
+  })
+
+  it("shows an ask or news banner with a grey dot, and takes it away when it goes", async () => {
+    const info = { title: "Sign in on the computer for a summary", detail: null, tone: "info" }
+    await as("operator", { ...OP, sermon: sermon({ on: true, banner: info }) })
+    expect(banner()!.className).toBe("sb")
+    streams[0].write(status({ ...OP, sermon: sermon({ on: true }) }))
+    await flush()
+    expect(banner()).toBeNull()
+  })
+
+  it("keeps Show, Blank and the screen controls under the banner at the bottom", async () => {
+    await as("operator", {
+      ...OP,
+      sermon: sermon({ banner: { title: "Sermon didn't start", detail: "x", tone: "problem" } }),
+    })
+    const kids = [...root().children].map((c) => c.className.split(" ")[0])
+    expect(kids.indexOf("sb")).toBeLessThan(kids.indexOf("scroll"))
+    expect(kids.at(-1)).toBe("dock")
+    expect(root().querySelector(".dock")!.querySelector('[data-a="show"]')).not.toBeNull()
+  })
+})

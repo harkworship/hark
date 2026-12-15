@@ -1,4 +1,6 @@
 import type { SVGProps } from "react"
+import cloudUrl from "@/assets/brand/hark-cloud-chrome.svg"
+import { cn } from "@/lib/utils"
 
 /**
  * The Hark Builder and Hark Cloud marks from the Logo page in Figma. The flat
@@ -68,4 +70,34 @@ export function CloudGlyph({
   ...rest
 }: { size?: Size } & Omit<SVGProps<SVGSVGElement>, "width" | "height">) {
   return <Glyph paths={CLOUD[size]} size={size} {...rest} />
+}
+
+/**
+ * The chrome Hark Cloud mark in its dark tile, as the Hark Cloud lockup in
+ * Figma lays it out, edge included. It is decoration next to the name, so
+ * screen readers skip it.
+ */
+export function CloudTile({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      data-mark="hark-cloud"
+      className={cn(
+        "relative block size-14 shrink-0 rounded-md border border-white/14 bg-ink",
+        className,
+      )}
+    >
+      {/* The Figma frame: the mark is inset 3 of 70, and its SVG runs past the mark for the shadow. */}
+      <span className="absolute inset-[4.286%]">
+        <span className="absolute inset-[0_-16.17%_-12.46%_-16.17%]">
+          <img
+            src={cloudUrl}
+            alt=""
+            draggable={false}
+            className="pointer-events-none block size-full max-w-none select-none"
+          />
+        </span>
+      </span>
+    </span>
+  )
 }

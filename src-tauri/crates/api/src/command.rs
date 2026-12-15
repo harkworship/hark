@@ -31,6 +31,14 @@ pub enum RemoteCommand {
     /// A verse from Search, as `<translation>:<book>:<chapter>:<verse>`, to
     /// put in Preview.
     CueVerse(String),
+    /// Sermon on. Inside the ten minutes after End it carries the same sermon
+    /// on, so a phone's press never starts a new one. Does nothing while on.
+    SermonStart,
+    /// Sermon off, as the island's button ends it. Does nothing while off.
+    SermonEnd,
+    /// Carries the sermon that just ended on. Refused once the ten minutes
+    /// are over.
+    SermonResume,
 }
 
 /// The id a phone sent with a command, when it is a short plain one. Anything
@@ -203,6 +211,9 @@ impl RemoteCommand {
             Self::ShowHeard(id) => ("remote:show_heard", serde_json::json!({ "id": id }).to_string()),
             Self::CueSong(id) => ("remote:cue_song", serde_json::json!({ "id": id }).to_string()),
             Self::CueVerse(id) => ("remote:cue_verse", serde_json::json!({ "id": id }).to_string()),
+            Self::SermonStart => ("remote:sermon_start", "{}".into()),
+            Self::SermonEnd => ("remote:sermon_end", "{}".into()),
+            Self::SermonResume => ("remote:sermon_resume", "{}".into()),
         })
     }
 }
@@ -266,7 +277,10 @@ pub trait CommandSink: Send + Sync {
             | RemoteCommand::PreviewHeard(_)
             | RemoteCommand::ShowHeard(_)
             | RemoteCommand::CueSong(_)
-            | RemoteCommand::CueVerse(_) => false,
+            | RemoteCommand::CueVerse(_)
+            | RemoteCommand::SermonStart
+            | RemoteCommand::SermonEnd
+            | RemoteCommand::SermonResume => false,
         };
         let from = source.as_str();
         if frequent {
@@ -332,6 +346,9 @@ mod tests {
             (RemoteCommand::ShowHeard("h1".into()), json!({"command": "show_heard", "value": "h1"})),
             (RemoteCommand::CueSong("sda:108".into()), json!({"command": "cue_song", "value": "sda:108"})),
             (RemoteCommand::CueVerse("1:43:3:16".into()), json!({"command": "cue_verse", "value": "1:43:3:16"})),
+            (RemoteCommand::SermonStart, json!({"command": "sermon_start"})),
+            (RemoteCommand::SermonEnd, json!({"command": "sermon_end"})),
+            (RemoteCommand::SermonResume, json!({"command": "sermon_resume"})),
         ];
         for (cmd, wire) in cases {
             assert_eq!(serde_json::to_value(&cmd).unwrap(), wire);
@@ -378,6 +395,9 @@ mod tests {
             (RemoteCommand::ShowHeard("h1".into()), "remote:show_heard", r#"{"id":"h1"}"#),
             (RemoteCommand::CueSong("sda:108".into()), "remote:cue_song", r#"{"id":"sda:108"}"#),
             (RemoteCommand::CueVerse("1:43:3:16".into()), "remote:cue_verse", r#"{"id":"1:43:3:16"}"#),
+            (RemoteCommand::SermonStart, "remote:sermon_start", "{}"),
+            (RemoteCommand::SermonEnd, "remote:sermon_end", "{}"),
+            (RemoteCommand::SermonResume, "remote:sermon_resume", "{}"),
         ];
         for (cmd, event, payload) in cases {
             assert_eq!(cmd.event().unwrap(), (event, payload.to_string()), "{cmd:?}");
@@ -418,6 +438,9 @@ mod tests {
             RemoteCommand::ShowHeard(String::new()),
             RemoteCommand::CueSong(String::new()),
             RemoteCommand::CueVerse(String::new()),
+            RemoteCommand::SermonStart,
+            RemoteCommand::SermonEnd,
+            RemoteCommand::SermonResume,
         ];
         let mut events: Vec<&str> = all
             .iter()
@@ -490,6 +513,9 @@ mod tests {
             assert!(!preacher(policy, RemoteCommand::PreviewHeard(id())));
             assert!(!preacher(policy, RemoteCommand::CueSong("sda:1".into())));
             assert!(!preacher(policy, RemoteCommand::CueVerse("1:43:3:16".into())));
+            assert!(!preacher(policy, RemoteCommand::SermonStart));
+            assert!(!preacher(policy, RemoteCommand::SermonEnd));
+            assert!(!preacher(policy, RemoteCommand::SermonResume));
         }
         assert!(!preacher(none, RemoteCommand::ShowHeard(id())));
         assert!(!preacher(blank, RemoteCommand::ShowHeard(id())));
@@ -510,6 +536,9 @@ mod tests {
             RemoteCommand::ShowHeard("a".into()),
             RemoteCommand::CueSong("sda:1".into()),
             RemoteCommand::CueVerse("1:43:3:16".into()),
+            RemoteCommand::SermonStart,
+            RemoteCommand::SermonEnd,
+            RemoteCommand::SermonResume,
         ] {
             assert!(allowed(Role::Operator, Policy::default(), &cmd), "{cmd:?}");
         }

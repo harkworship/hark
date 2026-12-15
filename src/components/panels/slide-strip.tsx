@@ -30,6 +30,7 @@ import {
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { programShowsItem } from "@/stores/schedule-store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { summaryLabel } from "@/engine/summary-deck"
 import { fetchChapter, onChapterLoaded } from "@/lib/chapters"
 import { formatBinding } from "@/lib/hotkeys"
 import { useBindings } from "@/lib/hotkeys-live"
@@ -577,7 +578,7 @@ function placeOf(
   }
   if (at < 0) return ""
   const of = `${at + 1} of ${slides.length}`
-  if (item.kind === "presentation") return `Slide ${of}`
+  if (item.kind === "presentation") return summaryLabel(slides[at]?.slide?.id) ?? `Slide ${of}`
   if (item.kind === "song") {
     // "Verse 2 of 4" while every part is a verse, else the label and the count.
     const label = slides[at].label

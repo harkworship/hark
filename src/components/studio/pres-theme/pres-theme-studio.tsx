@@ -21,6 +21,7 @@ import {
 import { answerLeave } from "../theme-session"
 import { Stage } from "../slides/slides-studio"
 import { endEditOnFocus, studioKey } from "../slides/studio-keys"
+import { HardToReadChip } from "./summary-bar"
 import { StudioLibrary } from "../slides/library"
 import { StudioSidePanel } from "../slides/panels"
 import { act, redo, refocusIfLost, undo } from "../slides/actions"
@@ -38,6 +39,8 @@ import {
   usePresThemeUi,
 } from "./actions"
 
+type ThemeKind = "presentation" | "summary"
+
 const ps = () => usePresentationStore.getState()
 
 const TABS: RailTab<LibraryTab>[] = [
@@ -53,8 +56,8 @@ const TABS: RailTab<LibraryTab>[] = [
  * Open the default theme if no draft is open yet, and end a crop when the
  * draft, the selection's slide or the mode changes. Returns the cleanup.
  */
-function startStudio(): () => void {
-  openFirstTheme()
+function startStudio(kind: ThemeKind): () => void {
+  openFirstTheme(kind)
   const unsub = usePresentationStore.subscribe((s, prev) => {
     if (
       studioUi.get().crop &&
@@ -140,12 +143,15 @@ function DeleteConfirm() {
 
 /** Full-screen presentation theme designer. Open while the designer is on that tab. */
 export function PresThemeStudio({
+  kind,
   onCloseAutoFocus,
 }: {
+  kind: ThemeKind
   /** Where focus goes when the studio closes, if not where it was when it opened. */
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const isOpen = useBroadcastStore((s) => s.isDesignerOpen)
+  const summary = kind === "summary"
   const ready = usePresentationStore((s) => s.themeEditingId !== null && !!s.draft)
   const name = usePresentationStore((s) => s.themeDraftName)
   const builtin = usePresentationStore(
@@ -170,10 +176,13 @@ export function PresThemeStudio({
 
   // On our own element, not the Radix content: Radix rebuilds its composed ref
   // on each render, which would restart the studio every time.
-  const bodyRef = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
-    return startStudio()
-  }, [])
+  const bodyRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      return startStudio(kind)
+    },
+    [kind],
+  )
 
   const back = () => askToLeave(leave)
   const askSwitch = (to: DesignerTab) => askToLeave(() => switchKind(to))
@@ -185,11 +194,15 @@ export function PresThemeStudio({
       : !dirty
         ? "No changes to save"
         : null
-  const status = builtin
-    ? "Presentation theme · Saving makes your own copy"
-    : isDefault
-      ? "Presentation theme · Used for new presentations"
-      : "Presentation theme · Not the default"
+  const status = summary
+    ? builtin
+      ? "Sermon summary theme · Saving makes your own copy"
+      : "Sermon summary theme"
+    : builtin
+      ? "Presentation theme · Saving makes your own copy"
+      : isDefault
+        ? "Presentation theme · Used for new presentations"
+        : "Presentation theme · Not the default"
 
   return (
     <DialogPrimitive.Root open={isOpen} onOpenChange={(open) => !open && back()}>
@@ -206,7 +219,7 @@ export function PresThemeStudio({
           onKeyDown={onStudioKey}
         >
           <DialogPrimitive.Title className="sr-only">
-            Presentation theme studio
+            {summary ? "Sermon summary theme studio" : "Presentation theme studio"}
           </DialogPrimitive.Title>
           {/* The Studio's top bar is 72px, so the notices sit 8px below it. */}
           <DialogNotices className={cn(FLOATING_NOTICES, "top-20 max-h-[calc(100%-88px)]")} />
@@ -232,10 +245,11 @@ export function PresThemeStudio({
             doneDisabledReason={doneWhy}
           >
             <KindSwitch
-              kind="presentation"
+              kind={kind}
               onSwitch={askSwitch}
               onMenuOpen={(o) => studioUi.set({ menuOpen: o })}
             />
+            {summary && <HardToReadChip />}
           </StudioTopBar>
           <div ref={bodyRef} className="flex min-h-0 flex-1 gap-2.5 px-4 pb-4">
             {ready && (

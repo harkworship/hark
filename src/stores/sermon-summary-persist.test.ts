@@ -65,6 +65,21 @@ describe("the sermon summary draft on disk", () => {
     })
   })
 
+  it("keeps the title through a restart, and reads an older draft that has none", async () => {
+    await boot()
+    await persist.hydrateSermonSummary()
+    summary.getState().applyResult("Grace.", ["Grace."], 120, 1, "Grace alone")
+    await persist.flushSermonSummary()
+    expect(draft().current).toMatchObject({ title: "Grace alone" })
+
+    const saved = file.data.get("draft") as { current: Record<string, unknown> }
+    delete saved.current.title
+    file.data.set("draft", saved)
+    await boot()
+    await persist.hydrateSermonSummary()
+    expect(summary.getState().earlier).toMatchObject([{ paragraphs: ["Grace."], title: "" }])
+  })
+
   it("is written at once by the close-time flush", async () => {
     await boot()
     await persist.hydrateSermonSummary()

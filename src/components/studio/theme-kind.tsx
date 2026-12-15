@@ -9,12 +9,13 @@ import { Button } from "@/components/ui/button"
 import { StudioMenu } from "./shell"
 
 /** The theme kinds the designer has a Studio for. */
-export type DesignerTab = "scripture" | "song" | "presentation"
+export type DesignerTab = "scripture" | "song" | "presentation" | "summary"
 
 const KIND_NAMES: Record<DesignerTab, string> = {
   scripture: "Scripture",
   song: "Song",
   presentation: "Presentation",
+  summary: "Sermon summary",
 }
 
 export function KindSwitch({
@@ -37,7 +38,7 @@ export function KindSwitch({
           <ChevronDownIcon />
         </Button>
       }
-      spec={(["scripture", "song", "presentation"] as const).map((k) => ({
+      spec={(["scripture", "song", "presentation", "summary"] as const).map((k) => ({
         label: KIND_NAMES[k],
         checked: k === kind,
         onSelect: () => k !== kind && onSwitch(k),

@@ -20,6 +20,7 @@ import { activeDesk, desks, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { elapsed, HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
 import { retryScreen } from "@/engine/screen-watch"
+import { summaryPillFor, useSummaryDeck } from "@/engine/summary-deck"
 import { transcription } from "@/engine/transcription"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
@@ -30,6 +31,7 @@ import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
 import type { ScheduleItem } from "@/types"
+import { SermonButton, SummaryChip } from "./island-sermon"
 import { Notices } from "./notices"
 
 /**
@@ -254,19 +256,67 @@ function keepFocusHome(home: HTMLElement | null) {
  */
 function StatusRow() {
   return (
-    <div className="flex h-13 max-w-full min-w-0 shrink-0 items-center gap-3 px-4">
-      <span className="flex min-w-0 items-center justify-end gap-3 empty:hidden">
+    <div
+      ref={fitRow}
+      className="group/row flex h-13 max-w-full min-w-0 shrink-0 items-center gap-3 px-4"
+    >
+      <span className="flex shrink-0 items-center justify-end gap-3 border-r border-hairline pr-3">
         <Hearing />
+        <SermonButton />
+        <SummaryChip />
         <Editing />
       </span>
-      <AirOrLost />
-      <span className="flex min-w-0 items-center gap-3 empty:hidden">
+      <span className="flex shrink-0 items-center group-data-[shrink]/row:min-w-0 group-data-[shrink]/row:shrink [&>*]:min-w-0">
+        <AirOrLost />
+      </span>
+      <span className="flex shrink-0 items-center gap-3 empty:hidden">
         <UndoEdit />
         <ServiceClock />
         <ProblemToggle />
       </span>
     </div>
   )
+}
+
+const LADDER = ["noword", "short", "noclock", "shrink"] as const
+
+/**
+ * Narrow rooms give way in a fixed order: the Listening word, the chip's long
+ * label, the Service clock, then the On air name. Sermon and its timer never
+ * shrink. The row sets one flag at a time until it fits, and starts over
+ * whenever its slot or its contents change. Ticking text is ignored.
+ */
+function fitRow(row: HTMLElement | null) {
+  if (!row || typeof ResizeObserver === "undefined") return
+  const slot = row.parentElement
+  let frame = 0
+  const fit = () => {
+    frame = 0
+    for (const flag of LADDER) delete row.dataset[flag]
+    for (const flag of LADDER) {
+      if (row.scrollWidth <= row.clientWidth) break
+      row.dataset[flag] = ""
+    }
+  }
+  const queue = () => {
+    if (!frame) frame = requestAnimationFrame(fit)
+  }
+  const watch = new ResizeObserver(queue)
+  if (slot) watch.observe(slot)
+  const mutations = new MutationObserver((list) => {
+    const real = list.some((m) => {
+      const node = m.target instanceof Element ? m.target : m.target.parentElement
+      return !node?.closest("[data-tick]")
+    })
+    if (real) queue()
+  })
+  mutations.observe(row, { childList: true, subtree: true, characterData: true })
+  queue()
+  return () => {
+    watch.disconnect()
+    mutations.disconnect()
+    if (frame) cancelAnimationFrame(frame)
+  }
 }
 
 /** Mic meter and whether Hark is listening, or the mic problem when there is one. */
@@ -280,9 +330,9 @@ function Hearing() {
 
   if (problem) {
     return (
-      <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-warning">
+      <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-warning">
         {!problem.open && <AlertCircleIcon className="size-4 shrink-0" aria-hidden />}
-        <span className="truncate" title={problem.label}>
+        <span className="whitespace-nowrap" title={problem.label}>
           {problem.label}
         </span>
       </span>
@@ -298,7 +348,7 @@ function Hearing() {
   const connecting = status === "connecting" || (status === "connected" && !listening)
 
   return (
-    <span className="flex min-w-0 items-center gap-2.5 border-r border-hairline pr-3">
+    <span className="flex shrink-0 items-center gap-2.5">
       {dropped ? (
         <span className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-warning">
           <AlertCircleIcon className="size-4" aria-hidden />
@@ -320,7 +370,12 @@ function Hearing() {
           className="-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-full px-2 outline-none hover:bg-white/8 focus-visible:shadow-focus"
         >
           <LevelMeter tone="hear" bars={10} className="items-center" />
-          <span className={cn("text-sm font-semibold whitespace-nowrap", late && "text-warning")}>
+          <span
+            className={cn(
+              "text-sm font-semibold whitespace-nowrap group-data-[noword]/row:sr-only",
+              late && "text-warning",
+            )}
+          >
             {screenLost ? "Still listening" : "Listening"}
             {late && ", words late"}
           </span>
@@ -466,6 +521,9 @@ function AirPill() {
   const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
   const feedOn = useBroadcastStore(feedCarries) && feedRuns
   const what = label ?? liveTitle
+  const onAirSlide = useBroadcastStore((s) => (isOnAir(s) ? (s.programSlide?.id ?? null) : null))
+  const stale = useSummaryDeck((s) => s.stale)
+  const summary = onAirSlide ? summaryPillFor(onAirSlide, stale) : null
 
   if (air === "off" && retained) {
     return (
@@ -529,10 +587,24 @@ function AirPill() {
     <span className="flex h-9 min-w-0 items-center gap-2 rounded-full bg-live px-3.5 text-sm font-semibold whitespace-nowrap text-on-live">
       <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
       On air
-      {what && (
-        <span className="max-w-48 truncate font-medium" title={what}>
-          {what}
+      {summary ? (
+        <span
+          data-slot="summary-pill"
+          className={
+            stale
+              ? "max-w-48 truncate rounded-full bg-warning px-2 py-0.5 text-xs font-semibold text-on-live"
+              : "max-w-48 truncate font-medium"
+          }
+          title={summary}
+        >
+          {summary}
         </span>
+      ) : (
+        what && (
+          <span className="max-w-48 truncate font-medium" title={what}>
+            {what}
+          </span>
+        )
       )}
     </span>
   )
@@ -557,9 +629,9 @@ function ServiceClock() {
   }
 
   return (
-    <span className="flex shrink-0 flex-col items-center border-l border-hairline pl-3 leading-tight">
+    <span className="flex shrink-0 flex-col items-center border-l border-hairline pl-3 leading-tight group-data-[noclock]/row:hidden">
       <span className="text-xs text-text-2">Service</span>
-      <span ref={bind} className="text-sm font-semibold tabular-nums" />
+      <span ref={bind} data-tick="" className="text-sm font-semibold tabular-nums" />
     </span>
   )
 }

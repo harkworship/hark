@@ -23,6 +23,8 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
 import { translationAbbrev } from "@/hooks/use-broadcast"
 import { visibleSlides } from "@/lib/presentation-migrate"
+import { summaryDeck } from "@/engine/summary-deck"
+import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
 import type { ScheduleItem, Song } from "@/types"
 
 function itemLabel(item: ScheduleItem): string {
@@ -132,7 +134,9 @@ function ScheduleRow({
       ? translationAbbrev(item.verses[0]?.translation_id, item.translation)
       : undefined,
   )
-  const meta = itemMeta(item, deckSlides ? visibleSlides(deckSlides).length : 0, translation)
+  const summary = useSummaryRowMeta(item.kind === "presentation" ? item.presentationId : null)
+  const meta: { text: string; title?: string } =
+    summary ?? itemMeta(item, deckSlides ? visibleSlides(deckSlides).length : 0, translation)
 
   return (
     <div
@@ -142,8 +146,18 @@ function ScheduleRow({
       onDragStart={() => onDragStart(index)}
       onDragOver={onDragOver}
       onDrop={() => onDrop(index)}
-      onClick={() => scheduleActions.selectItem(item.id)}
-      onDoubleClick={() => scheduleActions.takeItem(item.id)}
+      onClick={() =>
+        summary && item.kind === "presentation"
+          ? summaryDeck.cueDeck(item.presentationId)
+          : scheduleActions.selectItem(item.id)
+      }
+      onDoubleClick={() => {
+        // A summary row takes the point a click cued, never point 1 again.
+        if (summary && item.kind === "presentation") {
+          summaryDeck.cueDeck(item.presentationId)
+          scheduleActions.commitLive()
+        } else scheduleActions.takeItem(item.id)
+      }}
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.
@@ -171,6 +185,16 @@ function ScheduleRow({
           )}
           title={meta.title}
         >
+          {summary?.dot && (
+            <span
+              data-slot="summary-dot"
+              aria-hidden
+              className={cn(
+                "mr-1.5 inline-block size-1.5 rounded-full align-middle",
+                summary.dot === "glacier" ? "bg-hear" : "bg-warning",
+              )}
+            />
+          )}
           {meta.text}
           {item.source !== "manual" && (
             <>
@@ -250,6 +274,7 @@ function itemMeta(
 
 export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
+  const canAddSummary = useCanAddSummary()
   const activeItemId = useScheduleStore((s) => s.activeItemId)
   const liveItemId = useScheduleStore((s) => s.liveItem?.id ?? null)
   // A row is red only while Program shows its current content. Detection can
@@ -320,6 +345,12 @@ export function SchedulePanel() {
               <PlusIcon />
               Add item
             </DropdownMenuItem>
+            {canAddSummary && (
+              <DropdownMenuItem onSelect={() => summaryDeck.add()}>
+                <PresentationIcon />
+                Add sermon summary
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               disabled={items.length === 0}
               onSelect={() => useScheduleStore.getState().clearSchedule()}

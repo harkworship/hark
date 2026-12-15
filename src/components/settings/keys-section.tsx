@@ -3,13 +3,6 @@ import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { keyTail, serviceKeys, useServiceKeys, type KeyService } from "@/lib/service-keys"
 import { cn } from "@/lib/utils"
 import { keepFocus } from "@/engine/keymap"
@@ -17,16 +10,10 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { Card, CardHead, FieldLabel, SectionHead } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
-const MODELS: [string, string][] = [
-  ["anthropic/claude-haiku-4.5", "Quick · Claude Haiku 4.5"],
-  ["anthropic/claude-sonnet-4.5", "Careful · Claude Sonnet 4.5"],
-  ["openai/gpt-5-mini", "Quick · GPT-5 mini"],
-]
-
 /** Stable, so the button is focused once when it appears and not on every render. */
 const focus = (el: HTMLElement | null) => el?.focus()
 
-const NAME: Record<KeyService, string> = { deepgram: "Deepgram", openrouter: "OpenRouter" }
+const NAME: Record<KeyService, string> = { deepgram: "Deepgram" }
 
 /** Dots for all but the last four characters, so two keys can be told apart. */
 const mask = (key: string) =>
@@ -43,17 +30,6 @@ export function KeysSection() {
         <KeyHead service="deepgram" />
         <KeyField service="deepgram" />
         <NoKeyYet service="deepgram" />
-      </Card>
-      <Card>
-        <CardHead
-          title="Sermon summaries (optional)"
-          detail="Uses OpenRouter to write a short summary of the sermon as it goes."
-        />
-        <div className="grid grid-cols-[minmax(0,1fr)_240px] items-start gap-4">
-          <KeyField service="openrouter" />
-          <SummaryModel />
-        </div>
-        <NoKeyYet service="openrouter" />
       </Card>
     </>
   )
@@ -80,7 +56,7 @@ function KeySaved() {
 }
 
 const useSaved = (service: KeyService) =>
-  useSettingsStore((s) => (service === "deepgram" ? s.deepgramApiKey : s.openrouterApiKey))
+  useSettingsStore((s) => (service === "deepgram" ? s.deepgramApiKey : null))
 
 /**
  * One key: the saved key masked, or a field for a new one. A new key is saved
@@ -311,39 +287,8 @@ function Warning({ children }: { children: ReactNode }) {
   )
 }
 
-function SummaryModel() {
-  const hasKey = useSettingsStore((s) => s.openrouterApiKey !== null)
-  const model = useSettingsStore((s) => s.summaryModel)
-  const setModel = useSettingsStore((s) => s.setSummaryModel)
-  const known = MODELS.some(([id]) => id === model)
-
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <FieldLabel htmlFor="summary-model">Summary model</FieldLabel>
-      <Select value={model} onValueChange={setModel} disabled={!hasKey}>
-        <SelectTrigger id="summary-model" className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper">
-          {MODELS.map(([id, label]) => (
-            <SelectItem key={id} value={id}>
-              {label}
-            </SelectItem>
-          ))}
-          {!known && <SelectItem value={model}>{model}</SelectItem>}
-        </SelectContent>
-      </Select>
-      {!hasKey && <p className="text-compact text-text-2">Choose a model once a key is in.</p>}
-    </div>
-  )
-}
-
 const GET_ONE: Record<KeyService, { site: string; after: string }> = {
   deepgram: { site: "console.deepgram.com", after: ", under API Keys." },
-  openrouter: {
-    site: "openrouter.ai",
-    after: ", under Keys. Summaries stay off until a key is in.",
-  },
 }
 
 function NoKeyYet({ service }: { service: KeyService }) {

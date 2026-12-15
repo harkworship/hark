@@ -49,13 +49,14 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { island } from "@/engine/island"
 import {
   hydratePresentations,
   hydratePresentationThemes,
   usePresentationStore,
 } from "@/stores/presentation-store"
-import { BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
+import { ALL_BUILTIN_THEMES, BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type {
   PresentationTheme,
@@ -877,5 +878,71 @@ describe("Presentation theme Studio", () => {
       act(() => ps().openNew())
       expect(ps().draft!.master.elements).toHaveLength(1)
     })
+  })
+})
+
+describe("Sermon summary theme Studio", () => {
+  beforeEach(() => {
+    act(() => usePresentationStore.setState({ themes: [...ALL_BUILTIN_THEMES] }))
+    switchTo("Sermon summary")
+  })
+
+  const radio = (group: string, name: string) =>
+    [
+      ...document.body.querySelectorAll<HTMLElement>(
+        `[role="radiogroup"][aria-label="${group}"] [role="radio"]`,
+      ),
+    ].find((el) => el.textContent === name)!
+
+  it("opens a built-in summary theme as a copy named Notes copy", () => {
+    expect(bs().designerTab).toBe("summary")
+    expect(ps().themeDraftKind).toBe("summary")
+    expect(ps().themeDraftName).toBe("Notes copy")
+    expect(document.body.textContent).toContain("Sermon summary theme")
+  })
+
+  it("greys out With title, with the tip, while the sermon title is Off", () => {
+    click(get("button", "Text"))
+    click(radio("Sermon title", "Off"))
+    const withTitle = radio("Point number", "With title") as HTMLButtonElement
+    expect(withTitle.disabled).toBe(true)
+    expect(withTitle.parentElement!.getAttribute("title")).toBe("Turn the sermon title on first")
+    click(radio("Sermon title", "Top"))
+    expect((radio("Point number", "With title") as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("leaves an Off role out of the master's sample", () => {
+    click(get("button", "Text"))
+    click(radio("Sermon title", "Off"))
+    click(radio("Point number", "Off"))
+    expect(master().summary).toMatchObject({ title: "off", number: "off" })
+  })
+
+  it("marks Today's summary hard to read on its chip, the same as the line below", () => {
+    act(() =>
+      useSermonSummaryStore.setState({ paragraphs: ["Grace comes first."], title: "Grace" }),
+    )
+    act(() =>
+      usePresentationStore.setState((s) => ({
+        draft: {
+          ...s.draft!,
+          master: {
+            ...s.draft!.master,
+            background: { type: "solid", color: "#2a2620", gradient: null, image: null },
+          },
+        },
+      })),
+    )
+    click(get("button", /^Today's summary/))
+    expect(document.body.textContent).toContain("Hard to read · Today's summary")
+    expect(get("button", /^Today's summary/).getAttribute("aria-label")).toBe(
+      "Today's summary, hard to read",
+    )
+    act(() => useSermonSummaryStore.setState({ paragraphs: [], title: "" }))
+  })
+
+  it("says Part 1 of N under the long sample, for the operator only", () => {
+    click(get("button", /^Long point/))
+    expect(document.querySelector('[data-testid="part-note"]')?.textContent).toMatch(/Part 1 of \d/)
   })
 })

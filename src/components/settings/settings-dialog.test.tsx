@@ -55,9 +55,8 @@ beforeEach(() => {
     )
   useServiceKeys.setState({
     deepgram: { status: "idle", draft: "", request: 0 },
-    openrouter: { status: "idle", draft: "", request: 0 },
   })
-  useSettingsStore.setState({ deepgramApiKey: "dg-saved-key-1234", openrouterApiKey: null })
+  useSettingsStore.setState({ deepgramApiKey: "dg-saved-key-1234" })
   useAudioStore.setState({ sourceLost: false, devices: [], level: { rms: 0, peak: 0 } })
   useTranscriptStore.setState({ isTranscribing: false, connectionStatus: "disconnected" })
   useRemoteStore.setState({ servers: SERVERS_OFF })
@@ -138,6 +137,7 @@ const NAV = [
   "Words on screen",
   "Remote control",
   "Video feed",
+  "Hark Cloud",
   "Service keys",
   "Shortcuts",
   "Help",

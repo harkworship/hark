@@ -10,7 +10,6 @@ const { sermon } = vi.hoisted(() => ({
   sermon: {
     toggle: vi.fn(),
     refresh: vi.fn(),
-    present: vi.fn(),
     exportSummary: vi.fn(),
     saveEarlier: vi.fn(),
     dismissEarlier: vi.fn(),
@@ -32,7 +31,11 @@ vi.mock("@/hooks/use-sermon-summary", async (importOriginal) => {
 })
 
 import { island } from "@/engine/island"
+import { startSummaryDeck, summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useScheduleStore } from "@/stores/schedule-store"
 import { startKeymap } from "@/engine/keymap"
+import { useCloudStore } from "@/stores/cloud-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -52,6 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   island.reset()
   store().reset()
+  useCloudStore.setState({ phase: "unknown", email: null, signInError: null })
   useSermonSummaryStore.setState({ enabled: true, editing: null, editorText: null, earlier: [] })
   useTranscriptStore.setState({ isTranscribing: true, segments: [] })
   host = document.body.appendChild(document.createElement("div"))
@@ -106,10 +110,43 @@ describe.each([
     expect(sermon.toggle).toHaveBeenCalled()
   })
 
+  it("says so, with a Sign in button, instead of claiming to listen when signed out", () => {
+    act(() => useCloudStore.setState({ phase: "signedOut" }))
+    expect(host.textContent).toContain("needs a free Hark Cloud account")
+    expect(host.textContent).toContain("Signed out of Hark Cloud")
+    expect(host.textContent).not.toContain("Listening")
+    act(() => button("Sign in")!.click())
+    expect(useCloudStore.getState().phase).toBe("signingIn")
+    expect(host.textContent).toContain("Finish signing in in your browser")
+    expect(button("Sign in")).toBeUndefined()
+  })
+
+  it("says nothing about Hark Cloud when signed in, or when Sermon is off", () => {
+    act(() => useCloudStore.setState({ phase: "signedIn" }))
+    expect(host.textContent).not.toContain("Hark Cloud")
+    act(() => {
+      useCloudStore.setState({ phase: "signedOut" })
+      useSermonSummaryStore.setState({ enabled: false })
+    })
+    expect(host.textContent).not.toContain("needs a free Hark Cloud account")
+  })
+
+  it("shows the sermon's title above its points", () => {
+    expect(host.querySelector("[data-part=title]")).toBeNull()
+    act(() => store().applyResult("One.", ["One."], 200, Date.now(), "Grace alone"))
+    expect(host.querySelector("[data-part=title]")?.textContent).toBe("Grace alone")
+    expect(points()).toEqual(["One."])
+  })
+
+  it("says the summary has stopped once Hark Cloud has capped it", () => {
+    act(() => store().setCapped(true))
+    expect(host.textContent).toContain("Summary stopped for this sermon")
+  })
+
   it("tells the operator when the first points come", () => {
     expect(host.textContent).toContain("Listening · 0 words heard")
     expect(host.textContent).toContain("The first points come after about 150 words.")
-    expect(button("Send to Preview")!.hasAttribute("disabled")).toBe(true)
+    expect(button("Add to schedule")!.hasAttribute("disabled")).toBe(true)
     expect(button("Save summary")!.hasAttribute("disabled")).toBe(true)
   })
 
@@ -125,13 +162,15 @@ describe.each([
   })
 
   it("lists the points and wires the footer buttons", () => {
+    const add = vi.spyOn(summaryDeck, "add").mockReturnValue(true)
     land(["Grace comes first.", "Then we answer it."])
     expect(points()).toEqual(["Grace comes first.", "Then we answer it."])
-    expect(host.textContent).toContain("2 points are ready to send.")
+    expect(host.textContent).toContain("2 points. Add to schedule makes a deck.")
 
-    act(() => button("Send 2 points to Preview")!.click())
+    act(() => button("Add to schedule")!.click())
     act(() => button("Save summary")!.click())
-    expect(sermon.present).toHaveBeenCalledTimes(1)
+    expect(add).toHaveBeenCalledTimes(1)
+    add.mockRestore()
     expect(sermon.exportSummary).toHaveBeenCalledTimes(1)
   })
 
@@ -299,9 +338,8 @@ describe.each([
     act(() => button("Drop point 1")!.click())
     expect(points()).toEqual(["Two."])
     const notice = island.get().notice!
-    expect(notice.title).toBe("Point dropped")
-    // Up as long as the timer's Undo and the save offer, not the 4 s of a plain note.
-    expect(notice.ms).toBe(20_000)
+    expect(notice.title).toBe("Point 1 dropped")
+    expect(notice.ms).toBe(8_000)
     act(() => notice.action!.run())
     expect(points()).toEqual(["One.", "Two."])
   })
@@ -481,9 +519,81 @@ describe.each([
     expect(list.className).toContain(`${short}flex-none`)
     // The heading and every footer action sit inside the part that scrolls.
     expect(body.contains(card.querySelector("h2"))).toBe(true)
-    for (const label of ["Rewrite now", "Save summary", "Send 3 points to Preview"]) {
+    for (const label of ["Rewrite now", "Save summary", "Add to schedule"]) {
       expect(body.contains(button(label)!)).toBe(true)
     }
+  })
+
+  it("ticks the status line without rendering the piece", () => {
+    vi.useFakeTimers()
+    try {
+      land(["One."])
+      expect(host.textContent).toContain("Updated 0 s ago")
+      const before = renders.count
+      act(() => {
+        vi.advanceTimersByTime(40_000)
+      })
+      expect(host.textContent).toContain("Updated 40 s ago")
+      act(() => {
+        vi.advanceTimersByTime(140_000)
+      })
+      expect(host.textContent).toContain("Updated 3 min ago")
+      expect(renders.count).toBe(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("offers Bring back dropped points in the piece's menu", () => {
+    land(["One."])
+    expect(button("Sermon summary options")).toBeDefined()
+  })
+
+  describe("with its deck in the schedule", () => {
+    let stopDeck: () => void
+    beforeEach(() => {
+      useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
+      stopDeck = startSummaryDeck()
+    })
+    afterEach(() => {
+      stopDeck()
+      useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
+      useBroadcastStore.setState({ programSlide: null, previewSlide: null })
+    })
+
+    it("swaps Add to schedule for Cue in Preview and says so", () => {
+      land(["One.", "Two."])
+      expect(button("Cue in Preview")).toBeUndefined()
+      act(() => button("Add to schedule")!.click())
+      expect(useScheduleStore.getState().items).toHaveLength(1)
+      expect(button("Add to schedule")).toBeUndefined()
+      expect(button("Cue in Preview")).toBeDefined()
+      expect(host.querySelector("[data-part=hint]")!.textContent).toContain(
+        "The deck in the schedule updates",
+      )
+      // Adding does not stage anything.
+      expect(useBroadcastStore.getState().previewSlide).toBeNull()
+      act(() => button("Cue in Preview")!.click())
+      expect(useBroadcastStore.getState().previewSlide).not.toBeNull()
+    })
+
+    it("marks the on-air point and the point in Preview with new wording", () => {
+      land(["One.", "Two."])
+      act(() => button("Add to schedule")!.click())
+      const { presentationId, ids } = store()
+      act(() => {
+        useBroadcastStore.setState({
+          programSlide: { id: `${presentationId}-${ids[1]}` } as never,
+          previewSlide: { id: `${presentationId}-${ids[0]}` } as never,
+        })
+        useSummaryDeck.setState({ newWording: `${presentationId}-${ids[0]}` })
+      })
+      const rows = [...host.querySelectorAll("ol > li")]
+      expect(rows[0]!.textContent).toContain("New wording")
+      expect(rows[0]!.textContent).not.toContain("On air")
+      expect(rows[1]!.textContent).toContain("On air")
+      expect(rows[1]!.hasAttribute("data-on-air")).toBe(true)
+    })
   })
 
   describe("with the keyboard", () => {
@@ -703,7 +813,7 @@ describe.each([
       expect(take).not.toHaveBeenCalled()
     })
 
-    it.each(["Save summary", "Send 2 points to Preview"])(
+    it.each(["Save summary", "Add to schedule"])(
       "keeps focus and the keys in the piece when a new sermon disables %s",
       (label) => {
         land(["One.", "Two."])
@@ -781,6 +891,7 @@ describe("an earlier summary in the piece", () => {
   const earlier = {
     id: "earlier-1",
     generation: null,
+    title: "",
     startedAt: new Date(2026, 10, 15, 10, 30).getTime(),
     paragraphs: ["Grace comes first.", "Then we answer it."],
     mine: [null, null],

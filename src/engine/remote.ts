@@ -26,6 +26,7 @@ import {
 import { chapterOf } from "@/search/data"
 import { sendSong, sendVerses } from "@/search/actions"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { island } from "./island"
 import { NOT_RUNNING } from "./not-running"
@@ -40,6 +41,8 @@ import {
   videoJumped,
 } from "./remote-snapshot"
 import { subscribeProgress } from "./program-progress"
+import { watchSermon } from "./remote-sermon"
+import { resumeWindowNow, sermon } from "./sermon"
 import { all, on } from "./tauri"
 
 /** OSC and HTTP payloads arrive as JSON strings or objects. */
@@ -223,6 +226,22 @@ const commands: Record<
     const place = verseOfId(p.id)
     if (!place) return "Not a verse Hark knows"
     return cueVerse(place, stillWanted(previewRevision(), sent))
+  },
+  // A press while Sermon is already in that state does nothing, so a late or
+  // doubled tap can't end a sermon it meant to start.
+  sermon_start: () => {
+    if (!useSermonSummaryStore.getState().enabled) sermon.toggle()
+    return null
+  },
+  sermon_end: () => {
+    if (useSermonSummaryStore.getState().enabled) sermon.toggle()
+    return null
+  },
+  sermon_resume: () => {
+    if (useSermonSummaryStore.getState().enabled) return null
+    if (!resumeWindowNow()) return "The ten minutes to resume are over"
+    sermon.toggle()
+    return null
   },
   preview_heard: (p) =>
     withHeardCard(p.id, () => {
@@ -828,6 +847,7 @@ export function startRemote(): () => void {
   window.addEventListener("focus", refreshAddress)
   return all([
     ...listeners,
+    watchSermon(push),
     on<RemoteClients>("remote:clients", (clients) => {
       useRemoteStore.setState({
         clients: { preacher: clients?.preacher ?? 0, operator: clients?.operator ?? 0 },

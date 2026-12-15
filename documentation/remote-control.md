@@ -67,8 +67,11 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 | show_heard | | `{"command":"show_heard","value":"<id>"}` | Puts the heard card on screen, like Show on the heard card. Preview stays as it is. |
 | cue_song | | `{"command":"cue_song","value":"<id>"}` | Puts a song or hymn from Search in Preview, never on screen. The ids come from `GET /api/v1/search`. Operators and scripts only. |
 | cue_verse | | `{"command":"cue_verse","value":"<id>"}` | Puts a verse or a run of verses from Search in Preview, never on screen. Operators and scripts only. |
+| sermon_start | | `{"command":"sermon_start"}` | Turns Sermon on, or carries the sermon on inside the ten minutes after End. Does nothing while it is on. Operators only, HTTP only. |
+| sermon_end | | `{"command":"sermon_end"}` | Ends the sermon as the island's button does. Does nothing while it is off. Operators only, HTTP only. |
+| sermon_resume | | `{"command":"sermon_resume"}` | Carries the sermon that just ended on. Refused once the ten minutes are over. Operators only, HTTP only. |
 
-Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, and `cue_song` and `cue_verse` take ids from Search, so they're HTTP only.
+Command names are lower case. Commands that need a value fail without one. `cue_item`, `preview_heard` and `show_heard` take ids from the status, and `cue_song` and `cue_verse` take ids from Search, so they're HTTP only. The `sermon_*` commands have no OSC address.
 
 Hark refuses a command rather than guessing, and logs why. `next`, `prev`, `show`, `cue_item`, `cue_song`, `cue_verse` and the heard commands do nothing while the screen is blanked. `show` does nothing with an empty Preview. A heard id that isn't the current card, a schedule id that isn't in the schedule, or a song or verse id Hark can't find, is ignored.
 

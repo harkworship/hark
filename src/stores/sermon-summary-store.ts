@@ -32,6 +32,17 @@ export function capTranscript(text: string, max = MAX_TRANSCRIPT_CHARS): string 
   return space < 0 ? tail : tail.slice(space).trimStart()
 }
 
+/**
+ * Why Hark Cloud can't write summaries right now, from its last answer: the
+ * free hour or the church's minutes are used up, or nothing answered at all.
+ */
+export interface CloudProblem {
+  kind: "free_hour_used" | "allowance_used" | "offline"
+  message: string
+  /** When the minutes come back, as the server wrote it (ISO 8601). */
+  resets_at: string | null
+}
+
 /** Lifecycle of the rolling sermon summary. */
 export type SummaryStatus = "idle" | "updating" | "error"
 
@@ -53,6 +64,22 @@ interface SermonSummaryState {
    * summary is presented again.
    */
   ids: string[]
+  /** A short title for the sermon, from Hark Cloud. "" until the first rewrite lands. */
+  title: string
+  /**
+   * One id for this sermon, sent with every rewrite so Hark Cloud counts its
+   * minutes once and applies its per-sermon limit. New for each sermon.
+   */
+  sermonId: string
+  /**
+   * Hark Cloud stopped updating this sermon's summary because it reached the
+   * limit for one sermon. The points stay as they were. Cleared by a new sermon.
+   */
+  capped: boolean
+  /** Why Hark Cloud last turned a rewrite down, until one works or a new sermon starts. */
+  cloudProblem: CloudProblem | null
+  /** Epoch ms of the first busy reply in the current run of them, null when the last wasn't busy. */
+  busySince: number | null
   /** Epoch ms of the last successful refresh; null before the first. */
   lastUpdatedAt: number | null
   /** Final-transcript word count at the last successful refresh. */
@@ -104,8 +131,20 @@ interface SermonSummaryState {
 
   setEnabled: (enabled: boolean) => void
   setStatus: (status: SummaryStatus) => void
-  applyResult: (text: string, paragraphs: string[], wordCount: number, now: number) => void
+  applyResult: (
+    text: string,
+    paragraphs: string[],
+    wordCount: number,
+    now: number,
+    title?: string,
+  ) => void
   setError: (message: string, now?: number) => void
+  setCapped: (capped: boolean) => void
+  setCloudProblem: (problem: CloudProblem | null) => void
+  /** Note a busy reply: starts the run if none is on, keeps its start otherwise. */
+  noteBusy: (now: number) => void
+  /** Hark Cloud answered, so no problem and no busy run stands. */
+  clearCloudProblems: () => void
   /** Start a new sermon, whose transcript begins at segment `firstSegment`. */
   reset: (firstSegment?: number) => void
   /** Leave segments `from` up to `to` out of this sermon. */
@@ -120,6 +159,11 @@ interface SermonSummaryState {
   addPoint: (text: string) => boolean
   /** Take point `index` out, if it still reads `was`. */
   dropPoint: (index: number, was: string) => boolean
+  /**
+   * Put the points the operator dropped back at the end, as their own, and
+   * forget the drops. Returns how many came back.
+   */
+  bringBackDropped: () => number
   /**
    * Undo: put back the points from before an edit, if nothing has changed
    * them since. `after` is the `paragraphs` array the edit left.
@@ -154,6 +198,8 @@ export interface EarlierSummary extends Points {
   generation: number | null
   /** Epoch ms when the sermon began. */
   startedAt: number
+  /** The sermon's title, "" when it had none. */
+  title: string
   /** Words heard by the last rewrite. */
   words: number
   /** The points miss the end of the sermon, so a file of them says it is a draft. */
@@ -192,14 +238,14 @@ function wordsOf(text: string): string[] {
 }
 
 /** The words of a point that carry its meaning. */
-function words(text: string): Set<string> {
+export function words(text: string): Set<string> {
   const all = wordsOf(text)
   const long = all.filter((w) => w.length > 3)
   return new Set(long.length > 0 ? long : all)
 }
 
 /** How much of two points' longer words they share, 0 to 1. */
-function likeness(a: string, b: string): number {
+export function likeness(a: string, b: string): number {
   const x = words(a)
   const y = words(b)
   if (x.size === 0 || y.size === 0) return 0
@@ -318,6 +364,11 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
   mine: [],
   dropped: [],
   ids: [],
+  title: "",
+  sermonId: crypto.randomUUID(),
+  capped: false,
+  cloudProblem: null,
+  busySince: null,
   lastUpdatedAt: null,
   wordCountAtLastRun: 0,
   errorMessage: null,
@@ -337,7 +388,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
 
   setEnabled: (enabled) => set({ enabled }),
   setStatus: (status) => set({ status }),
-  applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt) => {
+  applyResult: (text, rewrite, wordCountAtLastRun, lastUpdatedAt, title) => {
     const old = get()
     const points = keepMine(rewrite, old)
     const asWritten =
@@ -350,6 +401,7 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       points.paragraphs.every((p, i) => p === old.paragraphs[i] && points.mine[i] === old.mine[i])
     set({
       ...(same ? {} : points),
+      ...(title === undefined ? {} : { title: title.trim() }),
       summaryText: asWritten ? text : joined(points.paragraphs),
       wordCountAtLastRun,
       lastUpdatedAt,
@@ -357,10 +409,16 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       errorMessage: null,
       failedAt: null,
       failures: 0,
+      cloudProblem: null,
+      busySince: null,
     })
   },
   setError: (errorMessage, failedAt = Date.now()) =>
     set((state) => ({ status: "error", errorMessage, failedAt, failures: state.failures + 1 })),
+  setCapped: (capped) => set({ capped }),
+  setCloudProblem: (cloudProblem) => set({ cloudProblem }),
+  noteBusy: (now) => set((state) => ({ busySince: state.busySince ?? now })),
+  clearCloudProblems: () => set({ cloudProblem: null, busySince: null }),
   reset: (firstSegment = 0) =>
     set((state) => ({
       firstSegment,
@@ -372,6 +430,11 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       mine: [],
       dropped: [],
       ids: [],
+      title: "",
+      sermonId: crypto.randomUUID(),
+      capped: false,
+      cloudProblem: null,
+      busySince: null,
       lastUpdatedAt: null,
       wordCountAtLastRun: 0,
       errorMessage: null,
@@ -424,6 +487,23 @@ export const useSermonSummaryStore = create<SermonSummaryState>((set, get) => ({
       ids: ids.filter((_, i) => i !== index),
     })
     return true
+  },
+  bringBackDropped: () => {
+    const { paragraphs, mine, dropped, ids } = get()
+    // Dropping an edited point also leaves Hark's older wording in `dropped`.
+    // It comes right after the operator's own, so a likeness to the one before
+    // it is the same point, and only the operator's wording comes back.
+    const back = dropped.filter(
+      (text, i) => !paragraphs.includes(text) && (i === 0 || likeness(dropped[i - 1]!, text) < 0.6),
+    )
+    if (back.length === 0 && dropped.length === 0) return 0
+    commit(set, {
+      paragraphs: [...paragraphs, ...back],
+      mine: [...mine, ...back.map(() => ({ replaced: null }))],
+      dropped: [],
+      ids: [...ids, ...back.map(newId)],
+    })
+    return back.length
   },
   restorePoints: (before, after) => {
     if (get().paragraphs !== after) return false

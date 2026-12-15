@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAudioStore } from "@/stores/audio-store"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { useUiStore } from "@/stores/ui-store"
 import { island } from "./island"
 import { notify } from "./notify"
 import { sermon, startSermonLoop } from "./sermon"
@@ -13,11 +12,11 @@ const { rewrite } = vi.hoisted(() => ({
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
-    if (cmd !== "summarize_transcript") return Promise.resolve(null)
+    if (cmd !== "cloud_summarize") return Promise.resolve(null)
     rewrite.calls++
     return rewrite.fail
-      ? Promise.reject(new Error("401 Unauthorized"))
-      : Promise.resolve({ text: "Grace", paragraphs: ["Grace"] })
+      ? Promise.reject({ kind: "upstream", message: "Hark Cloud is down", resets_at: null })
+      : Promise.resolve({ title: "", points: ["Grace"], minutes_left: null })
   },
 }))
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }))
@@ -50,8 +49,7 @@ beforeEach(() => {
   island.reset()
   rewrite.calls = 0
   rewrite.fail = true
-  useSettingsStore.setState({ openrouterApiKey: "key" })
-  useUiStore.setState({ keyPrompt: null })
+  useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })
   useAudioStore.setState({ sourceLost: false })
   useSermonSummaryStore.setState({ enabled: false })
   useSermonSummaryStore.getState().reset()
@@ -70,6 +68,8 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
+
+const asking = () => island.get().notice?.id === "sermon-sign-in"
 
 describe("the rolling summary after a failed rewrite", () => {
   it("tries once and says so once in a minute of polls, with Try again there throughout", async () => {
@@ -123,11 +123,11 @@ describe("the rolling summary after a failed rewrite", () => {
     expect(island.get().errors).toHaveLength(1)
   })
 
-  it("offers Retry on the notice, which tries now and clears it when it works", async () => {
+  it("offers Try again on the notice, which tries now and clears it when it works", async () => {
     preaching()
     await vi.advanceTimersByTimeAsync(4 * SEC)
     const [notice] = island.get().errors
-    expect(notice!.action?.label).toBe("Retry")
+    expect(notice!.action?.label).toBe("Try again")
 
     rewrite.fail = false
     notice!.action!.run()
@@ -185,18 +185,18 @@ describe("the rolling summary after a failed rewrite", () => {
     })
   })
 
-  it("asks for a missing key once a sermon, and again on Try again", async () => {
-    useSettingsStore.setState({ openrouterApiKey: "" })
+  it("asks to sign in once a sermon, and again on Try again", async () => {
+    useCloudStore.setState({ phase: "signedOut" })
     preaching()
     await vi.advanceTimersByTimeAsync(4 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+    expect(asking()).toBe(true)
 
     // The operator closes the ask. The next polls leave it closed.
-    useUiStore.setState({ keyPrompt: null })
+    island.clearNotice("sermon-sign-in")
     await vi.advanceTimersByTimeAsync(60 * SEC)
-    expect(useUiStore.getState().keyPrompt).toBe(null)
+    expect(asking()).toBe(false)
 
     await sermon.refresh()
-    expect(useUiStore.getState().keyPrompt).toBe("openrouter")
+    expect(asking()).toBe(true)
   })
 })

@@ -413,3 +413,92 @@ describe("changing a deck's canvas shape", () => {
     expect(usePresentationStore.getState().draft!.size).toEqual({ w: 1440, h: 1080 })
   })
 })
+
+describe("summary themes in the store", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  const stored = async (themes: unknown[]) => {
+    const set = vi.fn()
+    const { load } = await import("@tauri-apps/plugin-store")
+    vi.mocked(load).mockResolvedValue({
+      get: vi.fn(async (k: string) => (k === "customThemes" ? themes : undefined)),
+      set,
+      save: vi.fn(),
+    } as never)
+    return set
+  }
+  const mine = async (id: string, extra: Record<string, unknown> = {}) => {
+    const { BUILTIN_SUMMARY_THEMES } = await import("@/lib/builtin-presentation-themes")
+    const base = BUILTIN_SUMMARY_THEMES.find((t) => t.id === "builtin-sum-notes")!
+    return { ...base, id, name: id, builtin: false, ...extra }
+  }
+
+  it("loads an old theme file whose themes have no kind", async () => {
+    const old = await mine("old", { kind: undefined })
+    delete (old as { kind?: unknown }).kind
+    await stored([old])
+    const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentationThemes()
+    const t = usePresentationStore.getState().themes.find((x) => x.id === "old")
+    expect(t).toBeDefined()
+    expect(t!.kind).toBeUndefined()
+  })
+
+  it("loads a summary theme and keeps its kind", async () => {
+    await stored([await mine("sum", { kind: "summary" })])
+    const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentationThemes()
+    expect(usePresentationStore.getState().themes.find((x) => x.id === "sum")?.kind).toBe("summary")
+  })
+
+  it("skips a theme of an unknown kind, says so, and keeps it in the file", async () => {
+    const future = await mine("future", { kind: "poster" })
+    const set = await stored([await mine("sum", { kind: "summary" }), future])
+    const { notify } = await import("@/engine/notify")
+    const info = vi.spyOn(notify, "info")
+    const { hydratePresentationThemes, flushPresentationThemes, usePresentationStore } =
+      await import("./presentation-store")
+    await hydratePresentationThemes()
+    const ids = usePresentationStore.getState().themes.map((t) => t.id)
+    expect(ids).toContain("sum")
+    expect(ids).not.toContain("future")
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("Skipped a theme"))
+    // Saving another theme writes the file, and the skipped one stays in it.
+    usePresentationStore.getState().openThemeDesigner("builtin-sum-notes", "summary")
+    usePresentationStore.getState().saveThemeDesigner()
+    expect(await flushPresentationThemes()).toBe(true)
+    const written = set.mock.calls.filter((c) => c[0] === "customThemes").at(-1)![1] as {
+      id: string
+    }[]
+    expect(written.map((t) => t.id)).toContain("future")
+  })
+
+  it("editing a built-in summary theme saves a Notes copy, then Notes copy 2", async () => {
+    await stored([])
+    const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentationThemes()
+    const s = () => usePresentationStore.getState()
+    s().openThemeDesigner("builtin-sum-notes", "summary")
+    expect(s().themeDraftName).toBe("Notes copy")
+    s().saveThemeDesigner()
+    const first = s().themes.find((t) => t.name === "Notes copy")
+    expect(first?.kind).toBe("summary")
+    expect(first?.builtin).toBe(false)
+    s().openThemeDesigner("builtin-sum-notes", "summary")
+    expect(s().themeDraftName).toBe("Notes copy 2")
+  })
+
+  it("refuses to delete a theme in use today", async () => {
+    await stored([await mine("sum", { kind: "summary" })])
+    const { hydratePresentationThemes, usePresentationStore } = await import("./presentation-store")
+    await hydratePresentationThemes()
+    usePresentationStore.getState().setInUseThemeIds(["sum"])
+    usePresentationStore.getState().deleteTheme("sum")
+    expect(usePresentationStore.getState().themes.some((t) => t.id === "sum")).toBe(true)
+    usePresentationStore.getState().setInUseThemeIds([])
+    usePresentationStore.getState().deleteTheme("sum")
+    expect(usePresentationStore.getState().themes.some((t) => t.id === "sum")).toBe(false)
+  })
+})

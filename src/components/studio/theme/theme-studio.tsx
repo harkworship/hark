@@ -784,7 +784,7 @@ function Stage({ kind }: { kind: ThemeMode }) {
 function switchKind(to: DesignerTab) {
   leaveLook()
   const s = bs()
-  if (to === "presentation") {
+  if (to === "presentation" || to === "summary") {
     s.discardDraft()
   } else {
     const id = to === "song" ? s.songThemeId : s.scriptureThemeId

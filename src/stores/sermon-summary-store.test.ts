@@ -126,11 +126,11 @@ describe("useSermonSummaryStore", () => {
     const store = useSermonSummaryStore.getState()
 
     store.applyResult("Prior summary.", ["Prior summary."], 100, 1_000)
-    store.setError("No OpenRouter API key")
+    store.setError("Hark Cloud is down")
 
     const s = useSermonSummaryStore.getState()
     expect(s.status).toBe("error")
-    expect(s.errorMessage).toBe("No OpenRouter API key")
+    expect(s.errorMessage).toBe("Hark Cloud is down")
     // The previous summary must survive
     expect(s.summaryText).toBe("Prior summary.")
     expect(s.paragraphs).toEqual(["Prior summary."])
@@ -427,6 +427,38 @@ describe("the operator's points", () => {
     store().reset()
     expect(store().mine).toEqual([])
     expect(store().dropped).toEqual([])
+  })
+})
+
+describe("bringBackDropped", () => {
+  const store = () => useSermonSummaryStore.getState()
+  const first = "Grace comes first in every story we tell."
+  const second = "Prayer keeps us close to God each day."
+
+  beforeEach(() => {
+    store().reset()
+    store().applyResult(`${first}\n\n${second}`, [first, second], 300, 1)
+  })
+
+  it("puts dropped points back at the end as Hark's own, and forgets the drops", () => {
+    store().dropPoint(0, first)
+    expect(store().bringBackDropped()).toBe(1)
+    expect(store().paragraphs).toEqual([second, first])
+    expect(store().dropped).toEqual([])
+    expect(store().ids).toHaveLength(2)
+  })
+
+  it("brings only the operator's wording back for a dropped edit", () => {
+    const mine = "Grace comes first in every story we tell, always."
+    store().editPoint(0, first, mine)
+    store().dropPoint(0, mine)
+    expect(store().bringBackDropped()).toBe(1)
+    expect(store().paragraphs).toEqual([second, mine])
+  })
+
+  it("returns 0 when nothing was dropped", () => {
+    expect(store().bringBackDropped()).toBe(0)
+    expect(store().paragraphs).toEqual([first, second])
   })
 })
 

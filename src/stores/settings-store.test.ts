@@ -59,6 +59,25 @@ describe("settings store", () => {
     expect(state.confidenceThreshold).toBe(0.8)
   })
 
+  it("loads settings saved before the summary theme existed, and keeps a saved pick", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "gain" ? 2 : null))
+    const first = await import("./settings-store")
+    await first.hydrateSettings()
+    expect(first.useSettingsStore.getState().summaryThemeId).toBe("")
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "summaryThemeId" ? "mine" : null))
+    const next = await import("./settings-store")
+    await next.hydrateSettings()
+    expect(next.useSettingsStore.getState().summaryThemeId).toBe("mine")
+
+    vi.resetModules()
+    mockGet.mockImplementation(async (key: string) => (key === "summaryThemeId" ? 7 : null))
+    const bad = await import("./settings-store")
+    await bad.hydrateSettings()
+    expect(bad.useSettingsStore.getState().summaryThemeId).toBe("")
+  })
+
   it("falls back to the default for a saved key that is broken, and boots", async () => {
     mockGet.mockImplementation(async (key: string) =>
       key === "hotkeys"
@@ -173,6 +192,35 @@ describe("settings store", () => {
     expect(mockSave).not.toHaveBeenCalled()
   })
 
+  it("takes the settings of the retired summary service out of the file on the next save", async () => {
+    const oldKey = "openrouterApiKey"
+    const disk = new Map<string, unknown>([
+      [oldKey, "sk-old"],
+      ["summaryModel", "some/model"],
+      ["gain", 2],
+    ])
+    const mockDelete = vi.fn(async (key: string) => void disk.delete(key))
+    mockLoad.mockResolvedValue({ get: mockGet, set: mockSet, save: mockSave, delete: mockDelete })
+    mockGet.mockImplementation(async (key: string) => disk.get(key))
+    mockSet.mockImplementation(async (key: string, value: unknown) => {
+      disk.set(key, value)
+    })
+    const settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    expect(settings.useSettingsStore.getState()).not.toHaveProperty(oldKey)
+    await settings.flushSettings()
+
+    expect(disk.has(oldKey)).toBe(false)
+    expect(disk.has("summaryModel")).toBe(false)
+    expect(disk.get("gain")).toBe(2)
+    expect(mockSave).toHaveBeenCalledTimes(1)
+
+    // Nothing is left to take out, so the next save does not try again.
+    settings.useSettingsStore.getState().setGain(3)
+    await flushSave()
+    expect(mockDelete).toHaveBeenCalledTimes(2)
+  })
+
   it("saves a clash-only cleanup so the warning does not come back next launch", async () => {
     const disk = new Map<string, unknown>([
       ["keyLayout", 2],
@@ -201,6 +249,43 @@ describe("settings store", () => {
     settings = await import("./settings-store")
     await settings.hydrateSettings()
     expect(settings.takeKeyNotice()).toBeNull()
+  })
+
+  it("defaults the summary settings and keeps good saved ones", async () => {
+    mockGet.mockImplementation(async () => null)
+    let settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    let s = settings.useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([true, false, ""])
+
+    vi.resetModules()
+    const saved: Record<string, unknown> = {
+      summariesEnabled: false,
+      autoSaveSummaries: true,
+      summaryFolder: "/home/a/Sermons",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    settings = await import("./settings-store")
+    await settings.hydrateSettings()
+    s = settings.useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([
+      false,
+      true,
+      "/home/a/Sermons",
+    ])
+  })
+
+  it("drops summary settings of the wrong shape from an old or edited file", async () => {
+    const saved: Record<string, unknown> = {
+      summariesEnabled: "yes",
+      autoSaveSummaries: 1,
+      summaryFolder: { path: "/x" },
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    const s = useSettingsStore.getState()
+    expect([s.summariesEnabled, s.autoSaveSummaries, s.summaryFolder]).toEqual([true, false, ""])
   })
 
   it("ignores a saved cooldownMs, which is a fixed value now", async () => {

@@ -1,6 +1,7 @@
 import { startDeskSaving } from "@/desks/store"
 import { refreshRenderedDeck } from "@/hooks/use-presentations"
 import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/schedule-store"
+import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
 import { startKeymap } from "./keymap"
@@ -11,6 +12,7 @@ import { startRemote } from "./remote"
 import { startScreenWatch } from "./screen-watch"
 import { startSermonLoop } from "./sermon"
 import { startSongs } from "./songs"
+import { startSummaryDeck } from "./summary-deck"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
 
@@ -29,7 +31,10 @@ const parts: Record<string, () => () => void> = {
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
   detection: startDetectionEvents,
+  cloud: startCloud,
   sermon: startSermonLoop,
+  // The summary deck in the schedule follows each rewrite and edit of its points.
+  "summary deck": startSummaryDeck,
   keys: startKeymap,
   remote: startRemote,
   outputs: startOutputEvents,

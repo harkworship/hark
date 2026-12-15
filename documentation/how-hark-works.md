@@ -167,7 +167,7 @@ Search opens a modal over the live screen. Each tab ends with something going to
 
 ## Sermon summaries
 
-The Sermon toggle in the Transcript piece turns on listening and summarising. It needs an OpenRouter key. Without one, a dialog explains that and offers Open Service keys.
+The Sermon toggle in the Transcript piece turns on listening and summarising. Summaries are written by Hark Cloud, so it needs a free Hark Cloud account. Without one, turning Sermon on opens a dialog with a Sign in button. Sign-in happens in the browser, and the sign-in and the summaries both live in Rust, so the webview never holds a token. If the account is signed out later, the island says so and the summary keeps its last version. Without a church, the free hour is 60 minutes of speech a month. A church's owner can invite an email, and the invite waits in Settings under Hark Cloud until it is accepted. The plan belongs to the church, so its owners and operators share one allowance, and a computer in several churches picks which one it uses. Settings reads the account when it opens and shows what is left; if Hark Cloud can't be reached it keeps the last account and says Offline, and if Hark Cloud answers with a problem it keeps the account and says what the problem was. When the time runs out, the island says when it comes back.
 
 While the preacher speaks, the Sermon summary piece rewrites the points about once a minute. Each point can be edited or dropped, and dropped points can be brought back with Undo. A point the operator edits keeps their wording ("Your wording") through later rewrites.
 
@@ -177,7 +177,7 @@ If a rewrite fails, an amber line says "Couldn't rewrite just now. Your points a
 
 The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
 
-When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard and the points. If the write fails, the island says so for 20 seconds, with Save to try again.
+When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard, the points and the title Hark Cloud gave the sermon. If the write fails, the island says so for 20 seconds, with Save to try again.
 
 Words heard while Sermon is off, such as the worship or the announcements, are left out of the summary. When Sermon goes on with the mic already listening, the summary starts from the words heard after that, unless a rewrite already has the earlier ones.
 
@@ -215,12 +215,13 @@ Settings opens over the live screen with a list of pages down the left. The sele
 
 - **Microphone.** Mic choice, a live meter with a target zone ("Speech should land here"), mic boost and Test mic. Fix mic on the island lands on a step-by-step version of this page.
 - **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it).
-- **Service keys.** Deepgram and OpenRouter keys, plus the summary model. A rejected new key never knocks out the working one.
+- **Service keys.** The Deepgram key. A rejected new key never knocks out the working one.
 - **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
 - **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.
 - **Bible version.** Installed Bibles and the one in use.
 - **Remote control.** The phone server switch, the relay switch for mobile data and guest Wi-Fi, a QR and 6-digit code with New code and Disconnect all, how many phones are connected by role, and what the preacher may do. Control pads and scripts sit in a row below with their own switch and the recent commands. See [remote-control.md](remote-control.md).
 - **Video feed.** NDI picture size, frame rate and background.
+- **Hark Cloud.** The Hark Cloud mark and name, then the sign-in, the plan, the church's summary time left this month, invites and which church this computer uses.
 - **Help.** Keyboard shortcuts and About.
 
 Smaller dialogs follow the same style: Manage hymnals, Countdown, the Deepgram key prompt, the six-step tour and the shortcuts overlay.
