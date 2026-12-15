@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
@@ -7,6 +7,9 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { slidesForItem } from "./schedule-slides"
+import { verseReflowConfig } from "./measure-canvas"
+import { useOutputStore } from "@/stores/output-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { useBibleStore } from "@/stores/bible-store"
 import type { ScriptureScheduleItem } from "@/types/schedule"
@@ -115,5 +118,123 @@ describe("slidesForItem translation label", () => {
   it("keeps the label of a Bible that is still here", () => {
     useBibleStore.setState({ translations: [kjv], activeTranslationId: 1 })
     expect(slidesForItem(passage([16]))[0].render.reference).toBe("John 3:16–21 (KJV)")
+  })
+})
+
+describe("slidesForItem on the main screen", () => {
+  afterEach(() => useOutputStore.setState({ monitor: null }))
+
+  const WORDS = "In the beginning was the Word, and the Word was with God, and the Word was God."
+  const john = (): ScriptureScheduleItem => ({
+    ...passage([1, 2, 3, 4, 5, 6]),
+    verses: [1, 2, 3, 4, 5, 6].map((n) => ({ ...verse(n), text: WORDS })),
+  })
+  const theme = BUILTIN_THEMES[0]
+  const WIDE = { width: 1920, height: 1080 }
+  const SQUARE = { width: 1080, height: 1080 }
+  const on = (screen: { width: number; height: number }, large = true) => ({ screen, large })
+
+  it("splits a passage onto more slides on a square screen, losing no verse", () => {
+    const item = john()
+    const wide = slidesForItem(item, theme, undefined, on(WIDE))
+    const square = slidesForItem(item, theme, undefined, on(SQUARE))
+    expect(square.length).toBeGreaterThan(wide.length)
+    expect(definedVerseNumbers(square)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it("splits for the main screen when no screen is given", () => {
+    const item = john()
+    useOutputStore.setState({
+      monitor: { name: "Projector", position: { x: 0, y: 0 }, size: SQUARE },
+    })
+    const square = slidesForItem(item, theme, undefined, on(SQUARE))
+    expect(slidesForItem(item, theme).map((s) => s.id)).toEqual(square.map((s) => s.id))
+  })
+
+  it("keeps words at full size with Keep words large, and at three quarters or more without", () => {
+    expect(verseReflowConfig(theme, true).minFontSize).toBe(theme.verseText.fontSize)
+    expect(verseReflowConfig(theme, false).minFontSize).toBe(
+      Math.round(theme.verseText.fontSize * 0.75),
+    )
+  })
+
+  it("puts fewer words on each slide when words stay large, losing none", () => {
+    // Two sentences a verse fit a square slide at three quarters size, not at full size.
+    const item = {
+      ...john(),
+      verses: john().verses.map((v) => ({ ...v, text: `${WORDS} ${WORDS}` })),
+    }
+    const large = slidesForItem(item, theme, undefined, on(SQUARE, true))
+    const small = slidesForItem(item, theme, undefined, on(SQUARE, false))
+    expect(large.length).toBeGreaterThan(small.length)
+    const words = (slides: typeof large) =>
+      slides.flatMap((s) => s.render.segments.map((g) => g.text)).join(" ")
+    expect(words(large)).toBe(words(small))
+  })
+
+  it("draws every part of a verse cut while words may shrink at the size it was cut at", () => {
+    const item = {
+      ...john(),
+      verses: [{ ...john().verses[0], text: Array(8).fill(WORDS).join(" ") }],
+    }
+    const small = slidesForItem(item, theme, undefined, on(SQUARE, false))
+    expect(small.length).toBeGreaterThan(1)
+    const scales = new Set(small.map((s) => s.render.textScale))
+    expect(scales.size).toBe(1)
+    const [scale] = scales
+    expect(scale).toBeGreaterThanOrEqual(0.74)
+    expect(scale).toBeLessThan(1)
+    const large = slidesForItem(item, theme, undefined, on(SQUARE, true))
+    expect(large.every((s) => s.render.textScale === undefined)).toBe(true)
+  })
+
+  it("makes words bigger with Word size, splitting onto more slides and losing none", () => {
+    const item = john()
+    const sized = (large: boolean, size: number) => ({ screen: SQUARE, large, size })
+    const theme100 = slidesForItem(item, theme, undefined, sized(true, 1))
+    const big = slidesForItem(item, theme, undefined, sized(true, 1.5))
+    expect(big.length).toBeGreaterThan(theme100.length)
+    expect(big.every((s) => s.render.textScale === 1.5)).toBe(true)
+    expect(theme100.every((s) => s.render.textScale === undefined)).toBe(true)
+    expect(definedVerseNumbers(big)).toEqual([1, 2, 3, 4, 5, 6])
+    const words = (slides: typeof big) =>
+      slides.flatMap((s) => s.render.segments.map((g) => g.text)).join(" ")
+    expect(words(big)).toBe(words(theme100))
+    // Without Keep words large they may still shrink, to three quarters of the bigger size.
+    const small = slidesForItem(item, theme, undefined, sized(false, 1.5))
+    for (const s of small) {
+      expect(s.render.textScale).toBeGreaterThanOrEqual(1.5 * 0.74)
+      expect(s.render.textScale).toBeLessThanOrEqual(1.5)
+    }
+    expect(words(small)).toBe(words(theme100))
+  })
+
+  it("follows the Word size setting when no fit is given", () => {
+    const item = john()
+    useOutputStore.setState({
+      monitor: { name: "Projector", position: { x: 0, y: 0 }, size: SQUARE },
+    })
+    useSettingsStore.setState({ wordSize: 170 })
+    try {
+      const big = slidesForItem(item, theme, undefined, { screen: SQUARE, large: true, size: 1.7 })
+      expect(slidesForItem(item, theme).map((s) => s.id)).toEqual(big.map((s) => s.id))
+      expect(slidesForItem(item, theme)[0].render.textScale).toBe(1.7)
+    } finally {
+      useSettingsStore.setState({ wordSize: 100 })
+    }
+  })
+
+  it("follows the Keep words large setting when no fit is given", () => {
+    const item = john()
+    useOutputStore.setState({
+      monitor: { name: "Projector", position: { x: 0, y: 0 }, size: SQUARE },
+    })
+    useSettingsStore.setState({ keepWordsLarge: false })
+    try {
+      const small = slidesForItem(item, theme, undefined, on(SQUARE, false))
+      expect(slidesForItem(item, theme).map((s) => s.id)).toEqual(small.map((s) => s.id))
+    } finally {
+      useSettingsStore.setState({ keepWordsLarge: true })
+    }
   })
 })

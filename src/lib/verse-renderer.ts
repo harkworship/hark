@@ -69,6 +69,10 @@ export interface VerseLayoutMetrics {
   textRect: VerseLayoutRect
   referenceRect: VerseLayoutRect | null
   verseRect: VerseLayoutRect | null
+  /** The size the verse draws at, in render pixels, after shrinking to fit. */
+  verseFontSize?: number
+  /** Set on a passage whose words run past their box even at the smallest size. */
+  verseOverflow?: boolean
   /** Set on a hymn slide. */
   song?: SongMetrics
 }
@@ -128,7 +132,15 @@ function columnLayout(
   }
 }
 
-export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+/** How wide a run of text draws in the font set on the canvas. */
+export type TextWidth = (text: string) => number
+
+export function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  width: TextWidth = (t) => ctx.measureText(t).width,
+): string[] {
   // Honor explicit line breaks (`\n`) as hard breaks, then word-wrap each
   // segment to fit. Bible verses contain no newlines, so their wrapping is
   // unchanged; hymn stanzas use `\n` to preserve their original line layout.
@@ -140,9 +152,8 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
 
     for (const word of words) {
       const testLine = currentLine ? `${currentLine} ${word}` : word
-      const metrics = ctx.measureText(testLine)
 
-      if (metrics.width > maxWidth && currentLine) {
+      if (width(testLine) > maxWidth && currentLine) {
         lines.push(currentLine)
         currentLine = word
       } else {
@@ -1029,7 +1040,8 @@ function calculateScaledFontSize(
 
   let low = minFontSize
   let high = originalFontSize
-  let bestFit = originalFontSize
+  // When nothing fits, the smallest size runs over least.
+  let bestFit = minFontSize
 
   while (low <= high) {
     const mid = Math.floor((low + high) / 2)
@@ -1073,6 +1085,74 @@ function composeBlockText(segments: VerseSegment[], theme: BroadcastTheme): stri
   return applyTextTransform(fullText.trim(), resolveTextTransform(vt.textTransform))
 }
 
+/** Set a block's font on `ctx`. The caller saves and restores `ctx`. */
+function setBlockFont(ctx: CanvasRenderingContext2D, theme: BroadcastTheme, fontSize: number) {
+  const vt = theme.verseText
+  ctx.font = fontOf(vt, fontSize, "serif")
+  if (vt.letterSpacing > 0) {
+    try {
+      ctx.letterSpacing = `${vt.letterSpacing}px`
+    } catch {
+      /* unsupported in some WebViews */
+    }
+  }
+}
+
+/** Set a block's font on `ctx` and wrap its words. The caller saves and restores `ctx`. */
+function wrapBlock(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  segments: VerseSegment[],
+  width: number,
+  fontSize: number,
+  textWidth?: TextWidth,
+): string[] {
+  setBlockFont(ctx, theme, fontSize)
+  return wrapText(ctx, composeBlockText(segments, theme), width, textWidth)
+}
+
+/** How wide the widest word of a block draws at `fontSize`, as {@link wrapText} splits words. */
+export function widestWord(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  segments: VerseSegment[],
+  fontSize: number,
+): number {
+  ctx.save()
+  try {
+    setBlockFont(ctx, theme, fontSize)
+    let widest = 0
+    for (const word of composeBlockText(segments, theme).split(/[ \n]/)) {
+      widest = Math.max(widest, ctx.measureText(word).width)
+    }
+    return widest
+  } finally {
+    ctx.restore()
+  }
+}
+
+/**
+ * The lines a block of verse words wraps to at `fontSize`, with the theme's
+ * font, spacing and text case, exactly as the verse draws. Passage splitting
+ * measures with it so its breaks match the screen. `textWidth`, when given,
+ * measures in the font this sets, and may answer from what it measured before.
+ */
+export function verseLines(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  segments: VerseSegment[],
+  width: number,
+  fontSize: number,
+  textWidth?: TextWidth,
+): string[] {
+  ctx.save()
+  try {
+    return wrapBlock(ctx, theme, segments, width, fontSize, textWidth)
+  } finally {
+    ctx.restore()
+  }
+}
+
 /**
  * Measure one block of segments wrapped at an explicit `fontSize`. The theme's
  * verseText font, weight, spacing and align still apply. Only the size changes.
@@ -1091,16 +1171,7 @@ function measureBlockHeight(
   const verseAlign = resolveHorizontalAlign(vt.horizontalAlign, theme.layout.textAlign, true)
   const lineHeightPx = fontSize * vt.lineHeight
   ctx.save()
-  ctx.font = fontOf(vt, fontSize, "serif")
-  if (vt.letterSpacing > 0) {
-    try {
-      ctx.letterSpacing = `${vt.letterSpacing}px`
-    } catch {
-      /* unsupported in some WebViews */
-    }
-  }
-  const transformed = composeBlockText(segments, theme)
-  const lines = wrapText(ctx, transformed, textRectWidth)
+  const lines = wrapBlock(ctx, theme, segments, textRectWidth, fontSize)
   let maxLineWidth = 0
   for (const [index, line] of lines.entries()) {
     const isJustifiedLine = verseAlign === "justify" && index < lines.length - 1 && /\s+/.test(line)
@@ -1260,7 +1331,31 @@ export function computeVerseLayoutMetrics(
     0,
     scaledTheme.layout.referenceGap ?? scaledTheme.reference.fontSize * 0.5,
   )
-  const verseMetrics = measureVerseHeight(ctx, scaledTheme, verse, textRectW)
+  // A verse too tall for its room shrinks, and the block is placed by its
+  // shrunk height, so a middle or bottom aligned verse stays inside the box.
+  const room = calculateMaxAvailableVerseHeight(
+    scaledTheme,
+    textRect,
+    Math.min(referenceHeight, textRectH),
+  )
+  // Words start at the size their slide was split for: the Word size, or the
+  // size part of a long verse was cut at. So they keep the lines they were given.
+  const atSize = (fontSize: number): BroadcastTheme => ({
+    ...scaledTheme,
+    verseText: { ...scaledTheme.verseText, fontSize },
+  })
+  let verseFontSize = scaledTheme.verseText.fontSize * (verse.textScale ?? 1)
+  let verseMetrics = measureVerseHeight(ctx, atSize(verseFontSize), verse, textRectW)
+  if (verseMetrics.height > room) {
+    verseFontSize = calculateScaledFontSize(ctx, atSize(verseFontSize), verse, textRectW, room)
+    verseMetrics = measureVerseHeight(ctx, atSize(verseFontSize), verse, textRectW)
+  }
+  // One word wider than the box, such as a long name at a big Word size on a
+  // square screen, shrinks the words until it fits across.
+  for (let i = 0; i < 3 && verseMetrics.maxLineWidth > textRectW + 0.5; i++) {
+    verseFontSize = Math.floor((verseFontSize * textRectW) / verseMetrics.maxLineWidth)
+    verseMetrics = measureVerseHeight(ctx, atSize(verseFontSize), verse, textRectW)
+  }
   const verseHeight = verseMetrics.height
   const verseDrawX = alignX(verseAlign === "justify" ? "left" : verseAlign, textRectX, textRectW)
   const referenceDrawX = alignX(
@@ -1347,7 +1442,16 @@ export function computeVerseLayoutMetrics(
     )
   }
 
-  return { scaledTheme, textAreaRect, textRect, referenceRect, verseRect }
+  const verseOverflow = verseHeight > room + 0.5
+  return {
+    scaledTheme,
+    textAreaRect,
+    textRect,
+    referenceRect,
+    verseRect,
+    verseFontSize,
+    verseOverflow,
+  }
 }
 
 export function renderVerse(
@@ -1423,20 +1527,6 @@ function renderVerseImpl(
     const referenceRect = metrics.referenceRect
     const verseRect = metrics.verseRect
     if (verseRect && !isLayerHidden(scaledTheme, "verse")) {
-      const maxAvailableVerseHeight = calculateMaxAvailableVerseHeight(
-        scaledTheme,
-        metrics.textRect,
-        referenceRect?.height ?? 0,
-      )
-
-      const scaledFontSize = calculateScaledFontSize(
-        ctx,
-        scaledTheme,
-        verse,
-        metrics.textAreaRect.width,
-        maxAvailableVerseHeight,
-      )
-
       drawVerseText(
         ctx,
         scaledTheme,
@@ -1444,7 +1534,7 @@ function renderVerseImpl(
         metrics.textRect.x,
         metrics.textRect.width,
         verseRect.y,
-        scaledFontSize,
+        metrics.verseFontSize,
         options?.reveal?.progress,
       )
     }
@@ -1586,19 +1676,14 @@ function computeTitleMetrics(
   }
 }
 
-function computeSongMetrics(
+/** A hymn slide's words placed in its layout, on the design size, and a test of a size. */
+function placeSongWords(
   ctx: CanvasRenderingContext2D,
   original: BroadcastTheme,
   verse: VerseRenderData,
-  options?: RenderOptions,
-): VerseLayoutMetrics {
-  const info = verse.song!
-  if (info.kind === "title") return computeTitleMetrics(ctx, original, verse, options)
+) {
   const theme = songSlideTheme(original, verse)
   const design = songDesignOf(theme)
-  const layout = layoutFor(design, verse)
-  const k = options?.scale ?? 1
-  const { width: W, height: H } = theme.resolution
   const boxes = songBoxesFor(theme, verse)
   const lyrics = songLyrics(verse, boxes.columns)
   const align = theme.verseText.horizontalAlign ?? boxes.align
@@ -1607,19 +1692,94 @@ function computeSongMetrics(
     layout: { ...theme.layout, textAlign: boxes.align },
     verseText: { ...theme.verseText, horizontalAlign: align },
   }
+  const at = (size: number) => ({ ...placed, verseText: { ...placed.verseText, fontSize: size } })
+  // A line wraps between words, so only a word wider than its column runs
+  // past the edge. Two columns each get half the box.
+  const across = lyrics.secondary
+    ? columnLayout(0, boxes.lyrics.width).columnWidth
+    : boxes.lyrics.width
+  const widest = (size: number) =>
+    Math.max(
+      widestWord(ctx, at(size), lyrics.segments, size),
+      lyrics.secondary ? widestWord(ctx, at(size), lyrics.secondary.segments, size) : 0,
+    )
+  const fitsDown = (size: number) =>
+    measureVerseHeight(ctx, at(size), lyrics, boxes.lyrics.width).height <= boxes.lyrics.height
+  // Height first. At a big size it is the one that fails, and it spares
+  // measuring every word.
+  const fits = (size: number) => fitsDown(size) && widest(size) <= across + 0.5
+  /** `size`, or smaller where a word would run past the edge, such as a long word at a big Word size. */
+  const acrossSize = (size: number) => {
+    for (let i = 0; i < 3; i++) {
+      const w = widest(size)
+      if (w <= across + 0.5) break
+      size = Math.floor((size * across) / w)
+    }
+    return size
+  }
+  // Word size in Settings makes the words bigger than the theme's own.
+  const want = Math.round(theme.verseText.fontSize * boxes.sizeFactor * (verse.textScale ?? 1))
+  return { theme, design, boxes, lyrics, align, placed, fits, fitsDown, acrossSize, want }
+}
 
+/** A hymn slide's words placed in its layout and fitted, on the design size. */
+function fitSongWords(
+  ctx: CanvasRenderingContext2D,
+  original: BroadcastTheme,
+  verse: VerseRenderData,
+) {
+  const placed = placeSongWords(ctx, original, verse)
+  const { design, fits, acrossSize, want } = placed
+  let fit: SongFit
+  if (design.autoFit) fit = fitFontSize(want, SONG_MIN_PT, fits)
+  else {
+    // A fixed size still gives way to a word too wide to draw whole, and to
+    // words too tall for the box that no further slide could take, such as
+    // one line in a lower third at a big Word size.
+    const size = acrossSize(want)
+    fit = fits(size)
+      ? { layout: want, size, overflow: false }
+      : { ...fitFontSize(size, SONG_MIN_PT, fits), layout: want }
+  }
+  return { ...placed, fit }
+}
+
+/**
+ * Whether a hymn slide's words fit `theme` at `share` of their full size or
+ * bigger, measured once on the design size. The renderer shrinks words to the
+ * largest size that fits, down to {@link SONG_MIN_PT}, so they land at that
+ * share or more exactly when it fits. Null on a title slide or anything that
+ * isn't a hymn. Song slides use it to decide when a section needs another
+ * slide.
+ */
+export function songWordsReach(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  verse: VerseRenderData,
+  share: number,
+): boolean | null {
+  if (!verse.song || verse.song.kind === "title") return null
+  const { design, fitsDown, want } = placeSongWords(ctx, theme, verse)
+  // Only the height counts here. A word too wide for the box draws smaller
+  // on any slide it lands on, so splitting around it gains nothing, and
+  // judging it would cut a line into tiny pieces at a very big size.
+  if (!design.autoFit) return fitsDown(want)
+  return fitsDown(Math.max(Math.round(want * share), Math.min(want, Math.round(SONG_MIN_PT))))
+}
+
+function computeSongMetrics(
+  ctx: CanvasRenderingContext2D,
+  original: BroadcastTheme,
+  verse: VerseRenderData,
+  options?: RenderOptions,
+): VerseLayoutMetrics {
+  const info = verse.song!
+  if (info.kind === "title") return computeTitleMetrics(ctx, original, verse, options)
   // Fit on the design size.
-  const fits = (size: number) =>
-    measureVerseHeight(
-      ctx,
-      { ...placed, verseText: { ...placed.verseText, fontSize: size } },
-      lyrics,
-      boxes.lyrics.width,
-    ).height <= boxes.lyrics.height
-  const want = theme.verseText.fontSize * boxes.sizeFactor
-  const fit = design.autoFit
-    ? fitFontSize(want, SONG_MIN_PT, fits)
-    : { layout: Math.round(want), size: Math.round(want), overflow: !fits(Math.round(want)) }
+  const { theme, design, boxes, lyrics, align, placed, fit } = fitSongWords(ctx, original, verse)
+  const layout = layoutFor(design, verse)
+  const k = options?.scale ?? 1
+  const { width: W, height: H } = theme.resolution
 
   const scaledTheme = buildScaledTheme(
     { ...placed, verseText: { ...placed.verseText, fontSize: fit.size } },
@@ -1808,24 +1968,43 @@ function drawSongWords(
     )
     ctx.font = fontOf(ref, footerSize, "sans-serif")
     drawStyledText(ctx, c.label, c.x, song.footer.y + song.footer.height - footerSize * 1.2, style)
-  } else if (m.referenceRect && titleShown) {
-    ctx.textAlign = "left"
-    ctx.font = fontOf(ref, footerSize, "sans-serif")
-    drawStyledText(ctx, titleOf(t, footerText(info)), m.referenceRect.x, m.referenceRect.y, style)
   }
-  if (info.credit && design.footer && titleShown) {
+  const creditFontStyle = { ...ref, fontWeight: 400, fontStyle: "normal" as const }
+  const leftFooter =
+    !song.title && !song.columnText && m.referenceRect && titleShown
+      ? titleOf(t, footerText(info))
+      : null
+  const rightFooter = info.credit && design.footer && titleShown ? info.credit : null
+  // On square or 4:3 screens the footer row is narrower, so shrink both ends
+  // together when needed to keep a clear gap between title and credit.
+  let footerScale = 1
+  if (leftFooter && rightFooter && song.footer.width > 0) {
+    ctx.font = fontOf(ref, footerSize, "sans-serif")
+    const lw = ctx.measureText(leftFooter).width
+    ctx.font = fontOf(creditFontStyle, footerSize * 0.85, "sans-serif")
+    const rw = ctx.measureText(rightFooter).width
+    const gap = Math.max(24, footerSize * 1.2)
+    if (lw + rw + gap > song.footer.width) {
+      footerScale = Math.max(0.6, (song.footer.width - gap) / (lw + rw))
+    }
+  }
+  const fSize = footerSize * footerScale
+  if (leftFooter && m.referenceRect) {
+    ctx.textAlign = "left"
+    ctx.font = fontOf(ref, fSize, "sans-serif")
+    const leftY =
+      footerScale < 1 ? song.footer.y + song.footer.height - fSize * 1.2 : m.referenceRect.y
+    drawStyledText(ctx, leftFooter, m.referenceRect.x, leftY, style)
+  }
+  if (rightFooter) {
     ctx.textAlign = "right"
-    ctx.font = fontOf(
-      { ...ref, fontWeight: 400, fontStyle: "normal" },
-      footerSize * 0.85,
-      "sans-serif",
-    )
+    ctx.font = fontOf(creditFontStyle, fSize * 0.85, "sans-serif")
     ctx.globalAlpha *= 0.8
     drawStyledText(
       ctx,
-      info.credit,
+      rightFooter,
       song.footer.x + song.footer.width,
-      song.footer.y + song.footer.height - footerSize * 1.02,
+      song.footer.y + song.footer.height - fSize * 1.02,
       style,
     )
     ctx.globalAlpha /= 0.8

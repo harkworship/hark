@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
+import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
-import { combineColumnHeights, renderVerse } from "./verse-renderer"
+import { SONG_MIN_PT, songDesignOf } from "./song-style"
+import { combineColumnHeights, computeVerseLayoutMetrics, renderVerse } from "./verse-renderer"
 
 // `combineColumnHeights` is the canvas-free part of verse-height measurement.
 // It takes the measured primary block and an optional bilingual secondary
@@ -125,5 +127,131 @@ describe("theme gradient background", () => {
     const { ctx, offsets } = recordingContext()
     expect(renderVerse(ctx, theme, null, { layer: "background" })).not.toBeNull()
     expect(offsets).toEqual([1])
+  })
+})
+
+describe("part of a long verse", () => {
+  /** A context where a character is half the font size wide. */
+  function measuringContext() {
+    let font = ""
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get(target, key) {
+        if (key === "font") return font
+        if (key in target) return target[key]
+        if (key === "measureText")
+          return (text: string) => ({
+            width: text.length * 0.5 * parseFloat(/([\d.]+)px/.exec(font)![1]),
+          })
+        return () => {}
+      },
+      set(target, key, value) {
+        if (key === "font") font = value
+        else target[key] = value
+        return true
+      },
+    })
+    return ctx as unknown as CanvasRenderingContext2D
+  }
+
+  const theme = structuredClone(BUILTIN_THEMES[0])
+  const size = theme.verseText.fontSize
+
+  it("draws at the size it was cut at when it fits there", () => {
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+    const ctx = measuringContext()
+    expect(computeVerseLayoutMetrics(ctx, theme, verse).verseFontSize).toBe(size)
+    const part = { ...verse, textScale: 0.75 }
+    expect(computeVerseLayoutMetrics(ctx, theme, part).verseFontSize).toBe(size * 0.75)
+    // A thumbnail draws the same share of its own size.
+    expect(computeVerseLayoutMetrics(ctx, theme, part, { scale: 0.5 }).verseFontSize).toBe(
+      size * 0.5 * 0.75,
+    )
+  })
+
+  it("still shrinks when it doesn't fit at that size", () => {
+    const words = Array.from({ length: 400 }, () => "word").join(" ")
+    const part = { reference: "John 3:16", segments: [{ text: words }], textScale: 0.75 }
+    const drawn = computeVerseLayoutMetrics(measuringContext(), theme, part).verseFontSize!
+    expect(drawn).toBeLessThan(size * 0.75)
+    expect(drawn).toBeGreaterThan(0)
+  })
+
+  it("shrinks a word wider than the box until it fits across", () => {
+    const ctx = measuringContext()
+    const square = adaptThemeToScreen(theme, { width: 1080, height: 1080 })
+    const size = square.verseText.fontSize
+    const verse = {
+      reference: "Isaiah 8:3",
+      segments: [{ text: "Call his name Mahershalalhashbaz" }],
+      textScale: 2,
+    }
+    const { verseFontSize, textRect } = computeVerseLayoutMetrics(ctx, square, verse)
+    expect(verseFontSize).toBeLessThan(size * 2)
+    expect("Mahershalalhashbaz".length * 0.5 * verseFontSize!).toBeLessThanOrEqual(textRect.width)
+    // Short words at that size keep it.
+    const short = { ...verse, segments: [{ text: "Call his name" }] }
+    expect(computeVerseLayoutMetrics(ctx, square, short).verseFontSize).toBe(size * 2)
+  })
+
+  it("shrinks a hymn word wider than its box, at a fixed size too", () => {
+    const ctx = measuringContext()
+    const square = adaptThemeToScreen(structuredClone(BUILTIN_THEMES[1]), {
+      width: 1024,
+      height: 768,
+    })
+    const fixed = { ...square, song: { ...songDesignOf(square), autoFit: false } }
+    const word = "Hallelujahhallelujahhallelujah"
+    const verse = {
+      reference: "Hymn 1",
+      segments: [{ text: `Sing ${word}` }],
+      song: { kind: "verse", label: "Verse 1", title: "Sing", number: 1 },
+      textScale: 2,
+    }
+    for (const theme of [square, fixed]) {
+      const { song, textRect } = computeVerseLayoutMetrics(ctx, theme, verse)
+      expect(word.length * 0.5 * song!.fit!.size).toBeLessThanOrEqual(textRect.width + 0.5)
+    }
+  })
+
+  it("shrinks a fixed-size hymn that runs past the bottom of a square screen", () => {
+    const ctx = measuringContext()
+    const base = structuredClone(BUILTIN_THEMES[1])
+    const theme = {
+      ...base,
+      verseText: { ...base.verseText, fontSize: 68 },
+      song: { ...songDesignOf(base), autoFit: false },
+    }
+    // Lines that each fit across a wide screen and wrap on a square one.
+    const line = "Amazing grace how sweet the sound"
+    const verse = (lines: number) => ({
+      reference: "Hymn 1",
+      segments: [{ text: Array.from({ length: lines }, () => line).join("\n") }],
+      song: { kind: "verse", label: "Verse 1", title: "Sing", number: 1 },
+    })
+    const on = (width: number, height: number, lines = 7) =>
+      computeVerseLayoutMetrics(ctx, adaptThemeToScreen(theme, { width, height }), verse(lines))
+        .song!.fit!
+    const wide = on(1920, 1080)
+    expect(wide.overflow).toBe(false)
+    expect(wide.size).toBe(wide.layout)
+    // Square: the seven lines draw smaller rather than run off the screen.
+    const square = on(1080, 1080)
+    expect(square.overflow).toBe(false)
+    expect(square.size).toBeLessThan(square.layout)
+    expect(square.size).toBeGreaterThanOrEqual(SONG_MIN_PT)
+    // Too many for even the smallest size: it says so.
+    const long = on(1080, 1080, 60)
+    expect(long.overflow).toBe(true)
+    expect(long.size).toBe(SONG_MIN_PT)
+  })
+
+  it("draws a passage too long for its box at its smallest size, not its full one", () => {
+    const words = Array.from({ length: 4000 }, () => "word").join(" ")
+    const verse = { reference: "Esther 8:9", segments: [{ text: words }] }
+    const metrics = computeVerseLayoutMetrics(measuringContext(), theme, verse)
+    expect(metrics.verseOverflow).toBe(true)
+    expect(metrics.verseFontSize).toBeLessThan(size / 2)
+    const short = { reference: "John 11:35", segments: [{ text: "Jesus wept." }] }
+    expect(computeVerseLayoutMetrics(measuringContext(), theme, short).verseOverflow).toBe(false)
   })
 })

@@ -73,3 +73,19 @@ export async function inlineMedia<T>(value: T): Promise<T> {
   })
   return map.size === 0 ? value : replace(value, map)
 }
+
+/**
+ * Copy media library pictures, given their paths, into the deck picture store
+ * so a deck can carry them. Each answer is the ref, or null where Hark
+ * couldn't store that picture.
+ */
+export async function libraryPictures(paths: string[]): Promise<(string | null)[]> {
+  if (paths.length === 0) return []
+  const names = paths.map((p) => p.split(/[\\/]/).pop() ?? "")
+  try {
+    const refs = await invoke<(string | null)[]>("media_from_library", { names })
+    return names.map((_n, i) => (isMediaRef(refs[i]) ? refs[i] : null))
+  } catch {
+    return names.map(() => null)
+  }
+}

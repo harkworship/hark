@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react"
+import { useMemo, useRef, type ReactNode } from "react"
 import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { CountdownView } from "@/components/broadcast/countdown-view"
@@ -13,6 +13,7 @@ import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@
 import { playable } from "@/lib/playable"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
+import { adaptThemeToScreen, fitScreen, type ScreenSize } from "@/lib/screen-geometry"
 import { mountProgramVideo } from "@/engine/program-video"
 import { cn } from "@/lib/utils"
 
@@ -44,6 +45,8 @@ interface StagePreviewProps {
   foregroundKey?: string | null
   /** How many click builds are revealed on the live slide. Program monitor only. */
   buildStep?: number
+  /** Target projector dimensions. Reflows verses/songs and frames the box to match. */
+  screenSize?: ScreenSize
   className?: string
 }
 
@@ -53,6 +56,30 @@ interface StagePreviewProps {
  * `live-output-view` makes. The Program monitor also animates between frames
  * with {@link LayeredTransition}.
  */
+/** Operator monitors are silent: only the room window plays audio. */
+function muteTheme(theme: BroadcastTheme): BroadcastTheme {
+  const video = theme.background.video
+  if (!video || video.mute) return theme
+  return { ...theme, background: { ...theme.background, video: { ...video, mute: true } } }
+}
+
+function muteSlide(slide: Slide | null): Slide | null {
+  if (!slide) return null
+  const bgUnmuted = !!slide.background.video && !slide.background.video.mute
+  const elUnmuted = slide.elements.some((el) => el.type === "video" && !el.mute)
+  if (!bgUnmuted && !elUnmuted) return slide
+  return {
+    ...slide,
+    background:
+      bgUnmuted && slide.background.video
+        ? { ...slide.background, video: { ...slide.background.video, mute: true } }
+        : slide.background,
+    elements: elUnmuted
+      ? slide.elements.map((el) => (el.type === "video" && !el.mute ? { ...el, mute: true } : el))
+      : slide.elements,
+  }
+}
+
 export function StagePreview({
   theme,
   verse,
@@ -64,27 +91,33 @@ export function StagePreview({
   backgroundKey,
   foregroundKey,
   buildStep,
+  screenSize,
   className,
 }: StagePreviewProps) {
+  const silentTheme = useMemo(
+    () => adaptThemeToScreen(muteTheme(theme), screenSize),
+    [theme, screenSize],
+  )
+  const silentSlide = useMemo(() => muteSlide(slide), [slide])
+  const boxStyle = screenSize ? fitScreen(screenSize) : undefined
+  const frameClass = screenSize
+    ? "relative shrink-0 overflow-hidden rounded-md bg-black"
+    : "relative aspect-video w-full overflow-hidden rounded-md bg-black"
+
   // The Program monitor mirrors the live output's transitions.
   if (transition && backgroundKey) {
     const frame = stageFrame({
-      theme,
+      theme: silentTheme,
       verse,
       media,
-      slide,
+      slide: silentSlide,
       countdown,
       program,
       transition,
       buildStep,
     })
     return (
-      <div
-        className={cn(
-          "relative aspect-video w-full overflow-hidden rounded-md bg-black",
-          className,
-        )}
-      >
+      <div className={cn(frameClass, className)} style={boxStyle}>
         <LayeredTransition
           transition={transition}
           backgroundKey={backgroundKey}
@@ -99,16 +132,16 @@ export function StagePreview({
   // The Preview monitor and other static uses swap instantly.
   if (countdown) {
     return (
-      <div className={cn("aspect-video w-full overflow-hidden rounded-md bg-black", className)}>
-        <CountdownView countdown={countdown} theme={theme} className="h-full w-full" />
+      <div className={cn(frameClass, className)} style={boxStyle}>
+        <CountdownView countdown={countdown} theme={silentTheme} className="h-full w-full" />
       </div>
     )
   }
 
-  if (slide) {
+  if (silentSlide) {
     return (
-      <div className={cn("aspect-video w-full overflow-hidden rounded-md bg-black", className)}>
-        <ScaledSlideView slide={slide} />
+      <div className={cn(frameClass, className)} style={boxStyle}>
+        <ScaledSlideView slide={silentSlide} />
       </div>
     )
   }
@@ -116,10 +149,8 @@ export function StagePreview({
   if (media) {
     return (
       <div
-        className={cn(
-          "flex aspect-video w-full items-center justify-center overflow-hidden rounded-md bg-black",
-          className,
-        )}
+        className={cn(frameClass, "flex items-center justify-center", className)}
+        style={boxStyle}
       >
         {media.kind === "image" ? (
           <img
@@ -137,7 +168,11 @@ export function StagePreview({
     )
   }
 
-  return <CanvasVerse theme={theme} verse={verse} className={className} />
+  return (
+    <div className={cn(frameClass, className)} style={boxStyle}>
+      <CanvasVerse theme={silentTheme} verse={verse} className="h-full w-full rounded-none" />
+    </div>
+  )
 }
 
 /**

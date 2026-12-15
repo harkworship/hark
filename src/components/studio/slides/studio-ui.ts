@@ -51,6 +51,7 @@ export interface TemplatePreview {
 interface StudioUi {
   view: "canvas" | "grid"
   tab: LibraryTab
+  edgeGuide: boolean
   drawerOpen: boolean
   panel: SidePanel | null
   colourTarget: ColourTarget
@@ -86,6 +87,7 @@ interface StudioUi {
 const initial: StudioUi = {
   view: "canvas",
   tab: "templates",
+  edgeGuide: false,
   drawerOpen: true,
   panel: null,
   colourTarget: "text",

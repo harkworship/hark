@@ -10,6 +10,7 @@ import type {
   TextElement,
 } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
+import { reflowSlideElements } from "@/lib/screen-geometry"
 
 const id = () => crypto.randomUUID()
 
@@ -405,17 +406,25 @@ function fontOf(master: SlideMaster): string {
   return master.textDefaults.fontFamily ?? "Inter, sans-serif"
 }
 
-/** A template laid out with the deck's font and background. */
+const BASE_SIZE = { w: SLIDE_W, h: SLIDE_H }
+
+/** A template laid out with the deck's font, background and slide shape. */
 export function buildTemplate(
   t: SlideTemplate,
   master: SlideMaster,
+  size: { w: number; h: number } = BASE_SIZE,
 ): Pick<Slide, "background" | "elements"> {
-  return { background: structuredClone(master.background), elements: t.elements(fontOf(master)) }
+  const elements = reflowSlideElements(t.elements(fontOf(master)), BASE_SIZE, size)
+  return { background: structuredClone(master.background), elements }
 }
 
 /** A whole new slide from a template. */
-export function templateSlide(t: SlideTemplate, master: SlideMaster): Slide {
-  return { id: id(), ...buildTemplate(t, master) }
+export function templateSlide(
+  t: SlideTemplate,
+  master: SlideMaster,
+  size: { w: number; h: number } = BASE_SIZE,
+): Slide {
+  return { id: id(), ...buildTemplate(t, master, size) }
 }
 
 /** The fields of `d` that are set, for the listed keys only. */
@@ -531,8 +540,12 @@ export const TEXT_STYLES: TextStyle[] = [
   },
 ]
 
-export function textStyleEl(s: TextStyle, master: SlideMaster): TextElement {
-  return s.make(master.textDefaults)
+export function textStyleEl(
+  s: TextStyle,
+  master: SlideMaster,
+  size: { w: number; h: number } = BASE_SIZE,
+): TextElement {
+  return reflowSlideElements([s.make(master.textDefaults)], BASE_SIZE, size)[0] as TextElement
 }
 
 /** What a new body text box gets with no theme defaults set. */

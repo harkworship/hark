@@ -23,8 +23,10 @@ import {
   scheduleActions,
   useLiveOnAir,
   previewHasSlide,
+  programHasSlide,
 } from "@/stores"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { useSlideFit } from "@/hooks/use-slide-fit"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { songSlides } from "@/stores/schedule-store"
 import { keepFocus, pickFocus } from "@/engine/keymap"
@@ -60,19 +62,18 @@ export function SongsTab() {
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const onAir = useLiveOnAir()
   const shownMode = familySibling ? displayMode : "primary"
-  const liveSectionIndex =
+  const liveIsShown =
     onAir &&
     liveItem?.kind === "song" &&
     selectedSong &&
     liveItem.songId === selectedSong.id &&
     (liveItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
     (liveItem.displayMode ?? "primary") === shownMode
-      ? liveSlideIndex
-      : -1
 
   // The song's slides, built by the same function as the output with the same
   // inputs, so a click cues the slide it shows and the language modes agree.
   const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
+  const fit = useSlideFit()
 
   // "In preview" follows the Preview frame, so Clear preview takes it off.
   const cuedItem = useScheduleStore((s) => s.cuedItem)
@@ -84,9 +85,9 @@ export function SongsTab() {
       cuedItem.songId === selectedSong.id &&
       (cuedItem.hymnalSlug ?? "sda") === selectedSong.hymnalSlug &&
       (cuedItem.displayMode ?? "primary") === shownMode
-        ? slidesForItem(cuedItem, undefined, songTheme)[cuedIndex]
+        ? slidesForItem(cuedItem, undefined, songTheme, fit)[cuedIndex]
         : undefined,
-    [cuedItem, cuedIndex, selectedSong, shownMode, songTheme],
+    [cuedItem, cuedIndex, selectedSong, shownMode, songTheme, fit],
   )
   const previewSectionIndex = useBroadcastStore((s) => previewHasSlide(s, cuedSlide))
     ? cuedIndex
@@ -95,9 +96,15 @@ export function SongsTab() {
   const slides = useMemo(
     () =>
       selectedSong
-        ? songSlides(selectedSong, { displayMode, sibling: familySibling }, songTheme)
+        ? songSlides(selectedSong, { displayMode, sibling: familySibling }, songTheme, fit)
         : [],
-    [selectedSong, familySibling, displayMode, songTheme],
+    [selectedSong, familySibling, displayMode, songTheme, fit],
+  )
+  // The live cursor can sit on a slide the room hasn't seen, when the hymn was
+  // split again after it went up and its words now span two slides. The slide
+  // is only red while On screen holds its words.
+  const liveSectionIndex = useBroadcastStore((s) =>
+    liveIsShown && programHasSlide(s, slides[liveSlideIndex]) ? liveSlideIndex : -1,
   )
 
   // The wait before searching lives in songActions, not here, so a search

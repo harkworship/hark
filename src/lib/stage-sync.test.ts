@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn(() => Promise.resolve()) }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, convertFileSrc: (p: string) => p }))
@@ -9,11 +9,37 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
+const fonts = vi.hoisted(() => ({ generation: 0, wide: false, loaded: new Set<() => void>() }))
+// Hymn sections fit whole until a wider font loads, then go one line a slide.
+vi.mock("./measure-canvas", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./measure-canvas")>()),
+  fontGeneration: () => fonts.generation,
+  onFontsLoaded: (listener: () => void) => {
+    fonts.loaded.add(listener)
+    return () => {
+      fonts.loaded.delete(listener)
+    }
+  },
+  makeSongFits: () => (render: VerseRenderData) =>
+    !fonts.wide || render.segments.flatMap((g) => g.text.split("\n")).length <= 1,
+}))
 
+import { snapshot } from "@/engine/remote-snapshot"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { fetchChapter, forgetChapters } from "@/lib/chapters"
+import { songDesignOf } from "@/lib/song-style"
+import { oneLineScriptureTheme } from "@/test/scripture-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
-import type { Presentation, Slide } from "@/types"
+import {
+  nextChapterVerse,
+  scheduleActions,
+  startDeckFollow,
+  startSongFollow,
+  useScheduleStore,
+} from "@/stores/schedule-store"
+import type { Presentation, Slide, Song, Verse } from "@/types"
+import type { VerseRenderData } from "@/types/broadcast"
 import { initStageSync, type StageData } from "./stage-sync"
 
 const slide = (id: string): Slide => ({
@@ -45,6 +71,28 @@ function sent(): StageData[] {
 
 /** The stage data Hark last sent to the stage display. */
 const stage = (): StageData => sent()[sent().length - 1]
+
+const verse = (n: number, text: string): Verse => ({
+  id: n,
+  translation_id: 1,
+  book_number: 43,
+  book_name: "John",
+  book_abbreviation: "John",
+  chapter: 3,
+  verse: n,
+  text,
+})
+
+/** get_chapter answers with `chapter`, or fails when it is null. */
+function chapterReply(chapter: Verse[] | null) {
+  forgetChapters()
+  invokeMock.mockImplementation(((cmd: string) =>
+    cmd !== "get_chapter"
+      ? Promise.resolve()
+      : chapter
+        ? Promise.resolve(chapter)
+        : Promise.reject(new Error("database is locked"))) as () => Promise<void>)
+}
 
 beforeEach(() => {
   useBroadcastStore.getState().clearProgram()
@@ -102,5 +150,122 @@ describe("stage Next", () => {
     } finally {
       stop()
     }
+  })
+
+  it("sends a new Next when a font loads and splits the live hymn", async () => {
+    const base = BUILTIN_THEMES[1]
+    const theme = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
+    const song: Song = {
+      id: 7,
+      number: 7,
+      title: "Test Hymn",
+      collection: "SDA Hymnal",
+      hymnalSlug: "sda",
+      sections: [
+        { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b" },
+        { position: 1, label: "Refrain", kind: "refrain", text: "ref a\nref b" },
+      ],
+    }
+    initStageSync()
+    const stop = startSongFollow()
+    try {
+      scheduleActions.cueSong(song, 0)
+      scheduleActions.commitLive()
+      expect(stage().next).toEqual({ label: "Refrain", text: "ref a\nref b" })
+
+      fonts.wide = true
+      fonts.generation++
+      for (const listener of [...fonts.loaded]) listener()
+      await Promise.resolve()
+      // The room still sees all of Verse 1, so Next is the refrain's first line.
+      expect(stage().next).toEqual({ label: "Refrain a", text: "ref a" })
+    } finally {
+      stop()
+      fonts.wide = false
+      fonts.generation++
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("names the first page of the next verse, as Next airs it, after a single verse", async () => {
+    const chapter = [verse(16, "Start"), verse(17, "alpha beta gamma delta epsilon zeta eta theta")]
+    // A verse too long for one page of this theme splits in two.
+    const theme = oneLineScriptureTheme("narrow", 18)
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [theme], scriptureThemeId: theme.id })
+    invokeMock.mockImplementation(((cmd: string) =>
+      Promise.resolve(cmd === "get_chapter" ? chapter : undefined)) as () => Promise<void>)
+    forgetChapters()
+    try {
+      useScheduleStore.getState().addScripture([chapter[0]], "John 3:16")
+      useScheduleStore.getState().addPresentation(deck("after", ["x1"]))
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      initStageSync()
+      // The Slides piece has the chapter open.
+      await fetchChapter(1, 43, 3)
+      // Next reads on through the chapter, never to the deck after it.
+      const named = stage().next?.text
+      const phone = snapshot().next
+      scheduleActions.nextSlide()
+      const aired = useBroadcastStore.getState().program?.segments.map((x) => x.text)
+      expect(aired).toHaveLength(1)
+      expect(chapter[1].text.startsWith(aired![0])).toBe(true)
+      expect(aired![0]).not.toBe(chapter[1].text)
+      expect(named).toBe(aired![0])
+      expect(phone).toMatchObject({ title: "John 3:17", text: aired![0] })
+    } finally {
+      invokeMock.mockImplementation(() => Promise.resolve())
+      forgetChapters()
+      useBroadcastStore.setState({
+        themes: before.themes,
+        scriptureThemeId: before.scriptureThemeId,
+      })
+    }
+  })
+
+  describe("after a single verse", () => {
+    const chapter = [verse(16, "Start"), verse(17, "End")]
+    beforeEach(() => {
+      useScheduleStore.getState().addScripture([chapter[0]], "John 3:16")
+      useScheduleStore.getState().addPresentation(deck("after", ["x1"]))
+    })
+    afterEach(() => {
+      invokeMock.mockImplementation(() => Promise.resolve())
+      forgetChapters()
+    })
+
+    it("names the row after the verse once Next has stepped to the chapter's last verse", async () => {
+      chapterReply(chapter)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      initStageSync()
+      await fetchChapter(1, 43, 3)
+      scheduleActions.nextSlide()
+      expect(useBroadcastStore.getState().program?.segments.map((x) => x.text)).toEqual(["End"])
+      // Only the booth's Show reaches the deck, so the phone names nothing.
+      expect(stage().next).toEqual({ label: "Slide 1", text: "" })
+      expect(snapshot().next).toBeNull()
+    })
+
+    it("stops waiting for a chapter that fails to load, and asks for it once", async () => {
+      chapterReply(null)
+      const calls = invokeMock.mock.calls as unknown as [string][]
+      const asked = () => calls.filter(([cmd]) => cmd === "get_chapter")
+      const before = asked().length
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      initStageSync()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(stage().next).toEqual({ label: "Slide 1", text: "" })
+      expect(asked().length - before).toBe(1)
+    })
+
+    it("builds the next verse once, however often it is asked for", async () => {
+      chapterReply(chapter)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      await fetchChapter(1, 43, 3)
+      const live = useScheduleStore.getState().liveItem!
+      expect(nextChapterVerse(live)).toBe(nextChapterVerse(live))
+    })
   })
 })

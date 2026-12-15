@@ -5,7 +5,8 @@ import type { Readability } from "@/lib/readability"
 import { isChorusSlide, type SongFit } from "@/lib/song-style"
 import { SAMPLES, type Sample } from "./samples"
 import { SAMPLE_HYMN, firstSlide, hymnSlides } from "./hymn"
-import { songSlideRules } from "@/lib/song-slides"
+import { isNonWide, stageResolution, type ScreenSize } from "@/lib/screen-geometry"
+import { useOutputStore } from "@/stores/output-store"
 
 export type ThemeTab = "looks" | "layouts" | "sections" | "text" | "background" | "brand" | "layers"
 
@@ -91,6 +92,8 @@ interface ThemeStudioUi {
   /** Where the Before and After split sits, 0 to 1 across the slide. */
   compareAt: number
   edgeGuide: boolean
+  /** Preview screen shape override in the Studio. Null follows the Main screen. */
+  previewShape: ScreenSize | null
   /** Zoom as a factor of the design size. Null fits the slide to the stage. */
   zoom: number | null
   fitScale: number
@@ -136,6 +139,7 @@ const initial: ThemeStudioUi = {
   compare: false,
   compareAt: 0.4,
   edgeGuide: true,
+  previewShape: null,
   zoom: null,
   fitScale: 0.5,
   savedDraft: null,
@@ -151,6 +155,18 @@ const initial: ThemeStudioUi = {
   recentFonts: [],
   uploads: [],
   brandApplied: false,
+}
+
+/**
+ * The screen the stage draws for: the shape picked to preview, or else the
+ * main screen when it isn't widescreen. Undefined is a 16:9 screen.
+ */
+export function previewSize(
+  shape: ScreenSize | null = useThemeUi.getState().previewShape,
+): ScreenSize | undefined {
+  if (shape) return shape
+  const monitor = useOutputStore.getState().monitor?.size
+  return isNonWide(monitor) ? stageResolution(monitor) : undefined
 }
 
 /** Theme Studio view state. Nothing here is saved with the theme. */
@@ -179,7 +195,9 @@ export const themeUi = {
               song: SAMPLE_HYMN,
             }
     // A hymn's slides follow the theme's slide settings: a title slide and split sections.
-    const samples = hymn ? hymnSlides(hymn.song, hymn.sample, songSlideRules(savedDraft)) : SAMPLES
+    const samples = hymn
+      ? hymnSlides(hymn.song, hymn.sample, savedDraft, previewSize(null))
+      : SAMPLES
     useThemeUi.setState({
       ...initial,
       mode,

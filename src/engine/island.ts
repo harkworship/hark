@@ -64,6 +64,14 @@ export interface Notice {
    * this on, so they come back.
    */
   requeue?: boolean
+  /**
+   * A bar under the words, for work with a known size. A number from 0 to 1
+   * fills it. Null hides it while the size isn't known yet. Only a busy
+   * notice shows it.
+   */
+  progress?: number | null
+  /** An error that keeps its words plain and shows only the icon in amber. */
+  amberIcon?: boolean
 }
 
 /** A standing problem that stays until it is fixed, such as a lost mic. */
@@ -494,6 +502,7 @@ export const island = {
     const id = notice.id ?? `notice-${++noticeCount}`
     const next: Notice = { ...notice, id }
     waiting = waiting.filter((n) => n.id !== id)
+    const place = busy.findIndex((n) => n.id === id)
     let errors = forget(id)
     if (next.tone === "error") {
       // The same error again, a speech provider retrying say, moves up instead of piling on.
@@ -502,7 +511,13 @@ export const island = {
       // A retrying error is read once while it is up, not on every retry.
       showNotice({ errors: [next, ...errors], alarm: spoken(next) })
     } else if (next.tone === "busy") {
-      busy = [...busy, next]
+      // An update of work already running keeps its place in the line.
+      busy = place === -1 ? [...busy, next] : [...busy.slice(0, place), next, ...busy.slice(place)]
+      // Progress ticks come often and are not read out again.
+      if (next.quiet) {
+        showNotice({ errors })
+        return id
+      }
       saidBy = { id, words: spoken(next) }
       showNotice({ errors, ...speak("said", saidBy.words, saying(id)) })
     } else {

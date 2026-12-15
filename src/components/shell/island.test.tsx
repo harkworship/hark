@@ -875,6 +875,50 @@ describe("Island", () => {
     expect(alerts().map((a) => a.textContent)).toEqual(["Could not saveDisk full", "Saved"])
   })
 
+  it("shows a job's bar in Glacier with its numbers, and a failed one with an amber icon and plain words", () => {
+    act(() => {
+      island.notify({
+        id: "job",
+        tone: "busy",
+        title: "Hark Builder is making Easter",
+        detail: "Planning the slides, 3 of 8",
+        progress: 0.4,
+        action: { label: "Cancel", run: vi.fn() },
+      })
+    })
+    const bar = page().querySelector('[role="progressbar"]')!
+    expect(bar.getAttribute("aria-valuenow")).toBe("40")
+    expect(bar.firstElementChild?.className).toContain("bg-action")
+    expect(button("Cancel")).toBeTruthy()
+
+    act(() => {
+      island.notify({
+        id: "job",
+        tone: "busy",
+        title: "Hark Builder is making Easter",
+        detail: "Reading your notes",
+        progress: null,
+      })
+    })
+    expect(page().querySelector('[role="progressbar"]')).toBeNull()
+
+    act(() => {
+      island.notify({
+        id: "job",
+        tone: "error",
+        title: "Hark Builder couldn't make Easter",
+        detail: "Check the internet connection and try again.",
+        amberIcon: true,
+        action: { label: "Try again", run: vi.fn() },
+      })
+    })
+    expect(page().querySelector('[role="progressbar"]')).toBeNull()
+    const line = page().querySelector('[data-slot="notice"]')!
+    expect(line.querySelector("svg")?.getAttribute("class")).toContain("text-warning")
+    expect(line.querySelector("p")?.className).not.toContain("text-warning")
+    expect(button("Try again")).toBeTruthy()
+  })
+
   it("sits on the body before the app, under a dialog's dim", () => {
     const section = page().querySelector('[data-slot="island"]')!
     const portal = section.parentElement!

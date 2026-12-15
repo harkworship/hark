@@ -5,7 +5,11 @@
  */
 import type { Song } from "@/types"
 import { isChorusKind } from "@/lib/song-style"
-import { buildSongSlides, PLAIN_RULES, type SongSlideRules } from "@/lib/song-slides"
+import type { BroadcastTheme } from "@/types/broadcast"
+import { buildSongSlides, songSlideRules } from "@/lib/song-slides"
+import { makeSongFits } from "@/lib/measure-canvas"
+import { adaptThemeToScreen, type ScreenSize } from "@/lib/screen-geometry"
+import { useSettingsStore } from "@/stores/settings-store"
 import type { Sample } from "./samples"
 
 /** "When We All Get to Heaven", Eliza E. Hewitt, 1898. Public domain. */
@@ -53,13 +57,17 @@ const SAMPLE_CREDIT = "Words: Eliza E. Hewitt · Public domain"
 
 /**
  * One sample per slide, in the order the output shows them, built by the
- * same function as the output with the theme's slide rules. The sample hymn
- * carries its words credit; hymnal songs have none to show.
+ * same function as the output with the theme's slide rules. A section too
+ * long to read on a screen of `size` splits as it would on that screen, with
+ * Keep words large as Settings has it. The sample hymn carries its words
+ * credit; hymnal songs have none to show.
  */
 export function hymnSlides(
   song: Song,
   sample = false,
-  rules: SongSlideRules = PLAIN_RULES,
+  theme?: BroadcastTheme | null,
+  size?: ScreenSize,
+  large = useSettingsStore.getState().keepWordsLarge,
 ): Sample[] {
   const slides = buildSongSlides(
     {
@@ -68,7 +76,8 @@ export function hymnSlides(
       id: `${song.hymnalSlug}:${song.id}`,
       credit: sample ? SAMPLE_CREDIT : undefined,
     },
-    rules,
+    songSlideRules(theme),
+    theme ? makeSongFits(adaptThemeToScreen(theme, size), large) : undefined,
   )
   return slides.map((slide, i) => ({
     id: slide.id,

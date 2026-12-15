@@ -68,6 +68,14 @@ export interface VerseRenderData {
    * choruses apart from verses and to draw the hymn's title line.
    */
   song?: SongSlideInfo
+  /**
+   * How big the words draw, as a share of the theme's verse size. It carries
+   * the Word size setting, and on each part of a verse too long for one slide
+   * the size the parts were cut at, so every part keeps the lines it was cut
+   * with. The renderer starts at this size and still shrinks words that don't
+   * fit. Absent means the theme's own size.
+   */
+  textScale?: number
 }
 
 /** What a hymn slide is, so the output can style it the way the Song designer shows. */

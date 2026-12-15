@@ -32,7 +32,7 @@ import { songActions } from "@/hooks/use-songs"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
-import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { scheduleActions, startSongFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
 import type { Song } from "@/types"
 import { SongsTab } from "./songs-tab"
@@ -271,6 +271,43 @@ describe("songs tab", () => {
       expect(stanza("Refrain").textContent).toContain("In preview")
       expect(stanza("Verse 1").textContent).not.toContain("In preview")
     } finally {
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
+  it("marks no part Live when the room sees a whole refrain the theme has since split", async () => {
+    const LONG: Song = {
+      ...SONG,
+      sections: [SONG.sections[0], { ...SONG.sections[1], text: "ref a\nref b" }],
+    }
+    const base = BUILTIN_THEMES[1]
+    const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    useBroadcastStore.setState({ themes: [plain], songThemeId: plain.id })
+    useSongStore.setState({ selectedSong: LONG, familySibling: null })
+    const stop = startSongFollow()
+    try {
+      await act(async () => root.render(<SongsTab />))
+      const stanza = (label: string) =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label))!
+      await act(async () => {
+        scheduleActions.cueSong(LONG, 1)
+        scheduleActions.commitLive()
+      })
+      expect(stanza("Refrain").textContent).toContain("Live")
+
+      // One line a slide. The cursor sits on the refrain's first line, but the
+      // room still sees both lines, so neither part is marked Live.
+      await act(async () =>
+        useBroadcastStore.setState({
+          themes: [{ ...plain, song: { ...plain.song, linesPerSlide: 1 } }],
+        }),
+      )
+      expect(stanza("Refrain a").textContent).not.toContain("Live")
+      expect(stanza("Refrain b").textContent).not.toContain("Live")
+      expect(stanza("Refrain a").className).not.toContain("border-live")
+    } finally {
+      stop()
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })

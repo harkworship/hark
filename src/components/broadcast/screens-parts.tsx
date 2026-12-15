@@ -4,6 +4,17 @@ import { CastIcon, MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { Monitor, OnAirTag } from "@/components/ui/monitor"
 import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
+import { EdgeGuide } from "@/components/ui/edge-guide"
+import { Button } from "@/components/ui/button"
+import {
+  fitScreen,
+  isNonWide,
+  SCREEN_SHAPES,
+  screenShape,
+  screenSize,
+  type ScreenSize,
+} from "@/lib/screen-geometry"
+import { StageLayout } from "./stage-layout"
 import {
   Select,
   SelectContent,
@@ -57,7 +68,7 @@ export function DisplayPicker({
       : missing
         ? `${missing} not found`
         : index >= 0
-          ? `${displayName(monitors[index], index, monitors.length)} · ${monitors[index].size.width} × ${monitors[index].size.height}`
+          ? `${displayName(monitors[index], index, monitors.length)} · ${screenSize(monitors[index].size)}`
           : "Choose a display"
   const trouble = monitors.length === 0 || !!missing
   return (
@@ -75,10 +86,8 @@ export function DisplayPicker({
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span>{displayName(m, i, monitors.length)}</span>
-              <span className="text-text-3 tabular-nums">
-                {m.size.width}&times;{m.size.height}
-              </span>
+              <span title={m.name ?? undefined}>{displayName(m, i, monitors.length)}</span>
+              <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
         ))}
@@ -93,7 +102,7 @@ export function DisplayPicker({
 }
 
 /** The picture a monitor shows: the live frame the Program piece shows. */
-function LivePicture() {
+function LivePicture({ size }: { size?: ScreenSize }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -105,7 +114,8 @@ function LivePicture() {
   const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   return (
     <StagePreview
-      className={STAGE_FIT}
+      className="size-full rounded-none"
+      screenSize={size}
       theme={theme}
       verse={program}
       media={programMedia}
@@ -174,16 +184,41 @@ function Cover({
   )
 }
 
+/** A screen's picture at the shape of its display, outlined when it is not wide. */
+function ScreenFrame({
+  size,
+  outlined = isNonWide(size),
+  children,
+}: {
+  size?: ScreenSize
+  outlined?: boolean
+  children: ReactNode
+}) {
+  return (
+    <div
+      className={cn(
+        "[container-type:size] relative flex shrink-0 items-center justify-center overflow-hidden bg-black",
+        outlined && "ring-1 ring-white/25",
+      )}
+      style={fitScreen(size)}
+    >
+      {children}
+    </div>
+  )
+}
+
 /**
  * The Main screen: what the room sees, ringed red while it is on air and
  * amber while its display is lost. A thumbnail drops the tag and the words.
  */
 export function MainPreview({
   open,
+  size,
   waitingFor = null,
   thumb = false,
 }: {
   open: boolean
+  size?: ScreenSize
   /** The name of the lost display, while Main waits for it. */
   waitingFor?: string | null
   thumb?: boolean
@@ -208,7 +243,9 @@ export function MainPreview({
       }
       className={SHRINK}
     >
-      <LivePicture />
+      <ScreenFrame size={size}>
+        <LivePicture size={size} />
+      </ScreenFrame>
       {open && !onAir && (
         <Cover icon={MonitorIcon} thumb={thumb}>
           Nothing on screen
@@ -311,7 +348,15 @@ function useClock() {
 }
 
 /** The stage view: Now, the clock, the live words, the message and Next. */
-export function StagePicture({ open, thumb = false }: { open: boolean; thumb?: boolean }) {
+export function StagePicture({
+  open,
+  size,
+  thumb = false,
+}: {
+  open: boolean
+  size?: ScreenSize
+  thumb?: boolean
+}) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -331,28 +376,9 @@ export function StagePicture({ open, thumb = false }: { open: boolean; thumb?: b
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>
-      {/* Sizes follow the width, capped by the height for the short monitor of a
-          short window, so the words never run into Next. */}
-      <div className="absolute inset-0 flex flex-col justify-between gap-1 px-[5cqw] py-[min(4cqw,7cqh)] text-left text-white">
-        <div className="flex items-baseline justify-between text-[min(4.2cqw,8cqh)] font-semibold">
-          <span>Now</span>
-          <span className="tabular-nums">{clock}</span>
-        </div>
-        <div className="flex min-h-0 flex-col gap-[min(2cqw,3cqh)] overflow-hidden">
-          <p className="line-clamp-3 font-display text-[min(6.4cqw,12cqh)] leading-[1.1] font-medium">
-            {current.text || <span className="text-white/50">Nothing on screen</span>}
-          </p>
-          {message && (
-            <p className="w-fit max-w-full truncate rounded-sm bg-white/15 px-[2.4cqw] py-[1cqw] text-[min(4.2cqw,8cqh)]">
-              {message}
-            </p>
-          )}
-        </div>
-        <p className="shrink-0 truncate text-[min(4.2cqw,8cqh)] font-semibold">
-          Next{"  "}
-          <span className="font-normal text-white/70">{next ? next.label : "End of plan"}</span>
-        </p>
-      </div>
+      <ScreenFrame size={size}>
+        <StageLayout current={current} clock={clock} next={next} message={message} />
+      </ScreenFrame>
       {!open && (
         <Cover icon={MonitorIcon} thumb={thumb}>
           Off
@@ -388,5 +414,70 @@ export function StatusDot({
         selected && dot === "on" ? "bg-sel-text" : DOT[dot],
       )}
     />
+  )
+}
+
+/** Try a shape against Preview without changing the display choice or Program. */
+export function FitPreview({ display }: { display?: ScreenSize }) {
+  const [shape, setShape] = useState<string | null>(null)
+  const selected = shape ?? (display ? "Display" : "16:9")
+  const size = SCREEN_SHAPES.find((s) => s.label === selected)?.size ?? display
+  const theme = useBroadcastStore((s) =>
+    pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.previewKind),
+  )
+  const verse = useBroadcastStore((s) => s.preview)
+  const slide = useBroadcastStore((s) => s.previewSlide)
+  const media = useBroadcastStore((s) => s.previewMedia)
+  const activeShape = size ? screenShape(size) : "16:9"
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-semibold">Main screen fit</h3>
+          {selected === "Display" && display && (
+            <p className="text-xs text-text-2 tabular-nums">{screenSize(display)}</p>
+          )}
+        </div>
+        <div role="group" aria-label="Try a display shape" className="flex gap-1">
+          {["Display", ...SCREEN_SHAPES.map((s) => s.label)].map((label) => (
+            <Button
+              key={label}
+              size="sm"
+              variant="ghost"
+              className="h-9 aria-pressed:bg-chalk aria-pressed:text-ink"
+              disabled={label === "Display" && !display}
+              aria-pressed={label === selected}
+              onClick={() => setShape(label)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="[container-type:size] flex h-[min(38vh,320px)] items-center justify-center rounded-md bg-inset p-2">
+        <ScreenFrame size={size} outlined>
+          {verse || media || slide ? (
+            <StagePreview
+              className="size-full rounded-none"
+              screenSize={size}
+              theme={theme}
+              verse={verse}
+              media={media}
+              slide={slide}
+            />
+          ) : (
+            <div className="absolute inset-0 grid place-items-center bg-action/15 font-semibold text-action">
+              {activeShape} screen
+            </div>
+          )}
+          <EdgeGuide />
+        </ScreenFrame>
+      </div>
+      <p className="text-compact text-text-2">
+        {verse || slide || media ? "Showing Preview." : "Put an item in Preview to check its fit."}{" "}
+        The dashed line marks a 5% safe margin. Trying a shape here leaves the room unchanged.
+      </p>
+    </>
   )
 }

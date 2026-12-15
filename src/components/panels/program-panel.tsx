@@ -17,9 +17,11 @@ import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { feedCarries, isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
+import { isNonWide } from "@/lib/screen-geometry"
 import { totalClickSteps } from "@/lib/element-builds"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
+import { useSlideFit } from "@/hooks/use-slide-fit"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
@@ -46,6 +48,7 @@ export function ProgramPanel() {
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   const liveItem = useScheduleStore((s) => s.liveItem)
+  const fit = useSlideFit()
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   // A live slide the deck no longer shows leaves a gap. The counter then names
   // no place, since the cursor is not on air.
@@ -56,6 +59,7 @@ export function ProgramPanel() {
           liveItem,
           undefined,
           themes.find((t) => t.id === songThemeId),
+          fit,
         ).length
       : liveItem?.kind === "presentation"
         ? visibleSlides(liveItem.slides).length
@@ -72,6 +76,8 @@ export function ProgramPanel() {
     useNdiFeeds((s) => s.audience.on || s.audience.unknown) &&
     feedCarries({ program, programMedia, programSlide, programCountdown })
   const reachesRoom = outputOpen || feedOn
+  const monitorSize = useOutputStore((s) => s.monitor?.size)
+  const screenSize = isNonWide(monitorSize) ? monitorSize : undefined
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
   const retained = useOutputStore(roomShowsRetained) && !onAir
@@ -109,7 +115,8 @@ export function ProgramPanel() {
           tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
         >
           <StagePreview
-            className={STAGE_FIT}
+            className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
+            screenSize={screenSize}
             theme={activeTheme}
             verse={program}
             media={programMedia}

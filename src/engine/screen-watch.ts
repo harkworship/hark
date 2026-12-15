@@ -352,7 +352,8 @@ function misplaced(placed: Placement, expected: Display | undefined): string | n
   }
   if (!placed.on) return "Hark couldn't confirm which display the window is on."
   if (!sameDisplay(placed.on, placed.display)) {
-    return `The window is still on ${displayLabel(placed.on.name, "another display")}.`
+    const { name, size } = placed.on
+    return `The window is still on ${displayLabel(name, "the display")} (${size.width}×${size.height}). Check your display settings and try again.`
   }
   return null
 }

@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod bible;
 pub mod broadcast;
+pub mod claude;
 pub mod decks;
 pub mod detection;
 pub mod display_names;

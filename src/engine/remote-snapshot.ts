@@ -1,5 +1,4 @@
-import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
-import { fetchChapter } from "@/lib/chapters"
+import { computeNextTarget, useStageStore, wordsOf } from "@/lib/stage-sync"
 import {
   currentProgramRevision,
   isHeld,
@@ -7,7 +6,7 @@ import {
   pickThemeForKind,
   useBroadcastStore,
 } from "@/stores/broadcast-store"
-import { chapterOf, itemSlides, singleVerse, useScheduleStore } from "@/stores/schedule-store"
+import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
@@ -190,8 +189,6 @@ function onScreenFrame(b: BroadcastNow): Frame | null {
   return null
 }
 
-const joinSegments = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
-
 function slideText(slide: Slide): string {
   return slide.elements.flatMap((e) => (e.type === "text" && e.text ? [e.text] : [])).join("   ")
 }
@@ -230,7 +227,7 @@ function itemOf(f: Frame, sched: ScheduleItem | null, index: number): RemoteItem
     const song = f.verse.song
     kind = song ? (song.number !== null ? "hymn" : "song") : "verse"
     title = song ? song.title : f.verse.reference
-    text = orNull(joinSegments(f.verse.segments))
+    text = orNull(wordsOf(f.verse))
   } else {
     return null
   }
@@ -267,42 +264,19 @@ function titleOf(item: ScheduleItem): string {
 /**
  * What the phone's Next would put up. Next stays inside the item on screen,
  * so the next schedule row is not shown here: only the booth's Show reaches
- * it. A single verse steps on through its chapter. Until that has loaded
+ * it. A single verse reads on through its chapter. Until that has loaded
  * there is none, and the remote sends the status again once it has.
  */
 function nextItem(): RemoteItem | null {
-  const live = useScheduleStore.getState().liveItem
   const t = computeNextTarget()
-  if (!live || !t || t.item.id !== live.id) return nextVerse(live)
+  if (!t?.reached) return null
   const kind = kindOf(t.item)
-  const text = t.slide.slide ? slideText(t.slide.slide) : joinSegments(t.slide.render.segments)
+  const text = t.slide.slide ? slideText(t.slide.slide) : wordsOf(t.slide.render)
   return {
     kind,
     title: trim(titleOf(t.item)),
     text: kind === "media" ? null : orNull(text),
     ...placed(kind, t.item, t.index),
-  }
-}
-
-function nextVerse(item: ScheduleItem | null): RemoteItem | null {
-  const verse = singleVerse(item)
-  if (!verse || item?.kind !== "scripture") return null
-  const chapter = chapterOf(verse)
-  if (!chapter) {
-    // The phone would otherwise say this is the last slide while Next reads on.
-    fetchChapter(verse.translation_id, verse.book_number, verse.chapter).catch(() => {})
-    return null
-  }
-  const at = chapter.findIndex((v) => v.verse === verse.verse)
-  const after = at === -1 ? undefined : chapter[at + 1]
-  if (!after) return null
-  const book = /^(.*\S)\s+\d+:\d+/.exec(item.reference)?.[1] ?? after.book_name
-  return {
-    kind: "verse",
-    title: `${book} ${after.chapter}:${after.verse}`,
-    text: orNull(after.text),
-    slide_index: null,
-    slide_count: null,
   }
 }
 

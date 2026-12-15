@@ -250,4 +250,25 @@ describe("a long point on the room screen", () => {
       expect(textOf(withSize(undefined, sentence(1)).slides[0]!).fontSize).toBe(52)
     })
   })
+
+  it("fits summary slides proportionally inside a square 1080×1080 projector", () => {
+    const long = Array.from({ length: 10 }, (_, i) => sentence(i + 1)).join(" ")
+    const deck = summaryToPresentation(
+      PRESENTATION_ID,
+      [long],
+      ["a"],
+      baseMaster(),
+      NOW,
+      DATE_LABEL,
+      { w: 1080, h: 1080 },
+    )
+    expect(deck.size).toEqual({ w: 1080, h: 1080 })
+    expect(deck.slides.length).toBeGreaterThan(1)
+    for (const slide of deck.slides) {
+      const t = textOf(slide)
+      expect(t.x).toBeGreaterThan(0)
+      expect(t.x + t.w).toBeLessThan(1080)
+      expect(t.y + t.h).toBeLessThan(1080)
+    }
+  })
 })

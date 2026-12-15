@@ -5,7 +5,9 @@ import { formatForPath, SUMMARY_FILTERS, summaryFile, summaryFileName } from "@/
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { saveSermonReload, takeSermonReload } from "@/lib/sermon-reload"
 import { summaryToPresentation } from "@/lib/summary-presentation"
+import { stageResolution } from "@/lib/screen-geometry"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
+import { useOutputStore } from "@/stores/output-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import {
   capTranscript,
@@ -477,6 +479,7 @@ export const sermon = {
       : null
     const master = theme ? structuredClone(theme.master) : defaultMaster()
 
+    const target = stageResolution(useOutputStore.getState().monitor?.size)
     const deck = summaryToPresentation(
       s.presentationId,
       s.paragraphs,
@@ -484,11 +487,12 @@ export const sermon = {
       master,
       Date.now(),
       new Date().toLocaleDateString(),
+      { w: target.width, h: target.height },
     )
     usePresentationStore.getState().upsert(deck)
 
     const schedule = useScheduleStore.getState()
-    if (!schedule.updatePresentationItem(deck.id, deck.slides, deck.title)) {
+    if (!schedule.updatePresentationItem(deck.id, deck.slides, deck.title, false, deck.size)) {
       schedule.addPresentation(deck)
     }
 

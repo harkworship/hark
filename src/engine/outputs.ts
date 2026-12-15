@@ -178,7 +178,8 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   else {
     setOpen(screen, true, placed?.display ?? null, {
       chosen: placed?.chosen ?? true,
-      unconfirmed: false,
+      unconfirmed:
+        confirm && !!placed?.display && !(placed.on && sameDisplay(placed.on, placed.display)),
     })
   }
   return placed ?? null

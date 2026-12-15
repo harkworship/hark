@@ -1,4 +1,4 @@
-import { useCallback, useState, type KeyboardEvent } from "react"
+import { useCallback, useRef, useState, type KeyboardEvent } from "react"
 import { outputs } from "@/engine"
 import { island, useIsland } from "@/engine/island"
 import { identifyScreens, useIdentify } from "@/engine/identify"
@@ -24,6 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import type { Display, Screen } from "@/lib/screens"
+import { screenFitNote } from "@/lib/screen-geometry"
 import { useBroadcastStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -32,6 +33,7 @@ import { TYPE_OPTIONS, transitionLabel } from "@/lib/transition"
 import { MainOffAsk } from "@/components/broadcast/main-off-ask"
 import {
   DisplayPicker,
+  FitPreview,
   MainPreview,
   NdiPreview,
   ScreenThumb,
@@ -54,6 +56,7 @@ import {
   InfoIcon,
   MonitorIcon,
   PaletteIcon,
+  ScanIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
@@ -146,12 +149,14 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
   const feed = useNdiFeeds((s) => s.audience)
   const left = useIdentify((s) => s.left)
 
+  const scan = useRef(0)
   const fetchMonitors = useCallback(async () => {
+    const request = ++scan.current
     try {
       const [list] = await Promise.all([availableMonitors(), loadDisplayLabels()])
-      setMonitors(list)
+      if (request === scan.current) setMonitors(list)
     } catch {
-      setMonitors([])
+      if (request === scan.current) setMonitors([])
     }
   }, [])
   const lookAgain = useCallback(() => {
@@ -160,14 +165,12 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
   }, [fetchMonitors])
 
   /**
-   * The picker's value: the chosen display's key in the list, or none while it
-   * is lost or not in the list. A display with a name of its own that moved
-   * or changed size is still found, as Show finds it. Settings saved before
-   * the display was kept have only an index, so that is read against the list.
+   * Match the saved display as Show does. Older settings only have an index.
+   * Never let a new display take the place of a lost one.
    */
-  const keyAt = (display: Display | null, index: number, lostName: string | null) => {
+  const displayAt = (display: Display | null, index: number, lostName: string | null) => {
     const m = monitors[display ? matchDisplay(monitors, display) : index]
-    return !lostName && m ? displayKey(m) : ""
+    return lostName ? undefined : m
   }
   /** The name to show as not found: the island's lost one, or a choice that left. */
   const missing = (display: Display | null, lostName: string | null) =>
@@ -249,18 +252,22 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
   const single = monitors.length === 1
   const { problems } = screenSummary(rows)
   const current = row(selected)
+  const mainDisplay = displayAt(monitor, monitorIndex, liveLost)
+  const stageDisplay = displayAt(stageMonitor, stageMonitorIndex, stageLost)
 
   const display = (screen: "main" | "stage") => {
     const isMain = screen === "main"
     const lostName = isMain ? liveLost : stageLost
     const chosen = isMain ? monitor : stageMonitor
+    const at = isMain ? mainDisplay : stageDisplay
+    const fit = isMain ? screenFitNote(at?.size) : null
     return (
       <div className="flex flex-col gap-2">
         <FieldLabel htmlFor={`screens-display-${screen}`}>Display</FieldLabel>
         <DisplayPicker
           screen={isMain ? "Main screen" : "Stage screen"}
           monitors={monitors}
-          value={keyAt(chosen, isMain ? monitorIndex : stageMonitorIndex, lostName)}
+          value={at ? displayKey(at) : ""}
           missing={missing(chosen, lostName)}
           onPick={(key) => pick(isMain ? "live" : "stage", key)}
           onLookAgain={lookAgain}
@@ -271,6 +278,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
             when it returns.
           </p>
         )}
+        {fit && <p className="text-compact text-text-2">{fit}</p>}
         {single && (
           <div className="flex items-start gap-2 rounded-md bg-inset p-3">
             <InfoIcon className="mt-0.5 size-4 shrink-0 text-text-2" aria-hidden />
@@ -295,6 +303,20 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
           Choose what each screen or stream shows and where.
           {problems > 0 ? " A screen needs attention." : ""}
         </DialogDescription>
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="secondary" className="h-9">
+              <ScanIcon /> Guides
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            aria-label="Main screen guides"
+            className="w-[520px] max-w-[90vw]"
+          >
+            <FitPreview display={mainDisplay?.size} />
+          </PopoverContent>
+        </Popover>
         <DialogClose asChild>
           <Button variant="outline" size="icon" className="short:size-9">
             <XIcon />
@@ -384,9 +406,9 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
           <div className="flex min-h-0 flex-1 gap-6">
             <div className="flex min-w-0 flex-1 flex-col justify-center">
               {selected === "main" ? (
-                <MainPreview open={outputOpen} waitingFor={liveLost} />
+                <MainPreview open={outputOpen} size={mainDisplay?.size} waitingFor={liveLost} />
               ) : selected === "stage" ? (
-                <StagePicture open={stageOpen} />
+                <StagePicture open={stageOpen} size={stageDisplay?.size} />
               ) : (
                 <NdiPreview
                   sending={feed.on}

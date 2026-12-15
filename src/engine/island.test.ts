@@ -387,6 +387,40 @@ describe("notices", () => {
     expect(island.get().notice?.title).toBe("Imported")
   })
 
+  it("updates a busy notice in place, keeping its place and its bar, and reads out only what isn't quiet", () => {
+    island.notify({
+      id: "job",
+      tone: "busy",
+      title: "Making Easter",
+      detail: "Planning",
+      progress: null,
+    })
+    const other = island.notify({ tone: "busy", title: "Importing" })
+    expect(island.get().notice?.id).toBe(other)
+    const said = island.get().said
+
+    island.notify({
+      id: "job",
+      tone: "busy",
+      title: "Making Easter",
+      detail: "Planning, 3 of 8",
+      progress: 0.4,
+      quiet: true,
+    })
+    // Still behind the newer one, and nothing new was read out.
+    expect(island.get().notice?.id).toBe(other)
+    expect(island.get().said).toBe(said)
+    island.clearNotice(other)
+    expect(island.get().notice).toMatchObject({
+      id: "job",
+      detail: "Planning, 3 of 8",
+      progress: 0.4,
+    })
+
+    island.notify({ id: "job", tone: "busy", title: "Making Easter", detail: "Laying out slides" })
+    expect(island.get().said).toBe("Making Easter. Laying out slides")
+  })
+
   it("lets a waiting notice go behind one with a button, then gives it its full time", () => {
     const run = () => {}
     island.notify({ tone: "info", title: "Offer", action: { label: "Save", run }, ms: 20_000 })

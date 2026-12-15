@@ -19,7 +19,7 @@ import type {
   ElementAnimation,
 } from "@/types/presentation"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
-import { hasRichText, runStyle } from "@/lib/rich-text"
+import { cssFamily, hasRichText, runStyle } from "@/lib/rich-text"
 import { easingToCubic, wipeClips } from "@/lib/transition"
 import { clickRevealMap } from "@/lib/element-builds"
 import { slideBackgroundStyle } from "@/lib/slide-style"
@@ -268,7 +268,7 @@ export const ElementContent = memo(function ElementContent({
         <div
           style={{
             width: "100%",
-            fontFamily: el.fontFamily,
+            fontFamily: cssFamily(el.fontFamily),
             fontSize: el.fontSize,
             fontWeight: el.fontWeight,
             color: el.color,
@@ -501,14 +501,16 @@ const BUILD_STAGGER = 0.15
 function flyOffset(
   el: SlideElement,
   direction: ElementAnimation["direction"],
+  slideW: number,
+  slideH: number,
 ): { x?: number; y?: number } {
   switch (direction ?? "up") {
     case "up":
-      return { y: SLIDE_H - el.y }
+      return { y: slideH - el.y }
     case "down":
       return { y: -(el.y + el.h) }
     case "left":
-      return { x: SLIDE_W - el.x }
+      return { x: slideW - el.x }
     case "right":
       return { x: -(el.x + el.w) }
   }
@@ -517,6 +519,8 @@ function flyOffset(
 function elementTargets(
   el: SlideElement,
   a: ElementAnimation,
+  slideW: number,
+  slideH: number,
 ): { initial: TargetAndTransition; animate: TargetAndTransition } {
   // Motion owns `transform`, so the element's rotation and opacity go in the
   // animation targets instead of the style.
@@ -529,7 +533,10 @@ function elementTargets(
   }
   switch (a.type) {
     case "fly":
-      return { initial: { ...shown, ...flyOffset(el, a.direction) }, animate: shown }
+      return {
+        initial: { ...shown, ...flyOffset(el, a.direction, slideW, slideH) },
+        animate: shown,
+      }
     case "zoom":
       return { initial: { ...shown, opacity: 0, scale: 0.5 }, animate: shown }
     case "pop":
@@ -552,7 +559,17 @@ function elementTargets(
  * element and fly starts past the slide edge. Text elements with `byParagraph`
  * build line by line through {@link Para}.
  */
-function AnimatedElementView({ el, delaySeconds }: { el: SlideElement; delaySeconds: number }) {
+function AnimatedElementView({
+  el,
+  delaySeconds,
+  slideW,
+  slideH,
+}: {
+  el: SlideElement
+  delaySeconds: number
+  slideW: number
+  slideH: number
+}) {
   const a = el.animation!
   if (a.byParagraph && el.type === "text") {
     // The box shows immediately; its paragraphs build in sequence.
@@ -563,7 +580,7 @@ function AnimatedElementView({ el, delaySeconds }: { el: SlideElement; delaySeco
     )
   }
 
-  const { initial, animate } = elementTargets(el, a)
+  const { initial, animate } = elementTargets(el, a, slideW, slideH)
   return (
     <motion.div
       initial={initial}
@@ -598,13 +615,17 @@ function ClickBuildElementView({
   el,
   revealed,
   instant,
+  slideW,
+  slideH,
 }: {
   el: SlideElement
   revealed: boolean
   instant: boolean
+  slideW: number
+  slideH: number
 }) {
   const a = el.animation!
-  const { initial, animate } = elementTargets(el, a)
+  const { initial, animate } = elementTargets(el, a, slideW, slideH)
   const transition = !revealed
     ? { duration: instant ? 0 : 0.15 }
     : instant
@@ -720,14 +741,16 @@ export const SlideView = memo(function SlideView({
   const builds = animateBuilds && !reduceMotion
   const drawBackground = layer !== "foreground"
   const drawElements = layer !== "background"
+  const slideW = slide.size?.w ?? SLIDE_W
+  const slideH = slide.size?.h ?? SLIDE_H
   return (
     <div
       className={className}
       data-slide-layer={layer}
       style={{
         position: "relative",
-        width: SLIDE_W,
-        height: SLIDE_H,
+        width: slideW,
+        height: slideH,
         overflow: "hidden",
         // The foreground layer is transparent so the background layer shows through.
         ...(drawBackground ? slideBackgroundStyle(slide.background) : undefined),
@@ -766,6 +789,8 @@ export const SlideView = memo(function SlideView({
                 el={el}
                 revealed={(info?.revealed ?? 0) > 0}
                 instant={!!reduceMotion}
+                slideW={slideW}
+                slideH={slideH}
               />
             )
           }
@@ -774,7 +799,15 @@ export const SlideView = memo(function SlideView({
           if (builds) {
             const delay =
               buildDelaySeconds + (buildIndex.get(el.id) ?? 0) * BUILD_STAGGER + a.delayMs / 1000
-            return <AnimatedElementView key={el.id} el={el} delaySeconds={delay} />
+            return (
+              <AnimatedElementView
+                key={el.id}
+                el={el}
+                delaySeconds={delay}
+                slideW={slideW}
+                slideH={slideH}
+              />
+            )
           }
           return <ElementView key={el.id} el={el} />
         })}
@@ -783,9 +816,9 @@ export const SlideView = memo(function SlideView({
 })
 
 /**
- * Fits a `SlideView` into its container at 16:9, centered and letterboxed.
- * Every view uses this scale math, so monitors, thumbnails and the output
- * match the editor.
+ * Fits a `SlideView` into its container at the slide's authored size, centred.
+ * Backgrounds fill the container so solid, gradient and cover backdrops reach
+ * every edge of a square or 4:3 projector while slide elements stay uncropped.
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,
@@ -804,37 +837,61 @@ export const ScaledSlideView = memo(function ScaledSlideView({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0)
+  const slideW = slide.size?.w ?? SLIDE_W
+  const slideH = slide.size?.h ?? SLIDE_H
 
   useEffect(() => {
+    if (layer === "background") return
     const node = ref.current
     if (!node) return
     const ro = new ResizeObserver((entries) => {
       const { width, height } = entries[0].contentRect
       if (width > 0 && height > 0) {
-        setScale(Math.min(width / SLIDE_W, height / SLIDE_H))
+        setScale(Math.min(width / slideW, height / slideH))
       }
     })
     ro.observe(node)
     return () => ro.disconnect()
-  }, [])
+  }, [layer, slideW, slideH])
+
+  if (layer === "background") {
+    return (
+      <div
+        data-slide-layer="background"
+        className={cn("relative h-full w-full overflow-hidden", className)}
+        style={slideBackgroundStyle(slide.background)}
+      >
+        {slide.background.type === "video" && slide.background.video && (
+          <SlideBackgroundVideo video={slide.background.video} />
+        )}
+      </div>
+    )
+  }
 
   return (
-    <div ref={ref} className={cn("relative h-full w-full overflow-hidden", className)}>
+    <div
+      ref={ref}
+      className={cn("relative h-full w-full overflow-hidden", className)}
+      style={layer === "all" ? slideBackgroundStyle(slide.background) : undefined}
+    >
+      {layer === "all" && slide.background.type === "video" && slide.background.video && (
+        <SlideBackgroundVideo video={slide.background.video} />
+      )}
       {scale > 0 && (
         <div
           style={{
             position: "absolute",
             left: "50%",
             top: "50%",
-            width: SLIDE_W,
-            height: SLIDE_H,
+            width: slideW,
+            height: slideH,
             transform: `translate(-50%, -50%) scale(${scale})`,
             transformOrigin: "center",
           }}
         >
           <SlideView
             slide={slide}
-            layer={layer}
+            layer="foreground"
             animateBuilds={animateBuilds}
             buildDelaySeconds={buildDelaySeconds}
             buildStep={buildStep}

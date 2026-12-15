@@ -5,6 +5,7 @@ import { notify } from "@/engine/notify"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { ImportedMediaFile, MediaItem } from "@/types"
+import { fileToBase64 } from "@/lib/file-base64"
 
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
@@ -17,17 +18,6 @@ const DROP_MAX_BYTES = 100 * 1024 * 1024 // 100 MB
 
 function isMediaPath(p: string): boolean {
   return MEDIA_EXTS.has(p.split(".").pop()?.toLowerCase() ?? "")
-}
-
-/** Base64-encode a dropped File's bytes (chunked so large files don't overflow). */
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  let binary = ""
-  const CHUNK = 0x8000
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-  }
-  return btoa(binary)
 }
 
 /** Turn the Rust import result into a display-ready library item. */

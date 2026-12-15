@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core"
+import { isKitArtRef, kitArtUrl } from "@/lib/kit-art"
 
 /** A picture in the deck picture store, named by its content: `deck-media/<16 hex>.<ext>`. */
 export type MediaRef = `deck-media/${string}`
@@ -16,9 +17,13 @@ export function isMediaRef(src: string | null | undefined): src is MediaRef {
   return !!src && MEDIA_REF.test(src)
 }
 
-/** A URL the webview can load for a media ref. Anything else (data URLs, asset URLs) passes through. */
+/**
+ * A URL the webview can load for a media ref, or for a `kit:<kit>/<name>` picture that ships
+ * with Hark. Anything else (data URLs, asset URLs) passes through.
+ */
 export function mediaUrl(src: string | null | undefined): string {
   if (!src) return ""
+  if (isKitArtRef(src)) return kitArtUrl(src)
   if (!isMediaRef(src) || !root) return src
   return convertFileSrc(`${root}/${src}`)
 }

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
+import { isHardwareId } from "@/lib/screens"
 
 /**
  * The names people know their displays by. On Windows the display list names
@@ -26,9 +27,9 @@ export async function loadDisplayLabels(): Promise<void> {
   }
 }
 
-/** What to call the display named `name`, or `fallback` when it has no name. */
+/** What to call the display named `name`, or `fallback` when it has no name or only a hardware ID. */
 export function displayLabel(name: string | null, fallback: string): string {
-  if (name === null) return fallback
+  if (!name || isHardwareId(name)) return fallback
   const known = useDisplayLabels.getState()[name]
   if (known) return known
   const slot = SLOT.exec(name)

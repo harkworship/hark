@@ -6,14 +6,24 @@
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { SongSection, SongSummary } from "@/types/song"
 import { bilingualRenderData, type HymnDisplayMode } from "@/lib/hymn-pairing"
+import { breakCost, cheapestCuts, UNEVEN } from "@/lib/passage-reflow"
 
 /** The slide settings a song theme keeps. */
 export interface SongSlideRules {
   /** A first slide with the hymn number and title. */
   titleSlide: boolean
-  /** Split a section into slides of at most this many lines. Null keeps each section whole. */
+  /**
+   * Split a section into slides of at most this many lines. Null splits only
+   * a section too long to read on one slide, into the fewest even parts.
+   */
   linesPerSlide: number | null
 }
+
+/**
+ * Whether a slide's words fit the screen at a readable size. Without one, a
+ * section stays whole, or keeps the theme's line limit.
+ */
+export type SongSlideFits = (render: VerseRenderData) => boolean
 
 /** Today's slides: no title slide and one slide per section. */
 export const PLAIN_RULES: SongSlideRules = { titleSlide: false, linesPerSlide: null }
@@ -51,7 +61,7 @@ export function slideSettingsLine(
   return [
     `Title slide ${titleSlide ? "on" : "off"}`,
     `Footer ${footer ? "on" : "off"}`,
-    lines ? `${lines} lines max` : "No line limit",
+    lines ? `${lines} lines max` : "Long parts split to fit",
   ].join(" · ")
 }
 
@@ -113,8 +123,19 @@ export function titleRender(song: SongSummary, credit?: string): VerseRenderData
   }
 }
 
-/** Build a hymn's slides from its sections and the theme's slide rules. */
-export function buildSongSlides(src: SongSlideSource, rules: SongSlideRules): SongSlide[] {
+/**
+ * Build a hymn's slides from its sections and the theme's slide rules. The
+ * theme's line limit is the most a slide holds. `fits` says when that is still
+ * too long for the screen, and the section goes onto the fewest even parts,
+ * split at its own line breaks, whose words all fit. A line too long for a
+ * slide on its own, such as on a lower third at a big Word size, is cut into
+ * pieces the same way, after a comma or a clause where it can.
+ */
+export function buildSongSlides(
+  src: SongSlideSource,
+  rules: SongSlideRules,
+  fits?: SongSlideFits,
+): SongSlide[] {
   const mode = src.mode ?? "primary"
   const slides: SongSlide[] = []
   if (rules.titleSlide) {
@@ -129,44 +150,160 @@ export function buildSongSlides(src: SongSlideSource, rules: SongSlideRules): So
     const paired = src.paired?.[idx] ?? null
     // Count from the words on show. With both languages, the longer one sets
     // the count, so neither runs over the limit.
-    const mineParts = partsOf(section.text, rules.linesPerSlide)
-    const theirParts = paired ? partsOf(paired.text, rules.linesPerSlide) : 0
-    const count = !paired
-      ? mineParts
-      : mode === "secondary"
-        ? theirParts
-        : mode === "both"
-          ? Math.max(mineParts, theirParts)
-          : mineParts
-    if (count === 1) {
-      const render = bilingualRenderData(src.song, section, mode, paired)
-      if (src.credit && render.song) render.song = { ...render.song, credit: src.credit }
-      slides.push({ id: `${src.id}:${idx}`, section: idx, label: section.label, render })
-      return
+    const countOf = (max: number | null) => {
+      const mineParts = partsOf(section.text, max)
+      const theirParts = paired ? partsOf(paired.text, max) : 0
+      return !paired
+        ? mineParts
+        : mode === "secondary"
+          ? theirParts
+          : mode === "both"
+            ? Math.max(mineParts, theirParts)
+            : mineParts
     }
-    const mine = chunkLines(linesOf(section.text), count)
-    const theirs = paired ? chunkLines(linesOf(paired.text), count) : null
-    // Parts with nothing to show are left out, so a short side never makes a blank slide.
-    const words = (lines: string[] | undefined) => !!lines?.some((l) => l.trim())
-    const shows = (part: number) =>
-      mode === "secondary" && theirs
-        ? words(theirs[part])
-        : mode === "both" && theirs
-          ? words(mine[part]) || words(theirs[part])
-          : words(mine[part])
-    let shown = 0
-    mine.forEach((lines, part) => {
-      if (!shows(part)) return
-      // Letters run on without gaps. The id keeps the part, so a slide keeps its id.
-      const label = partLabel(section.label, shown++)
-      const piece = { ...section, label, text: lines.join("\n") }
-      const other = paired && theirs ? { ...paired, text: theirs[part].join("\n") } : null
-      const render = bilingualRenderData(src.song, piece, mode, other)
-      if (src.credit && render.song) render.song = { ...render.song, credit: src.credit }
-      slides.push({ id: `${src.id}:${idx}:${part}`, section: idx, label, render })
+    const least = countOf(rules.linesPerSlide)
+    let parts = evenParts(section, paired, mode, least)
+    if (fits) {
+      const fitsPart = (part: Part) => fits(partRender(src, section, paired, mode, part))
+      const most = countOf(1)
+      for (let count = least + 1; count <= most && !parts.every(fitsPart); count++) {
+        parts = evenParts(section, paired, mode, count)
+      }
+      // Past one line a slide, the line itself is cut. Both languages at once
+      // keep their lines side by side, so they shrink instead, as does a
+      // line that runs over even with one word a slide.
+      if (!(mode === "both" && paired)) {
+        parts = parts.flatMap((part) =>
+          fitsPart(part) ? [part] : (cutLine(part, mode, fitsPart) ?? [part]),
+        )
+      }
+    }
+    parts.forEach((part, n) => {
+      // Letters run on without gaps.
+      const label = part.key ? partLabel(section.label, n) : section.label
+      slides.push({
+        id: `${src.id}:${idx}${part.key}`,
+        section: idx,
+        label,
+        render: partRender(src, section, paired, mode, part, label),
+      })
     })
   })
   return slides
+}
+
+/** One slide's share of a section, and of the section paired with it. */
+interface Part {
+  /** Added to the section's slide id, so a slide keeps its id. */
+  key: string
+  mine: string
+  theirs: string | null
+}
+
+/**
+ * A section in `count` even parts split at line breaks. Parts with nothing to
+ * show are left out, so a short side never makes a blank slide.
+ */
+function evenParts(
+  section: SongSection,
+  paired: SongSection | null,
+  mode: HymnDisplayMode,
+  count: number,
+): Part[] {
+  if (count <= 1) return [{ key: "", mine: section.text, theirs: paired?.text ?? null }]
+  const mine = chunkLines(linesOf(section.text), count)
+  const theirs = paired ? chunkLines(linesOf(paired.text), count) : null
+  const words = (lines: string[] | undefined) => !!lines?.some((l) => l.trim())
+  const parts: Part[] = []
+  mine.forEach((lines, part) => {
+    const shows =
+      mode === "secondary" && theirs
+        ? words(theirs[part])
+        : mode === "both" && theirs
+          ? words(lines) || words(theirs[part])
+          : words(lines)
+    if (!shows) return
+    parts.push({
+      key: `:${part}`,
+      mine: lines.join("\n"),
+      theirs: theirs?.[part].join("\n") ?? null,
+    })
+  })
+  return parts
+}
+
+/**
+ * The fewest pieces a part's line cuts into whose words all fit, close in
+ * length. A piece ends on a comma or a clause where that leaves every piece
+ * fitting. Null when a word on its own runs over.
+ */
+function cutLine(
+  part: Part,
+  mode: HymnDisplayMode,
+  fitsPart: (part: Part) => boolean,
+): Part[] | null {
+  const theirs = mode === "secondary" && part.theirs !== null
+  const words = (theirs ? part.theirs! : part.mine).split(/\s+/).filter(Boolean)
+  const n = words.length
+  const piece = (from: number, to: number, i: number): Part => {
+    const text = words.slice(from, to).join(" ")
+    const key = `${part.key}/${i}`
+    return theirs ? { ...part, key, theirs: text } : { ...part, key, mine: text }
+  }
+  const longest = words.reduce((a, word, i) => (word.length > words[a].length ? i : a), 0)
+  if (n < 2 || !fitsPart(piece(longest, longest + 1, 0))) return null
+  // Each piece takes as many words as fit. More words never fit where fewer
+  // don't, so no cut has fewer pieces, and it costs about one measurement a
+  // word, however long the line.
+  const greedy = [0]
+  while (greedy[greedy.length - 1] < n) {
+    const from = greedy[greedy.length - 1]
+    let to = from + 1
+    while (to < n && fitsPart(piece(from, to + 1, 0))) to++
+    greedy.push(to)
+  }
+  const fewest = greedy.length - 1
+  // No piece needs more words than the most greedy took, since the greedy
+  // pieces are already a cut that short. It keeps the search small.
+  const most = Math.max(...greedy.slice(1).map((to, i) => to - greedy[i]))
+  // Characters up to each word, so pieces come out close in drawn length.
+  const at = [0]
+  for (const word of words) at.push(at[at.length - 1] + word.length + 1)
+  // Pieces as even as that count, or one more, allows. Past that the greedy
+  // pieces stand, since trying every count froze Hark on a long line.
+  for (const count of [fewest, fewest + 1]) {
+    if (count < 2 || count > n) continue
+    const even = at[n] / count
+    for (const breaks of [true, false]) {
+      const cuts = cheapestCuts(n, count, most, (from, to) => {
+        const off = (at[to] - at[from] - even) / even
+        return UNEVEN * off * off + (breaks && to < n ? breakCost(words[to - 1]) : 0)
+      })
+      // The longest piece is the likeliest to run over, so it's tried first.
+      const order = cuts.slice(1).map((to, i) => ({ i, size: at[to] - at[cuts[i]] }))
+      order.sort((a, b) => b.size - a.size)
+      if (order.every(({ i }) => fitsPart(piece(cuts[i], cuts[i + 1], i)))) {
+        return cuts.slice(1).map((to, i) => piece(cuts[i], to, i))
+      }
+    }
+  }
+  return greedy.slice(1).map((to, i) => piece(greedy[i], to, i))
+}
+
+/** What a part shows, labelled `label`. */
+function partRender(
+  src: SongSlideSource,
+  section: SongSection,
+  paired: SongSection | null,
+  mode: HymnDisplayMode,
+  part: Part,
+  label = section.label,
+): VerseRenderData {
+  const piece = { ...section, label, text: part.mine }
+  const other = paired && part.theirs !== null ? { ...paired, text: part.theirs } : null
+  const render = bilingualRenderData(src.song, piece, mode, other)
+  if (src.credit && render.song) render.song = { ...render.song, credit: src.credit }
+  return render
 }
 
 /** The first slide that shows a section, for jumping to a section from a list. */

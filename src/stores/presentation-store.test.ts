@@ -359,3 +359,57 @@ describe("a saved deck whose master lacks newer fields", () => {
     expect(b.master.shapeDefaults).toBeDefined()
   })
 })
+
+describe("changing a deck's canvas shape", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+
+  it("reflows slide and master elements to 1:1 square and undoes cleanly", async () => {
+    const { usePresentationStore } = await import("./presentation-store")
+    const ps = () => usePresentationStore.getState()
+    ps().openNew()
+    ps().addText()
+    const before = structuredClone(ps().draft!.slides[0].elements[0])
+    expect(ps().draft!.size).toEqual({ w: 1920, h: 1080 })
+
+    ps().setDeckSize({ w: 1080, h: 1080 })
+    const square = ps().draft!
+    expect(square.size).toEqual({ w: 1080, h: 1080 })
+    const el = square.slides[0].elements[0]
+    expect(el.x).toBeGreaterThanOrEqual(0)
+    expect(el.x + el.w).toBeLessThanOrEqual(1080)
+    expect(el.y + el.h).toBeLessThanOrEqual(1080)
+
+    // Newly added text centres inside the square frame.
+    ps().addText()
+    const added = ps().draft!.slides[0].elements[1]
+    expect(added.x).toBeGreaterThan(0)
+    expect(added.x + added.w).toBeLessThanOrEqual(1080)
+
+    // Undo removes the added text, then restores the original 16:9 size and box.
+    ps().undo()
+    ps().undo()
+    expect(ps().draft!.size).toEqual({ w: 1920, h: 1080 })
+    expect(ps().draft!.slides[0].elements[0]).toMatchObject({
+      x: before.x,
+      y: before.y,
+      w: before.w,
+      h: before.h,
+    })
+  })
+
+  it("starts new decks at 4:3 (1440×1080) when a 1024×768 projector is selected", async () => {
+    const { useOutputStore } = await import("./output-store")
+    const { usePresentationStore } = await import("./presentation-store")
+    useOutputStore.setState({
+      monitor: {
+        name: "Epson XGA",
+        position: { x: 1024, y: 0 },
+        size: { width: 1024, height: 768 },
+      },
+    })
+    usePresentationStore.getState().openNew()
+    expect(usePresentationStore.getState().draft!.size).toEqual({ w: 1440, h: 1080 })
+  })
+})

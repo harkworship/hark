@@ -31,11 +31,13 @@ const ps = () => usePresentationStore.getState()
 export const SlideThumb = memo(function SlideThumb({
   slide,
   master,
+  size,
 }: {
   slide: Slide
   master: SlideMaster
+  size?: { w: number; h: number }
 }) {
-  const flat = useMemo(() => flattenForDisplay(slide, master), [slide, master])
+  const flat = useMemo(() => flattenForDisplay(slide, master, size), [slide, master, size])
   return <ScaledSlideView slide={flat} className="absolute inset-0" />
 })
 
@@ -184,6 +186,7 @@ function StripThumb({
   slide,
   index,
   master,
+  size,
   active,
   tabbable,
   gap,
@@ -191,14 +194,17 @@ function StripThumb({
   slide: Slide
   index: number
   master: SlideMaster
+  size?: { w: number; h: number }
   active: boolean
   /** The one thumb Tab lands on: the current slide, or the first in master mode. */
   tabbable: boolean
   gap: "before" | "after" | null
 }) {
   const title = slideTitle(slide.elements)
+  const ratio = size && size.w > 0 && size.h > 0 ? size.w / size.h : 16 / 9
+  const width = Math.round(74 * ratio)
   return (
-    <div className="group relative w-[132px] shrink-0" data-strip-slide={slide.id}>
+    <div className="group relative shrink-0" style={{ width }} data-strip-slide={slide.id}>
       {gap && (
         <span
           aria-hidden
@@ -219,15 +225,16 @@ function StripThumb({
           studioUi.set({ templatePreview: null, slideSel: [slide.id] })
           ps().setActiveSlide(slide.id)
         }}
+        style={{ aspectRatio: `${ratio}` }}
         className={cn(
-          "relative block aspect-video w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
+          "relative block w-full overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
           active
             ? "ring-2 ring-chalk ring-offset-2 ring-offset-surface"
             : "opacity-80 hover:opacity-100",
           slide.hidden && "opacity-50",
         )}
       >
-        <SlideThumb slide={slide} master={master} />
+        <SlideThumb slide={slide} master={master} size={size} />
         <TransitionMark slide={slide} />
       </button>
       <SlideMenuButton
@@ -252,6 +259,7 @@ function StripThumb({
 export function PageStrip() {
   const slides = usePresentationStore((s) => s.draft?.slides)
   const master = usePresentationStore((s) => s.draft?.master)
+  const size = usePresentationStore((s) => s.draft?.size)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
   const masterMode = usePresentationStore((s) => s.masterMode)
   const scroller = useRef<HTMLDivElement>(null)
@@ -383,6 +391,7 @@ export function PageStrip() {
             slide={s}
             index={i}
             master={master}
+            size={size}
             active={!masterMode && s.id === activeSlideId}
             tabbable={masterMode ? i === 0 : s.id === activeSlideId}
             gap={gap === i ? "before" : gap === i + 1 && i === slides.length - 1 ? "after" : null}
