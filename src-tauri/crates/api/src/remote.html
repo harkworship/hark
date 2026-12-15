@@ -389,6 +389,8 @@ function onBlock(b){
   if(ev!=="status")return false;
   var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
   var old=S.snap,re=roleOf(j.role),q,now=Date.now();S.snap=j;S.vAt=now;S.busy={};setOk(true,true);
+  // A sermon the computer ended takes its End sheet with it, so it can't come back open for the next one.
+  if(!(j.sermon&&j.sermon.on))S.endSheet=false;
   if(S.fresh||!old||j.screen_rev!==old.screen_rev||j.blanked!==old.blanked)screenChanged();
   S.fresh=false;
   for(q in S.reqs)S.busy[S.reqs[q].k]=1;

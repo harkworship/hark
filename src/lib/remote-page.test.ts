@@ -1570,6 +1570,11 @@ describe("phone page: Sermon", () => {
     streams[0].write(status({ ...OP, sermon: sermon({ resume: { minutes: 10 } }) }))
     await flush()
     expect(sheet()).toBeNull()
+    streams[0].write(
+      status({ ...OP, sermon: sermon({ on: true, timer: { elapsed: 5, running: true } }) }),
+    )
+    await flush()
+    expect(sheet()).toBeNull()
   })
 
   it("lets Show and Blank work while the sheet is open", async () => {

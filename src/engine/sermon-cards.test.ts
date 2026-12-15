@@ -309,6 +309,18 @@ describe("the window to resume", () => {
     expect(useSermonSummaryStore.getState().generation).not.toBe(before)
   })
 
+  it("still gives an End card to close it when the sermon has no points to save", async () => {
+    useSermonSummaryStore.setState({ paragraphs: [] })
+    await act(async () => endSermon())
+    const card = notice()!
+    expect(card.title).toMatch(/^Sermon ended at \d+ minutes?$/)
+    act(() => {
+      island.clearNotice(card.id)
+      card.onDismiss!()
+    })
+    expect(now()).toBeNull()
+  })
+
   it("a start inside the window picks the sermon up and says so", async () => {
     await act(async () => endSermon())
     const before = useSermonSummaryStore.getState().generation

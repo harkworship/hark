@@ -122,10 +122,12 @@ function deckTheme(themeId: string | null) {
   return pickSummaryTheme(themes, themeId, useSettingsStore.getState().summaryThemeId)
 }
 
-/** The theme id each summary deck is drawn with now. */
+/** The theme id each summary deck still in the schedule is drawn with now. */
 const themesInUse = (): string[] => [
   ...new Set(
-    Object.values(useSummaryDeck.getState().decks).flatMap((d) => deckTheme(d.themeId)?.id ?? []),
+    Object.entries(useSummaryDeck.getState().decks).flatMap(([id, d]) =>
+      rowOf(id) ? (deckTheme(d.themeId)?.id ?? []) : [],
+    ),
   ),
 ]
 
@@ -544,6 +546,7 @@ export function startSummaryDeck(): () => void {
   const unSchedule = useScheduleStore.subscribe((s, prev) => {
     if (Object.keys(useSummaryDeck.getState().decks).length === 0) return
     if (s.liveItem !== prev.liveItem || s.liveGap !== prev.liveGap) refreshStale()
+    if (s.items !== prev.items) markInUse()
   })
   return () => {
     unSummary()

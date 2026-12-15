@@ -94,7 +94,7 @@ pub struct Outcome {
 }
 
 /// The sermon timer in whole seconds. The phone counts on from `elapsed` while
-/// `running`, so Hark sends it again only when it jumps.
+/// `running` between statuses, and each status puts it right.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SermonTimer {

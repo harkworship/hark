@@ -560,6 +560,15 @@ describe("summary themes", () => {
     expect(usePresentationStore.getState().themes.some((t) => t.id === "mine")).toBe(false)
   })
 
+  it("lets the theme go once its summary row leaves the schedule", () => {
+    rewrite([G, P])
+    summaryDeck.add()
+    summaryDeck.setTheme(deckId()!, "mine")
+    useScheduleStore.getState().removeItem(row()!.id)
+    usePresentationStore.getState().deleteTheme("mine")
+    expect(usePresentationStore.getState().themes.some((t) => t.id === "mine")).toBe(false)
+  })
+
   it("moves a deck that used the built-in to its copy", () => {
     rewrite([G, P])
     summaryDeck.add()

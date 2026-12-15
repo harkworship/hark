@@ -1322,15 +1322,7 @@ function endSermon(bySermon: boolean) {
   const minutes = minutesOf(sermonTimer.elapsed())
   setResume({ minutes }, e.stoppedAt + RESUME_WITHIN_MS)
   // With summaries off there is no summary card, so the timer's End says it.
-  if (!summariesOn()) {
-    notify.info(`Sermon ended at ${minutes} ${minutes === 1 ? "minute" : "minutes"}`, {
-      id: endedId(e.generation),
-      detail: "Resume sermon carries on for 10 minutes. Close this to start fresh.",
-      ms: OFFER_MS,
-      requeue: false,
-      onDismiss: () => closeResume(e),
-    })
-  }
+  if (!summariesOn()) showEnded(e)
   // Rewrites after the stop take in only these words, so the piece counts them.
   useSermonSummaryStore.setState({ wordsAtStop: e.words })
   if (!e.grace) {
@@ -1479,6 +1471,12 @@ function retryFinal(e: Ended) {
 function offer(e: Ended) {
   stopWriting(e)
   if (sermonState.inFlight === e.generation && !e.gaveUp) return
+  // No points to save, as when signed out or ended before the first rewrite.
+  // The timer's End card still comes, so its × can close the resume window.
+  if (!e.points && pointsOf(e).length === 0) {
+    showEnded(e)
+    return
+  }
   if (!unsaved(e.generation, pointsOf(e))) return
   // Its points left the piece, as when they were dismissed.
   if (
@@ -1494,6 +1492,19 @@ function offer(e: Ended) {
   }
   void autoSave(e, draft).then((done) => {
     if (!done) showOffer(e, draft)
+  })
+}
+
+/** "Sermon ended at N minutes", whose × closes the resume window. None once it closed. */
+function showEnded(e: Ended) {
+  const minutes = resumeWindowNow()?.minutes
+  if (minutes === undefined || sermonState.ended.get(e.generation) !== e) return
+  notify.info(`Sermon ended at ${minutes} ${minutes === 1 ? "minute" : "minutes"}`, {
+    id: endedId(e.generation),
+    detail: "Resume sermon carries on for 10 minutes. Close this to start fresh.",
+    ms: OFFER_MS,
+    requeue: false,
+    onDismiss: () => closeResume(e),
   })
 }
 
