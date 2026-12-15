@@ -369,6 +369,35 @@ describe("splitting a section too long to read", () => {
       expect(slides[0].label).toBe("Verse 1")
       expect(asked).toBeLessThan(20)
     })
+
+    it("cuts a very long line with a bounded number of measurements", () => {
+      // 72 words on one line, as a hymn pasted without line breaks.
+      const words = Array.from({ length: 72 }, (_, i) => `word${i}`)
+      let asked = 0
+      const fits = shortLines(40)
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(words.join(" ")) },
+        PLAIN_RULES,
+        (r) => (asked++, fits(r)),
+      )
+      expect(slides.flatMap((s) => texts([s])[0].split(" "))).toEqual(words)
+      expect(slides.every((s) => s.render.segments[0].text.length <= 40)).toBe(true)
+      // About one measurement a word, plus a few tries at even pieces.
+      expect(asked).toBeLessThan(250)
+    })
+
+    it("cuts a line of hundreds of short words without stalling", () => {
+      // One word a slide fits. Trying every count of pieces took minutes here.
+      const words = Array.from({ length: 300 }, () => "la")
+      const started = performance.now()
+      const slides = buildSongSlides(
+        { song: SONG, id: "r", sections: one(words.join(" ")) },
+        PLAIN_RULES,
+        shortLines(4),
+      )
+      expect(performance.now() - started).toBeLessThan(1000)
+      expect(texts(slides)).toEqual(words)
+    })
   })
 
   it("keeps the title slide whole", () => {

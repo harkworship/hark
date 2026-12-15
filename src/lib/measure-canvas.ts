@@ -31,6 +31,7 @@ function measuringCtx(): CanvasRenderingContext2D | null {
 
 let fontsLoaded = 0
 let watchingFonts = false
+const fontListeners = new Set<() => void>()
 
 /**
  * Counts web fonts that finished loading. Text measured before a font loads
@@ -41,9 +42,22 @@ export function fontGeneration(): number {
     watchingFonts = true
     document.fonts.addEventListener("loadingdone", () => {
       fontsLoaded++
+      for (const listener of [...fontListeners]) listener()
     })
   }
   return fontsLoaded
+}
+
+/**
+ * Call `listener` each time web fonts finish loading, after measurements made
+ * before then are dropped. Passages and hymns may split differently then.
+ */
+export function onFontsLoaded(listener: () => void): () => void {
+  fontGeneration()
+  fontListeners.add(listener)
+  return () => {
+    fontListeners.delete(listener)
+  }
 }
 
 /**

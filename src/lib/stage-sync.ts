@@ -1,9 +1,14 @@
 import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
-import { currentItem, neighborWithSlides, useScheduleStore } from "@/stores/schedule-store"
+import {
+  currentItem,
+  itemSlides,
+  liveStepTarget,
+  neighborWithSlides,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { slidesForItem } from "@/lib/schedule-slides"
 import { stageKey } from "@/lib/screen-geometry"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -48,19 +53,17 @@ export interface NextTarget {
   slide: ScheduleSlide
 }
 
-/** The slide after the live one. That is the next slide in the live item, or
- *  else the first slide of the next schedule item. */
+/** The slide Next puts up after the live one. That is the next slide in the
+ *  live item, worked out the way Next does it, or else the first slide of the
+ *  next schedule item. */
 export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
-  const bs = useBroadcastStore.getState()
-  const theme = bs.themes.find((t) => t.id === bs.scriptureThemeId)
-  const songTheme = bs.themes.find((t) => t.id === bs.songThemeId)
-
   const live = currentItem(s.liveItem)
-  const slides = slidesForItem(live, theme, songTheme)
-  const within = slides[s.liveSlideIndex + 1]
-  if (within) return { item: live, index: s.liveSlideIndex + 1, slide: within }
+  const slides = itemSlides(s.liveItem)
+  const index = liveStepTarget(slides, 1)
+  const within = index >= 0 ? slides[index] : undefined
+  if (within) return { item: live, index, slide: within }
 
   // Next skips a deck with every slide hidden, so the stage does too.
   const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
@@ -100,7 +103,11 @@ export function initStageSync(): void {
     if (
       state.scriptureThemeId !== prev.scriptureThemeId ||
       state.songThemeId !== prev.songThemeId ||
-      state.themes !== prev.themes
+      state.themes !== prev.themes ||
+      // Next steps from the words the room has seen, which can lag the cursor
+      // after the passage or hymn is split again.
+      state.program !== prev.program ||
+      state.preBlackProgram !== prev.preBlackProgram
     )
       push()
   })

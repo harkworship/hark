@@ -1,4 +1,4 @@
-import type { ScheduleItem, ScheduleSlide } from "@/types/schedule"
+import type { ScheduleItem, ScheduleSlide, SongScheduleItem } from "@/types/schedule"
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import { translationAbbrev } from "@/hooks/use-broadcast"
 import type { Verse } from "@/types/bible"
@@ -17,25 +17,36 @@ import { adaptThemeToScreen, stageKey, type ScreenSize } from "@/lib/screen-geom
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 
-interface PassageSpan {
+/**
+ * Which of a passage's or hymn's words a slide shows, counted in letters from
+ * its start, spaces left out. A split at another size or screen shape counts
+ * the same words the same way, so a frame put up before the split still says
+ * which words the room saw.
+ */
+export interface WordSpan {
+  /** The schedule item the slide belongs to. */
+  item: string
   start: number
   end: number
 }
 
-const passageSpans = new WeakMap<VerseRenderData, PassageSpan>()
+const wordSpans = new WeakMap<VerseRenderData, WordSpan>()
 
-export function passageSpan(frame: VerseRenderData): PassageSpan | undefined {
-  return passageSpans.get(frame)
+/** The words a passage or hymn slide shows. Undefined for a title slide and anything else. */
+export function wordSpan(frame: VerseRenderData): WordSpan | undefined {
+  return wordSpans.get(frame)
 }
 
-function scriptureSlides(slides: ScheduleSlide[]): ScheduleSlide[] {
+const letters = (segments: { text: string }[] | undefined) =>
+  (segments ?? []).reduce((n, segment) => n + segment.text.replace(/\s/g, "").length, 0)
+
+/** Note the words each slide shows. Both languages count when a hymn shows two. */
+function withSpans(item: string, slides: ScheduleSlide[]): ScheduleSlide[] {
   let start = 0
   for (const { render } of slides) {
-    const end = render.segments.reduce(
-      (offset, segment) => offset + segment.text.replace(/\s/g, "").length,
-      start,
-    )
-    passageSpans.set(render, { start, end })
+    if (render.song?.kind === "title") continue
+    const end = start + letters(render.segments) + letters(render.secondary?.segments)
+    wordSpans.set(render, { item, start, end })
     start = end
   }
   return slides
@@ -156,7 +167,7 @@ export function slidesForItem(
     const words = fit.size ?? 1
     // With no theme context or an empty passage, the whole passage is one slide.
     if (!scriptureTheme || item.verses.length === 0) {
-      return scriptureSlides([
+      return withSpans(item.id, [
         {
           id: item.id,
           label: item.reference,
@@ -178,7 +189,8 @@ export function slidesForItem(
       fit.large,
     )
 
-    return scriptureSlides(
+    return withSpans(
+      item.id,
       pages.map((page, idx) => {
         const pageVerses = item.verses.filter(
           (vs) => vs.verse >= page.startVerse && vs.verse <= page.endVerse,
@@ -217,6 +229,27 @@ export function slidesForItem(
     }))
   }
 
+  return withSpans(item.id, [...hymnSlides(item, songTheme, fit)])
+}
+
+/** A hymn's slides, kept per item for the theme, fit and fonts they were split by. */
+const hymnCache = new WeakMap<
+  ScheduleItem,
+  { theme: BroadcastTheme | null | undefined; fit: string; fonts: number; slides: ScheduleSlide[] }
+>()
+
+function hymnSlides(
+  item: SongScheduleItem,
+  songTheme: BroadcastTheme | null | undefined,
+  fit: SlideFit,
+): ScheduleSlide[] {
+  // Measuring every part again on each Next or strip render costs more than
+  // a step should, so the split is kept until something it depends on moves.
+  const words = fit.size ?? 1
+  const key = `${stageKey(fit.screen)}|${fit.large}|${words}`
+  const fonts = fontGeneration()
+  const hit = hymnCache.get(item)
+  if (hit && hit.theme === songTheme && hit.fit === key && hit.fonts === fonts) return hit.slides
   const songSummary = {
     id: item.songId,
     number: item.number,
@@ -227,8 +260,7 @@ export function slidesForItem(
   // Mode and pairing come from the item snapshot taken at add or cue time.
   // Nothing fetches the sibling here, so deleting it can't break the output.
   // The parts split for the bigger words, then carry the size to the screens.
-  const words = fit.size ?? 1
-  const slides = buildSongSlides(
+  const built = buildSongSlides(
     {
       song: songSummary,
       sections: item.sections,
@@ -239,8 +271,14 @@ export function slidesForItem(
     songSlideRules(songTheme),
     songTheme ? makeSongFits(themeForScreen(songTheme, fit.screen), fit.large, words) : undefined,
   )
-  if (words === 1) return slides
-  return slides.map((slide) =>
-    slide.render.song?.kind === "title" ? slide : { ...slide, render: scaled(slide.render, words) },
-  )
+  const slides =
+    words === 1
+      ? built
+      : built.map((slide) =>
+          slide.render.song?.kind === "title"
+            ? slide
+            : { ...slide, render: scaled(slide.render, words) },
+        )
+  hymnCache.set(item, { theme: songTheme, fit: key, fonts, slides })
+  return slides
 }

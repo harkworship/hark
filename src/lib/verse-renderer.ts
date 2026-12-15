@@ -1680,16 +1680,32 @@ function placeSongWords(
     layout: { ...theme.layout, textAlign: boxes.align },
     verseText: { ...theme.verseText, horizontalAlign: align },
   }
-  const fits = (size: number) =>
-    measureVerseHeight(
-      ctx,
-      { ...placed, verseText: { ...placed.verseText, fontSize: size } },
-      lyrics,
-      boxes.lyrics.width,
-    ).height <= boxes.lyrics.height
+  const at = (size: number) => ({ ...placed, verseText: { ...placed.verseText, fontSize: size } })
+  // A line wraps between words, so only a word wider than its column runs
+  // past the edge. Two columns each get half the box.
+  const across = lyrics.secondary
+    ? columnLayout(0, boxes.lyrics.width).columnWidth
+    : boxes.lyrics.width
+  const widest = (size: number) =>
+    Math.max(
+      widestWord(ctx, at(size), lyrics.segments, size),
+      lyrics.secondary ? widestWord(ctx, at(size), lyrics.secondary.segments, size) : 0,
+    )
+  const fitsDown = (size: number) =>
+    measureVerseHeight(ctx, at(size), lyrics, boxes.lyrics.width).height <= boxes.lyrics.height
+  const fits = (size: number) => widest(size) <= across + 0.5 && fitsDown(size)
+  /** `size`, or smaller where a word would run past the edge, such as a long word at a big Word size. */
+  const acrossSize = (size: number) => {
+    for (let i = 0; i < 3; i++) {
+      const w = widest(size)
+      if (w <= across + 0.5) break
+      size = Math.floor((size * across) / w)
+    }
+    return size
+  }
   // Word size in Settings makes the words bigger than the theme's own.
   const want = Math.round(theme.verseText.fontSize * boxes.sizeFactor * (verse.textScale ?? 1))
-  return { theme, design, boxes, lyrics, align, placed, fits, want }
+  return { theme, design, boxes, lyrics, align, placed, fits, fitsDown, acrossSize, want }
 }
 
 /** A hymn slide's words placed in its layout and fitted, on the design size. */
@@ -1699,10 +1715,12 @@ function fitSongWords(
   verse: VerseRenderData,
 ) {
   const placed = placeSongWords(ctx, original, verse)
-  const { design, fits, want } = placed
+  const { design, fits, acrossSize, want } = placed
+  // A fixed size still gives way to a word too wide to draw whole.
+  const fixed = acrossSize(want)
   const fit: SongFit = design.autoFit
     ? fitFontSize(want, SONG_MIN_PT, fits)
-    : { layout: want, size: want, overflow: !fits(want) }
+    : { layout: want, size: fixed, overflow: !fits(fixed) }
   return { ...placed, fit }
 }
 
@@ -1721,9 +1739,12 @@ export function songWordsReach(
   share: number,
 ): boolean | null {
   if (!verse.song || verse.song.kind === "title") return null
-  const { design, fits, want } = placeSongWords(ctx, theme, verse)
-  if (!design.autoFit) return fits(want)
-  return fits(Math.max(Math.round(want * share), Math.min(want, Math.round(SONG_MIN_PT))))
+  const { design, fitsDown, want } = placeSongWords(ctx, theme, verse)
+  // Only the height counts here. A word too wide for the box draws smaller
+  // on any slide it lands on, so splitting around it gains nothing, and
+  // judging it would cut a line into tiny pieces at a very big size.
+  if (!design.autoFit) return fitsDown(want)
+  return fitsDown(Math.max(Math.round(want * share), Math.min(want, Math.round(SONG_MIN_PT))))
 }
 
 function computeSongMetrics(

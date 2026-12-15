@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
+import { songDesignOf } from "./song-style"
 import { combineColumnHeights, computeVerseLayoutMetrics, renderVerse } from "./verse-renderer"
 
 // `combineColumnHeights` is the canvas-free part of verse-height measurement.
@@ -190,5 +191,25 @@ describe("part of a long verse", () => {
     // Short words at that size keep it.
     const short = { ...verse, segments: [{ text: "Call his name" }] }
     expect(computeVerseLayoutMetrics(ctx, square, short).verseFontSize).toBe(size * 2)
+  })
+
+  it("shrinks a hymn word wider than its box, at a fixed size too", () => {
+    const ctx = measuringContext()
+    const square = adaptThemeToScreen(structuredClone(BUILTIN_THEMES[1]), {
+      width: 1024,
+      height: 768,
+    })
+    const fixed = { ...square, song: { ...songDesignOf(square), autoFit: false } }
+    const word = "Hallelujahhallelujahhallelujah"
+    const verse = {
+      reference: "Hymn 1",
+      segments: [{ text: `Sing ${word}` }],
+      song: { kind: "verse", label: "Verse 1", title: "Sing", number: 1 },
+      textScale: 2,
+    }
+    for (const theme of [square, fixed]) {
+      const { song, textRect } = computeVerseLayoutMetrics(ctx, theme, verse)
+      expect(word.length * 0.5 * song!.fit!.size).toBeLessThanOrEqual(textRect.width + 0.5)
+    }
   })
 })

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { onChapterLoaded } from "@/lib/chapters"
+import { stageKey } from "@/lib/screen-geometry"
 import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useStageStore } from "@/lib/stage-sync"
 import { currentProgramRevision, useBroadcastStore } from "@/stores/broadcast-store"
@@ -723,7 +724,14 @@ const SCHEDULE_INPUTS = [
   "liveGap",
 ] as const
 
-const SETTINGS_INPUTS = ["confidenceThreshold", "preacherCanShowHeard", "preacherCanBlank"] as const
+const SETTINGS_INPUTS = [
+  "confidenceThreshold",
+  "preacherCanShowHeard",
+  "preacherCanBlank",
+  // Passages and hymns split by these, so they can change the next slide.
+  "keepWordsLarge",
+  "wordSize",
+] as const
 
 /** The heard card the island shows is what the snapshot carries, not its timers. */
 const heardCardOf = () => {
@@ -882,7 +890,13 @@ export function startRemote(): () => void {
       if (s.message !== prev.message) push()
     }),
     useOutputStore.subscribe((o, prev) => {
-      if (o.outputOpen !== prev.outputOpen) push()
+      // The main screen's shape splits passages and hymns, so it can change
+      // the next slide.
+      if (
+        o.outputOpen !== prev.outputOpen ||
+        stageKey(o.monitor?.size) !== stageKey(prev.monitor?.size)
+      )
+        push()
     }),
     onChapterLoaded(push),
     island.subscribe(() => {
