@@ -80,7 +80,7 @@ const ADVANCE: Record<string, number> = {
   "Instrument Serif": 0.4,
   "Cormorant Garamond": 0.41,
   "Libre Caslon Text": 0.5,
-  "Source Serif 4 Variable": 0.5,
+  "Source Serif 4 Display": 0.5,
   "Inter Variable": 0.56,
   "Barlow Condensed": 0.4,
 }

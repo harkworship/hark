@@ -2,8 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
-@import "@fontsource-variable/source-serif-4/opsz.css";
-@import "@fontsource-variable/source-serif-4/opsz-italic.css";
+@import "@fontsource-variable/source-serif-4";
+@import "@fontsource-variable/source-serif-4/wght-italic.css";
 @import "@fontsource/barlow-condensed/500.css";
 @import "@fontsource/barlow-condensed/600.css";
 /* Geist stays loaded because built-in output themes use it. */
@@ -24,8 +24,10 @@
 }
 
 /* Faces the series kits (Linocut, Collage, Luminist, Engraving) draw with. Abril Fatface,
-   Archivo Black, Instrument Serif, Cormorant Garamond and Libre Caslon Text, Latin only.
-   SIL Open Font License 1.1, see public/fonts/LICENSE-*.txt. */
+   Archivo Black, Instrument Serif, Cormorant Garamond, Libre Caslon Text and Source Serif 4
+   Display, Latin only. SIL Open Font License 1.1, see public/fonts/LICENSE-*.txt.
+   Source Serif 4 Display is Source Serif 4 with its optical size axis, which the kits' line
+   breaks were set against. It has its own name so the app's Source Serif themes keep their look. */
 @font-face {
   font-family: "Abril Fatface";
   font-style: normal;
@@ -88,6 +90,20 @@
   font-weight: 700;
   font-display: swap;
   src: url("/fonts/libre-caslon-text-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Source Serif 4 Display";
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("/fonts/source-serif-4-display-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Source Serif 4 Display";
+  font-style: italic;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url("/fonts/source-serif-4-display-italic.woff2") format("woff2-variations");
 }
 
 @custom-variant booth (&:is([data-mode="booth"] *));

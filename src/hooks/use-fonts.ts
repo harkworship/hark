@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { KIT_FONT_FAMILIES } from "@/lib/kit-fonts"
+import { KIT_FONT_FAMILIES } from "@/lib/kit-faces"
 
 /** Common fonts pinned to the top of the picker (with CSS fallbacks). */
 const CURATED = [

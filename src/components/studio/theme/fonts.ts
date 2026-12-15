@@ -18,6 +18,7 @@ export const BUNDLED_FONTS: FontInfo[] = [
   { family: "Instrument Serif", kind: "serif" },
   { family: "Cormorant Garamond", kind: "serif" },
   { family: "Libre Caslon Text", kind: "serif" },
+  { family: "Source Serif 4 Display", kind: "serif" },
 ]
 
 const SERIF_NAMES =

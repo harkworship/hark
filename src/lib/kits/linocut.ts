@@ -26,7 +26,7 @@ export const linocut: Kit = {
   fonts: {
     lockup: { family: "Abril Fatface", weight: 400, italic: false, size: [215, 335] },
     "lockup-the": {
-      family: "Source Serif 4 Variable",
+      family: "Source Serif 4 Display",
       weight: 400,
       italic: true,
       size: [116, 120],
@@ -36,13 +36,13 @@ export const linocut: Kit = {
     kicker: { family: "Barlow Condensed", weight: 600, italic: false, size: [44, 44] },
     title: { family: "Abril Fatface", weight: 400, italic: false, size: [158, 180] },
     heading: { family: "Abril Fatface", weight: 400, italic: false, size: [128, 128] },
-    line: { family: "Source Serif 4 Variable", weight: 400, italic: false, size: [68, 72] },
-    verse: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [78, 88] },
-    lyric: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [64, 84] },
-    statement: { family: "Source Serif 4 Variable", weight: 400, italic: false, size: [140, 140] },
+    line: { family: "Source Serif 4 Display", weight: 400, italic: false, size: [68, 72] },
+    verse: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [78, 88] },
+    lyric: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [64, 84] },
+    statement: { family: "Source Serif 4 Display", weight: 400, italic: false, size: [140, 140] },
     what: { family: "Abril Fatface", weight: 400, italic: false, size: [176, 176] },
-    when: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [80, 80] },
-    where: { family: "Source Serif 4 Variable", weight: 400, italic: true, size: [72, 72] },
+    when: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [80, 80] },
+    where: { family: "Source Serif 4 Display", weight: 400, italic: true, size: [72, 72] },
     label: { family: "Abril Fatface", weight: 400, italic: false, size: [56, 56] },
   },
   shadow: null,
@@ -75,12 +75,12 @@ export const linocut: Kit = {
           from: 6,
           to: 9,
           colour: "#B5381F",
-          family: "Source Serif 4 Variable",
+          family: "Source Serif 4 Display",
           italic: true,
           size: 50,
         },
       ],
-      key: { colour: "#B5381F", family: "Source Serif 4 Variable", italic: true, size: 50 },
+      key: { colour: "#B5381F", family: "Source Serif 4 Display", italic: true, size: 50 },
       tight: true,
     },
   ],
@@ -114,7 +114,7 @@ export const linocut: Kit = {
           text: "the",
           box: { x: 246, y: 436, w: 140, h: 120 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 120,
@@ -227,7 +227,7 @@ export const linocut: Kit = {
           text: "the",
           box: { x: 1160, y: 385, w: 135, h: 116 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 116,
@@ -343,12 +343,12 @@ export const linocut: Kit = {
               from: 6,
               to: 9,
               colour: "#B5381F",
-              family: "Source Serif 4 Variable",
+              family: "Source Serif 4 Display",
               italic: true,
               size: 50,
             },
           ],
-          key: { colour: "#B5381F", family: "Source Serif 4 Variable", italic: true, size: 50 },
+          key: { colour: "#B5381F", family: "Source Serif 4 Display", italic: true, size: 50 },
           tight: true,
         },
       ],
@@ -439,7 +439,7 @@ export const linocut: Kit = {
           text: "In the beginning, the Word was there\nThrough him all things were made\nNothing was made without him",
           box: { x: 330, y: 503, w: 1170, h: 282 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 72,
@@ -464,7 +464,7 @@ export const linocut: Kit = {
           text: "In the beginning was the Word, and the Word was with God, and the Word was God.",
           box: { x: 380, y: 334, w: 1120, h: 339 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -506,7 +506,7 @@ export const linocut: Kit = {
           text: "In the beginning was the Word, and the Word was with God, and the Word was God. The same was in the beginning with God. All things were made by him; and without him was not any thing made that was made.",
           box: { x: 380, y: 153, w: 1120, h: 700 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 78,
@@ -548,7 +548,7 @@ export const linocut: Kit = {
           text: "The one who made the world also holds it together",
           box: { x: 180, y: 206, w: 1560, h: 321 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 140,
@@ -575,7 +575,7 @@ export const linocut: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 310, y: 491, w: 1300, h: 218 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 84,
@@ -642,7 +642,7 @@ export const linocut: Kit = {
           text: "Saturday, March 14 · 9:00 AM",
           box: { x: 140, y: 427.5, w: 1640, h: 100 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 80,
@@ -659,7 +659,7 @@ export const linocut: Kit = {
           text: "Riverside Park, by the pavilion",
           box: { x: 140, y: 533.5, w: 1640, h: 90 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 72,
@@ -708,7 +708,7 @@ export const linocut: Kit = {
           text: "Worship the one who made all things\nTrust the one who holds all things\nLive for the one who made you",
           box: { x: 704, y: 512, w: 1120, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 68,
@@ -753,7 +753,7 @@ export const linocut: Kit = {
           text: "In the beginning was the Word",
           box: { x: 96, y: 812, w: 1300, h: 80 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 64,
@@ -816,7 +816,7 @@ export const linocut: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 96, y: 756, w: 1300, h: 160 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 64,
@@ -860,7 +860,7 @@ export const linocut: Kit = {
           text: "In the beginning was the Word",
           box: { x: 1344, y: 130, w: 480, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 72,
@@ -922,7 +922,7 @@ export const linocut: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 1344, y: 110, w: 480, h: 434 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 64,
@@ -947,7 +947,7 @@ export const linocut: Kit = {
           text: "In the beginning was the Word, and the Word was with God, and the Word was God.",
           box: { x: 380, y: 334, w: 1120, h: 339 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -990,7 +990,7 @@ export const linocut: Kit = {
           text: "The same was in the beginning with God.",
           box: { x: 160, y: 318, w: 1600, h: 113 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1033,7 +1033,7 @@ export const linocut: Kit = {
           text: "All things were made by him; and without him was not any thing made that was made.",
           box: { x: 210, y: 170, w: 1500, h: 226 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 80,
@@ -1100,7 +1100,7 @@ export const linocut: Kit = {
           text: "In the beginning, the Word was there\nThrough him all things were made\nNothing was made without him",
           box: { x: 330, y: 503, w: 1170, h: 282 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 72,
@@ -1126,7 +1126,7 @@ export const linocut: Kit = {
           text: "Who is the image of the invisible God, the firstborn of every creature:",
           box: { x: 160, y: 205, w: 1600, h: 226 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1169,7 +1169,7 @@ export const linocut: Kit = {
           text: "For by him were all things created, that are in heaven, and that are in earth, visible and invisible,",
           box: { x: 160, y: 149, w: 1600, h: 339 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1212,7 +1212,7 @@ export const linocut: Kit = {
           text: "whether they be thrones, or dominions, or principalities, or powers: all things were created by him, and for him:",
           box: { x: 380, y: 277, w: 1120, h: 452 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1279,7 +1279,7 @@ export const linocut: Kit = {
           text: "And he is before all things, and by him all things consist.",
           box: { x: 704, y: 385, w: 1120, h: 226 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1329,7 +1329,7 @@ export const linocut: Kit = {
           text: "Everything was made through him\nEverything was made for him\nEverything is held together in him",
           box: { x: 160, y: 295, w: 1600, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 72,
@@ -1355,7 +1355,7 @@ export const linocut: Kit = {
           text: "The one who made the world also holds it together",
           box: { x: 180, y: 206, w: 1560, h: 321 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 140,
@@ -1407,7 +1407,7 @@ export const linocut: Kit = {
           text: "He is not distant from his creation\nHe knows what he made\nHe cares for what he made",
           box: { x: 160, y: 329, w: 1600, h: 282 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 72,
@@ -1450,7 +1450,7 @@ export const linocut: Kit = {
           text: "The one who made us came to rescue us",
           box: { x: 140, y: 510, w: 1640, h: 94 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: true,
             size: 72,
@@ -1500,7 +1500,7 @@ export const linocut: Kit = {
           text: "Worship the one who made all things\nTrust the one who holds all things\nLive for the one who made you",
           box: { x: 96, y: 512, w: 1120, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 400,
             italic: false,
             size: 68,

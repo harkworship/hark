@@ -34,7 +34,7 @@ interface Design {
 const sans: Face = ["Inter Variable", 600]
 const bold: Face = ["Archivo Black", 400]
 const condensed: Face = ["Barlow Condensed", 600]
-const serif: Face = ["Source Serif 4 Variable", 500]
+const serif: Face = ["Source Serif 4 Display", 500]
 const italic: Face = ["Instrument Serif", 400, true]
 
 const designs: Record<CollectionId, Design> = {
@@ -47,7 +47,7 @@ const designs: Record<CollectionId, Design> = {
     accent: "#07685D",
     display: sans,
     body: sans,
-    connector: ["Source Serif 4 Variable", 400, true],
+    connector: ["Source Serif 4 Display", 400, true],
     widths: [1000, 1330, 1490],
   },
   cinematic: {
@@ -121,7 +121,7 @@ const designs: Record<CollectionId, Design> = {
     accent: "#FFF0AB",
     display: condensed,
     body: sans,
-    connector: ["Source Serif 4 Variable", 400, true],
+    connector: ["Source Serif 4 Display", 400, true],
     centred: true,
     upper: true,
     widths: [1080, 1440, 1550],

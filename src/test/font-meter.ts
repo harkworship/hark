@@ -25,7 +25,9 @@ function fileFor(f: Font): string | null {
     case "Inter Variable":
       return `${FONTSOURCE}-variable/inter/files/inter-latin-wght-${style}.woff2`
     case "Source Serif 4 Variable":
-      return `${FONTSOURCE}-variable/source-serif-4/files/source-serif-4-latin-opsz-${style}.woff2`
+      return `${FONTSOURCE}-variable/source-serif-4/files/source-serif-4-latin-wght-${style}.woff2`
+    case "Source Serif 4 Display":
+      return `${PUBLIC}/source-serif-4-display-${style}.woff2`
     case "Barlow Condensed":
       return `${FONTSOURCE}/barlow-condensed/files/barlow-condensed-latin-${f.weight}-${style}.woff2`
     case "Abril Fatface":

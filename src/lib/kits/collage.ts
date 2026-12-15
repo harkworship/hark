@@ -30,13 +30,13 @@ export const collage: Kit = {
     kicker: { family: "Inter Variable", weight: 600, italic: false, size: [44, 44] },
     title: { family: "Archivo Black", weight: 400, italic: false, size: [140, 140] },
     heading: { family: "Archivo Black", weight: 400, italic: false, size: [110, 150] },
-    line: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [66, 68] },
-    verse: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [76, 88] },
-    lyric: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [64, 92] },
+    line: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [66, 68] },
+    verse: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [76, 88] },
+    lyric: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [64, 92] },
     statement: { family: "Instrument Serif", weight: 400, italic: true, size: [120, 120] },
     what: { family: "Archivo Black", weight: 400, italic: false, size: [150, 150] },
-    when: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [80, 80] },
-    where: { family: "Source Serif 4 Variable", weight: 500, italic: false, size: [72, 72] },
+    when: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [80, 80] },
+    where: { family: "Source Serif 4 Display", weight: 500, italic: false, size: [72, 72] },
     label: { family: "Archivo Black", weight: 400, italic: false, size: [44, 44] },
   },
   shadow: { x: 8, y: 8, blur: 0, colour: "#FF5C28" },
@@ -393,7 +393,7 @@ export const collage: Kit = {
           text: "In the beginning, the Word was there\nThrough him all things were made\nNothing was made without him",
           box: { x: 440, y: 661, w: 1300, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -418,7 +418,7 @@ export const collage: Kit = {
           text: "In the beginning was the Word,\nand the Word was with God,\nand the Word was God.",
           box: { x: 420, y: 477, w: 1240, h: 342 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -460,7 +460,7 @@ export const collage: Kit = {
           text: "In the beginning was the Word, and the Word was with God, and the Word was God. The same was in the beginning with God. All things were made by him; and without him was not any thing made that was made.",
           box: { x: 440, y: 211, w: 1150, h: 600 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 76,
@@ -538,7 +538,7 @@ export const collage: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 310, y: 593, w: 1300, h: 198 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 76,
@@ -606,7 +606,7 @@ export const collage: Kit = {
           text: "Saturday, March 14 · 9:00 AM",
           box: { x: 136, y: 428, w: 941, h: 92 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 80,
@@ -624,7 +624,7 @@ export const collage: Kit = {
           text: "Riverside Park, by the pavilion",
           box: { x: 136, y: 536, w: 895, h: 83 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 72,
@@ -681,7 +681,7 @@ export const collage: Kit = {
           text: "Worship the one who made all things\nTrust the one who holds all things\nLive for the one who made you",
           box: { x: 96, y: 503, w: 1150, h: 258 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 66,
@@ -720,7 +720,7 @@ export const collage: Kit = {
           text: "In the beginning was the Word",
           box: { x: 96, y: 756, w: 1450, h: 86 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 72,
@@ -777,7 +777,7 @@ export const collage: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 96, y: 702, w: 1450, h: 170 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -821,7 +821,7 @@ export const collage: Kit = {
           text: "In the beginning was the Word",
           box: { x: 1344, y: 130, w: 480, h: 176 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -883,7 +883,7 @@ export const collage: Kit = {
           text: "Come, Thou Fount of every blessing\nTune my heart to sing thy grace",
           box: { x: 1344, y: 110, w: 480, h: 434 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 64,
@@ -1015,7 +1015,7 @@ export const collage: Kit = {
           text: "In the beginning was the Word, and the Word was with God, and the Word was God.",
           box: { x: 440, y: 487, w: 1300, h: 342 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1058,7 +1058,7 @@ export const collage: Kit = {
           text: "The same was in the beginning with God.",
           box: { x: 210, y: 277, w: 1500, h: 114 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1125,7 +1125,7 @@ export const collage: Kit = {
           text: "In the beginning, the Word was there\nThrough him all things were made\nNothing was made without him",
           box: { x: 440, y: 661, w: 1300, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -1151,7 +1151,7 @@ export const collage: Kit = {
           text: "Who is the image of the invisible God, the firstborn of every creature:",
           box: { x: 210, y: 225, w: 1500, h: 218 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 84,
@@ -1194,7 +1194,7 @@ export const collage: Kit = {
           text: "whether they be thrones, or dominions, or principalities, or powers: all things were created by him, and for him:",
           box: { x: 310, y: 106, w: 1300, h: 456 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1244,7 +1244,7 @@ export const collage: Kit = {
           text: "And he is before all things, and by him all things consist.",
           box: { x: 704, y: 382, w: 1120, h: 228 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1311,7 +1311,7 @@ export const collage: Kit = {
           text: "Everything was made through him\nEverything was made for him\nEverything is held together in him",
           box: { x: 440, y: 709, w: 1300, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -1398,7 +1398,7 @@ export const collage: Kit = {
           text: "He is not distant from his creation\nHe knows what he made\nHe cares for what he made",
           box: { x: 440, y: 651, w: 1300, h: 264 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -1446,7 +1446,7 @@ export const collage: Kit = {
           text: "The one who made us came to rescue us",
           box: { x: 136, y: 496, w: 1500, h: 88 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 68,
@@ -1472,7 +1472,7 @@ export const collage: Kit = {
           text: "The heavens declare the glory of God; and the firmament sheweth his handywork.",
           box: { x: 440, y: 487, w: 1150, h: 342 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 88,
@@ -1546,7 +1546,7 @@ export const collage: Kit = {
           text: "Worship the one who made all things\nTrust the one who holds all things\nLive for the one who made you",
           box: { x: 96, y: 503, w: 1150, h: 258 },
           style: {
-            family: "Source Serif 4 Variable",
+            family: "Source Serif 4 Display",
             weight: 500,
             italic: false,
             size: 66,
