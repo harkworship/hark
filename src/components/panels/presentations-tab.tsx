@@ -241,58 +241,62 @@ export function PresentationsTab() {
         </Suspense>
       ) : (
         <>
-          <Suspense fallback={null}>
-            <BuilderBar />
-          </Suspense>
-          <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-3 pb-2">
-            <h2 className="mr-auto text-compact font-semibold text-text">Your presentations</h2>
-            <Button variant="outline" size="sm" className={PILL} onClick={createAndEdit}>
-              <PlusIcon />
-              Start blank
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className={PILL}
-              onClick={() => void importPptx()}
-              title="Import a PowerPoint (.pptx) file"
-            >
-              <FolderOpenIcon />
-              Import PowerPoint
-            </Button>
-            <Pick name="Sort" value={sort} options={SORTS} onPick={setSort} />
-            <Pick name="View" value={view} options={VIEWS} onPick={setView} />
-          </div>
-
-          {view === "list" || view === "tiles" ? (
-            <div className="min-h-0 grow basis-12 overflow-y-auto px-2 pb-2">
-              <div
-                className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}
+          {/* The list keeps room for a row of decks. When the piece is too
+              short for that, the bar, header and list scroll together. */}
+          <div className="flex min-h-0 flex-auto flex-col overflow-y-auto">
+            <Suspense fallback={null}>
+              <BuilderBar />
+            </Suspense>
+            <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-3 pb-2">
+              <h2 className="mr-auto text-compact font-semibold text-text">Your presentations</h2>
+              <Button variant="outline" size="sm" className={PILL} onClick={createAndEdit}>
+                <PlusIcon />
+                Start blank
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className={PILL}
+                onClick={() => void importPptx()}
+                title="Import a PowerPoint (.pptx) file"
               >
-                {jobShowing && (
-                  <Suspense fallback={null}>
-                    <JobCard wide />
-                  </Suspense>
-                )}
-                {shown.map((p) => (
-                  <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
-                ))}
-              </div>
+                <FolderOpenIcon />
+                Import PowerPoint
+              </Button>
+              <Pick name="Sort" value={sort} options={SORTS} onPick={setSort} />
+              <Pick name="View" value={view} options={VIEWS} onPick={setView} />
             </div>
-          ) : (
-            <div className="min-h-0 grow basis-12 overflow-y-auto px-2 pb-2">
-              <div className={cn("grid gap-2", GRID_COLS[view])}>
-                {jobShowing && (
-                  <Suspense fallback={null}>
-                    <JobCard />
-                  </Suspense>
-                )}
-                {shown.map((p) => (
-                  <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
-                ))}
+
+            {view === "list" || view === "tiles" ? (
+              <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
+                <div
+                  className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}
+                >
+                  {jobShowing && (
+                    <Suspense fallback={null}>
+                      <JobCard wide />
+                    </Suspense>
+                  )}
+                  {shown.map((p) => (
+                    <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
+                <div className={cn("grid gap-2", GRID_COLS[view])}>
+                  {jobShowing && (
+                    <Suspense fallback={null}>
+                      <JobCard />
+                    </Suspense>
+                  )}
+                  {shown.map((p) => (
+                    <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
           {selected && (
             <ActionBar

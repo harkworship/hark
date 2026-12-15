@@ -79,13 +79,15 @@ export function buildFromBrief(plan: BuilderPlan, opts: BriefOptions): Presentat
 /**
  * The same deck, giving the main thread back about every frame. Laying out a
  * long notes deck takes a second or more on a slow laptop, and a Show pressed
- * meanwhile must not wait for it.
+ * meanwhile must not wait for it. Null when `stopped` says so after a pause,
+ * so a Cancel stops the layout too.
  */
 export async function buildFromBriefInSteps(
   plan: BuilderPlan,
   opts: BriefOptions,
   pause: () => Promise<void> = () => new Promise((r) => setTimeout(r, 0)),
-): Promise<Presentation> {
+  stopped: () => boolean = () => false,
+): Promise<Presentation | null> {
   const steps = briefSteps(plan, opts)
   let since = performance.now()
   for (;;) {
@@ -93,6 +95,7 @@ export async function buildFromBriefInSteps(
     if (step.done) return step.value
     if (performance.now() - since > STEP_MS) {
       await pause()
+      if (stopped()) return null
       since = performance.now()
     }
   }

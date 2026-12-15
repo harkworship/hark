@@ -65,6 +65,24 @@ describe("buildFromBriefInSteps", () => {
     }
   })
 
+  it("stops at the next pause once it is told to", async () => {
+    let t = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (t += 20))
+    let calls = 0
+    try {
+      const deck = await buildFromBriefInSteps(
+        plan(),
+        { ...opts(), pictures: PICS },
+        () => Promise.resolve(),
+        () => ++calls > 1,
+      )
+      expect(deck).toBeNull()
+      expect(calls).toBe(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it("gives the main thread back between the verses of a long range", async () => {
     const range = Array.from({ length: 40 }, (_, n) => ({
       text: `Verse ${n + 1}`,
@@ -84,7 +102,7 @@ describe("buildFromBriefInSteps", () => {
         { ...opts(), pictures: {}, verses: { 0: range } },
         pause,
       )
-      expect(deck.slides).toHaveLength(40)
+      expect(deck?.slides).toHaveLength(40)
       expect(pause.mock.calls.length).toBeGreaterThanOrEqual(40)
     } finally {
       clock.mockRestore()

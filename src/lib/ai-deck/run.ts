@@ -382,21 +382,27 @@ async function run(
       const fontErr = await fontsReady
       if (fontErr) throw fontErr
       if (hasVerses) setStage("layout", 0.93)
-      deck = await buildFromBriefInSteps(plan, {
-        now,
-        newId: deps.newId,
-        verses,
-        refs,
-        pictures: Object.fromEntries(
-          spec.pictures.map((p) => [
-            p.id,
-            { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) },
-          ]),
-        ),
-      })
+      const built = await buildFromBriefInSteps(
+        plan,
+        {
+          now,
+          newId: deps.newId,
+          verses,
+          refs,
+          pictures: Object.fromEntries(
+            spec.pictures.map((p) => [
+              p.id,
+              { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) },
+            ]),
+          ),
+        },
+        undefined,
+        stopped,
+      )
       put({ missing })
       // Cancel after the plan came back still leaves no deck.
-      if (stopped()) return clearJob()
+      if (!built || stopped()) return clearJob()
+      deck = built
       rememberKit(plan.kit)
     }
 

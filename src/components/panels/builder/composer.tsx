@@ -68,7 +68,7 @@ export function Composer({
               key={e}
               type="button"
               onClick={() => draft.setBrief(e)}
-              className="h-8 rounded-full bg-control px-3 text-compact text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
+              className="relative h-8 rounded-full bg-control px-3 text-compact text-text outline-none after:absolute after:inset-x-0 after:-inset-y-0.5 hover:bg-control-hover focus-visible:shadow-focus"
             >
               {e}
             </button>

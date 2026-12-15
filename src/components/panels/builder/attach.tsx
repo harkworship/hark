@@ -154,7 +154,7 @@ function Chip({
         aria-label={remove}
         title={remove}
         onClick={onRemove}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full text-text-2 outline-none hover:bg-control-hover hover:text-text focus-visible:shadow-focus"
+        className="relative flex size-6 shrink-0 items-center justify-center rounded-full text-text-2 outline-none after:absolute after:-inset-1.5 hover:bg-control-hover hover:text-text focus-visible:shadow-focus"
       >
         <XIcon className="size-3.5" />
       </button>
