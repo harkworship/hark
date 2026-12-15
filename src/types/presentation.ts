@@ -104,7 +104,20 @@ interface SlideElementBase {
   groupId?: string
   /** Optional name shown in the layer list. */
   name?: string
+  /** What the element is for. The Hark Builder sets it so a restyle can find the title and body. */
+  role?: ElementRole
 }
+
+/** What a slide element is for. */
+export type ElementRole =
+  | "title"
+  | "subtitle"
+  | "body"
+  | "caption"
+  | "footer"
+  | "date"
+  | "slideNumber"
+  | "decor"
 
 /**
  * A styled span of text inside a paragraph. Each property that is set
@@ -269,6 +282,8 @@ export interface Slide {
   transition?: TransitionSpec
   /** Hidden slides stay in the deck but are skipped in the service and on air. */
   hidden?: boolean
+  /** Speaker notes as plain paragraphs. */
+  notes?: string[]
 }
 
 /**
@@ -313,6 +328,19 @@ export interface Presentation {
   updatedAt: number
   /** Format version. Decks saved before the Studio have none. */
   version?: number
+  /** Where the deck came from, when Hark made it. */
+  origin?: DeckOrigin
+}
+
+/** Where a deck came from. Only the Hark Builder records one for now. */
+export type DeckOrigin = BuilderOrigin
+
+/** A deck the Hark Builder made from a typed brief or sermon notes. */
+export interface BuilderOrigin {
+  kind: "claude"
+  /** The model that made the plan. */
+  model: string
+  at: number
 }
 
 /** The current saved deck format. */

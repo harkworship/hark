@@ -8,6 +8,7 @@ members = [
     "crates/broadcast",
     "crates/api",
     "crates/notes",
+    "crates/claude",
     "crates/decks",
 ]
 resolver = "2"
@@ -64,6 +65,7 @@ hark-broadcast = { path = "crates/broadcast" }
 hark-detection = { path = "crates/detection", features = ["onnx", "vector-search"] }
 hark-api = { path = "crates/api" }
 hark-notes = { path = "crates/notes" }
+hark-claude = { path = "crates/claude" }
 hark-decks = { path = "crates/decks" }
 crossbeam-channel = "0.5"
 dotenvy = "0.15"

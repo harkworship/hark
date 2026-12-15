@@ -1,5 +1,5 @@
 import type { TextElement, TextParagraph, TextRun } from "@/types/presentation"
-import { effectiveParagraphs, mergeRuns } from "@/lib/rich-text"
+import { cssFamily, effectiveParagraphs, mergeRuns } from "@/lib/rich-text"
 
 /*
  * Turning rich text into editable HTML and back. The slide editors render a
@@ -13,7 +13,7 @@ function esc(s: string): string {
 
 function runInlineStyle(r: TextRun): string {
   const parts: string[] = []
-  if (r.fontFamily) parts.push(`font-family:${r.fontFamily}`)
+  if (r.fontFamily) parts.push(`font-family:${cssFamily(r.fontFamily, "'")}`)
   if (r.fontSize != null) parts.push(`font-size:${r.fontSize}px`)
   if (r.fontWeight != null) parts.push(`font-weight:${r.fontWeight}`)
   if (r.color) parts.push(`color:${r.color}`)

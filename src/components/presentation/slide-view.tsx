@@ -19,7 +19,7 @@ import type {
   ElementAnimation,
 } from "@/types/presentation"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
-import { hasRichText, runStyle } from "@/lib/rich-text"
+import { cssFamily, hasRichText, runStyle } from "@/lib/rich-text"
 import { easingToCubic, wipeClips } from "@/lib/transition"
 import { clickRevealMap } from "@/lib/element-builds"
 import { slideBackgroundStyle } from "@/lib/slide-style"
@@ -268,7 +268,7 @@ export const ElementContent = memo(function ElementContent({
         <div
           style={{
             width: "100%",
-            fontFamily: el.fontFamily,
+            fontFamily: cssFamily(el.fontFamily),
             fontSize: el.fontSize,
             fontWeight: el.fontWeight,
             color: el.color,

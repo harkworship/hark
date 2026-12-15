@@ -29,6 +29,7 @@ import {
   reportExport,
 } from "@/lib/presentation-files"
 import type { Presentation, ScheduleItem, Slide } from "@/types"
+import { fileToBase64 } from "@/lib/file-base64"
 
 /** Shape returned by the Rust `render_pptx` / `rerender_pptx` commands. */
 interface RenderedDeck {
@@ -52,17 +53,6 @@ function fileStem(name: string): string {
 
 function isUnavailable(err: unknown): boolean {
   return String(err).includes("POWERPOINT_UNAVAILABLE")
-}
-
-/** Base64-encode a dropped File's bytes (chunked so large files don't overflow). */
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  let binary = ""
-  const CHUNK = 0x8000
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-  }
-  return btoa(binary)
 }
 
 /**

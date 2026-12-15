@@ -238,6 +238,12 @@ describe("narrow panel headers", () => {
 })
 
 describe("empty library", () => {
+  // The Presentations tab loads its composer on first use. Loading it here
+  // keeps that test from racing the first import when the suite is busy.
+  beforeAll(async () => {
+    await import("@/components/panels/builder/composer")
+  })
+
   it("Songs offers to import a hymnal, and no Add song", async () => {
     useSongStore.getState().setResults([])
     await show(<SongsTab />)
@@ -312,11 +318,18 @@ describe("empty library", () => {
     expect(host.textContent).toContain("Welcome")
   })
 
-  it("Presentations offers to make one", async () => {
+  it("Presentations offers the Hark Builder, a blank deck and an import", async () => {
     // A fresh install has the sample deck. This is after it was deleted.
     usePresentationStore.setState({ items: [] })
     await show(<PresentationsTab />)
-    expect(empty().title).toBe("No presentations yet")
-    expect(empty().buttons).toEqual(["New presentation"])
+    // The composer loads the first time the tab shows it.
+    await act(() => new Promise<void>((r) => setTimeout(r, 20)))
+    // The big composer takes the place of a plain empty state.
+    expect(empty().el).toBeNull()
+    expect(host.querySelector("h2")?.textContent).toBe("Make your first presentation")
+    expect(button("Build")).toBeTruthy()
+    const tiles = [...host.querySelectorAll("button")].map((b) => b.textContent ?? "")
+    expect(tiles.some((t) => t.startsWith("Start blank"))).toBe(true)
+    expect(tiles.some((t) => t.startsWith("Import PowerPoint"))).toBe(true)
   })
 })

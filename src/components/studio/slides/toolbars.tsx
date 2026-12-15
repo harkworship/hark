@@ -50,6 +50,7 @@ import type {
   VideoElement,
 } from "@/types/presentation"
 import { flipPatch } from "@/lib/element-look"
+import { cssFamily } from "@/lib/rich-text"
 import { gradientCss } from "@/lib/slide-style"
 import { SCREEN_SHAPES, screenShape } from "@/lib/screen-geometry"
 import { cn } from "@/lib/utils"
@@ -532,7 +533,7 @@ export function FontPicker({
               "flex h-10 w-full items-center rounded-sm px-3 text-left text-[16px] text-text outline-none hover:bg-control-hover focus-visible:shadow-focus",
               f === value && "bg-control-hover",
             )}
-            style={{ fontFamily: f }}
+            style={{ fontFamily: cssFamily(f) }}
           >
             <span className="truncate">{name(f)}</span>
           </button>

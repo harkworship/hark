@@ -24,7 +24,6 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { PageStrip } from "@/components/studio/slides/page-strip"
 import { MediaControls } from "./media-controls"
 import { MediaTab } from "./media-tab"
-import { PresentationsTab } from "./presentations-tab"
 
 // A selected segment draws its state with the `bg-sel` fill alone, which a
 // Contrast Theme repaints. The forced-colours rule in index.css fills
@@ -79,7 +78,6 @@ describe("selected segments carry aria-pressed", () => {
 
   it.each([
     ["the media tab filters and views", () => <MediaTab />, 2],
-    ["the presentations view toggle", () => <PresentationsTab />, 1],
     ["the countdown end choice", () => <CountdownDialog open onOpenChange={() => {}} />, 1],
     ["the media fit and end choices", () => <MediaControls media={video} onPatch={() => {}} />, 2],
   ])("marks %s", async (_name, ui, groups) => {
