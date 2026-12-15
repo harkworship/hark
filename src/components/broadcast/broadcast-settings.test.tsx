@@ -37,6 +37,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { mainSwitch } from "@/engine/main-switch"
 import { useBroadcastStore } from "@/stores"
+import { useUiStore } from "@/stores/ui-store"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { BroadcastSettings } from "./broadcast-settings"
 
@@ -420,15 +421,22 @@ describe("the Set up screens window", () => {
   })
 
   it("moves to the screen asked for while it is open, even after a pick on the rail", async () => {
-    await openScreens()
-    await act(async () => root.render(<BroadcastSettings open onOpenChange={() => {}} tab="ndi" />))
-    expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
-    await act(async () => tabEl("stage").click())
-    expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")
-    await act(async () =>
-      root.render(<BroadcastSettings open onOpenChange={() => {}} tab="main" />),
-    )
-    expect(tabEl("main").getAttribute("aria-selected")).toBe("true")
+    function Bound() {
+      const tab = useUiStore((s) => s.screens)
+      return tab ? <BroadcastSettings open onOpenChange={() => {}} tab={tab} /> : null
+    }
+    try {
+      await act(async () => useUiStore.getState().openScreens("ndi"))
+      await act(async () => root.render(<Bound />))
+      await act(async () => {})
+      expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
+      await act(async () => tabEl("stage").click())
+      expect(tabEl("stage").getAttribute("aria-selected")).toBe("true")
+      await act(async () => useUiStore.getState().openScreens("ndi"))
+      expect(tabEl("ndi").getAttribute("aria-selected")).toBe("true")
+    } finally {
+      useUiStore.getState().closeScreens()
+    }
   })
 
   it("leaves Main alone on Space in the rail, since a held key repeats", async () => {
