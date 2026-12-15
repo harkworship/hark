@@ -212,4 +212,26 @@ describe("part of a long verse", () => {
       expect(word.length * 0.5 * song!.fit!.size).toBeLessThanOrEqual(textRect.width + 0.5)
     }
   })
+
+  it("says when a fixed-size hymn runs past the bottom of a square screen", () => {
+    const ctx = measuringContext()
+    const base = structuredClone(BUILTIN_THEMES[1])
+    const theme = {
+      ...base,
+      verseText: { ...base.verseText, fontSize: 68 },
+      song: { ...songDesignOf(base), autoFit: false },
+    }
+    // Seven lines that each fit across a wide screen and wrap on a square one.
+    const line = "Amazing grace how sweet the sound"
+    const verse = {
+      reference: "Hymn 1",
+      segments: [{ text: Array.from({ length: 7 }, () => line).join("\n") }],
+      song: { kind: "verse", label: "Verse 1", title: "Sing", number: 1 },
+    }
+    const on = (width: number, height: number) =>
+      computeVerseLayoutMetrics(ctx, adaptThemeToScreen(theme, { width, height }), verse).song!.fit!
+        .overflow
+    expect(on(1920, 1080)).toBe(false)
+    expect(on(1080, 1080)).toBe(true)
+  })
 })

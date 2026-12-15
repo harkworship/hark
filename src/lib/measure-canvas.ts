@@ -1,7 +1,7 @@
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { AcrossSize, LineMeasurer, ReflowConfig } from "./passage-reflow"
 import type { SongSlideFits } from "./song-slides"
-import { songWordsReach, verseLines, widestWord } from "./verse-renderer"
+import { computeVerseLayoutMetrics, songWordsReach, verseLines, widestWord } from "./verse-renderer"
 
 /**
  * When words may shrink to fit, they stay at least this share of the theme's
@@ -157,6 +157,29 @@ export function makeAcrossSize(theme: BroadcastTheme, boxWidth: number): AcrossS
     }
     return size
   }
+}
+
+const runsOver = new WeakMap<
+  VerseRenderData,
+  { theme: BroadcastTheme; fonts: number; runs: boolean }
+>()
+
+/**
+ * Whether a hymn frame's words run past their box when `theme`, shaped for
+ * the screen, draws them. A fixed word size can, once the screen turns
+ * square. False for a title slide, anything that isn't a hymn, and where no
+ * canvas exists.
+ */
+export function songRunsOver(theme: BroadcastTheme, frame: VerseRenderData): boolean {
+  if (!frame.song || frame.song.kind === "title") return false
+  const ctx = measuringCtx()
+  if (!ctx) return false
+  const fonts = fontGeneration()
+  const hit = runsOver.get(frame)
+  if (hit?.theme === theme && hit.fonts === fonts) return hit.runs
+  const runs = computeVerseLayoutMetrics(ctx, theme, frame).song?.fit?.overflow ?? false
+  runsOver.set(frame, { theme, fonts, runs })
+  return runs
 }
 
 /** Which slides have already been measured against a theme, by their words. */

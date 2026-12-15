@@ -1,5 +1,4 @@
 import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
-import { fetchChapter } from "@/lib/chapters"
 import {
   currentProgramRevision,
   isHeld,
@@ -7,7 +6,7 @@ import {
   pickThemeForKind,
   useBroadcastStore,
 } from "@/stores/broadcast-store"
-import { chapterOf, itemSlides, singleVerse, useScheduleStore } from "@/stores/schedule-store"
+import { itemSlides, useScheduleStore } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
@@ -267,13 +266,12 @@ function titleOf(item: ScheduleItem): string {
 /**
  * What the phone's Next would put up. Next stays inside the item on screen,
  * so the next schedule row is not shown here: only the booth's Show reaches
- * it. A single verse steps on through its chapter. Until that has loaded
+ * it. A single verse reads on through its chapter. Until that has loaded
  * there is none, and the remote sends the status again once it has.
  */
 function nextItem(): RemoteItem | null {
-  const live = useScheduleStore.getState().liveItem
   const t = computeNextTarget()
-  if (!live || !t || t.item.id !== live.id) return nextVerse(live)
+  if (!t?.reached) return null
   const kind = kindOf(t.item)
   const text = t.slide.slide ? slideText(t.slide.slide) : joinSegments(t.slide.render.segments)
   return {
@@ -281,28 +279,6 @@ function nextItem(): RemoteItem | null {
     title: trim(titleOf(t.item)),
     text: kind === "media" ? null : orNull(text),
     ...placed(kind, t.item, t.index),
-  }
-}
-
-function nextVerse(item: ScheduleItem | null): RemoteItem | null {
-  const verse = singleVerse(item)
-  if (!verse || item?.kind !== "scripture") return null
-  const chapter = chapterOf(verse)
-  if (!chapter) {
-    // The phone would otherwise say this is the last slide while Next reads on.
-    fetchChapter(verse.translation_id, verse.book_number, verse.chapter).catch(() => {})
-    return null
-  }
-  const at = chapter.findIndex((v) => v.verse === verse.verse)
-  const after = at === -1 ? undefined : chapter[at + 1]
-  if (!after) return null
-  const book = /^(.*\S)\s+\d+:\d+/.exec(item.reference)?.[1] ?? after.book_name
-  return {
-    kind: "verse",
-    title: `${book} ${after.chapter}:${after.verse}`,
-    text: orNull(after.text),
-    slide_index: null,
-    slide_count: null,
   }
 }
 

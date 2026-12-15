@@ -21,13 +21,22 @@ import { useSettingsStore } from "@/stores/settings-store"
  * Which of a passage's or hymn's words a slide shows, counted in letters from
  * its start, spaces left out. A split at another size or screen shape counts
  * the same words the same way, so a frame put up before the split still says
- * which words the room saw.
+ * which words the room saw. A hymn showing two languages counts each apart,
+ * since the two split at different lines.
  */
 export interface WordSpan {
   /** The schedule item the slide belongs to. */
   item: string
   start: number
   end: number
+  /** The second language's words, or 0 to 0 when the slide shows one. */
+  start2: number
+  end2: number
+}
+
+/** Whether two spans hold the same words. */
+export function sameSpan(a: WordSpan, b: WordSpan): boolean {
+  return a.start === b.start && a.end === b.end && a.start2 === b.start2 && a.end2 === b.end2
 }
 
 const wordSpans = new WeakMap<VerseRenderData, WordSpan>()
@@ -40,14 +49,17 @@ export function wordSpan(frame: VerseRenderData): WordSpan | undefined {
 const letters = (segments: { text: string }[] | undefined) =>
   (segments ?? []).reduce((n, segment) => n + segment.text.replace(/\s/g, "").length, 0)
 
-/** Note the words each slide shows. Both languages count when a hymn shows two. */
+/** Note the words each slide shows, in each language when a hymn shows two. */
 function withSpans(item: string, slides: ScheduleSlide[]): ScheduleSlide[] {
   let start = 0
+  let start2 = 0
   for (const { render } of slides) {
     if (render.song?.kind === "title") continue
-    const end = start + letters(render.segments) + letters(render.secondary?.segments)
-    wordSpans.set(render, { item, start, end })
+    const end = start + letters(render.segments)
+    const end2 = start2 + letters(render.secondary?.segments)
+    wordSpans.set(render, { item, start, end, start2, end2 })
     start = end
+    start2 = end2
   }
   return slides
 }

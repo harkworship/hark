@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { onChapterLoaded } from "@/lib/chapters"
+import { onFontsLoaded } from "@/lib/measure-canvas"
 import { stageKey } from "@/lib/screen-geometry"
 import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useStageStore } from "@/lib/stage-sync"
@@ -899,6 +900,8 @@ export function startRemote(): () => void {
         push()
     }),
     onChapterLoaded(push),
+    // A font that finishes loading can split a hymn or passage again.
+    onFontsLoaded(push),
     island.subscribe(() => {
       const card = heardCardOf()
       if (card !== shownCard) {

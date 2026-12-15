@@ -1693,7 +1693,9 @@ function placeSongWords(
     )
   const fitsDown = (size: number) =>
     measureVerseHeight(ctx, at(size), lyrics, boxes.lyrics.width).height <= boxes.lyrics.height
-  const fits = (size: number) => widest(size) <= across + 0.5 && fitsDown(size)
+  // Height first. At a big size it is the one that fails, and it spares
+  // measuring every word.
+  const fits = (size: number) => fitsDown(size) && widest(size) <= across + 0.5
   /** `size`, or smaller where a word would run past the edge, such as a long word at a big Word size. */
   const acrossSize = (size: number) => {
     for (let i = 0; i < 3; i++) {
@@ -1716,11 +1718,13 @@ function fitSongWords(
 ) {
   const placed = placeSongWords(ctx, original, verse)
   const { design, fits, acrossSize, want } = placed
-  // A fixed size still gives way to a word too wide to draw whole.
-  const fixed = acrossSize(want)
-  const fit: SongFit = design.autoFit
-    ? fitFontSize(want, SONG_MIN_PT, fits)
-    : { layout: want, size: fixed, overflow: !fits(fixed) }
+  let fit: SongFit
+  if (design.autoFit) fit = fitFontSize(want, SONG_MIN_PT, fits)
+  else {
+    // A fixed size still gives way to a word too wide to draw whole.
+    const size = acrossSize(want)
+    fit = { layout: want, size, overflow: !fits(size) }
+  }
   return { ...placed, fit }
 }
 

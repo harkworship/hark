@@ -5,6 +5,7 @@ import {
   itemSlides,
   liveStepTarget,
   neighborWithSlides,
+  nextChapterVerse,
   useScheduleStore,
 } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -12,7 +13,9 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import { stageKey } from "@/lib/screen-geometry"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { onChapterLoaded } from "@/lib/chapters"
 import { formatRemaining } from "@/lib/countdown"
+import { onFontsLoaded } from "@/lib/measure-canvas"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 import type { MediaItem, ScheduleItem, ScheduleSlide, Slide, TextElement } from "@/types"
 
@@ -51,11 +54,14 @@ export interface NextTarget {
   item: ScheduleItem
   index: number
   slide: ScheduleSlide
+  /** Whether Next puts it up. Only the booth's Show reaches the next schedule item. */
+  reached: boolean
 }
 
 /** The slide Next puts up after the live one. That is the next slide in the
- *  live item, worked out the way Next does it, or else the first slide of the
- *  next schedule item. */
+ *  live item, worked out the way Next does it, or the first page of a single
+ *  verse's next verse, or else the first slide of the next schedule item.
+ *  Null while a verse's chapter loads, since Next reads on through it then. */
 export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
@@ -63,13 +69,18 @@ export function computeNextTarget(): NextTarget | null {
   const slides = itemSlides(s.liveItem)
   const index = liveStepTarget(slides, 1)
   const within = index >= 0 ? slides[index] : undefined
-  if (within) return { item: live, index, slide: within }
+  if (within) return { item: live, index, slide: within, reached: true }
+
+  const verse = nextChapterVerse(s.liveItem)
+  if (verse === undefined) return null
+  const page = verse && itemSlides(verse)[0]
+  if (verse && page) return { item: verse, index: 0, slide: page, reached: true }
 
   // Next skips a deck with every slide hidden, so the stage does too.
   const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
   const neighbor = idx >= 0 ? neighborWithSlides(s.items, idx, 1) : null
   const first = neighbor?.slides[0]
-  return neighbor && first ? { item: neighbor.item, index: 0, slide: first } : null
+  return neighbor && first ? { item: neighbor.item, index: 0, slide: first, reached: false } : null
 }
 
 export function computeNext(): StageNext | null {
@@ -120,6 +131,11 @@ export function initStageSync(): void {
   useSettingsStore.subscribe((state, prev) => {
     if (state.keepWordsLarge !== prev.keepWordsLarge || state.wordSize !== prev.wordSize) push()
   })
+  // And a font that finishes loading. The push waits for the live cursor to
+  // follow the new split first.
+  onFontsLoaded(() => queueMicrotask(push))
+  // A live verse's Next is the next verse once its chapter loads.
+  onChapterLoaded(push)
   // A deck saved in the Studio can change the next slide, or hide every slide
   // of the next deck so Next passes over it. A save of the live deck waits for
   // the deck follow to move the live cursor onto the saved slides. That change

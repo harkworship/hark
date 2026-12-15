@@ -26,12 +26,15 @@ import type {
 import {
   currentFit,
   sameFit,
+  mainScreen,
+  sameSpan,
   slidesForItem,
+  themeForScreen,
   wordSpan,
   type SlideFit,
   type WordSpan,
 } from "@/lib/schedule-slides"
-import { onFontsLoaded } from "@/lib/measure-canvas"
+import { onFontsLoaded, songRunsOver } from "@/lib/measure-canvas"
 import { useOutputStore } from "@/stores/output-store"
 import { knownTranslationAbbrev } from "@/hooks/use-broadcast"
 import { cachedChapter, fetchChapter } from "@/lib/chapters"
@@ -756,25 +759,43 @@ function liveFrame(item: ScheduleItem): VerseRenderData | null {
   return bs.preBlackSource?.startsWith(`${item.id}|`) ? bs.preBlackProgram : null
 }
 
-/** The slide that shows exactly `span`, or else the one holding its first words. -1 for none. */
+/**
+ * The slide that shows exactly `span`, or else the first one holding its
+ * first words, in either language when a hymn shows two. -1 for none.
+ */
 function slideShowing(slides: readonly ScheduleSlide[], span: WordSpan): number {
   let holds = -1
   for (let i = 0; i < slides.length; i++) {
     const at = wordSpan(slides[i].render)
     if (!at) continue
-    if (at.start === span.start && at.end === span.end) return i
-    if (holds < 0 && at.start <= span.start && at.end > span.start) holds = i
+    if (sameSpan(at, span)) return i
+    const first =
+      (at.start <= span.start && at.end > span.start) ||
+      (at.start2 <= span.start2 && at.end2 > span.start2)
+    if (holds < 0 && first) holds = i
   }
   return holds
+}
+
+/** Whether `frame` is the title slide `slides` open with. */
+function showsTitle(frame: VerseRenderData | null, slides: readonly ScheduleSlide[]): boolean {
+  const title = slides[0]?.render.song
+  return (
+    frame?.song?.kind === "title" &&
+    title?.kind === "title" &&
+    frame.song.title === title.title &&
+    frame.song.number === title.number
+  )
 }
 
 /**
  * Where a cursor at `index` of `item` goes when its slides change: to the
  * slide that shows the words `frame` shows, or else holds their first word,
  * so Next goes on from the words on screen, never back to the lines before
- * them. Without a frame of the item, the words the old slides had at the
- * cursor stand in. A title slide, or a cursor with no words to go by, keeps
- * its index within the new slides.
+ * them. A title `frame` goes to the title slide when there is one again.
+ * Without a frame of the item, the words the old slides had at the cursor
+ * stand in. A cursor with no words to go by keeps its index within the new
+ * slides.
  */
 function followWords(
   item: ScheduleItem,
@@ -782,9 +803,11 @@ function followWords(
   frame: VerseRenderData | null,
   old: () => ScheduleSlide[] | null,
   slides: readonly ScheduleSlide[],
+  cued?: WordSpan,
 ): number {
+  if (showsTitle(frame, slides)) return 0
   const was = old()?.[index]
-  const span = spanOf(frame, item) ?? (was ? wordSpan(was.render) : undefined)
+  const span = cued ?? spanOf(frame, item) ?? (was ? wordSpan(was.render) : undefined)
   const to = span ? slideShowing(slides, span) : -1
   return to >= 0 ? to : clamp(index, 0, slides.length - 1)
 }
@@ -809,6 +832,13 @@ function restagePreview(slide: ScheduleSlide, kind: "song" | "scripture"): void 
     .setPreview(slide.render, slide.media ?? null, slide.slide ?? null, kind)
   if (guarded && movedOn) movedOn = { at: movedOn.at, rev: currentPreviewRevision() }
 }
+
+/**
+ * The words the operator cued, while Preview shows a slide split again around
+ * them, and Preview's counter then. Split back, Preview goes back to them,
+ * not to the first lines of the slide that held them.
+ */
+let cueAnchor: { rev: number; span: WordSpan } | null = null
 
 /**
  * Keep a live and cued hymn's or passage's place when its slides change. The
@@ -841,15 +871,19 @@ function keepPlace(
   }
   const cued = st.cuedItem
   let restage: ScheduleSlide | undefined
+  let anchor: WordSpan | undefined
   if (cued?.kind === kind) {
     const slides = itemSlides(cued)
     let before: ScheduleSlide[] | null | undefined
     const was = () => (before === undefined ? (before = old(cued)) : before)
-    const to = followWords(cued, st.cuedIndex, bs.preview, was, slides)
+    const held =
+      cueAnchor?.rev === currentPreviewRevision() && cueAnchor.span.item === cued.id
+        ? cueAnchor.span
+        : undefined
+    const to = followWords(cued, st.cuedIndex, bs.preview, was, slides, held)
     if (to !== st.cuedIndex) patch.cuedIndex = to
-    const shows =
-      spanOf(bs.preview, cued) !== undefined ||
-      previewShows(bs.preview, was()?.[st.cuedIndex]?.render)
+    anchor = held ?? spanOf(bs.preview, cued)
+    const shows = anchor !== undefined || previewShows(bs.preview, was()?.[st.cuedIndex]?.render)
     const now = slides[to]
     if (shows && now && !previewShows(bs.preview, now.render)) restage = now
   }
@@ -859,7 +893,14 @@ function keepPlace(
   if (keys.programSource !== undefined || keys.preBlackSource !== undefined) {
     useBroadcastStore.setState(keys)
   }
-  if (restage) restagePreview(restage, kind)
+  if (restage) {
+    restagePreview(restage, kind)
+    const shown = wordSpan(restage.render)
+    cueAnchor =
+      anchor && shown && !sameSpan(anchor, shown)
+        ? { rev: currentPreviewRevision(), span: anchor }
+        : null
+  }
 }
 
 /**
@@ -1202,7 +1243,7 @@ function frameHasSlide(
   const shown = wordSpan(verse)
   const candidate = wordSpan(slide.render)
   return (
-    (!shown || !candidate || (shown.start === candidate.start && shown.end === candidate.end)) &&
+    (!shown || !candidate || sameSpan(shown, candidate)) &&
     verse.song?.kind === slide.render.song?.kind &&
     verse.song?.label === slide.render.song?.label &&
     (frameSlide?.id ?? null) === (slide.slide?.id ?? null) &&
@@ -1263,6 +1304,24 @@ function chapterVerseItem(item: ScheduleItem, to: Verse): ScriptureScheduleItem 
     ...verseItem(to, `${named ?? to.book_name} ${to.chapter}:${to.verse}`),
     steppedFrom: scripture?.steppedFrom ?? item.id,
   }
+}
+
+/**
+ * The verse Next reads on to after a single verse's last page: the next one
+ * in its chapter. Null at the chapter's end, or when `item` isn't one verse.
+ * Undefined while the chapter loads, which this asks for.
+ */
+export function nextChapterVerse(item: ScheduleItem): ScriptureScheduleItem | null | undefined {
+  const verse = singleVerse(item)
+  if (!verse) return null
+  const chapter = chapterOf(verse)
+  if (!chapter) {
+    fetchChapter(verse.translation_id, verse.book_number, verse.chapter).catch(() => {})
+    return undefined
+  }
+  const at = chapter.findIndex((v) => v.verse === verse.verse)
+  const after = at < 0 ? undefined : chapter[at + 1]
+  return after ? chapterVerseItem(item, after) : null
 }
 
 /**
@@ -1446,25 +1505,38 @@ function liveOnAir(): boolean {
  * size or a font that loaded late, so its index no longer names what the room
  * sees. Step to the slide that holds the first unread words in that
  * direction. Null when the slide at the index still shows those words.
+ * `cut` says whether the frame runs off the screen as it draws now, so the
+ * room saw only its top.
  */
 function repaginatedTarget(
   frame: VerseRenderData | null,
   slides: readonly ScheduleSlide[],
   index: number,
   delta: number,
+  cut: () => boolean = () => false,
 ): number | null {
   const shown = frame && wordSpan(frame)
   const first = slides.findIndex(({ render }) => wordSpan(render))
   if (!shown || first < 0 || wordSpan(slides[first].render)?.item !== shown.item) return null
   const at = slides[index] && wordSpan(slides[index].render)
-  if (at && at.start === shown.start && at.end === shown.end) return null
+  if (at && sameSpan(at, shown)) return null
   if (delta > 0) {
-    const next = slides.findIndex(({ render }) => (wordSpan(render)?.end ?? 0) > shown.end)
+    // The first slide with words the room hasn't seen, in either language.
+    // Of a frame cut off at the bottom, only the slide holding its first
+    // words counts as seen.
+    const top = cut()
+    const next = slides.findIndex(({ render }) => {
+      const span = wordSpan(render)
+      if (!span) return false
+      return top
+        ? span.start > shown.start || span.start2 > shown.start2
+        : span.end > shown.end || span.end2 > shown.end2
+    })
     return next >= 0 ? next : slides.length
   }
   for (let i = slides.length - 1; i >= 0; i--) {
     const span = wordSpan(slides[i].render)
-    if (span && span.start < shown.start) return i
+    if (span && (span.start < shown.start || span.start2 < shown.start2)) return i
   }
   // Back from the first words: a hymn's title slide, or past the start.
   return first - 1
@@ -1485,9 +1557,13 @@ export function liveStepTarget(slides: readonly ScheduleSlide[], delta: number):
   if (frame?.song?.kind === "title" && slides[0]?.render.song?.kind !== "title") {
     return delta > 0 ? 0 : -1
   }
+  const cut = () => {
+    const theme = s.liveItem?.kind === "song" && songThemeIn(useBroadcastStore.getState())
+    return !!frame && !!theme && songRunsOver(themeForScreen(theme, mainScreen()), frame)
+  }
   return (
     gapTarget(s.liveItem, s.liveGap, slides, delta) ??
-    repaginatedTarget(frame, slides, s.liveSlideIndex, delta) ??
+    repaginatedTarget(frame, slides, s.liveSlideIndex, delta, cut) ??
     s.liveSlideIndex + delta
   )
 }
