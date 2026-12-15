@@ -269,7 +269,7 @@ describe("the window to resume", () => {
   it("opens at the stop with the minutes so far, and closes after ten minutes", async () => {
     expect(now()).toBeNull()
     await act(async () => endSermon())
-    expect(now()).toEqual({ minutes: expect.any(Number) })
+    expect(now()).toMatchObject({ minutes: expect.any(Number) })
     const used = OFF_GRACE_MS + 2 * SEC
     await act(async () => vi.advanceTimersByTimeAsync(RESUME_WITHIN_MS - used - SEC))
     expect(now()).not.toBeNull()

@@ -7,7 +7,9 @@ import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { island } from "./island"
+import { sermon } from "./sermon"
 import {
   chooseRemoteRole,
   disconnectAllPhones,
@@ -22,6 +24,12 @@ import { setProgramEnded, setProgress } from "./program-progress"
 import type { MediaItem, Presentation } from "@/types"
 
 const mockInvoke = vi.fn()
+
+let resumeOpen: { minutes: number; stoppedAt: number } | null = null
+vi.mock("./sermon", async (original) => ({
+  ...(await original<typeof import("./sermon")>()),
+  resumeWindowNow: () => resumeOpen,
+}))
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -2180,6 +2188,79 @@ describe("remote v2", () => {
     expect(useSettingsStore.getState().remoteRelay).toBe(false)
     stop()
     await flush()
+  })
+
+  describe("sermon", () => {
+    const toggle = () => {
+      const press = vi.spyOn(sermon, "toggle").mockImplementation(() => {})
+      onTestFinished(() => press.mockRestore())
+      return press
+    }
+    const on = (enabled: boolean) => useSermonSummaryStore.setState({ enabled })
+
+    beforeEach(() => {
+      resumeOpen = null
+      on(false)
+    })
+
+    it("starts Sermon from a phone, and does nothing when it is already on", async () => {
+      const press = toggle()
+      const { stop, send } = await running()
+      send("sermon_start", '{"req":"a"}')
+      expect(press).toHaveBeenCalledTimes(1)
+      expect(lastLog()).toMatchObject({ command: "sermon_start", outcome: "done" })
+      on(true)
+      send("sermon_start", '{"req":"b"}')
+      expect(press).toHaveBeenCalledTimes(1)
+      expect(lastLog()).toMatchObject({ outcome: "done" })
+      stop()
+    })
+
+    it("ends Sermon from a phone as the island button does, and does nothing when it is off", async () => {
+      const press = toggle()
+      const { stop, send } = await running()
+      send("sermon_end")
+      expect(press).not.toHaveBeenCalled()
+      on(true)
+      send("sermon_end")
+      expect(press).toHaveBeenCalledTimes(1)
+      stop()
+    })
+
+    it("resumes inside the ten minutes and refuses outside them", async () => {
+      const press = toggle()
+      const { stop, send } = await running()
+      send("sermon_resume")
+      expect(press).not.toHaveBeenCalled()
+      expect(lastLog()).toMatchObject({
+        outcome: "refused",
+        reason: expect.stringContaining("ten minutes"),
+      })
+      resumeOpen = { minutes: 34, stoppedAt: Date.now() }
+      send("sermon_resume")
+      expect(press).toHaveBeenCalledTimes(1)
+      expect(lastLog()).toMatchObject({ outcome: "done" })
+      stop()
+    })
+
+    it("sends the sermon block in the status, and again only when it changes", async () => {
+      toggle()
+      const { stop } = await running()
+      const sent = () => calls("update_remote_status").length
+      const block = () =>
+        (lastStatus() as unknown as { sermon: { on: boolean; after_end: string } }).sermon
+      expect(block()).toMatchObject({ on: false, hearing: false })
+      expect(block()).not.toHaveProperty("timer")
+      const before = sent()
+      on(true)
+      await flush()
+      expect(sent()).toBeGreaterThan(before)
+      expect(block()).toMatchObject({ on: true, timer: { running: false } })
+      const after = sent()
+      await flush()
+      expect(sent()).toBe(after)
+      stop()
+    })
   })
 
   it("disconnects every phone, says so, and reads the address again", async () => {

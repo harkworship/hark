@@ -5,6 +5,7 @@ import { useIsland } from "@/engine/island"
 import { sermon, showSummaryProblem, useResumeWindow } from "@/engine/sermon"
 import { sermonTimer, useSermonClock } from "@/engine/sermon-timer"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
+import { sermonHearing } from "@/lib/sermon-hearing"
 import { BUSY_SHOWS_AFTER_MS, summaryChip, type Chip } from "@/lib/summary-chip"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
@@ -49,7 +50,7 @@ export function SermonButton() {
   const on = useSermonSummaryStore((s) => s.enabled)
   const linked = useTranscriptStore((s) => s.isTranscribing && s.connectionStatus === "connected")
   const lost = useAudioStore((s) => s.sourceLost)
-  const heard = on && linked && !lost
+  const heard = sermonHearing({ on, transcribing: linked, connected: linked, sourceLost: lost })
   const key = useKeyLabel("sermon")
   const aria = useAriaKeys("sermon")
   // For ten minutes after End the button offers to carry on. The timer is

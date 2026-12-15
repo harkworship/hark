@@ -79,6 +79,7 @@ export function wordCount(text: string): number {
 
 /** Sermon goes back off, since its start did not listen, so the next click tries again. */
 function refuse(): void {
+  setDidntStart(true)
   notify.clear(SIGN_IN_ID)
   sermonState.owned = null
   sermonState.refusedOff = true
@@ -226,28 +227,47 @@ const savedId = (generation: number) => `sermon-summary-saved-${generation}`
  */
 interface ResumeWindow {
   minutes: number
+  /** When the sermon ended, in epoch ms. */
+  stoppedAt: number
 }
 let resumeWindow: ResumeWindow | null = null
+let didntStart = false
 let resumeTimer: ReturnType<typeof setTimeout> | undefined
 const resumeListeners = new Set<() => void>()
 
-function setResume(next: ResumeWindow | null, endsAt = 0) {
+function setResume(next: { minutes: number } | null, endsAt = 0) {
   clearTimeout(resumeTimer)
   resumeTimer = undefined
-  resumeWindow = next
+  resumeWindow = next && { ...next, stoppedAt: endsAt - RESUME_WITHIN_MS }
   if (next) resumeTimer = setTimeout(() => setResume(null), Math.max(0, endsAt - Date.now()))
   for (const l of resumeListeners) l()
 }
 
+/** The last start was refused, so Sermon went back off. It stays until a start goes through. */
+function setDidntStart(next: boolean) {
+  if (didntStart === next) return
+  didntStart = next
+  for (const l of resumeListeners) l()
+}
+
 /** The window for Resume sermon, or null once the ten minutes are over or an End card was closed. */
+export function resumeWindowNow(): ResumeWindow | null {
+  return resumeWindow
+}
+
+/** Whether Sermon's last start was refused and nothing has started it since. */
+export function sermonDidntStart(): boolean {
+  return didntStart
+}
+
+/** Wakes when the resume window opens or closes or a start is refused or cleared. */
+export function subscribeResume(listener: () => void): () => void {
+  resumeListeners.add(listener)
+  return () => void resumeListeners.delete(listener)
+}
+
 export function useResumeWindow(): ResumeWindow | null {
-  return useSyncExternalStore(
-    (l) => {
-      resumeListeners.add(l)
-      return () => void resumeListeners.delete(l)
-    },
-    () => resumeWindow,
-  )
+  return useSyncExternalStore(subscribeResume, resumeWindowNow)
 }
 
 /** Closing an End card ends the chance to resume: the next start is a new sermon. */
@@ -307,6 +327,7 @@ export function resetSermonState(): void {
   sermonState.askedToSignIn = null
   sermonState.owned = null
   sermonState.refusedOff = false
+  setDidntStart(false)
   sermonState.graceTimer = undefined
   sermonState.stoppingBySermon = false
   sermonState.looping = false
@@ -831,6 +852,7 @@ export const sermon = {
     const listening = transcription.listening()
     const restart = serviceRestart()
     if (!enabled) {
+      setDidntStart(false)
       // A failed stop may have left the mic on, so nothing starts until a stop goes through.
       if (transcription.unconfirmed()) {
         transcription.stopFailed()
