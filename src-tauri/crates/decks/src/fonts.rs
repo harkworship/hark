@@ -32,6 +32,7 @@ pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]
     if !is_sane_face(family, weight, style) || is_skipped_family(family) {
         return Ok(false);
     }
+    let weight = face_weight(weight, data);
     let _turn = FONTS_INDEX_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut index = read_fonts_index(root)?;
     let have = index
@@ -56,6 +57,20 @@ pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]
     });
     write_fonts_index(root, &index)?;
     Ok(true)
+}
+
+/// The weight to file a face under. A deck can name a bold face as the
+/// regular of its own family ("Commissioner Bold") and still mark the text
+/// bold. Filed at 400, the browser would then thicken an already bold face.
+/// Filed at the face's own weight, the text shows as drawn.
+fn face_weight(slot: u16, data: &[u8]) -> u16 {
+    if slot != 400 {
+        return slot;
+    }
+    match ttf_parser::Face::parse(data, 0).map(|f| f.weight().to_number()) {
+        Ok(own @ 600..=900) => own,
+        _ => slot,
+    }
 }
 
 /// True when the font has some of the letters A to Z and a to z but not all.
@@ -116,12 +131,21 @@ mod tests {
 
     /// Set the OS/2 fsType of a font in place.
     fn set_fs_type(data: &mut [u8], value: u16) {
+        set_os2(data, 8, value);
+    }
+
+    /// Set the OS/2 usWeightClass of a font in place.
+    fn set_weight_class(data: &mut [u8], value: u16) {
+        set_os2(data, 4, value);
+    }
+
+    fn set_os2(data: &mut [u8], at: usize, value: u16) {
         let tables = u16::from_be_bytes([data[4], data[5]]) as usize;
         for i in 0..tables {
             let rec = 12 + i * 16;
             if &data[rec..rec + 4] == b"OS/2" {
                 let off = u32::from_be_bytes([data[rec + 8], data[rec + 9], data[rec + 10], data[rec + 11]]) as usize;
-                data[off + 8..off + 10].copy_from_slice(&value.to_be_bytes());
+                data[off + at..off + at + 2].copy_from_slice(&value.to_be_bytes());
                 return;
             }
         }
@@ -130,7 +154,8 @@ mod tests {
 
     #[test]
     fn adds_a_face_once() {
-        let Some(data) = some_ttf() else { return };
+        let Some(mut data) = some_ttf() else { return };
+        set_weight_class(&mut data, 400);
         let dir = tempfile::tempdir().unwrap();
         assert!(add_font(dir.path(), "Commissioner SemiBold", 400, "normal", &data).unwrap());
         assert!(!add_font(dir.path(), "commissioner semibold", 400, "normal", &data).unwrap());
@@ -141,6 +166,24 @@ mod tests {
         assert!(fonts_dir(dir.path()).join(&index[0].file).is_file());
         // The same bytes are stored once.
         assert_eq!(index[0].file, index[1].file);
+    }
+
+    #[test]
+    fn a_bold_face_filed_as_regular_keeps_its_own_weight() {
+        let Some(mut data) = some_ttf() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        set_weight_class(&mut data, 700);
+        assert!(add_font(dir.path(), "Commissioner Bold", 400, "normal", &data).unwrap());
+        // A second deck bringing the same face is still a repeat.
+        assert!(!add_font(dir.path(), "Commissioner Bold", 400, "normal", &data).unwrap());
+        // A medium face stays the regular, so bold text in it is still thickened.
+        set_weight_class(&mut data, 500);
+        assert!(add_font(dir.path(), "Commissioner Medium", 400, "normal", &data).unwrap());
+        // A bold slot keeps the slot's weight.
+        set_weight_class(&mut data, 800);
+        assert!(add_font(dir.path(), "Young Serif", 700, "normal", &data).unwrap());
+        let weights: Vec<u16> = read_fonts_index(dir.path()).unwrap().iter().map(|e| e.weight).collect();
+        assert_eq!(weights, [700, 400, 700]);
     }
 
     #[test]
