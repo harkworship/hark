@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from "react"
 import type { Monitor as DisplayInfo } from "@tauri-apps/api/window"
 import { CastIcon, MonitorIcon, RefreshCwIcon } from "lucide-react"
 import { Monitor, OnAirTag } from "@/components/ui/monitor"
-import { StageLayout } from "./stage-layout"
+import { CanvasVerse } from "@/components/ui/canvas-verse"
+import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
 import { EdgeGuide } from "@/components/ui/edge-guide"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,8 +14,7 @@ import {
   screenSize,
   type ScreenSize,
 } from "@/lib/screen-geometry"
-import { isHardwareId } from "@/lib/screens"
-import { StagePreview } from "@/components/ui/stage-preview"
+import { StageLayout } from "./stage-layout"
 import {
   Select,
   SelectContent,
@@ -27,20 +27,20 @@ import { computeNext, currentOf, useStageStore } from "@/lib/stage-sync"
 import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
+import { useOutputStore } from "@/stores/output-store"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
+import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
 /** What a display is called in the picker. A lone display is this computer's. */
-function displayName(monitors: DisplayInfo[], index: number) {
-  if (monitors.length === 1) return "This computer"
-  const name = monitors[index].name
-  if (!name || isHardwareId(name)) return `Display ${index + 1}`
-  return monitors.some((m, i) => i !== index && m.name === name) ? `${index + 1} · ${name}` : name
+function displayName(m: DisplayInfo, index: number, count: number): string {
+  return count === 1 ? "This computer" : displayLabel(m.name, `Display ${index + 1}`)
 }
 
 const LOOK_AGAIN = "__look-again"
 
 /**
- * The display chip under a screen's name. Its list is the connected displays
+ * The Display field of a screen. Its list is the connected displays
  * and a "Look for screens again" row, which reads the list again and changes
  * no choice. `value` is the chosen display's key, or empty while it is lost or
  * not in the list, and `missing` names a display to show as not found.
@@ -60,6 +60,7 @@ export function DisplayPicker({
   onPick: (key: string) => void
   onLookAgain: () => void
 }) {
+  useDisplayLabels() // names the backend learns redraw the list
   const index = monitors.findIndex((m) => displayKey(m) === value)
   const label =
     monitors.length === 0
@@ -67,7 +68,7 @@ export function DisplayPicker({
       : missing
         ? `${missing} not found`
         : index >= 0
-          ? displayName(monitors, index)
+          ? `${displayName(monitors[index], index, monitors.length)} · ${screenSize(monitors[index].size)}`
           : "Choose a display"
   const trouble = monitors.length === 0 || !!missing
   return (
@@ -77,26 +78,15 @@ export function DisplayPicker({
     >
       <SelectTrigger
         aria-label={`Display for ${screen}`}
-        className={cn(
-          "h-9 w-full border-hairline bg-raised px-2.5 text-compact",
-          trouble && "text-warning",
-        )}
+        className={cn("w-full", trouble && "border-warning text-warning")}
       >
-        <MonitorIcon className="size-4" aria-hidden />
-        <SelectValue placeholder={label}>
-          <span className="truncate">{label}</span>
-        </SelectValue>
-        {index >= 0 && (
-          <span className="ml-auto shrink-0 text-xs text-text-2 tabular-nums">
-            {screenSize(monitors[index].size)}
-          </span>
-        )}
+        <SelectValue placeholder={label}>{label}</SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="min-w-80">
         {monitors.map((m, i) => (
           <SelectItem key={i} value={displayKey(m)} className="*:[span]:last:flex-1">
             <span className="flex w-full items-center justify-between gap-6">
-              <span title={m.name ?? undefined}>{displayName(monitors, i)}</span>
+              <span title={m.name ?? undefined}>{displayName(m, i, monitors.length)}</span>
               <span className="text-text-3 tabular-nums">{screenSize(m.size)}</span>
             </span>
           </SelectItem>
@@ -111,71 +101,8 @@ export function DisplayPicker({
   )
 }
 
-/** One column: a preview, the name row with its switch, then the settings. */
-export function ScreenColumn({
-  index,
-  selected,
-  onSelect,
-  preview,
-  titleId,
-  number,
-  name,
-  toggle,
-  sub,
-  children,
-}: {
-  index: number
-  selected: boolean
-  onSelect: () => void
-  preview: ReactNode
-  titleId: string
-  number?: number
-  name: string
-  toggle: ReactNode
-  sub: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section
-      data-screen={index}
-      data-selected={selected || undefined}
-      aria-labelledby={titleId}
-      onFocusCapture={onSelect}
-      onPointerDownCapture={onSelect}
-      className={cn(
-        "flex min-w-0 flex-1 flex-col gap-3 rounded-lg border-2 bg-inset p-3 short:gap-2.5 short:p-2.5 tight:gap-2",
-        selected ? "border-sel-edge" : "border-transparent",
-      )}
-    >
-      {preview}
-      <div className="flex flex-col gap-1.5 short:gap-1">
-        <div className="flex items-center gap-3">
-          {number !== undefined && (
-            <span
-              aria-hidden
-              className="grid size-7 shrink-0 place-items-center rounded-full border-[1.5px] border-text-dim text-sm font-semibold text-text-2"
-            >
-              {number}
-            </span>
-          )}
-          <h3
-            id={titleId}
-            className="min-w-0 flex-1 truncate font-display text-[22px] leading-tight font-medium text-text"
-          >
-            {name}
-          </h3>
-          {toggle}
-        </div>
-        <div className="flex min-h-9 items-center">{sub}</div>
-      </div>
-      <hr className="border-card-edge" />
-      {children}
-    </section>
-  )
-}
-
 /** The picture a monitor shows: the live frame the Program piece shows. */
-function LivePicture({ ndi = false, size }: { ndi?: boolean; size?: ScreenSize }) {
+function LivePicture({ size }: { size?: ScreenSize }) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -185,17 +112,48 @@ function LivePicture({ ndi = false, size }: { ndi?: boolean; size?: ScreenSize }
   const programSlide = useBroadcastStore((s) => s.programSlide)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
   const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
-  const verseOnly = program && !programMedia && !programSlide && !programCountdown
-  if (ndi && !verseOnly) return null
   return (
     <StagePreview
       className="size-full rounded-none"
-      screenSize={ndi ? undefined : size}
+      screenSize={size}
       theme={theme}
       verse={program}
       media={programMedia}
       slide={programSlide}
       countdown={programCountdown}
+    />
+  )
+}
+
+/** A checkerboard, for the parts of a see-through feed that are clear. */
+const SEE_THROUGH =
+  "bg-black bg-[repeating-conic-gradient(rgb(255_255_255/0.1)_0_25%,transparent_0_50%)] bg-size-[16px_16px]"
+
+/**
+ * What the NDI stream sends: the verse or lyric layer only. Slides, media and
+ * countdowns never reach NDI, and with no verse up it sends black, or nothing
+ * at all on a see-through feed, as here. A see-through feed has no theme
+ * background either.
+ */
+function NdiPicture() {
+  const themes = useBroadcastStore((s) => s.themes)
+  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
+  const songThemeId = useBroadcastStore((s) => s.songThemeId)
+  const programKind = useBroadcastStore((s) => s.programKind)
+  const program = useBroadcastStore((s) => s.program)
+  const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
+  const seeThrough = useNdiStore((s) => s.audience.alphaMode !== "noneOpaque")
+  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
+  const backdrop = seeThrough ? SEE_THROUGH : "bg-black"
+  if (other || !program)
+    return <div className={cn("aspect-video w-full rounded-md", backdrop, STAGE_FIT)} />
+  return (
+    <CanvasVerse
+      className={cn(STAGE_FIT, seeThrough && SEE_THROUGH)}
+      theme={theme}
+      verse={program}
+      video={false}
+      layer={seeThrough ? "foreground" : "all"}
     />
   )
 }
@@ -208,21 +166,25 @@ function useOnAir() {
   return isOnAir({ program, programMedia, programSlide, programCountdown })
 }
 
-/** Dark cover over a monitor, with an icon and a word. */
-function Cover({ icon: Icon, children }: { icon: typeof MonitorIcon; children: ReactNode }) {
+/** Dark cover over a monitor, with an icon and a word. A thumbnail has the icon alone. */
+function Cover({
+  icon: Icon,
+  thumb,
+  children,
+}: {
+  icon: typeof MonitorIcon
+  thumb?: boolean
+  children: ReactNode
+}) {
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#050508] text-sm text-text-2">
-      <Icon className="size-6" aria-hidden />
-      {children}
+      <Icon className={thumb ? "size-4" : "size-6"} aria-hidden />
+      {!thumb && children}
     </div>
   )
 }
 
-interface ScreenPreviewProps {
-  open: boolean
-  size?: ScreenSize
-}
-
+/** A screen's picture at the shape of its display, outlined when it is not wide. */
 function ScreenFrame({
   size,
   outlined = isNonWide(size),
@@ -245,36 +207,134 @@ function ScreenFrame({
   )
 }
 
-/** A short window narrows the monitor, as it does in Preview and On screen. */
-const SHRINK = "short:max-h-[132px] tight:max-h-[104px]"
-
-export function MainPreview({ open, size }: ScreenPreviewProps) {
+/**
+ * The Main screen: what the room sees, ringed red while it is on air and
+ * amber while its display is lost. A thumbnail drops the tag and the words.
+ */
+export function MainPreview({
+  open,
+  size,
+  waitingFor = null,
+  thumb = false,
+}: {
+  open: boolean
+  size?: ScreenSize
+  /** The name of the lost display, while Main waits for it. */
+  waitingFor?: string | null
+  thumb?: boolean
+}) {
   const onAir = useOnAir()
-  const live = open && onAir
+  const live = open && onAir && !waitingFor
   return (
-    <Monitor live={live} tag={live && <OnAirTag />} className={SHRINK}>
-      {live ? (
-        <ScreenFrame size={size}>
-          <LivePicture size={size} />
-        </ScreenFrame>
-      ) : (
-        <Cover icon={MonitorIcon}>{open ? "Nothing on screen" : "Off"}</Cover>
+    <Monitor
+      live={live}
+      warn={!!waitingFor}
+      tag={
+        !thumb &&
+        (live ? (
+          <OnAirTag />
+        ) : (
+          waitingFor && (
+            <span className="inline-flex h-6 items-center rounded-full bg-warning px-2.5 text-sm font-semibold text-ink">
+              Waiting for {waitingFor}
+            </span>
+          )
+        ))
+      }
+      className={SHRINK}
+    >
+      <ScreenFrame size={size}>
+        <LivePicture size={size} />
+      </ScreenFrame>
+      {open && !onAir && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Nothing on screen
+        </Cover>
+      )}
+      {!open && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Off
+        </Cover>
       )}
     </Monitor>
   )
 }
 
-export function NdiPreview({ sending }: { sending: boolean }) {
+/**
+ * The picture NDI sends, or a dashed box while it is not sending. `trouble`
+ * says why it is not, in place of the usual line.
+ */
+export function NdiPreview({
+  sending,
+  thumb = false,
+  trouble,
+}: {
+  sending: boolean
+  thumb?: boolean
+  trouble?: { title: string; line: string }
+}) {
+  if (sending) {
+    return (
+      <Monitor className={SHRINK}>
+        <NdiPicture />
+      </Monitor>
+    )
+  }
   return (
-    <Monitor className={SHRINK}>
-      {sending ? (
-        <ScreenFrame>
-          <LivePicture ndi />
-        </ScreenFrame>
-      ) : (
-        <Cover icon={CastIcon}>Not sending</Cover>
+    <div
+      className={cn(
+        "flex aspect-[11/6] w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed text-center",
+        trouble ? "border-warning" : "border-hairline",
+        // A thumbnail is dark like a screen, so it reads on the selected card too.
+        thumb && "bg-[#050508]",
+        SHRINK,
       )}
-    </Monitor>
+    >
+      <CastIcon className={thumb ? "size-4 text-text-2" : "size-6 text-text-2"} aria-hidden />
+      {!thumb && (
+        <>
+          <p className="text-sm font-semibold text-text">{trouble?.title ?? "Not sending"}</p>
+          <p className="max-w-[80%] text-compact text-text-2">
+            {trouble?.line ?? "Turn it on to send verses and lyrics to the stream PC."}
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** A short window narrows the monitor, as it does in the Preview and On screen pieces. */
+const SHRINK = "short:max-h-[132px] tight:max-h-[104px]"
+
+/**
+ * The 96 by 54 picture beside a screen's name in the menu and the setup rail.
+ * A screen in trouble is an amber dashed box with its icon.
+ */
+export function ScreenThumb({
+  screen,
+  problem,
+}: {
+  screen: "main" | "stage" | "ndi"
+  problem: boolean
+}) {
+  const mainOpen = useOutputStore((s) => s.outputOpen)
+  const stageOpen = useOutputStore((s) => s.stageOpen)
+  const sending = useNdiFeeds((s) => s.audience.on)
+  const Icon = screen === "ndi" ? CastIcon : MonitorIcon
+  return (
+    <div aria-hidden className="pointer-events-none w-24 shrink-0">
+      {problem ? (
+        <div className="grid aspect-[11/6] w-full place-items-center rounded-md border border-dashed border-warning bg-[#050508]">
+          <Icon className="size-4 text-text-2" />
+        </div>
+      ) : screen === "main" ? (
+        <MainPreview open={mainOpen} thumb />
+      ) : screen === "stage" ? (
+        <StagePicture open={stageOpen} thumb />
+      ) : (
+        <NdiPreview sending={sending} thumb />
+      )}
+    </div>
   )
 }
 
@@ -288,7 +348,15 @@ function useClock() {
 }
 
 /** The stage view: Now, the clock, the live words, the message and Next. */
-export function StagePicture({ open, size }: ScreenPreviewProps) {
+export function StagePicture({
+  open,
+  size,
+  thumb = false,
+}: {
+  open: boolean
+  size?: ScreenSize
+  thumb?: boolean
+}) {
   const themes = useBroadcastStore((s) => s.themes)
   const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
   const songThemeId = useBroadcastStore((s) => s.songThemeId)
@@ -311,8 +379,41 @@ export function StagePicture({ open, size }: ScreenPreviewProps) {
       <ScreenFrame size={size}>
         <StageLayout current={current} clock={clock} next={next} message={message} />
       </ScreenFrame>
-      {!open && <Cover icon={MonitorIcon}>Off</Cover>}
+      {!open && (
+        <Cover icon={MonitorIcon} thumb={thumb}>
+          Off
+        </Cover>
+      )}
     </Monitor>
+  )
+}
+
+const DOT: Record<"live" | "on" | "off" | "warn", string> = {
+  live: "bg-live",
+  on: "bg-text",
+  off: "bg-text-3",
+  warn: "bg-warning",
+}
+
+/**
+ * The dot beside a status: red is on air, white is on, grey is off, amber is
+ * wrong. On a selected card, which is white, "on" takes the card's text colour.
+ */
+export function StatusDot({
+  dot,
+  selected = false,
+}: {
+  dot: "live" | "on" | "off" | "warn"
+  selected?: boolean
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "size-2 shrink-0 rounded-full",
+        selected && dot === "on" ? "bg-sel-text" : DOT[dot],
+      )}
+    />
   )
 }
 

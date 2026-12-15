@@ -32,11 +32,14 @@ export const CIRCLE_DARK = "border-control-edge"
  */
 export function Monitor({
   live = false,
+  warn = false,
   tag,
   children,
   className,
 }: {
   live?: boolean
+  /** Ringed amber: something is wrong with the screen this stands for. */
+  warn?: boolean
   tag?: ReactNode
   children: ReactNode
   className?: string
@@ -56,7 +59,11 @@ export function Monitor({
         data-slot="monitor-ring"
         className={cn(
           "pointer-events-none absolute inset-0 rounded-[inherit]",
-          live ? "inset-ring-3 inset-ring-live" : "inset-ring-1 inset-ring-hairline",
+          live
+            ? "inset-ring-3 inset-ring-live"
+            : warn
+              ? "inset-ring-3 inset-ring-warning"
+              : "inset-ring-1 inset-ring-hairline",
         )}
       />
       {tag && <div className="absolute top-3.5 left-3.5 flex">{tag}</div>}
@@ -70,6 +77,19 @@ export function NextTag() {
 }
 
 /** The "On air" tag on On screen (Tag Live). */
+/** Taken, but Main is off and the NDI feed isn't carrying it, so the room sees nothing. */
+export function RoomOffTag() {
+  return (
+    <Badge
+      data-slot="monitor-tag"
+      variant="destructive"
+      title="Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
+    >
+      Room screen off
+    </Badge>
+  )
+}
+
 export function OnAirTag() {
   return (
     <Badge data-slot="monitor-tag" variant="live">

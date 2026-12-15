@@ -4,6 +4,7 @@ import { followState, hideSelf } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
 import { wrapText } from "@/lib/verse-renderer"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
+import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
 
@@ -26,6 +27,11 @@ export function StageDisplayView() {
   const payloadRef = useRef<LivePayload | null>(null)
   const stageDataRef = useRef<StageData | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
+  /** Bumped on every draw. The clock redraws each second, so NDI reads the
+   *  canvas about once a second and sends that frame again in between. */
+  const ndiVersionRef = useRef(0)
+  /** See-through NDI: leave the canvas clear so only the words go out. */
+  const seeThroughRef = useRef(false)
 
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const drawStage = useCallback(() => {
@@ -33,6 +39,7 @@ export function StageDisplayView() {
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
+    ndiVersionRef.current += 1
     const W = 1920
     const H = 1080
     canvas.width = W
@@ -41,8 +48,10 @@ export function StageDisplayView() {
     const current = currentOf(payloadRef.current, t)
     const data = stageDataRef.current
 
-    ctx.fillStyle = "#000"
-    ctx.fillRect(0, 0, W, H)
+    if (!seeThroughRef.current) {
+      ctx.fillStyle = "#000"
+      ctx.fillRect(0, 0, W, H)
+    }
 
     // Clock, top right.
     ctx.fillStyle = "#fff"
@@ -144,11 +153,16 @@ export function StageDisplayView() {
       const status = await getNdiStatus(NDI_OUTPUT_IDS.stage)
       if (cancelled) return
       if (status?.active) {
+        if (seeThroughRef.current !== status.seeThrough) {
+          seeThroughRef.current = status.seeThrough
+          drawStage()
+        }
         capturer.start(() => ndiCanvasRef.current, {
           outputId: NDI_OUTPUT_IDS.stage,
           width: status.width,
           height: status.height,
           fps: status.fps,
+          version: () => ndiVersionRef.current,
         })
       } else {
         capturer.stop()
@@ -161,7 +175,7 @@ export function StageDisplayView() {
       capturer.stop()
       void unlisten.then((fn) => fn())
     }
-  }, [])
+  }, [drawStage])
 
   const current = currentOf(payload, now)
   const next = stageData?.next ?? null
@@ -169,6 +183,7 @@ export function StageDisplayView() {
 
   return (
     <div className="[container-type:size] fixed inset-0 bg-black">
+      <IdentifyBadge screen="stage" />
       {/* Hidden canvas for the stage NDI source. */}
       <canvas
         ref={ndiCanvasRef}

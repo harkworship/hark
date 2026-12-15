@@ -1,17 +1,11 @@
 import { availableMonitors, primaryMonitor } from "@tauri-apps/api/window"
-import {
-  isHardwareId,
-  isOwnName,
-  nameIsOwn,
-  type Display,
-  type Placement,
-  type Screen,
-} from "@/lib/screens"
+import { isOwnName, nameIsOwn, type Display, type Placement, type Screen } from "@/lib/screens"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { island, type LostScreen, type LostWhy } from "./island"
 import { notify } from "./notify"
+import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
 import { frameKeys, heldFrame, outputs } from "./outputs"
 
 /**
@@ -109,7 +103,7 @@ function lookalikesOf(monitors: Display[], m: Display): number {
 
 /** The name the Screens dialog shows for the display. */
 function nameOf(m: Display, index: number): string {
-  return m.name && !isHardwareId(m.name) ? m.name : `Display ${index + 1}`
+  return displayLabel(m.name, `Display ${index + 1}`)
 }
 
 /**
@@ -359,8 +353,7 @@ function misplaced(placed: Placement, expected: Display | undefined): string | n
   if (!placed.on) return "Hark couldn't confirm which display the window is on."
   if (!sameDisplay(placed.on, placed.display)) {
     const { name, size } = placed.on
-    const where = name && !isHardwareId(name) ? name : "the display"
-    return `The window is still on ${where} (${size.width}×${size.height}). Check your display settings and try again.`
+    return `The window is still on ${displayLabel(name, "the display")} (${size.width}×${size.height}). Check your display settings and try again.`
   }
   return null
 }
@@ -416,6 +409,8 @@ export function startScreenWatch(): () => void {
   let quiet = false
   /** The most displays seen at once with each own name, in this run. */
   const twinsSeen = new Map<string, number>()
+  /** How many displays the last look found. A change means names to learn. */
+  let count = -1
 
   /**
    * Keep where the display is now, and the display as it is now. Without
@@ -551,6 +546,11 @@ export function startScreenWatch(): () => void {
     try {
       const monitors = await availableMonitors()
       if (stopped) return
+      if (monitors.length !== count) {
+        count = monitors.length
+        await loadDisplayLabels()
+        if (stopped) return
+      }
       for (const screen of SCREENS) {
         const w = watched[screen]
         if (!isOpen(screen) || moving.has(screen)) continue

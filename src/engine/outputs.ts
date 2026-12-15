@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { availableMonitors } from "@tauri-apps/api/window"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import {
   roomShowsRetained,
+  secondaryDisplay,
   SHOWN_AS_ASKED,
   useOutputStore,
   type ShownAs,
@@ -17,6 +19,7 @@ import {
   type Screen,
 } from "@/lib/screens"
 import { notify } from "./notify"
+import { displayLabel } from "@/lib/display-labels"
 import { on } from "./tauri"
 
 /**
@@ -112,6 +115,20 @@ function isOpen(screen: Screen) {
 }
 
 /**
+ * Until the operator picks Main's display, Main goes on a secondary one. At
+ * start there may have been only one, and Main then sits on the operator's
+ * own screen. A display plugged in since is found here, as Main opens. The
+ * choice isn't saved, as the one made at start isn't.
+ */
+async function placeUnpicked() {
+  const s = useOutputStore.getState()
+  const onPrimary = !s.monitor || (s.monitor.position.x === 0 && s.monitor.position.y === 0)
+  if (s.picked.live || !onPrimary) return
+  const secondary = secondaryDisplay(await availableMonitors().catch(() => []), s.shownOn.stage)
+  if (secondary && !useOutputStore.getState().picked.live) useOutputStore.setState(secondary)
+}
+
+/**
  * Show a screen window on `display` wherever it now is in the list, or on the
  * display picked for it. The backend refuses a display that is gone or that
  * two displays match, rather than use whatever now sits at the saved index.
@@ -134,6 +151,8 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
     sayStillHidden()
     return null
   }
+  if (hidden && !display) await placeUnpicked()
+  if (asked !== hides[screen]) return null
   const s = useOutputStore.getState()
   const seen = changes[screen]
   let placed: Placement | null
@@ -213,9 +232,10 @@ function follow(screen: Screen, display: Display) {
 function sayFallback(screen: Screen, placed: Placement | null) {
   if (!placed || placed.chosen) return
   notify.warn("The chosen display isn't connected", {
-    detail: `The ${screen === "live" ? "room" : "stage"} screen went to ${
-      placed.display?.name ?? "another display"
-    } for now. That display isn't kept as its choice.`,
+    detail: `The ${screen === "live" ? "room" : "stage"} screen went to ${displayLabel(
+      placed.display?.name ?? null,
+      "another display",
+    )} for now. That display isn't kept as its choice.`,
   })
 }
 

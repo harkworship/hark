@@ -302,14 +302,23 @@ describe("On screen piece", () => {
   })
 
   it("rings the monitor in live red with an On air tag only while something is on air", async () => {
+    useOutputStore.setState({ outputOpen: true })
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()
     await act(async () => root.render(<ProgramPanel />))
     const monitor = document.querySelector<HTMLElement>('[data-slot="monitor"]')!
     const ring = () => monitor.querySelector('[data-slot="monitor-ring"]')!.getAttribute("class")
+    const tag = () => monitor.querySelector('[data-slot="monitor-tag"]')!.textContent
     expect(ring()).toContain("inset-ring-3")
     expect(ring()).toContain("inset-ring-live")
-    expect(monitor.querySelector('[data-slot="monitor-tag"]')!.textContent).toBe("On air")
+    expect(tag()).toBe("On air")
+
+    // With Main and its NDI feed off the room sees nothing, so no red.
+    await act(async () => useOutputStore.setState({ outputOpen: false }))
+    expect(ring()).toContain("inset-ring-warning")
+    expect(ring()).not.toContain("inset-ring-live")
+    expect(tag()).toBe("Room screen off")
+    await act(async () => useOutputStore.setState({ outputOpen: true }))
 
     await act(async () => useBroadcastStore.getState().clearProgram())
     expect(ring()).toContain("inset-ring-hairline")

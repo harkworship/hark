@@ -34,6 +34,7 @@
         "height": 720,
         "visible": false,
         "decorations": false,
+        "shadow": false,
         "resizable": true,
         "fullscreen": false,
         "skipTaskbar": false
@@ -47,6 +48,7 @@
         "height": 720,
         "visible": false,
         "decorations": false,
+        "shadow": false,
         "resizable": true,
         "fullscreen": false,
         "skipTaskbar": false

@@ -26,6 +26,7 @@ import { outputs, startOutputEvents } from "@/engine/outputs"
 import { startSermonLoop } from "@/engine/sermon"
 import { sermonTimer } from "@/engine/sermon-timer"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { listen } from "@tauri-apps/api/event"
@@ -315,11 +316,32 @@ describe("Island", () => {
 
   it("names what is on air, and what is held while the screens are blank", () => {
     expect(text()).toContain("Off air")
+    act(() => useOutputStore.setState({ outputOpen: true }))
     act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
     expect(text()).toContain("On airJohn 3:16")
     act(() => useBroadcastStore.setState({ program: null, preBlackProgram: verse("John 3:16") }))
     expect(text()).toContain("Screens blank")
     expect(text()).toMatch(/John 3:16\s+is held/)
+    act(() => useOutputStore.setState({ outputOpen: false }))
+  })
+
+  it("is not red while no screen reaches the room", () => {
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16") }))
+    expect(text()).toContain("Room screen offJohn 3:16")
+    expect(text()).not.toContain("On air")
+    act(() => useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } }))
+    expect(text()).toContain("On airJohn 3:16")
+    // The feed draws verses and song words only, so a video reaches nobody.
+    const media = { name: "Intro.mp4" } as NonNullable<
+      ReturnType<typeof useBroadcastStore.getState>["programMedia"]
+    >
+    act(() => useBroadcastStore.setState({ program: null, programMedia: media }))
+    expect(text()).toContain("Room screen offIntro.mp4")
+    act(() => useBroadcastStore.setState({ program: verse("John 3:16"), programMedia: null }))
+    act(() => useNdiFeeds.setState({ audience: NDI_FEED_OFF }))
+    act(() => useOutputStore.setState({ outputOpen: true }))
+    expect(text()).toContain("On airJohn 3:16")
+    act(() => useOutputStore.setState({ outputOpen: false }))
   })
 
   it("says the room still shows its frame after a reload, not off air", async () => {
@@ -1404,7 +1426,7 @@ describe("Island", () => {
     expect(alert().textContent).not.toContain("On screen when Hark noticed")
   })
 
-  it("opens the Output tab from Choose screen, and hides down to the pill", () => {
+  it("opens the lost screen's setup from Choose screen, and hides down to the pill", () => {
     useUiStore.setState({ screens: null })
     act(() =>
       island.setScreenLost([
@@ -1413,7 +1435,7 @@ describe("Island", () => {
     )
     expect(page().textContent).not.toContain("On screen when Hark noticed")
     act(() => button("Choose screen")!.click())
-    expect(useUiStore.getState().screens).toBe("output")
+    expect(useUiStore.getState().screens).toBe("stage")
 
     act(() => button("Hide details")!.click())
     expect(page().querySelector('div[role="alert"]')).toBeNull()

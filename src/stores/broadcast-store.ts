@@ -381,6 +381,18 @@ export function isOnAir(
   )
 }
 
+/** Whether the audience NDI feed shows what is taken. It draws verses and song words only. */
+export function feedCarries(
+  s: Pick<BroadcastState, "program" | "programMedia" | "programSlide" | "programCountdown">,
+): boolean {
+  return (
+    s.program !== null &&
+    s.programMedia === null &&
+    s.programSlide === null &&
+    s.programCountdown === null
+  )
+}
+
 /**
  * Reads the Preview counter. Work that cues after a wait, like a chapter
  * load, reads it first and cues only if it has not moved, so a late reply

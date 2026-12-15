@@ -1,13 +1,16 @@
 import { invoke } from "@tauri-apps/api/core"
 import { emit } from "@tauri-apps/api/event"
 import {
+  firstSeeThroughStart,
   NDI_FEED_OFF,
   useNdiFeeds,
   useNdiStore,
   type NdiFeed,
   type NdiOutputId,
 } from "@/stores/ndi-store"
-import { NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "./ndi-status"
+import { notify } from "@/engine/notify"
+import { useUiStore } from "@/stores/ui-store"
+import { NDI_CONFIG_EVENT, NDI_OUTPUT_IDS, ndiErrorText } from "./ndi-status"
 
 /** Each output's starts and stops run one after another. */
 const queues: Partial<Record<NdiOutputId, Promise<void>>> = {}
@@ -73,6 +76,14 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
         })
         confirmed[id] = true
         report({ on: true, unknown: false, error: null, failed: undefined })
+        if (id === "audience" && cfg.alphaMode !== "noneOpaque" && firstSeeThroughStart()) {
+          notify.info("The NDI feed is see-through", {
+            id: "ndi-see-through",
+            detail:
+              "It sends the words over a clear background. For the whole slide with its background, pick Solid under Background in Set up screens.",
+            action: { label: "Open Screens", run: () => useUiStore.getState().openScreens("ndi") },
+          })
+        }
       } else {
         await invoke("stop_ndi", { outputId })
         confirmed[id] = false
@@ -95,6 +106,27 @@ export function applyNdiOutput(id: NdiOutputId): Promise<void> {
         error: String(e),
         failed: cfg.enabled ? "start" : "stop",
       })
+      // Only the latest request's failure reaches the operator, once.
+      if (cfg.enabled && latest[id] === req) {
+        notify.warn(
+          id === "stage" ? "Stage NDI feed couldn't start" : "NDI stream couldn't start",
+          {
+            id: id === "stage" ? "ndi-failed-stage" : "ndi-failed",
+            detail: ndiErrorText(String(e)),
+            action: {
+              label: "Open Screens",
+              // The menu has no row for the stage feed, and it would open
+              // behind a setup window that is already up, so both go to setup.
+              run: () => {
+                const ui = useUiStore.getState()
+                if (id === "stage" || ui.screens !== null) ui.openScreens("ndi")
+                else ui.openScreensMenu()
+              },
+              focus: ['[data-tour="screens"]'],
+            },
+          },
+        )
+      }
       // A start that failed with nothing running leaves the feed off, so the
       // switch goes off too, unless a later request has taken it over.
       if (cfg.enabled && on === false && latest[id] === req) {

@@ -9,7 +9,34 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 vi.mock("@tauri-apps/api/event", () => ({ emit: () => Promise.resolve() }))
 
+const saved = vi.fn()
+vi.mock("@/lib/saved-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/saved-store")>()),
+  saveOrReport: (...args: unknown[]) => saved(...args) as unknown,
+}))
+const info = vi.fn()
+vi.mock("@/engine/notify", () => ({
+  notify: { info: (...args: unknown[]) => info(...args) as unknown, warn: () => {} },
+}))
+
 describe("applyNdiOutput", () => {
+  it("says once that the audience feed is see-through", async () => {
+    invoke.mockImplementation(() => Promise.resolve())
+    const start = async (alphaMode: "noneOpaque" | "straightAlpha") => {
+      useNdiStore.getState().setOutput("audience", { enabled: true, alphaMode })
+      await applyNdiOutput("audience")
+    }
+    await start("noneOpaque")
+    expect(info).not.toHaveBeenCalled()
+    await start("straightAlpha")
+    await start("straightAlpha")
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(info.mock.calls[0][0]).toBe("The NDI feed is see-through")
+    expect(saved).toHaveBeenCalledTimes(1)
+    useNdiStore.getState().setOutput("audience", { enabled: false })
+    invoke.mockReset()
+  })
+
   it("keeps the feed on when an earlier start fails after a later On started it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     useNdiFeeds.setState({ audience: NDI_FEED_OFF })

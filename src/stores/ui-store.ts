@@ -3,8 +3,8 @@ import { create } from "zustand"
 /** Which missing-key prompt is open, if any. */
 export type KeyPrompt = "deepgram" | "openrouter" | null
 
-/** Which column the Screens window opens on: "ndi" opens the NDI stream, the rest open Main. */
-export type ScreensTab = "themes" | "motion" | "output" | "ndi"
+/** Which screen the Set up screens window opens on. */
+export type ScreensTab = "main" | "stage" | "ndi"
 
 interface UiState {
   /** Keyboard shortcut cheat-sheet overlay. */
@@ -13,10 +13,15 @@ interface UiState {
   toggleHelp: () => void
   keyPrompt: KeyPrompt
   setKeyPrompt: (prompt: KeyPrompt) => void
-  /** The Screens dialog is open on this tab. */
+  /** The Set up screens window is open on this tab. */
   screens: ScreensTab | null
+  /** Opening it closes the Screens menu. */
   openScreens: (tab?: ScreensTab) => void
   closeScreens: () => void
+  /** The Screens menu in the top bar is open. */
+  screensMenu: boolean
+  openScreensMenu: () => void
+  closeScreensMenu: () => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -26,6 +31,9 @@ export const useUiStore = create<UiState>((set) => ({
   keyPrompt: null,
   setKeyPrompt: (keyPrompt) => set({ keyPrompt }),
   screens: null,
-  openScreens: (tab = "themes") => set({ screens: tab }),
+  openScreens: (tab = "main") => set({ screens: tab, screensMenu: false }),
   closeScreens: () => set({ screens: null }),
+  screensMenu: false,
+  openScreensMenu: () => set({ screensMenu: true }),
+  closeScreensMenu: () => set({ screensMenu: false }),
 }))

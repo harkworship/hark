@@ -23,7 +23,8 @@ import { retryScreen } from "@/engine/screen-watch"
 import { transcription } from "@/engine/transcription"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
-import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { feedCarries, isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { useNdiFeeds } from "@/stores/ndi-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -319,12 +320,7 @@ function Hearing() {
           className="-mx-2 flex h-8 cursor-pointer items-center gap-2.5 rounded-full px-2 outline-none hover:bg-white/8 focus-visible:shadow-focus"
         >
           <LevelMeter tone="hear" bars={10} className="items-center" />
-          <span
-            className={cn(
-              "text-sm font-semibold whitespace-nowrap",
-              late && "text-warning",
-            )}
-          >
+          <span className={cn("text-sm font-semibold whitespace-nowrap", late && "text-warning")}>
             {screenLost ? "Still listening" : "Listening"}
             {late && ", words late"}
           </span>
@@ -463,6 +459,12 @@ function AirPill() {
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
   const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
+  // Main and its NDI feed are what the room sees. With both off, what was
+  // taken reaches nobody, and red would say it does.
+  const mainOn = useOutputStore((s) => s.outputOpen)
+  // The feed draws verses and song words only.
+  const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
+  const feedOn = useBroadcastStore(feedCarries) && feedRuns
   const what = label ?? liveTitle
 
   if (air === "off" && retained) {
@@ -497,6 +499,27 @@ function AirPill() {
               {what}
             </span>
             &nbsp;is held
+          </span>
+        )}
+      </span>
+    )
+  }
+  if (!mainOn && !feedOn) {
+    const why = feedRuns
+      ? "Main is off, and the NDI feed carries only verses and song words, so the room sees nothing. Turn Main on in Set up screens."
+      : "Main and its NDI feed are off, so the room sees nothing. Turn Main on in Set up screens."
+    return (
+      <span
+        role="group"
+        aria-label={`Room screen off. ${what ? `${what} is taken. ` : ""}${why}`}
+        title={why}
+        className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        Room screen off
+        {what && (
+          <span className="max-w-48 truncate font-medium text-text-2" title={what}>
+            {what}
           </span>
         )}
       </span>
@@ -611,7 +634,13 @@ function ScreenLostCard() {
         <LostPart key={l.screen} lost={l} />
       ))}
       <div className="flex items-center justify-end gap-2">
-        <Button onClick={() => useUiStore.getState().openScreens("output")}>
+        <Button
+          onClick={() =>
+            useUiStore
+              .getState()
+              .openScreens(lost.screens[0]?.screen === "stage" ? "stage" : "main")
+          }
+        >
           <TvIcon />
           Choose screen
         </Button>

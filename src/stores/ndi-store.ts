@@ -96,6 +96,25 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 300
 
+const SEE_THROUGH_TOLD = "seeThroughTold"
+let seeThroughTold = false
+
+/**
+ * True the first time a see-through audience feed starts, then never again.
+ * See-through used to send the whole slide and now sends only the words, so
+ * the operator hears about it once.
+ */
+export function firstSeeThroughStart(): boolean {
+  if (seeThroughTold) return false
+  seeThroughTold = true
+  void saveOrReport("ndi.json", "NDI outputs", async () => {
+    const store = await getStore()
+    await store.set(SEE_THROUGH_TOLD, true)
+    await store.save()
+  })
+  return true
+}
+
 async function getStore(): Promise<Store> {
   if (!tauriStore) tauriStore = await openStore("ndi.json")
   return tauriStore
@@ -107,6 +126,7 @@ export function hydrateNdi(): Promise<void> {
     const store = await getStore()
     const audience = (await store.get("audience")) as Partial<NdiProfile> | undefined
     const stage = (await store.get("stage")) as Partial<NdiProfile> | undefined
+    seeThroughTold = (await store.get(SEE_THROUGH_TOLD)) === true
     useNdiStore.setState({
       audience: { ...DEFAULT_AUDIENCE, ...audience, enabled: false },
       stage: { ...DEFAULT_STAGE, ...stage, enabled: false },

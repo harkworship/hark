@@ -48,7 +48,11 @@ describe("NdiCanvasCapturer", () => {
     c.stop()
     expect(raf).not.toHaveBeenCalled()
     expect(invoke).toHaveBeenCalledTimes(25)
-    const [cmd, bytes, init] = invoke.mock.calls[0] as [string, Uint8Array, { headers: Record<string, string> }]
+    const [cmd, bytes, init] = invoke.mock.calls[0] as [
+      string,
+      Uint8Array,
+      { headers: Record<string, string> },
+    ]
     expect(cmd).toBe("push_ndi_frame")
     expect(bytes.byteLength).toBe(4 * 2 * 4)
     expect(init.headers).toEqual({ outputId: "audience", width: "4", height: "2" })
@@ -80,5 +84,33 @@ describe("NdiCanvasCapturer", () => {
     expect(c.running).toBe(false)
     await vi.advanceTimersByTimeAsync(200)
     expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it("reads a still picture once and sends it again after that", async () => {
+    let version = 1
+    const c = new NdiCanvasCapturer()
+    c.start(() => source, { ...opts, version: () => version })
+    await vi.advanceTimersByTimeAsync(40 * 3)
+    const cmds = () => invoke.mock.calls.map((call) => call[0] as string)
+    expect(cmds()).toEqual(["push_ndi_frame", "repeat_ndi_frame", "repeat_ndi_frame"])
+    expect(invoke.mock.calls[1]?.[1]).toEqual({ outputId: "audience" })
+    version = 2
+    await vi.advanceTimersByTimeAsync(40 * 2)
+    expect(cmds().slice(3)).toEqual(["push_ndi_frame", "repeat_ndi_frame"])
+    c.stop()
+  })
+
+  it("reads the canvas again when Rust has no frame to repeat", async () => {
+    const c = new NdiCanvasCapturer()
+    c.start(() => source, { ...opts, version: () => 1 })
+    await vi.advanceTimersByTimeAsync(40)
+    invoke.mockRejectedValueOnce("no NDI frame has been sent yet to send again")
+    await vi.advanceTimersByTimeAsync(40 * 2)
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual([
+      "push_ndi_frame",
+      "repeat_ndi_frame",
+      "push_ndi_frame",
+    ])
+    c.stop()
   })
 })

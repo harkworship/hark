@@ -12,10 +12,10 @@ import {
   SunIcon,
   TimerIcon,
   TimerOffIcon,
-  TriangleAlertIcon,
   TvIcon,
 } from "lucide-react"
 import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
+import { ScreensMenu } from "@/components/broadcast/screens-menu"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
 import { DeskButton } from "@/components/desks/desk-menu"
 import { ThemeDesigner } from "@/components/lazy"
@@ -31,7 +31,7 @@ import { missingPieces, PIECE_NAME } from "@/desks/model"
 import { changeEdit } from "@/desks/focus"
 import { desks, useDesks } from "@/desks/store"
 import { useHeldSaid } from "@/desks/use-held-said"
-import { useIsland } from "@/engine/island"
+import { screenSummary, useScreenRows } from "@/engine/screen-status"
 import { isKeyboardHome } from "@/engine/keymap"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { toggleMode, useMode } from "@/lib/mode"
@@ -220,29 +220,45 @@ function Label({ children }: { children: string }) {
  */
 function ScreensButton() {
   const screens = useUiStore((s) => s.screens)
-  const lost = useIsland((s) => s.screenLost !== null)
+  const rows = useScreenRows()
+  const { problems } = screenSummary(rows)
+  const button = useRef<HTMLButtonElement>(null)
+  const backToButton = (e: Event) => {
+    e.preventDefault()
+    button.current?.focus()
+  }
   return (
-    <BroadcastSettings
-      key="screens"
-      open={screens !== null}
-      tab={screens ?? undefined}
-      onOpenChange={(open) =>
-        open
-          ? useUiStore.getState().openScreens(lost ? "output" : undefined)
-          : useUiStore.getState().closeScreens()
-      }
-    >
-      <Button
-        variant="secondary"
-        className={cn(ON_CANVAS, NARROW_CIRCLE)}
-        title={lost ? "Screens: a screen is disconnected" : "Screens"}
-        data-tour="screens"
-      >
-        {lost ? <TriangleAlertIcon className="text-warning" /> : <TvIcon />}
-        <Label>Screens</Label>
-        {lost && <span className="sr-only">, a screen is disconnected</span>}
-      </Button>
-    </BroadcastSettings>
+    <>
+      <ScreensMenu onCloseAutoFocus={backToButton}>
+        <Button
+          ref={button}
+          variant="secondary"
+          className={cn(ON_CANVAS, NARROW_CIRCLE, "relative")}
+          title={problems > 0 ? "Screens: a screen needs attention" : "Screens"}
+          data-tour="screens"
+        >
+          <TvIcon />
+          <Label>Screens</Label>
+          {problems > 0 && (
+            <>
+              <span
+                aria-hidden
+                className="absolute -top-1 -right-1 size-3 rounded-full bg-warning ring-2 ring-canvas"
+              />
+              <span className="sr-only">, a screen needs attention</span>
+            </>
+          )}
+        </Button>
+      </ScreensMenu>
+      <BroadcastSettings
+        open={screens !== null}
+        tab={screens ?? undefined}
+        onCloseAutoFocus={backToButton}
+        onOpenChange={(open) => {
+          if (!open) useUiStore.getState().closeScreens()
+        }}
+      />
+    </>
   )
 }
 
