@@ -8,6 +8,7 @@ import {
   useBroadcastStore,
 } from "@/stores/broadcast-store"
 import { chapterOf, itemSlides, singleVerse, useScheduleStore } from "@/stores/schedule-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { CountdownState, MediaItem, ScheduleItem, Slide, VerseRenderData } from "@/types"
 import { island } from "./island"
@@ -58,6 +59,8 @@ export interface RemoteSnapshot {
   service: string | null
   blanked: boolean
   on_air: boolean
+  /** Hark's main screen window is closed, so the room sees nothing. */
+  screen_closed: boolean
   live: RemoteItem | null
   next: RemoteItem | null
   preview: RemoteItem | null
@@ -422,6 +425,7 @@ export function snapshot(): RemoteSnapshot {
     service: null,
     blanked,
     on_air: onAir,
+    screen_closed: !useOutputStore.getState().outputOpen,
     live,
     // Next does nothing with nothing on screen to step from.
     next: onAir || blanked ? nextItem() : null,

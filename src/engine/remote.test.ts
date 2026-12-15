@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -112,6 +113,24 @@ describe("remote status", () => {
     useBroadcastStore.setState({ programCountdown: null })
     await flush()
     expect(lastStatus()).toMatchObject({ on_air: false, live_verse: null })
+    stop()
+  })
+
+  it("tells phones when the main screen closes and opens again", async () => {
+    useOutputStore.setState({ outputOpen: true })
+    onTestFinished(() => useOutputStore.setState({ outputOpen: false }))
+    const stop = startRemote()
+    await phonesOn()
+    await flush()
+    expect(lastStatus()).toMatchObject({ screen_closed: false })
+
+    useOutputStore.setState({ outputOpen: false })
+    await flush()
+    expect(lastStatus()).toMatchObject({ screen_closed: true })
+
+    useOutputStore.setState({ outputOpen: true })
+    await flush()
+    expect(lastStatus()).toMatchObject({ screen_closed: false })
     stop()
   })
 

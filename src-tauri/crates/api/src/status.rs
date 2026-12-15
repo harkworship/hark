@@ -98,10 +98,14 @@ pub struct Outcome {
 /// version for the caller's role.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "the wire shape, each flag one fact about the screen")]
 pub struct StatusSnapshot {
     pub service: Option<String>,
     pub blanked: bool,
     pub on_air: bool,
+    /// Hark's main screen window is closed, so the room sees nothing. Every
+    /// role gets it, so no phone shows red then.
+    pub screen_closed: bool,
     pub live: Option<Item>,
     pub next: Option<Item>,
     pub preview: Option<Item>,
@@ -210,6 +214,15 @@ mod tests {
     }
 
     #[test]
+    fn a_preacher_is_told_when_the_main_screen_is_closed() {
+        let mut snapshot = full();
+        snapshot.screen_closed = true;
+        let wire = serde_json::to_value(snapshot.for_role(Role::Preacher)).unwrap();
+        assert_eq!(wire["screen_closed"], true);
+        assert_eq!(wire["on_air"], true);
+    }
+
+    #[test]
     fn a_preacher_sees_the_heard_card_when_the_policy_allows_showing_it() {
         let mut snapshot = full();
         snapshot.policy.preacher_heard = true;
@@ -250,6 +263,8 @@ mod tests {
             serde_json::from_str(r#"{"on_air":true,"queue_length":3,"confidence_threshold":0.9}"#).unwrap();
         assert!(old.on_air && old.queue_length == 3);
         assert!(old.live.is_none() && !old.policy.preacher_blank);
+        // A push from before screen_closed existed reads as open.
+        assert!(!old.screen_closed);
         let odd: Item = serde_json::from_str(r#"{"kind":"poem","title":"x"}"#).unwrap();
         assert_eq!(odd.kind, Kind::Other);
     }

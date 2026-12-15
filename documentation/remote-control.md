@@ -6,7 +6,7 @@ Hark can be run from a phone, a tablet, a Stream Deck, TouchOSC, a lighting desk
 
 Open Settings, then Remote control, and turn on Phone & tablet remote. Above the QR code, choose who the code is for:
 
-- **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse unless the booth allows it with the two switches under the code.
+- **Preacher.** For the pulpit. Next and Previous, what's on screen, what's up next and any message from the booth. The screen stays awake while the page is open over HTTPS (through the relay, below). The preacher can't blank the room or show a heard verse or hymn unless the booth allows it with the two switches under the code.
 - **Operator.** For a second operator or someone walking the room. Preview, On screen, Show, Blank, the heard card and the whole schedule, and a small live picture of the main screen.
 
 Hark shows the QR code and the 6-digit code for that role only. On the phone, either scan the QR with the camera or open the address shown under the code and type the code. The code sets the view: a phone that pairs with a Preacher code is a Preacher phone, and one that pairs with an Operator code is an Operator phone. The phone has no way to switch. Its menu shows which view it has, a line saying how to get the other one, and Disconnect. To change a phone's view, press Disconnect on it and pair again with the other code.
@@ -115,7 +115,7 @@ Hark has two keys, one for each role, and the key sets the role. Phones send `X-
 
 On the relay, a Preacher key is always a Preacher phone whatever the header says, and the relay doesn't return a 403.
 
-A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
+A preacher can always send `next` and `prev`. It can send `show_heard` only when the booth has turned on Allow preacher to show heard verses and hymns, and `blank` only when Allow preacher to blank the screen is on. Anything else gets `403 {"success":false,"error":"not_allowed"}`.
 
 The Preacher key keeps a pastor from blanking the room, because a phone that paired with the Preacher code can't ask for more. Anyone who has the Operator key can still do everything, so don't give out the Operator code freely.
 
@@ -138,6 +138,7 @@ What Hark is doing right now, cut down for the caller's role.
   "service": null,
   "blanked": false,
   "on_air": true,
+  "screen_closed": false,
   "live": { "kind": "verse", "title": "John 3:16", "text": "For God so loved the world…", "slide_index": null, "slide_count": null },
   "next": { "kind": "verse", "title": "John 3:17", "text": "…", "slide_index": null, "slide_count": null },
   "preview": null,
@@ -159,12 +160,13 @@ What Hark is doing right now, cut down for the caller's role.
 ```
 
 - `live` is what the room sees. While blanked it still holds the item Blank will bring back.
+- `screen_closed` is true while Hark's main screen window is closed. The room sees nothing then, whatever `on_air` says.
 - `preview_rev` goes up each time Preview holds something else. It is the same for every role, since a counter shows nothing.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
 - `state` on a schedule row is `on_screen`, `preview` or `null`.
 - Text fields are cut to 280 characters.
-- A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses.
+- A preacher gets `schedule` and `preview` as `null`, and `heard` as `null` unless the booth lets the preacher show heard verses and hymns.
 - `active_theme`, `live_verse`, `queue_length` and `confidence_threshold` are kept from the first version of the API.
 
 ### GET /api/v1/events

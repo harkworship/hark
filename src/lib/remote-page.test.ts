@@ -1119,4 +1119,49 @@ describe("phone page: the live picture", () => {
     expect(root().querySelector(".pill.air")).toBeNull()
     expect(text()).toContain("On screen")
   })
+
+  it("shows a preacher no red while the main screen is closed", async () => {
+    await as("preacher")
+    streams[0].write(status({ ...SNAP, screen_closed: true }))
+    await flush()
+    expect(text()).toContain("Main screen closed")
+    expect(root().querySelector(".pill.air")).toBeNull()
+    expect(root().querySelector(".card .hd i")).toBeNull()
+    expect(text()).toContain("John 3:16")
+  })
+
+  it("holds the picture behind Blank when it surely shows the held item", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(2_500)
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, blanked: true }))
+    await flush()
+    expect(document.querySelector(".pic.held img.pimg")).not.toBeNull()
+    expect(text()).toContain("Held behind Blank")
+  })
+
+  it("shows the held item's words when Blank comes before its picture", async () => {
+    loadable()
+    await as("operator")
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 1 }))
+    streams[0].write(picture(1))
+    await vi.advanceTimersByTimeAsync(2_500)
+    // Next, then Blank before John 3:17's picture arrives. The picture is still John 3:16.
+    const next = { ...SNAP.next, text: "For God sent not his Son" }
+    streams[0].write(status({ ...SNAP, role: "operator", screen_rev: 2, live: next }))
+    await vi.advanceTimersByTimeAsync(300)
+    streams[0].write(
+      status({ ...SNAP, role: "operator", screen_rev: 3, live: next, blanked: true }),
+    )
+    await flush()
+    expect(document.querySelector("img.pimg")).toBeNull()
+    expect(text()).toContain("held behind Blank")
+    expect(text()).toContain("John 3:17")
+    // What comes in during the blank is the black screen, so it isn't held either.
+    streams[0].write(picture(2))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(document.querySelector("img.pimg")).toBeNull()
+  })
 })

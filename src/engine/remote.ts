@@ -3,6 +3,7 @@ import { onChapterLoaded } from "@/lib/chapters"
 import { openSettings, useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useStageStore } from "@/lib/stage-sync"
 import { currentProgramRevision, useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
   NO_CLIENTS,
@@ -879,6 +880,9 @@ export function startRemote(): () => void {
     }),
     useStageStore.subscribe((s, prev) => {
       if (s.message !== prev.message) push()
+    }),
+    useOutputStore.subscribe((o, prev) => {
+      if (o.outputOpen !== prev.outputOpen) push()
     }),
     onChapterLoaded(push),
     island.subscribe(() => {

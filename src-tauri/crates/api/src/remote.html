@@ -213,7 +213,7 @@ h1{font-size:32px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.02em
 "use strict";
 (function(){
 var $=function(s){return document.querySelector(s)},root=$("#root"),liveEl=$("#live");
-var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0};
+var S={key:null,host:null,role:null,snap:null,ok:false,away:false,lostAt:0,gen:0,ac:null,wd:0,busy:{},hidden:{},menu:false,sheet:false,note:null,noteT:0,lastK:"",lastT:0,wl:null,screen:"",picState:"",picUrl:null,picSeq:0,picAt:0,picLate:false,reqs:{},picBusy:false,picWant:0,picMiss:0,picTicket:0,picShown:0,full:false,vAt:0,vT:0,liveRev:-1,liveKey:"",liveAt:0,heldOk:false};
 var DELAYS=[1000,2000,5000,10000];
 var NO_ANSWER="No answer from Hark. Check the screen before you try again.";
 var NO_PAIR="Hark didn't answer. Check the phone's connection and try again.";
@@ -362,13 +362,16 @@ function onBlock(b){
   if(ev==="picture")return onPicture(data.join("\n"));
   if(ev!=="status")return false;
   var j;try{j=JSON.parse(data.join("\n"))}catch(e){return false}
-  var old=S.snap,re=roleOf(j.role),q;S.snap=j;S.vAt=Date.now();S.busy={};setOk(true,true);
+  var old=S.snap,re=roleOf(j.role),q,now=Date.now();S.snap=j;S.vAt=now;S.busy={};setOk(true,true);
+  if(!j.blanked&&j.screen_rev!==S.liveRev){S.liveRev=j.screen_rev;S.liveKey=liveKey(j.live);S.liveAt=now}
+  if(j.blanked&&!(old&&old.blanked))S.heldOk=!!S.picUrl&&!S.picLate&&S.picAt>=S.liveAt&&now-S.liveAt>=2000&&liveKey(j.live)===S.liveKey;
   for(q in S.reqs)S.busy[S.reqs[q].k]=1;
   settle();
   // The server says which view this phone has. A phone that asked for none gets it from its key.
   if(re&&re!==S.role){leavePicture();S.role=re;save()}else re=null;
   if(j.heard&&S.hidden.id&&S.hidden.id!==j.heard.id)S.hidden={};
   if(old&&(old.on_air!==j.on_air||old.blanked!==j.blanked))say(j.blanked?"Screen blanked":j.on_air?"On air":"Off air");
+  if(old&&S.role!=="operator"&&!old.screen_closed!==!j.screen_closed)say(j.screen_closed?"The main screen is closed in Hark":"The main screen is open");
   if(S.screen==="app")render();
   if(re)startStream();
   return true;
@@ -429,14 +432,15 @@ function picMissed(){
   if(++S.picMiss>=3&&!S.picLate){S.picLate=true;render()}
 }
 /* The old picture stays up until the new one has loaded. While the screen is blanked the
-   room shows black, so the picture from before the blank stays as what is held behind it.
+   room shows black, so nothing that arrives then is used. The picture from before the blank
+   shows as what is held behind it only when it surely shows that item (heldPic).
    Fetches run one at a time but decode on their own, so an older one that finishes
    decoding last is dropped. */
 function showPicture(u,n,ticket){
   if(S.role!=="operator"||S.picState!=="ok"||ticket<S.picShown){URL.revokeObjectURL(u);return}
   S.picShown=ticket;
   S.picSeq=n;S.picMiss=0;var was=S.picLate;S.picLate=false;
-  if(S.snap&&S.snap.blanked&&S.picUrl){URL.revokeObjectURL(u);if(was)render();return}
+  if(S.snap&&S.snap.blanked){URL.revokeObjectURL(u);if(was)render();return}
   var old=S.picUrl,img=document.querySelectorAll("img.pimg");
   S.picUrl=u;S.picAt=Date.now();
   if(img.length&&old&&!was){for(var i=0;i<img.length;i++)img[i].src=u}else render();
@@ -493,6 +497,12 @@ function unheard(req){
 function isBusy(c,v){return S.busy[c+JSON.stringify(v==null?null:v)]?1:0}
 
 /* ---------- views ---------- */
+/* Closed in Hark, by the picture or by the status (preachers get only the status). The room sees nothing then, so no red. */
+function closed(){return S.picState==="closed"||!!(S.snap&&S.snap.screen_closed)}
+function liveKey(it){return it?it.title+"|"+it.slide_index+"|"+(it.text||""):""}
+/* The picture held behind Blank must be of the held item: it came after that item went up, the item
+   had been up two seconds (past any fade, so it is no half-drawn frame), and the item hasn't changed since. Otherwise the words show. */
+function heldPic(s){return S.heldOk&&liveKey(s.live)===S.liveKey}
 function stat(){return !S.ok?(Date.now()-S.lostAt>=20000?"offline":"retry"):"ok"}
 function render(){
   if(S.screen!=="app")return;
@@ -506,7 +516,7 @@ function render(){
 function topBar(isOp){
   var s=S.snap||{},pill;
   // The pill only says the state. What's on screen has its own card, so a long reference can't push the menu off.
-  if(isOp&&S.picState==="closed")pill='<span class="pill amb">Main screen closed</span>';
+  if(closed())pill='<span class="pill amb">Main screen closed</span>';
   else if(s.blanked)pill='<span class="pill off">'+ic("sq")+'<span>'+(isOp?"Blanked":"Blanked by booth")+'</span></span>';
   // Red only while Hark says the room can see it. Out of touch, we only know what was up.
   else if(s.on_air&&!S.ok)pill='<span class="pill off">Was on air</span>';
@@ -551,7 +561,7 @@ function preacherView(){
   if(!s)return h+bigWait();
   var live=s.live,bl=s.blanked,nx=s.next,b="";
   if(s.stage_message)b+='<section class="card msg" aria-label="From the booth">'+ic("timer")+'<div><small>From the booth</small><b>'+esc(s.stage_message)+'</b></div></section>';
-  b+=live?'<section class="card grow'+(bl?" dim":"")+'" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(S.ok?'<i></i>':"")+'On screen')+'<em>'+esc(slideOf(live))+'</em></div><h2>'+esc(live.title)+'</h2>'+(live.text?'<p class="tx">'+esc(live.text)+'</p>':"")+segs(live)+'</section>':
+  b+=live?'<section class="card grow'+(bl?" dim":"")+'" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(S.ok&&!closed()?'<i></i>':"")+'On screen')+'<em>'+esc(slideOf(live))+'</em></div><h2>'+esc(live.title)+'</h2>'+(live.text?'<p class="tx">'+esc(live.text)+'</p>':"")+segs(live)+'</section>':
     '<section class="card grow"><div class="hd">On screen</div><p class="empty">Nothing on screen.</p></section>';
   b+=heardCard(false);
   b+=nx?'<section class="card next small" aria-label="Up next"><div class="hd">Up next</div><h3>'+esc(nx.title)+'</h3>'+(nx.text?'<p class="tx">'+esc(nx.text)+'</p>':"")+'</section>':
@@ -569,13 +579,13 @@ function lostWhy(){return S.away?"Hark isn't connected. "+AWAY:"Can't reach Hark
 /* No red while Hark's main screen is closed: the room can't see it, and the pill says so in amber. */
 function card(label,it,kind,note){
   if(!it)return '<section class="card small'+(kind==="pv"?" pv dash":"")+'"><div class="hd">'+label+'</div><p class="empty">'+(kind==="pv"?"Nothing in Preview. Pick an item in the schedule or a heard verse.":"Nothing on screen.")+'</p></section>';
-  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked&&S.ok&&S.picState!=="closed"?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
+  return '<section class="card small'+(kind==="live"&&S.snap.blanked?" dim":"")+(kind==="pv"?" pv":"")+'"><div class="hd">'+(kind==="live"&&S.snap.on_air&&!S.snap.blanked&&S.ok&&!closed()?'<i></i>':"")+label+count(kind==="live"?it:{slide_index:it.slide_index,slide_count:it.slide_count})+'</div>'+(note||"")+'<h3>'+esc(it.title)+'</h3>'+(it.text?'<p class="tx">'+esc(it.text)+'</p>':"")+(note&&kind==="live"?segs(it)+vbar(it):"")+'</section>';
 }
 /* The On screen card: the picture when there is one, else the words. */
 function liveCard(s){
   var it=s.live,bl=s.blanked;
   if(!it)return '<section class="card" aria-label="On screen"><div class="hd">On screen</div><div class="nopic">'+ic("screen")+'<b>Nothing on screen yet</b><span>Put something in Preview, then tap Show.</span></div></section>';
-  if(!(S.picUrl&&S.picState==="ok"))return card(bl?"On screen · held behind Blank":"On screen",it,"live",S.picState==="closed"?'<p class="pwarn">No picture. The main screen is closed in Hark.</p>':S.picState==="failed"?'<p class="pinfo">Picture didn\'t load. Showing the words instead.</p>':"");
+  if(!(S.picUrl&&S.picState==="ok")||closed()||(bl&&!heldPic(s)))return card(bl?"On screen · held behind Blank":"On screen",it,"live",closed()?'<p class="pwarn">No picture. The main screen is closed in Hark.</p>':S.picState==="failed"?'<p class="pinfo">Picture didn\'t load. Showing the words instead.</p>':"");
   var air=s.on_air&&!bl&&S.ok;
   return '<section class="card" aria-label="On screen"><div class="hd">'+(bl?'<span class="hold"></span>Held behind Blank':(air?'<i></i>':"")+'On screen')+count(it)+'</div>'+
     picBox(air,bl,it)+'<h2 class="ptitle'+(bl?" held":"")+'">'+esc(it.title)+'</h2>'+segs(it)+vbar(it)+'</section>';
@@ -607,10 +617,12 @@ function picBox(air,bl,it){
     '<button class="fs" data-a="full" aria-label="Full screen">'+ic("full")+'</button></div>';
 }
 function fullView(s){
-  var bl=s.blanked,air=s.on_air&&!bl&&S.ok,it=s.live,off=bl||!S.ok;
+  var bl=s.blanked,air=s.on_air&&!bl&&S.ok&&!closed(),it=s.live,off=bl||!S.ok,box=picBox(air,bl,it).replace(/<button class="fs"[^]*?<\/button>/,"");
+  // A picture that may not be the held item isn't shown behind Blank. The room is black then anyway.
+  if(closed()||(bl&&!heldPic(s)))box=box.replace(/<img [^>]*>/,"");
   return '<div class="full" role="dialog" aria-modal="true" aria-label="Main screen">'+
     '<div class="side l"><button class="rb" data-a="fullx"><i>'+ic("x")+'</i>Close</button><button class="rb" data-a="prev"'+(off?" disabled":"")+'><i>'+ic("l")+'</i>Previous</button></div>'+
-    picBox(air,bl,it).replace(/<button class="fs"[^]*?<\/button>/,"")+
+    box+
     '<div class="side r"><div class="where">'+(bl?"Blank":(air?'<i></i>':"")+'On screen')+count(it)+'</div><button class="rb" data-a="next"'+(off?" disabled":"")+'><i>'+ic("r")+'</i>Next</button></div></div>';
 }
 function operatorView(){
@@ -630,7 +642,7 @@ function operatorView(){
 function sheet(items,bl){
   var h='<div class="back" data-a="sheetx"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Service schedule"><div class="grab"></div><header><div><h2>Service schedule</h2><p>Tap an item to put it in Preview. Show sends it to the screen.'+(bl?" Items wait while the screen is blanked.":"")+'</p></div><button data-a="sheetx" aria-label="Close schedule">'+ic("down")+'</button></header><div class="list">';
   items.forEach(function(it){
-    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok&&S.picState!=="closed"?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
+    var tag=it.state==="on_screen"?(bl?'<span class="tag">Behind Blank</span>':'<span class="tag'+(S.ok&&!closed()?" air":"")+'">On screen</span>'):it.state==="preview"?'<span class="tag">In Preview</span>':"";
     h+='<button class="item'+(it.state==="preview"?" prev":"")+'" data-a="cue" data-id="'+esc(it.id)+'"'+((bl||!S.ok)?" disabled":"")+'><span class="ic">'+ic(KIND[it.kind]||"list")+'</span><span class="t"><b>'+esc(it.title)+'</b><small>'+esc(it.kind)+'</small></span>'+tag+'</button>';
   });
   return h+'</div></div>';
