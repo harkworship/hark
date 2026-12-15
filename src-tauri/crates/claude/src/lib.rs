@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderValue, RETRY_AFTER};
+use reqwest::header::{HeaderValue, CONTENT_TYPE, RETRY_AFTER};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::timeout;
@@ -172,6 +172,13 @@ async fn request_body(
     .map_err(|_| DesignError::Unavailable)?
 }
 
+/// Extra time for the request to go up before the reply can start: one second
+/// for every 64 kB, a 512 kbit/s uplink. A 10 MB notes PDF is about 13 MB
+/// sent, so it gets about three and a half minutes more.
+fn upload_time(bytes: usize) -> Duration {
+    Duration::from_secs((bytes / 65_536) as u64)
+}
+
 /// Shared HTTP client for default timeouts so TLS and HTTP/2 connections stay
 /// pooled across consecutive builds and retries.
 fn shared_client(connect: Duration) -> Result<reqwest::Client, DesignError> {
@@ -203,8 +210,10 @@ async fn run(
     t: &Timeouts,
     mut on_event: impl FnMut(DesignEvent),
 ) -> Result<DesignOutput, DesignError> {
+    let payload = serde_json::to_vec(body).map_err(|_| DesignError::BadRequest)?;
+    let upload = upload_time(payload.len());
     let started = Instant::now();
-    let left = || t.total.saturating_sub(started.elapsed());
+    let left = || (t.total + upload).saturating_sub(started.elapsed());
 
     let client = shared_client(t.connect)?;
     let mut key_value = HeaderValue::from_str(key).map_err(|_| DesignError::Auth)?;
@@ -215,10 +224,12 @@ async fn run(
         .post(url)
         .header("x-api-key", key_value)
         .header("anthropic-version", body::VERSION)
-        .json(body)
+        .header(CONTENT_TYPE, "application/json")
+        .body(payload)
         .send();
-    // Nothing back before the stream starts is the connection's fault.
-    let Ok(Ok(mut resp)) = timeout(t.idle.min(left()), send).await else {
+    // Nothing back before the stream starts is the connection's fault, once
+    // the request has had time to go up.
+    let Ok(Ok(mut resp)) = timeout((t.idle + upload).min(left()), send).await else {
         return Err(DesignError::Offline);
     };
 
@@ -456,6 +467,12 @@ mod tests {
                 want
             );
         }
+    }
+
+    #[test]
+    fn a_big_request_gets_time_to_go_up() {
+        assert_eq!(upload_time(30_000), Duration::ZERO);
+        assert_eq!(upload_time(14 * 1024 * 1024), Duration::from_secs(224));
     }
 
     #[tokio::test]

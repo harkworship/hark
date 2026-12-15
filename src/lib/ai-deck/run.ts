@@ -133,6 +133,8 @@ export function jobError(raw: unknown): JobError | "cancelled" | "busy" {
       }
     case "badReply":
       return { kind: "invalid", message: "The answer didn't make sense. Try again." }
+    case "failed":
+      return { kind: "invalid", message: "The Hark Builder stopped before it finished. Try again." }
     case "auth":
     case "badRequest":
       return { kind: "unavailable", message: DOWN }

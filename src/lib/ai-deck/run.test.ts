@@ -468,6 +468,7 @@ describe("errors", () => {
       "notesEmpty",
       "notesUnreadable",
       "notesRejected",
+      "failed",
     ]
     for (const k of kinds) {
       const m = jobError({ kind: k, name: "Sermon.pdf", retryAfter: 120 })
@@ -493,6 +494,13 @@ describe("errors", () => {
   it("maps a busy reply from the service to a message, not a crash", () => {
     expect(jobError({ kind: "busy" })).toBe("busy")
     expect(jobError({ kind: "cancelled" })).toBe("cancelled")
+  })
+
+  it("says the build stopped when the job crashed, rather than closing quietly", () => {
+    expect(jobError({ kind: "failed" })).toEqual({
+      kind: "invalid",
+      message: "The Hark Builder stopped before it finished. Try again.",
+    })
   })
 })
 

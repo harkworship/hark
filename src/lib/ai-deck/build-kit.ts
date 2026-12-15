@@ -136,9 +136,14 @@ function* briefSteps(plan: BuilderPlan, opts: BriefOptions): Generator<void, Pre
       // The model never writes Bible text. The slide shows what the Bible holds, or the reference alone.
       const parts = opts.verses?.[i]
       if (parts?.length) {
-        const made = parts.flatMap((p) =>
-          kitSlide(plan.kit, "scripture", { verse: p.text, reference: p.reference }, base),
-        )
+        // A long range is many slides, so each verse is its own step.
+        const made: Slide[] = []
+        for (const p of parts) {
+          made.push(
+            ...kitSlide(plan.kit, "scripture", { verse: p.text, reference: p.reference }, base),
+          )
+          yield
+        }
         add(made, s.notes)
       } else {
         add(kitSlide(plan.kit, "scripture", { reference: s.reference }, base), s.notes)

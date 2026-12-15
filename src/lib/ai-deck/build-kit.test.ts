@@ -64,6 +64,32 @@ describe("buildFromBriefInSteps", () => {
       clock.mockRestore()
     }
   })
+
+  it("gives the main thread back between the verses of a long range", async () => {
+    const range = Array.from({ length: 40 }, (_, n) => ({
+      text: `Verse ${n + 1}`,
+      reference: `Psalm 119:${n + 1}`,
+    }))
+    const long: BuilderPlan = {
+      kit: "linocut",
+      series: "",
+      slides: [slide({ role: "scripture", reference: "Psalm 119:1-40" })],
+    }
+    let t = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (t += 20))
+    const pause = vi.fn(() => Promise.resolve())
+    try {
+      const deck = await buildFromBriefInSteps(
+        long,
+        { ...opts(), pictures: {}, verses: { 0: range } },
+        pause,
+      )
+      expect(deck.slides).toHaveLength(40)
+      expect(pause.mock.calls.length).toBeGreaterThanOrEqual(40)
+    } finally {
+      clock.mockRestore()
+    }
+  })
 })
 
 describe("buildFromBrief", () => {

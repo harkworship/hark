@@ -164,8 +164,12 @@ pub async fn claude_design(
     match joined {
         Ok(Ok(out)) => Ok(out.text),
         Ok(Err(e)) => Err(e),
-        // Aborted by Cancel. A panic reads the same to the operator.
-        Err(_) => Err(DesignError::Cancelled),
+        Err(tauri::Error::JoinError(e)) if e.is_cancelled() => Err(DesignError::Cancelled),
+        // A panic is Hark's bug, and the operator is told the build stopped.
+        Err(e) => {
+            log::error!("design job stopped: {e}");
+            Err(DesignError::Failed)
+        }
     }
 }
 

@@ -40,6 +40,9 @@ pub enum DesignError {
     /// The operator pressed Cancel.
     #[error("cancelled")]
     Cancelled,
+    /// The job stopped without an answer or a Cancel: a bug in Hark.
+    #[error("the job stopped unexpectedly")]
+    Failed,
     /// Another job is running.
     #[error("another job is running")]
     Busy,

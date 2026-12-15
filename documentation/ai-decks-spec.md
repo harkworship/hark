@@ -64,7 +64,7 @@ content-type: application/json
 - Read the SSE stream: `message_start`, `content_block_delta` with `text_delta`, `message_delta` with `stop_reason` and `usage`, then `message_stop`. Concatenate the `text_delta`s.
 - Count each `role` key as the reply arrives. Send progress on the job’s Tauri channel at most every 250 ms, then send the final count if it changed.
 - `claude_design(job_id, request, on_event: Channel<DesignEvent>)` returns the final JSON text. `claude_cancel(job_id)` drops the request through an abort handle kept in app state. One job runs at a time. A second start while one is running is refused with `Busy`.
-- Timeouts: 10 s to connect, 60 s with no bytes from the stream, 240 s in all.
+- Timeouts: 10 s to connect, 60 s with no bytes from the stream, 240 s in all. A big request gets one more second for every 64 kB it sends, before the reply and in all, so a 10 MB PDF on a slow line isn't called offline while it uploads.
 
 ### Stop reasons and errors
 
@@ -84,6 +84,7 @@ content-type: application/json
 | Hark can’t open or decode the notes file               | `NotesUnreadable { name }`    | Hark can't read `<name>`. Save it as UTF-8 text or paste the notes in instead.   |
 | The service sent back a 400 and a PDF was attached     | `NotesRejected { name }`      | Hark Cloud couldn't read `<name>`. Save it again, or paste the notes in instead. |
 | Operator pressed Cancel                                | `Cancelled`                   | (nothing, the island just closes)                                                |
+| The job crashed inside Hark                            | `Failed`                      | The Hark Builder stopped before it finished. Try again.                          |
 | Another job is running                                 | `Busy`                        | Hark Builder is already working on a deck. Try again once it is done.            |
 
 "Hark Cloud" is the paid service behind the Hark Builder, and the island names it only for trouble with the service or its limit. Errors cross to the webview as `{ kind, retryAfter?, name? }`. The webview owns the words, so they read like the rest of the island. Rust logs the status code and the `request-id` header at warn level, and never the key or the deck's content.
