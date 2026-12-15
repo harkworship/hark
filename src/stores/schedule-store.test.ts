@@ -204,6 +204,15 @@ describe("schedule live flow", () => {
     }
   })
 
+  it("splits an open song once to list its slides and cue one", () => {
+    // The Songs panel lists the slides, then a click cues one. Both read the
+    // same split, so a long hymn is measured once.
+    const listed = songSlides(SONG)
+    expect(songSlides(SONG)[1].render).toBe(listed[1].render)
+    scheduleActions.cueSong(SONG, 1)
+    expect(useBroadcastStore.getState().preview).toBe(listed[1].render)
+  })
+
   it("keeps a live and cued hymn's place when its slide settings are saved", () => {
     const base = BUILTIN_THEMES[1]
     const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
@@ -408,6 +417,9 @@ describe("schedule live flow", () => {
     afterEach(() => {
       stop()
       cut.clear()
+      // The narrow font coming back is a font change too, or a split made
+      // with the wide one would be kept for the next test.
+      if (fonts.wide) fonts.generation++
       fonts.wide = false
       useSettingsStore.setState({ wordSize: 100 })
       useOutputStore.setState({ monitor: null })
@@ -429,6 +441,21 @@ describe("schedule live flow", () => {
       useSettingsStore.setState({ wordSize: 200 })
       expect(cuedWords()).toEqual(["ref b"])
       expect(useScheduleStore.getState().cuedIndex).toBe(3)
+    })
+
+    it("lets go of the cued line once the cued hymn itself changes", () => {
+      const cuedWords = () => bs().preview?.segments.map((x) => x.text)
+      useSettingsStore.setState({ wordSize: 200 })
+      scheduleActions.cueSong(SONG, 3)
+      useSettingsStore.setState({ wordSize: 100 })
+      expect(cuedWords()).toEqual(["ref a\nref b"])
+      // A new copy of the cued hymn replaces it without a new cue, as an edit
+      // would. The line held for the old copy goes with it, and Preview
+      // follows the words it shows.
+      const cued = useScheduleStore.getState().cuedItem!
+      useScheduleStore.setState({ cuedItem: { ...cued } })
+      useSettingsStore.setState({ wordSize: 200 })
+      expect(cuedWords()).toEqual(["ref a"])
     })
 
     it("lets go of the cued line once the operator cues another slide", () => {

@@ -184,6 +184,7 @@ describe("stage Next", () => {
     } finally {
       stop()
       fonts.wide = false
+      fonts.generation++
       useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })

@@ -438,7 +438,23 @@ function bilingualSnapshot(
   }
 }
 
+/**
+ * The last item built for each open song. The Songs panel lists its slides
+ * and a click then cues one; both get this item, so the song is split once.
+ */
+const songItems = new WeakMap<Song, { key: string; sibling: Song | null; item: SongScheduleItem }>()
+
 function songItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
+  const sibling = opts?.sibling ?? null
+  const key = `${opts?.displayMode ?? "primary"}|${opts?.only?.join(".") ?? ""}|${opts?.source ?? "manual"}`
+  const hit = songItems.get(song)
+  if (hit?.key === key && hit.sibling === sibling) return hit.item
+  const item = buildSongItem(song, opts)
+  songItems.set(song, { key, sibling, item })
+  return item
+}
+
+function buildSongItem(song: Song, opts?: CueSongOpts): SongScheduleItem {
   const snapshot = bilingualSnapshot(song, opts)
   // Pair on the whole song first, so a chosen few stanzas keep their own translation.
   const only = opts?.only
@@ -841,11 +857,12 @@ type Cued = WordSpan | "title"
 
 /**
  * What the operator cued, while Preview shows a slide split again around it
- * or put in its place, and Preview's counter then. Split back, or with the
- * title slide back, Preview goes back to it, not to the first lines of the
- * slide that held it.
+ * or put in its place, with the cued item and Preview's counter then. Split
+ * back, or with the title slide back, Preview goes back to it, not to the
+ * first lines of the slide that held it. A new cue or a new copy of the item
+ * lets it go.
  */
-let cueAnchor: { rev: number; item: string; cued: Cued } | null = null
+let cueAnchor: { rev: number; item: ScheduleItem; cued: Cued } | null = null
 
 /**
  * Keep a live and cued hymn's or passage's place when its slides change. The
@@ -884,7 +901,7 @@ function keepPlace(
     let before: ScheduleSlide[] | null | undefined
     const was = () => (before === undefined ? (before = old(cued)) : before)
     const held =
-      cueAnchor?.rev === currentPreviewRevision() && cueAnchor.item === cued.id
+      cueAnchor?.rev === currentPreviewRevision() && cueAnchor.item === cued
         ? cueAnchor.cued
         : undefined
     const to = followWords(cued, st.cuedIndex, bs.preview, was, slides, held)
@@ -910,7 +927,7 @@ function keepPlace(
         ? restage.render.song?.kind === "title"
         : !anchor || !shown || sameSpan(anchor, shown)
     cueAnchor =
-      anchor && !there ? { rev: currentPreviewRevision(), item: cued.id, cued: anchor } : null
+      anchor && !there ? { rev: currentPreviewRevision(), item: cued, cued: anchor } : null
   }
 }
 
