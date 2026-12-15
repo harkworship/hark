@@ -302,7 +302,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[264px] shrink-0 flex-col gap-3 border-r border-card-edge p-4">
+        <nav className="flex w-[264px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-card-edge p-4">
           <div
             role="tablist"
             aria-orientation="vertical"
