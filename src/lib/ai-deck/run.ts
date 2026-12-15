@@ -352,7 +352,7 @@ async function run(
         slides: spec.slides,
         kit: spec.kit,
       })
-      const { buildFromBrief } = await import("./build-kit")
+      const { buildFromBriefInSteps } = await import("./build-kit")
       const hasVerses = plan.slides.some((s) => s.role === "scripture" && s.reference)
       const hasRefs = hasVerses || plan.slides.some((s) => s.role === "title" && s.reference)
       const fontsReady = deps.kitFonts(plan.kit).then(
@@ -378,7 +378,7 @@ async function run(
       if (stopped()) return clearJob()
       const fontErr = await fontsReady
       if (fontErr) throw fontErr
-      deck = buildFromBrief(plan, {
+      deck = await buildFromBriefInSteps(plan, {
         now,
         newId: deps.newId,
         verses,

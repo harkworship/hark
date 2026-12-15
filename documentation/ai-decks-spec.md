@@ -163,7 +163,7 @@ Sonnet 5.5 is $2 per million input tokens and $10 per million output.
 
 Short briefs (b1 to b3, one live run each) took about 1.5k input and 1k output tokens, under $0.02 and 4 to 5 s. A full sermon from a notes file costs mostly in output, since the plan carries every point and verse reference, so the island's progress line matters there.
 
-On the operator's machine: no new frontend dependency. The new Rust crate reuses crates already compiled. While a job runs, memory goes up by the picture thumbnails (at most 40 × about 15 kB) and the reply text. Nothing runs when no job is running.
+On the operator's machine: no new frontend dependency. The Rust crate adds the `image` decoders (see the crate section above for the measured size). While a job runs, each photo is decoded at full size in turn, off the interface thread, and kept as a thumbnail of about 15 kB. The bar takes at most 12 photos, under the crate's cap of 40. The reply text is the only other memory. Nothing runs when no job is running. Laying out the slides gives the main thread back about every 12 ms, so a Show pressed during a build doesn't wait for it. In Chrome at 4x CPU throttle, a 43-slide notes deck takes about 1.5 s from reply to saved, and the longest task while laying out went from about 1 s to under 0.1 s.
 
 ## Tests
 

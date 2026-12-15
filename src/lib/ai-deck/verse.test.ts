@@ -112,7 +112,7 @@ describe("fillVerses", () => {
     )
     expect(r.verses).toEqual({})
     expect(r.missing).toHaveLength(3)
-    expect(r.missing[2]).toContain("John 3")
+    expect(r.missing[2]).toBe("John 3 is a whole chapter, so that slide shows only the reference.")
   })
 
   it("distinguishes a Bible read error from a missing reference", async () => {

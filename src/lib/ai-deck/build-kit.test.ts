@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { ImageElement, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { KIT_IDS } from "@/lib/kits"
-import { MODEL, buildFromBrief } from "./build-kit"
+import { MODEL, buildFromBrief, buildFromBriefInSteps } from "./build-kit"
 import { BUILDER_ROLES, cleanBuilderPlan, type BuilderPlan, type BuilderSlide } from "./plan"
 
 const counter = () => {
@@ -48,6 +48,23 @@ const plan = (kit: BuilderPlan["kit"] = "linocut"): BuilderPlan => ({
 })
 
 const PICS = { Y1: { src: "media/yyyyyyyyyyyyyyyy.jpg", natural: { w: 4000, h: 3000 } } }
+
+describe("buildFromBriefInSteps", () => {
+  it("builds the same deck, and gives the main thread back while it works", async () => {
+    const whole = buildFromBrief(plan(), { ...opts(), pictures: PICS })
+    // Every slide looks slow, so the build pauses between them.
+    let t = 0
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (t += 20))
+    const pause = vi.fn(() => Promise.resolve())
+    try {
+      const stepped = await buildFromBriefInSteps(plan(), { ...opts(), pictures: PICS }, pause)
+      expect(stepped).toEqual(whole)
+      expect(pause.mock.calls.length).toBeGreaterThanOrEqual(4)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+})
 
 describe("buildFromBrief", () => {
   it("builds one slide per planned slide, titled by the series, with notes on the first", () => {

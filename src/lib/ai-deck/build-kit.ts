@@ -69,6 +69,40 @@ function wordsOf(s: BuilderSlide): SlideWords {
 
 /** A deck from a typed brief. Slots hold words, which are copied in as written. */
 export function buildFromBrief(plan: BuilderPlan, opts: BriefOptions): Presentation {
+  const steps = briefSteps(plan, opts)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+/**
+ * The same deck, giving the main thread back about every frame. Laying out a
+ * long notes deck takes a second or more on a slow laptop, and a Show pressed
+ * meanwhile must not wait for it.
+ */
+export async function buildFromBriefInSteps(
+  plan: BuilderPlan,
+  opts: BriefOptions,
+  pause: () => Promise<void> = () => new Promise((r) => setTimeout(r, 0)),
+): Promise<Presentation> {
+  const steps = briefSteps(plan, opts)
+  let since = performance.now()
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+    if (performance.now() - since > STEP_MS) {
+      await pause()
+      since = performance.now()
+    }
+  }
+}
+
+/** How long the stepped build works before it gives the main thread back. */
+const STEP_MS = 12
+
+/** Lays out one plan slide per step and returns the deck at the end. */
+function* briefSteps(plan: BuilderPlan, opts: BriefOptions): Generator<void, Presentation> {
   const newId = opts.newId ?? (() => crypto.randomUUID())
   const kit = KITS[plan.kit]
   const rotation = new Rotation()
@@ -79,7 +113,8 @@ export function buildFromBrief(plan: BuilderPlan, opts: BriefOptions): Presentat
     slides.push(...made)
   }
 
-  plan.slides.forEach((s, i) => {
+  for (const [i, s] of plan.slides.entries()) {
+    yield
     if (s.role === "picture") {
       const pic = opts.pictures[s.picture]
       if (pic) {
@@ -93,7 +128,7 @@ export function buildFromBrief(plan: BuilderPlan, opts: BriefOptions): Presentat
           ],
           s.notes,
         )
-        return
+        continue
       }
     }
     const role = ROLE_OF[s.role] ?? "point"
@@ -108,11 +143,11 @@ export function buildFromBrief(plan: BuilderPlan, opts: BriefOptions): Presentat
       } else {
         add(kitSlide(plan.kit, "scripture", { reference: s.reference }, base), s.notes)
       }
-      return
+      continue
     }
     const words = opts.refs?.[i] ? { ...wordsOf(s), reference: opts.refs[i] } : wordsOf(s)
     add(kitSlide(plan.kit, role, words, base), s.notes)
-  })
+  }
 
   const title = plan.series || plan.slides.find((s) => s.role === "title")?.title || "New deck"
   return {

@@ -97,8 +97,8 @@ interface DropState {
  * Presentation library tab. The Hark Builder sits above the grid. Click a
  * deck to stage its first slide in Preview and select it, so the action bar
  * can add it to the schedule or open it in the Studio. A deck the Builder
- * finishes is selected without going to Preview. Double-click takes it live. Drop a deck
- * to import it or a notes file to attach it to the Builder.
+ * finishes is selected without going to Preview. Double-click takes it live.
+ * Drop a deck to import it or a notes file to attach it to the Builder.
  */
 export function PresentationsTab() {
   const {

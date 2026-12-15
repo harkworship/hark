@@ -82,9 +82,13 @@ export async function fillVerses(plan: BuilderPlan, deps: BibleDeps): Promise<Ve
     const asked = slide.reference
     // The search box's reader, so "Psalm 19:1", "Jn 3:16" and an en dash all work.
     const parsed = readReference(asked, deps.books)
-    // A whole chapter doesn't fit a slide, so it isn't a verse reference here.
-    if (!parsed || parsed.startVerse === undefined) {
+    if (!parsed) {
       out.missing.push(notFound(asked, deps.translation))
+      continue
+    }
+    // A whole chapter doesn't fit a slide, so it isn't filled in.
+    if (parsed.startVerse === undefined) {
+      out.missing.push(`${asked} is a whole chapter, so that slide shows only the reference.`)
       continue
     }
     const { startVerse: first, endVerse = first } = parsed
