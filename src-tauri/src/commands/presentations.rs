@@ -931,13 +931,14 @@ fn ph_key(sp: &XmlNode) -> Option<(String, String)> {
 struct PhInfo {
     xfrm: Option<EmuBox>,
     ln: Option<LnSpc>,
+    list: Option<&'static str>,
 }
 
 /// Placeholders by `(type, idx)`.
 type PhMap = HashMap<(String, String), PhInfo>;
 
-/// Every placeholder in a layout or master tree: its box and the line spacing
-/// its own list style sets.
+/// Every placeholder in a layout or master tree: its box, and the line spacing
+/// and bullets its own list style sets.
 fn placeholders(root: &XmlNode, ctx: &DeckCtx) -> PhMap {
     let mut map = HashMap::new();
     if let Some(tree) = root.descendant("p:spTree") {
@@ -948,9 +949,10 @@ fn placeholders(root: &XmlNode, ctx: &DeckCtx) -> PhMap {
                 .and_then(|b| b.child("a:lstStyle"))
                 .and_then(|s| s.child("a:lvl1pPr"));
             // When two placeholders share a key, the first that sets a value wins.
-            let info = map.entry(key).or_insert(PhInfo { xfrm: None, ln: None });
+            let info = map.entry(key).or_insert(PhInfo { xfrm: None, ln: None, list: None });
             info.xfrm = info.xfrm.or_else(|| sp.descendant("a:xfrm").and_then(read_xfrm_emu));
             info.ln = info.ln.or_else(|| ln_spc(lvl1, ctx));
+            info.list = info.list.or_else(|| paragraph_list(lvl1));
         }
     }
     map
@@ -1070,16 +1072,15 @@ fn placeholder_defaults(
     (style, align)
 }
 
-/// The line spacing the master's text styles give a placeholder category.
-/// Plain text boxes don't take it: they start at single spacing.
-fn placeholder_ln_spc(master: Option<&XmlNode>, cat: Category, ctx: &DeckCtx) -> Option<LnSpc> {
+/// The level-1 paragraph style the master's text styles give a placeholder
+/// category. Plain text boxes don't take it.
+fn master_lvl1(master: Option<&XmlNode>, cat: Category) -> Option<&XmlNode> {
     let style_name = match cat {
         Category::Title => "p:titleStyle",
         Category::Body => "p:bodyStyle",
         Category::Other => "p:otherStyle",
     };
-    let lvl1 = master?.descendant("p:txStyles")?.child(style_name)?.child("a:lvl1pPr");
-    ln_spc(lvl1, ctx)
+    master?.descendant("p:txStyles")?.child(style_name)?.child("a:lvl1pPr")
 }
 
 fn map_align(a: &str) -> String {
@@ -1093,16 +1094,16 @@ fn map_align(a: &str) -> String {
 }
 
 /// Detect a paragraph's list style from its bullet properties.
-fn paragraph_list(ppr: Option<&XmlNode>) -> Option<String> {
+fn paragraph_list(ppr: Option<&XmlNode>) -> Option<&'static str> {
     let ppr = ppr?;
     if ppr.child("a:buNone").is_some() {
-        return Some("none".into());
+        return Some("none");
     }
     if ppr.child("a:buAutoNum").is_some() {
-        return Some("number".into());
+        return Some("number");
     }
     if ppr.child("a:buChar").is_some() {
-        return Some("bullet".into());
+        return Some("bullet");
     }
     None
 }
@@ -1170,12 +1171,14 @@ struct ParsedText {
 /// Resolve a text body into rich paragraphs. `base` is the default for the
 /// placeholder or category. The first run sets the box style, so text with one
 /// style needs no overrides. Line spacing comes from the first paragraph, then
-/// the body's own list style, then `base_ln`.
+/// the body's own list style, then `base_ln`. Bullets come from the paragraph,
+/// then the body's list style, then `base_list`.
 fn parse_txbody(
     txbody: &XmlNode,
     base: &Style,
     base_align: &str,
     base_ln: Option<LnSpc>,
+    base_list: Option<&'static str>,
     ctx: &DeckCtx,
 ) -> ParsedText {
     let v_align = match txbody.descendant("a:bodyPr").and_then(|b| b.attr("anchor")) {
@@ -1192,6 +1195,7 @@ fn parse_txbody(
         align: String,
         list: Option<String>,
     }
+    let body_list = paragraph_list(txbody.child("a:lstStyle").and_then(|s| s.child("a:lvl1pPr")));
     let mut raw: Vec<RawPara> = Vec::new();
     for p in txbody.children_named("a:p") {
         let ppr = p.child("a:pPr");
@@ -1199,7 +1203,13 @@ fn parse_txbody(
         let align = ppr
             .and_then(|x| x.attr("algn"))
             .map_or_else(|| base_align.to_string(), map_align);
-        let list = paragraph_list(ppr);
+        // PowerPoint draws no bullet on an empty line.
+        let list = if p_text(p).trim().is_empty() {
+            Some("none")
+        } else {
+            paragraph_list(ppr).or(body_list).or(base_list)
+        }
+        .map(String::from);
 
         let mut p_style = base.clone();
         if let Some(dr) = p_defrpr {
@@ -1483,18 +1493,30 @@ fn parse_sp(
                 base.color = c;
             }
         }
-        // A placeholder's spacing comes from the layout's placeholder, then the
-        // master's, then the master's text styles.
-        let base_ln = ph_key(sp).and_then(|key| {
-            lookup_placeholder(layout_ph, &key, |i| i.ln)
-                .or_else(|| lookup_placeholder(master_ph, &key, |i| i.ln))
-                .or_else(|| placeholder_ln_spc(master, cat, ctx))
-        });
+        // A placeholder's spacing and bullets come from the layout's
+        // placeholder, then the master's, then the master's text styles.
+        let key = ph_key(sp);
+        let lvl1 = key.as_ref().and_then(|_| master_lvl1(master, cat));
+        let base_ln = key
+            .as_ref()
+            .and_then(|key| {
+                lookup_placeholder(layout_ph, key, |i| i.ln)
+                    .or_else(|| lookup_placeholder(master_ph, key, |i| i.ln))
+            })
+            .or_else(|| ln_spc(lvl1, ctx));
+        let base_list = key
+            .as_ref()
+            .and_then(|key| {
+                lookup_placeholder(layout_ph, key, |i| i.list)
+                    .or_else(|| lookup_placeholder(master_ph, key, |i| i.list))
+            })
+            .or_else(|| paragraph_list(lvl1));
         let pt = parse_txbody(
             txbody.unwrap(),
             &base,
             base_align.as_deref().unwrap_or("left"),
             base_ln,
+            base_list,
             ctx,
         );
         let text = pt
@@ -1700,6 +1722,7 @@ fn parse_table(
                             txbody,
                             &base,
                             base_align.as_deref().unwrap_or("left"),
+                            None,
                             None,
                             ctx,
                         );
@@ -3491,6 +3514,42 @@ mod tests {
         let all: Vec<String> = texts(&deck).iter().map(|t| t.text.clone()).collect();
         assert!(all.contains(&"SERMON notes".to_string()), "{all:?}");
         assert!(all.contains(&"TEXT: Psalms".to_string()), "{all:?}");
+    }
+
+    #[test]
+    fn placeholders_take_bullets_from_the_layout_then_the_master() {
+        let master = br#"<p:sldMaster xmlns:p="p" xmlns:a="a">
+          <p:clrMap bg1="lt1" tx1="dk1" accent1="accent1"/>
+          <p:cSld><p:spTree/></p:cSld>
+          <p:txStyles><p:bodyStyle><a:lvl1pPr><a:buChar char="&#8226;"/></a:lvl1pPr></p:bodyStyle></p:txStyles>
+        </p:sldMaster>"#;
+        let layout = br#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="2"/></p:nvPr></p:nvSpPr>
+            <p:txBody><a:lstStyle><a:lvl1pPr><a:buNone/></a:lvl1pPr></a:lstStyle><a:p/></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldLayout>"#;
+        let slide = br#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p><a:r><a:t>One</a:t></a:r></a:p><a:p/>
+            <a:p><a:pPr><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:t>Two</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:nvSpPr><p:nvPr><p:ph idx="2"/></p:nvPr></p:nvSpPr><p:spPr/>
+            <p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp>
+          <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="635000"/></a:xfrm></p:spPr>
+            <p:txBody><a:p><a:r><a:t>Box</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#;
+        let deck = parse_pptx(&pptx_with(&[
+            ("ppt/slideMasters/slideMaster1.xml", master),
+            ("ppt/slideLayouts/slideLayout1.xml", layout),
+            ("ppt/slides/slide1.xml", slide),
+        ]))
+        .unwrap();
+        let lists = |text: &str| -> Vec<Option<String>> {
+            let t = texts(&deck).into_iter().find(|t| t.text.starts_with(text)).unwrap();
+            t.paragraphs.as_ref().unwrap().iter().map(|p| p.list.clone()).collect()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(lists("One"), vec![some("bullet"), some("none"), some("number")], "the master's bullets, none on the empty line");
+        assert_eq!(lists("Plain"), vec![some("none")], "the layout's placeholder wins over the master");
+        assert_eq!(lists("Box"), vec![None], "a plain text box takes no bullets from the master");
     }
 
     /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.
