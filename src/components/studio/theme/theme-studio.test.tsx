@@ -38,7 +38,7 @@ import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
-import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache } from "./actions"
+import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
 
 declare global {
@@ -433,6 +433,272 @@ describe("Theme Studio", () => {
     expect(d().background.adjust?.darken ?? 0).toBeLessThan(3)
   })
 
+  describe("background colour", () => {
+    it("draws a gradient tile the way the output draws it", () => {
+      click(get("button", "Background"))
+      click(get("button", "Gradient Ember"))
+      // The tile runs top to bottom, and the canvas turns from the right, so down is 90.
+      expect(d().background.type).toBe("gradient")
+      expect(d().background.gradient?.angle).toBe(90)
+      expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
+      expect(get("button", "Gradient Ember").style.background).toContain("180deg")
+    })
+
+    it("still marks a preset picked before the editor, saved with the old angle", () => {
+      act(() =>
+        bs().updateDraft({
+          background: {
+            ...d().background,
+            type: "gradient",
+            gradient: {
+              type: "linear",
+              angle: 180,
+              stops: [
+                { color: "#3a1c12", position: 0 },
+                { color: "#0d0806", position: 100 },
+              ],
+            },
+          },
+        }),
+      )
+      click(get("button", "Background"))
+      expect(get("button", "Gradient Ember").getAttribute("aria-pressed")).toBe("true")
+      expect(get("button", "Gradient Slate").getAttribute("aria-pressed")).toBe("false")
+    })
+
+    it("makes a gradient of its own, edits it, and goes back to a solid colour", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      expect(d().background.type).toBe("gradient")
+      expect(get("complementary", "Background")).toBeTruthy()
+      expect(get("button", "Background colour").getAttribute("aria-pressed")).toBe("true")
+      const made = d().background.gradient!
+      expect(made.stops).toHaveLength(2)
+
+      click(get("button", "Reverse"))
+      expect(d().background.gradient?.stops.map((x) => x.color)).toEqual(
+        [...made.stops].reverse().map((x) => x.color),
+      )
+      // One undo step takes the reverse back and keeps the gradient.
+      click(get("button", "Undo"))
+      expect(d().background.gradient?.stops).toEqual(made.stops)
+
+      click(get("button", "Radial"))
+      expect(d().background.gradient?.type).toBe("radial")
+
+      click(get("button", "Solid"))
+      expect(d().background.type).toBe("solid")
+      expect(d().background.color).toBe(made.stops[0].color)
+      expect(all("button", "Reverse")).toHaveLength(0)
+    })
+
+    it("leaves an angle undone mid-drag as it was when the key comes up", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      // Saved here, so the theme is clean before the drag.
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const past = themeUi.get().past.length
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      expect(d().background.gradient?.angle).toBe(before.gradient!.angle + 1)
+      click(get("button", "Undo"))
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
+      expect(themeUi.get().past).toHaveLength(past)
+      // The next change is a step of its own.
+      key(angle, "ArrowRight")
+      expect(themeUi.get().past).toHaveLength(past + 1)
+    })
+
+    it("leaves an angle moved and brought back, then undone, clean when the key comes up", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      key(angle, "ArrowLeft", { repeat: true })
+      click(get("button", "Undo"))
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }))
+      })
+      expect(isDirty()).toBe(false)
+    })
+
+    it("takes one undo step for each angle key press", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle = get("slider", "Angle")
+      const start = themeUi.get().past.length
+      for (let i = 0; i < 3; i++) {
+        key(angle, "ArrowRight")
+        key(angle, "ArrowRight", { repeat: true })
+        act(() => {
+          angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+        })
+      }
+      expect(themeUi.get().past.length).toBe(start + 3)
+    })
+
+    it("starts a new angle step after the window lost focus with the key down", () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      const once = d().background.gradient!.angle
+      // The key comes up in another window, so this one never hears it.
+      act(() => void window.dispatchEvent(new Event("blur")))
+      key(angle, "ArrowRight")
+      act(() => {
+        angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background.gradient!.angle).not.toBe(once)
+      click(get("button", "Undo"))
+      expect(d().background.gradient!.angle).toBe(once)
+    })
+
+    it("keeps an angle undone mid-drag off the screen when the window loses focus later", async () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const angle = get("slider", "Angle")
+      key(angle, "ArrowRight")
+      // Undo is clicked with the key still down, and the key comes up over it.
+      const undoButton = get("button", "Undo")
+      pointer(undoButton, "pointerdown")
+      pointer(undoButton, "pointerup")
+      click(undoButton)
+      await wait(0)
+      act(() => {
+        undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+        window.dispatchEvent(new Event("blur"))
+      })
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
+    })
+
+    it("keeps a colour drag made after an undone angle when the window loses focus", async () => {
+      act(() =>
+        bs().updateDraft({
+          background: { ...d().background, type: "solid", color: "#203040", gradient: null },
+        }),
+      )
+      click(get("button", "Background"))
+      click(get("button", "Make your own"))
+      const angle0 = d().background.gradient!.angle
+      key(get("slider", "Angle"), "ArrowRight")
+      // Undo is clicked with the key still down, and the key comes up over it.
+      const undoButton = get("button", "Undo")
+      pointer(undoButton, "pointerdown")
+      pointer(undoButton, "pointerup")
+      click(undoButton)
+      await wait(0)
+      act(() => {
+        undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+      })
+      expect(d().background.gradient!.angle).toBe(angle0)
+      // Then a drag on the stop colour, and the operator switches windows.
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      pointer(square, "pointerdown", { clientX: 20, clientY: 20 })
+      const dragged = structuredClone(d().background)
+      act(() => {
+        window.dispatchEvent(new Event("blur"))
+      })
+      expect(d().background).toEqual(dragged)
+      expect(d().background.gradient!.angle).toBe(angle0)
+    })
+
+    it("leaves a colour undone mid-drag as it was on release", async () => {
+      click(get("button", "Background"))
+      click(get("button", "More colours"))
+      act(() => themeUi.set({ savedDraft: d() }))
+      const before = structuredClone(d().background)
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      pointer(square, "pointerdown", { clientX: 20, clientY: 20 })
+      expect(d().background.color).not.toBe(before.color)
+      act(() => undo())
+      pointer(square, "pointerup", { clientX: 30, clientY: 30 })
+      await wait(0)
+      expect(d().background).toEqual(before)
+      expect(isDirty()).toBe(false)
+    })
+
+    it("offers Edit on the gradient already in use", () => {
+      click(get("button", "Background"))
+      click(get("button", "Gradient Plum"))
+      click(get("button", "Edit"))
+      expect(get("complementary", "Background")).toBeTruthy()
+      expect(d().background.gradient?.type).toBe("radial")
+    })
+
+    it("swaps a photo for a colour, and undo brings the photo back", async () => {
+      picked.image = PHOTO
+      click(get("button", "Background"))
+      await act(async () => {
+        get("button", "Photo").click()
+        await Promise.resolve()
+      })
+      act(() => themeUi.set({ sel: "background" }))
+      click(get("button", "Background colour"))
+      expect(get("complementary", "Background").textContent).toContain(
+        "takes the place of the photo",
+      )
+      click(get("button", "Gradient"))
+      expect(d().background.type).toBe("gradient")
+      click(get("button", "Undo"))
+      expect(d().background.type).toBe("image")
+      expect(d().background.image?.url).toBe(PHOTO)
+    })
+  })
+
+  it("picks any shadow colour from More colours", () => {
+    click(get("button", "Verse text"))
+    click(get("button", "Effects"))
+    click(get("button", "Glow"))
+    click(get("button", "More colours"))
+    const hex = get("textbox", "Hex colour") as HTMLInputElement
+    typeInto(hex, "#12AB34")
+    key(hex, "Enter")
+    expect(d().textEffect?.color?.toLowerCase()).toBe("#12ab34")
+    expect(all("button", /^More colours, now #12ab34$/i)).toHaveLength(1)
+  })
+
   describe("readability", () => {
     it("says easy to read on the dark default", async () => {
       await settle()
@@ -463,15 +729,9 @@ describe("Theme Studio", () => {
       const under = document.createElement("div")
       under.addEventListener("pointerup", (e) => e.stopPropagation())
       document.body.append(under)
-      const removed = vi.spyOn(window, "removeEventListener")
       pointer(under, "pointerup", { clientX: 60, clientY: 40 })
       under.remove()
       await wait(0)
-      // The release listeners go once they have run.
-      expect(removed.mock.calls.filter(([type]) => /^pointer(up|cancel)$/.test(type))).toHaveLength(
-        2,
-      )
-      removed.mockRestore()
       click(get("button", "Undo"))
       expect(d().background).not.toEqual(held)
       expect(themeUi.get().future).toHaveLength(1)

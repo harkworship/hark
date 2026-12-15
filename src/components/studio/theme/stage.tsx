@@ -49,6 +49,7 @@ import {
   stepForDrag,
   updateOverlay,
 } from "./actions"
+import { canvasHexAt, over, setSlideSampler, videoHexAt } from "../dropper"
 
 /** Space around the slide inside the stage. */
 const PAD = 32
@@ -234,7 +235,8 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       const prime = () => {
         const t = onStage()
         if (!t) return
-        ensureThemeImages(t, stageImages, redraw)
+        // Pick from slide reads this canvas, so its photos must be readable.
+        ensureThemeImages(t, stageImages, redraw, "all", true)
         const now = themeFaces(t).join("|")
         if (now === faces) return
         faces = now
@@ -242,6 +244,14 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
       }
       prime()
       draw()
+      // Where the canvas is see-through, the video background shows below it.
+      const stopSampling = setSlideSampler((x, y) =>
+        canvasHexAt(canvas, x, y, () => {
+          const video = canvas.parentElement?.querySelector<HTMLVideoElement>("[data-theme-video]")
+          // Black shows where the video is see-through or doesn't reach.
+          return video ? (over(videoHexAt(video, x, y), "#000000") ?? "#000000") : null
+        }),
+      )
       const unsubDraft = useBroadcastStore.subscribe((s, prev) => {
         if (s.draftTheme === prev.draftTheme) return
         prime()
@@ -265,6 +275,7 @@ function StageCanvas({ k, width, height }: { k: number; width: number; height: n
         if (redrawStage === redraw) redrawStage = null
         if (drawStageNow === drawNow) drawStageNow = null
         if (frame) cancelAnimationFrame(frame)
+        stopSampling()
         unsubDraft()
         unsubUi()
       }
@@ -893,6 +904,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
             <div
               role="group"
               aria-label="Slide"
+              data-pick-stage
               tabIndex={0}
               onPointerDown={pickBackground}
               onDoubleClick={startMovePhoto}

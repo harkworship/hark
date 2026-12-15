@@ -224,6 +224,10 @@ const PANEL_HINTS: Record<ThemePanel, Hint[]> = {
     ["Click", "Use this filter"],
     ["Esc", "Close"],
   ],
+  colour: [
+    ["Drag", "Move a stop"],
+    ["Esc", "Close"],
+  ],
 }
 
 /** The hint row under the slide: what the keys and mouse do right now. */

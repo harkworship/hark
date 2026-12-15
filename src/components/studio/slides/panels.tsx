@@ -33,6 +33,7 @@ import type {
   ImageElement,
   Presentation,
   Slide,
+  SlideGradient,
   SlideElement,
   TextEffectType,
   TextElement,
@@ -51,17 +52,26 @@ import { flattenForDisplay } from "@/lib/flatten-slide"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { Chip, Helper, Section, SidePanel as PanelFrame } from "../shell"
 import { NumberField, SliderRow, Stepper, SwitchRow, Tile } from "../fields"
-import { ColourPicker, Swatch } from "../colour-picker"
+import { ColourPicker, Swatch, type ColourStep } from "../colour-picker"
 import { documentColours } from "../colour"
+import { GradientEditor } from "../gradient-editor"
+import { gradientFrom, withStops } from "../gradient"
 import { normalizeDeg } from "../geometry"
 import { act, liveText, patchSelected, refocusIfLost } from "./actions"
 import { TRANSITION_PRESETS, alignItems, transitionName } from "./menus"
 import { useActiveSlide, useCurrentElements, useOneStep, useSelected, useThemeMode } from "./hooks"
 import { DefaultsPanel } from "../pres-theme/defaults-panel"
-import { studioUi, useStudioUi, type SidePanel } from "./studio-ui"
+import { studioUi, useStudioUi, type ColourTarget, type SidePanel } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 const sliderStart = () => ps().snapshot()
+
+const COLOUR_TITLES: Record<ColourTarget, string> = {
+  text: "Text colour",
+  fill: "Fill colour",
+  stroke: "Border colour",
+  background: "Background",
+}
 
 const TITLES: Record<SidePanel, string> = {
   effects: "Effects",
@@ -78,6 +88,7 @@ const TITLES: Record<SidePanel, string> = {
 /** The open side panel, or nothing. */
 export function StudioSidePanel() {
   const panel = useStudioUi((s) => s.panel)
+  const target = useStudioUi((s) => s.colourTarget)
   const sel = useSelected()
   if (!panel) return null
   const close = () => {
@@ -85,6 +96,12 @@ export function StudioSidePanel() {
     refocusIfLost()
   }
   const first = sel[0]
+  const title =
+    panel === "colour"
+      ? target === "stroke" && first?.type === "shape" && first.shape === "line"
+        ? "Line colour"
+        : COLOUR_TITLES[target]
+      : TITLES[panel]
 
   let body: React.ReactNode = null
   if (panel === "transition") body = <TransitionPanel />
@@ -100,7 +117,7 @@ export function StudioSidePanel() {
   else body = <Helper>This setting isn't for the selected item.</Helper>
 
   return (
-    <PanelFrame title={TITLES[panel]} onClose={close}>
+    <PanelFrame title={title} onClose={close}>
       {body}
     </PanelFrame>
   )
@@ -509,13 +526,6 @@ function deckColours(d: Presentation | null): string[] {
   return documentColours(out)
 }
 
-const COLOUR_TITLES = {
-  text: "Text colour",
-  fill: "Fill",
-  stroke: "Border",
-  background: "Background",
-}
-
 function ColourPanel() {
   const target = useStudioUi((s) => s.colourTarget)
   const sel = useSelected()
@@ -525,7 +535,13 @@ function ColourPanel() {
   // While a box is open the picker starts on the typed selection's colour,
   // as the toolbar's dot shows it.
   const typed = useStudioUi((s) => (s.editingTextId ? s.inline?.color : null))
-  const step = useOneStep()
+  // A background stays the same thing to edit whatever is selected on it.
+  const scope = [
+    masterMode ? "master" : slide?.id,
+    target,
+    ...(target === "background" ? [] : sel.map((e) => e.id)),
+  ].join(" ")
+  const step = useOneStep(scope)
   const [docColours] = useState(() => deckColours(usePresentationStore.getState().draft))
 
   const bg = masterMode ? masterBg : slide?.background
@@ -537,18 +553,53 @@ function ColourPanel() {
   else if (target === "stroke" && first?.type === "shape") value = first.stroke
   else return <Helper>Pick an item that has this colour first.</Helper>
 
-  const onChange = (hex: string, final: boolean) => {
+  const saved: SlideGradient | null =
+    target === "background"
+      ? bg?.type === "gradient" && bg.gradient
+        ? bg.gradient
+        : null
+      : target === "fill" && first?.type === "shape" && first.fillType === "gradient"
+        ? (first.fillGradient ?? null)
+        : null
+  const gradient = saved && withStops(saved, value)
+  const canGradient = target === "background" || target === "fill"
+
+  const setGradient = (g: SlideGradient, final: ColourStep) => {
+    const history = step(final)
+    if (history === null) return
+    if (target === "background") {
+      if (bg)
+        ps().setSlideBackground(
+          { ...bg, type: "gradient", gradient: g, color: g.stops[0].color },
+          history,
+        )
+      return
+    }
+    patchSelected(
+      (e) =>
+        e.type === "shape"
+          ? { fillType: "gradient", fillGradient: g, fill: g.stops[0].color }
+          : null,
+      history,
+    )
+  }
+
+  const onChange = (hex: string, final: ColourStep) => {
     if (target === "background") {
       if (!bg) return
-      ps().setSlideBackground({ ...bg, type: "solid", color: hex }, step(final))
+      const history = step(final)
+      if (history !== null) ps().setSlideBackground({ ...bg, type: "solid", color: hex }, history)
       return
     }
     if (target === "text" && liveText.current) {
       // Typed selections change on release, so a drag doesn't nest spans.
-      if (final && liveText.current.style("color", hex)) return
-      if (!final) return
+      if (final === "start" || final === "move") return
+      if (liveText.current.style("color", hex)) return
+      // The drag wrote nothing live, so its end is a change on its own.
+      final = "once"
     }
     const history = step(final)
+    if (history === null) return
     patchSelected((e) => {
       if (target === "text") return e.type === "text" ? { color: hex } : null
       if (e.type !== "shape") return null
@@ -558,8 +609,37 @@ function ColourPanel() {
 
   return (
     <>
-      <p className="mb-2 text-[14px] text-text-2">{COLOUR_TITLES[target]}</p>
-      <ColourPicker value={value} onChange={onChange} documentColours={docColours} />
+      {canGradient && (
+        <div className="mb-2 flex gap-2">
+          <Chip
+            on={!gradient}
+            onClick={() => {
+              if (gradient) onChange(gradient.stops[0].color, "once")
+            }}
+          >
+            Solid
+          </Chip>
+          <Chip
+            on={!!gradient}
+            onClick={() => {
+              if (!gradient) setGradient(gradientFrom(value), "once")
+            }}
+          >
+            Gradient
+          </Chip>
+        </div>
+      )}
+      {/* A new scope gets new editors, so a drag held on the last one stops there. */}
+      {gradient ? (
+        <GradientEditor
+          key={scope}
+          value={gradient}
+          onChange={setGradient}
+          documentColours={docColours}
+        />
+      ) : (
+        <ColourPicker key={scope} value={value} onChange={onChange} documentColours={docColours} />
+      )}
     </>
   )
 }

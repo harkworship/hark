@@ -1417,6 +1417,27 @@ describe("SlidesStudio", () => {
       expect(sizeInput().value).toBe("52")
     })
 
+    it("keeps the colour a typed-text drag ended on when the square loses the pointer", () => {
+      openBox([{ runs: [{ text: "Grace" }] }])
+      click(get("button", "Text colour"))
+      const square = get("slider", "Saturation and brightness")
+      square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+      square.setPointerCapture = () => {}
+      square.hasPointerCapture = () => true
+      const pointer = (type: string, x: number) => {
+        const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+        Object.defineProperty(ev, "pointerId", { value: 1 })
+        act(() => void square.dispatchEvent(ev))
+      }
+      pointer("pointerdown", 20)
+      pointer("pointermove", 30)
+      // The browser takes the pointer back with no place of its own.
+      pointer("lostpointercapture", 0)
+      const colour = runs()[0][0].color
+      expect(colour).toMatch(/^#[0-9a-f]{6}$/)
+      expect(colour).not.toBe("#ffffff")
+    })
+
     it("shows the font and colour of a typed selection, not the box's own", () => {
       openBox([{ runs: [{ text: "Grace", fontFamily: "Georgia", color: "#ff0000" }] }])
       const dot = () =>
@@ -3242,5 +3263,402 @@ describe("the on air sign", () => {
     expect(sign()).toBeNull()
     act(() => useBroadcastStore.getState().clearProgram())
     expect(sign()).toBeNull()
+  })
+})
+
+describe("colour panel", () => {
+  const panelTitle = () => document.querySelector("aside h2")?.textContent
+  const slideBackground = () =>
+    ps().draft!.slides.find((s) => s.id === ps().activeSlideId)!.background
+
+  it("names what it colours in its title", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    expect(panelTitle()).toBe("Fill colour")
+    click(get("button", "Border colour"))
+    expect(panelTitle()).toBe("Border colour")
+    act(() => ps().setSelection([]))
+    click(get("button", "Background colour"))
+    expect(panelTitle()).toBe("Background")
+  })
+
+  it("calls a line's border a line colour", () => {
+    act(() =>
+      ps().addElements([
+        ELEMENTS.find((e) => e.id === "line")!.make(ps().draft!.master.shapeDefaults),
+      ]),
+    )
+    click(get("button", "Line colour"))
+    expect(panelTitle()).toBe("Line colour")
+  })
+
+  it("turns a shape's fill into a gradient in one undo step, and back", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    const steps = ps().past.length
+    click(get("button", "Gradient"))
+    const el = shape()
+    expect(el.type === "shape" && el.fillType).toBe("gradient")
+    expect(el.type === "shape" && el.fillGradient?.stops).toHaveLength(2)
+    expect(ps().past).toHaveLength(steps + 1)
+    act(() => ps().undo())
+    expect(shape().type === "shape" && (shape() as { fillType?: string }).fillType).not.toBe(
+      "gradient",
+    )
+    act(() => ps().redo())
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Solid"))
+    expect((shape() as { fillType?: string }).fillType).toBe("solid")
+    expect(ps().past).toHaveLength(steps + 2)
+  })
+
+  it("edits a gradient background's angle", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    expect(slideBackground().type).toBe("gradient")
+    expect(slideBackground().gradient?.angle).toBe(180)
+    const steps = ps().past.length
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(181)
+    expect(ps().past).toHaveLength(steps + 1)
+  })
+
+  it("ends an angle drag when the window loses focus mid-drag", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const steps = ps().past.length
+    const angle = get("slider", "Angle")
+    // A drag that never sees its release: the window loses focus instead.
+    key(angle, "ArrowRight")
+    act(() => {
+      window.dispatchEvent(new Event("blur"))
+    })
+    const stops = slideBackground().gradient!.stops
+    click(get("button", "Reverse"))
+    expect(ps().past).toHaveLength(steps + 2)
+    // A later release on the slider doesn't put the old stops back.
+    act(() => {
+      angle.dispatchEvent(new Event("pointerup", { bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(181)
+    expect(slideBackground().gradient?.stops.map((x) => x.color)).toEqual(
+      [...stops].reverse().map((x) => x.color),
+    )
+  })
+
+  it("opens a saved gradient that has no stops", () => {
+    act(() =>
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#123456",
+        gradient: { type: "linear", angle: 180, stops: [] },
+      }),
+    )
+    act(() => studioUi.openColour("background"))
+    expect(get("button", "Stop 1, 0%")).toBeTruthy()
+    expect(get("button", "Stop 2, 100%")).toBeTruthy()
+  })
+
+  it("opens a saved gradient that leaves its stops out", () => {
+    act(() =>
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#123456",
+        gradient: { type: "linear", angle: 180 } as never,
+      }),
+    )
+    act(() => studioUi.openColour("background"))
+    expect(get("button", "Stop 2, 100%")).toBeTruthy()
+  })
+
+  it("leaves the next slide alone when an angle drag is cut off by moving to it", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!
+    const before = structuredClone(next.background)
+    // The angle key is still down when the operator moves to the next slide.
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().setActiveSlide(next.id))
+    expect(slideBackground()).toEqual(before)
+    // Undo takes back the angle, not anything on the next slide.
+    act(() => ps().undo())
+    expect(ps().draft!.slides.find((s) => s.id === first)!.background.gradient?.angle).toBe(180)
+  })
+
+  it("keeps an undo made while dragging a stop", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const handle = get("button", "Stop 1, 0%")
+    const bar = handle.parentElement!
+    bar.getBoundingClientRect = () => ({ left: 0, width: 100, top: 0, height: 36 }) as DOMRect
+    let held = false
+    bar.setPointerCapture = () => {
+      held = true
+    }
+    bar.hasPointerCapture = () => held
+    const pointer = (type: string, clientX: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        ;(type === "pointerdown" ? handle : bar).dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 0)
+    pointer("pointermove", 30)
+    expect(slideBackground().gradient?.stops[0].position).toBe(30)
+    act(() => ps().undo())
+    pointer("pointerup", 30)
+    expect(slideBackground().gradient?.stops[0].position).toBe(0)
+    act(() => ps().redo())
+    expect(slideBackground().gradient?.stops[0].position).toBe(30)
+  })
+
+  it("opens Background on a saved gradient that leaves its stops out", () => {
+    act(() =>
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#123456",
+        gradient: { type: "linear", angle: 180 } as never,
+      }),
+    )
+    act(() => studioUi.openTab("background"))
+    expect(get("button", "Gradient 1")).toBeTruthy()
+  })
+
+  it("leaves the next slide's gradient alone when a stop drag moves to it", () => {
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!.id
+    act(() => {
+      ps().setActiveSlide(next)
+      ps().setSlideBackground({
+        type: "gradient",
+        color: "#ff0000",
+        gradient: {
+          type: "linear",
+          angle: 90,
+          stops: [
+            { color: "#ff0000", position: 0 },
+            { color: "#0000ff", position: 100 },
+          ],
+        },
+      })
+      ps().setActiveSlide(first)
+    })
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const handle = get("button", "Stop 1, 0%")
+    const bar = handle.parentElement!
+    bar.getBoundingClientRect = () => ({ left: 0, width: 100, top: 0, height: 36 }) as DOMRect
+    bar.setPointerCapture = () => {}
+    bar.hasPointerCapture = () => true
+    const pointer = (el: Element, type: string, clientX: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        el.dispatchEvent(ev)
+      })
+    }
+    pointer(handle, "pointerdown", 0)
+    pointer(bar, "pointermove", 30)
+    const before = structuredClone(ps().draft!.slides.find((s) => s.id === next)!.background)
+    // The operator moves to the next slide with the button still held.
+    act(() => ps().setActiveSlide(next))
+    pointer(bar, "pointermove", 40)
+    pointer(bar, "pointerup", 40)
+    expect(slideBackground()).toEqual(before)
+  })
+
+  it("stops a colour square drag at the slide it started on", () => {
+    act(() => studioUi.openColour("background"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!.id
+    const square = get("slider", "Saturation and brightness")
+    square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    square.setPointerCapture = () => {}
+    square.hasPointerCapture = () => true
+    const pointer = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        square.dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 20)
+    pointer("pointermove", 30)
+    const before = structuredClone(ps().draft!.slides.find((s) => s.id === next)!.background)
+    // The operator moves to the next slide with the button still held.
+    act(() => ps().setActiveSlide(next))
+    pointer("pointermove", 60)
+    pointer("pointerup", 60)
+    expect(slideBackground()).toEqual(before)
+  })
+
+  it("gives a drag after a cancelled one its own undo step", () => {
+    act(() => studioUi.openColour("background"))
+    const square = get("slider", "Saturation and brightness")
+    square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    square.setPointerCapture = () => {}
+    const pointer = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        square.dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 20)
+    pointer("pointercancel", 20)
+    const first = slideBackground().color
+    pointer("pointerdown", 60)
+    pointer("pointerup", 60)
+    expect(slideBackground().color).not.toBe(first)
+    act(() => ps().undo())
+    expect(slideBackground().color).toBe(first)
+  })
+
+  it("keeps an undo made while dragging a colour", () => {
+    act(() => studioUi.openColour("background"))
+    const before = structuredClone(slideBackground())
+    const square = get("slider", "Saturation and brightness")
+    square.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    square.setPointerCapture = () => {}
+    const pointer = (type: string, x: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x })
+      Object.defineProperty(ev, "pointerId", { value: 1 })
+      act(() => {
+        square.dispatchEvent(ev)
+      })
+    }
+    pointer("pointerdown", 20)
+    expect(slideBackground().color).not.toBe(before.color)
+    act(() => ps().undo())
+    pointer("pointerup", 30)
+    expect(slideBackground()).toEqual(before)
+  })
+
+  it("starts a new angle step after the window lost focus with the key down", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    const once = slideBackground().gradient!.angle
+    // The key comes up in another window, so this one never hears it.
+    act(() => void window.dispatchEvent(new Event("blur")))
+    key(angle, "ArrowRight")
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient!.angle).not.toBe(once)
+    act(() => ps().undo())
+    expect(slideBackground().gradient!.angle).toBe(once)
+  })
+
+  it("keeps a slide with its own background when a master drag passes it", () => {
+    const g = (angle: number) => ({
+      type: "gradient" as const,
+      color: "#112233",
+      gradient: {
+        type: "linear" as const,
+        angle,
+        stops: [
+          { color: "#112233", position: 0 },
+          { color: "#445566", position: 100 },
+        ],
+      },
+    })
+    const [a, b] = ps().draft!.slides.map((s) => s.id)
+    act(() => {
+      ps().setMasterMode(true)
+      ps().setSlideBackground(g(180))
+      ps().setMasterMode(false)
+      ps().setActiveSlide(b)
+      ps().setSlideBackground(g(181))
+      ps().setMasterMode(true)
+    })
+    act(() => studioUi.openColour("background"))
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    key(angle, "ArrowRight", { repeat: true })
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    const angleOf = (id: string) =>
+      ps().draft!.slides.find((s) => s.id === id)!.background.gradient?.angle
+    expect(ps().draft!.master.background.gradient?.angle).toBe(182)
+    expect(angleOf(a)).toBe(182)
+    expect(angleOf(b)).toBe(181)
+  })
+
+  it("turns the next slide to a gradient after an angle drag was cut off on the last", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const first = ps().activeSlideId!
+    const next = ps().draft!.slides.find((s) => s.id !== first)!.id
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().setActiveSlide(next))
+    click(get("button", "Gradient"))
+    expect(slideBackground().type).toBe("gradient")
+  })
+
+  it("takes a click on a shape whose angle drag was undone and that was picked again", () => {
+    act(() => ps().setSelection([shape().id]))
+    click(get("button", "Fill colour"))
+    click(get("button", "Gradient"))
+    key(get("slider", "Angle"), "ArrowRight")
+    act(() => ps().undo())
+    act(() => ps().setSelection([]))
+    act(() => ps().setSelection([shape().id]))
+    act(() => studioUi.openColour("fill"))
+    click(get("button", "Solid"))
+    expect(shape().fillType).toBe("solid")
+  })
+
+  it("keeps the background editor's picked stop and added colours when a shape is picked", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    act(() => get("button", "Stop 2, 100%").focus())
+    expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
+    // A colour no document or default swatch has yet, so adding it shows one more swatch.
+    act(() => {
+      const bg = slideBackground()
+      const [a, b] = bg.gradient!.stops
+      ps().setSlideBackground({
+        ...bg,
+        gradient: { ...bg.gradient!, stops: [a, { ...b, color: "#13579b" }] },
+      })
+    })
+    click(get("button", "Add this colour to document colours"))
+    expect(all("button", "#13579b")).toHaveLength(1)
+    act(() => ps().setSelection([shape().id]))
+    expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
+    expect(all("button", "#13579b")).toHaveLength(1)
+  })
+
+  it("keeps an undo made mid-drag when the angle is let go", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    const angle = get("slider", "Angle")
+    key(angle, "ArrowRight")
+    expect(slideBackground().gradient?.angle).toBe(181)
+    act(() => ps().undo())
+    expect(slideBackground().gradient?.angle).toBe(180)
+    act(() => {
+      angle.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
+    })
+    expect(slideBackground().gradient?.angle).toBe(180)
+    act(() => ps().redo())
+    expect(slideBackground().gradient?.angle).toBe(181)
+  })
+
+  it("moves a stop from its handle with the keyboard", () => {
+    act(() => studioUi.openColour("background"))
+    click(get("button", "Gradient"))
+    key(get("button", "Stop 1, 0%"), "ArrowRight", { shiftKey: true })
+    expect(slideBackground().gradient?.stops[0].position).toBe(10)
+    expect(get("button", "Remove stop").hasAttribute("disabled")).toBe(true)
   })
 })

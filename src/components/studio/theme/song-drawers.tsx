@@ -44,8 +44,11 @@ import { ThemeThumb } from "./thumb"
 import { layoutTileTheme, TILE_ONE, TILE_TWO } from "./tiles"
 import { RoleRow } from "./role-row"
 import { firstSlide } from "./hymn"
+import { MoreColours } from "./more-colours"
 import {
   addLabel,
+  colourEdit,
+  draft,
   edit,
   hoverWith,
   logoOf,
@@ -384,6 +387,13 @@ function useChorusColours(): string[] {
   }, [verse, title, bg, brand])
 }
 
+/** Colour the chorus words, reading the chorus fresh so a drag keeps its other changes. */
+function setChorusColour(color: string): void {
+  const t = draft()
+  const chorus = t ? songDesignOf(t).chorus : null
+  if (chorus) setChorus({ text: { ...chorus.text, color } }, false)
+}
+
 /** The effect a chorus style shows, read the way the output reads a theme's. */
 function chorusEffectKind(c: NonNullable<ThemeSongDesign["chorus"]>): TextEffectKind {
   if (c.effect) return c.effect.kind
@@ -515,7 +525,7 @@ export function SectionsDrawer() {
             <>
               <Section title="Chorus colour">
                 <p className="mb-2 text-compact text-text-2">In theme colours</p>
-                <div className="flex gap-3">
+                <div className="flex flex-wrap gap-3">
                   {colours.map((c) => (
                     <Swatch
                       key={c}
@@ -525,6 +535,12 @@ export function SectionsDrawer() {
                       onPick={() => setChorus({ text: { ...chorus.text, color: c } })}
                     />
                   ))}
+                  <MoreColours
+                    label="More chorus colours"
+                    value={chorus.text.color}
+                    listed={colours}
+                    onChange={colourEdit(setChorusColour)}
+                  />
                 </div>
               </Section>
               <Section title="Chorus effect">

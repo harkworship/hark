@@ -1,7 +1,8 @@
 /**
  * The Studio colour picker: document and default swatches, a
  * saturation-brightness square, a hue strip and a hex field. Pick from slide
- * shows only where the webview has an eyedropper.
+ * reads the Studio's own slide. WebView2 has an EyeDropper that cancels at
+ * once, and the other webviews have none, so the browser's own is never used.
  */
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { PipetteIcon, PlusIcon } from "lucide-react"
@@ -9,15 +10,8 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { DEFAULT_SWATCHES, hexToHsv, hsvToHex, normalizeHex, type Hsv } from "./colour"
 import { Section } from "./shell"
-
-interface EyeDropperLike {
-  open: () => Promise<{ sRGBHex: string }>
-}
-
-function eyeDropper(): (new () => EyeDropperLike) | null {
-  const w = window as unknown as { EyeDropper?: new () => EyeDropperLike }
-  return typeof w.EyeDropper === "function" ? w.EyeDropper : null
-}
+import { canSampleSlide } from "./dropper"
+import { DropperOverlay } from "./dropper-overlay"
 
 export function Swatch({
   colour,
@@ -46,16 +40,21 @@ export function Swatch({
 }
 
 /**
- * `onChange` fires while dragging with `final` false, and once more with
- * `final` true when the drag ends, so the caller can keep one undo step.
+ * Where a colour change sits in a gesture. A drag sends `"start"`, then
+ * `"move"`s, then `"end"`. A click, a key or a typed hex is one `"once"`.
+ * A caller takes one undo step per start or once. The end only closes the
+ * drag: its value is already on show, so callers that write live ignore it.
  */
+export type ColourStep = "start" | "move" | "end" | "once"
+
+/** `onChange` fires as `ColourStep` says. */
 export function ColourPicker({
   value,
   onChange,
   documentColours,
 }: {
   value: string
-  onChange: (hex: string, final: boolean) => void
+  onChange: (hex: string, final: ColourStep) => void
   documentColours: string[]
 }) {
   const current = normalizeHex(value) ?? "#000000"
@@ -68,15 +67,16 @@ export function ColourPicker({
     setHsv(next.s === 0 ? { ...next, h: hsv.h } : next)
   }
   const [mine, setMine] = useState<string[]>([])
-  const Dropper = eyeDropper()
+  const [picking, setPicking] = useState(false)
+  const canPick = canSampleSlide()
 
-  const set = (next: Hsv, final: boolean) => {
+  const set = (next: Hsv, final: ColourStep) => {
     setHsv(next)
     const hex = hsvToHex(next)
     setSeen(hex)
     onChange(hex, final)
   }
-  const pick = (c: string) => onChange(c, true)
+  const pick = (c: string) => onChange(c, "once")
 
   return (
     <div>
@@ -109,31 +109,25 @@ export function ColourPicker({
       <Section title="Custom colour">
         <SvSquare hsv={hsv} onChange={set} />
         <HueStrip hsv={hsv} onChange={set} />
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <span
             className="size-9 shrink-0 rounded-full border border-control-line"
             style={{ background: current }}
             aria-hidden
           />
           <HexField value={current} onCommit={pick} />
-          {Dropper && (
+          {canPick && (
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => {
-                void new Dropper()
-                  .open()
-                  .then((r) => {
-                    const hex = normalizeHex(r.sRGBHex)
-                    if (hex) pick(hex)
-                  })
-                  .catch(() => {})
-              }}
+              aria-pressed={picking}
+              onClick={() => setPicking(true)}
             >
               <PipetteIcon />
               Pick from slide
             </Button>
           )}
+          {picking && <DropperOverlay onPick={pick} onDone={() => setPicking(false)} />}
         </div>
       </Section>
     </div>
@@ -151,7 +145,7 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   // What Enter sent, so the blur that follows does not send it again.
   const sent = useRef<string | null>(null)
   return (
-    <label className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-control px-3">
+    <label className="flex min-w-32 flex-1 items-center gap-2 rounded-full bg-control px-3">
       <span className="text-compact text-text-3">Hex</span>
       <input
         value={draft.toUpperCase()}
@@ -180,34 +174,47 @@ function HexField({ value, onCommit }: { value: string; onCommit: (hex: string) 
   )
 }
 
-/** Drag on a 2D control. Writes go through `onMove`, the last one is final. */
-function useDrag2d(onMove: (fx: number, fy: number, final: boolean) => void) {
+/** Drag on a 2D control. Writes go through `onMove`, from start to end. */
+function useDrag2d(onMove: (fx: number, fy: number, final: ColourStep) => void) {
   const ref = useRef<HTMLDivElement>(null)
-  const at = (e: ReactPointerEvent, final: boolean) => {
+  const active = useRef(false)
+  // Where the drag last was. A cancel or lost capture can come with no real place.
+  const last = useRef<[number, number]>([0, 0])
+  const at = (e: ReactPointerEvent, final: ColourStep) => {
     const r = ref.current!.getBoundingClientRect()
     const fx = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
     const fy = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
+    last.current = [fx, fy]
     onMove(fx, fy, final)
+  }
+  const end = () => {
+    if (!active.current) return
+    active.current = false
+    onMove(...last.current, "end")
   }
   return {
     ref,
     onPointerDown: (e: ReactPointerEvent) => {
       e.currentTarget.setPointerCapture(e.pointerId)
-      at(e, false)
+      active.current = true
+      at(e, "start")
     },
     onPointerMove: (e: ReactPointerEvent) => {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) at(e, false)
+      if (active.current && e.currentTarget.hasPointerCapture(e.pointerId)) at(e, "move")
     },
-    onPointerUp: (e: ReactPointerEvent) => at(e, true),
+    onPointerUp: end,
+    // A cancelled drag keeps what it showed last, and the next one starts its own step.
+    onPointerCancel: end,
+    onLostPointerCapture: end,
   }
 }
 
-function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boolean) => void }) {
+function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: ColourStep) => void }) {
   const drag = useDrag2d((fx, fy, final) => onChange({ ...hsv, s: fx, v: 1 - fy }, final))
   const step = (ds: number, dv: number) =>
     onChange(
       { ...hsv, s: Math.min(1, Math.max(0, hsv.s + ds)), v: Math.min(1, Math.max(0, hsv.v + dv)) },
-      true,
+      "once",
     )
   return (
     <div
@@ -245,7 +252,7 @@ function SvSquare({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boole
   )
 }
 
-function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boolean) => void }) {
+function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: ColourStep) => void }) {
   const drag = useDrag2d((fx, _fy, final) =>
     onChange({ ...hsv, h: Math.min(359.9, fx * 360) }, final),
   )
@@ -268,7 +275,7 @@ function HueStrip({ hsv, onChange }: { hsv: Hsv; onChange: (h: Hsv, final: boole
         if (!d) return
         e.preventDefault()
         e.stopPropagation()
-        onChange({ ...hsv, h: (hsv.h + d * (e.shiftKey ? 15 : 3) + 360) % 360 }, true)
+        onChange({ ...hsv, h: (hsv.h + d * (e.shiftKey ? 15 : 3) + 360) % 360 }, "once")
       }}
       className="relative mt-3 h-4 w-full cursor-pointer touch-none rounded-full outline-none focus-visible:shadow-focus"
       style={{

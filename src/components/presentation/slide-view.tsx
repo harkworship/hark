@@ -480,6 +480,8 @@ function SvgGradient({ id, g, w, h }: { id: string; g: SlideGradient; w: number;
 const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
   return (
     <div
+      // Pick from slide finds an item on a template on trial by this.
+      data-view-eid={el.id}
       style={{
         ...boxStyle(el),
         overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
@@ -643,6 +645,7 @@ export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackgr
   if (!src) return null
   return (
     <video
+      data-background-video=""
       src={playable(src)}
       autoPlay
       {...loopProps(video.loop)}

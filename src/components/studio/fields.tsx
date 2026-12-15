@@ -39,7 +39,7 @@ export function SliderRow({
   /** Draw a tick at this value, for sliders that run both ways from zero. */
   centre?: number
   disabled?: boolean
-  onStart: () => void
+  onStart?: () => void
   onChange: (v: number) => void
 }) {
   const id = useId()
@@ -87,7 +87,7 @@ export function SliderRow({
           step={step}
           disabled={disabled}
           onValueChange={(v) => {
-            if (armed.current) onStart()
+            if (armed.current) onStart?.()
             armed.current = false
             onChange(v[0])
           }}

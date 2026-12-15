@@ -935,13 +935,17 @@ export const usePresentationStore = create<PresentationState>((set, get) => ({
     if (history) get().snapshot()
     if (masterMode) {
       // Slides still on the old master background follow it. Slides with their own keep it.
-      const old = draft.master.background
+      // A drag writes without history after its first step, so it asks the deck as
+      // the drag found it, or a slide it passes on the way would start to follow.
+      const base = (!history && get().past.at(-1)) || draft
+      const old = base.master.background
+      const own = new Set(base.slides.filter((x) => !sameValue(x.background, old)).map((x) => x.id))
       set({
         draft: {
           ...draft,
           master: { ...draft.master, background: structuredClone(bg) },
           slides: draft.slides.map((x) =>
-            sameValue(x.background, old) ? { ...x, background: structuredClone(bg) } : x,
+            own.has(x.id) ? x : { ...x, background: structuredClone(bg) },
           ),
         },
       })

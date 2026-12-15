@@ -26,6 +26,7 @@ import {
   XIcon,
 } from "lucide-react"
 import type { BroadcastTheme } from "@/types/broadcast"
+import type { SlideGradient } from "@/types/presentation"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore } from "@/stores"
@@ -35,6 +36,7 @@ import { Chip, Helper, Section, StudioDrawer, StudioMenu, StudioPopover, Tip } f
 import { SliderRow, SwitchRow } from "../fields"
 import { ColourPicker } from "../colour-picker"
 import { DEFAULT_SWATCHES } from "../colour"
+import { gradientFrom, sameGradient } from "../gradient"
 import { themeUi, useThemeUi, type ThemeTab } from "./studio-ui"
 import { draftLookKey, lookKey, ownLooks, STOCK_LOOKS, type Look, type LookFeel } from "./looks"
 import { SONG_LOOKS } from "./song-looks"
@@ -47,6 +49,9 @@ import { RoleRow } from "./role-row"
 import {
   applyBrandKit,
   colourEdit,
+  editorGradient,
+  setBackgroundGradient,
+  themeGradientCss,
   pickPhoto,
   setPhoto,
   themeColours,
@@ -437,25 +442,29 @@ function TextDrawer() {
 
 // Background
 
-const GRADIENTS: {
-  name: string
-  type: "linear" | "radial"
-  angle: number
-  stops: [string, string]
-}[] = [
-  { name: "Midnight", type: "radial", angle: 0, stops: ["#1a1a3e", "#0a0a1a"] },
-  { name: "Ember", type: "linear", angle: 180, stops: ["#3a1c12", "#0d0806"] },
-  { name: "Deep sea", type: "linear", angle: 160, stops: ["#0f3d3e", "#05121a"] },
-  { name: "Dawn", type: "linear", angle: 180, stops: ["#f6efdf", "#e2c9a6"] },
-  { name: "Plum", type: "radial", angle: 0, stops: ["#3b2257", "#0e0716"] },
-  { name: "Slate", type: "linear", angle: 180, stops: ["#2b3440", "#0c0f13"] },
-]
+const twoStops = (
+  type: SlideGradient["type"],
+  angle: number,
+  from: string,
+  to: string,
+): SlideGradient => ({
+  type,
+  angle,
+  stops: [
+    { color: from, position: 0 },
+    { color: to, position: 100 },
+  ],
+})
 
-function cssGradient(g: (typeof GRADIENTS)[number]): string {
-  return g.type === "radial"
-    ? `radial-gradient(circle, ${g.stops[0]}, ${g.stops[1]})`
-    : `linear-gradient(${g.angle}deg, ${g.stops[0]}, ${g.stops[1]})`
-}
+/** Gradients in the editor's terms: the angle turns from the top, as in CSS. */
+const GRADIENTS: { name: string; gradient: SlideGradient }[] = [
+  { name: "Midnight", gradient: twoStops("radial", 0, "#1a1a3e", "#0a0a1a") },
+  { name: "Ember", gradient: twoStops("linear", 180, "#3a1c12", "#0d0806") },
+  { name: "Deep sea", gradient: twoStops("linear", 160, "#0f3d3e", "#05121a") },
+  { name: "Dawn", gradient: twoStops("linear", 180, "#f6efdf", "#e2c9a6") },
+  { name: "Plum", gradient: twoStops("radial", 0, "#3b2257", "#0e0716") },
+  { name: "Slate", gradient: twoStops("linear", 180, "#2b3440", "#0c0f13") },
+]
 
 function setVideo(path: string) {
   edit((t) => ({
@@ -474,6 +483,7 @@ function BackgroundDrawer() {
   const brandColours = useBrandStore((s) => s.colours)
   if (!bg) return null
   const picture = bg.type === "image" || bg.type === "video"
+  const gradient = bg.type === "gradient" && bg.gradient ? editorGradient(bg.gradient) : null
   // The photo already on the theme counts as an upload, so it can be put back.
   const photos = [
     ...(bg.image?.url ? [{ kind: "image" as const, src: bg.image.url }] : []),
@@ -598,38 +608,40 @@ function BackgroundDrawer() {
           </StudioPopover>
         </div>
       </Section>
-      <Section title="Gradients">
+      <Section
+        title="Gradients"
+        action={
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() => {
+              if (!gradient) setBackgroundGradient(gradientFrom(bg.color))
+              themeUi.set({ sel: "background", panel: "colour" })
+            }}
+          >
+            {gradient ? <SlidersHorizontalIcon /> : <PlusIcon />}
+            {gradient ? "Edit" : "Make your own"}
+          </Button>
+        }
+      >
         <div className="grid grid-cols-3 gap-2">
           {GRADIENTS.map((g) => {
+            // Before the editor, presets were saved with the angle as written here.
             const on =
-              bg.type === "gradient" &&
-              bg.gradient?.stops[0]?.color === g.stops[0] &&
-              bg.gradient?.stops[1]?.color === g.stops[1]
+              !!gradient &&
+              (sameGradient(gradient, g.gradient) || sameGradient(bg.gradient!, g.gradient))
             return (
               <button
                 key={g.name}
                 type="button"
                 aria-label={`Gradient ${g.name}`}
                 aria-pressed={on}
-                onClick={() =>
-                  setBackground({
-                    type: "gradient",
-                    color: g.stops[1],
-                    gradient: {
-                      type: g.type,
-                      angle: g.angle,
-                      stops: [
-                        { color: g.stops[0], position: 0 },
-                        { color: g.stops[1], position: 100 },
-                      ],
-                    },
-                  })
-                }
+                onClick={() => setBackgroundGradient(g.gradient)}
                 className={cn(
                   "flex aspect-video items-end rounded-sm border border-control-line p-1.5 outline-none focus-visible:shadow-focus",
                   on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
                 )}
-                style={{ background: cssGradient(g) }}
+                style={{ background: themeGradientCss(g.gradient) }}
               >
                 <span className="rounded-chip bg-ink/70 px-1.5 text-compact text-text">
                   {g.name}

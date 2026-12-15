@@ -60,7 +60,10 @@ function ColourRow({
         <div className="mt-2">
           <ColourPicker
             value={value}
-            onChange={(hex, final) => onChange(hex, step(final))}
+            onChange={(hex, final) => {
+              const history = step(final)
+              if (history !== null) onChange(hex, history)
+            }}
             documentColours={documentColours([
               master?.background.color,
               master?.textDefaults.color,

@@ -2,7 +2,8 @@
 import { useRef } from "react"
 import { useShallow } from "zustand/react/shallow"
 import { usePresentationStore } from "@/stores/presentation-store"
-import type { Slide, SlideElement } from "@/types/presentation"
+import type { Presentation, Slide, SlideElement } from "@/types/presentation"
+import type { ColourStep } from "../colour-picker"
 
 type State = ReturnType<typeof usePresentationStore.getState>
 
@@ -53,21 +54,24 @@ export function useActiveSlide(): Slide | null {
 }
 
 /**
- * Colour drags take one undo step: the first live change snapshots, the rest
- * write without history, and a single click is one normal step.
+ * Colour drags take one undo step: the start snapshots, moves write without
+ * history, and a change on its own is one normal step. A move whose step an
+ * undo took away, or that moved on to another `scope` (another item or
+ * slide), starts a new step. Returns whether to write with history, or null
+ * to write nothing: a drag's end only closes its step.
  */
-export function useOneStep() {
-  const started = useRef(false)
-  return (final: boolean): boolean => {
-    if (final) {
-      const history = !started.current
-      started.current = false
-      return history
-    }
-    if (!started.current) {
+export function useOneStep(scope = "") {
+  const started = useRef<{ snap: Presentation | undefined; scope: string } | null>(null)
+  return (final: ColourStep): boolean | null => {
+    const d = started.current
+    const open = !!d && d.scope === scope && usePresentationStore.getState().past.at(-1) === d.snap
+    if (final === "start" || (final === "move" && !open)) {
       usePresentationStore.getState().snapshot()
-      started.current = true
+      started.current = { snap: usePresentationStore.getState().past.at(-1), scope }
+      return false
     }
-    return false
+    if (final === "move") return false
+    started.current = null
+    return final === "once" ? true : null
   }
 }
