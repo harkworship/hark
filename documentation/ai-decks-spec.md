@@ -68,22 +68,23 @@ content-type: application/json
 
 ### Stop reasons and errors
 
-| What happened                                                      | Error                             | Island says                                                                      |
-| ------------------------------------------------------------------ | --------------------------------- | -------------------------------------------------------------------------------- |
-| No key built in                                                    | `NoKey`                           | This copy of Hark was built without the Hark Builder.                            |
-| No connection, DNS, timeout before the reply starts                | `Offline`                         | Check the internet connection and try again.                                     |
-| Stream stalled or 240 s passed, 401 or 403, 500, 529 and other 5xx | `TimedOut`, `Auth`, `Unavailable` | Hark Cloud isn't answering right now. Try again in a minute.                     |
-| 429                                                                | `RateLimited { retry_after }`     | Hark Cloud has reached its limit for now. Try again in about N minutes.          |
-| `stop_reason: "refusal"`                                           | `Refused`                         | Hark Builder wouldn't work on this. Try describing it another way.               |
-| `stop_reason: "max_tokens"`                                        | `TooLong`                         | That is too much for one go. Ask for fewer slides, or give it less to work from. |
-| Reply isn't JSON or doesn't match the schema                       | `BadReply`                        | The answer didn't make sense. Try again.                                         |
-| The reply came back but Hark couldn't lay it out                   | (none, found in TS)               | Hark couldn't lay out the slides. Try again.                                     |
-| Notes file over its cap                                            | `NotesTooBig { name }`            | `<name>` is too big to read. Use a smaller file, or paste the notes in instead.  |
-| Notes file has no text                                             | `NotesEmpty { name }`             | `<name>` has no text in it. Check the file, or paste the notes in instead.       |
-| Hark can’t open or decode the notes file                           | `NotesUnreadable { name }`        | Hark can't read `<name>`. Save it as UTF-8 text or paste the notes in instead.   |
-| The service sent back a 400 and a PDF was attached                 | `NotesRejected { name }`          | Hark Cloud couldn't read `<name>`. Save it again, or paste the notes in instead. |
-| Operator pressed Cancel                                            | `Cancelled`                       | (nothing, the island just closes)                                                |
-| Another job is running                                             | `Busy`                            | Hark Builder is already working on a deck. Try again once it is done.            |
+| What happened                                          | Error                         | Island says                                                                      |
+| ------------------------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------- |
+| No key built in                                        | `NoKey`                       | This copy of Hark was built without the Hark Builder.                            |
+| No connection, DNS, timeout before the reply starts    | `Offline`                     | Check the internet connection and try again.                                     |
+| Stream stalled or 240 s passed, 500, 529 and other 5xx | `TimedOut`, `Unavailable`     | Hark Cloud isn't answering right now. Try again in a minute.                     |
+| 401 or 403, or a 400 with no PDF attached              | `Auth`, `BadRequest`          | Hark Cloud can't build right now. Try again later.                               |
+| 429                                                    | `RateLimited { retry_after }` | Hark Cloud has reached its limit for now. Try again in about N minutes.          |
+| `stop_reason: "refusal"`                               | `Refused`                     | Hark Builder wouldn't work on this. Try describing it another way.               |
+| `stop_reason: "max_tokens"`                            | `TooLong`                     | That is too much for one go. Ask for fewer slides, or give it less to work from. |
+| Reply isn't JSON or doesn't match the schema           | `BadReply`                    | The answer didn't make sense. Try again.                                         |
+| The reply came back but Hark couldn't lay it out       | (none, found in TS)           | Hark couldn't lay out the slides. Try again.                                     |
+| Notes file over its cap                                | `NotesTooBig { name }`        | `<name>` is too big to read. Use a smaller file, or paste the notes in instead.  |
+| Notes file has no text                                 | `NotesEmpty { name }`         | `<name>` has no text in it. Check the file, or paste the notes in instead.       |
+| Hark can’t open or decode the notes file               | `NotesUnreadable { name }`    | Hark can't read `<name>`. Save it as UTF-8 text or paste the notes in instead.   |
+| The service sent back a 400 and a PDF was attached     | `NotesRejected { name }`      | Hark Cloud couldn't read `<name>`. Save it again, or paste the notes in instead. |
+| Operator pressed Cancel                                | `Cancelled`                   | (nothing, the island just closes)                                                |
+| Another job is running                                 | `Busy`                        | Hark Builder is already working on a deck. Try again once it is done.            |
 
 "Hark Cloud" is the paid service behind the Hark Builder, and the island names it only for trouble with the service or its limit. Errors cross to the webview as `{ kind, retryAfter?, name? }`. The webview owns the words, so they read like the rest of the island. Rust logs the status code and the `request-id` header at warn level, and never the key or the deck's content.
 

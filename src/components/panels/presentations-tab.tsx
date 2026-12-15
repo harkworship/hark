@@ -95,8 +95,9 @@ interface DropState {
 
 /**
  * Presentation library tab. The Hark Builder sits above the grid. Click a
- * deck to select it, then send its first slide to Preview, add it to the
- * schedule or open it in the Studio. Double-click takes it live. Drop a deck
+ * deck to stage its first slide in Preview and select it, so the action bar
+ * can add it to the schedule or open it in the Studio. A deck the Builder
+ * finishes is selected without going to Preview. Double-click takes it live. Drop a deck
  * to import it or a notes file to attach it to the Builder.
  */
 export function PresentationsTab() {
@@ -202,7 +203,12 @@ export function PresentationsTab() {
   const itemProps = (p: Presentation) => ({
     presentation: p,
     selected: p.id === selectedId,
-    onSelect: () => setSelectedId(p.id),
+    // As on main, a click stages the first slide in Preview. It also selects
+    // the deck for the action bar.
+    onSelect: () => {
+      setSelectedId(p.id)
+      present(p)
+    },
     onTake: () => {
       present(p)
       scheduleActions.commitLive()
@@ -407,7 +413,11 @@ function DropOverlay({ kind, name, held, onDismiss }: DropState & { onDismiss: (
   )
 }
 
-/** The selected deck's actions. Sending to Preview is the one Glacier primary. */
+/**
+ * The selected deck's actions, all plain. A click on the deck already sends
+ * it to Preview, so the button here is for a deck the Builder selected, and
+ * Build stays the view's one Glacier action.
+ */
 function ActionBar({
   presentation,
   onPreview,
@@ -438,7 +448,7 @@ function ActionBar({
       <Button variant="outline" size="sm" className={PILL} onClick={onEdit}>
         {presentation.source?.kind === "pptx" ? "Edit in PowerPoint" : "Open in Studio"}
       </Button>
-      <Button size="sm" className="h-9" onClick={onPreview} disabled={n === 0}>
+      <Button variant="outline" size="sm" className={PILL} onClick={onPreview} disabled={n === 0}>
         <ArrowUpRightIcon />
         Send first slide to Preview
       </Button>
@@ -649,7 +659,7 @@ function Actions({
   )
 }
 
-/** Enter selects a deck from the keyboard, as a click does. */
+/** Enter does what a click does, from the keyboard. */
 const selectOnEnter = (onSelect: () => void) => (e: React.KeyboardEvent) => {
   if (e.target === e.currentTarget && e.key === "Enter") onSelect()
 }

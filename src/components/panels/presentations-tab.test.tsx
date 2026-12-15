@@ -26,6 +26,7 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 import { invoke } from "@tauri-apps/api/core"
 import { draft, useDraft } from "@/lib/ai-deck/draft"
 import { resetJobs, useJobStore } from "@/lib/ai-deck/run"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { menuItem, openMenu, settle } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
@@ -211,16 +212,20 @@ describe("PresentationsTab with the Builder", () => {
   it("selects a finished deck so it shows as a normal selected card", async () => {
     await act(async () => root.render(<PresentationsTab />))
     expect(host.querySelector('[role="toolbar"]')).toBeNull()
+    useBroadcastStore.setState({ previewSlide: null })
     const id = usePresentationStore.getState().items[0]!.id
     await act(async () =>
       useJobStore.setState({ phase: "done", kind: "builder", title: "Sunday", deckId: id }),
     )
     expect(host.querySelector('[role="toolbar"]')).toBeTruthy()
+    // Nothing reaches Preview by itself when a build finishes.
+    expect(useBroadcastStore.getState().previewSlide).toBeNull()
   })
 })
 
 describe("PresentationsTab selecting", () => {
-  it("selects on click and shows the action bar, without sending anything to Preview", async () => {
+  it("stages the first slide in Preview on click, selects the deck and shows the action bar", async () => {
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
     await act(async () => root.render(<PresentationsTab />))
     expect(host.querySelector('[role="toolbar"]')).toBeNull()
     const title = [...host.querySelectorAll("*")].find(
@@ -233,6 +238,8 @@ describe("PresentationsTab selecting", () => {
     expect(names).toEqual(
       expect.arrayContaining(["Add to schedule", "Open in Studio", "Send first slide to Preview"]),
     )
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
   })
 })
 

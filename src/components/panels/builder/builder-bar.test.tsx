@@ -178,6 +178,15 @@ describe("BuilderBar", () => {
     expect(vi.mocked(startJob).mock.calls.at(-1)![0]).not.toHaveProperty("kit")
   })
 
+  it("grows a row per line of the brief, up to four", async () => {
+    await act(async () => root.render(<BuilderBar />))
+    expect(field().rows).toBe(1)
+    await act(async () => draft.setBrief("Easter\nmorning"))
+    expect(field().rows).toBe(2)
+    await act(async () => draft.setBrief("a\nb\nc\nd\ne\nf"))
+    expect(field().rows).toBe(4)
+  })
+
   it("leaves Auto out of the spec", async () => {
     await act(async () => root.render(<BuilderBar />))
     type(field(), "Psalm 23")

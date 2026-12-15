@@ -171,12 +171,16 @@ const artName = (file: string, kit: string): string => {
   return m[2]
 }
 
-/** CSS families the app bundles: the dump names the design font, the app the file. */
+/**
+ * CSS families the app bundles: the dump names the design font, the app the
+ * file. Source Serif 4 maps to the optical size cut the kits were drawn with,
+ * not the one themes use.
+ */
 export const cssFamily = (family: string): string =>
   family === "Inter"
     ? "Inter Variable"
     : family === "Source Serif 4"
-      ? "Source Serif 4 Variable"
+      ? "Source Serif 4 Display"
       : family
 
 const box = (b: Box): Box => ({

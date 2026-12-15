@@ -9,6 +9,7 @@ import {
 import { BuilderGlyph, CloudGlyph } from "@/components/ui/marks"
 import { useBuilderBlock } from "@/lib/ai-deck/cloud"
 import { canBuild, draft, useDraft } from "@/lib/ai-deck/draft"
+import { cn } from "@/lib/utils"
 import { AttachChips } from "./attach"
 import { useAttach } from "./use-attach"
 import { buildNow, useBuilding } from "./build"
@@ -22,6 +23,7 @@ import { BuilderOptions } from "./builder-options"
  */
 export function BuilderBar() {
   const brief = useDraft((s) => s.brief)
+  const lines = Math.min(4, brief.split("\n").length)
   const ready = useDraft(canBuild)
   const building = useBuilding()
   const block = useBuilderBlock()
@@ -48,9 +50,10 @@ export function BuilderBar() {
           </p>
         ) : (
           // A textarea, not an input, so a brief written with line breaks in
-          // the Composer keeps them when it is edited here.
+          // the Composer keeps them when it is edited here. It grows a row
+          // per line, up to four.
           <textarea
-            rows={1}
+            rows={lines}
             value={brief}
             onChange={(e) => draft.setBrief(e.target.value)}
             onKeyDown={(e) => {
@@ -61,7 +64,10 @@ export function BuilderBar() {
             }}
             aria-label="What's this presentation for?"
             placeholder="What's this presentation for?"
-            className="h-10 min-w-36 flex-1 resize-none rounded-md border border-field-edge bg-inset px-3 py-2.5 text-sm/5 text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus"
+            className={cn(
+              lines === 1 && "h-10",
+              "min-w-36 flex-1 resize-none rounded-md border border-field-edge bg-inset px-3 py-2.5 text-sm/5 text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus",
+            )}
           />
         )}
       </div>

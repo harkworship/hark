@@ -58,7 +58,7 @@ describe("kit converter", () => {
     const layer = kit.frames[0].layers[0]
     expect(layer.type === "text" && layer.style.letterSpacing).toBe(0.04)
     expect(layer.type === "text" && layer.style.lineHeight).toBe(1.25)
-    expect(layer.type === "text" && layer.style.family).toBe("Source Serif 4 Variable")
+    expect(layer.type === "text" && layer.style.family).toBe("Source Serif 4 Display")
   })
 
   it("keeps a frame variant and folds a duplicate sample into the plain frame", () => {
