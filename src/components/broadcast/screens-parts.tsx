@@ -19,10 +19,11 @@ import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
+import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
 /** What a display is called in the picker. A lone display is this computer's. */
 function displayName(m: DisplayInfo, index: number, count: number): string {
-  return count === 1 ? "This computer" : (m.name ?? `Display ${index + 1}`)
+  return count === 1 ? "This computer" : displayLabel(m.name, `Display ${index + 1}`)
 }
 
 const LOOK_AGAIN = "__look-again"
@@ -48,6 +49,7 @@ export function DisplayPicker({
   onPick: (key: string) => void
   onLookAgain: () => void
 }) {
+  useDisplayLabels() // names the backend learns redraw the list
   const index = monitors.findIndex((m) => displayKey(m) === value)
   const label =
     monitors.length === 0

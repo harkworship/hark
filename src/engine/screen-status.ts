@@ -4,6 +4,7 @@ import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore, type NdiFeed } from "@/stores/ndi-store"
 import { useStageStore } from "@/lib/stage-sync"
 import { useUiStore } from "@/stores/ui-store"
+import { displayLabel, useDisplayLabels } from "@/lib/display-labels"
 
 export type ScreenName = "main" | "stage" | "ndi"
 
@@ -164,8 +165,12 @@ export function useScreenRows(): ScreenRow[] {
   const outputOpen = useOutputStore((s) => s.outputOpen)
   const stageOpen = useOutputStore((s) => s.stageOpen)
   const retained = useOutputStore(roomShowsRetained)
-  const liveName = useOutputStore((s) => s.shownOn.live?.name ?? s.monitor?.name ?? null)
-  const stageName = useOutputStore((s) => s.shownOn.stage?.name ?? s.stageMonitor?.name ?? null)
+  useDisplayLabels() // names the backend learns redraw the rows
+  const name = (n: string | null) => n && displayLabel(n, n)
+  const liveName = name(useOutputStore((s) => s.shownOn.live?.name ?? s.monitor?.name ?? null))
+  const stageName = name(
+    useOutputStore((s) => s.shownOn.stage?.name ?? s.stageMonitor?.name ?? null),
+  )
   const onAir = useBroadcastStore(isOnAir)
   const held = useBroadcastStore(isHeld)
   const message = useStageStore((s) => s.message !== "")

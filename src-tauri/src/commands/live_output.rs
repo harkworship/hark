@@ -441,6 +441,16 @@ fn read_back_unless_hidden(
     (hides.load(Ordering::SeqCst) == asked).then_some(on)
 }
 
+/// Why a screen can't go on the display the other screen window covers. The
+/// one shown last would hide the other, and the room would see the stage.
+fn share_refusal(label: &str) -> &'static str {
+    if label == STAGE_LABEL {
+        "Main is already on that display. Main and Stage each need a display of their own, so pick another one for Stage in Set up screens."
+    } else {
+        "Stage is already on that display. Main and Stage each need a display of their own, so pick another one for Main in Set up screens, or turn Stage off."
+    }
+}
+
 /// Show a fullscreen window from `tauri.conf.json` on the chosen monitor.
 ///
 /// The windows are declared hidden and borderless in tauri.conf.json, so Tauri
@@ -489,6 +499,14 @@ fn show_fullscreen_window(
         listed.iter().position(|o| *o == d)
     });
     if let Some(m) = &monitor {
+        let other = if label == STAGE_LABEL { LIVE_LABEL } else { STAGE_LABEL };
+        let other_on = app
+            .get_webview_window(other)
+            .filter(|o| o.is_visible().unwrap_or(false))
+            .and_then(|o| o.current_monitor().ok().flatten());
+        if other_on.is_some_and(|o| o.position() == m.position()) {
+            return Err(share_refusal(label).to_string());
+        }
         let pos = m.position();
         let size = m.size();
         win.set_position(tauri::PhysicalPosition { x: pos.x, y: pos.y })
@@ -544,8 +562,14 @@ fn show_fullscreen_window(
     };
     if shares_display {
         let _ = win.set_focus();
-    } else if let Some(main) = main {
-        let _ = main.set_focus();
+    } else {
+        // Shown behind the app in front when Hark isn't it, so the room would
+        // see that app. Raised without taking focus: on top, then not.
+        let _ = win.set_always_on_top(true);
+        let _ = win.set_always_on_top(false);
+        if let Some(main) = main {
+            let _ = main.set_focus();
+        }
     }
     let Some(on) = read_back_unless_hidden(
         &guard(label).hides,

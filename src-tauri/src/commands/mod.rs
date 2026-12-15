@@ -3,6 +3,7 @@ pub mod bible;
 pub mod broadcast;
 pub mod decks;
 pub mod detection;
+pub mod display_names;
 pub mod fonts;
 pub mod harkpres;
 pub mod hymnal_import;

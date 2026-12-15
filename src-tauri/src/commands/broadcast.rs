@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::State;
-use hark_broadcast::ndi::{NdiRuntime, NdiSessionInfo, NdiStartRequest};
+use hark_broadcast::ndi::{NdiAlphaMode, NdiRuntime, NdiSessionInfo, NdiStartRequest};
 
 #[derive(Serialize)]
 pub struct MonitorInfo {
@@ -49,11 +49,14 @@ pub fn stop_ndi(output_id: String, runtime: State<'_, Mutex<NdiRuntime>>) -> Res
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NdiStatusResponse {
     pub active: bool,
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// Whether the feed carries alpha, so the window leaves out the background.
+    pub see_through: bool,
 }
 
 #[tauri::command]
@@ -68,6 +71,7 @@ pub fn get_ndi_status(
             width: info.width,
             height: info.height,
             fps: info.fps,
+            see_through: info.alpha_mode != NdiAlphaMode::NoneOpaque,
         })),
         None => Ok(None),
     }
@@ -108,6 +112,16 @@ pub async fn push_ndi_frame(
     runtime
         .send_frame_rgba(&output_id, width, height, bytes)
         .map_err(|e| e.to_string())
+}
+
+/// Send an output's last frame again, for a picture that hasn't changed.
+#[tauri::command]
+pub async fn repeat_ndi_frame(
+    output_id: String,
+    runtime: State<'_, Mutex<NdiRuntime>>,
+) -> Result<(), String> {
+    let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
+    runtime.repeat_frame(&output_id).map_err(|e| e.to_string())
 }
 
 /// Open NDI's site in the default browser. The URL is fixed here so the

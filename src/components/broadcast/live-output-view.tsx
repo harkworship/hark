@@ -111,21 +111,29 @@ export function LiveOutputView() {
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  /** Bumped on every NDI canvas draw, so a still picture is read only once. */
+  const ndiVersionRef = useRef(0)
+  /** See-through NDI: the verse goes out keyed, with no theme background. */
+  const seeThroughRef = useRef(false)
 
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
-  // on an alpha feed. Slides and media are DOM, so NDI only gets the verse layer.
+  // on an alpha feed. A see-through feed gets the words and their box without
+  // the theme background, for keying over a camera. Slides and media are DOM,
+  // so NDI only gets the verse layer.
   const drawNdi = useCallback((p: LivePayload | null) => {
     const canvas = ndiCanvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
+    ndiVersionRef.current += 1
     canvas.width = p?.theme?.resolution.width ?? 1920
     canvas.height = p?.theme?.resolution.height ?? 1080
     if (!isVerseLive(p) || !p?.theme) return
     const result = renderVerse(ctx, p.theme, p.verse, {
       scale: 1,
       imageCache: imageCacheRef.current,
+      layer: seeThroughRef.current ? "foreground" : "all",
     })
     if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
@@ -183,11 +191,16 @@ export function LiveOutputView() {
       const status = await getNdiStatus(NDI_OUTPUT_IDS.audience)
       if (cancelled) return
       if (status?.active) {
+        if (seeThroughRef.current !== status.seeThrough) {
+          seeThroughRef.current = status.seeThrough
+          drawNdi(payloadRef.current)
+        }
         capturer.start(() => ndiCanvasRef.current, {
           outputId: NDI_OUTPUT_IDS.audience,
           width: status.width,
           height: status.height,
           fps: status.fps,
+          version: () => ndiVersionRef.current,
         })
       } else {
         capturer.stop()
@@ -200,7 +213,7 @@ export function LiveOutputView() {
       capturer.stop()
       void unlisten.then((fn) => fn())
     }
-  }, [])
+  }, [drawNdi])
 
   const frame = renderFrame(payload)
   return (

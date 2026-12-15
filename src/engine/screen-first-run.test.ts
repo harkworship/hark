@@ -129,6 +129,28 @@ describe("the first run's pick of a screen", () => {
     expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 1, display: PROJECTOR })
   })
 
+  it("goes to a display plugged in after the start, while none is picked", async () => {
+    backend.list = [LAPTOP]
+    const app = await start()
+    // The projector is plugged in once Hark is running.
+    backend.list = [LAPTOP, PROJECTOR]
+    await app.outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 1, display: PROJECTOR })
+    expect([...disk.keys()]).toEqual([])
+  })
+
+  it("keeps Main off the display Stage is on", async () => {
+    const SIDE = display("Side Screen", 3840)
+    backend.list = [LAPTOP]
+    const app = await start()
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    app.useOutputStore.setState({ shownOn: { live: null, stage: PROJECTOR } })
+    await app.outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 2, display: SIDE })
+  })
+
   it("fills in the display for a pick saved with only its index", async () => {
     disk.set("monitorIndex", 1)
     backend.list = [LAPTOP, PROJECTOR]

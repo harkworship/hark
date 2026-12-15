@@ -26,6 +26,9 @@ export function StageDisplayView() {
   const payloadRef = useRef<LivePayload | null>(null)
   const stageDataRef = useRef<StageData | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
+  /** Bumped on every draw. The clock redraws each second, so NDI reads the
+   *  canvas about once a second and sends that frame again in between. */
+  const ndiVersionRef = useRef(0)
 
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const drawStage = useCallback(() => {
@@ -33,6 +36,7 @@ export function StageDisplayView() {
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
+    ndiVersionRef.current += 1
     const W = 1920
     const H = 1080
     canvas.width = W
@@ -149,6 +153,7 @@ export function StageDisplayView() {
           width: status.width,
           height: status.height,
           fps: status.fps,
+          version: () => ndiVersionRef.current,
         })
       } else {
         capturer.stop()

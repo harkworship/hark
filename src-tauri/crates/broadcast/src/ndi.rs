@@ -152,6 +152,8 @@ pub enum NdiError {
     },
     #[error("frame buffer size is invalid for dimensions {width}x{height}")]
     InvalidFrameBufferSize { width: u32, height: u32 },
+    #[error("no NDI frame has been sent yet to send again")]
+    NoFrameYet,
 }
 
 #[derive(Default)]
@@ -254,6 +256,20 @@ impl NdiRuntime {
             .get_mut(session_id)
             .ok_or(NdiError::SessionNotActive)?;
         session.send_frame_rgba(width, height, rgba_data)
+    }
+
+    /// Send the last frame again. A still picture costs only the NDI encode,
+    /// with no readback, transfer or conversion.
+    pub fn repeat_frame(&mut self, session_id: &str) -> Result<(), NdiError> {
+        let session = self
+            .sessions
+            .get_mut(session_id)
+            .ok_or(NdiError::SessionNotActive)?;
+        if session.frame_count == 0 {
+            return Err(NdiError::NoFrameYet);
+        }
+        session.send_buffer();
+        Ok(())
     }
 }
 
@@ -395,6 +411,13 @@ impl ActiveNdiSession {
         }
 
         rgba_to_ndi(rgba_data, &mut self.frame_buffer, self.info.alpha_mode);
+        self.send_buffer();
+        Ok(())
+    }
+
+    /// Hand `frame_buffer`, already in NDI's layout, to the sender.
+    fn send_buffer(&mut self) {
+        let (width, height) = (self.info.width, self.info.height);
         let (rate_n, rate_d) = self.info.frame_rate.ratio();
 
         #[expect(
@@ -433,7 +456,6 @@ impl ActiveNdiSession {
         } else if self.frame_count.is_multiple_of(300) {
             log::info!("NDI: {} frames sent", self.frame_count);
         }
-        Ok(())
     }
 }
 
@@ -767,7 +789,12 @@ mod live_tests {
         };
         rt.start("audience".into(), req("Hark test main", NdiAlphaMode::NoneOpaque)).unwrap();
         rt.start("stage".into(), req("Hark test stage", NdiAlphaMode::StraightAlpha)).unwrap();
+        // A still picture is sent again only once there is one.
+        assert!(matches!(rt.repeat_frame("audience"), Err(NdiError::NoFrameYet)));
+        assert!(matches!(rt.repeat_frame("missing"), Err(NdiError::SessionNotActive)));
         let frame = vec![128u8; 1280 * 720 * 4];
+        rt.send_frame_rgba("audience", 1280, 720, &frame).unwrap();
+        rt.repeat_frame("audience").unwrap();
         for _ in 0..3 {
             rt.send_frame_rgba("audience", 1280, 720, &frame).unwrap();
             rt.send_frame_rgba("stage", 1280, 720, &frame).unwrap();

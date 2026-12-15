@@ -24,6 +24,7 @@ import { transcription } from "@/engine/transcription"
 import { useSetupCovers } from "@/lib/setup-covers"
 import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { useNdiFeeds } from "@/stores/ndi-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
@@ -458,6 +459,10 @@ function AirPill() {
   })
   const liveTitle = useScheduleStore((s) => itemLabel(s.liveItem))
   const retained = useOutputStore((s) => roomShowsRetained(s) && s.retainedKept)
+  // Main and its NDI feed are what the room sees. With both off, what was
+  // taken reaches nobody, and red would say it does.
+  const mainOn = useOutputStore((s) => s.outputOpen)
+  const feedOn = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
   const what = label ?? liveTitle
 
   if (air === "off" && retained) {
@@ -492,6 +497,26 @@ function AirPill() {
               {what}
             </span>
             &nbsp;is held
+          </span>
+        )}
+      </span>
+    )
+  }
+  if (!mainOn && !feedOn) {
+    const why =
+      "Main and its NDI feed are off, so the room sees nothing. Turn Main on in Set up screens."
+    return (
+      <span
+        role="group"
+        aria-label={`No screen on. ${what ? `${what} is taken. ` : ""}${why}`}
+        title={why}
+        className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        No screen on
+        {what && (
+          <span className="max-w-48 truncate font-medium text-text-2" title={what}>
+            {what}
           </span>
         )}
       </span>

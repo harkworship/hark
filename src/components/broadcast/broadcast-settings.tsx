@@ -59,6 +59,7 @@ import {
 } from "lucide-react"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
+import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
 import type { TransitionType } from "@/types/transition"
 import { useUiStore, type ScreensTab } from "@/stores/ui-store"
 
@@ -147,7 +148,8 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
 
   const fetchMonitors = useCallback(async () => {
     try {
-      setMonitors(await availableMonitors())
+      const [list] = await Promise.all([availableMonitors(), loadDisplayLabels()])
+      setMonitors(list)
     } catch {
       setMonitors([])
     }
@@ -171,7 +173,7 @@ function Setup({ initial, onClose }: { initial: ScreensTab; onClose: () => void 
   const missing = (display: Display | null, lostName: string | null) =>
     lostName ??
     (display && monitors.length > 0 && matchDisplay(monitors, display) === -1
-      ? (display.name ?? "Chosen display")
+      ? displayLabel(display.name, "Chosen display")
       : null)
 
   // The watch keeps a moved display's new place, and the list it was found in

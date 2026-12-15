@@ -24,6 +24,8 @@ export interface NdiStatus {
   width: number
   height: number
   fps: number
+  /** The feed carries alpha, so the verse goes out without its background. */
+  seeThrough: boolean
 }
 
 export async function getNdiStatus(outputId: string): Promise<NdiStatus | null> {

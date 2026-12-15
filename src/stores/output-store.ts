@@ -110,6 +110,31 @@ function asDisplay(v: unknown): Display | null {
   return { name, position: { x, y }, size: { width, height }, nameUnique: d.nameUnique === true }
 }
 
+type Monitor = Awaited<ReturnType<typeof availableMonitors>>[number]
+
+/**
+ * The display Main takes until the operator picks one: a secondary screen,
+ * so the output doesn't cover the operator's own. Primary is the one at
+ * (0,0). Not the display `avoid` is on, where Stage is. Null with one display.
+ */
+export function secondaryDisplay(
+  monitors: Monitor[],
+  avoid?: Display | null,
+): Pick<OutputState, "monitorIndex" | "monitor"> | null {
+  if (monitors.length < 2) return null
+  const index = monitors.findIndex(
+    (m) =>
+      !(m.position.x === 0 && m.position.y === 0) &&
+      !(avoid && m.position.x === avoid.position.x && m.position.y === avoid.position.y),
+  )
+  const display = index < 0 ? null : asDisplay(monitors[index])
+  if (!display) return null
+  return {
+    monitorIndex: index,
+    monitor: { ...display, nameUnique: nameIsOwn(monitors, monitors[index]) },
+  }
+}
+
 // The target monitors persist to output.json. The Program panel and stage
 // controls read the same values.
 
@@ -131,23 +156,9 @@ export async function hydrateOutput(): Promise<void> {
       monitor: asDisplay(await outStore.get("monitor")),
     })
   } else {
-    // First run: target a secondary screen if present, so the output doesn't
-    // cover the operator's main screen. Primary is the one at (0,0).
-    const monitors = await availableMonitors()
-    if (monitors.length > 1) {
-      const primaryIdx = monitors.findIndex((m) => m.position.x === 0 && m.position.y === 0)
-      const secondaryIdx = monitors.findIndex((_, i) => i !== primaryIdx)
-      if (secondaryIdx >= 0) {
-        const picked = asDisplay(monitors[secondaryIdx])
-        useOutputStore.setState({
-          monitorIndex: secondaryIdx,
-          monitor: picked && {
-            ...picked,
-            nameUnique: nameIsOwn(monitors, monitors[secondaryIdx]),
-          },
-        })
-      }
-    }
+    // First run: target a secondary screen if present.
+    const secondary = secondaryDisplay(await availableMonitors())
+    if (secondary) useOutputStore.setState(secondary)
   }
   if (typeof savedStage === "number") {
     useOutputStore.setState({
