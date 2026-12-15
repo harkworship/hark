@@ -1,9 +1,13 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { useIsland } from "@/engine/island"
 import { deckKeys, useSummaryDeck } from "@/engine/summary-deck"
+import { BUSY_SHOWS_AFTER_MS, summaryChip, type ChipInput } from "@/lib/summary-chip"
 import { deckMeta, slidePoint, type RowState } from "@/lib/summary-points"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useCloudStore } from "@/stores/cloud-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
+import { useSettingsStore } from "@/stores/settings-store"
 
 /** Where the summary's deck stands: in the schedule or not, and which points are on air and in Preview. */
 export function useDeckMarks() {
@@ -29,6 +33,39 @@ export function useDeckMarks() {
   }
 }
 
+/**
+ * What the island's summary chip reads. Busy needs three minutes of busy
+ * replies, so this wakes once when they have run that long.
+ */
+export function useChipInput(): ChipInput {
+  const sermonOn = useSermonSummaryStore((s) => s.enabled)
+  const summariesOn = useSettingsStore((s) => s.summariesEnabled)
+  const signedOut = useCloudStore((s) => s.phase === "signedOut")
+  const accountOffline = useCloudStore((s) => s.offline)
+  const cloudProblem = useSermonSummaryStore((s) => s.cloudProblem?.kind ?? null)
+  const busySince = useSermonSummaryStore((s) => s.busySince)
+  const micProblem = useIsland((s) => s.problem !== null)
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (busySince === null) return
+    const left = Math.max(0, busySince + BUSY_SHOWS_AFTER_MS - Date.now())
+    const wake = setTimeout(() => setNow(Date.now()), left)
+    return () => clearTimeout(wake)
+  }, [busySince])
+
+  return {
+    sermonOn,
+    summariesOn,
+    signedOut,
+    cloudProblem,
+    accountOffline,
+    busySince,
+    now,
+    micProblem,
+  }
+}
+
 /** The meta line and dot of a schedule row, when it is a summary deck. Null for any other row. */
 export function useSummaryRowMeta(presentationId: string | null) {
   const [now] = useState(() => Date.now())
@@ -36,9 +73,12 @@ export function useSummaryRowMeta(presentationId: string | null) {
   const current = useSermonSummaryStore((s) => s.presentationId)
   const enabled = useSermonSummaryStore((s) => s.enabled)
   const stopped = useSermonSummaryStore((s) => s.wordsAtStop !== null)
-  const problem = useSermonSummaryStore((s) => s.cloudProblem !== null || s.capped)
+  const failed = useSermonSummaryStore((s) => s.capped || s.status === "error")
+  const chip = useChipInput()
   if (!info || !presentationId) return null
-  const live = presentationId === current && enabled && !stopped
+  // The row agrees with the island chip, even while a mic problem has the island instead.
+  const problem = failed || summaryChip({ ...chip, micProblem: false }) !== null
+  const live = presentationId === current && enabled && !stopped && chip.summariesOn
   const state: RowState = !live ? "plain" : problem ? "problem" : "updating"
   return deckMeta({
     points: info.points,

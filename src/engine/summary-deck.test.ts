@@ -501,6 +501,18 @@ describe("summary themes", () => {
     useSettingsStore.setState({ summaryThemeId: "" })
   })
 
+  it("a new number or title alone doesn't call the words on air older", () => {
+    rewrite([G, P, L])
+    summaryDeck.add()
+    onAir(2)
+    const stale = () => useSummaryDeck.getState().stale
+    rewrite([P, L])
+    expect(stale()).toBeNull()
+    sum().applyResult([P, L].join("\n\n"), [P, L], 200, Date.now(), "Another title")
+    expect(stale()).toBeNull()
+    expect(summaryPillFor(bs().programSlide!.id, stale())).toBe("Summary · point 2")
+  })
+
   it("falls back to Notes when no theme is picked or the picked one is gone", () => {
     const notesBg =
       notes.master.background.type === "solid" ? notes.master.background.color : undefined
@@ -574,6 +586,7 @@ describe("summary themes", () => {
     summaryDeck.add()
     summaryDeck.themeCopied("builtin-sum-notes", "mine")
     expect(bg(row()!.slides[0])).toBe("#123456")
+    expect(island.get().notice?.title).toContain("Now using Mine")
   })
 
   it("re-masters a 10-point deck in one store update and one Preview redraw", () => {

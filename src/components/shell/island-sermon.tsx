@@ -1,17 +1,14 @@
-import { useEffect, useState } from "react"
 import { HistoryIcon, ScrollTextIcon } from "lucide-react"
 import { elapsed } from "@/engine/island"
-import { useIsland } from "@/engine/island"
 import { sermon, showSummaryProblem, useResumeWindow } from "@/engine/sermon"
+import { useChipInput } from "@/hooks/use-summary-deck"
 import { sermonTimer, useSermonClock } from "@/engine/sermon-timer"
 import { useAriaKeys, useKeyLabel } from "@/lib/hotkeys-live"
 import { sermonHearing } from "@/lib/sermon-hearing"
-import { BUSY_SHOWS_AFTER_MS, summaryChip, type Chip } from "@/lib/summary-chip"
+import { summaryChip, type Chip } from "@/lib/summary-chip"
 import { cn } from "@/lib/utils"
 import { useAudioStore } from "@/stores/audio-store"
-import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
-import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 
 /**
@@ -84,37 +81,9 @@ export function SermonButton() {
   )
 }
 
-/**
- * The chip for the summary problem that is on, beside Sermon. Busy needs three
- * minutes of busy replies, so this wakes once when they have run that long.
- */
+/** The chip for the summary problem that is on, beside Sermon. */
 export function SummaryChip() {
-  const sermonOn = useSermonSummaryStore((s) => s.enabled)
-  const summariesOn = useSettingsStore((s) => s.summariesEnabled)
-  const signedOut = useCloudStore((s) => s.phase === "signedOut")
-  const accountOffline = useCloudStore((s) => s.offline)
-  const cloudProblem = useSermonSummaryStore((s) => s.cloudProblem?.kind ?? null)
-  const busySince = useSermonSummaryStore((s) => s.busySince)
-  const micProblem = useIsland((s) => s.problem !== null)
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (busySince === null) return
-    const left = Math.max(0, busySince + BUSY_SHOWS_AFTER_MS - Date.now())
-    const wake = setTimeout(() => setNow(Date.now()), left)
-    return () => clearTimeout(wake)
-  }, [busySince])
-
-  const chip = summaryChip({
-    sermonOn,
-    summariesOn,
-    signedOut,
-    cloudProblem,
-    accountOffline,
-    busySince,
-    now,
-    micProblem,
-  })
+  const chip = summaryChip(useChipInput())
   if (!chip) return null
   return <ChipButton chip={chip} />
 }

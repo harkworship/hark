@@ -64,8 +64,15 @@ const retired = new Map<string, Map<string, Tracked>>()
 /** Slides that left a deck while on air or in Preview, and why. Cleared with the deck. */
 const lost = new Map<string, { reason: "merged" | "dropped"; into: string | null }>()
 
-const textOf = (slide: Slide | null | undefined): string =>
-  slide?.elements.map((e) => (e.type === "text" ? e.text : "")).join("\n") ?? ""
+/**
+ * The words of a point's slide. Only the point box counts when the theme has
+ * one, so a new title or number alone doesn't call the wording older.
+ */
+const textOf = (slide: Slide | null | undefined): string => {
+  const all = (slide?.elements ?? []).filter((e) => e.type === "text")
+  const points = all.filter((e) => e.role === "summaryPoint")
+  return (points.length > 0 ? points : all).map((e) => e.text).join("\n")
+}
 
 const rowOf = (presentationId: string) =>
   useScheduleStore
@@ -494,9 +501,15 @@ export const summaryDeck = {
   },
   /** A built-in look was saved as a copy: a deck that used the built-in moves to the copy. */
   themeCopied(builtinId: string, copyId: string): void {
+    let moved = false
     for (const [id, info] of Object.entries(useSummaryDeck.getState().decks)) {
-      if (deckTheme(info.themeId)?.id === builtinId) setDeckTheme(id, copyId)
+      if (deckTheme(info.themeId)?.id !== builtinId) continue
+      setDeckTheme(id, copyId)
+      moved ||= rowOf(id) !== undefined
     }
+    // Saving from the Themes library changes today's look too, so say so the same way a pick does.
+    const name = deckTheme(copyId)?.name
+    if (moved && name) notify.info(`Now using ${name}. The next point you show uses it.`)
   },
   /** Cue a summary deck by its presentation id, as a click on its schedule row does. */
   cueDeck,
