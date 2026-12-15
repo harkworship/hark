@@ -878,7 +878,7 @@ describe("Island", () => {
         progress: null,
       })
     })
-    expect(page().querySelector('[role="progressbar"]')?.hasAttribute("aria-valuenow")).toBe(false)
+    expect(page().querySelector('[role="progressbar"]')).toBeNull()
 
     act(() => {
       island.notify({

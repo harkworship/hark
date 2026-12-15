@@ -283,10 +283,10 @@ export function elementLabel(el: SlideElement): string {
   return "Shape"
 }
 
-/** The caption for a slide in the strip and grid: its first line of text. */
+/** Kit text boxes that together make one series title, read as one caption. */
 const LOCKUP_NAMES = new Set(["Series title", "Series title connector"])
 
-/** A short label for a slide in grids, menus and the Slides strip. */
+/** The caption for a slide in the strip and grid: its first line of text. */
 export function slideTitle(elements: SlideElement[]): string {
   const texts = elements
     .filter((e): e is TextElement => e.type === "text" && e.text.trim().length > 0)

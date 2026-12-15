@@ -168,8 +168,9 @@ describe("PresentationsTab with the Builder", () => {
     for (const label of ["Start blank", "Import PowerPoint", "Sort: Newest", "View: Medium"]) {
       expect(text).toContain(label)
     }
-    // The empty view's big composer is not here when there is a deck.
-    expect(host.querySelector("textarea")).toBeNull()
+    // The empty view's big composer is not here when there is a deck, only the bar's field.
+    expect(host.querySelectorAll("textarea")).toHaveLength(1)
+    expect(host.textContent).not.toContain("Make your first presentation")
   })
 
   it("shows the building card first in the grid while a job runs", async () => {

@@ -109,9 +109,13 @@ function handOffFocus(from: HTMLElement, to: string[] = []) {
   }
 }
 
-/** Glacier, because the work is an action under way and nothing is on air. */
-function NoticeBar({ value, label }: { value: number | null; label: string }) {
-  const pct = value === null ? undefined : Math.round(Math.min(1, Math.max(0, value)) * 100)
+/**
+ * Glacier, because the work is an action under way and nothing is on air.
+ * It never moves on its own: any looping animation redraws the whole window
+ * on WebKitGTK, and the busy icon already says the work is going.
+ */
+function NoticeBar({ value, label }: { value: number; label: string }) {
+  const pct = Math.round(Math.min(1, Math.max(0, value)) * 100)
   return (
     <div
       role="progressbar"
@@ -121,11 +125,7 @@ function NoticeBar({ value, label }: { value: number | null; label: string }) {
       aria-valuenow={pct}
       className="mt-2 h-1 overflow-hidden rounded-full bg-control-hover"
     >
-      {pct === undefined ? (
-        <div className="h-full w-1/3 animate-pulse rounded-full bg-action" />
-      ) : (
-        <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
-      )}
+      <div className="h-full rounded-full bg-action" style={{ width: `${pct}%` }} />
     </div>
   )
 }
@@ -134,7 +134,7 @@ function NoticeLine({ notice }: { notice: Notice }) {
   const Icon = NOTICE_ICON[notice.tone]
   const alarm = notice.tone === "warn" || notice.tone === "error"
   const plain = alarm && notice.amberIcon
-  const bar = notice.tone === "busy" ? notice.progress : undefined
+  const bar = notice.tone === "busy" ? (notice.progress ?? undefined) : undefined
 
   return (
     // The island's live lines read notices out, so this one stays quiet.

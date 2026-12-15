@@ -66,8 +66,8 @@ export interface Notice {
   requeue?: boolean
   /**
    * A bar under the words, for work with a known size. A number from 0 to 1
-   * fills it. Null shows a bar that doesn't say how far along it is. Only a
-   * busy notice shows it.
+   * fills it. Null hides it while the size isn't known yet. Only a busy
+   * notice shows it.
    */
   progress?: number | null
   /** An error that keeps its words plain and shows only the icon in amber. */

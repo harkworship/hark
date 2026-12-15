@@ -65,7 +65,6 @@ content-type: application/json
 - Count each `role` key as the reply arrives. Send progress on the job’s Tauri channel at most every 250 ms, then send the final count if it changed.
 - `claude_design(job_id, request, on_event: Channel<DesignEvent>)` returns the final JSON text. `claude_cancel(job_id)` drops the request through an abort handle kept in app state. One job runs at a time. A second start while one is running is refused with `Busy`.
 - Timeouts: 10 s to connect, 60 s with no bytes from the stream, 240 s in all.
-- `claude_available()` returns `has_key()`, so the UI knows without starting a job.
 
 ### Stop reasons and errors
 
@@ -143,7 +142,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **The island.** All states use the same notice, and the stage lines run in this order, showing only the ones that apply: "Reading your notes", "Planning the slides", "Laying out slides", "Adding the verses", "Saving the presentation". There are no time estimates.
 
-- Working: "Hark Builder is making Easter Sunday", the stage line, a progress bar and Cancel. Glacier, because it's an action under way and nothing is on air. While the plan is coming in, the line adds the count, "Planning the slides, 7 of 25", or "7 so far" when the count is Auto.
+- Working: "Hark Builder is making Easter Sunday", the stage line, a progress bar once the size is known, and Cancel. The bar never moves on its own, since a looping animation redraws the whole window on WebKitGTK. Glacier, because it's an action under way and nothing is on air. While the plan is coming in, the line adds the count, "Planning the slides, 7 of 25", or "7 so far" when the count is Auto.
 - Done: the deck's name and "Show in Presentations". It doesn't open the Studio or touch Preview.
 - Failed: "Hark Builder couldn't make Easter Sunday", the reason from the table above, and Try again. A neutral outline with an amber icon. Never red, because nothing is on air, and never Glacier, because nothing is under way.
 - If saving fails, the deck stays in memory. Retry save writes it to disk without another cloud request. Closing Hark before it saves can lose the deck.
@@ -151,7 +150,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **Hark Cloud.** Offline reads "Check the internet connection and try again." Trouble with the service reads "Hark Cloud isn't answering right now. Try again in a minute." The limit reads "Hark Cloud has reached its limit for now. Try again in about N minutes." The bar stays, so the operator can try again when it clears.
 
-The Hark Cloud panel (`HarkCloudPanel`, Figma 1027:51146) is built with its three states (not on Hark Cloud, offline, limit reached) and tested, but nothing opens it until the account exists. Offline and a limit already show in the bar through `src/lib/ai-deck/cloud.ts`.
+Offline shows in the bar before Build, through `src/lib/ai-deck/cloud.ts`, in place of the field. The limit only shows once a job hits it. The Hark Cloud panel (Figma 1027:51146) waits for Hark Cloud accounts and is not built here.
 
 One job runs at a time. A second start is refused with "Hark Builder is already working on a deck", and the running job carries on.
 

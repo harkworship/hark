@@ -38,7 +38,7 @@ export function BuilderBar() {
           Hark Builder
         </span>
         {block ? (
-          // Offline or at the limit: say so here, where the words would go.
+          // Offline: say so here, where the words would go.
           <p
             role="status"
             className="flex h-10 min-w-36 flex-1 items-center gap-2 rounded-md border border-field-edge bg-inset px-3 text-sm text-text-2"
@@ -47,19 +47,21 @@ export function BuilderBar() {
             {block}
           </p>
         ) : (
-          <input
-            type="text"
+          // A textarea, not an input, so a brief written with line breaks in
+          // the Composer keeps them when it is edited here.
+          <textarea
+            rows={1}
             value={brief}
             onChange={(e) => draft.setBrief(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void buildNow()
               }
             }}
             aria-label="What's this presentation for?"
             placeholder="What's this presentation for?"
-            className="h-10 min-w-36 flex-1 rounded-md border border-field-edge bg-inset px-3 text-sm text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus"
+            className="h-10 min-w-36 flex-1 resize-none rounded-md border border-field-edge bg-inset px-3 py-2.5 text-sm/5 text-text outline-none placeholder:text-text-3 focus-visible:border-action focus-visible:shadow-focus"
           />
         )}
       </div>

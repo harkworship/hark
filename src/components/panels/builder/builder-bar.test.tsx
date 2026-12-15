@@ -23,9 +23,9 @@ vi.mock("@/lib/ai-deck/run", async (orig) => ({
 }))
 
 import { open } from "@tauri-apps/plugin-dialog"
-import { cloudLimit } from "@/lib/ai-deck/cloud"
 import { draft, useDraft } from "@/lib/ai-deck/draft"
 import { resetJobs, startJob, useJobStore } from "@/lib/ai-deck/run"
+import { libraryPictures } from "@/lib/media-move"
 import { useMediaStore } from "@/stores/media-store"
 import { BuilderBar } from "./builder-bar"
 import { Composer } from "./composer"
@@ -53,7 +53,7 @@ afterEach(() => {
 })
 
 const field = () =>
-  host.querySelector<HTMLInputElement>('input[aria-label="What\'s this presentation for?"]')!
+  host.querySelector<HTMLTextAreaElement>('textarea[aria-label="What\'s this presentation for?"]')!
 const btn = (name: string) =>
   [...document.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
@@ -107,6 +107,36 @@ describe("BuilderBar", () => {
     await act(async () => job.onSaved?.())
     expect(field().value).toBe("Next")
     expect(useDraft.getState().notes?.name).toBe("n.md")
+  })
+
+  it("builds once, from the words at Build, when they change while the photos are copied", async () => {
+    let copied!: (refs: (string | null)[]) => void
+    vi.mocked(libraryPictures).mockImplementationOnce(
+      () => new Promise((resolve) => (copied = resolve)),
+    )
+    draft.setPhotos([{ id: "a", src: "asset://a", path: "a.jpg", name: "a" }])
+    await act(async () => root.render(<BuilderBar />))
+    type(field(), "Easter")
+    await act(async () => btn("Build").click())
+    expect(btn("Building one presentation").disabled).toBe(true)
+
+    type(field(), "Easter morning")
+    pressEnter(field())
+    await settle()
+    await act(async () => copied(["deck-media/a.jpg"]))
+    await settle()
+
+    expect(startJob).toHaveBeenCalledTimes(1)
+    expect(startJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brief: "Easter",
+        pictures: [{ id: "Y1", src: "deck-media/a.jpg" }],
+      }),
+    )
+    const job = vi.mocked(startJob).mock.calls[0][0]
+    if (job.kind !== "builder") throw new Error("Expected a Builder job")
+    await act(async () => job.onSaved?.())
+    expect(field().value).toBe("Easter morning")
   })
 
   it("builds on Enter in the field, and not on an empty one", async () => {
@@ -285,7 +315,6 @@ describe("BuilderBar", () => {
 describe("BuilderBar without the service", () => {
   afterEach(() => {
     vi.restoreAllMocks()
-    cloudLimit.set(null)
   })
 
   it("says it needs the internet when offline, and can't build", async () => {
@@ -321,16 +350,6 @@ describe("BuilderBar without the service", () => {
     online.mockReturnValue(true)
     await act(async () => void window.dispatchEvent(new Event("online")))
     expect(field()).toBeTruthy()
-  })
-
-  it("shows the limit in the field's place", async () => {
-    cloudLimit.set("Monthly limit reached. Back on Dec 1.")
-    draft.setBrief("Easter welcome")
-    await act(async () => root.render(<BuilderBar />))
-    expect(host.querySelector('[role="status"]')!.textContent).toBe(
-      "Monthly limit reached. Back on Dec 1.",
-    )
-    expect(btn("Build").disabled).toBe(true)
   })
 })
 

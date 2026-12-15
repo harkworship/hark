@@ -127,7 +127,6 @@ pub fn run() {
             commands::whisper_model::delete_whisper_model,
             commands::whisper_model::check_whisper_speed,
             commands::notes::summarize_transcript,
-            commands::claude::claude_available,
             commands::claude::claude_design,
             commands::claude::claude_cancel,
             commands::claude::stash_notes,
