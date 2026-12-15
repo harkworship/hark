@@ -1407,7 +1407,16 @@ function finish(e: Ended) {
     return
   }
   if (e.grace || e.retry !== null || sermonState.inFlight === e.generation) {
-    if (!e.grace && summariesOn() && isSignedIn()) startWriting(e)
+    if (e.grace) return
+    // Hark Cloud is already out of reach: no Writing card, the draft at once.
+    // A reply that still gets through updates it, as after the 2 minutes.
+    if (outOfReach()) {
+      e.gaveUp = true
+      cancelRetry(e)
+      offer(e)
+      return
+    }
+    if (summariesOn() && isSignedIn()) startWriting(e)
     return
   }
   if (rewriteEnd(e)) return

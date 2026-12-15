@@ -165,12 +165,13 @@ pub fn summary_folder_exists(path: String) -> bool {
     !path.is_empty() && std::path::Path::new(&path).is_dir()
 }
 
-/// A file name that stays inside the folder: no separators, no dots-only name.
+/// A summary file name that stays inside the folder: a `.md` name with no
+/// separators, drive letters or characters Windows refuses.
 fn plain_file_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && !name.contains(['/', '\\', '\0'])
+    name.len() > 3
+        && std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', '\0', ':', '<', '>', '"', '|', '?', '*'])
 }
 
 /// Write a sermon summary into the folder Settings holds, so the window needs
@@ -179,22 +180,31 @@ fn plain_file_name(name: &str) -> bool {
 /// Returns the path it wrote.
 #[tauri::command]
 pub fn summary_write_file(
+    window: tauri::Window,
     folder: String,
     name: String,
     alt: String,
     text: String,
     overwrite: bool,
 ) -> Result<String, String> {
-    let dir = std::path::Path::new(&folder);
+    // Only the main window saves summaries; the output windows never write files.
+    if window.label() != "main" {
+        return Err("Only the main window saves summaries.".into());
+    }
+    write_summary(&folder, &name, &alt, &text, overwrite)
+}
+
+fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: bool) -> Result<String, String> {
+    let dir = std::path::Path::new(folder);
     if !dir.is_dir() {
         return Err("The folder is not there.".into());
     }
-    if !plain_file_name(&name) || !plain_file_name(&alt) {
+    if !plain_file_name(name) || !plain_file_name(alt) {
         return Err("The file name is not valid.".into());
     }
-    let mut path = dir.join(&name);
+    let mut path = dir.join(name);
     if !overwrite && path.exists() {
-        path = dir.join(&alt);
+        path = dir.join(alt);
     }
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
@@ -225,6 +235,10 @@ mod summary_file_tests {
         assert!(!plain_file_name("a\\b.md"));
         assert!(!plain_file_name(".."));
         assert!(!plain_file_name(""));
+        assert!(!plain_file_name(".bashrc"));
+        assert!(!plain_file_name("start.bat"));
+        assert!(!plain_file_name("C:evil.md"));
+        assert!(!plain_file_name(".md"));
     }
 
     #[test]
@@ -232,9 +246,9 @@ mod summary_file_tests {
         let dir = std::env::temp_dir().join(format!("hark-summary-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let folder = dir.to_string_lossy().into_owned();
-        let first = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "one".into(), false).unwrap();
-        let second = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "two".into(), false).unwrap();
-        let again = summary_write_file(folder.clone(), "a.md".into(), "b.md".into(), "three".into(), true).unwrap();
+        let first = write_summary(&folder, "a.md", "b.md", "one", false).unwrap();
+        let second = write_summary(&folder, "a.md", "b.md", "two", false).unwrap();
+        let again = write_summary(&folder, "a.md", "b.md", "three", true).unwrap();
         assert!(first.ends_with("a.md") && second.ends_with("b.md") && again.ends_with("a.md"));
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "three");
         std::fs::remove_dir_all(&dir).unwrap();

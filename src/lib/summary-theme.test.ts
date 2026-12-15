@@ -131,8 +131,12 @@ describe("summary theme choice", () => {
     const old = { ...notes, kind: undefined, master: { ...notes.master, summary: undefined } }
     expect(isPresentationTheme(old)).toBe(true)
     expect(isPresentationTheme({ ...notes, kind: "summary" })).toBe(true)
-    expect(
-      isPresentationTheme({ ...notes, master: { ...notes.master, summary: { title: 1 } } }),
-    ).toBe(false)
+    // A value this Hark doesn't know reads as off instead of losing the library.
+    const odd = { ...notes, master: { ...notes.master, summary: { title: "side", number: 1 } } }
+    expect(isPresentationTheme(odd)).toBe(true)
+    expect(rolesOf(odd.master as never)).toMatchObject({ title: "off", number: "off" })
+    expect(isPresentationTheme({ ...notes, master: { ...notes.master, summary: "top" } })).toBe(
+      false,
+    )
   })
 })

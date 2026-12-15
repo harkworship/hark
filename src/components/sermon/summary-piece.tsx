@@ -382,7 +382,7 @@ export function SummaryPiece() {
                 : "The summary needs a free Hark Cloud account. It is not updating."}
             </p>
             {sermon.cloud === "signedOut" && (
-              <Button size="xs" onClick={() => void signIn()}>
+              <Button size="xs" variant="outline" onClick={() => void signIn()}>
                 Sign in
               </Button>
             )}

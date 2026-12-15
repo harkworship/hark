@@ -99,13 +99,12 @@ export const isPresentationTheme = (x: unknown): boolean =>
   isMaster(x.master) &&
   isSummaryRoles((x.master as Record<string, unknown>).summary)
 
-/** The summary roles of a theme master. A theme saved before they existed has none. */
-const isSummaryRoles = (x: unknown): boolean =>
-  x === undefined ||
-  (isObject(x) &&
-    (x.title === "top" || x.title === "bottom" || x.title === "off") &&
-    (x.number === "with-title" || x.number === "big" || x.number === "off") &&
-    (x.caps === undefined || typeof x.caps === "boolean"))
+/**
+ * The summary roles of a theme master. A theme saved before they existed has
+ * none. Values this Hark doesn't know read as off (rolesOf), so they don't
+ * cost the whole library.
+ */
+const isSummaryRoles = (x: unknown): boolean => x === undefined || isObject(x)
 
 const isFiniteNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
 const isSize = (n: unknown) => isFiniteNumber(n) && (n as number) > 0

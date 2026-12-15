@@ -179,6 +179,21 @@ describe("the wait for the last rewrite", () => {
       useCloudStore.setState({ offline: false })
     }
   })
+
+  it("offers the draft at once when a rewrite is still out but Hark Cloud is out of reach", async () => {
+    cloud.hold = true
+    manyWords()
+    await vi.advanceTimersByTimeAsync(MIN)
+    expect(cloud.sent).toBe(1)
+    useCloudStore.setState({ offline: true })
+    try {
+      listening(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(notice()?.title).toBe("Sermon summary is a draft")
+    } finally {
+      useCloudStore.setState({ offline: false })
+    }
+  })
 })
 
 describe("saving into the summary folder", () => {
