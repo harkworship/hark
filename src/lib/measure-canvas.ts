@@ -165,19 +165,20 @@ const runsOver = new WeakMap<
 >()
 
 /**
- * Whether a hymn frame's words run past their box when `theme`, shaped for
- * the screen, draws them. A fixed word size can, once the screen turns
- * square. False for a title slide, anything that isn't a hymn, and where no
- * canvas exists.
+ * Whether a hymn's or passage's frame runs past its box when `theme`, shaped
+ * for the screen, draws it, even at the smallest size the words shrink to. A
+ * frame split for a much smaller theme or a wider screen can. False for a
+ * title slide and where no canvas exists.
  */
-export function songRunsOver(theme: BroadcastTheme, frame: VerseRenderData): boolean {
-  if (!frame.song || frame.song.kind === "title") return false
+export function frameRunsOver(theme: BroadcastTheme, frame: VerseRenderData): boolean {
+  if (frame.song?.kind === "title") return false
   const ctx = measuringCtx()
   if (!ctx) return false
   const fonts = fontGeneration()
   const hit = runsOver.get(frame)
   if (hit?.theme === theme && hit.fonts === fonts) return hit.runs
-  const runs = computeVerseLayoutMetrics(ctx, theme, frame).song?.fit?.overflow ?? false
+  const metrics = computeVerseLayoutMetrics(ctx, theme, frame)
+  const runs = (frame.song ? metrics.song?.fit?.overflow : metrics.verseOverflow) ?? false
   runsOver.set(frame, { theme, fonts, runs })
   return runs
 }

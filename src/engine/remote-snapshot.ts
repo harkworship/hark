@@ -1,4 +1,4 @@
-import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
+import { computeNextTarget, useStageStore, wordsOf } from "@/lib/stage-sync"
 import {
   currentProgramRevision,
   isHeld,
@@ -189,8 +189,6 @@ function onScreenFrame(b: BroadcastNow): Frame | null {
   return null
 }
 
-const joinSegments = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
-
 function slideText(slide: Slide): string {
   return slide.elements.flatMap((e) => (e.type === "text" && e.text ? [e.text] : [])).join("   ")
 }
@@ -229,7 +227,7 @@ function itemOf(f: Frame, sched: ScheduleItem | null, index: number): RemoteItem
     const song = f.verse.song
     kind = song ? (song.number !== null ? "hymn" : "song") : "verse"
     title = song ? song.title : f.verse.reference
-    text = orNull(joinSegments(f.verse.segments))
+    text = orNull(wordsOf(f.verse))
   } else {
     return null
   }
@@ -273,7 +271,7 @@ function nextItem(): RemoteItem | null {
   const t = computeNextTarget()
   if (!t?.reached) return null
   const kind = kindOf(t.item)
-  const text = t.slide.slide ? slideText(t.slide.slide) : joinSegments(t.slide.render.segments)
+  const text = t.slide.slide ? slideText(t.slide.slide) : wordsOf(t.slide.render)
   return {
     kind,
     title: trim(titleOf(t.item)),

@@ -10,6 +10,8 @@ import type { Verse } from "@/types"
  */
 const loaded = new Map<string, Verse[]>()
 const requests = new Map<string, Promise<Verse[]>>()
+/** Chapters whose last request failed, until one succeeds. */
+const failed = new Set<string>()
 const listeners = new Set<() => void>()
 const KEEP = 12
 
@@ -32,6 +34,14 @@ export function cachedChapter(
   return verses
 }
 
+/**
+ * Whether the last request for a chapter failed. Only an explicit load tries
+ * again, so a reader that only peeks doesn't ask the database over and over.
+ */
+export function chapterFailed(translationId: number, bookNumber: number, chapter: number): boolean {
+  return failed.has(keyOf(translationId, bookNumber, chapter))
+}
+
 /** Load a chapter. Calls for the same chapter share one request. */
 export function fetchChapter(
   translationId: number,
@@ -48,15 +58,21 @@ export function fetchChapter(
       if (!Array.isArray(verses)) throw new Error("Chapter response wasn't a list of verses")
       loaded.set(key, verses)
       if (loaded.size > KEEP) loaded.delete(loaded.keys().next().value!)
+      failed.delete(key)
       for (const fn of listeners) fn()
       return verses
+    })
+    .catch((err: unknown) => {
+      failed.add(key)
+      for (const fn of listeners) fn()
+      throw err
     })
     .finally(() => requests.delete(key))
   requests.set(key, request)
   return request
 }
 
-/** Hear when a chapter finishes loading. */
+/** Hear when a chapter finishes loading, or fails to. */
 export function onChapterLoaded(fn: () => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
@@ -66,4 +82,5 @@ export function onChapterLoaded(fn: () => void): () => void {
 export function forgetChapters(): void {
   loaded.clear()
   requests.clear()
+  failed.clear()
 }

@@ -71,6 +71,8 @@ export interface VerseLayoutMetrics {
   verseRect: VerseLayoutRect | null
   /** The size the verse draws at, in render pixels, after shrinking to fit. */
   verseFontSize?: number
+  /** Set on a passage whose words run past their box even at the smallest size. */
+  verseOverflow?: boolean
   /** Set on a hymn slide. */
   song?: SongMetrics
 }
@@ -1038,7 +1040,8 @@ function calculateScaledFontSize(
 
   let low = minFontSize
   let high = originalFontSize
-  let bestFit = originalFontSize
+  // When nothing fits, the smallest size runs over least.
+  let bestFit = minFontSize
 
   while (low <= high) {
     const mid = Math.floor((low + high) / 2)
@@ -1439,7 +1442,16 @@ export function computeVerseLayoutMetrics(
     )
   }
 
-  return { scaledTheme, textAreaRect, textRect, referenceRect, verseRect, verseFontSize }
+  const verseOverflow = verseHeight > room + 0.5
+  return {
+    scaledTheme,
+    textAreaRect,
+    textRect,
+    referenceRect,
+    verseRect,
+    verseFontSize,
+    verseOverflow,
+  }
 }
 
 export function renderVerse(
@@ -1721,9 +1733,13 @@ function fitSongWords(
   let fit: SongFit
   if (design.autoFit) fit = fitFontSize(want, SONG_MIN_PT, fits)
   else {
-    // A fixed size still gives way to a word too wide to draw whole.
+    // A fixed size still gives way to a word too wide to draw whole, and to
+    // words too tall for the box that no further slide could take, such as
+    // one line in a lower third at a big Word size.
     const size = acrossSize(want)
-    fit = { layout: want, size, overflow: !fits(size) }
+    fit = fits(size)
+      ? { layout: want, size, overflow: false }
+      : { ...fitFontSize(size, SONG_MIN_PT, fits), layout: want }
   }
   return { ...placed, fit }
 }

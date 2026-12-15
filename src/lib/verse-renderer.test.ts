@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
-import { songDesignOf } from "./song-style"
+import { SONG_MIN_PT, songDesignOf } from "./song-style"
 import { combineColumnHeights, computeVerseLayoutMetrics, renderVerse } from "./verse-renderer"
 
 // `combineColumnHeights` is the canvas-free part of verse-height measurement.
@@ -213,7 +213,7 @@ describe("part of a long verse", () => {
     }
   })
 
-  it("says when a fixed-size hymn runs past the bottom of a square screen", () => {
+  it("shrinks a fixed-size hymn that runs past the bottom of a square screen", () => {
     const ctx = measuringContext()
     const base = structuredClone(BUILTIN_THEMES[1])
     const theme = {
@@ -221,17 +221,37 @@ describe("part of a long verse", () => {
       verseText: { ...base.verseText, fontSize: 68 },
       song: { ...songDesignOf(base), autoFit: false },
     }
-    // Seven lines that each fit across a wide screen and wrap on a square one.
+    // Lines that each fit across a wide screen and wrap on a square one.
     const line = "Amazing grace how sweet the sound"
-    const verse = {
+    const verse = (lines: number) => ({
       reference: "Hymn 1",
-      segments: [{ text: Array.from({ length: 7 }, () => line).join("\n") }],
+      segments: [{ text: Array.from({ length: lines }, () => line).join("\n") }],
       song: { kind: "verse", label: "Verse 1", title: "Sing", number: 1 },
-    }
-    const on = (width: number, height: number) =>
-      computeVerseLayoutMetrics(ctx, adaptThemeToScreen(theme, { width, height }), verse).song!.fit!
-        .overflow
-    expect(on(1920, 1080)).toBe(false)
-    expect(on(1080, 1080)).toBe(true)
+    })
+    const on = (width: number, height: number, lines = 7) =>
+      computeVerseLayoutMetrics(ctx, adaptThemeToScreen(theme, { width, height }), verse(lines))
+        .song!.fit!
+    const wide = on(1920, 1080)
+    expect(wide.overflow).toBe(false)
+    expect(wide.size).toBe(wide.layout)
+    // Square: the seven lines draw smaller rather than run off the screen.
+    const square = on(1080, 1080)
+    expect(square.overflow).toBe(false)
+    expect(square.size).toBeLessThan(square.layout)
+    expect(square.size).toBeGreaterThanOrEqual(SONG_MIN_PT)
+    // Too many for even the smallest size: it says so.
+    const long = on(1080, 1080, 60)
+    expect(long.overflow).toBe(true)
+    expect(long.size).toBe(SONG_MIN_PT)
+  })
+
+  it("draws a passage too long for its box at its smallest size, not its full one", () => {
+    const words = Array.from({ length: 4000 }, () => "word").join(" ")
+    const verse = { reference: "Esther 8:9", segments: [{ text: words }] }
+    const metrics = computeVerseLayoutMetrics(measuringContext(), theme, verse)
+    expect(metrics.verseOverflow).toBe(true)
+    expect(metrics.verseFontSize).toBeLessThan(size / 2)
+    const short = { reference: "John 11:35", segments: [{ text: "Jesus wept." }] }
+    expect(computeVerseLayoutMetrics(measuringContext(), theme, short).verseOverflow).toBe(false)
   })
 })

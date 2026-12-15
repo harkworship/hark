@@ -18,8 +18,10 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 // size at 150% or more, or a wider font that loaded late, holds one line a
 // slide in each language, and a wide screen holds any section, so the auto
 // split shows.
-const { fonts } = vi.hoisted(() => ({
+const { fonts, cut } = vi.hoisted(() => ({
   fonts: { generation: 0, wide: false, loaded: new Set<() => void>() },
+  // Frames a test says run off the bottom of the screen.
+  cut: new Set<unknown>(),
 }))
 vi.mock("@/lib/measure-canvas", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/measure-canvas")>()),
@@ -38,10 +40,11 @@ vi.mock("@/lib/measure-canvas", async (importOriginal) => ({
         (block) => block.flatMap((g) => g.text.split("\n")).length <= 1,
       ),
   // With Auto-fit off, two lines run off the bottom of a square screen.
-  songRunsOver: (theme: BroadcastTheme, frame: VerseRenderData) =>
-    theme.song?.autoFit === false &&
-    theme.resolution.width < theme.resolution.height * 1.5 &&
-    frame.segments.flatMap((g) => g.text.split("\n")).length > 1,
+  frameRunsOver: (theme: BroadcastTheme, frame: VerseRenderData) =>
+    cut.has(frame) ||
+    (theme.song?.autoFit === false &&
+      theme.resolution.width < theme.resolution.height * 1.5 &&
+      frame.segments.flatMap((g) => g.text.split("\n")).length > 1),
 }))
 
 /** A wider web font finishes loading, as `document.fonts` would tell Hark. */
@@ -66,7 +69,8 @@ import { useBroadcastStore } from "./broadcast-store"
 import { useBibleStore } from "./bible-store"
 import { usePresentationStore } from "./presentation-store"
 import { island, SETTLE_MS } from "@/engine/island"
-import { computeNextTarget } from "@/lib/stage-sync"
+import { computeNext, computeNextTarget } from "@/lib/stage-sync"
+import { snapshot } from "@/engine/remote-snapshot"
 import { useSettingsStore } from "./settings-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useOutputStore } from "./output-store"
@@ -264,6 +268,32 @@ describe("schedule live flow", () => {
     }
   })
 
+  it("keeps Preview on a cued title when the title slide goes and comes back", () => {
+    const base = BUILTIN_THEMES[1]
+    const titled = { ...base, id: "song-titled", song: { ...songDesignOf(base), titleSlide: true } }
+    const plain = { ...titled, song: { ...titled.song, titleSlide: false } }
+    const before = useBroadcastStore.getState()
+    const cued = () => useBroadcastStore.getState().preview?.song
+    useBroadcastStore.setState({ themes: [titled], songThemeId: titled.id })
+    const stop = startSongFollow()
+    try {
+      scheduleActions.cueSong(SONG, 0)
+      expect(cued()?.kind).toBe("title")
+      // No title slide: Preview shows the first verse in its place.
+      useBroadcastStore.setState({ themes: [plain] })
+      expect(cued()?.label).toBe("Verse 1")
+      // The title slide is back, and so is the title the operator cued.
+      useBroadcastStore.setState({ themes: [titled] })
+      expect(cued()?.kind).toBe("title")
+      expect(useScheduleStore.getState().cuedIndex).toBe(0)
+      scheduleActions.commitLive()
+      expect(useBroadcastStore.getState().program?.song?.kind).toBe("title")
+    } finally {
+      stop()
+      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
+    }
+  })
+
   it("keeps a live and cued hymn's place when the main screen changes shape", () => {
     const base = BUILTIN_THEMES[1]
     const plain = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
@@ -377,6 +407,7 @@ describe("schedule live flow", () => {
     })
     afterEach(() => {
       stop()
+      cut.clear()
       fonts.wide = false
       useSettingsStore.setState({ wordSize: 100 })
       useOutputStore.setState({ monitor: null })
@@ -426,23 +457,25 @@ describe("schedule live flow", () => {
       expect(words()).toEqual(["ref a\nref b"])
     })
 
+    // Two lines against five in the other language.
+    const short: Song = {
+      ...SONG,
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "one\ntwo" }],
+    }
+    const twi: Song = {
+      ...SIBLING,
+      sections: [
+        {
+          position: 0,
+          label: "Verse 1",
+          kind: "verse",
+          text: "twi a\ntwi b\ntwi c\ntwi d\ntwi e",
+        },
+      ],
+    }
+
     it("airs a line of either language the room hasn't seen when a two-language hymn splits again", () => {
-      // Two lines against five in the other language, three lines a slide.
-      const short: Song = {
-        ...SONG,
-        sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "one\ntwo" }],
-      }
-      const twi: Song = {
-        ...SIBLING,
-        sections: [
-          {
-            position: 0,
-            label: "Verse 1",
-            kind: "verse",
-            text: "twi a\ntwi b\ntwi c\ntwi d\ntwi e",
-          },
-        ],
-      }
+      // Three lines a slide.
       useBroadcastStore.setState({
         themes: [{ ...plain, song: { ...plain.song, linesPerSlide: 3 } }],
       })
@@ -461,6 +494,19 @@ describe("schedule live flow", () => {
       expect(twiWords()).toEqual(["twi b"])
     })
 
+    it("gives the stage and phones the words of a part in the second language alone", () => {
+      // One line a slide: the last three parts hold only Twi.
+      useSettingsStore.setState({ wordSize: 200 })
+      scheduleActions.cueSong(short, 0, { displayMode: "both", sibling: twi })
+      scheduleActions.commitLive()
+      scheduleActions.liveAdvance(1)
+      expect(words()).toEqual(["two"])
+      expect(computeNext()?.text).toBe("twi c")
+      expect(snapshot().next?.text).toBe("twi c")
+      scheduleActions.liveAdvance(1)
+      expect(snapshot().live?.text).toBe("twi c")
+    })
+
     it("goes on from the top of a fixed-size hymn the square screen cuts off", () => {
       useBroadcastStore.setState({
         themes: [{ ...plain, song: { ...plain.song, autoFit: false } }],
@@ -469,12 +515,32 @@ describe("schedule live flow", () => {
       scheduleActions.commitLive()
       expect(words()).toEqual(["line a\nline b"])
 
-      // Square: the verse on screen runs off the bottom, so the room may not
-      // have seen line b. Next airs it rather than the refrain.
+      // Square: the verse on screen runs off the bottom, and no one knows how
+      // much of it the room saw. Next airs it again from its first line, then
+      // line b, rather than the refrain.
       screen(1080, 1080)
-      expect(computeNextTarget()?.slide.render.segments.map((x) => x.text)).toEqual(["line b"])
+      expect(computeNextTarget()?.slide.render.segments.map((x) => x.text)).toEqual(["line a"])
+      scheduleActions.liveAdvance(1)
+      expect(words()).toEqual(["line a"])
       scheduleActions.liveAdvance(1)
       expect(words()).toEqual(["line b"])
+    })
+
+    it("airs a cut-off line again when it now shares a slide with the next line", () => {
+      useSettingsStore.setState({ wordSize: 200 })
+      screen(1080, 1080)
+      scheduleActions.cueSong(SONG, 0)
+      scheduleActions.commitLive()
+      expect(words()).toEqual(["line a"])
+      // Even that one line runs off the bottom of the screen.
+      cut.add(bs().program)
+
+      // 100% on a wide screen: the verse is one slide again. The room saw
+      // part of line a and none of line b, so Next airs the whole verse.
+      useSettingsStore.setState({ wordSize: 100 })
+      screen(1920, 1080)
+      scheduleActions.liveAdvance(1)
+      expect(words()).toEqual(["line a\nline b"])
     })
 
     it("goes on from the same line when Word size goes down and back up", () => {
@@ -697,6 +763,20 @@ describe("on air", () => {
       .getState()
       .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" })
     expect(liveOnAir()).toBe(false)
+  })
+
+  it("names no part of the hymn under a countdown, since Next leaves the countdown up", () => {
+    const hymn = useScheduleStore.getState().liveItem
+    useBroadcastStore.getState().toggleBlack()
+    // Blank holds the hymn, and Next goes on with it once it is back.
+    expect(computeNextTarget()).toMatchObject({ item: { id: hymn?.id }, reached: true })
+    useBroadcastStore.getState().toggleBlack()
+
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "black" })
+    expect(computeNextTarget()?.reached ?? false).toBe(false)
+    expect(snapshot().next).toBeNull()
   })
 
   it("does not bring back a blacked song after another song was taken", () => {

@@ -6,6 +6,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, convertFileSrc: (p:
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn().mockResolvedValue({ get: vi.fn(), set: vi.fn(), save: vi.fn() }),
 }))
+// Frames a test says run off the bottom of the screen.
+const { cut } = vi.hoisted(() => ({ cut: new Set<unknown>() }))
+vi.mock("@/lib/measure-canvas", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/measure-canvas")>()),
+  frameRunsOver: (_theme: unknown, frame: unknown) => cut.has(frame),
+}))
 
 import { showHeardVerse } from "@/engine/heard-today"
 import { SETTLE_MS } from "@/engine/island"
@@ -102,6 +108,7 @@ function deferChapter() {
 }
 
 beforeEach(() => {
+  cut.clear()
   invokeMock.mockReset()
   invokeMock.mockResolvedValue(undefined)
   forgetChapters()
@@ -394,6 +401,30 @@ describe("a passage the theme split differently since it went up", () => {
 
     scheduleActions.liveAdvance(-1)
     expect(programWords()).toHaveLength(5)
+  })
+
+  it("airs a verse cut off at the bottom again from its first page, not the next verse", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "get_chapter" ? CHAPTER : undefined),
+    )
+    const long = verse(2, Array.from({ length: 24 }, (_, i) => `word${i}`).join(" "))
+    scheduleActions.cueVerse(long, "John 3:2")
+    scheduleActions.commitLive()
+    const live = useScheduleStore.getState().liveItem!
+    expect(slidesForItem(live, SMALL)).toHaveLength(1)
+    // A theme with bigger words: the verse runs off the bottom of the screen
+    // until it is split into pages, so the room saw only its top.
+    cut.add(useBroadcastStore.getState().program)
+    useBroadcastStore.setState({ scriptureThemeId: BIG.id })
+    const pages = slidesForItem(live, BIG)
+    expect(pages.length).toBeGreaterThan(1)
+
+    scheduleActions.liveAdvance(1)
+    await flush()
+    expect(useBroadcastStore.getState().program).toEqual(pages[0].render)
+    scheduleActions.liveAdvance(1)
+    await flush()
+    expect(useBroadcastStore.getState().program).toEqual(pages[1].render)
   })
 
   it("airs the first verse after the page on screen when Next is pressed", () => {

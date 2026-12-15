@@ -5,7 +5,9 @@ import {
   itemSlides,
   liveStepTarget,
   neighborWithSlides,
+  liveSteps,
   nextChapterVerse,
+  rowOf,
   useScheduleStore,
 } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -49,6 +51,15 @@ export interface StageData {
 
 const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
 
+/**
+ * The words a frame shows, for the stage and phones. A part of a two-language
+ * hymn can hold only the second language.
+ */
+export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">): string {
+  const words = textOf(render.segments)
+  return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
+}
+
 /** The slide Next would put on screen, with the item it belongs to and its place in it. */
 export interface NextTarget {
   item: ScheduleItem
@@ -61,23 +72,28 @@ export interface NextTarget {
 /** The slide Next puts up after the live one. That is the next slide in the
  *  live item, worked out the way Next does it, or the first page of a single
  *  verse's next verse, or else the first slide of the next schedule item.
- *  Null while a verse's chapter loads, since Next reads on through it then. */
+ *  Null while a verse's chapter loads, since Next reads on through it then.
+ *  Under a countdown, or once the screen is cleared, Next does nothing, so
+ *  only the next schedule item is named. */
 export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
   if (!s.liveItem) return null
-  const live = currentItem(s.liveItem)
-  const slides = itemSlides(s.liveItem)
-  const index = liveStepTarget(slides, 1)
-  const within = index >= 0 ? slides[index] : undefined
-  if (within) return { item: live, index, slide: within, reached: true }
+  if (liveSteps()) {
+    const live = currentItem(s.liveItem)
+    const slides = itemSlides(s.liveItem)
+    const index = liveStepTarget(slides, 1)
+    const within = index >= 0 ? slides[index] : undefined
+    if (within) return { item: live, index, slide: within, reached: true }
 
-  const verse = nextChapterVerse(s.liveItem)
-  if (verse === undefined) return null
-  const page = verse && itemSlides(verse)[0]
-  if (verse && page) return { item: verse, index: 0, slide: page, reached: true }
+    const verse = nextChapterVerse(s.liveItem)
+    if (verse === undefined) return null
+    const page = verse && itemSlides(verse)[0]
+    if (verse && page) return { item: verse, index: 0, slide: page, reached: true }
+  }
 
-  // Next skips a deck with every slide hidden, so the stage does too.
-  const idx = s.items.findIndex((i) => i.id === s.liveItem?.id)
+  // Next skips a deck with every slide hidden, so the stage does too. A verse
+  // stepped to from a row goes on to the row after it.
+  const idx = rowOf(s.items, s.liveItem)
   const neighbor = idx >= 0 ? neighborWithSlides(s.items, idx, 1) : null
   const first = neighbor?.slides[0]
   return neighbor && first ? { item: neighbor.item, index: 0, slide: first, reached: false } : null
@@ -85,7 +101,7 @@ export function computeNextTarget(): NextTarget | null {
 
 export function computeNext(): StageNext | null {
   const next = computeNextTarget()
-  return next ? { label: next.slide.label, text: textOf(next.slide.render.segments) } : null
+  return next ? { label: next.slide.label, text: wordsOf(next.slide.render) } : null
 }
 
 let started = false
@@ -184,7 +200,7 @@ export function currentOf(p: LivePayload | null, now: number): StageCurrent {
   if (p.verse) {
     return {
       label: p.verse.reference,
-      text: p.verse.segments.map((s) => s.text).join(" "),
+      text: wordsOf(p.verse),
     }
   }
   return { label: "", text: "" }
