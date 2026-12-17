@@ -10,6 +10,7 @@ members = [
     "crates/notes",
     "crates/claude",
     "crates/decks",
+    "crates/pptx",
 ]
 resolver = "2"
 
@@ -67,6 +68,7 @@ hark-api = { path = "crates/api" }
 hark-notes = { path = "crates/notes" }
 hark-claude = { path = "crates/claude" }
 hark-decks = { path = "crates/decks" }
+hark-pptx = { path = "crates/pptx" }
 crossbeam-channel = "0.5"
 dotenvy = "0.15"
 base64 = "0.22"

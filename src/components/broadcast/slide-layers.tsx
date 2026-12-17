@@ -14,6 +14,8 @@ export function slideLayers(
   slide: Slide,
   transition: TransitionSpec,
   buildStep: number,
+  /** `playAudio` plays the slide's sound. Only the main screen asks for it. */
+  opts: { playAudio?: boolean } = {},
 ): { background: ReactNode; foreground: ReactNode } {
   return {
     background: (
@@ -28,6 +30,7 @@ export function slideLayers(
         animateBuilds
         buildDelaySeconds={buildStartDelaySeconds(transition)}
         buildStep={buildStep}
+        playAudio={opts.playAudio}
       />
     ),
   }

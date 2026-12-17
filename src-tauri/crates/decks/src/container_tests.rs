@@ -453,3 +453,23 @@ fn a_video_named_by_path_and_by_asset_url_goes_in_once() {
     let media: Vec<_> = entry_names(&dest).into_iter().filter(|n| n.starts_with("media/")).collect();
     assert_eq!(media.len(), 1, "{media:?}");
 }
+
+#[test]
+fn a_slide_sound_travels_with_the_deck() {
+    let s = source();
+    let sound = sample_bytes(5, 6000);
+    let sound_ref = put_media(s.dir.path(), &sound, "mp3").unwrap();
+    let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+        { "type": "audio", "path": sound_ref, "autoplay": true }] }] });
+    let out = tempfile::tempdir().unwrap();
+    let dest = out.path().join("d.harkpres");
+    let report = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
+    assert_eq!(report.missing, 0);
+
+    let other = tempfile::tempdir().unwrap();
+    let got = import_path(other.path(), &dest).unwrap();
+    let deck: Value = serde_json::from_str(&got.deck).unwrap();
+    let path = deck["slides"][0]["elements"][0]["path"].as_str().unwrap();
+    assert!(path.starts_with("deck-media/") && path.ends_with(".mp3"), "{path}");
+    assert_eq!(fs::read(other.path().join(path)).unwrap(), sound);
+}

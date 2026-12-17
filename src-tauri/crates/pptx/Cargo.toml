@@ -1,0 +1,19 @@
+[package]
+name = "hark-pptx"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.36"
+rayon = "1.10"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+ttf-parser = "0.20"
+png = { version = "0.17", default-features = false }
+base64 = "0.22"

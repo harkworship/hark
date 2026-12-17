@@ -29,10 +29,12 @@ const INDEX_FILE: &str = "index.json";
 pub(crate) const IMAGE_EXTS: [&str; 10] =
     ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "avif", "svg"];
 pub(crate) const VIDEO_EXTS: [&str; 6] = ["mp4", "webm", "mov", "m4v", "mkv", "ogv"];
+/// Slide sounds from a converted `PowerPoint` file.
+pub(crate) const AUDIO_EXTS: [&str; 9] = ["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac", "wma"];
 
-/// True for the picture and video types a deck may carry.
+/// True for the picture, video and sound types a deck may carry.
 pub(crate) fn is_media_ext(ext: &str) -> bool {
-    IMAGE_EXTS.contains(&ext) || VIDEO_EXTS.contains(&ext)
+    IMAGE_EXTS.contains(&ext) || VIDEO_EXTS.contains(&ext) || AUDIO_EXTS.contains(&ext)
 }
 pub(crate) const FONT_EXTS: [&str; 3] = ["ttf", "otf", "ttc"];
 

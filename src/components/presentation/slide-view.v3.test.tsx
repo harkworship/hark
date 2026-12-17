@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(undefined)),
+  convertFileSrc: (p: string) => p,
+}))
+
+import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
+import type { Slide } from "@/types/presentation"
+import { SlideView } from "./slide-view"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+
+beforeAll(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+})
+
+let root: Root | null = null
+let host: HTMLElement | null = null
+
+afterEach(() => {
+  act(() => root?.unmount())
+  host?.remove()
+  root = null
+  host = null
+})
+
+function draw(slide: Slide, props: { playAudio?: boolean } = {}) {
+  host = document.createElement("div")
+  document.body.append(host)
+  root = createRoot(host)
+  act(() => root!.render(<SlideView slide={slide} {...props} />))
+  return host
+}
+
+describe("SlideView with version 3 elements", () => {
+  it.each(FIXTURE_DECK.slides.map((s) => [s.id, s] as const))(
+    "draws %s without throwing",
+    (_id, slide) => {
+      const el = draw(slide)
+      expect(el.childElementCount).toBeGreaterThan(0)
+    },
+  )
+
+  it("marks the text flow node for text, shape text and table cells", () => {
+    const text = draw({ ...FIXTURE_DECK.slides[0] })
+    expect(text.querySelectorAll("[data-text-flow]").length).toBeGreaterThanOrEqual(3)
+    act(() => root?.unmount())
+    host?.remove()
+    const shape = draw(FIXTURE_DECK.slides[1])
+    expect(shape.querySelectorAll("[data-text-flow]").length).toBe(1)
+    act(() => root?.unmount())
+    host?.remove()
+    const table = draw(FIXTURE_DECK.slides[2])
+    expect(table.querySelectorAll("[data-text-flow]").length).toBe(11)
+  })
+
+  it("skips the cell a span covers", () => {
+    const el = draw(FIXTURE_DECK.slides[2])
+    expect(el.textContent).toContain("Header spanning two")
+    expect(el.textContent).toContain("Third")
+  })
+
+  it("draws one svg per chart once the chart code loads", async () => {
+    const el = draw(FIXTURE_DECK.slides[3])
+    await vi.waitFor(() => expect(el.querySelector("svg")).toBeTruthy())
+    expect(el.querySelectorAll("svg").length).toBeGreaterThanOrEqual(FIXTURE_ELEMENTS.charts.length)
+  })
+
+  it("plays audio only when asked and shows the speaker only when visible", () => {
+    const slide: Slide = { ...FIXTURE_DECK.slides[4] }
+    const quiet = draw(slide)
+    expect(quiet.querySelectorAll("audio").length).toBe(0)
+    act(() => root?.unmount())
+    host?.remove()
+    const loud = draw(slide, { playAudio: true })
+    expect(loud.querySelectorAll("audio").length).toBe(2)
+    expect(loud.querySelectorAll("[data-audio-icon]").length).toBe(1)
+  })
+
+  it("mirrors a picture fill that asks for it", () => {
+    const shape = (id: string, flip: { flipX?: boolean; flipY?: boolean }) => ({
+      ...{ id, x: 0, y: 0, w: 200, h: 100, rotation: 0, opacity: 1, zIndex: 1 },
+      type: "shape" as const,
+      shape: "rect" as const,
+      fill: "#00000000",
+      stroke: "#000000",
+      strokeWidth: 0,
+      radius: 0,
+      imageFill: { src: "media/a.png", fit: "stretch" as const, ...flip },
+    })
+    const el = draw({
+      id: "flip",
+      background: { type: "solid", color: "#000000", gradient: null, image: null },
+      elements: [shape("x", { flipX: true }), shape("y", { flipY: true }), shape("n", {})],
+    } as Slide)
+    const images = [...el.querySelectorAll("image")]
+    expect(images.map((i) => i.getAttribute("transform"))).toEqual([
+      "translate(200 0) scale(-1 1)",
+      "translate(0 100) scale(1 -1)",
+      null,
+    ])
+  })
+
+  it("draws a line whose box has no width or no height", () => {
+    const base = { rotation: 0, opacity: 1, type: "shape", shape: "path", fill: "transparent" }
+    const el = draw({
+      ...FIXTURE_DECK.slides[0],
+      elements: [
+        { ...base, id: "v", x: 50, y: 40, w: 0, h: 600, zIndex: 1, path: "M 0 0 L 0 600" },
+        { ...base, id: "h", x: 50, y: 40, w: 600, h: 0, zIndex: 2, path: "M 0 0 L 600 0" },
+      ].map((e) => ({ ...e, stroke: "#ffffff", strokeWidth: 6 })),
+    } as Slide)
+    const [v, h] = [...el.querySelectorAll("svg")]
+    // A percentage of a 0 px box is nothing, and the stroke goes with it.
+    expect(v.getAttribute("width")).toBe("1")
+    expect(v.getAttribute("height")).toBe("100%")
+    expect(h.getAttribute("width")).toBe("100%")
+    expect(h.getAttribute("height")).toBe("1")
+  })
+
+  it("sizes a paragraph's line by its own text when the converter says so", () => {
+    const el = draw({
+      ...FIXTURE_DECK.slides[0],
+      elements: [
+        {
+          ...{ id: "t", x: 0, y: 0, w: 900, h: 400, rotation: 0, opacity: 1, zIndex: 1 },
+          type: "text",
+          text: "Big\n\nSmall",
+          fontFamily: "Arial",
+          fontSize: 128,
+          fontWeight: 400,
+          color: "#ffffff",
+          italic: false,
+          underline: false,
+          align: "left",
+          vAlign: "top",
+          lineHeight: 1.2,
+          letterSpacing: 0,
+          paragraphs: [
+            { runs: [{ text: "Big" }] },
+            { runs: [{ text: "", fontSize: 53 }], fontSize: 53 },
+            { runs: [{ text: "Small", fontSize: 88 }], fontSize: 88 },
+          ],
+        },
+      ],
+    } as Slide)
+    const flow = el.querySelector<HTMLElement>("[data-text-flow]")!
+    const [big, gap, small] = [...flow.children] as HTMLElement[]
+    expect(flow.style.fontSize).toBe("128px")
+    expect(big.style.fontSize).toBe("")
+    expect(gap.style.fontSize).toBe("53px")
+    expect(small.style.fontSize).toBe("88px")
+  })
+
+  it("draws a deck saved before the converter as it did", () => {
+    // The shape older Hark saved: italic and underline always set, lists by name.
+    const old = {
+      id: "old",
+      background: { type: "solid", color: "#102030", gradient: null, image: null },
+      elements: [
+        {
+          ...{ id: "t", x: 100, y: 100, w: 900, h: 400, rotation: 0, opacity: 1, zIndex: 1 },
+          type: "text",
+          text: "Point one\nPoint two",
+          fontFamily: "Arial",
+          fontSize: 48,
+          fontWeight: 700,
+          color: "#ffffff",
+          italic: true,
+          underline: false,
+          align: "left",
+          vAlign: "middle",
+          lineHeight: 1.3,
+          letterSpacing: 1,
+          paragraphs: [
+            {
+              runs: [{ text: "Point " }, { text: "one", italic: false, underline: true }],
+              list: "bullet",
+            },
+            { runs: [{ text: "Point two" }], list: "number" },
+          ],
+        },
+        {
+          ...{ id: "s", x: 1000, y: 100, w: 400, h: 300, rotation: 0, opacity: 1, zIndex: 2 },
+          type: "shape",
+          shape: "rect",
+          fill: "#38d6ff",
+          stroke: "#000000",
+          strokeWidth: 4,
+          radius: 12,
+        },
+      ],
+    } as Slide
+    const el = draw(old)
+    const flow = el.querySelector<HTMLElement>("[data-text-flow]")!
+    // No inset: the text sits flush in its box as before.
+    expect(flow.parentElement!.style.padding).toBe("")
+    expect(flow.style.fontStyle).toBe("italic")
+    expect(flow.style.fontFamily.startsWith('"Arial"')).toBe(true)
+    expect(el.textContent).toBe("•  Point one1. Point two")
+    const one = [...el.querySelectorAll<HTMLElement>("span")].find((n) => n.textContent === "one")!
+    expect(one.style.fontStyle).toBe("normal")
+    expect(one.style.textDecoration).toBe("underline")
+    const rect = el.querySelector("rect")!
+    expect(rect.getAttribute("rx")).toBe("12")
+    expect(rect.getAttribute("fill")).toBe("#38d6ff")
+  })
+})

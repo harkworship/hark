@@ -1,0 +1,252 @@
+//! A minimal XML DOM on top of quick-xml.
+
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::Reader;
+
+/// A parsed XML element. Names keep their namespace prefix as written, such as
+/// `"p:sp"` or `"a:off"`. PowerPoint always uses the standard `p:`, `a:` and
+/// `r:` prefixes, so matching the prefixed name is simpler than resolving URIs.
+#[derive(Clone, Default)]
+pub(crate) struct XmlNode {
+    pub(crate) name: String,
+    pub(crate) attrs: Vec<(String, String)>,
+    pub(crate) children: Vec<XmlNode>,
+    pub(crate) text: String,
+}
+
+impl XmlNode {
+    pub(crate) fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub(crate) fn child(&self, name: &str) -> Option<&XmlNode> {
+        self.children.iter().find(|c| c.name == name)
+    }
+
+    pub(crate) fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a XmlNode> {
+        self.children.iter().filter(move |c| c.name == name)
+    }
+
+    pub(crate) fn attr_f(&self, name: &str) -> Option<f64> {
+        self.attr(name).and_then(|v| v.trim().parse().ok())
+    }
+
+    /// An OOXML boolean: "1", "true" or "on".
+    pub(crate) fn attr_bool(&self, name: &str) -> Option<bool> {
+        self.attr(name)
+            .map(|v| v == "1" || v == "true" || v == "on")
+    }
+
+    /// Follow a chain of child names.
+    pub(crate) fn path(&self, names: &[&str]) -> Option<&XmlNode> {
+        let mut cur = self;
+        for n in names {
+            cur = cur.child(n)?;
+        }
+        Some(cur)
+    }
+
+    pub(crate) fn find_all<'a>(&'a self, name: &str, out: &mut Vec<&'a XmlNode>) {
+        for c in &self.children {
+            if c.name == name {
+                out.push(c);
+            }
+            c.find_all(name, out);
+        }
+    }
+
+    pub(crate) fn descendant(&self, name: &str) -> Option<&XmlNode> {
+        for c in &self.children {
+            if c.name == name {
+                return Some(c);
+            }
+            if let Some(d) = c.descendant(name) {
+                return Some(d);
+            }
+        }
+        None
+    }
+}
+
+fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
+    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+    let mut attrs = Vec::new();
+    for a in e.attributes() {
+        let a = a.map_err(|err| err.to_string())?;
+        let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+        let val = a
+            .unescape_value()
+            .map_err(|err| err.to_string())?
+            .into_owned();
+        attrs.push((key, val));
+    }
+    Ok(XmlNode {
+        name,
+        attrs,
+        children: Vec::new(),
+        text: String::new(),
+    })
+}
+
+fn canonical_prefix(uri: &str) -> Option<&'static str> {
+    Some(match uri {
+        "http://schemas.openxmlformats.org/presentationml/2006/main" => "p",
+        "http://schemas.openxmlformats.org/drawingml/2006/main" => "a",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships" => "r",
+        "http://schemas.openxmlformats.org/drawingml/2006/chart" => "c",
+        "http://schemas.openxmlformats.org/drawingml/2006/diagram" => "dgm",
+        "http://schemas.microsoft.com/office/drawing/2008/diagram" => "dsp",
+        "http://schemas.openxmlformats.org/markup-compatibility/2006" => "mc",
+        "http://schemas.microsoft.com/office/powerpoint/2010/main" => "p14",
+        "http://schemas.microsoft.com/office/powerpoint/2015/09/main" => "p159",
+        "http://schemas.microsoft.com/office/drawing/2010/main" => "a14",
+        "http://schemas.microsoft.com/office/drawing/2014/chartex" => "cx",
+        "http://purl.org/dc/elements/1.1/" => "dc",
+        "http://schemas.openxmlformats.org/package/2006/relationships" => "",
+        // Strict OOXML uses other URIs for the same parts.
+        "http://purl.oclc.org/ooxml/presentationml/main" => "p",
+        "http://purl.oclc.org/ooxml/drawingml/main" => "a",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships" => "r",
+        "http://purl.oclc.org/ooxml/drawingml/chart" => "c",
+        "http://purl.oclc.org/ooxml/drawingml/diagram" => "dgm",
+        _ => return None,
+    })
+}
+
+/// Files from other tools sometimes use `ns0:` and the like. Names are rewritten to the usual
+/// prefixes by namespace so the rest of the converter can match on `p:sp` and `a:t`.
+fn remap_names(node: &mut XmlNode, decl: &mut Vec<(String, String)>) -> usize {
+    let mark = decl.len();
+    for (k, v) in &node.attrs {
+        if let Some(p) = k.strip_prefix("xmlns:") {
+            if let Some(c) = canonical_prefix(v) {
+                decl.push((p.to_string(), c.to_string()));
+            } else {
+                decl.push((p.to_string(), p.to_string()));
+            }
+        } else if k == "xmlns" {
+            // The default namespace, kept under an empty prefix.
+            decl.push((String::new(), canonical_prefix(v).unwrap_or("").to_string()));
+        }
+    }
+    let lookup = |decl: &[(String, String)], name: &str| -> Option<String> {
+        let Some((pre, rest)) = name.split_once(':') else {
+            let c = decl.iter().rev().find(|(p, _)| p.is_empty())?;
+            return (!c.1.is_empty()).then(|| format!("{}:{name}", c.1));
+        };
+        let c = decl.iter().rev().find(|(p, _)| p == pre)?;
+        if c.1.is_empty() {
+            return Some(rest.to_string());
+        }
+        (c.1 != pre).then(|| format!("{}:{rest}", c.1))
+    };
+    if let Some(n) = lookup(decl, &node.name) {
+        node.name = n;
+    }
+    // Attributes without a prefix are in no namespace, so only prefixed ones move.
+    for (k, _) in &mut node.attrs {
+        if !k.starts_with("xmlns") && k.contains(':') {
+            if let Some(n) = lookup(decl, k) {
+                *k = n;
+            }
+        }
+    }
+    mark
+}
+
+pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
+    let mut reader = Reader::from_reader(bytes);
+    let mut buf = Vec::new();
+    let mut stack: Vec<XmlNode> = vec![XmlNode {
+        name: "#root".into(),
+        attrs: Vec::new(),
+        children: Vec::new(),
+        text: String::new(),
+    }];
+
+    let mut decl: Vec<(String, String)> = Vec::new();
+    let mut marks: Vec<usize> = Vec::new();
+    loop {
+        match reader
+            .read_event_into(&mut buf)
+            .map_err(|e| e.to_string())?
+        {
+            Event::Start(e) => {
+                if stack.len() > 200 {
+                    return Err("XML nested too deeply".into());
+                }
+                let mut n = node_from(&e)?;
+                marks.push(remap_names(&mut n, &mut decl));
+                stack.push(n);
+            }
+            Event::Empty(e) => {
+                let mut node = node_from(&e)?;
+                let mark = remap_names(&mut node, &mut decl);
+                decl.truncate(mark);
+                if let Some(top) = stack.last_mut() {
+                    top.children.push(node);
+                }
+            }
+            Event::Text(e) => {
+                let t = e.unescape().map_err(|err| err.to_string())?;
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&t);
+                }
+            }
+            Event::CData(e) => {
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&String::from_utf8_lossy(&e));
+                }
+            }
+            Event::End(_) => {
+                if stack.len() > 1 {
+                    let node = stack.pop().unwrap();
+                    if let Some(m) = marks.pop() {
+                        decl.truncate(m);
+                    }
+                    stack.last_mut().unwrap().children.push(node);
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    stack
+        .pop()
+        .and_then(|root| root.children.into_iter().next())
+        .ok_or_else(|| "empty XML document".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_prefixes_are_rewritten_by_namespace() {
+        let x = parse_xml(
+            br#"<ns0:sld xmlns:ns0="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:ns1="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:ns2="http://schemas.openxmlformats.org/drawingml/2006/main"><ns2:blip ns1:embed="rId2"/><x:other xmlns:x="urn:x"/></ns0:sld>"#,
+        )
+        .unwrap();
+        assert_eq!(x.name, "p:sld");
+        assert_eq!(x.child("a:blip").unwrap().attr("r:embed"), Some("rId2"));
+        assert!(x.child("x:other").is_some());
+    }
+
+    #[test]
+    fn default_and_strict_namespaces_get_the_usual_prefixes() {
+        let x = parse_xml(
+            br#"<sld xmlns="http://purl.oclc.org/ooxml/presentationml/main" xmlns:dml="http://purl.oclc.org/ooxml/drawingml/main"><cSld name="x"><dml:off x="1"/><other xmlns="urn:x"/></cSld></sld>"#,
+        )
+        .unwrap();
+        assert_eq!(x.name, "p:sld");
+        let c = x.child("p:cSld").unwrap();
+        assert_eq!(c.attr("name"), Some("x"));
+        assert_eq!(c.child("a:off").unwrap().attr("x"), Some("1"));
+        assert!(c.child("other").is_some());
+    }
+}

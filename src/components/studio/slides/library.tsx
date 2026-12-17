@@ -18,6 +18,7 @@ import {
   SlidersHorizontalIcon,
   TypeIcon,
   UploadIcon,
+  Volume2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -601,6 +602,7 @@ function layerIcon(el: SlideElement) {
   if (el.type === "text") return TypeIcon
   if (el.type === "image") return ImageIcon
   if (el.type === "video") return FilmIcon
+  if (el.type === "audio") return Volume2Icon
   return ShapesIcon
 }
 
@@ -630,6 +632,18 @@ function LayersTab() {
     setDropAt(null)
   }
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, el: SlideElement, i: number) => {
+    if (e.key === "Delete" || e.key === "Backspace") {
+      // The same as Delete on the canvas, for the row that has focus.
+      e.preventDefault()
+      e.stopPropagation()
+      if (el.locked) return
+      // Focus moves to a neighbour first, so it stays in the list.
+      const near = rows[i + 1] ?? rows[i - 1]
+      if (near) document.querySelector<HTMLElement>(`[data-layer="${near.id}"]`)?.focus()
+      select([el.id])
+      act.remove()
+      return
+    }
     if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return
     e.preventDefault()
     e.stopPropagation()

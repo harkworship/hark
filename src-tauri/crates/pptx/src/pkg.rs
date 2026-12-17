@@ -1,0 +1,297 @@
+//! Reading the .pptx container: limits, entry names, relationships.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{Cursor, Read};
+use std::sync::Mutex;
+
+use zip::ZipArchive;
+
+use crate::xml::{parse_xml, XmlNode};
+use crate::ConvertError;
+
+pub(crate) const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_RATIO: u64 = 100;
+/// Ratio checks only apply above this size, so a tiny file that compresses well isn't refused.
+const RATIO_FLOOR: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ENTRIES: usize = 50_000;
+pub(crate) const MAX_SLIDES: usize = 2_000;
+pub(crate) const MAX_ELEMENTS: usize = 5_000;
+pub(crate) const MAX_PIXELS: u64 = 64_000_000;
+/// One XML part, or one media file, bigger than this is refused.
+const MAX_ENTRY: u64 = 1024 * 1024 * 1024;
+const MAX_XML: u64 = 64 * 1024 * 1024;
+
+pub(crate) struct Package {
+    archive: Mutex<ZipArchive<Cursor<Vec<u8>>>>,
+    sizes: HashMap<String, u64>,
+}
+
+fn name_ok(name: &str) -> bool {
+    if name.is_empty() || name.starts_with('/') || name.contains('\\') || name.contains(':') {
+        return false;
+    }
+    !name.split('/').any(|seg| seg == "..")
+}
+
+impl Package {
+    pub(crate) fn open(bytes: Vec<u8>) -> Result<Package, ConvertError> {
+        let compressed = bytes.len() as u64;
+        if compressed > MAX_COMPRESSED {
+            return Err(ConvertError::TooLarge);
+        }
+        let mut archive =
+            ZipArchive::new(Cursor::new(bytes)).map_err(|_| ConvertError::NotPowerPoint)?;
+        if archive.len() > MAX_ENTRIES {
+            return Err(ConvertError::TooLarge);
+        }
+        let mut sizes = HashMap::new();
+        let mut total: u64 = 0;
+        for i in 0..archive.len() {
+            let f = archive
+                .by_index_raw(i)
+                .map_err(|_| ConvertError::NotPowerPoint)?;
+            let name = f.name().to_string();
+            if f.is_dir() {
+                continue;
+            }
+            if !name_ok(&name) {
+                return Err(ConvertError::UnsafeNames);
+            }
+            if f.size() > MAX_ENTRY {
+                return Err(ConvertError::TooLarge);
+            }
+            total = total.saturating_add(f.size());
+            sizes.insert(name, f.size());
+        }
+        if total > MAX_UNPACKED
+            || (total > RATIO_FLOOR && total > compressed.saturating_mul(MAX_RATIO))
+        {
+            return Err(ConvertError::TooLarge);
+        }
+        Ok(Package {
+            archive: Mutex::new(archive),
+            sizes,
+        })
+    }
+
+    pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
+        let size = *self.sizes.get(name)?;
+        let mut guard = self.archive.lock().ok()?;
+        let f = guard.by_name(name).ok()?;
+        let mut buf = Vec::with_capacity(size.min(64 * 1024 * 1024) as usize);
+        // Bounded again here, because the header's size can lie.
+        f.take(size.saturating_add(1)).read_to_end(&mut buf).ok()?;
+        if buf.len() as u64 > size {
+            return None;
+        }
+        Some(buf)
+    }
+
+    /// Up to `max` bytes of a part. Every byte unpacked is taken off `budget`,
+    /// even from a part that turns out too big, whatever its header says.
+    pub(crate) fn read_capped(&self, name: &str, max: u64, budget: &mut u64) -> Option<Vec<u8>> {
+        let size = *self.sizes.get(name)?;
+        if size > max {
+            return None;
+        }
+        let mut guard = self.archive.lock().ok()?;
+        let f = guard.by_name(name).ok()?;
+        let mut buf = Vec::new();
+        let read = f.take(max + 1).read_to_end(&mut buf);
+        *budget = budget.saturating_sub(buf.len() as u64);
+        read.ok()?;
+        (buf.len() as u64 <= max).then_some(buf)
+    }
+
+    /// The entry a relationship target names. Some tools percent-encode targets
+    /// or change their case, so on a miss this tries the decoded name, then any
+    /// case. Falls back to `name` so a missing part stays missing.
+    fn entry_for(&self, name: String) -> String {
+        if self.sizes.contains_key(&name) {
+            return name;
+        }
+        let decoded = percent_decode(&name);
+        if self.sizes.contains_key(&decoded) {
+            return decoded;
+        }
+        self.sizes
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(&name) || k.eq_ignore_ascii_case(&decoded))
+            .cloned()
+            .unwrap_or(name)
+    }
+
+    pub(crate) fn read_xml(&self, name: &str) -> Option<XmlNode> {
+        if *self.sizes.get(name)? > MAX_XML {
+            return None;
+        }
+        parse_xml(&self.read(name)?).ok()
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if let Some(v) = s
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()))
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+pub(crate) fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// Resolve a relationship target against the directory of the part that has it.
+pub(crate) fn resolve_rel(base_dir: &str, target: &str) -> String {
+    let fixed;
+    let target = if target.contains('\\') {
+        fixed = target.replace('\\', "/");
+        fixed.as_str()
+    } else {
+        target
+    };
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_string();
+    }
+    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in target.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+pub(crate) fn rels_path_for(part: &str) -> String {
+    let (dir, file) = split_path(part);
+    if dir.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{dir}/_rels/{file}.rels")
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Rels {
+    by_id: HashMap<String, (String, String)>,
+    external: HashSet<String>,
+    dir: String,
+}
+
+impl Rels {
+    pub(crate) fn load(pkg: &Package, part: &str) -> Rels {
+        let mut rels = Rels {
+            dir: split_path(part).0.to_string(),
+            ..Rels::default()
+        };
+        let Some(root) = pkg.read_xml(&rels_path_for(part)) else {
+            return rels;
+        };
+        for r in root.children_named("Relationship") {
+            let (Some(id), Some(target)) = (r.attr("Id"), r.attr("Target")) else {
+                continue;
+            };
+            let ty = r.attr("Type").unwrap_or("").to_string();
+            if r.attr("TargetMode") == Some("External") {
+                rels.external.insert(id.to_string());
+                rels.by_id.insert(id.to_string(), (ty, target.to_string()));
+            } else {
+                let path = pkg.entry_for(resolve_rel(&rels.dir, target));
+                rels.by_id.insert(id.to_string(), (ty, path));
+            }
+        }
+        rels
+    }
+
+    /// The package path a relationship id points at. `None` for missing or external ones.
+    pub(crate) fn path(&self, id: &str) -> Option<&str> {
+        if self.external.contains(id) {
+            return None;
+        }
+        self.by_id.get(id).map(|(_, p)| p.as_str())
+    }
+
+    /// First internal target whose type ends with `suffix`.
+    pub(crate) fn first_of(&self, suffix: &str) -> Option<&str> {
+        let mut found: Vec<(&String, &(String, String))> = self
+            .by_id
+            .iter()
+            .filter(|(id, (t, _))| t.ends_with(suffix) && !self.external.contains(*id))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(b.0));
+        found.first().map(|(_, (_, p))| p.as_str())
+    }
+
+    pub(crate) fn by_target(&self) -> impl Iterator<Item = &str> {
+        self.by_id
+            .iter()
+            .filter(|(id, _)| !self.external.contains(*id))
+            .map(|(_, (_, p))| p.as_str())
+    }
+
+    pub(crate) fn external_target(&self, id: &str) -> Option<&str> {
+        if self.external.contains(id) {
+            self.by_id.get(id).map(|(_, p)| p.as_str())
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_parent_dirs() {
+        assert_eq!(
+            resolve_rel("ppt", "slides/slide1.xml"),
+            "ppt/slides/slide1.xml"
+        );
+        assert_eq!(
+            resolve_rel("ppt/slides", "../media/i.png"),
+            "ppt/media/i.png"
+        );
+        assert_eq!(
+            resolve_rel("ppt/slides", "/ppt/media/i.png"),
+            "ppt/media/i.png"
+        );
+    }
+
+    #[test]
+    fn rejects_bad_names() {
+        assert!(!name_ok("../evil"));
+        assert!(!name_ok("ppt/../../evil"));
+        assert!(!name_ok("/abs"));
+        assert!(!name_ok("a\\b"));
+        assert!(!name_ok("c:evil"));
+        assert!(name_ok("ppt/slides/slide1.xml"));
+    }
+
+    #[test]
+    fn decodes_percent_escapes() {
+        assert_eq!(percent_decode("my%20image.png"), "my image.png");
+        assert_eq!(percent_decode("a%2"), "a%2");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%C3%A9"), "é");
+    }
+}

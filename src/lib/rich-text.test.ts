@@ -88,6 +88,12 @@ describe("rich-text helpers", () => {
     expect(paras[0].runs[0].color).toBe("#ff0000")
   })
 
+  it("stripRunProp drops a paragraph's own size along with its runs' sizes", () => {
+    const paras = [{ runs: [{ text: "a", fontSize: 20 }], fontSize: 20, align: "center" as const }]
+    expect(stripRunProp(paras, "fontSize")).toEqual([{ runs: [{ text: "a" }], align: "center" }])
+    expect(stripRunProp(paras, "color")[0].fontSize).toBe(20)
+  })
+
   it("mergeRuns coalesces adjacent runs with identical styling", () => {
     expect(mergeRuns([{ text: "Hello " }, { text: "world" }])).toEqual([{ text: "Hello world" }])
     expect(

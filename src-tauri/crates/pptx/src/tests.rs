@@ -1,0 +1,535 @@
+use std::io::{Cursor, Write};
+
+use serde_json::Value;
+use zip::write::SimpleFileOptions;
+use zip::ZipWriter;
+
+use crate::{convert, ConvertError, ConvertOptions};
+
+pub(crate) fn zip_of(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let mut zip = ZipWriter::new(Cursor::new(&mut buf));
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, data) in files {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+pub(crate) fn tiny_zip() -> Vec<u8> {
+    zip_of(&[("a.txt", b"hi".to_vec())])
+}
+
+const THEME: &str = r#"<a:theme xmlns:a="a"><a:themeElements>
+  <a:clrScheme name="x"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+  <a:dk2><a:srgbClr val="333333"/></a:dk2><a:lt2><a:srgbClr val="EEEEEE"/></a:lt2>
+  <a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+  <a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>
+  <a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>
+  <a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme>
+  <a:fontScheme name="x"><a:majorFont><a:latin typeface="Georgia"/></a:majorFont><a:minorFont><a:latin typeface="Verdana"/></a:minorFont></a:fontScheme>
+  </a:themeElements></a:theme>"#;
+
+const MASTER: &str = r#"<p:sldMaster xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+  <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+  <p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="10515600" cy="1325563"/></a:xfrm></p:spPr>
+  <p:txBody><a:bodyPr/><a:p><a:r><a:t>Click</a:t></a:r></a:p></p:txBody></p:sp>
+  </p:spTree></p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="4000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle>
+  <p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles>
+  </p:sldMaster>"#;
+
+const LAYOUT: &str = r#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+  <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
+  </p:spTree></p:cSld></p:sldLayout>"#;
+
+fn slide(body: &str, attrs: &str) -> String {
+    format!(
+        r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r" {attrs}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#
+    )
+}
+
+fn rels(items: &[(&str, &str, &str)]) -> Vec<u8> {
+    let mut s = String::from(r#"<Relationships xmlns="rel">"#);
+    for (id, ty, target) in items {
+        s.push_str(&format!(
+            r#"<Relationship Id="{id}" Type="http://x/{ty}" Target="{target}"/>"#
+        ));
+    }
+    s.push_str("</Relationships>");
+    s.into_bytes()
+}
+
+pub(crate) fn deck_with(
+    slides: &[(String, Vec<(&str, &str, &str)>)],
+    extra: &[(&str, Vec<u8>)],
+    pres_extra: &str,
+) -> Vec<u8> {
+    let mut ids = String::new();
+    let mut pres_rels = Vec::new();
+    for i in 0..slides.len() {
+        ids.push_str(&format!(
+            r#"<p:sldId id="{}" r:id="rId{}"/>"#,
+            256 + i,
+            i + 1
+        ));
+        pres_rels.push((
+            format!("rId{}", i + 1),
+            format!("slides/slide{}.xml", i + 1),
+        ));
+    }
+    let pres = format!(
+        r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>{pres_extra}</p:presentation>"#
+    );
+    let pr: Vec<(&str, &str, &str)> = pres_rels
+        .iter()
+        .map(|(a, b)| (a.as_str(), "slide", b.as_str()))
+        .collect();
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        (
+            "_rels/.rels".into(),
+            rels(&[("rId1", "officeDocument", "ppt/presentation.xml")]),
+        ),
+        ("ppt/presentation.xml".into(), pres.into_bytes()),
+        ("ppt/_rels/presentation.xml.rels".into(), rels(&pr)),
+        ("ppt/theme/theme1.xml".into(), THEME.as_bytes().to_vec()),
+        (
+            "ppt/slideMasters/slideMaster1.xml".into(),
+            MASTER.as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".into(),
+            rels(&[("rId1", "theme", "../theme/theme1.xml")]),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml".into(),
+            LAYOUT.as_bytes().to_vec(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(),
+            rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]),
+        ),
+    ];
+    for (i, (xml, rs)) in slides.iter().enumerate() {
+        files.push((
+            format!("ppt/slides/slide{}.xml", i + 1),
+            xml.clone().into_bytes(),
+        ));
+        let mut all = vec![("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")];
+        all.extend(rs.iter().copied());
+        files.push((
+            format!("ppt/slides/_rels/slide{}.xml.rels", i + 1),
+            rels(&all),
+        ));
+    }
+    for (n, d) in extra {
+        files.push(((*n).to_string(), d.clone()));
+    }
+    let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+    zip_of(&refs)
+}
+
+fn run(bytes: &[u8]) -> Result<Value, ConvertError> {
+    let dir = std::env::temp_dir().join(format!("hark-pptx-test-{}", crate::media::hash16(bytes)));
+    let media = dir.join("media");
+    let fonts = dir.join("fonts");
+    convert(
+        bytes,
+        &ConvertOptions {
+            source_name: "talk.pptx",
+            media_dir: &media,
+            fonts_dir: Some(&fonts),
+            media_prefix: "media",
+        },
+    )
+}
+
+pub(crate) fn png() -> Vec<u8> {
+    let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255]));
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+const TITLE: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/>
+  <p:txBody><a:bodyPr/><a:p><a:r><a:t>Hello</a:t></a:r></a:p></p:txBody></p:sp>"#;
+
+#[test]
+fn title_inherits_master_and_report_is_filled() {
+    let bytes = deck_with(&[(slide(TITLE, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    assert_eq!(deck["version"], 2);
+    assert!(deck.get("origin").is_none());
+    assert_eq!(deck["report"]["sourceHash"].as_str().unwrap().len(), 16);
+    assert_eq!(deck["report"]["slides"].as_array().unwrap().len(), 1);
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["role"], "title");
+    assert_eq!(el["x"], 132);
+    assert_eq!(el["fontSize"], 80);
+    // The frontend scales it as a number, so a 0 has to be there.
+    assert_eq!(el["letterSpacing"], 0);
+}
+
+#[test]
+fn notes_hidden_and_sections_come_through() {
+    let notes = br#"<p:notes xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+      <p:sp><p:nvSpPr><p:cNvPr id="2" name="n"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>
+      <p:txBody><a:bodyPr/><a:p><a:r><a:t>Say this</a:t></a:r></a:p><a:p><a:r><a:t>Then this</a:t></a:r></a:p></p:txBody></p:sp>
+      </p:spTree></p:cSld></p:notes>"#;
+    let sect = r#"<p:extLst><p:ext><p14:sectionLst xmlns:p14="p14">
+      <p14:section name="Opening"><p14:sldIdLst><p14:sldId id="256"/></p14:sldIdLst></p14:section>
+      <p14:section name="Close"><p14:sldIdLst><p14:sldId id="257"/></p14:sldIdLst></p14:section>
+      </p14:sectionLst></p:ext></p:extLst>"#;
+    let bytes = deck_with(
+        &[
+            (
+                slide(TITLE, ""),
+                vec![("rId2", "notesSlide", "../notesSlides/notesSlide1.xml")],
+            ),
+            (slide(TITLE, r#"show="0""#), vec![]),
+        ],
+        &[("ppt/notesSlides/notesSlide1.xml", notes.to_vec())],
+        sect,
+    );
+    let deck = run(&bytes).unwrap();
+    let s = deck["slides"].as_array().unwrap();
+    assert_eq!(s[0]["notes"], serde_json::json!(["Say this", "Then this"]));
+    assert_eq!(s[0]["section"], "Opening");
+    assert!(s[0].get("hidden").is_none());
+    assert_eq!(s[1]["hidden"], true);
+    assert_eq!(s[1]["section"], "Close");
+    assert_eq!(s[0]["origin"]["sldId"], 256);
+}
+
+fn pic_xml(id: u32, rid: &str, x: u32) -> String {
+    format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="P{id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="{rid}"/><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>"#
+    )
+}
+
+#[test]
+fn the_same_picture_is_stored_once_and_a_missing_one_is_reported() {
+    let body = format!(
+        "{}{}{}",
+        pic_xml(3, "rId2", 0),
+        pic_xml(4, "rId3", 1_000_000),
+        pic_xml(5, "rId9", 2_000_000)
+    );
+    let bytes = deck_with(
+        &[(
+            slide(&body, ""),
+            vec![
+                ("rId2", "image", "../media/a.png"),
+                ("rId3", "image", "../media/b.png"),
+                ("rId9", "image", "../media/gone.png"),
+            ],
+        )],
+        &[("ppt/media/a.png", png()), ("ppt/media/b.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    assert_eq!(els.len(), 2);
+    assert_eq!(els[0]["src"], els[1]["src"]);
+    assert!(els[0]["src"].as_str().unwrap().starts_with("media/"));
+    assert_eq!(els[0]["natural"]["w"], 8);
+    let codes: Vec<&str> = deck["report"]["slides"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"image-missing"));
+}
+
+fn svg_blip(raster: &str, svg: &str) -> String {
+    format!(
+        r#"<a:blip {raster}><a:extLst><a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"><asvg:svgBlip xmlns:asvg="asvg" r:embed="{svg}"/></a:ext></a:extLst></a:blip>"#
+    )
+}
+
+#[test]
+fn svg_only_pictures_are_kept_cleaned_and_preferred_over_png() {
+    // Canva writes freeforms filled with an SVG and no PNG beside it.
+    let shape = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Freeform"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>
+        <a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="0"/></a:lnTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+        <a:blipFill>{}<a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>"#,
+        svg_blip("", "rId2")
+    );
+    let pic = format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="P"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill>{}<a:srcRect l="40000"/><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="1000000" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>"#,
+        svg_blip(r#"r:embed="rId3""#, "rId2")
+    );
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><path d="M0 0H9V9z"/></svg>"#;
+    let bytes = deck_with(
+        &[(
+            slide(&format!("{shape}{pic}"), ""),
+            vec![
+                ("rId2", "image", "../media/image1.svg"),
+                ("rId3", "image", "../media/image2.png"),
+            ],
+        )],
+        &[("ppt/media/image1.svg", svg.to_vec()), ("ppt/media/image2.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    assert_eq!(els.len(), 2, "{els:?}");
+    let fill = els[0]["imageFill"]["src"].as_str().unwrap();
+    assert_eq!(fill.rsplit('.').next(), Some("svg"), "{fill}");
+    assert_eq!(els[1]["src"].as_str().unwrap(), fill, "the SVG wins over the PNG");
+    // A vector picture keeps its crop instead of having it baked in.
+    assert_eq!(els[1]["crop"]["x"], 0.4, "{}", els[1]);
+    let dir = std::env::temp_dir().join(format!("hark-pptx-test-{}", crate::media::hash16(&bytes)));
+    let stored = std::fs::read_to_string(dir.join(fill)).unwrap();
+    assert!(stored.contains("<path") && !stored.contains("alert"), "{stored}");
+}
+
+#[test]
+fn a_faded_picture_fill_keeps_its_fade() {
+    // Canva fades its corner flourishes with alphaModFix on the fill.
+    let geom = r#"<a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="0"/></a:lnTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+    let body = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Freeform"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>{geom}
+        <a:blipFill><a:blip r:embed="rId2"><a:alphaModFix amt="60000"/></a:blip><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>
+        <p:pic><p:nvPicPr><p:cNvPr id="4" name="P"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"><a:alphaModFix amt="55000"/></a:blip><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="1000000" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>{geom}</p:spPr></p:pic>"#
+    );
+    let bytes = deck_with(
+        &[(slide(&body, ""), vec![("rId2", "image", "../media/a.png")])],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    assert_eq!(els[0]["opacity"], 0.6, "{}", els[0]);
+    assert_eq!(els[1]["opacity"], 0.55, "{}", els[1]);
+}
+
+#[test]
+fn a_mirrored_shape_mirrors_its_picture_fill() {
+    // Canva mirrors one corner flourish into the other with flipH.
+    let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Freeform"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>
+        <a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="10" y="0"/></a:lnTo><a:lnTo><a:pt x="10" y="10"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+        <a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>
+        <p:sp><p:nvSpPr><p:cNvPr id="4" name="Plain"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/>
+        <a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>"#;
+    let bytes = deck_with(
+        &[(slide(body, ""), vec![("rId2", "image", "../media/a.png")])],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    assert_eq!(els[0]["imageFill"]["flipX"], true, "{}", els[0]);
+    assert!(els[0]["imageFill"].get("flipY").is_none(), "{}", els[0]);
+    assert!(els[1]["imageFill"].get("flipX").is_none(), "{}", els[1]);
+}
+
+#[test]
+fn a_picture_cut_to_a_freeform_is_clipped_to_it() {
+    // A photo cropped at both sides and cut to a rounded card drawn as a freeform.
+    let body = r#"<p:pic><p:nvPicPr><p:cNvPr id="8" name="Image 8"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="18254" r="18254"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="635000" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>
+        <a:custGeom><a:pathLst><a:path w="10" h="10"><a:moveTo><a:pt x="1" y="1"/></a:moveTo><a:lnTo><a:pt x="9" y="1"/></a:lnTo><a:lnTo><a:pt x="9" y="9"/></a:lnTo><a:lnTo><a:pt x="1" y="9"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+        </p:spPr></p:pic>"#;
+    let bytes = deck_with(
+        &[(slide(body, ""), vec![("rId2", "image", "../media/a.png")])],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["type"], "shape", "{el}");
+    assert_eq!(el["shape"], "path");
+    assert_eq!(el["name"], "Image 8");
+    assert!(el["path"].as_str().unwrap().starts_with("M10 10"), "{el}");
+    assert!(el["imageFill"]["src"].as_str().unwrap().starts_with("media/"));
+    assert_eq!(el["strokeWidth"], 0);
+}
+
+#[test]
+fn a_video_is_stored_and_played_from_its_path() {
+    let body = r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="V"/><p:cNvPicPr/>
+        <p:nvPr><a:videoFile r:link="rId3"/><p:extLst><p:ext><p14:media r:embed="rId4"/></p:ext></p:extLst></p:nvPr></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm></p:spPr></p:pic>"#;
+    let bytes = deck_with(
+        &[(
+            slide(body, ""),
+            vec![
+                ("rId2", "image", "../media/poster.png"),
+                ("rId3", "video", "../media/clip.MP4"),
+                ("rId4", "media", "../media/clip.MP4"),
+            ],
+        )],
+        &[
+            ("ppt/media/poster.png", png()),
+            ("ppt/media/clip.MP4", b"not really a video".to_vec()),
+        ],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let v = &deck["slides"][0]["elements"][0];
+    assert_eq!(v["type"], "video", "{v}");
+    let path = v["path"].as_str().unwrap();
+    assert!(path.starts_with("media/"), "{path}");
+    // The stored name is always lower case, so ".MP4" must come out as ".mp4".
+    assert_eq!(
+        std::path::Path::new(path).extension().and_then(|e| e.to_str()),
+        Some("mp4")
+    );
+    assert!(v.get("src").is_none());
+}
+
+fn sound_xml(id: u32, rid: &str) -> String {
+    format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="S"/><p:cNvPicPr/>
+        <p:nvPr><a:audioFile r:link="{rid}"/><p:extLst><p:ext><p14:media r:embed="{rid}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm></p:spPr></p:pic>"#
+    )
+}
+
+fn media_call(spid: u32, node_type: &str) -> String {
+    format!(
+        r#"<p:par><p:cTn presetID="1" presetClass="mediacall" nodeType="{node_type}"><p:childTnLst>
+        <p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn dur="1000"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:cmd>
+        </p:childTnLst></p:cTn></p:par>"#
+    )
+}
+
+#[test]
+fn a_sound_plays_by_itself_only_when_the_file_says_so() {
+    let timing = format!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn nodeType="tmRoot"><p:childTnLst>
+        <p:seq><p:cTn nodeType="mainSeq"><p:childTnLst>{}{}</p:childTnLst></p:cTn></p:seq>
+        <p:audio><p:cMediaNode><p:cTn repeatCount="indefinite"/><p:tgtEl><p:spTgt spid="4"/></p:tgtEl></p:cMediaNode></p:audio>
+        </p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#,
+        media_call(4, "afterEffect"),
+        media_call(5, "clickEffect"),
+    );
+    let xml = format!(
+        r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>{}{}</p:spTree></p:cSld>{timing}</p:sld>"#,
+        sound_xml(4, "rId3"),
+        sound_xml(5, "rId4"),
+    );
+    let bytes = deck_with(
+        &[(
+            xml,
+            vec![
+                ("rId2", "image", "../media/icon.png"),
+                ("rId3", "media", "../media/hymn.mp3"),
+                ("rId4", "media", "../media/bell.mp3"),
+            ],
+        )],
+        &[
+            ("ppt/media/icon.png", png()),
+            ("ppt/media/hymn.mp3", b"one sound".to_vec()),
+            ("ppt/media/bell.mp3", b"another sound".to_vec()),
+        ],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    assert_eq!(els[0]["type"], "audio", "{}", els[0]);
+    assert_eq!(els[0]["autoplay"], true);
+    assert_eq!(els[0]["loop"], true);
+    assert_eq!(els[1]["type"], "audio");
+    assert!(els[1].get("autoplay").is_none(), "{}", els[1]);
+    assert!(els[1].get("loop").is_none());
+    let codes: Vec<&str> = deck["report"]["slides"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["sound-on-click"]);
+}
+
+#[test]
+fn groups_bake_their_flip_into_the_children() {
+    let body = r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="10" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm flipH="1"><a:off x="6350000" y="0"/><a:ext cx="6350000" cy="6350000"/><a:chOff x="0" y="0"/><a:chExt cx="6350000" cy="6350000"/></a:xfrm></p:grpSpPr>
+      <p:sp><p:nvSpPr><p:cNvPr id="11" name="B"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>
+      </p:grpSp>"#;
+    let deck = run(&deck_with(&[(slide(body, ""), vec![])], &[], "")).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["x"], 1800);
+    assert!(el["groupId"].is_string());
+}
+
+#[test]
+fn reader_limits_refuse_bad_files() {
+    let evil = zip_of(&[("ppt/../evil.xml", b"x".to_vec())]);
+    assert!(matches!(run(&evil), Err(ConvertError::UnsafeNames)));
+    assert!(matches!(
+        run(b"not a zip"),
+        Err(ConvertError::NotPowerPoint)
+    ));
+
+    let many: Vec<(String, Vec<u8>)> = (0..2_001).map(|i| (format!("f{i}.txt"), vec![0])).collect();
+    let _ = many;
+    let slides: Vec<(String, Vec<(&str, &str, &str)>)> =
+        (0..2_001).map(|_| (slide("", ""), vec![])).collect();
+    assert!(matches!(
+        run(&deck_with(&slides, &[], "")),
+        Err(ConvertError::TooLarge)
+    ));
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = ZipWriter::new(Cursor::new(&mut buf));
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("ppt/media/zeros.bin", opts).unwrap();
+        let chunk = vec![0u8; 1024 * 1024];
+        for _ in 0..80 {
+            zip.write_all(&chunk).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    assert!(matches!(run(&buf), Err(ConvertError::TooLarge)));
+}
+
+#[test]
+fn a_paragraph_smaller_than_its_box_carries_its_own_size() {
+    let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></a:xfrm></p:spPr>
+      <p:txBody><a:bodyPr/>
+        <a:p><a:r><a:rPr sz="4800"/><a:t>Big</a:t></a:r></a:p>
+        <a:p><a:endParaRPr sz="2000"/></a:p>
+        <a:p><a:r><a:rPr sz="2400"/><a:t>Small </a:t></a:r><a:r><a:rPr sz="3300"/><a:t>mid</a:t></a:r></a:p>
+        <a:p><a:r><a:rPr sz="2400"/><a:t>small </a:t></a:r><a:r><a:rPr sz="6000"/><a:t>huge</a:t></a:r></a:p>
+      </p:txBody></p:sp>"#;
+    let deck = run(&deck_with(&[(slide(body, ""), vec![])], &[], "")).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    let box_size = el["fontSize"].as_f64().unwrap();
+    let paras = el["paragraphs"].as_array().unwrap();
+    // The box takes the first run's size, so that paragraph needs nothing.
+    assert!(paras[0].get("fontSize").is_none());
+    // An empty one takes its end size, and a mixed one its tallest run.
+    let gap = paras[1]["fontSize"].as_f64().unwrap();
+    assert_eq!(paras[1]["fontSize"], paras[1]["runs"][0]["fontSize"]);
+    assert!((gap / box_size - 20.0 / 48.0).abs() < 0.01);
+    assert_eq!(paras[2]["fontSize"], paras[2]["runs"][1]["fontSize"]);
+    // One run taller than the box already makes the line tall enough.
+    assert!(paras[3].get("fontSize").is_none());
+}

@@ -5,8 +5,9 @@
  */
 import { useCallback, type CSSProperties } from "react"
 import type { TextElement } from "@/types/presentation"
-import { cssFamily, effectiveParagraphs } from "@/lib/rich-text"
-import { buildHtml, rgbToHex, serialize } from "@/lib/rich-text-dom"
+import { effectiveParagraphs } from "@/lib/rich-text"
+import { fontStack } from "@/lib/font-stack"
+import { buildHtml, dropParaSizes, rgbToHex, serialize, setHtml } from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
@@ -307,7 +308,8 @@ function underlinedIn(box: HTMLElement, t: Node): boolean {
  */
 function boxDrawsUnderline(el: TextElement): boolean {
   return (
-    el.underline && !effectiveParagraphs(el).some((p) => p.runs.some((r) => r.underline === false))
+    !!el.underline &&
+    !effectiveParagraphs(el).some((p) => p.runs.some((r) => r.underline === false))
   )
 }
 
@@ -401,7 +403,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
               runs: p.runs.map((r) => ({ ...r, underline: r.underline ?? true })),
             }))
           : paragraphs
-      node.innerHTML = buildHtml(shown, start)
+      setHtml(node, buildHtml(shown, start))
       node.focus({ preventScroll: true })
       const sel = window.getSelection()
       const range = document.createRange()
@@ -533,7 +535,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
       }
       const put = (state: BoxState) => {
         run = null
-        node.innerHTML = state.html
+        setHtml(node, state.html)
         node.style.textDecoration = state.drawn
         if (state.sel) {
           const r = document.createRange()
@@ -587,6 +589,8 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
               span.style[prop] = ""
               if (!span.getAttribute("style")) span.replaceWith(...span.childNodes)
             }
+            // A small paragraph's own size goes with its runs'.
+            if (prop === "fontSize") dropParaSizes(node)
           },
           saved,
         )
@@ -856,7 +860,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     display: "flex",
     flexDirection: "column",
     justifyContent: justify,
-    fontFamily: cssFamily(el.fontFamily),
+    fontFamily: fontStack(el.fontFamily),
     fontSize: el.fontSize,
     fontWeight: el.fontWeight,
     fontStyle: el.italic ? "italic" : "normal",

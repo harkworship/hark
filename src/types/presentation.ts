@@ -106,6 +106,8 @@ interface SlideElementBase {
   name?: string
   /** What the element is for. The Hark Builder sets it so a restyle can find the title and body. */
   role?: ElementRole
+  /** Text for screen readers and search. */
+  alt?: string
 }
 
 /** What a slide element is for. */
@@ -137,6 +139,25 @@ export interface TextRun {
   italic?: boolean
   underline?: boolean
   letterSpacing?: number
+  strike?: boolean
+  /** Percent. Positive is superscript, negative subscript. */
+  baseline?: number
+  highlight?: string
+  link?: { slide: number } | { url: string }
+}
+
+export interface ParagraphBullet {
+  char?: string
+  /** PowerPoint auto-number scheme, like "arabicPeriod" or "alphaLcParen". */
+  auto?: string
+  /** First number of an auto-numbered list. Default 1. */
+  start?: number
+  color?: string
+  /** Size as a fraction of the text size. Default 1. */
+  size?: number
+  font?: string
+  /** A picture bullet, a `deck-media/` ref. */
+  image?: string
 }
 
 /** A paragraph of rich text: a sequence of runs plus paragraph-level options. */
@@ -146,6 +167,29 @@ export interface TextParagraph {
   align?: "left" | "center" | "right" | "justify"
   /** Per-paragraph list style (falls back to the element's `list`). */
   list?: "none" | "bullet" | "number"
+  /** Line height as a multiple of the font size, or an exact height in px. */
+  lineHeight?: number | { px: number }
+  /**
+   * Size the line is measured from, px, when every run is smaller than the
+   * element's `fontSize`. Without it a small paragraph keeps the tall line.
+   */
+  fontSize?: number
+  spaceBefore?: number
+  spaceAfter?: number
+  /** Indent level 0 to 8. */
+  level?: number
+  /** Left edge of the text, px. */
+  indent?: number
+  /** Where the bullet sits relative to `indent`, px. Usually negative. */
+  hanging?: number
+  bullet?: ParagraphBullet
+}
+
+export interface TextInset {
+  l: number
+  t: number
+  r: number
+  b: number
 }
 
 export interface TextElement extends SlideElementBase {
@@ -167,8 +211,9 @@ export interface TextElement extends SlideElementBase {
   fontSize: number
   fontWeight: number
   color: string
-  italic: boolean
-  underline: boolean
+  /** PowerPoint conversions leave these out when they are off. */
+  italic?: boolean
+  underline?: boolean
   align: "left" | "center" | "right" | "justify"
   vAlign: "top" | "middle" | "bottom"
   lineHeight: number
@@ -179,7 +224,25 @@ export interface TextElement extends SlideElementBase {
   outline?: { color: string; width: number } | null
   /** A preset look from the Effects panel. When set it replaces `shadow` and `outline`. */
   effect?: TextEffect | null
+  /**
+   * none keeps the size and may overflow, shrink fits the text to the box,
+   * grow fits the box to the text. Default none. Hark draws all three at the
+   * saved size for now.
+   */
+  fit?: "none" | "shrink" | "grow"
+  /** Smallest size shrink may reach, px. Default 0, no limit. */
+  minFontSize?: number
+  /** Padding inside the box, px. Text boxes without one keep Hark's own padding. */
+  inset?: TextInset
+  columns?: { count: number; gap: number }
+  vertical?: "horz" | "vert" | "vert270"
 }
+
+/** Text properties a shape or table cell carries, without the element frame. */
+export type TextBody = Omit<TextElement, keyof SlideElementBase | "type">
+
+/** Default text inset, PowerPoint's 0.1 in and 0.05 in at 1080p. */
+export const DEFAULT_INSET: TextInset = { l: 14.4, t: 7.2, r: 14.4, b: 7.2 }
 
 export type TextEffectType =
   | "none"
@@ -252,9 +315,17 @@ export interface VideoElement extends SlideElementBase {
   mute: boolean
 }
 
+export type LineDash = "solid" | "dash" | "dot" | "dashDot" | "longDash"
+
+export interface Arrowhead {
+  type: "triangle" | "stealth" | "diamond" | "oval" | "arrow"
+  w: "sm" | "med" | "lg"
+  len: "sm" | "med" | "lg"
+}
+
 export interface ShapeElement extends SlideElementBase {
   type: "shape"
-  shape: "rect" | "ellipse" | "line"
+  shape: "rect" | "ellipse" | "line" | "path"
   fill: string
   /** Fill style, either a solid color (`fill`) or a gradient (`fillGradient`). */
   fillType?: "solid" | "gradient"
@@ -271,9 +342,114 @@ export interface ShapeElement extends SlideElementBase {
   endAngle?: number
   /** Line cap style (line only). */
   lineCap?: "butt" | "round" | "square"
+  /** PowerPoint preset name, like "chevron". Kept so the Studio can offer the same handles. */
+  preset?: string
+  /** Preset adjust values, like { adj: 25000 }. */
+  adjust?: Record<string, number>
+  /**
+   * SVG path data in a w×h box, set when `shape` is "path". It is drawing
+   * data, never a file, unlike `path` on a video.
+   */
+  path?: string
+  /** Arrowheads for lines and open paths. `head` is at the path start. */
+  head?: Arrowhead
+  tail?: Arrowhead
+  dash?: LineDash
+  /**
+   * Picture fill, drawn clipped to the outline. `src` is a `deck-media/` ref.
+   * `flipX` and `flipY` mirror the picture to match a mirrored PowerPoint shape.
+   */
+  imageFill?: { src: string; fit: "cover" | "stretch"; flipX?: boolean; flipY?: boolean } | null
+  /** Text inside the shape. */
+  text?: TextBody
 }
 
-export type SlideElement = TextElement | ImageElement | ShapeElement | VideoElement
+export interface TableLine {
+  color: string
+  width: number
+  dash?: LineDash
+}
+
+export interface TableCell {
+  text: TextBody
+  fill?: string
+  borders?: { t?: TableLine; r?: TableLine; b?: TableLine; l?: TableLine }
+  span?: { cols?: number; rows?: number }
+}
+
+export interface TableElement extends SlideElementBase {
+  type: "table"
+  /** Column widths, px. */
+  cols: number[]
+  /** Minimum row heights, px. */
+  rows: number[]
+  /** One row per entry in `rows`. Cells covered by a span are null. */
+  cells: (TableCell | null)[][]
+  /** Banding from the table style, already resolved into each cell. Kept only so the Studio can restyle. */
+  style?: { firstRow?: boolean; bandRows?: boolean; firstCol?: boolean }
+}
+
+export interface ChartSeries {
+  name: string
+  values: (number | null)[]
+  color: string
+  /** Scatter x values. */
+  x?: (number | null)[]
+  labels?: boolean
+}
+
+export interface ChartElement extends SlideElementBase {
+  type: "chart"
+  kind: "bar" | "column" | "line" | "area" | "pie" | "doughnut" | "scatter"
+  stacked?: "none" | "stacked" | "percent"
+  categories: string[]
+  series: ChartSeries[]
+  title?: string
+  legend?: "none" | "top" | "right" | "bottom" | "left"
+  axes?: { valueMin?: number; valueMax?: number; gridlines?: boolean; format?: string }
+  font: { family: string; size: number; color: string }
+}
+
+/** Sound from a PowerPoint slide. It plays only on the main screen. */
+export interface AudioElement extends SlideElementBase {
+  type: "audio"
+  /** The sound file, a `deck-media/` ref or a file in the media folder, as on a video. */
+  path?: string
+  /** A direct URL, for sound that has no `path`. */
+  src?: string
+  autoplay?: boolean
+  loop?: boolean
+  /** The speaker icon shows on screen only if true. Default false. */
+  visible?: boolean
+}
+
+/** An object Hark can't rebuild, shown with the preview picture stored in the .pptx. */
+export interface PreviewElement extends SlideElementBase {
+  type: "preview"
+  /** A `deck-media/` ref. */
+  src: string
+  what: "ole" | "equation" | "ink" | "other"
+}
+
+export type SlideElement =
+  | TextElement
+  | ImageElement
+  | ShapeElement
+  | VideoElement
+  | TableElement
+  | ChartElement
+  | AudioElement
+  | PreviewElement
+
+/** Which PowerPoint slide a converted slide came from. */
+export interface SlideOrigin {
+  /** The slide's p:sldId id. It survives reordering in PowerPoint. */
+  sldId: number
+  /** Hash of the slide part, its layout and its media at the last conversion. */
+  hash: string
+  /** True once the slide has been edited in Hark. */
+  edited?: boolean
+}
 
 export interface Slide {
   id: string
@@ -287,6 +463,10 @@ export interface Slide {
   hidden?: boolean
   /** Speaker notes as plain paragraphs. */
   notes?: string[]
+  /** Section name from PowerPoint's Slide Sorter. */
+  section?: string
+  /** Which PowerPoint slide this came from, on converted decks. */
+  origin?: SlideOrigin
 }
 
 /**

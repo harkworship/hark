@@ -1972,6 +1972,7 @@ dependencies = [
  "hark-decks",
  "hark-detection",
  "hark-notes",
+ "hark-pptx",
  "hark-stt",
  "libc",
  "log",
@@ -2112,6 +2113,22 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "hark-pptx"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "png 0.17.16",
+ "quick-xml 0.36.2",
+ "rayon",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.18",
+ "ttf-parser",
+ "zip",
 ]
 
 [[package]]

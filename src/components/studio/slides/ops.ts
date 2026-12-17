@@ -263,6 +263,7 @@ export function pasteStyleEls(
       // The pasted style wins over any per-word styling.
       next.paragraphs = next.paragraphs.map((p) => ({
         ...p,
+        fontSize: undefined,
         runs: p.runs.map((r) => ({ text: r.text })),
       }))
     }
@@ -279,6 +280,10 @@ export function elementLabel(el: SlideElement): string {
   }
   if (el.type === "image") return "Photo"
   if (el.type === "video") return "Video"
+  if (el.type === "table") return "Table"
+  if (el.type === "chart") return "Chart"
+  if (el.type === "audio") return "Sound"
+  if (el.type === "preview") return "Object"
   if (el.shape === "ellipse") return "Circle"
   if (el.shape === "line") return "Line"
   return "Shape"

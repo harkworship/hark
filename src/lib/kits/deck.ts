@@ -263,7 +263,7 @@ function measureWidth(el: TextElement, meter: Meter): number {
     (k) => ({
       family: k && key?.fontFamily ? key.fontFamily : el.fontFamily,
       weight: el.fontWeight,
-      italic: el.italic,
+      italic: !!el.italic,
       size: k && key?.fontSize ? key.fontSize : el.fontSize,
       letterSpacing: el.letterSpacing,
     }),

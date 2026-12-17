@@ -44,7 +44,7 @@ interface RenderedDeck {
 
 const RENDER_NOTE =
   "Rendered with PowerPoint, exactly as authored. Use Edit in PowerPoint to change it."
-const PARSER_NOTE = "PowerPoint not found. Imported as an editable approximation."
+const PARSER_NOTE = "Imported as editable slides."
 const HARKPRES_NOTE = "Loaded from a shared .harkpres file."
 
 /** Strip the directory and extension from a path or file name to get a deck title. */

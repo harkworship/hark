@@ -85,7 +85,8 @@ export function ContextToolbar() {
   else if (sel[0].type === "text") bar = <TextBar el={sel[0]} editing={editing === sel[0].id} />
   else if (sel[0].type === "image") bar = <ImageBar el={sel[0]} />
   else if (sel[0].type === "shape") bar = <ShapeBar el={sel[0]} />
-  else bar = <VideoBar el={sel[0]} />
+  else if (sel[0].type === "video") bar = <VideoBar el={sel[0]} />
+  else bar = <SlideBar />
 
   return (
     <div
@@ -326,7 +327,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
   const on =
     editing && inline
       ? inline
-      : { bold: el.fontWeight >= 600, italic: el.italic, underline: el.underline }
+      : { bold: el.fontWeight >= 600, italic: !!el.italic, underline: !!el.underline }
 
   const setFont = (fontFamily: string) => {
     // A font picked from the list is done with the list, so typing goes on.

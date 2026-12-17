@@ -1,41 +1,38 @@
 import {
+  createContext,
+  lazy,
   memo,
+  Suspense,
+  useContext,
   useMemo,
   useRef,
   useState,
   useEffect,
   type CSSProperties,
-  type ReactNode,
 } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import type { TargetAndTransition } from "motion/react"
 import type {
+  AudioElement,
   Slide,
   SlideBackground,
   SlideElement,
-  ShapeElement,
-  TextElement,
-  SlideGradient,
   ElementAnimation,
 } from "@/types/presentation"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
-import { cssFamily, hasRichText, runStyle } from "@/lib/rich-text"
 import { easingToCubic, wipeClips } from "@/lib/transition"
 import { clickRevealMap } from "@/lib/element-builds"
 import { slideBackgroundStyle } from "@/lib/slide-style"
-import {
-  frameRadius,
-  imageCropStyle,
-  imageFilter,
-  textEffectStyle,
-  vignetteBackground,
-} from "@/lib/element-look"
+import { fitScreen } from "@/lib/screen-geometry"
+import { frameRadius, imageCropStyle, imageFilter, vignetteBackground } from "@/lib/element-look"
 import { loopProps, playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import { fileUrl, mediaUrl } from "@/lib/media-ref"
+import { ShapeView } from "./shape-view"
+import { TableView } from "./table-view"
+import { TextBlock, type ParagraphBuild } from "./text-body"
 
-const NEWLINE = String.fromCharCode(10)
-const BULLET = "•  "
+const ChartView = lazy(() => import("./chart-view").then((m) => ({ default: m.ChartView })))
 
 function boxStyle(el: SlideElement): CSSProperties {
   return {
@@ -50,190 +47,42 @@ function boxStyle(el: SlideElement): CSSProperties {
   }
 }
 
-/** Per-paragraph build threaded from an animated text element (`byParagraph`). */
-interface ParagraphBuild {
-  animation: ElementAnimation
-  /** Seconds before the first paragraph starts. */
-  delaySeconds: number
-  /** Paragraphs below this count are shown. Undefined plays the mount cascade instead. */
-  revealedCount?: number
-  /** Snap into place instead of animating, for reduced motion. */
-  instant?: boolean
-}
+/** True on the main screen, the one surface that plays a slide's sound. */
+const PlaysAudio = createContext(false)
 
-const PARAGRAPH_STAGGER = 0.12
-
-function paragraphTargets(a: ElementAnimation): {
-  initial: TargetAndTransition
-  animate: TargetAndTransition
-} {
-  switch (a.type) {
-    case "fly": {
-      const off =
-        a.direction === "down"
-          ? { y: "-0.9em" }
-          : a.direction === "left"
-            ? { x: "0.9em" }
-            : a.direction === "right"
-              ? { x: "-0.9em" }
-              : { y: "0.9em" }
-      return { initial: { opacity: 0, ...off }, animate: { opacity: 1, x: 0, y: 0 } }
-    }
-    case "zoom":
-    case "pop":
-      return { initial: { opacity: 0, scale: 0.85 }, animate: { opacity: 1, scale: 1 } }
-    case "wipe": {
-      const clips = wipeClips(a.direction ?? "right")
-      return { initial: { clipPath: clips.from }, animate: { clipPath: clips.to } }
-    }
-    default:
-      return { initial: { opacity: 0 }, animate: { opacity: 1 } }
-  }
-}
-
-/** A paragraph or line that animates in when `build` is set and renders plain otherwise. */
-function Para({
-  index,
-  build,
-  style,
-  children,
-}: {
-  index: number
-  build?: ParagraphBuild
-  style?: CSSProperties
-  children: ReactNode
-}) {
-  if (!build) return <div style={style}>{children}</div>
-  const a = build.animation
-  const t = paragraphTargets(a)
-  // In a click-driven build, each paragraph toggles with the build cursor.
-  if (build.revealedCount !== undefined) {
-    const revealed = index < build.revealedCount
-    return (
-      <motion.div
-        initial={t.initial}
-        animate={revealed ? t.animate : t.initial}
-        transition={
-          !revealed
-            ? { duration: build.instant ? 0 : 0.15 }
-            : build.instant
-              ? { duration: 0 }
-              : a.type === "pop"
-                ? {
-                    type: "spring",
-                    bounce: 0.4,
-                    duration: a.durationMs / 1000,
-                    delay: build.delaySeconds,
-                  }
-                : {
-                    duration: a.durationMs / 1000,
-                    ease: easingToCubic("ease-out"),
-                    delay: build.delaySeconds,
-                  }
-        }
-        style={style}
-      >
-        {children}
-      </motion.div>
-    )
-  }
-  const delay = build.delaySeconds + index * PARAGRAPH_STAGGER
+/** The sound of a slide: a hidden player on the main screen, plus an optional speaker icon. */
+function AudioView({ el }: { el: AudioElement }) {
+  const play = useContext(PlaysAudio)
+  const src = el.path ? fileUrl(el.path) : (el.src ?? "")
   return (
-    <motion.div
-      initial={t.initial}
-      animate={t.animate}
-      transition={
-        a.type === "pop"
-          ? { type: "spring", bounce: 0.4, duration: a.durationMs / 1000, delay }
-          : { duration: a.durationMs / 1000, ease: easingToCubic("ease-out"), delay }
-      }
-      style={style}
-    >
-      {children}
-    </motion.div>
+    <>
+      {play && src && (
+        <audio
+          src={playable(src)}
+          autoPlay={el.autoplay ?? false}
+          loop={el.loop ?? false}
+          preload="auto"
+        />
+      )}
+      {el.visible && (
+        <svg
+          data-audio-icon
+          width="100%"
+          height="100%"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="#ffffff"
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ display: "block", filter: "drop-shadow(0 0 3px rgba(0,0,0,0.6))" }}
+        >
+          <path d="M11 5 6 9H3v6h3l5 4V5Z" fill="#ffffff" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+        </svg>
+      )}
+    </>
   )
-}
-
-/**
- * Renders rich paragraphs and runs when present, which keeps per-run styling,
- * alignment and bullets from a PowerPoint import. Falls back to plain `text`.
- * The parent applies box-level font, size and color, and runs only override
- * them. With `build`, each paragraph animates in sequence.
- */
-function TextContent({ el, build }: { el: TextElement; build?: ParagraphBuild }) {
-  if (hasRichText(el)) {
-    const paras = el.paragraphs!
-    const numberAt = (i: number) =>
-      paras.slice(0, i + 1).filter((q) => (q.list ?? el.list) === "number").length
-    return (
-      <>
-        {paras.map((p, pi) => {
-          const list = p.list ?? el.list ?? "none"
-          const align = p.align ?? el.align
-          const empty = p.runs.every((r) => r.text.length === 0)
-          const spans = empty
-            ? " "
-            : p.runs.map((r, ri) => (
-                <span key={ri} style={runStyle(r, el)}>
-                  {r.text}
-                </span>
-              ))
-          if (list !== "none") {
-            const marker = list === "number" ? `${numberAt(pi)}. ` : BULLET
-            return (
-              <Para
-                key={pi}
-                index={pi}
-                build={build}
-                style={{ textAlign: align, paddingLeft: "1.3em", textIndent: "-1.3em" }}
-              >
-                <span style={{ textDecoration: el.underline ? "underline" : "none" }}>
-                  {marker}
-                </span>
-                {spans}
-              </Para>
-            )
-          }
-          return (
-            <Para key={pi} index={pi} build={build} style={{ textAlign: align }}>
-              {spans}
-            </Para>
-          )
-        })}
-      </>
-    )
-  }
-
-  const list = el.list ?? "none"
-  if (list !== "none") {
-    return (
-      <>
-        {el.text.split(NEWLINE).map((line, i) => (
-          <Para
-            key={i}
-            index={i}
-            build={build}
-            style={{ paddingLeft: "1.3em", textIndent: "-1.3em" }}
-          >
-            {list === "number" ? `${i + 1}. ` : BULLET}
-            {line || " "}
-          </Para>
-        ))}
-      </>
-    )
-  }
-  if (build) {
-    return (
-      <>
-        {el.text.split(NEWLINE).map((line, i) => (
-          <Para key={i} index={i} build={build}>
-            {line || " "}
-          </Para>
-        ))}
-      </>
-    )
-  }
-  return <>{el.text}</>
 }
 
 /**
@@ -249,52 +98,7 @@ export const ElementContent = memo(function ElementContent({
   el: SlideElement
   build?: ParagraphBuild
 }) {
-  if (el.type === "text") {
-    const justify =
-      el.vAlign === "top" ? "flex-start" : el.vAlign === "bottom" ? "flex-end" : "center"
-    return (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: justify,
-          // Text that outgrows its box runs past it, as in PowerPoint, so a
-          // tall title is never cut off on the screen.
-          overflow: "visible",
-        }}
-      >
-        <div
-          style={{
-            width: "100%",
-            fontFamily: cssFamily(el.fontFamily),
-            fontSize: el.fontSize,
-            fontWeight: el.fontWeight,
-            color: el.color,
-            fontStyle: el.italic ? "italic" : "normal",
-            // Rich text draws underline on each run, so a run can have it off.
-            textDecoration: el.underline && !hasRichText(el) ? "underline" : "none",
-            textAlign: el.align,
-            lineHeight: el.lineHeight,
-            letterSpacing: el.letterSpacing,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-            textShadow: el.shadow
-              ? `${el.shadow.x}px ${el.shadow.y}px ${el.shadow.blur}px ${el.shadow.color}`
-              : undefined,
-            WebkitTextStroke: el.outline ? `${el.outline.width}px ${el.outline.color}` : undefined,
-            // Paint the fill over the stroke so the outline sits behind the glyphs.
-            paintOrder: el.outline ? "stroke fill" : undefined,
-            // A Studio effect replaces the plain shadow and outline above.
-            ...textEffectStyle(el.effect, el.color, el.fontSize),
-          }}
-        >
-          <TextContent el={el} build={build} />
-        </div>
-      </div>
-    )
-  }
+  if (el.type === "text") return <TextBlock body={el} build={build} />
 
   if (el.type === "image") {
     const radius = frameRadius(el.frame)
@@ -311,7 +115,7 @@ export const ElementContent = memo(function ElementContent({
       >
         <img
           src={mediaUrl(el.src)}
-          alt=""
+          alt={el.alt ?? ""}
           draggable={false}
           loading="lazy"
           decoding="async"
@@ -341,143 +145,29 @@ export const ElementContent = memo(function ElementContent({
     )
   }
 
-  return <ShapeView el={el} />
+  if (el.type === "shape") return <ShapeView el={el} />
+  if (el.type === "table") return <TableView el={el} />
+  if (el.type === "chart") {
+    return (
+      <Suspense fallback={null}>
+        <ChartView el={el} />
+      </Suspense>
+    )
+  }
+  if (el.type === "audio") return <AudioView el={el} />
+  if (el.type === "preview") {
+    return (
+      <img
+        src={mediaUrl(el.src)}
+        alt={el.alt ?? ""}
+        draggable={false}
+        decoding="async"
+        style={{ width: "100%", height: "100%", objectFit: "fill", display: "block" }}
+      />
+    )
+  }
+  return null
 })
-
-/** SVG shape. A rounded rect, an ellipse or pie sector, or a line. */
-function ShapeView({ el }: { el: ShapeElement }) {
-  const w = el.w
-  const h = el.h
-  const sw = el.strokeWidth
-  const filter = el.shadow
-    ? `drop-shadow(${el.shadow.x}px ${el.shadow.y}px ${el.shadow.blur}px ${el.shadow.color})`
-    : undefined
-  const strokeColor = sw > 0 ? el.stroke : "none"
-
-  const useGrad = el.fillType === "gradient" && !!el.fillGradient
-  const gradId = `pgrad-${el.id}`
-  const fillValue = useGrad ? `url(#${gradId})` : el.fill
-  const defs = useGrad ? (
-    <defs>
-      <SvgGradient id={gradId} g={el.fillGradient!} w={w} h={h} />
-    </defs>
-  ) : null
-
-  const svgProps = {
-    width: "100%",
-    height: "100%",
-    viewBox: `0 0 ${Math.max(1, w)} ${Math.max(1, h)}`,
-    preserveAspectRatio: "none" as const,
-    style: { overflow: "visible" as const, filter, display: "block" as const },
-  }
-
-  if (el.shape === "line") {
-    const t = sw > 0 ? sw : 4
-    return (
-      <svg {...svgProps}>
-        <line
-          x1={t / 2}
-          y1={h / 2}
-          x2={w - t / 2}
-          y2={h / 2}
-          stroke={el.stroke}
-          strokeWidth={t}
-          strokeLinecap={el.lineCap ?? "round"}
-        />
-      </svg>
-    )
-  }
-
-  if (el.shape === "rect") {
-    return (
-      <svg {...svgProps}>
-        {defs}
-        <rect
-          x={sw / 2}
-          y={sw / 2}
-          width={Math.max(0, w - sw)}
-          height={Math.max(0, h - sw)}
-          rx={el.radius}
-          ry={el.radius}
-          fill={fillValue}
-          stroke={strokeColor}
-          strokeWidth={sw}
-        />
-      </svg>
-    )
-  }
-
-  // Ellipse. Draws a pie sector when the angle span is under 360.
-  const start = el.startAngle ?? 0
-  const end = el.endAngle ?? 360
-  const span = (((end - start) % 360) + 360) % 360
-  const isFull = end - start === 0 || Math.abs(end - start) >= 360 || span === 0
-  const cx = w / 2
-  const cy = h / 2
-  const rx = Math.max(0, (w - sw) / 2)
-  const ry = Math.max(0, (h - sw) / 2)
-
-  if (isFull) {
-    return (
-      <svg {...svgProps}>
-        {defs}
-        <ellipse
-          cx={cx}
-          cy={cy}
-          rx={rx}
-          ry={ry}
-          fill={fillValue}
-          stroke={strokeColor}
-          strokeWidth={sw}
-        />
-      </svg>
-    )
-  }
-
-  const a0 = (start * Math.PI) / 180
-  const a1 = (end * Math.PI) / 180
-  const x0 = cx + rx * Math.cos(a0)
-  const y0 = cy + ry * Math.sin(a0)
-  const x1 = cx + rx * Math.cos(a1)
-  const y1 = cy + ry * Math.sin(a1)
-  const large = span > 180 ? 1 : 0
-  const d = `M ${cx} ${cy} L ${x0} ${y0} A ${rx} ${ry} 0 ${large} 1 ${x1} ${y1} Z`
-  return (
-    <svg {...svgProps}>
-      {defs}
-      <path d={d} fill={fillValue} stroke={strokeColor} strokeWidth={sw} strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-/** SVG gradient def for a shape fill. Radial gradients with `circle` stay round. */
-function SvgGradient({ id, g, w, h }: { id: string; g: SlideGradient; w: number; h: number }) {
-  const stops = (g.stops ?? []).map((s, i) => (
-    <stop key={i} offset={`${s.position}%`} stopColor={s.color} />
-  ))
-  if (g.type === "radial") {
-    if (g.shape === "circle") {
-      const cx = ((g.cx ?? 50) / 100) * w
-      const cy = ((g.cy ?? 50) / 100) * h
-      const r = Math.max(1, (Math.min(w, h) / 2) * ((g.radius ?? 50) / 50))
-      return (
-        <radialGradient id={id} gradientUnits="userSpaceOnUse" cx={cx} cy={cy} r={r}>
-          {stops}
-        </radialGradient>
-      )
-    }
-    return (
-      <radialGradient id={id} cx={`${g.cx ?? 50}%`} cy={`${g.cy ?? 50}%`} r={`${g.radius ?? 50}%`}>
-        {stops}
-      </radialGradient>
-    )
-  }
-  return (
-    <linearGradient id={id} gradientTransform={`rotate(${(g.angle ?? 0) - 90} 0.5 0.5)`}>
-      {stops}
-    </linearGradient>
-  )
-}
 
 const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
   return (
@@ -704,6 +394,7 @@ export const SlideView = memo(function SlideView({
   animateBuilds = false,
   buildDelaySeconds = 0,
   buildStep,
+  playAudio = false,
 }: {
   slide: Slide
   className?: string
@@ -717,6 +408,8 @@ export const SlideView = memo(function SlideView({
    * thumbnails and stage to show every build.
    */
   buildStep?: number
+  /** Play the slide's sound. Only the main screen sets this. */
+  playAudio?: boolean
 }) {
   const reduceMotion = useReducedMotion()
   const ordered = useMemo(
@@ -744,74 +437,76 @@ export const SlideView = memo(function SlideView({
   const slideW = slide.size?.w ?? SLIDE_W
   const slideH = slide.size?.h ?? SLIDE_H
   return (
-    <div
-      className={className}
-      data-slide-layer={layer}
-      style={{
-        position: "relative",
-        width: slideW,
-        height: slideH,
-        overflow: "hidden",
-        // The foreground layer is transparent so the background layer shows through.
-        ...(drawBackground ? slideBackgroundStyle(slide.background) : undefined),
-      }}
-    >
-      {drawBackground && slide.background.type === "video" && slide.background.video && (
-        <SlideBackgroundVideo video={slide.background.video} />
-      )}
-      {drawElements &&
-        ordered.map((el) => {
-          const a = el.animation
-          if (!a || a.type === "none") return <ElementView key={el.id} el={el} />
+    <PlaysAudio.Provider value={playAudio}>
+      <div
+        className={className}
+        data-slide-layer={layer}
+        style={{
+          position: "relative",
+          width: slideW,
+          height: slideH,
+          overflow: "hidden",
+          // The foreground layer is transparent so the background layer shows through.
+          ...(drawBackground ? slideBackgroundStyle(slide.background) : undefined),
+        }}
+      >
+        {drawBackground && slide.background.type === "video" && slide.background.video && (
+          <SlideBackgroundVideo video={slide.background.video} />
+        )}
+        {drawElements &&
+          ordered.map((el) => {
+            const a = el.animation
+            if (!a || a.type === "none") return <ElementView key={el.id} el={el} />
 
-          // Page Down reveals click builds. Reduced motion still hides them
-          // and only makes the transition instant.
-          if ((a.trigger ?? "auto") === "click" && revealMap) {
-            const info = revealMap.get(el.id)
-            if (a.byParagraph && el.type === "text") {
+            // Page Down reveals click builds. Reduced motion still hides them
+            // and only makes the transition instant.
+            if ((a.trigger ?? "auto") === "click" && revealMap) {
+              const info = revealMap.get(el.id)
+              if (a.byParagraph && el.type === "text") {
+                return (
+                  <div key={el.id} style={{ ...boxStyle(el) }}>
+                    <ElementContent
+                      el={el}
+                      build={{
+                        animation: a,
+                        delaySeconds: a.delayMs / 1000,
+                        revealedCount: info?.revealed ?? 0,
+                        instant: !!reduceMotion,
+                      }}
+                    />
+                  </div>
+                )
+              }
               return (
-                <div key={el.id} style={{ ...boxStyle(el) }}>
-                  <ElementContent
-                    el={el}
-                    build={{
-                      animation: a,
-                      delaySeconds: a.delayMs / 1000,
-                      revealedCount: info?.revealed ?? 0,
-                      instant: !!reduceMotion,
-                    }}
-                  />
-                </div>
+                <ClickBuildElementView
+                  key={el.id}
+                  el={el}
+                  revealed={(info?.revealed ?? 0) > 0}
+                  instant={!!reduceMotion}
+                  slideW={slideW}
+                  slideH={slideH}
+                />
               )
             }
-            return (
-              <ClickBuildElementView
-                key={el.id}
-                el={el}
-                revealed={(info?.revealed ?? 0) > 0}
-                instant={!!reduceMotion}
-                slideW={slideW}
-                slideH={slideH}
-              />
-            )
-          }
 
-          // Auto builds play with the slide. Views that don't animate render plain.
-          if (builds) {
-            const delay =
-              buildDelaySeconds + (buildIndex.get(el.id) ?? 0) * BUILD_STAGGER + a.delayMs / 1000
-            return (
-              <AnimatedElementView
-                key={el.id}
-                el={el}
-                delaySeconds={delay}
-                slideW={slideW}
-                slideH={slideH}
-              />
-            )
-          }
-          return <ElementView key={el.id} el={el} />
-        })}
-    </div>
+            // Auto builds play with the slide. Views that don't animate render plain.
+            if (builds) {
+              const delay =
+                buildDelaySeconds + (buildIndex.get(el.id) ?? 0) * BUILD_STAGGER + a.delayMs / 1000
+              return (
+                <AnimatedElementView
+                  key={el.id}
+                  el={el}
+                  delaySeconds={delay}
+                  slideW={slideW}
+                  slideH={slideH}
+                />
+              )
+            }
+            return <ElementView key={el.id} el={el} />
+          })}
+      </div>
+    </PlaysAudio.Provider>
   )
 })
 
@@ -819,6 +514,8 @@ export const SlideView = memo(function SlideView({
  * Fits a `SlideView` into its container at the slide's authored size, centred.
  * Backgrounds fill the container so solid, gradient and cover backdrops reach
  * every edge of a square or 4:3 projector while slide elements stay uncropped.
+ * A PowerPoint slide that isn't 16:9 sits in black bars instead, as it does in
+ * PowerPoint's slide show, so nothing past its edge reaches the screen.
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,
@@ -827,6 +524,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   animateBuilds = false,
   buildDelaySeconds = 0,
   buildStep,
+  playAudio,
 }: {
   slide: Slide
   className?: string
@@ -834,11 +532,13 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   animateBuilds?: boolean
   buildDelaySeconds?: number
   buildStep?: number
+  playAudio?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0)
   const slideW = slide.size?.w ?? SLIDE_W
   const slideH = slide.size?.h ?? SLIDE_H
+  const barred = !!slide.origin && Math.abs(slideW / slideH - SLIDE_W / SLIDE_H) > 0.01
 
   useEffect(() => {
     if (layer === "background") return
@@ -853,6 +553,30 @@ export const ScaledSlideView = memo(function ScaledSlideView({
     ro.observe(node)
     return () => ro.disconnect()
   }, [layer, slideW, slideH])
+
+  if (layer === "background" && barred) {
+    return (
+      <div
+        data-slide-layer="background"
+        className={cn(
+          "[container-type:size] relative flex h-full w-full items-center justify-center overflow-hidden bg-black",
+          className,
+        )}
+      >
+        <div
+          className="relative shrink-0 overflow-hidden"
+          style={{
+            ...fitScreen({ width: slideW, height: slideH }),
+            ...slideBackgroundStyle(slide.background),
+          }}
+        >
+          {slide.background.type === "video" && slide.background.video && (
+            <SlideBackgroundVideo video={slide.background.video} />
+          )}
+        </div>
+      </div>
+    )
+  }
 
   if (layer === "background") {
     return (
@@ -871,12 +595,18 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   return (
     <div
       ref={ref}
-      className={cn("relative h-full w-full overflow-hidden", className)}
-      style={layer === "all" ? slideBackgroundStyle(slide.background) : undefined}
-    >
-      {layer === "all" && slide.background.type === "video" && slide.background.video && (
-        <SlideBackgroundVideo video={slide.background.video} />
+      // The foreground layer stays clear. It sits over the background layer, which draws the bars.
+      className={cn(
+        "relative h-full w-full overflow-hidden",
+        barred && layer === "all" && "bg-black",
+        className,
       )}
+      style={layer === "all" && !barred ? slideBackgroundStyle(slide.background) : undefined}
+    >
+      {layer === "all" &&
+        !barred &&
+        slide.background.type === "video" &&
+        slide.background.video && <SlideBackgroundVideo video={slide.background.video} />}
       {scale > 0 && (
         <div
           style={{
@@ -891,10 +621,11 @@ export const ScaledSlideView = memo(function ScaledSlideView({
         >
           <SlideView
             slide={slide}
-            layer="foreground"
+            layer={layer === "all" && barred ? "all" : "foreground"}
             animateBuilds={animateBuilds}
             buildDelaySeconds={buildDelaySeconds}
             buildStep={buildStep}
+            playAudio={playAudio}
           />
         </div>
       )}

@@ -398,6 +398,7 @@ export function scaleText(el: TextElement, s: number): Partial<TextElement> {
     letterSpacing: round(el.letterSpacing * s),
     paragraphs: el.paragraphs?.map((p) => ({
       ...p,
+      ...(p.fontSize ? { fontSize: Math.max(4, round(p.fontSize * s)) } : {}),
       runs: p.runs.map((r) => ({
         ...r,
         ...(r.fontSize ? { fontSize: Math.max(4, round(r.fontSize * s)) } : {}),
