@@ -95,6 +95,8 @@ struct Shape {
     adjusts: Vec<(String, f64)>,
     guides: Vec<Guide>,
     paths: Vec<PathDef>,
+    /// Where the shape's words go, as left, top, right and bottom.
+    text_rect: Option<[Arg; 4]>,
 }
 
 fn local(name: &str) -> &str {
@@ -233,10 +235,19 @@ fn compile(node: &XmlNode) -> Shape {
     let paths = kid(node, "pathLst")
         .map(|pl| kids(pl, "path").map(parse_path).collect())
         .unwrap_or_default();
+    let text_rect = kid(node, "rect").map(|r| {
+        [
+            attr_arg(r, "l"),
+            attr_arg(r, "t"),
+            attr_arg(r, "r"),
+            attr_arg(r, "b"),
+        ]
+    });
     Shape {
         adjusts,
         guides,
         paths,
+        text_rect,
     }
 }
 
@@ -365,12 +376,47 @@ struct Pen {
     cur: Option<(f64, f64)>,
     start: (f64, f64),
     out: Vec<String>,
+    /// Smallest box holding everything drawn, as [left, top, right, bottom] in the output box.
+    bounds: Option<[f64; 4]>,
 }
 
 impl Pen {
+    /// Grows the drawn box to take in a point given in path units.
+    fn see(&mut self, x: f64, y: f64) {
+        let (x, y) = (x * self.sx, y * self.sy);
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let b = self.bounds.get_or_insert([x, y, x, y]);
+        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+
     fn point(&mut self, cmd: &str, x: f64, y: f64) {
+        self.see(x, y);
         self.out
             .push(format!("{cmd}{} {}", fmt(x * self.sx), fmt(y * self.sy)));
+    }
+
+    /// Takes in a Bezier curve from the current point. Sampled, since the
+    /// control points can sit well outside the curve itself.
+    fn see_curve(&mut self, pts: &[(f64, f64)]) {
+        let Some(p0) = self.cur else { return };
+        for i in 1..=12 {
+            let t = f64::from(i) / 12.0;
+            let u = 1.0 - t;
+            let (x, y) = match pts {
+                [a, b] => (
+                    u * u * p0.0 + 2.0 * u * t * a.0 + t * t * b.0,
+                    u * u * p0.1 + 2.0 * u * t * a.1 + t * t * b.1,
+                ),
+                [a, b, c] => (
+                    u * u * u * p0.0 + 3.0 * u * u * t * a.0 + 3.0 * u * t * t * b.0 + t * t * t * c.0,
+                    u * u * u * p0.1 + 3.0 * u * u * t * a.1 + 3.0 * u * t * t * b.1 + t * t * t * c.1,
+                ),
+                _ => return,
+            };
+            self.see(x, y);
+        }
     }
 
     fn ensure_start(&mut self) -> (f64, f64) {
@@ -399,6 +445,10 @@ impl Pen {
         let rx = fmt(wr * self.sx.abs());
         let ry = fmt(hr * self.sy.abs());
         let mut end = (cx0, cy0);
+        for i in 1..=24 {
+            let t = ts + dt * f64::from(i) / 24.0;
+            self.see(cx + wr * t.cos(), cy + hr * t.sin());
+        }
         for i in 1..=steps {
             let t = ts + dt * f64::from(i) / f64::from(steps);
             end = (cx + wr * t.cos(), cy + hr * t.sin());
@@ -412,7 +462,9 @@ impl Pen {
     }
 }
 
-fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) -> Option<String> {
+type Drawn = (String, Option<[f64; 4]>);
+
+fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) -> Option<Drawn> {
     let pw = if def.w > 0.0 { def.w } else { w * unit };
     let ph = if def.h > 0.0 { def.h } else { h * unit };
     let mut pen = Pen {
@@ -421,6 +473,7 @@ fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) ->
         cur: None,
         start: (0.0, 0.0),
         out: Vec::new(),
+        bounds: None,
     };
     let xy = |p: &Pt| (lookup(env, &p.x), lookup(env, &p.y));
     for cmd in &def.cmds {
@@ -447,6 +500,7 @@ fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) ->
                 pen.ensure_start();
                 let (ax, ay) = xy(a);
                 let (x, y) = xy(b);
+                pen.see_curve(&[(ax, ay), (x, y)]);
                 pen.out.push(format!(
                     "Q{} {} {} {}",
                     fmt(ax * pen.sx),
@@ -461,6 +515,7 @@ fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) ->
                 let (ax, ay) = xy(a);
                 let (bx, by) = xy(b);
                 let (x, y) = xy(c);
+                pen.see_curve(&[(ax, ay), (bx, by), (x, y)]);
                 pen.out.push(format!(
                     "C{} {} {} {} {} {}",
                     fmt(ax * pen.sx),
@@ -483,18 +538,18 @@ fn draw(def: &PathDef, env: &HashMap<String, f64>, w: f64, h: f64, unit: f64) ->
     if pen.out.is_empty() {
         None
     } else {
-        Some(pen.out.join(" "))
+        Some((pen.out.join(" "), pen.bounds))
     }
 }
 
-fn evaluate(
+/// The guide values of a shape for the given size and adjust values.
+fn guide_env(
     shape: &Shape,
     adjust: &HashMap<String, f64>,
     w: f64,
     h: f64,
     unit: f64,
-) -> Vec<PathPart> {
-    let (w, h) = (w.max(0.0), h.max(0.0));
+) -> HashMap<String, f64> {
     let mut env = HashMap::new();
     builtins(&mut env, w * unit, h * unit);
     for (name, default) in &shape.adjusts {
@@ -514,17 +569,37 @@ fn evaluate(
         );
         env.insert(g.name.clone(), v);
     }
-    shape
+    env
+}
+
+/// Every part of a shape, with the smallest box holding all of them.
+fn evaluate(
+    shape: &Shape,
+    adjust: &HashMap<String, f64>,
+    w: f64,
+    h: f64,
+    unit: f64,
+) -> (Vec<PathPart>, Option<[f64; 4]>) {
+    let (w, h) = (w.max(0.0), h.max(0.0));
+    let env = guide_env(shape, adjust, w, h, unit);
+    let mut bounds: Option<[f64; 4]> = None;
+    let parts = shape
         .paths
         .iter()
         .filter_map(|p| {
+            let (d, b) = draw(p, &env, w, h, unit)?;
+            if let Some(b) = b {
+                let all = bounds.get_or_insert(b);
+                *all = [all[0].min(b[0]), all[1].min(b[1]), all[2].max(b[2]), all[3].max(b[3])];
+            }
             Some(PathPart {
-                d: draw(p, &env, w, h, unit)?,
+                d,
                 fill: p.fill,
                 stroke: p.stroke,
             })
         })
-        .collect()
+        .collect();
+    (parts, bounds)
 }
 
 /// The parts of a preset shape for the given adjust values and size, or
@@ -537,7 +612,40 @@ pub fn preset_paths(
     h: f64,
 ) -> Option<Vec<PathPart>> {
     let shape = presets().get(name)?;
-    Some(evaluate(shape, adjust, w, h, 1.0))
+    Some(evaluate(shape, adjust, w, h, 1.0).0)
+}
+
+/// The box a shape's words go in, as [left, top, right, bottom] in a w by h box.
+fn text_rect(
+    shape: &Shape,
+    adjust: &HashMap<String, f64>,
+    w: f64,
+    h: f64,
+    unit: f64,
+) -> Option<[f64; 4]> {
+    let r = shape.text_rect.as_ref()?;
+    let (w, h) = (w.max(0.0), h.max(0.0));
+    let env = guide_env(shape, adjust, w, h, unit);
+    let v = |a: &Arg| lookup(&env, a) / unit;
+    let (l, t, rr, b) = (v(&r[0]), v(&r[1]), v(&r[2]), v(&r[3]));
+    (rr > l && b > t).then_some([l.max(0.0), t.max(0.0), rr.min(w), b.min(h)])
+}
+
+/// The box a preset's words go in, like the middle of a star, as
+/// [left, top, right, bottom] in a w by h box.
+pub fn preset_text_rect(
+    name: &str,
+    adjust: &HashMap<String, f64>,
+    w: f64,
+    h: f64,
+) -> Option<[f64; 4]> {
+    text_rect(presets().get(name)?, adjust, w, h, 1.0)
+}
+
+/// The box an `a:custGeom`'s words go in, from its `a:rect`.
+#[allow(private_interfaces)]
+pub fn cust_geom_text_rect(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
+    text_rect(&compile(cust_geom), &HashMap::new(), w, h, 6350.0)
 }
 
 /// All parts of a preset joined into one path string. Outline-only parts are
@@ -553,12 +661,19 @@ pub fn preset_path(name: &str, adjust: &HashMap<String, f64>, w: f64, h: f64) ->
 #[allow(private_interfaces)]
 pub fn cust_geom_paths(cust_geom: &XmlNode, w: f64, h: f64) -> Option<Vec<PathPart>> {
     let shape = compile(cust_geom);
-    let parts = evaluate(&shape, &HashMap::new(), w, h, 6350.0);
+    let parts = evaluate(&shape, &HashMap::new(), w, h, 6350.0).0;
     if parts.is_empty() {
         None
     } else {
         Some(parts)
     }
+}
+
+/// The smallest box holding everything an `a:custGeom` draws in a w by h
+/// box, as [left, top, right, bottom].
+#[allow(private_interfaces)]
+pub fn cust_geom_bounds(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
+    evaluate(&compile(cust_geom), &HashMap::new(), w, h, 6350.0).1
 }
 
 #[allow(private_interfaces)]
@@ -763,6 +878,23 @@ mod tests {
         // mid is w/2 in EMU of the 6350 scale, far off the 1000 path box
         assert!(parts[0].d.starts_with("M0 0 C"));
         assert!(parts[0].d.contains("Q0 100 0 0"));
+    }
+
+    #[test]
+    fn cust_geom_bounds_follow_the_curve_not_its_handles() {
+        // A bulge whose control points reach y=0 but whose curve only reaches y=25,
+        // then a half-circle arc of radius 10 that dips to y=110.
+        let xml = br#"<a:custGeom xmlns:a="x"><a:pathLst><a:path w="100" h="100">
+            <a:moveTo><a:pt x="10" y="100"/></a:moveTo>
+            <a:cubicBezTo><a:pt x="10" y="0"/><a:pt x="90" y="0"/><a:pt x="90" y="100"/></a:cubicBezTo>
+            <a:arcTo wR="10" hR="10" stAng="0" swAng="10800000"/>
+            </a:path></a:pathLst></a:custGeom>"#;
+        let node = parse_xml(xml).unwrap();
+        let b = cust_geom_bounds(&node, 100.0, 100.0).unwrap();
+        let near = |a: f64, e: f64| (a - e).abs() < 0.5;
+        assert!(near(b[0], 10.0) && near(b[2], 90.0), "{b:?}");
+        assert!(near(b[1], 25.0), "top is the curve's peak, not its handles: {b:?}");
+        assert!(near(b[3], 110.0), "the arc dips below its ends: {b:?}");
     }
 
     #[test]

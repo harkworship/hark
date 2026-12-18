@@ -338,6 +338,7 @@ fn a_mirrored_shape_mirrors_its_picture_fill() {
     let els = deck["slides"][0]["elements"].as_array().unwrap();
     assert_eq!(els[0]["imageFill"]["flipX"], true, "{}", els[0]);
     assert!(els[0]["imageFill"].get("flipY").is_none(), "{}", els[0]);
+    assert!(els[0]["imageFill"].get("box").is_none(), "an outline filling its frame needs no box");
     assert!(els[1]["imageFill"].get("flipX").is_none(), "{}", els[1]);
 }
 
@@ -361,6 +362,8 @@ fn a_picture_cut_to_a_freeform_is_clipped_to_it() {
     assert_eq!(el["name"], "Image 8");
     assert!(el["path"].as_str().unwrap().starts_with("M10 10"), "{el}");
     assert!(el["imageFill"]["src"].as_str().unwrap().starts_with("media/"));
+    // PowerPoint stretches the picture over the card, not the whole frame.
+    assert_eq!(el["imageFill"]["box"], serde_json::json!([0.1, 0.1, 0.8, 0.8]), "{el}");
     assert_eq!(el["strokeWidth"], 0);
 }
 
@@ -532,4 +535,43 @@ fn a_paragraph_smaller_than_its_box_carries_its_own_size() {
     assert_eq!(paras[2]["fontSize"], paras[2]["runs"][1]["fontSize"]);
     // One run taller than the box already makes the line tall enough.
     assert!(paras[3].get("fontSize").is_none());
+}
+
+#[test]
+fn words_in_a_star_sit_in_its_middle() {
+    let sp = |id: u32, prst: &str, flip: &str| {
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="S{id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+            <p:spPr><a:xfrm{flip}><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="{prst}"><a:avLst/></a:prstGeom>
+            <a:solidFill><a:srgbClr val="8064A2"/></a:solidFill></p:spPr>
+            <p:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Five</a:t></a:r></a:p></p:txBody></p:sp>"#
+        )
+    };
+    let body = format!(
+        "{}{}{}",
+        sp(3, "star5", ""),
+        sp(4, "rect", ""),
+        sp(5, "rightArrow", r#" flipH="1""#)
+    );
+    let bytes = deck_with(&[(slide(&body, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    let els = deck["slides"][0]["elements"].as_array().unwrap();
+    let b: Vec<f64> = els[0]["textBox"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}", els[0]))
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    // The star's text box is its middle, well inside the frame.
+    assert!(b[0] > 0.25 && b[1] > 0.3 && b[2] < 0.5 && b[3] < 0.5, "{b:?}");
+    assert_eq!(els[0]["text"]["paragraphs"][0]["runs"][0]["text"], "Five", "{}", els[0]);
+    assert!(els[1].get("textBox").is_none(), "a plain box keeps its whole frame: {}", els[1]);
+    // A right arrow's words keep clear of its head; mirrored, the head is on the left.
+    let a: Vec<f64> = els[2]["textBox"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{}", els[2]))
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert!(a[0] > 0.0 && (a[0] + a[2] - 1.0).abs() < 1e-3, "{a:?}");
 }

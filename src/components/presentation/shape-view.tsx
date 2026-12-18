@@ -168,8 +168,21 @@ export function ShapeView({ el }: { el: ShapeElement }) {
     )
   }
 
+  const box = el.textBox
   const text = el.text && (
-    <div style={{ position: "absolute", inset: 0 }}>
+    <div
+      style={
+        box
+          ? {
+              position: "absolute",
+              left: `${box[0] * 100}%`,
+              top: `${box[1] * 100}%`,
+              width: `${box[2] * 100}%`,
+              height: `${box[3] * 100}%`,
+            }
+          : { position: "absolute", inset: 0 }
+      }
+    >
       <TextBlock body={el.text} fallbackInset={DEFAULT_INSET} />
     </div>
   )
@@ -201,10 +214,10 @@ export function ShapeView({ el }: { el: ShapeElement }) {
         <g clipPath={`url(#${clipId})`}>
           <image
             href={mediaUrl(image.src)}
-            x={0}
-            y={0}
-            width={w}
-            height={h}
+            x={(image.box?.[0] ?? 0) * w}
+            y={(image.box?.[1] ?? 0) * h}
+            width={(image.box?.[2] ?? 1) * w}
+            height={(image.box?.[3] ?? 1) * h}
             preserveAspectRatio={image.fit === "stretch" ? "none" : "xMidYMid slice"}
             transform={
               image.flipX || image.flipY

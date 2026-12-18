@@ -371,6 +371,21 @@ impl Walker<'_> {
                 if let Some(p) = self.rels.path(embed).map(str::to_string) {
                     let src = self.deck.media.image(&p, *crop, w, h);
                     let mut fill = json!({"src": src, "fit": "stretch"});
+                    // PowerPoint stretches a picture over the box a drawn outline
+                    // takes up, which can be smaller than the shape's own frame.
+                    if let Some(b) = geom
+                        .filter(|g| g.name == "a:custGeom")
+                        .and_then(|g| geom_glue::cust_geom_bounds(g, w, h))
+                        .filter(|b| w > 0.0 && h > 0.0 && b[2] > b[0] && b[3] > b[1])
+                        .filter(|b| b[0] > 0.5 || b[1] > 0.5 || w - b[2] > 0.5 || h - b[3] > 0.5)
+                    {
+                        fill["box"] = json!([
+                            num(b[0] / w, 4),
+                            num(b[1] / h, 4),
+                            num((b[2] - b[0]) / w, 4),
+                            num((b[3] - b[1]) / h, 4)
+                        ]);
+                    }
                     // The outline is mirrored above, so the picture has to be too.
                     if frame.flip_x {
                         fill["flipX"] = json!(true);
@@ -418,6 +433,26 @@ impl Walker<'_> {
         }
         if out.has_text {
             put(&mut o, "text", Value::Object(out.body));
+            // Words in a star or a cloud sit in the box the preset sets aside
+            // for them, not across the whole frame.
+            if let Some(r) = geom_glue::text_rect(geom, prst, &adj, w, h)
+                .filter(|_| w > 0.0 && h > 0.0)
+                .filter(|r| r[0] > 0.5 || r[1] > 0.5 || w - r[2] > 0.5 || h - r[3] > 0.5)
+            {
+                // The outline is mirrored above, and its text box goes with it.
+                let x = if frame.flip_x { w - r[2] } else { r[0] };
+                let y = if frame.flip_y { h - r[3] } else { r[1] };
+                put(
+                    &mut o,
+                    "textBox",
+                    json!([
+                        num(x / w, 4),
+                        num(y / h, 4),
+                        num((r[2] - r[0]) / w, 4),
+                        num((r[3] - r[1]) / h, 4)
+                    ]),
+                );
+            }
         }
         Some(o)
     }

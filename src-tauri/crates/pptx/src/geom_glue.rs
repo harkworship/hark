@@ -21,6 +21,11 @@ pub(crate) fn cust_geom_path(node: &XmlNode, w: f64, h: f64) -> Option<String> {
     crate::geometry::cust_geom_path(node, w, h)
 }
 
+/// The box an `a:custGeom` actually draws in, as [left, top, right, bottom].
+pub(crate) fn cust_geom_bounds(node: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
+    crate::geometry::cust_geom_bounds(node, w, h)
+}
+
 /// The chart fields (`kind`, `categories`, `series`, ...) for a chart part, as a JSON object.
 pub(crate) fn chart_element(
     chart_xml: &[u8],
@@ -38,4 +43,18 @@ pub(crate) fn emf_to_svg(bytes: &[u8], is_wmf: bool) -> Option<Vec<u8>> {
         crate::emf::emf_to_svg(bytes)
     }?;
     Some(r.svg.into_bytes())
+}
+
+/// The box a shape's words go in, from its preset or custom geometry, as [left, top, right, bottom].
+pub(crate) fn text_rect(
+    geom: Option<&XmlNode>,
+    prst: &str,
+    adjust: &HashMap<String, f64>,
+    w: f64,
+    h: f64,
+) -> Option<[f64; 4]> {
+    match geom {
+        Some(g) if g.name == "a:custGeom" => crate::geometry::cust_geom_text_rect(g, w, h),
+        _ => crate::geometry::preset_text_rect(prst, adjust, w, h),
+    }
 }

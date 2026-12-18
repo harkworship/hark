@@ -107,6 +107,65 @@ describe("SlideView with version 3 elements", () => {
     ])
   })
 
+  it("stretches a picture fill over its box when the outline is smaller than the shape", () => {
+    const el = draw({
+      id: "box",
+      background: { type: "solid", color: "#000000", gradient: null, image: null },
+      elements: [
+        {
+          ...{ id: "p", x: 0, y: 0, w: 200, h: 100, rotation: 0, opacity: 1, zIndex: 1 },
+          type: "shape",
+          shape: "path",
+          path: "M20 10 L180 10 L180 90 L20 90 Z",
+          fill: "#00000000",
+          stroke: "#000000",
+          strokeWidth: 0,
+          radius: 0,
+          imageFill: { src: "media/a.png", fit: "stretch", box: [0.1, 0.1, 0.8, 0.8] },
+        },
+      ],
+    } as Slide)
+    const image = el.querySelector("image")!
+    expect(["x", "y", "width", "height"].map((a) => image.getAttribute(a))).toEqual([
+      "20",
+      "10",
+      "160",
+      "80",
+    ])
+  })
+
+  it("puts a shape's words in its text box", () => {
+    const el = draw({
+      id: "star",
+      background: { type: "solid", color: "#000000", gradient: null, image: null },
+      elements: [
+        {
+          ...{ id: "s", x: 0, y: 0, w: 200, h: 200, rotation: 0, opacity: 1, zIndex: 1 },
+          type: "shape",
+          shape: "path",
+          path: "M100 0 L200 200 L0 200 Z",
+          fill: "#8064a2",
+          stroke: "#000000",
+          strokeWidth: 0,
+          radius: 0,
+          textBox: [0.25, 0.5, 0.5, 0.25],
+          text: {
+            ...{ text: "Five", fontFamily: "Calibri", fontSize: 32, fontWeight: 400 },
+            ...{ color: "#ffffff", italic: false, underline: false, align: "center" },
+            ...{ vAlign: "middle", lineHeight: 1.2, letterSpacing: 0 },
+          },
+        },
+      ],
+    } as Slide)
+    const flow = el.querySelector("[data-text-flow]")!.closest("[style*='left']") as HTMLElement
+    expect([flow.style.left, flow.style.top, flow.style.width, flow.style.height]).toEqual([
+      "25%",
+      "50%",
+      "50%",
+      "25%",
+    ])
+  })
+
   it("draws a line whose box has no width or no height", () => {
     const base = { rotation: 0, opacity: 1, type: "shape", shape: "path", fill: "transparent" }
     const el = draw({

@@ -359,9 +359,21 @@ export interface ShapeElement extends SlideElementBase {
    * Picture fill, drawn clipped to the outline. `src` is a `deck-media/` ref.
    * `flipX` and `flipY` mirror the picture to match a mirrored PowerPoint shape.
    */
-  imageFill?: { src: string; fit: "cover" | "stretch"; flipX?: boolean; flipY?: boolean } | null
+  imageFill?: {
+    src: string
+    fit: "cover" | "stretch"
+    flipX?: boolean
+    flipY?: boolean
+    /** Where the picture sits as [x, y, w, h] fractions of the shape, when the outline doesn't fill it. */
+    box?: [number, number, number, number]
+  } | null
   /** Text inside the shape. */
   text?: TextBody
+  /**
+   * Where the words go as [x, y, w, h] fractions of the shape, like the middle of a
+   * star. Unset means the whole shape.
+   */
+  textBox?: [number, number, number, number]
 }
 
 export interface TableLine {

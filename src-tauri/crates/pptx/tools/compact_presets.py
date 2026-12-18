@@ -5,7 +5,7 @@ Usage: compact_presets.py presetShapeDefinitions.xml > src/presets.xml
 
 Source: ECMA-376 Part 1, Annex D, as shipped in LibreOffice core
 (oox/source/drawingml/customshapes/presetShapeDefinitions.xml). Keeps each
-shape's avLst, gdLst and pathLst. Drops the text rectangle, connection sites
+shape's avLst, gdLst, pathLst and text rectangle. Drops the connection sites
 and drag handles, which the converter doesn't use.
 """
 import re
@@ -19,7 +19,7 @@ out = ["<p>"]
 for shape in root:
     out.append(f"<{shape.tag}>")
     for part in shape:
-        if part.tag in ("avLst", "gdLst", "pathLst"):
+        if part.tag in ("avLst", "gdLst", "pathLst", "rect"):
             out.append(ET.tostring(part, encoding="unicode", short_empty_elements=True))
     out.append(f"</{shape.tag}>")
 out.append("</p>")
