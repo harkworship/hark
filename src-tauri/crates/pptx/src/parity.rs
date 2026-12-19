@@ -1037,8 +1037,12 @@ fn fntdata_unwraps_eot() {
     assert_eq!(font_from_fntdata(font.to_vec()).unwrap(), font, "a bare font passes through");
     assert_eq!(font_from_fntdata(eot(&font, 0)).unwrap(), font);
     assert_eq!(font_from_fntdata(eot(&font, 0x1000_0000)).unwrap(), font, "XORed");
-    assert!(font_from_fntdata(eot(&font, 0x4)).is_none(), "MicroType Express is left out");
-    assert!(font_from_fntdata(eot(&font, 0x1)).is_none(), "subsets are left out");
+    assert!(font_from_fntdata(eot(&font, 0x4)).is_none(), "not MicroType Express inside");
+    assert_eq!(
+        font_from_fntdata(eot(&font, 0x1)).unwrap(),
+        font,
+        "a subset comes through for the deck fonts to judge"
+    );
     assert!(font_from_fntdata(eot(b"ttcf1234", 0)).is_none());
     let mut bad = eot(&font, 0);
     bad[34] = 0;

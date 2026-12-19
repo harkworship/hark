@@ -73,14 +73,17 @@ fn face_weight(slot: u16, data: &[u8]) -> u16 {
     }
 }
 
-/// True when the font has some of the letters A to Z and a to z but not all.
-/// A file can embed only the characters it uses without marking the font as
-/// a subset, and since deck fonts are shared, such a face would drop letters
-/// in every other deck. Symbol, icon and non-Latin fonts have none of these
-/// letters and are kept.
+/// True when the font draws some of the letters A to Z and a to z but not all.
+/// A file can embed only the characters it uses, sometimes keeping the
+/// letters it left out as empty outlines, and since deck fonts are shared,
+/// such a face would drop letters in every other deck. Symbol, icon and
+/// non-Latin fonts draw none of these letters and are kept.
 fn is_letter_subset(data: &[u8]) -> bool {
     let Ok(face) = ttf_parser::Face::parse(data, 0) else { return true };
-    misses_some_letters(|c| face.glyph_index(c).is_some_and(|g| g.0 != 0))
+    misses_some_letters(|c| {
+        face.glyph_index(c)
+            .is_some_and(|g| g.0 != 0 && face.glyph_bounding_box(g).is_some())
+    })
 }
 
 fn misses_some_letters(has: impl Fn(char) -> bool) -> bool {
@@ -194,6 +197,16 @@ mod tests {
         if let Some(data) = some_ttf() {
             assert!(!is_letter_subset(&data));
         }
+    }
+
+    #[test]
+    fn letters_kept_as_empty_outlines_still_make_a_subset() {
+        // Every letter is in the character map, but q and Q draw nothing,
+        // the way PowerPoint keeps the letters a deck didn't use.
+        let data = include_bytes!("../tests/fixtures/HarkHollowLetters.ttf");
+        assert!(is_letter_subset(data));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!add_font(dir.path(), "Hark Embed Test", 400, "normal", data).unwrap());
     }
 
     #[test]

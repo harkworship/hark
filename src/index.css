@@ -432,6 +432,23 @@
   html.operator body {
     @apply bg-canvas;
   }
+  /* A text box open for typing draws each bullet as the slide does (see
+     markParagraphs). The size, colour and font are unset unless a bullet
+     names them, and then come from the paragraph. */
+  [data-studio-text-editor] > [data-mark]::before {
+    content: attr(data-mark);
+    display: inline-block;
+    min-width: var(--mark-w, auto);
+    margin-right: var(--mark-gap, 0);
+    font-size: var(--mark-size);
+    color: var(--mark-color);
+    font-family: var(--mark-font);
+    font-style: normal;
+    letter-spacing: 0;
+    text-indent: 0;
+    white-space: pre;
+    user-select: none;
+  }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
      the grey canvas and on black cards. Controls draw it as shadow-focus. */
   :focus-visible {

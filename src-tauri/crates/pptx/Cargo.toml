@@ -17,3 +17,4 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 ttf-parser = "0.20"
 png = { version = "0.17", default-features = false }
 base64 = "0.22"
+eotrs = "=0.1.0"

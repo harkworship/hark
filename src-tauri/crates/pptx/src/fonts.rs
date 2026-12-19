@@ -57,10 +57,10 @@ fn is_plain_sfnt(b: &[u8]) -> bool {
 
 /// The font inside a `.fntdata` part. PowerPoint stores Embedded OpenType: a
 /// little-endian header, then the font as the last `FontDataSize` bytes,
-/// sometimes XORed with 0x50. MicroType Express faces and subsets are left
-/// out: the app shares deck fonts between decks, and a subset would drop letters.
+/// sometimes XORed with 0x50 and usually packed with MicroType Express.
+/// Faces flagged as subsets come through too: PowerPoint often keeps every
+/// letter in them, and the deck fonts check the outlines before keeping one.
 pub(crate) fn font_from_fntdata(raw: Vec<u8>) -> Option<Vec<u8>> {
-    const SUBSET: usize = 0x1;
     const COMPRESSED: usize = 0x4;
     const XOR_ENCRYPTED: usize = 0x1000_0000;
     if is_plain_sfnt(&raw) {
@@ -72,14 +72,14 @@ pub(crate) fn font_from_fntdata(raw: Vec<u8>) -> Option<Vec<u8>> {
     if magic != 0x504C || eot_size > raw.len() || data_size == 0 || data_size > eot_size {
         return None;
     }
-    if flags & (SUBSET | COMPRESSED) != 0 {
-        return None;
-    }
     let mut font = raw[eot_size - data_size..eot_size].to_vec();
     if flags & XOR_ENCRYPTED != 0 {
         for b in &mut font {
             *b ^= 0x50;
         }
+    }
+    if flags & COMPRESSED != 0 {
+        font = std::panic::catch_unwind(|| eotrs::mtx(&font)).ok()??;
     }
     is_plain_sfnt(&font).then_some(font)
 }

@@ -1,6 +1,7 @@
 import type { TextElement, TextParagraph, TextRun } from "@/types/presentation"
 import { fontStack } from "@/lib/font-stack"
 import { effectiveParagraphs, mergeRuns } from "@/lib/rich-text"
+import { autoNumbers, formatAutoNumber } from "@/lib/bullets"
 
 /*
  * Turning rich text into editable HTML and back. The slide editors render a
@@ -38,10 +39,9 @@ function paraOwn(p: TextParagraph): ParaOwn | null {
 
 /**
  * The paragraph drawn as the slide draws it, so opening the box moves no
- * line. The bullet is not drawn while typing, so the words sit where they do
- * after it.
+ * line. The bullet itself is a `::before` that `markParagraphs` labels.
  */
-function paraStyle(p: TextParagraph, first: boolean): string {
+function paraStyle(p: TextParagraph, first: boolean, list: string): string {
   const parts: string[] = []
   if (p.align) parts.push(`text-align:${p.align}`)
   if (p.fontSize != null) parts.push(`font-size:${p.fontSize}px`)
@@ -56,9 +56,12 @@ function paraStyle(p: TextParagraph, first: boolean): string {
   if (p.bullet) {
     const indent = Math.max(p.indent ?? 0, -Math.min(0, hang))
     if (indent) parts.push(`padding-left:${indent}px`)
-  } else {
+    if (hang < 0) parts.push(`text-indent:${hang}px`)
+  } else if (p.indent || hang) {
     if (p.indent) parts.push(`padding-left:${p.indent}px`)
     if (hang) parts.push(`text-indent:${hang}px`)
+  } else if (list !== "none") {
+    parts.push("padding-left:1.3em", "text-indent:-1.3em")
   }
   return parts.length ? `${parts.join(";")};` : ""
 }
@@ -78,7 +81,7 @@ export function buildHtml(paragraphs: TextParagraph[], el: TextElement): string 
     const own = paraOwn(p)
     // Enter copies the paragraph's element, so the new line keeps the settings.
     const keep = own ? ` data-para="${esc(JSON.stringify(own)).replace(/"/g, "&quot;")}"` : ""
-    return `<div style="${paraStyle(p, pi === 0)}"${keep}>${inner}</div>`
+    return `<div style="${paraStyle(p, pi === 0, p.list ?? el.list ?? "none")}"${keep}>${inner}</div>`
   })
   return blocks.join("") || "<div><br></div>"
 }
@@ -94,6 +97,69 @@ export function setHtml(node: HTMLElement, html: string): void {
   for (const el of node.querySelectorAll<HTMLElement>("[style]")) {
     el.style.cssText = el.getAttribute("style") ?? ""
   }
+}
+
+const MARK_VARS = ["--mark-size", "--mark-color", "--mark-font", "--mark-w", "--mark-gap"]
+
+/**
+ * Label each paragraph of the open box with the bullet or number the slide
+ * draws, as `data-mark` for a `::before` in index.css. The caret can't enter
+ * it and `serialize` never reads it. Run once the HTML is in and after each
+ * change, so numbers follow typing. A picture bullet shows as a dot.
+ */
+export function markParagraphs(root: HTMLElement, el: TextElement): void {
+  const blocks = Array.from(root.children).filter((c) => c instanceof HTMLElement) as HTMLElement[]
+  const paras = blocks.map((b) => ({ ...ownOf(b), runs: [{ text: b.textContent ?? "" }] }))
+  const numbers = autoNumbers(paras)
+  let legacy = 0
+  blocks.forEach((block, i) => {
+    const p = paras[i]
+    const list = p.list ?? el.list ?? "none"
+    const vars: Record<string, string> = {}
+    let mark: string | null = null
+    if (p.bullet) {
+      const b = p.bullet
+      const label =
+        b.auto && numbers[i] !== null
+          ? formatAutoNumber(b.auto, numbers[i]!)
+          : b.image
+            ? "•"
+            : b.char
+      // As on the slide, an empty line and a bullet with no character draw nothing.
+      if (p.runs[0].text && label) {
+        mark = label
+        const cs = getComputedStyle(firstText(block)?.parentElement ?? block)
+        const size = parseFloat(cs.fontSize)
+        if (size > 0) vars["--mark-size"] = `${size * (b.size ?? 1)}px`
+        vars["--mark-color"] = b.color ?? cs.color
+        if (b.font) vars["--mark-font"] = fontStack(b.font)
+        const hang = Math.min(0, p.hanging ?? 0)
+        if (hang < 0) vars["--mark-w"] = `${-hang}px`
+        else vars["--mark-gap"] = "0.3em"
+      }
+    } else if (list === "number") {
+      legacy++
+      mark = `${legacy}. `
+    } else if (list === "bullet") {
+      mark = "• "
+    }
+    if (mark === null) {
+      if (block.hasAttribute("data-mark")) block.removeAttribute("data-mark")
+    } else if (block.dataset.mark !== mark) {
+      block.dataset.mark = mark
+    }
+    for (const k of MARK_VARS) {
+      const v = vars[k] ?? ""
+      if (block.style.getPropertyValue(k) !== v) {
+        if (v) block.style.setProperty(k, v)
+        else block.style.removeProperty(k)
+      }
+    }
+  })
+}
+
+function firstText(block: HTMLElement): Text | null {
+  return document.createTreeWalker(block, NodeFilter.SHOW_TEXT).nextNode() as Text | null
 }
 
 /** A CSS colour as `#rrggbb`, with `aa` when it is not opaque. Null if it is not rgb() or hex. */

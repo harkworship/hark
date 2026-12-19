@@ -7,7 +7,14 @@ import { useCallback, type CSSProperties } from "react"
 import type { TextElement } from "@/types/presentation"
 import { effectiveParagraphs } from "@/lib/rich-text"
 import { fontStack } from "@/lib/font-stack"
-import { buildHtml, dropParaSizes, rgbToHex, serialize, setHtml } from "@/lib/rich-text-dom"
+import {
+  buildHtml,
+  dropParaSizes,
+  markParagraphs,
+  rgbToHex,
+  serialize,
+  setHtml,
+} from "@/lib/rich-text-dom"
 import { textEffectStyle } from "@/lib/element-look"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
@@ -404,6 +411,7 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
             }))
           : paragraphs
       setHtml(node, buildHtml(shown, start))
+      markParagraphs(node, start)
       node.focus({ preventScroll: true })
       const sel = window.getSelection()
       const range = document.createRange()
@@ -435,8 +443,12 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
         if (!cur) return
         const more = (Object.keys(extra) as (keyof TextElement)[]).some((k) => cur[k] !== extra[k])
         if (node.innerHTML === written && !more) return
+        const box = { ...cur, ...extra } as TextElement
+        const paragraphs = serialize(node, box)
+        // Numbers follow the typing. Marked before the box is noted as written,
+        // so the marks alone never count as a change.
+        markParagraphs(node, box)
         written = node.innerHTML
-        const paragraphs = serialize(node, { ...cur, ...extra } as TextElement)
         const patch: Partial<TextElement> = { ...extra, paragraphs }
         // The box grows to fit what is typed, the way a page would.
         const need = Math.ceil(node.scrollHeight)
@@ -885,6 +897,8 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     <div
       ref={attach}
       data-studio-text-editor
+      // The canvas around it is not selectable; the words being typed are.
+      className="select-text"
       role="textbox"
       aria-multiline
       aria-label="Text box. Esc to finish."

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest"
 import type { TextElement, TextParagraph } from "@/types/presentation"
-import { buildHtml, serialize, setHtml } from "@/lib/rich-text-dom"
+import { buildHtml, markParagraphs, serialize, setHtml } from "@/lib/rich-text-dom"
 
 const box = (paragraphs: TextParagraph[]): TextElement =>
   ({
@@ -74,8 +74,9 @@ describe("a paragraph's own settings in the open text box", () => {
     expect(small.style.lineHeight).toBe("0.9")
     expect(small.style.paddingTop).toBe("12px")
     expect(small.style.paddingBottom).toBe("6px")
-    // The bullet is not drawn while typing, so the words sit where they do after it.
+    // The hanging bullet sits in the indent, as on the slide.
     expect(small.style.paddingLeft).toBe("60px")
+    expect(small.style.textIndent).toBe("-30px")
     expect((root.children[3] as HTMLElement).style.lineHeight).toBe("50px")
     expect((root.children[0] as HTMLElement).style.fontSize).toBe("")
   })
@@ -137,5 +138,68 @@ describe("putting the editable HTML in the box", () => {
     set.mockRestore()
     expect(root.querySelector("span")!.style.fontSize).toBe("48px")
     expect(root.textContent).toBe("SmallPlain")
+  })
+})
+
+describe("bullets and numbers in the open text box", () => {
+  /** Open the box with marks, as the Studio does. */
+  function open(paragraphs: TextParagraph[]) {
+    const el = box(paragraphs)
+    const root = document.createElement("div")
+    root.innerHTML = buildHtml(paragraphs, el)
+    document.body.appendChild(root)
+    markParagraphs(root, el)
+    const marks = () => Array.from(root.children, (c) => (c as HTMLElement).dataset.mark ?? null)
+    return { el, root, marks }
+  }
+
+  const numbered: TextParagraph[] = [
+    { bullet: { auto: "arabicPeriod" }, hanging: -40, runs: [{ text: "One" }] },
+    { bullet: { auto: "arabicPeriod" }, hanging: -40, runs: [{ text: "Two" }] },
+    { bullet: { char: "–", color: "#ff0000", size: 0.5 }, runs: [{ text: "Dash" }] },
+    { bullet: { char: "•" }, runs: [{ text: "" }] },
+    { runs: [{ text: "Plain" }] },
+  ]
+
+  it("draws each bullet and number the slide draws", () => {
+    const { root, marks } = open(numbered)
+    expect(marks()).toEqual(["1.", "2.", "–", null, null])
+    const first = root.children[0] as HTMLElement
+    expect(first.style.getPropertyValue("--mark-w")).toBe("40px")
+    const dash = root.children[2] as HTMLElement
+    expect(dash.style.getPropertyValue("--mark-color")).toBe("#ff0000")
+    expect(dash.style.getPropertyValue("--mark-gap")).toBe("0.3em")
+    root.remove()
+  })
+
+  it("renumbers when Enter adds a line", () => {
+    const { el, root, marks } = open(numbered)
+    const copy = root.children[0].cloneNode(true) as HTMLElement
+    copy.textContent = "Half"
+    root.children[0].after(copy)
+    markParagraphs(root, el)
+    expect(marks().slice(0, 3)).toEqual(["1.", "2.", "3."])
+    root.remove()
+  })
+
+  it("writes the same paragraphs back with the marks in", () => {
+    const { el, root } = open(numbered)
+    const marked = serialize(root, el)
+    root.remove()
+    expect(marked).toEqual(roundTrip(el))
+  })
+
+  it("marks an older list and leaves room for its marker", () => {
+    const list: TextParagraph[] = [
+      { list: "number", runs: [{ text: "First" }] },
+      { list: "number", runs: [{ text: "Second" }] },
+      { list: "bullet", runs: [{ text: "Dot" }] },
+    ]
+    const { root, marks } = open(list)
+    expect(marks()).toEqual(["1. ", "2. ", "• "])
+    const first = root.children[0] as HTMLElement
+    expect(first.style.paddingLeft).toBe("1.3em")
+    expect(first.style.textIndent).toBe("-1.3em")
+    root.remove()
   })
 })

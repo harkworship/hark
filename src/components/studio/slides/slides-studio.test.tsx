@@ -1452,6 +1452,31 @@ describe("SlidesStudio", () => {
     const runs = () => text().paragraphs!.map((p) => p.runs)
     const sizeInput = () => all("group", "Font size")[0].querySelector("input") as HTMLInputElement
 
+    it("shows the box's numbers while typing and renumbers a new line", () => {
+      const auto = { bullet: { auto: "arabicPeriod" } }
+      const box = openBox([
+        { ...auto, runs: [{ text: "One" }] },
+        { ...auto, runs: [{ text: "Two" }] },
+      ])
+      const marks = () => Array.from(box.children, (c) => (c as HTMLElement).dataset.mark)
+      expect(marks()).toEqual(["1.", "2."])
+      // Enter copies the line's element, marks and all.
+      const copy = box.children[0].cloneNode(true) as HTMLElement
+      copy.textContent = "Half"
+      act(() => {
+        box.children[0].after(copy)
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(marks()).toEqual(["1.", "2.", "3."])
+      expect(runs()).toEqual([[{ text: "One" }], [{ text: "Half" }], [{ text: "Two" }]])
+    })
+
+    it("keeps a drag on the canvas from selecting the slide's words, but not typing", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }])
+      expect(canvas().parentElement!.parentElement!.className).toContain("select-none")
+      expect(box.className).toContain("select-text")
+    })
+
     it("steps the size of a typed selection from the selection's size", () => {
       openBox([{ runs: [{ text: "Grace" }] }])
       expect(sizeInput().value).toBe("48")
