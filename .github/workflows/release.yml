@@ -96,7 +96,7 @@ jobs:
       matrix:
         include:
           - name: Linux
-            os: ubuntu-22.04
+            os: ubuntu-24.04
             bundles: appimage,deb
           - name: Windows
             os: windows-2022
@@ -121,14 +121,15 @@ jobs:
           workspaces: src-tauri -> target
           key: ${{ matrix.os }}
 
-      # Ubuntu 22.04 so the AppImage runs on distros with glibc 2.35 or newer.
+      # Ubuntu 24.04 because the onnxruntime library ort downloads calls glibc
+      # 2.38 functions, so Hark needs glibc 2.38 or newer whatever we build on.
       # The GStreamer plugins are what bundleMediaFramework copies in for video.
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 \
             libasound2-dev libssl-dev cmake clang libclang-dev file \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 
@@ -173,6 +174,7 @@ jobs:
               echo "::warning::No Apple signing secrets, so the Mac build is unsigned. macOS will call it damaged until the user clears quarantine."
             fi
           fi
+          ls -l data/hark-starter.db embeddings models/embedding
           bun run tauri build --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.bundle.conf.json
 
       - name: Strip host-bound libraries from the AppImage
