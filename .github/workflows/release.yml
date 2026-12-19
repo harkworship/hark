@@ -102,7 +102,7 @@ jobs:
             os: windows-2022
             bundles: nsis
           - name: macOS Apple silicon
-            os: macos-14
+            os: macos-15
             bundles: app,dmg
     defaults:
       run:
@@ -130,7 +130,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 \
             libasound2-dev libssl-dev cmake clang libclang-dev file \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 
       # whisper-rs-sys runs bindgen, which needs libclang. The runner has LLVM
