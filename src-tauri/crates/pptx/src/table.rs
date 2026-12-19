@@ -10,6 +10,10 @@ use crate::style::Lvl;
 use crate::text::{build_body, BodySpec, PhKind};
 use crate::xml::{parse_xml, XmlNode};
 
+const MAX_COLS: usize = 200;
+const MAX_ROWS: usize = 1000;
+const MAX_CELLS: usize = 10_000;
+
 const MEDIUM_2: [(&str, &str); 7] = [
     ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "accent1"),
     ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}", "accent2"),
@@ -227,6 +231,16 @@ impl Walker<'_> {
             .collect();
         let nrows = trs.len();
         let ncols = cols.len();
+        // Every row is filled out to the grid's width, so a file with a huge
+        // grid and empty rows could ask for billions of cells.
+        if ncols > MAX_COLS || nrows > MAX_ROWS || ncols * nrows > MAX_CELLS {
+            self.issue(
+                "object-dropped",
+                None,
+                &format!("A table too big to show ({nrows} rows by {ncols} columns) was left out."),
+            );
+            return None;
+        }
 
         let mut cells: Vec<Value> = Vec::with_capacity(nrows);
         for (ri, tr) in trs.iter().enumerate() {
@@ -324,7 +338,6 @@ impl Walker<'_> {
                         body_prs: vec![&bp],
                         base,
                         tx_body: tc.child("a:txBody"),
-                        is_table_cell: true,
                     },
                 );
 

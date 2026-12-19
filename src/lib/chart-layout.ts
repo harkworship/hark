@@ -84,8 +84,9 @@ export function niceScale(
     if (hi === lo) hi = lo + 1
   }
   const step = niceNumber(niceNumber(hi - lo, false) / (maxTicks - 1), true)
-  const first = opts.fixedMin ?? Math.floor(lo / step + 1e-9) * step
-  const last = opts.fixedMax ?? Math.ceil(hi / step - 1e-9) * step
+  // lo and hi, not the raw bounds: they're already in order and apart.
+  const first = opts.fixedMin !== undefined ? lo : Math.floor(lo / step + 1e-9) * step
+  const last = opts.fixedMax !== undefined ? hi : Math.ceil(hi / step - 1e-9) * step
   const ticks: number[] = []
   for (let v = first, i = 0; v <= last + step * 1e-6 && i < 200; i++, v = first + i * step) {
     ticks.push(round(v))
@@ -152,7 +153,8 @@ export function formatValue(v: number, format?: string): string {
   if (!m) return String(round(v, 10))
   const [, prefix, digits, percent, suffix] = m
   const scaled = percent ? v * 100 : v
-  const places = digits.split(".")[1]?.length ?? 0
+  // toFixed throws past 100 places; nobody reads more than a few.
+  const places = Math.min(20, digits.split(".")[1]?.length ?? 0)
   const fixed = Math.abs(scaled).toFixed(places)
   const [whole, frac] = fixed.split(".")
   const body = digits.includes(",") ? whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : whole
@@ -249,7 +251,9 @@ export function layoutChart(el: ChartInput): ChartLayout {
   const round_ = el.kind === "pie" || el.kind === "doughnut"
   const first = el.series[0]
   const slices =
-    round_ && first ? sliceColors(first.color, el.categories.length || first.values.length) : []
+    round_ && first
+      ? sliceColors(first.color, Math.max(el.categories.length, first.values.length))
+      : []
   const legendItems = round_
     ? slices.map((color, i) => ({ name: el.categories[i] ?? String(i + 1), color }))
     : el.series.map((s) => ({ name: s.name, color: s.color }))

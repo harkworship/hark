@@ -182,3 +182,35 @@ describe("layoutChart", () => {
     expect(dots[1].kind === "dot" && dots[0].kind === "dot" && dots[1].x > dots[0].x).toBe(true)
   })
 })
+
+describe("odd chart files", () => {
+  it("caps a format with too many decimal places instead of throwing", () => {
+    expect(formatValue(1.5, "0." + "0".repeat(105))).toBe("1." + "5" + "0".repeat(19))
+  })
+
+  it("keeps an axis whose fixed bounds are equal or reversed drawable", () => {
+    for (const axes of [
+      { valueMin: 5, valueMax: 5 },
+      { valueMin: 50, valueMax: 0 },
+    ]) {
+      const s = niceScale(0, 30, { fixedMin: axes.valueMin, fixedMax: axes.valueMax })
+      expect(s.max).toBeGreaterThan(s.min)
+      const l = layoutChart({ ...base, axes })
+      for (const m of l.marks) {
+        if (m.kind === "rect") expect([m.x, m.y, m.w, m.h].every(Number.isFinite)).toBe(true)
+      }
+    }
+  })
+
+  it("colours every pie slice when there are fewer categories than values", () => {
+    const pie = layoutChart({
+      ...base,
+      kind: "pie",
+      categories: ["A", "B"],
+      series: [{ name: "S", values: [1, 2, 3], color: "#4472C4" }],
+    })
+    const slices = pie.marks.filter((m) => m.kind === "slice")
+    expect(slices).toHaveLength(3)
+    for (const s of slices) if (s.kind === "slice") expect(s.color).toMatch(/^#/)
+  })
+})

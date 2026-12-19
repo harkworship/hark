@@ -871,6 +871,11 @@ export function TextEditor({ el, k }: { el: TextElement; k: number }) {
     letterSpacing: el.letterSpacing,
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
+    // Same padding as on screen, so the words don't jump when editing starts.
+    boxSizing: "border-box",
+    padding: el.inset
+      ? `${el.inset.t}px ${el.inset.r}px ${el.inset.b}px ${el.inset.l}px`
+      : undefined,
     caretColor: "var(--color-action)",
     outline: `${2 / k}px solid var(--color-chalk)`,
     ...textEffectStyle(el.effect, el.color, el.fontSize),

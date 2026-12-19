@@ -56,13 +56,9 @@ function AudioView({ el }: { el: AudioElement }) {
   const src = el.path ? fileUrl(el.path) : (el.src ?? "")
   return (
     <>
-      {play && src && (
-        <audio
-          src={playable(src)}
-          autoPlay={el.autoplay ?? false}
-          loop={el.loop ?? false}
-          preload="auto"
-        />
+      {/* A click-started sound stays silent for now, so it isn't loaded either. */}
+      {play && src && el.autoplay && (
+        <audio src={playable(src)} autoPlay loop={el.loop ?? false} preload="auto" />
       )}
       {el.visible && (
         <svg

@@ -627,8 +627,9 @@ fn text_rect(
     let (w, h) = (w.max(0.0), h.max(0.0));
     let env = guide_env(shape, adjust, w, h, unit);
     let v = |a: &Arg| lookup(&env, a) / unit;
-    let (l, t, rr, b) = (v(&r[0]), v(&r[1]), v(&r[2]), v(&r[3]));
-    (rr > l && b > t).then_some([l.max(0.0), t.max(0.0), rr.min(w), b.min(h)])
+    let (l, rr) = (v(&r[0]).clamp(0.0, w), v(&r[2]).clamp(0.0, w));
+    let (t, b) = (v(&r[1]).clamp(0.0, h), v(&r[3]).clamp(0.0, h));
+    (rr > l && b > t).then_some([l, t, rr, b])
 }
 
 /// The box a preset's words go in, like the middle of a star, as

@@ -17,6 +17,13 @@ const DROP: &[&str] = &[
     "embed",
     "handler",
     "listener",
+    // Animation can swap an href or a style for an outside link after
+    // cleaning. PowerPoint's SVG icons don't animate.
+    "set",
+    "animate",
+    "animatemotion",
+    "animatetransform",
+    "animatecolor",
 ];
 
 fn local(name: &[u8]) -> String {
@@ -24,9 +31,32 @@ fn local(name: &[u8]) -> String {
     n.rsplit(':').next().unwrap_or_default().to_string()
 }
 
+/// A picture packed into the link itself, as long as it's a plain bitmap. An
+/// SVG in a data link would carry its own uncleaned content.
+fn raster_data(v: &str) -> bool {
+    ["png", "jpeg", "jpg", "gif", "webp", "bmp"]
+        .iter()
+        .any(|t| v.strip_prefix("data:image/").is_some_and(|r| r.starts_with(t)))
+}
+
 fn safe_href(v: &str) -> bool {
     let v = v.trim_start().to_ascii_lowercase();
-    v.starts_with('#') || v.starts_with("data:image/")
+    v.starts_with('#') || raster_data(&v)
+}
+
+/// Whether a style or presentation value reaches outside the file, through
+/// `@import` or a `url(...)` that isn't `#id` or a bitmap data link.
+fn outside_url(v: &str) -> bool {
+    let v: String = v
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    v.contains("@import")
+        || v
+            .split("url(")
+            .skip(1)
+            .any(|rest| !(rest.starts_with('#') || raster_data(rest)))
 }
 
 fn active(v: &str) -> bool {
@@ -46,7 +76,7 @@ fn clean_tag(e: &BytesStart) -> Result<BytesStart<'static>, String> {
         let a = a.map_err(|err| err.to_string())?;
         let key = local(a.key.as_ref());
         let val = a.unescape_value().map_err(|err| err.to_string())?;
-        if key.starts_with("on") || active(&val) {
+        if key.starts_with("on") || active(&val) || outside_url(&val) {
             continue;
         }
         if key == "href" && !safe_href(&val) {
@@ -68,6 +98,7 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     let mut skip = 0usize;
     let mut root = None;
+    let mut in_style = false;
     loop {
         let ev = reader
             .read_event_into(&mut buf)
@@ -81,10 +112,12 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
                     skip += 1;
                     None
                 } else {
+                    in_style = name == "style";
                     Some(Event::Start(clean_tag(&e)?))
                 }
             }
             Event::End(e) => {
+                in_style = false;
                 if skip > 0 {
                     skip -= 1;
                     None
@@ -104,6 +137,9 @@ pub(crate) fn clean_svg(bytes: &[u8]) -> Result<Vec<u8>, String> {
             // A doctype can declare entities, and stylesheet instructions
             // point outside the file. Neither is needed to draw the picture.
             Event::DocType(_) | Event::PI(_) | Event::Comment(_) => None,
+            // A style sheet that pulls anything from outside is left out whole.
+            Event::Text(t) if in_style && outside_url(&String::from_utf8_lossy(&t)) => None,
+            Event::CData(t) if in_style && outside_url(&String::from_utf8_lossy(&t)) => None,
             other if skip > 0 => {
                 let _ = other;
                 None
@@ -162,6 +198,26 @@ mod tests {
         assert!(s.contains(r##"xlink:href="#shape""##));
         assert!(s.contains("<rect"));
         assert!(s.starts_with("<?xml"));
+    }
+
+    #[test]
+    fn nested_svg_animation_and_outside_styles_are_removed() {
+        let s = clean(
+            r##"<svg xmlns="http://www.w3.org/2000/svg">
+            <style>@import url("https://evil.example/a.css");</style>
+            <style>.a{fill:url(#g)}</style>
+            <image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/>
+            <image href="data:image/jpeg;base64,AAAA"/>
+            <a href="#x"><set attributeName="href" to="https://evil.example/t.png"/></a>
+            <rect style="fill:url( 'https://evil.example/p.png' )" filter="url(#f)"/>
+            </svg>"##,
+        );
+        for bad in ["evil.example", "@import", "svg+xml", "<set"] {
+            assert!(!s.contains(bad), "{bad} left in {s}");
+        }
+        assert!(s.contains(".a{fill:url(#g)}"));
+        assert!(s.contains("data:image/jpeg"));
+        assert!(s.contains(r##"filter="url(#f)""##));
     }
 
     #[test]

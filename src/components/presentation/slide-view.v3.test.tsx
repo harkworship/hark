@@ -79,7 +79,8 @@ describe("SlideView with version 3 elements", () => {
     act(() => root?.unmount())
     host?.remove()
     const loud = draw(slide, { playAudio: true })
-    expect(loud.querySelectorAll("audio").length).toBe(2)
+    // The click-started sound stays silent, so it gets no player at all.
+    expect(loud.querySelectorAll("audio").length).toBe(1)
     expect(loud.querySelectorAll("[data-audio-icon]").length).toBe(1)
   })
 

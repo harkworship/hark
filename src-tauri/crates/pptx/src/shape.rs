@@ -284,7 +284,6 @@ impl Walker<'_> {
                 body_prs,
                 base,
                 tx_body: tx,
-                is_table_cell: false,
             },
         );
 

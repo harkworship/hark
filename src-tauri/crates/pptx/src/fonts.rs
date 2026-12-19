@@ -10,6 +10,7 @@ use crate::media::write_hashed;
 use crate::pkg::{Package, Rels};
 use crate::xml::XmlNode;
 
+#[derive(Default)]
 pub(crate) struct FontsOut {
     pub refs: Vec<Value>,
     pub report: Vec<Value>,

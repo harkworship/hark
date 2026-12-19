@@ -104,12 +104,18 @@ pub(crate) struct Resolved {
 #[derive(Default)]
 pub(crate) struct MediaStats {
     pub output_bytes: u64,
+    /// The first write that failed (disk full, read-only folder, a locked file).
+    pub storage: Option<String>,
 }
 
 static TMP: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn hash16(bytes: &[u8]) -> String {
-    let d = Sha256::digest(bytes);
+    hex16(&Sha256::digest(bytes))
+}
+
+/// The first 8 bytes of a digest as 16 hex digits.
+pub(crate) fn hex16(d: &[u8]) -> String {
     d.iter().take(8).fold(String::new(), |mut s, b| {
         s.push_str(&format!("{b:02x}"));
         s
@@ -137,13 +143,18 @@ pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> Result<String
     Ok(name)
 }
 
-/// The extension a sound or video file is stored under. Hark's deck store
-/// only names files with one to five lowercase letters or digits.
+/// Sound and video extensions kept as they are. Anything else is stored as
+/// `.bin`, so a sound part that is really an SVG or a web page can't land in
+/// deck-media under a name the webview would open as one.
+const RAW_EXTS: [&str; 19] = [
+    "mp4", "webm", "mov", "m4v", "mkv", "ogv", "wmv", "avi", "mpg", "mpeg", "mp3", "wav", "m4a",
+    "aac", "ogg", "oga", "opus", "flac", "wma",
+];
+
+/// The extension a sound or video file is stored under.
 fn store_ext(path: &str) -> String {
     let ext = ext_of(path);
-    let ok = (1..=5).contains(&ext.len())
-        && ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    if ok {
+    if RAW_EXTS.contains(&ext.as_str()) {
         ext
     } else {
         "bin".into()
@@ -161,12 +172,12 @@ pub(crate) fn process(
     media_dir: &Path,
     prefix: &str,
 ) -> (HashMap<String, Result<Resolved, String>>, MediaStats) {
-    let results: Vec<(String, Result<(Resolved, u64), String>)> = reqs
+    let results: Vec<(String, Result<(Resolved, u64), Fail>)> = reqs
         .par_iter()
         .map(|(key, req)| {
             let out = pkg
                 .read(&req.path)
-                .ok_or_else(|| "missing from the file".to_string())
+                .ok_or_else(|| Fail::Bad("missing from the file".to_string()))
                 .and_then(|bytes| {
                     let prepared = if req.raw {
                         Prepared {
@@ -175,10 +186,16 @@ pub(crate) fn process(
                             natural: None,
                         }
                     } else {
-                        prepare_image(&bytes, &req.path, req)?
+                        // A decoder bug on one odd picture loses that picture, not the deck.
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            prepare_image(&bytes, &req.path, req)
+                        }))
+                        .unwrap_or_else(|_| Err("couldn't be decoded".to_string()))
+                        .map_err(Fail::Bad)?
                     };
                     let size = prepared.bytes.len() as u64;
-                    let name = write_hashed(media_dir, &prepared.bytes, &prepared.ext)?;
+                    let name = write_hashed(media_dir, &prepared.bytes, &prepared.ext)
+                        .map_err(Fail::Storage)?;
                     Ok((
                         Resolved {
                             rel: format!("{prefix}/{name}"),
@@ -193,6 +210,7 @@ pub(crate) fn process(
 
     let mut map = HashMap::new();
     let mut output_bytes = 0;
+    let mut storage = None;
     let mut counted: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (key, res) in results {
         match res {
@@ -202,12 +220,23 @@ pub(crate) fn process(
                 }
                 map.insert(key, Ok(r));
             }
-            Err(e) => {
+            Err(Fail::Bad(e)) => {
+                map.insert(key, Err(e));
+            }
+            Err(Fail::Storage(e)) => {
+                storage.get_or_insert(e.clone());
                 map.insert(key, Err(e));
             }
         }
     }
-    (map, MediaStats { output_bytes })
+    (map, MediaStats { output_bytes, storage })
+}
+
+/// Why a picture or sound didn't make it. A bad or missing part only loses
+/// that one item; a failed write means the import itself failed.
+enum Fail {
+    Bad(String),
+    Storage(String),
 }
 
 struct Prepared {

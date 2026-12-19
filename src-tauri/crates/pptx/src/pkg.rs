@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
-use std::sync::Mutex;
 
 use zip::ZipArchive;
 
@@ -22,9 +21,15 @@ pub(crate) const MAX_PIXELS: u64 = 64_000_000;
 const MAX_ENTRY: u64 = 1024 * 1024 * 1024;
 const MAX_XML: u64 = 64 * 1024 * 1024;
 
-pub(crate) struct Package {
-    archive: Mutex<ZipArchive<Cursor<Vec<u8>>>>,
+/// A .pptx read in place, so the file isn't copied to open it.
+pub(crate) struct Package<'b> {
+    /// Cloned for each read: the index is shared and the reader is just a
+    /// position in the bytes, so parallel slides don't wait on each other.
+    archive: ZipArchive<Cursor<&'b [u8]>>,
     sizes: HashMap<String, u64>,
+    /// The zip's own checksum of each part, so a part can be told apart
+    /// without unpacking it.
+    crcs: HashMap<String, u32>,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -34,8 +39,8 @@ fn name_ok(name: &str) -> bool {
     !name.split('/').any(|seg| seg == "..")
 }
 
-impl Package {
-    pub(crate) fn open(bytes: Vec<u8>) -> Result<Package, ConvertError> {
+impl<'b> Package<'b> {
+    pub(crate) fn open(bytes: &'b [u8]) -> Result<Package<'b>, ConvertError> {
         let compressed = bytes.len() as u64;
         if compressed > MAX_COMPRESSED {
             return Err(ConvertError::TooLarge);
@@ -46,6 +51,7 @@ impl Package {
             return Err(ConvertError::TooLarge);
         }
         let mut sizes = HashMap::new();
+        let mut crcs = HashMap::new();
         let mut total: u64 = 0;
         for i in 0..archive.len() {
             let f = archive
@@ -62,6 +68,7 @@ impl Package {
                 return Err(ConvertError::TooLarge);
             }
             total = total.saturating_add(f.size());
+            crcs.insert(name.clone(), f.crc32());
             sizes.insert(name, f.size());
         }
         if total > MAX_UNPACKED
@@ -70,15 +77,16 @@ impl Package {
             return Err(ConvertError::TooLarge);
         }
         Ok(Package {
-            archive: Mutex::new(archive),
+            archive,
             sizes,
+            crcs,
         })
     }
 
     pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         let size = *self.sizes.get(name)?;
-        let mut guard = self.archive.lock().ok()?;
-        let f = guard.by_name(name).ok()?;
+        let mut archive = self.archive.clone();
+        let f = archive.by_name(name).ok()?;
         let mut buf = Vec::with_capacity(size.min(64 * 1024 * 1024) as usize);
         // Bounded again here, because the header's size can lie.
         f.take(size.saturating_add(1)).read_to_end(&mut buf).ok()?;
@@ -95,8 +103,8 @@ impl Package {
         if size > max {
             return None;
         }
-        let mut guard = self.archive.lock().ok()?;
-        let f = guard.by_name(name).ok()?;
+        let mut archive = self.archive.clone();
+        let f = archive.by_name(name).ok()?;
         let mut buf = Vec::new();
         let read = f.take(max + 1).read_to_end(&mut buf);
         *budget = budget.saturating_sub(buf.len() as u64);
@@ -120,6 +128,11 @@ impl Package {
             .find(|k| k.eq_ignore_ascii_case(&name) || k.eq_ignore_ascii_case(&decoded))
             .cloned()
             .unwrap_or(name)
+    }
+
+    /// The part's unpacked size and checksum, without unpacking it.
+    pub(crate) fn stamp(&self, name: &str) -> Option<(u64, u32)> {
+        Some((*self.sizes.get(name)?, *self.crcs.get(name)?))
     }
 
     pub(crate) fn read_xml(&self, name: &str) -> Option<XmlNode> {

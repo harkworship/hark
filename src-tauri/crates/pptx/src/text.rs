@@ -24,7 +24,6 @@ pub(crate) struct BodySpec<'a> {
     /// Defaults from the shape style or table style, below any list style.
     pub base: Lvl,
     pub tx_body: Option<&'a XmlNode>,
-    pub is_table_cell: bool,
 }
 
 pub(crate) struct BodyOut {
@@ -523,19 +522,13 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
         inset("rIns", 91_440.0),
         inset("bIns", 45_720.0),
     );
-    let dflt = (91_440.0 * k, 45_720.0 * k);
-    let std_inset = (l - 14.4).abs() < 0.05
-        && (r - 14.4).abs() < 0.05
-        && (t - 7.2).abs() < 0.05
-        && (b - 7.2).abs() < 0.05;
-    let _ = dflt;
-    if !std_inset || spec.is_table_cell {
-        put(
-            &mut body,
-            "inset",
-            json!({"l": n1(l), "t": n1(t), "r": n1(r), "b": n1(b)}),
-        );
-    }
+    // Always written: a plain text element reads a missing inset as none, so
+    // leaving out PowerPoint's default would push its words to the edge.
+    put(
+        &mut body,
+        "inset",
+        json!({"l": n1(l), "t": n1(t), "r": n1(r), "b": n1(b)}),
+    );
     if let Some(cols) = body_attr(spec, "numCol")
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|c| *c > 1)
@@ -591,7 +584,8 @@ pub(crate) mod tests {
     use crate::xml::parse_xml;
 
     pub(crate) fn with_walker<R>(f: impl FnOnce(&mut Walker) -> R) -> R {
-        let pkg = Package::open(crate::tests::tiny_zip()).unwrap();
+        let zip = crate::tests::tiny_zip();
+        let pkg = Package::open(&zip).unwrap();
         let deck = DeckCx {
             pkg: &pkg,
             media: MediaTable::default(),
@@ -631,7 +625,6 @@ pub(crate) mod tests {
                     body_prs: bps.iter().collect(),
                     base: Lvl::default(),
                     tx_body: Some(&tx),
-                    is_table_cell: false,
                 },
             )
         })
@@ -741,7 +734,6 @@ pub(crate) mod tests {
                     body_prs: vec![&bp],
                     base: Lvl::default(),
                     tx_body: Some(&tx),
-                    is_table_cell: false,
                 },
             );
             assert_eq!(w.issues[0].code, "wordart");

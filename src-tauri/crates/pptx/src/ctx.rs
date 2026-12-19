@@ -59,7 +59,7 @@ impl IdGen {
 
 /// What the whole deck shares while slides convert in parallel.
 pub(crate) struct DeckCx<'a> {
-    pub pkg: &'a Package,
+    pub pkg: &'a Package<'a>,
     pub media: MediaTable,
     /// Design px per EMU.
     pub k: f64,
@@ -93,6 +93,8 @@ pub(crate) struct Walker<'a> {
     /// Shape id in the file to the element ids it became, for animations.
     pub spids: HashMap<String, Vec<String>>,
     pub elements: usize,
+    /// Set while walking a SmartArt drawing, so a diagram inside one is refused.
+    pub in_diagram: bool,
 }
 
 impl<'a> Walker<'a> {
@@ -114,6 +116,7 @@ impl<'a> Walker<'a> {
             slide_no,
             spids: HashMap::new(),
             elements: 0,
+            in_diagram: false,
         }
     }
 

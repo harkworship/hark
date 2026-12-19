@@ -575,3 +575,171 @@ fn words_in_a_star_sit_in_its_middle() {
         .collect();
     assert!(a[0] > 0.0 && (a[0] + a[2] - 1.0).abs() < 1e-3, "{a:?}");
 }
+
+#[test]
+fn a_sound_that_isnt_a_sound_is_stored_under_a_plain_name() {
+    let xml = format!(
+        r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>{}</p:spTree></p:cSld></p:sld>"#,
+        sound_xml(4, "rId3"),
+    );
+    let bytes = deck_with(
+        &[(
+            xml,
+            vec![
+                ("rId2", "image", "../media/icon.png"),
+                ("rId3", "media", "../media/evil.svg"),
+            ],
+        )],
+        &[
+            ("ppt/media/icon.png", png()),
+            ("ppt/media/evil.svg", b"<svg><script>alert(1)</script></svg>".to_vec()),
+        ],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["path"].as_str().unwrap().rsplit('.').next(), Some("bin"), "{el}");
+}
+
+#[test]
+fn a_colour_with_odd_characters_keeps_the_slide() {
+    let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="S"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/>
+        <a:solidFill><a:srgbClr val="€€"/></a:solidFill></p:spPr>
+        <p:txBody><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="000000€"/></a:solidFill></a:rPr><a:t>Keep me</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let bytes = deck_with(&[(slide(body, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["paragraphs"][0]["runs"][0]["text"], "Keep me", "{el}");
+    let issues = deck["report"]["slides"][0]["issues"].to_string();
+    assert!(!issues.contains("slide-failed"), "{issues}");
+}
+
+#[test]
+fn a_text_rect_outside_the_shape_is_ignored() {
+    let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="S"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>
+        <a:custGeom><a:rect l="700000" t="0" r="800000" b="635000"/><a:pathLst><a:path w="635000" h="635000"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="635000" y="0"/></a:lnTo><a:lnTo><a:pt x="635000" y="635000"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+        <a:solidFill><a:srgbClr val="8064A2"/></a:solidFill></p:spPr>
+        <p:txBody><a:bodyPr/><a:p><a:r><a:t>Words</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let bytes = deck_with(&[(slide(body, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["text"]["paragraphs"][0]["runs"][0]["text"], "Words", "{el}");
+    if let Some(b) = el.get("textBox").and_then(Value::as_array) {
+        assert!(b.iter().all(|v| v.as_f64().unwrap() >= 0.0), "{el}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_picture_that_cant_be_saved_fails_the_import() {
+    use std::os::unix::fs::PermissionsExt;
+    let bytes = deck_with(
+        &[(slide(&pic_xml(3, "rId2", 0), ""), vec![("rId2", "image", "../media/a.png")])],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let dir = std::env::temp_dir().join(format!("hark-pptx-ro-{}", std::process::id()));
+    let media = dir.join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::set_permissions(&media, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root can write to a read-only folder, so there's nothing to test then.
+    let probe = media.join("probe");
+    let writable = std::fs::write(&probe, b"x").is_ok();
+    let res = convert(
+        &bytes,
+        &ConvertOptions {
+            source_name: "talk.pptx",
+            media_dir: &media,
+            fonts_dir: None,
+            media_prefix: "media",
+        },
+    );
+    std::fs::set_permissions(&media, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    if !writable {
+        assert!(matches!(res, Err(ConvertError::Storage(_))), "{:?}", res.map(|_| ()));
+    }
+}
+
+#[test]
+fn a_plain_text_box_keeps_powerpoints_default_padding() {
+    let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+        <p:txBody><a:bodyPr/><a:p><a:r><a:t>Padded</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let bytes = deck_with(&[(slide(body, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["type"], "text", "{el}");
+    assert_eq!(el["inset"], serde_json::json!({"l": 14.4, "t": 7.2, "r": 14.4, "b": 7.2}), "{el}");
+}
+
+fn diagram_frame(rid: &str) -> String {
+    format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="D"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="d" r:dm="{rid}"/></a:graphicData></a:graphic></p:graphicFrame>"#
+    )
+}
+
+#[test]
+fn a_diagram_that_contains_itself_is_left_out() {
+    let data = r#"<dgm:dataModel xmlns:dgm="d" xmlns:dsp="s"><dgm:extLst><dsp:dataModelExt relId="rId6"/></dgm:extLst></dgm:dataModel>"#;
+    let drawing = format!(
+        r#"<dsp:drawing xmlns:dsp="s" xmlns:p="p" xmlns:a="a" xmlns:r="r"><dsp:spTree>{}</dsp:spTree></dsp:drawing>"#,
+        diagram_frame("rId5")
+    );
+    let bytes = deck_with(
+        &[(
+            slide(&diagram_frame("rId5"), ""),
+            vec![
+                ("rId5", "diagramData", "../diagrams/data1.xml"),
+                ("rId6", "diagramDrawing", "../diagrams/drawing1.xml"),
+            ],
+        )],
+        &[
+            ("ppt/diagrams/data1.xml", data.as_bytes().to_vec()),
+            ("ppt/diagrams/drawing1.xml", drawing.into_bytes()),
+        ],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let issues = deck["report"]["slides"][0]["issues"].to_string();
+    assert!(issues.contains("diagram inside a diagram"), "{issues}");
+    assert!(!issues.contains("slide-failed"), "{issues}");
+}
+
+#[test]
+fn a_table_with_a_huge_empty_grid_is_left_out() {
+    let cols = r#"<a:gridCol w="1000"/>"#.repeat(5000);
+    let rows = r#"<a:tr h="1000"/>"#.repeat(5000);
+    let body = format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="T"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid>{cols}</a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+    );
+    let bytes = deck_with(&[(slide(&body, ""), vec![])], &[], "");
+    let deck = run(&bytes).unwrap();
+    assert_eq!(deck["slides"][0]["elements"].as_array().map(Vec::len), Some(0));
+    let issues = deck["report"]["slides"][0]["issues"].to_string();
+    assert!(issues.contains("too big to show"), "{issues}");
+}
+
+#[test]
+fn a_slide_hash_changes_when_its_picture_changes() {
+    let hash_with = |pic: Vec<u8>| {
+        let bytes = deck_with(
+            &[(slide(&pic_xml(3, "rId2", 0), ""), vec![("rId2", "image", "../media/a.png")])],
+            &[("ppt/media/a.png", pic)],
+            "",
+        );
+        run(&bytes).unwrap()["slides"][0]["origin"]["hash"].clone()
+    };
+    let mut other = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]));
+    other.put_pixel(0, 0, image::Rgba([0, 0, 0, 255]));
+    let mut buf = Cursor::new(Vec::new());
+    other.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+    assert_eq!(hash_with(png()), hash_with(png()));
+    assert_ne!(hash_with(png()), hash_with(buf.into_inner()));
+}

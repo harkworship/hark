@@ -4,13 +4,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::anim;
 use crate::color::{color_child, ColorCx};
 use crate::ctx::{n1, put, DeckCx, Inherit, Issue, Obj, Walker};
 use crate::fill::Paint;
 use crate::geom_glue;
-use crate::media::hash16;
+use crate::media::hex16;
 use crate::pkg::{Package, Rels, MAX_ELEMENTS};
 use crate::shape::{ph_node, Cx, PhInfo};
 use crate::text::{build_body, BodySpec, PhKind};
@@ -368,6 +369,14 @@ impl<'a> Walker<'a> {
         cx: &Cx,
         out: &mut Vec<Obj>,
     ) {
+        if self.in_diagram {
+            self.issue(
+                "object-dropped",
+                None,
+                "A diagram inside a diagram was left out.",
+            );
+            return;
+        }
         let before = self.issues.len();
         let dm_id = gf.descendant("dgm:relIds").and_then(|r| r.attr("r:dm"));
         let dm = dm_id
@@ -388,7 +397,9 @@ impl<'a> Walker<'a> {
                     group: Some(group),
                     ..cx.clone()
                 };
+                self.in_diagram = true;
                 self.walk_tree(tree, &inner, out);
+                self.in_diagram = false;
             }
             return;
         }
@@ -441,7 +452,6 @@ impl<'a> Walker<'a> {
                 body_prs: vec![&bp],
                 base: crate::style::Lvl::default(),
                 tx_body: Some(&tx),
-                is_table_cell: false,
             },
         );
         let mut o = self.base_obj("text", frame, gf, cx, None);
@@ -592,9 +602,12 @@ fn content_hash(
     rels: &Rels,
     xml_bytes: &[u8],
 ) -> String {
-    let mut all = xml_bytes.to_vec();
+    // Media goes in by name, size and the zip's checksum, so a slide with a
+    // big video doesn't unpack it again just to hash it.
+    let mut all = Sha256::new();
+    all.update(xml_bytes);
     if let Some(l) = pkg.read(layout_path) {
-        all.extend_from_slice(&l);
+        all.update(&l);
     }
     let mut media: Vec<&str> = rels
         .by_target()
@@ -603,12 +616,14 @@ fn content_hash(
     media.sort_unstable();
     media.dedup();
     for m in media {
-        if let Some(b) = pkg.read(m) {
-            all.extend_from_slice(&b);
+        if let Some((size, crc)) = pkg.stamp(m) {
+            all.update(m.as_bytes());
+            all.update(size.to_le_bytes());
+            all.update(crc.to_le_bytes());
         }
     }
     let _ = slide_path;
-    hash16(&all)
+    hex16(&all.finalize())
 }
 
 pub(crate) fn convert_slide(

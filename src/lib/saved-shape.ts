@@ -77,7 +77,10 @@ export function isSlideElement(e: unknown): boolean {
       return (
         arrayOf(e.categories, isString) &&
         arrayOf(e.series, (x) => isObject(x) && Array.isArray(x.values) && isString(x.color)) &&
-        isObject(e.font)
+        isObject(e.font) &&
+        isString(e.font.family) &&
+        isNumber(e.font.size) &&
+        isString(e.font.color)
       )
     default:
       return false

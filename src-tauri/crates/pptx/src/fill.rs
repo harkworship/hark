@@ -310,7 +310,8 @@ mod tests {
             <a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style>"#,
         )
         .unwrap();
-        let pkg = crate::pkg::Package::open(crate::tests::tiny_zip()).unwrap();
+        let zip = crate::tests::tiny_zip();
+        let pkg = crate::pkg::Package::open(&zip).unwrap();
         let deck = crate::ctx::DeckCx {
             pkg: &pkg,
             media: crate::media::MediaTable::default(),

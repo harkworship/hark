@@ -277,7 +277,7 @@ fn issue_json(i: &Issue) -> Value {
 /// The whole faces a file embeds, for the app to install. Empty when there are none
 /// or the file can't be read.
 pub fn embedded_fonts(bytes: &[u8]) -> Vec<fonts::EmbeddedFace> {
-    let Ok(pkg) = Package::open(bytes.to_vec()) else {
+    let Ok(pkg) = Package::open(bytes) else {
         return Vec::new();
     };
     let root_rels = Rels::load(&pkg, "");
@@ -305,7 +305,7 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
             s
         })
     };
-    let pkg = Package::open(bytes.to_vec())?;
+    let pkg = Package::open(bytes)?;
     let root_rels = Rels::load(&pkg, "");
     let pres_path = root_rels
         .first_of("/officeDocument")
@@ -379,12 +379,17 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
     }
     let reqs = deck.media.take();
     let (resolved, stats) = media::process(&pkg, reqs, opts.media_dir, opts.media_prefix);
+    if let Some(e) = stats.storage.clone() {
+        return Err(ConvertError::Storage(e));
+    }
 
     let mut used: HashMap<String, BTreeSet<char>> = HashMap::new();
     let mut per_slide_fonts: Vec<BTreeSet<String>> = Vec::new();
-    for r in results.iter().flatten() {
+    // One entry per slide, failed ones too, so it lines up with the slide index.
+    for r in &results {
         let mut fams = BTreeSet::new();
-        for (k2, chars) in &r.fonts {
+        let fonts = r.as_ref().map(|r| &r.fonts);
+        for (k2, chars) in fonts.into_iter().flatten() {
             used.entry(k2.clone())
                 .or_default()
                 .extend(chars.iter().copied());
@@ -394,7 +399,11 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
         }
         per_slide_fonts.push(fams);
     }
-    let font_out = fonts::process(&pkg, &pres, &pres_rels, &used, opts.fonts_dir);
+    // A font that trips the parser costs the deck its embedded fonts, not the import.
+    let font_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fonts::process(&pkg, &pres, &pres_rels, &used, opts.fonts_dir)
+    }))
+    .unwrap_or_default();
     let generics = fonts::embedded_generics(&pres);
     let media_ms = media_started.elapsed().as_millis() as u64;
 

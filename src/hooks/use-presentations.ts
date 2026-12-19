@@ -89,11 +89,34 @@ function deckFromRender(r: RenderedDeck, title: string): Presentation {
   }
 }
 
-/** Adopt the approximate-parser JSON into a library deck (fallback path). */
-function adoptParsed(json: string, title: string): Presentation {
-  const deck = JSON.parse(json) as Presentation
+/**
+ * Adopt the approximate-parser JSON into a library deck (fallback path), with
+ * the converter's note on anything it left out.
+ */
+function adoptParsed(json: string, title: string): { deck: Presentation; note: string | null } {
+  const { importNote, ...deck } = JSON.parse(json) as Presentation & { importNote?: unknown }
   const now = Date.now()
-  return { ...deck, id: crypto.randomUUID(), title, createdAt: now, updatedAt: now }
+  return {
+    deck: { ...deck, id: crypto.randomUUID(), title, createdAt: now, updatedAt: now },
+    note: typeof importNote === "string" ? importNote : null,
+  }
+}
+
+/** Add parsed decks, warning when the converter had to leave something out. */
+function announceParsed(jsons: string[], titles: string[]) {
+  const adopted = jsons.map((j, i) => adoptParsed(j, titles[i]))
+  const notes = adopted.flatMap(({ deck, note }) =>
+    note === null ? [] : [adopted.length > 1 ? `${deck.title}: ${note}` : note],
+  )
+  const decks = adopted.map((a) => a.deck)
+  if (notes.length === 0 || decks.length === 0) {
+    announce(decks, PARSER_NOTE)
+    return
+  }
+  usePresentationStore.getState().addItems(decks)
+  notify.warn(`Imported ${decks.length} presentation${decks.length > 1 ? "s" : ""}`, {
+    detail: notes.join(" "),
+  })
 }
 
 function announce(decks: Presentation[], note: string) {
@@ -408,10 +431,7 @@ export function usePresentations() {
   const importViaParser = useCallback(async (paths: string[]) => {
     try {
       const jsons = await invoke<string[]>("import_pptx", { paths })
-      announce(
-        jsons.map((j, i) => adoptParsed(j, fileStem(paths[i]))),
-        PARSER_NOTE,
-      )
+      announceParsed(jsons, paths.map(fileStem))
     } catch (err) {
       console.error("[pptx] parser import failed", err)
       notify.error("Couldn't import PowerPoint file", { detail: String(err) })
@@ -526,9 +546,9 @@ export function usePresentations() {
       if (isUnavailable(err)) {
         try {
           const jsons = await invoke<string[]>("import_pptx_bytes", { files: uploads })
-          announce(
-            jsons.map((j, i) => adoptParsed(j, fileStem(pptx[i].name))),
-            PARSER_NOTE,
+          announceParsed(
+            jsons,
+            pptx.map((f) => fileStem(f.name)),
           )
         } catch (e2) {
           console.error("[pptx] parser drop import failed", e2)

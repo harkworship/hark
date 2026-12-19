@@ -32,7 +32,7 @@ impl Rgba {
 
     pub(crate) fn from_hex(h: &str) -> Option<Rgba> {
         let h = h.trim_start_matches('#');
-        if h.len() < 6 || !h.is_char_boundary(6) {
+        if h.len() < 6 || !h.is_ascii() {
             return None;
         }
         let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(f64::from);

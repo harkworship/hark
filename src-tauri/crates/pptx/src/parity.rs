@@ -1005,7 +1005,7 @@ fn font_reads_count_against_the_budget_even_when_too_big() {
         buf[size_at..size_at + 4].copy_from_slice(&0u32.to_le_bytes());
     }
     assert!(ZipArchive::new(Cursor::new(buf.as_slice())).is_ok());
-    let pkg = crate::pkg::Package::open(buf).unwrap();
+    let pkg = crate::pkg::Package::open(&buf).unwrap();
     let mut budget = 1000;
     assert!(pkg.read_capped("f.fntdata", budget, &mut budget).is_none());
     assert_eq!(budget, 0, "the bytes unpacked before giving up are spent");

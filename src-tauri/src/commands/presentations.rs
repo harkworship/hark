@@ -46,6 +46,33 @@ fn log_report(report: &Value) {
     }
 }
 
+/// What the operator should check after an import, when slides or objects
+/// were left out. Guesses that keep the slide looking right, like a changed
+/// transition, stay in the log.
+fn import_note(report: &Value) -> Option<String> {
+    let (mut blank, mut left_out) = (0usize, 0usize);
+    for slide in report["slides"].as_array().into_iter().flatten() {
+        for issue in slide["issues"].as_array().into_iter().flatten() {
+            match issue["code"].as_str() {
+                Some("slide-failed") => blank += 1,
+                Some("too-many-elements" | "object-dropped" | "image-missing" | "linked-media") => {
+                    left_out += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let mut parts = Vec::new();
+    if blank > 0 {
+        parts.push(format!("{} couldn't be read and became blank.", plural(blank, "slide", "slides")));
+    }
+    if left_out > 0 {
+        parts.push(format!("{} left out.", plural(left_out, "picture or object was", "pictures or objects were")));
+    }
+    (!parts.is_empty()).then(|| format!("{} Check the deck before the service.", parts.join(" ")))
+}
+
 /// One imported deck as JSON, and how many font faces it added.
 fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> bool) -> Result<(String, usize), String> {
     let opts = hark_pptx::ConvertOptions {
@@ -55,8 +82,13 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
         media_prefix: hark_decks::MEDIA_FOLDER,
     };
     let mut deck = hark_pptx::convert(bytes, &opts).map_err(|e| format!("{name}: {e}"))?;
-    if let Some(report) = deck.as_object_mut().and_then(|d| d.remove("report")) {
-        log_report(&report);
+    if let Some(d) = deck.as_object_mut() {
+        if let Some(report) = d.remove("report") {
+            log_report(&report);
+            if let Some(note) = import_note(&report) {
+                d.insert("importNote".into(), Value::from(note));
+            }
+        }
     }
     let fonts = install_fonts(root, bytes, installed);
     Ok((serde_json::to_string(&deck).map_err(|e| e.to_string())?, fonts))
@@ -191,6 +223,7 @@ mod tests {
         let deck: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(deck["version"], 2);
         assert!(deck.get("report").is_none(), "the report stays in the log");
+        assert!(deck.get("importNote").is_none(), "nothing was left out");
         assert!(deck.get("origin").is_none());
         let els = deck["slides"][0]["elements"].as_array().unwrap();
         let pic = els.iter().find(|e| e["type"] == "image").unwrap();
@@ -209,6 +242,20 @@ mod tests {
         let err = deck_json(&root, "notes.pptx", b"hello", &|_| false).unwrap_err();
         assert!(err.starts_with("notes.pptx: "), "{err}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_note_counts_what_was_left_out_and_skips_guesses() {
+        let report = serde_json::json!({"slides": [
+            {"issues": [{"code": "slide-failed"}]},
+            {"issues": [{"code": "image-missing"}, {"code": "object-dropped"}, {"code": "transition-changed"}]},
+        ]});
+        assert_eq!(
+            import_note(&report).as_deref(),
+            Some("1 slide couldn't be read and became blank. 2 pictures or objects were left out. Check the deck before the service.")
+        );
+        let guesses = serde_json::json!({"slides": [{"issues": [{"code": "wordart"}, {"code": "font-missing"}]}]});
+        assert_eq!(import_note(&guesses), None);
     }
 
     #[test]

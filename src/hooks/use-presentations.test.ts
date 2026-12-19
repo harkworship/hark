@@ -1022,3 +1022,26 @@ describe("PowerPoint going away part way through a batch", () => {
     unmount()
   })
 })
+
+describe("a parsed import that left something out", () => {
+  it("warns with the converter's note and keeps it out of the saved deck", async () => {
+    clearStage()
+    vi.mocked(open).mockResolvedValueOnce(["/in/sunday.pptx"])
+    const note = "1 slide couldn't be read and became blank. Check the deck before the service."
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "render_pptx") throw new Error("POWERPOINT_UNAVAILABLE")
+      if (cmd === "import_pptx")
+        return [JSON.stringify({ version: 2, slides: [], importNote: note })]
+      return undefined
+    })
+    const { api, unmount } = await mountApi()
+    await act(async () => api.importPptx())
+
+    expect(warnMock).toHaveBeenCalledWith("Imported 1 presentation", { detail: note })
+    expect(successMock).not.toHaveBeenCalled()
+    const deck = usePresentationStore.getState().items.find((p) => p.title === "sunday")
+    expect(deck).toBeDefined()
+    expect(deck).not.toHaveProperty("importNote")
+    unmount()
+  })
+})
