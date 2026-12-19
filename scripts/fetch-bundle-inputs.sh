@@ -20,7 +20,9 @@ if [ -z "$release" ]; then
   exit 1
 fi
 
-work="$(mktemp -d)"
+# Download beside the checkout, not in the system temp folder. On the Windows
+# runner that's another drive, and files moved across drives went missing.
+work="$(mktemp -d "${root}/.bundle-inputs.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 echo "Downloading ${release} from ${repo}..."
@@ -50,6 +52,17 @@ while read -r expected asset dest; do
   mkdir -p "${root}/$(dirname "$dest")"
   mv -f "$file" "${root}/${dest}"
   echo "  ${dest}"
+done < "$list"
+
+# Check again where the build will read them, so a move that went wrong
+# fails here instead of halfway through the build.
+while read -r expected asset dest; do
+  case "$expected" in "" | "#"* | release) continue ;; esac
+  [ "$failed" -ne 0 ] && break
+  if [ ! -f "${root}/${dest}" ] || [ "$(sum "${root}/${dest}")" != "$expected" ]; then
+    echo "${dest} is missing or changed after the move." >&2
+    failed=1
+  fi
 done < "$list"
 
 if [ "$failed" -ne 0 ]; then

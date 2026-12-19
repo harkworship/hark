@@ -45,6 +45,7 @@ models/*
 .venv/
 .superpowers/
 embeddings/*
+.bundle-inputs.*/
 
 .claude/CLAUDE.md
 
