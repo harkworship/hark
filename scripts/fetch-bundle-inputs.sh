@@ -14,15 +14,17 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 list="${root}/scripts/bundle-inputs.txt"
 repo="${HARK_INPUTS_REPO:-harkworship/hark}"
 
-release="$(awk '$1 == "release" { print $2; exit }' "$list")"
+# Git on Windows checks text files out with CRLF line endings. Drop the CRs,
+# or every destination path ends in one and the build can't find the file.
+entries="$(tr -d '\r' < "$list")"
+
+release="$(awk '$1 == "release" { print $2; exit }' <<< "$entries")"
 if [ -z "$release" ]; then
   echo "No release line in ${list}." >&2
   exit 1
 fi
 
-# Download beside the checkout, not in the system temp folder. On the Windows
-# runner that's another drive, and files moved across drives went missing.
-work="$(mktemp -d "${root}/.bundle-inputs.XXXXXX")"
+work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 echo "Downloading ${release} from ${repo}..."
@@ -52,10 +54,10 @@ while read -r expected asset dest; do
   mkdir -p "${root}/$(dirname "$dest")"
   mv -f "$file" "${root}/${dest}"
   echo "  ${dest}"
-done < "$list"
+done <<< "$entries"
 
-# Check again where the build will read them, so a move that went wrong
-# fails here instead of halfway through the build.
+# Check again where the build will read them, so a file that landed in the
+# wrong place fails here instead of halfway through the build.
 while read -r expected asset dest; do
   case "$expected" in "" | "#"* | release) continue ;; esac
   [ "$failed" -ne 0 ] && break
@@ -63,7 +65,7 @@ while read -r expected asset dest; do
     echo "${dest} is missing or changed after the move." >&2
     failed=1
   fi
-done < "$list"
+done <<< "$entries"
 
 if [ "$failed" -ne 0 ]; then
   echo "Bundle inputs are incomplete. Nothing was built." >&2
