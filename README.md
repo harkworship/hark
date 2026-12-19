@@ -95,6 +95,18 @@ bun run build:appimage      # Linux AppImage, repacked without the host-bound Wa
 
 The first Rust build takes several minutes. Later ones are incremental. `build:installer` and `build:appimage` pass `src-tauri/tauri.bundle.conf.json`, so plain `tauri dev` and `cargo test` don't require the downloaded model or embeddings on disk.
 
+`bash scripts/fetch-bundle-inputs.sh` downloads the exact starter DB, model and embeddings that releases ship, if you have access to this repo's releases.
+
+### Releasing
+
+Bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, merge, then tag main:
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The Release workflow builds the Windows, Mac (Apple silicon) and Linux installers and puts them on a draft release in [harkworship/hark-releases](https://github.com/harkworship/hark-releases). Write what changed and publish it there. A tag with a suffix, like `v0.2.0-rc.1`, makes a pre-release for testing. The secrets it needs are listed at the top of `.github/workflows/release.yml`.
+
 ### Speech recognition
 
 Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings, or put it in a `.env` file at the repo root:

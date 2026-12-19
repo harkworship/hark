@@ -1,0 +1,201 @@
+# Builds the Hark installers when a version tag is pushed and puts them on a
+# draft release in the public harkworship/hark-releases repo. Nothing is
+# public until someone opens the draft, writes what changed and publishes it.
+#
+#   git tag v0.2.0 && git push origin v0.2.0       # the version in tauri.conf.json
+#   git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1   # a test build, marked pre-release
+#
+# Secrets on harkworship/hark:
+#   RELEASES_TOKEN  fine-grained token with Contents read and write on
+#                   harkworship/hark-releases only. Required.
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_P8
+#                   Developer ID signing and notarization for the Mac build.
+#                   Without them the Mac build is unsigned and says so.
+#
+# HARK_CLAUDE_KEY is never passed here. A key inside a public download can be
+# pulled out, so release builds ship without one.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: harkworship/hark-releases
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches the app version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          base="${version%%-*}"
+          tauri="$(jq -r .version src-tauri/tauri.conf.json)"
+          npm="$(jq -r .version package.json)"
+          cargo="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          for found in "tauri.conf.json $tauri" "package.json $npm" "src-tauri/Cargo.toml $cargo"; do
+            if [ "${found#* }" != "$base" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} wants version ${base}, but ${found% *} says ${found#* }. Bump all three, then tag again."
+              exit 1
+            fi
+          done
+
+      - name: Check the releases token is set
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::error::RELEASES_TOKEN isn't set on harkworship/hark, so nothing can be uploaded to ${RELEASES_REPO}."
+            exit 1
+          fi
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --repo "$RELEASES_REPO" > /dev/null 2>&1; then
+            echo "Release ${tag} already exists on ${RELEASES_REPO}. New files will replace old ones."
+            exit 0
+          fi
+          flags=(--draft --title "Hark ${tag#v}")
+          case "$tag" in *-*) flags+=(--prerelease) ;; esac
+          cat > notes.md <<EOF
+          <!-- Write what changed for operators here, then publish. -->
+
+          Built from harkworship/hark at ${GITHUB_SHA:0:8}.
+
+          | Computer | File |
+          |---|---|
+          | Windows 10 or 11 | \`Hark_${tag#v}_x64-setup.exe\` |
+          | Mac with Apple silicon | \`Hark_${tag#v}_aarch64.dmg\` |
+          | Linux | \`Hark_${tag#v}_amd64.AppImage\`, or the \`.deb\` for Debian and Ubuntu |
+          EOF
+          gh release create "$tag" --repo "$RELEASES_REPO" "${flags[@]}" --notes-file notes.md
+
+  build:
+    name: ${{ matrix.name }}
+    needs: draft
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+            bundles: appimage,deb
+          - name: Windows
+            os: windows-2022
+            bundles: nsis
+          - name: macOS Apple silicon
+            os: macos-14
+            bundles: app,dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.os }}
+
+      # Ubuntu 22.04 so the AppImage runs on distros with glibc 2.35 or newer.
+      # The GStreamer plugins are what bundleMediaFramework copies in for video.
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 \
+            libasound2-dev libssl-dev cmake clang libclang-dev file \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+      # whisper-rs-sys runs bindgen, which needs libclang. The runner has LLVM
+      # but doesn't put it on LIBCLANG_PATH.
+      - name: Point bindgen at LLVM
+        if: runner.os == 'Windows'
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+
+      # ort-sys copies onnxruntime next to the build output and panics on a
+      # fresh target folder where these don't exist yet.
+      - name: Make the folders ort-sys copies into
+        if: runner.os == 'Windows'
+        run: mkdir -p src-tauri/target/release/{examples,deps,build/examples,build/deps}
+
+      - name: Install packages
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the Bible database, verse model and vectors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-bundle-inputs.sh
+
+      - name: Build
+        env:
+          CERT: ${{ secrets.APPLE_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -n "$CERT" ] && [ -n "$API_KEY_P8" ]; then
+              key_path="$RUNNER_TEMP/AuthKey_${API_KEY}.p8"
+              printf '%s' "$API_KEY_P8" > "$key_path"
+              export APPLE_CERTIFICATE="$CERT" APPLE_CERTIFICATE_PASSWORD="$CERT_PASSWORD"
+              export APPLE_SIGNING_IDENTITY="$IDENTITY" APPLE_API_KEY="$API_KEY"
+              export APPLE_API_ISSUER="$API_ISSUER" APPLE_API_KEY_PATH="$key_path"
+              echo "Signing and notarizing as ${IDENTITY}."
+            else
+              echo "::warning::No Apple signing secrets, so the Mac build is unsigned. macOS will call it damaged until the user clears quarantine."
+            fi
+          fi
+          bun run tauri build --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.bundle.conf.json
+
+      - name: Strip host-bound libraries from the AppImage
+        if: runner.os == 'Linux'
+        run: bash scripts/repack-appimage.sh
+
+      - name: Upload to the draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          bundle=src-tauri/target/release/bundle
+          shopt -s nullglob
+          case "$RUNNER_OS" in
+            Linux) files=("$bundle"/appimage/*.AppImage "$bundle"/deb/*.deb) ;;
+            Windows) files=("$bundle"/nsis/*-setup.exe) ;;
+            macOS) files=("$bundle"/dmg/*.dmg) ;;
+          esac
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::The build made no installer under ${bundle}."
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "$(du -h "$f" | cut -f1)  $(basename "$f")"
+          done
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$RELEASES_REPO" --clobber
