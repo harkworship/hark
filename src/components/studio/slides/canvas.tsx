@@ -611,7 +611,8 @@ export function SlidesCanvas() {
     <StudioContextMenu spec={spec} onOpenChange={(o) => studioUi.set({ menuOpen: o })}>
       <div
         ref={stageRef}
-        className="relative min-h-0 flex-1 overflow-auto"
+        // A drag moves items or draws a box, so it never selects the slide's words.
+        className="relative min-h-0 flex-1 overflow-auto select-none"
         onPointerDown={onStagePointerDown}
         onDoubleClick={onDoubleClick}
       >

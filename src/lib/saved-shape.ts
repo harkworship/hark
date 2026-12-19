@@ -24,6 +24,15 @@ const isString = (x: unknown) => typeof x === "string"
 const isParagraph = (p: unknown) =>
   isObject(p) && arrayOf(p.runs, (r) => isObject(r) && isString(r.text))
 
+/** Text without the element frame, as a shape or table cell holds it. Plain text splits `text` by line. */
+const isTextBody = (b: unknown) =>
+  isObject(b) && isString(b.text) && (b.paragraphs == null || arrayOf(b.paragraphs, isParagraph))
+
+const isNumber = (n: unknown) => typeof n === "number" && Number.isFinite(n)
+
+/** A table cell. Cells a span covers are null. */
+const isCell = (c: unknown) => c === null || (isObject(c) && isTextBody(c.text))
+
 /** A gradient stop as the shape view and the background style read it. */
 const isStop = (s: unknown) => isObject(s) && typeof s.position === "number" && isString(s.color)
 
@@ -37,8 +46,9 @@ const isBackground = (b: unknown) => isObject(b) && optional(b.gradient, isGradi
 /**
  * A slide element of a known type, with the fields the slide view and the
  * thumbnails read without a fallback. Text splits `text` by line and maps its
- * paragraphs, a shape reads each gradient stop's position and colour and a
- * video turns `path` into a URL. An image reads nothing that can throw.
+ * paragraphs, a shape reads each gradient stop's position and colour and its
+ * text, a video or sound turns `path` into a URL, a table maps its rows and a
+ * chart its series. An image or preview reads nothing that can throw.
  */
 export function isSlideElement(e: unknown): boolean {
   if (!isObject(e)) return false
@@ -46,11 +56,32 @@ export function isSlideElement(e: unknown): boolean {
     case "text":
       return isString(e.text) && (e.paragraphs == null || arrayOf(e.paragraphs, isParagraph))
     case "shape":
-      return optional(e.fillGradient, isGradient)
+      return (
+        optional(e.fillGradient, isGradient) &&
+        optional(e.path, isString) &&
+        optional(e.text, isTextBody)
+      )
     case "image":
+    case "preview":
       return true
     case "video":
+    case "audio":
       return optional(e.src, isString) && optional(e.path, isString)
+    case "table":
+      return (
+        arrayOf(e.cols, isNumber) &&
+        arrayOf(e.rows, isNumber) &&
+        arrayOf(e.cells, (row) => arrayOf(row, isCell))
+      )
+    case "chart":
+      return (
+        arrayOf(e.categories, isString) &&
+        arrayOf(e.series, (x) => isObject(x) && Array.isArray(x.values) && isString(x.color)) &&
+        isObject(e.font) &&
+        isString(e.font.family) &&
+        isNumber(e.font.size) &&
+        isString(e.font.color)
+      )
     default:
       return false
   }

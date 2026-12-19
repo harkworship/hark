@@ -300,7 +300,9 @@ function renderFrame(
   if (!payload?.theme) return { background: <BlackFrame />, foreground: null }
   const { theme, verse, media, slide, countdown } = payload
   if (slide) {
-    return slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0)
+    return slideLayers(slide, payload.transition ?? DEFAULT_TRANSITION, payload.buildStep ?? 0, {
+      playAudio: true,
+    })
   }
   if (media) {
     return {

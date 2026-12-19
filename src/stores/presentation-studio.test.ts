@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Presentation, SlideMaster } from "@/types/presentation"
+import type { Presentation, ShapeElement, SlideElement, SlideMaster } from "@/types/presentation"
 import { PRESENTATION_VERSION } from "@/types/presentation"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import { ELEMENTS } from "@/components/studio/slides/templates"
@@ -146,6 +146,22 @@ describe("Studio slide actions with undo and redo", () => {
     expect(get().past.length).toBe(before + 1)
     get().undo()
     expect(get().draft!.slides[0].elements[0].x).not.toBe(777)
+  })
+
+  it("resizing a path shape stretches its outline, and undo brings the old one back", async () => {
+    const { get } = await openDeck()
+    const base = ELEMENTS[0].make(get().draft!.master.shapeDefaults)
+    const arrow = { ...base, type: "shape", shape: "path", w: 200, h: 100, path: "M0 25 L200 50 Z" }
+    get().addElements([arrow as SlideElement])
+    const id = get().draft!.slides[0].elements[0].id
+    const path = () => (get().draft!.slides[0].elements[0] as ShapeElement).path
+    get().patchElements({ [id]: { w: 100, h: 200 } })
+    expect(path()).toBe("M0 50 L100 100 Z")
+    get().updateElement(id, { w: 50 })
+    expect(path()).toBe("M0 50 L50 100 Z")
+    get().undo()
+    get().undo()
+    expect(path()).toBe("M0 25 L200 50 Z")
   })
 
   it("addElements stacks on top and selects the new items", async () => {
@@ -337,12 +353,13 @@ describe("studio helpers", () => {
       h: 10,
       fontSize: 60,
       letterSpacing: 2,
-      paragraphs: [{ runs: [{ text: "Hi", fontSize: 30 }] }],
+      paragraphs: [{ runs: [{ text: "Hi", fontSize: 30 }], fontSize: 30 }],
     })
     const out = scaleText(el, 1.5)
     expect(out.fontSize).toBe(90)
     expect(out.letterSpacing).toBe(3)
     expect(out.paragraphs![0].runs[0].fontSize).toBe(45)
+    expect(out.paragraphs![0].fontSize).toBe(45)
     expect(scaleText(el, 0.01).fontSize).toBe(4)
   })
 

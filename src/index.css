@@ -106,6 +106,122 @@
   src: url("/fonts/source-serif-4-display-italic.woff2") format("woff2-variations");
 }
 
+/* Metric-compatible stand-ins for the Office fonts, so a converted deck keeps its line breaks.
+   Carlito for Calibri, Caladea for Cambria, Arimo for Arial and Tinos for Times New Roman.
+   Latin only. SIL Open Font License 1.1, see public/fonts/LICENSE-*.txt. */
+@font-face {
+  font-family: "Carlito";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/carlito-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Carlito";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/carlito-400-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Carlito";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/carlito-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Carlito";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/carlito-700-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Caladea";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/caladea-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Caladea";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/caladea-400-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Caladea";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/caladea-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Caladea";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/caladea-700-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Arimo";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/arimo-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Arimo";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/arimo-400-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Arimo";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/arimo-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Arimo";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/arimo-700-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tinos";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/tinos-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tinos";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/tinos-400-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tinos";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/tinos-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Tinos";
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/tinos-700-italic.woff2") format("woff2");
+}
+
 @custom-variant booth (&:is([data-mode="booth"] *));
 /* Short windows, in steps. 1366x768 is short, 1060x661 and 1024x640 are
    tight. Screens and dialogs with a fixed amount in them step down their
@@ -315,6 +431,23 @@
   }
   html.operator body {
     @apply bg-canvas;
+  }
+  /* A text box open for typing draws each bullet as the slide does (see
+     markParagraphs). The size, colour and font are unset unless a bullet
+     names them, and then come from the paragraph. */
+  [data-studio-text-editor] > [data-mark]::before {
+    content: attr(data-mark);
+    display: inline-block;
+    min-width: var(--mark-w, auto);
+    margin-right: var(--mark-gap, 0);
+    font-size: var(--mark-size);
+    color: var(--mark-color);
+    font-family: var(--mark-font);
+    font-style: normal;
+    letter-spacing: 0;
+    text-indent: 0;
+    white-space: pre;
+    user-select: none;
   }
   /* One focus look everywhere: an ink gap, then a chalk ring, so it shows on
      the grey canvas and on black cards. Controls draw it as shadow-focus. */

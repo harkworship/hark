@@ -48,10 +48,13 @@ import {
 import { useMediaStore } from "@/stores/media-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
+import { fontStack } from "@/lib/font-stack"
+import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "@/lib/save-on-close"
 import { liveText } from "./actions"
 import { ELEMENTS } from "./templates"
+import { toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -330,6 +333,50 @@ describe("SlidesStudio", () => {
         expect(h.className).toContain("shrink-0")
         expect(h.className).toContain("h-8")
       }
+    })
+  })
+
+  describe("converted PowerPoint items", () => {
+    // One run per kind. All of them on one slide took 2.5 s and timed out on a busy machine.
+    it.each(["table", "charts", "media", "shapes"])(
+      "picks, nudges, resizes, deletes and undoes converted %s",
+      (group) => {
+        const kinds = FIXTURE_ELEMENTS[group]
+        act(() => ps().addElements(kinds.map((e) => ({ ...e }))))
+        usePresentationStore.setState({ selectedIds: [], past: [], future: [] })
+        const c = focusCanvas()
+        // Tab walks the slide in reading order, not in the order they were added.
+        const seen = new Set<string>()
+        for (let i = 0; i < 2 * els().length; i++) {
+          key(c, "Tab")
+          const [id] = ps().selectedIds
+          if (!kinds.some((k) => k.id === id)) continue
+          seen.add(id)
+          const at = () => els().find((e) => e.id === id)!
+          const { x, w } = at()
+          key(c, "ArrowRight")
+          expect(at().x).toBe(x + 1)
+          key(c, "ArrowRight", { altKey: true })
+          expect(at().w).toBe(w + 1)
+        }
+        expect([...seen].sort()).toEqual(kinds.map((k) => k.id).sort())
+        const count = els().length
+        key(c, "Delete")
+        expect(els()).toHaveLength(count - 1)
+        key(c, "z", { ctrlKey: true })
+        expect(els()).toHaveLength(count)
+        expect(() => ps().saveEditor()).not.toThrow()
+        const saved = ps().items.find((p) => p.id === ps().draft!.id)!
+        const kept = saved.slides.flatMap((x) => x.elements).map((e) => e.type)
+        expect(kept).toEqual(expect.arrayContaining([...new Set(kinds.map((k) => k.type))]))
+      },
+    )
+
+    it("covers every converted kind between those runs", () => {
+      const types = ["table", "charts", "media", "shapes"].flatMap((k) =>
+        FIXTURE_ELEMENTS[k].map((e) => e.type),
+      )
+      expect(types).toEqual(expect.arrayContaining(["table", "chart", "audio", "preview", "video"]))
     })
   })
 
@@ -1405,6 +1452,31 @@ describe("SlidesStudio", () => {
     const runs = () => text().paragraphs!.map((p) => p.runs)
     const sizeInput = () => all("group", "Font size")[0].querySelector("input") as HTMLInputElement
 
+    it("shows the box's numbers while typing and renumbers a new line", () => {
+      const auto = { bullet: { auto: "arabicPeriod" } }
+      const box = openBox([
+        { ...auto, runs: [{ text: "One" }] },
+        { ...auto, runs: [{ text: "Two" }] },
+      ])
+      const marks = () => Array.from(box.children, (c) => (c as HTMLElement).dataset.mark)
+      expect(marks()).toEqual(["1.", "2."])
+      // Enter copies the line's element, marks and all.
+      const copy = box.children[0].cloneNode(true) as HTMLElement
+      copy.textContent = "Half"
+      act(() => {
+        box.children[0].after(copy)
+        box.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      expect(marks()).toEqual(["1.", "2.", "3."])
+      expect(runs()).toEqual([[{ text: "One" }], [{ text: "Half" }], [{ text: "Two" }]])
+    })
+
+    it("keeps a drag on the canvas from selecting the slide's words, but not typing", () => {
+      const box = openBox([{ runs: [{ text: "Grace" }] }])
+      expect(canvas().parentElement!.parentElement!.className).toContain("select-none")
+      expect(box.className).toContain("select-text")
+    })
+
     it("steps the size of a typed selection from the selection's size", () => {
       openBox([{ runs: [{ text: "Grace" }] }])
       expect(sizeInput().value).toBe("48")
@@ -1415,6 +1487,26 @@ describe("SlidesStudio", () => {
       click(get("button", "Smaller font size"))
       expect(runs()).toEqual([[{ text: "Grace", fontSize: 52 }]])
       expect(sizeInput().value).toBe("52")
+    })
+
+    it("takes a small paragraph's own size off when the whole box is resized", () => {
+      const box = openBox([
+        { fontSize: 20, runs: [{ text: "Grace", fontSize: 20 }] },
+        { fontSize: 16, runs: [{ text: "", fontSize: 16 }] },
+      ])
+      const line = box.children[0] as HTMLElement
+      expect(line.style.fontSize).toBe("20px")
+      // A caret, not a selection: size then changes the whole box.
+      act(() => window.getSelection()!.collapse(line, 0))
+      act(() => void document.dispatchEvent(new Event("selectionchange")))
+      click(get("button", "Bigger font size"))
+      expect(line.style.fontSize).toBe("")
+      expect(line.querySelector("span")).toBeNull()
+      expect(text().paragraphs).toEqual([{ runs: [{ text: "Grace" }] }, { runs: [{ text: "" }] }])
+      // Typing after it does not bring the empty line's old size back.
+      line.textContent = "Graces"
+      act(() => void box.dispatchEvent(new Event("input", { bubbles: true })))
+      expect(text().paragraphs).toEqual([{ runs: [{ text: "Graces" }] }, { runs: [{ text: "" }] }])
     })
 
     it("keeps the colour a typed-text drag ended on when the square loses the pointer", () => {
@@ -1615,7 +1707,7 @@ describe("SlidesStudio", () => {
         "John 3:16",
       ])
       for (const n of drawn) {
-        expect(n.style.fontFamily).toBe("Arial")
+        expect(n.style.fontFamily).toBe(fontStack("Arial"))
         expect(n.style.fontSize).toBe("56px")
         expect(n.style.color).toBe("rgb(0, 255, 0)")
       }
@@ -3211,6 +3303,33 @@ describe("SlidesStudio", () => {
       expect(list()[0]).toMatch(/^New text/)
       key(document.activeElement!, "ArrowUp", { altKey: true })
       expect(list()[0]).toMatch(/^Shape/)
+    })
+
+    it("deletes the row's item with Delete, a sound included, and leaves a locked one", () => {
+      const sound = FIXTURE_ELEMENTS.media.find((e) => e.type === "audio")!
+      act(() => ps().addElements([{ ...sound }]))
+      usePresentationStore.setState({ selectedIds: [], past: [], future: [] })
+      click(get("button", "Layers"))
+      const has = () => els().some((e) => e.id === sound.id)
+      const row = () => document.querySelector<HTMLElement>(`[data-layer="${sound.id}"]`)!
+      const count = els().length
+      // A sound has its own mark in the list, not the one shapes use.
+      expect(row().querySelector("svg.lucide-volume-2")).not.toBeNull()
+
+      act(() => ps().commitElements((list) => toggleLockEls(list, [sound.id])))
+      act(() => row().focus())
+      key(row(), "Delete")
+      expect(has()).toBe(true)
+      act(() => ps().commitElements((list) => toggleLockEls(list, [sound.id])))
+
+      act(() => row().focus())
+      key(row(), "Delete")
+      expect(has()).toBe(false)
+      expect(els()).toHaveLength(count - 1)
+      // Focus stays in the list, on the row that took its place.
+      expect(document.activeElement?.getAttribute("data-layer")).toBeTruthy()
+      act(() => ps().undo())
+      expect(has()).toBe(true)
     })
   })
 

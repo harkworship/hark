@@ -38,6 +38,7 @@ import { useSettingsStore } from "@/stores/settings-store"
 import { useOutputStore } from "@/stores/output-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import { reflowSlideElements, stageResolution } from "@/lib/screen-geometry"
+import { fitShapePath } from "@/lib/shape-path"
 import type { TransitionSpec } from "@/types/transition"
 
 function uid(): string {
@@ -339,8 +340,18 @@ function withEditableElements(
   draft: Presentation,
   masterMode: boolean,
   activeSlideId: string | null,
-  fn: (els: SlideElement[]) => SlideElement[],
+  change: (els: SlideElement[]) => SlideElement[],
 ): Presentation {
+  // Every Studio edit comes through here, so this is where a resized path shape gets its outline redrawn.
+  const fn = (els: SlideElement[]) => {
+    const next = change(els)
+    if (!next.some((e) => e.type === "shape" && e.shape === "path")) return next
+    const was = new Map(els.map((e) => [e.id, e]))
+    return next.map((e) => {
+      const prev = was.get(e.id)
+      return prev ? fitShapePath(prev, e) : e
+    })
+  }
   if (masterMode) {
     return { ...draft, master: { ...draft.master, elements: fn(draft.master.elements) } }
   }

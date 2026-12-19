@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 import { BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SAMPLE_PRESENTATION } from "./sample-presentation"
-import { isBroadcastTheme, isPresentation, isPresentationTheme } from "./saved-shape"
+import { FIXTURE_DECK } from "./__fixtures__/render-deck"
+import {
+  isBroadcastTheme,
+  isPresentation,
+  isPresentationTheme,
+  isSlideElement,
+} from "./saved-shape"
 import type { Presentation } from "@/types"
 
 /** Saved files hold copies of these, so the checks must never reject them. */
@@ -83,5 +89,36 @@ describe("saved shape checks", () => {
     const slide = deck.slides[0]
     const background = { ...slide.background, type: "gradient", gradient: { stops: [null] } }
     expect(isPresentation({ ...deck, slides: [{ ...slide, background }] })).toBe(false)
+  })
+
+  it("accepts a converted deck with tables, charts, sound, previews and drawn shapes", () => {
+    expect(isPresentation(FIXTURE_DECK)).toBe(true)
+  })
+
+  it("accepts text saved before italic and underline became optional, and after", () => {
+    const text = {
+      ...{ id: "t", type: "text", x: 0, y: 0, w: 10, h: 10, rotation: 0, opacity: 1, zIndex: 0 },
+      ...{ text: "Hi", fontFamily: "Arial", fontSize: 40, fontWeight: 400, color: "#fff" },
+      ...{ align: "left", vAlign: "top", lineHeight: 1.2, letterSpacing: 0 },
+    }
+    expect(isSlideElement({ ...text, italic: false, underline: false })).toBe(true)
+    expect(isSlideElement(text)).toBe(true)
+  })
+
+  it("rejects a table or chart the view would throw on", () => {
+    const [table] = FIXTURE_DECK.slides[2].elements
+    const [chart] = FIXTURE_DECK.slides[3].elements
+    expect(isSlideElement(table)).toBe(true)
+    expect(isSlideElement({ ...table, rows: undefined })).toBe(false)
+    expect(isSlideElement({ ...table, cells: [[{ text: null }]] })).toBe(false)
+    expect(isSlideElement(chart)).toBe(true)
+    expect(isSlideElement({ ...chart, series: [{ name: "x" }] })).toBe(false)
+    expect(isSlideElement({ ...chart, font: undefined })).toBe(false)
+  })
+
+  it("rejects shape text with no words and a sound whose path is not a string", () => {
+    const [chevron] = FIXTURE_DECK.slides[1].elements
+    expect(isSlideElement({ ...chevron, text: { paragraphs: [] } })).toBe(false)
+    expect(isSlideElement({ id: "a", type: "audio", path: 3 })).toBe(false)
   })
 })

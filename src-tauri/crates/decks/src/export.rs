@@ -12,7 +12,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::container::{
-    app_fonts, is_font_style, is_media_ext, FONT_EXTS, FORMAT_VERSION, MIMETYPE, READS_UP_TO, VIDEO_EXTS,
+    app_fonts, is_font_style, is_media_ext, AUDIO_EXTS, FONT_EXTS, FORMAT_VERSION, MIMETYPE, READS_UP_TO,
+    VIDEO_EXTS,
 };
 use crate::error::{DeckError, Result};
 use crate::fsx::{hex16, sync_dir, tmp_path};
@@ -27,7 +28,7 @@ const ZIP64_AT: u64 = 3 * 1024 * 1024 * 1024;
 /// Families Hark ships itself (see the `@import` and `@font-face` lines in
 /// `src/index.css`), the four CSS stacks the font picker offers first, and
 /// the generic CSS names. None of these travel in a file.
-const SKIPPED_FAMILIES: [&str; 35] = [
+const SKIPPED_FAMILIES: [&str; 39] = [
     "inter",
     "source serif 4",
     "source serif 4 display",
@@ -40,6 +41,10 @@ const SKIPPED_FAMILIES: [&str; 35] = [
     "geist",
     "geist mono",
     "caveat",
+    "carlito",
+    "caladea",
+    "arimo",
+    "tinos",
     "georgia",
     "arial",
     "times new roman",
@@ -205,7 +210,9 @@ impl Packer {
     fn walk(&mut self, value: &mut Value, key: Option<&str>) {
         match value {
             Value::String(s) => {
-                if key == Some("fontFamily") {
+                // Text and runs name a font in `fontFamily`, bullets in
+                // `font`, and charts in `font.family`.
+                if matches!(key, Some("fontFamily" | "font")) {
                     self.families.extend(family_names(s));
                 }
                 if let Some(name) = self.pack(s, key) {
@@ -218,6 +225,11 @@ impl Packer {
                 }
             }
             Value::Object(map) => {
+                if key == Some("font") {
+                    if let Some(Value::String(f)) = map.get("family") {
+                        self.families.extend(family_names(f));
+                    }
+                }
                 for (k, v) in map.iter_mut() {
                     self.walk(v, Some(k));
                 }
@@ -289,7 +301,13 @@ impl Packer {
         if self.names.insert(name.clone()) {
             self.entries.push(Packed {
                 name: name.clone(),
-                kind: if is_video(&ext) { "video" } else { "image" },
+                kind: if is_video(&ext) {
+                    "video"
+                } else if AUDIO_EXTS.contains(&ext.as_str()) {
+                    "audio"
+                } else {
+                    "image"
+                },
                 bytes,
                 source: Source::File(real.to_owned()),
             });
@@ -509,7 +527,32 @@ pub fn export_deck(
 
 #[cfg(test)]
 mod tests {
-    use super::is_skipped_family;
+    use super::{is_skipped_family, Packer};
+
+    #[test]
+    fn every_font_a_deck_uses_is_collected() {
+        let mut deck = serde_json::json!({
+            "slides": [{"elements": [
+                {"type": "text", "fontFamily": "Body Face", "runs": [[{"text": "a", "fontFamily": "Run Face"}]],
+                 "paragraphs": [{"bullet": {"char": "x", "font": "Wingdings"}}]},
+                {"type": "shape", "text": {"fontFamily": "Shape Face"}},
+                {"type": "chart", "font": {"family": "Chart Face", "size": 18, "color": "#000"}},
+                {"type": "text", "fontFamily": "Inter"}
+            ]}],
+            "report": {"fonts": [{"family": "Only Reported"}]}
+        });
+        let mut p = Packer::new(&std::env::temp_dir());
+        p.walk(&mut deck, None);
+        let got: Vec<&str> = p.families.iter().map(String::as_str).collect();
+        assert_eq!(
+            got,
+            ["Body Face", "Chart Face", "Run Face", "Shape Face", "Wingdings"]
+                .iter()
+                .filter(|f| !is_skipped_family(f))
+                .copied()
+                .collect::<Vec<_>>()
+        );
+    }
 
     /// A font Hark bundles is in every copy of Hark, so it never travels in a file
     /// or gets flagged as missing from this computer.

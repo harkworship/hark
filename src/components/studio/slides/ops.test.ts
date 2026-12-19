@@ -118,7 +118,7 @@ describe("copy and paste style", () => {
       y: 0,
       w: 10,
       h: 10,
-      paragraphs: [{ runs: [{ text: "Small", fontWeight: 800 }] }],
+      paragraphs: [{ runs: [{ text: "Small", fontWeight: 800, fontSize: 20 }], fontSize: 20 }],
     })
     const shape = shapeEl({ id: "u", shape: "rect", x: 0, y: 0, w: 10, h: 10 })
     const out = pasteStyleEls([target, shape], ["t", "u"], copyStyle(source))
@@ -126,6 +126,8 @@ describe("copy and paste style", () => {
     expect(t.fontSize).toBe(120)
     expect(t.text).toBe("Small")
     expect(t.paragraphs![0].runs[0]).toEqual({ text: "Small" })
+    // The line follows the pasted size, not the small text that was there.
+    expect(t.paragraphs![0].fontSize).toBeUndefined()
     expect(out[1].opacity).toBe(0.5)
     expect(out[1].type).toBe("shape")
   })

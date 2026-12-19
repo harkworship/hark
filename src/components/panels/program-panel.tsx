@@ -91,13 +91,16 @@ export function ProgramPanel() {
   const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
-  const placeLabel = (
-    liveSlideCount > 1 || inGap
-      ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
-      : [onAir ? program?.reference : null, builds]
-  )
-    .filter(Boolean)
-    .join(" · ")
+  // With nothing on screen there is no place to name, even though the live
+  // item stays for the Slides piece to step.
+  const placeLabel = onAir
+    ? (liveSlideCount > 1 || inGap
+        ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
+        : [program?.reference, builds]
+      )
+        .filter(Boolean)
+        .join(" · ")
+    : ""
 
   return (
     <div data-slot="program-panel" className={PIECE_SHELL}>

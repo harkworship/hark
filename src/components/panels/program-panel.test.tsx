@@ -289,6 +289,17 @@ describe("On screen piece", () => {
     expect(place()).toBe("")
   })
 
+  it("drops the slide count once Clear slide takes a song off screen", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    expect(place()).toBe("Slide 1 of 3")
+
+    await act(async () => (button("Clear slide") as HTMLButtonElement).click())
+    expect(document.body.textContent).toContain("Nothing on screen")
+    expect(place()).toBe("")
+  })
+
   it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
     // jsdom has no container queries, so this checks the classes.
     await act(async () => root.render(<ProgramPanel />))

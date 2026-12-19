@@ -205,6 +205,16 @@ describe("screen geometry", () => {
     expect(sqLine.x + sqLine.w).toBeLessThanOrEqual(1080)
   })
 
+  it("redraws a path shape for the new slide size", () => {
+    const star = { type: "shape", shape: "path", x: 0, y: 0, w: 192, h: 108, strokeWidth: 0 }
+    const [half] = reflowSlideElements(
+      [{ ...star, path: "M0 0 L192 108 Z" } as ShapeElement],
+      { w: 1920, h: 1080 },
+      { w: 960, h: 540 },
+    )
+    expect((half as ShapeElement).path).toBe("M0 0 L96 54 Z")
+  })
+
   it("recognises hex hardware display IDs without matching normal names", () => {
     expect(isHardwareId("0x1394")).toBe(true)
     expect(isHardwareId("0X00AF")).toBe(true)

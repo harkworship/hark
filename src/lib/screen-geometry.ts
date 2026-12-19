@@ -1,5 +1,6 @@
 import type { BroadcastTheme, ThemeOverlay } from "@/types/broadcast"
 import { SLIDE_H, SLIDE_W, type SlideElement } from "@/types/presentation"
+import { fitShapePath } from "./shape-path"
 
 export const WIDE = { width: SLIDE_W, height: SLIDE_H }
 export const EDGE_INSET = 0.05
@@ -160,13 +161,13 @@ export function reflowSlideElements(
   const ox = (to.w - from.w * scale) / 2
   const oy = (to.h - from.h * scale) / 2
   return elements.map((el) => {
-    const base = {
+    const base = fitShapePath(el, {
       ...el,
       x: Math.round(el.x * scale + ox),
       y: Math.round(el.y * scale + oy),
       w: Math.max(1, Math.round(el.w * scale)),
       h: Math.max(1, Math.round(el.h * scale)),
-    }
+    })
     if (base.type === "text") {
       return {
         ...base,
