@@ -241,6 +241,19 @@ const SUNG: &[&str] = &[
     "sang", "sung", "had", "did", "was", "were", "remember", "practised", "practiced", "yesterday",
     "loved", "wrote",
 ];
+/// Whether a number comes straight before the hymn word of the call at `call`, as "Three hymn 15"
+/// heard for "Twi hymn 15". The word was misheard, so which hymnal is meant is in doubt.
+fn misheard_hymnal(tokens: &[Token<'_>], call: Option<usize>) -> bool {
+    let Some(call) = call else { return false };
+    let hymn = |at: usize| tokens[at].is_any(&["hymn", "hymnal"]);
+    let word = match call.checked_sub(1) {
+        Some(at) if hymn(at) => at,
+        Some(at) if at > 0 && tokens[at].is_word("number") && hymn(at - 1) => at - 1,
+        _ => return false,
+    };
+    word.checked_sub(1).is_some_and(|at| tokens[at].is_number())
+}
+
 /// "Hymn 34 is one of my favourites" describes a hymn rather than calling it.
 const TALK_AFTER_NUMBER: &[&str] = &["is", "was", "has", "had", "would", "were", "every"];
 /// "That old hymn." talks about a hymn, so no number is coming.
@@ -1325,7 +1338,7 @@ impl SongSpotter {
             // A fix is read for the call before the number it replaces.
             let queued = tokens.iter().position(|t| t.kind == Kind::Number(number));
             let call = fixed.map(|(first, _)| first).or(queued).or(at);
-            let refused = self.refused(text, &tokens, call);
+            let refused = self.refused(text, &tokens, call) || misheard_hymnal(&tokens, call);
             // A fix with fewer digits stays a card, so nothing is held to queue it.
             if hedged && !cut {
                 let (kind, carry) = (PendingKind::Held(number), after.to_string());
@@ -5948,6 +5961,19 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A number said straight before the hymn word is a misheard word, as "Three hymn 15" for
+    /// "Twi hymn 15", so the hymnal is in doubt and the number is only a card.
+    #[test]
+    fn a_number_straight_before_the_hymn_word_is_a_card() {
+        for text in ["Three hymn 15.", "three hymn 15", "Three Hymn 15.", "Three hymn number 15.", "Three hymn fifteen."] {
+            assert_eq!(spotted(text), ["card hymn 15"], "{text}");
+        }
+        assert_eq!(spotted("Three || hymn 15."), ["hymn 15"], "a fragment apart is no misheard word");
+        for text in ["Hymn 15.", "Verse three, hymn 15.", "Let us sing hymn 15."] {
+            assert_eq!(spotted(text), ["hymn 15"], "{text}");
+        }
     }
 
     #[test]
