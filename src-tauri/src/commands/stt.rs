@@ -1332,8 +1332,14 @@ fn release_held(app: &AppHandle, live: &Live) {
     if found.is_empty() && songs.is_empty() {
         return;
     }
-    emit_direct(app, live, found, "", t0);
+    // A sure whole chapter that waited for its verse starts reading mode as it would have
+    // when said.
+    let reads = found.iter().any(|found| found.is_chapter_only && found.confidence >= 0.90);
+    let sent = emit_direct(app, live, found, "", t0);
     emit_songs(app, live, &songs, "", t0);
+    if sent && reads {
+        check_reading_mode(app, live, "", true);
+    }
 }
 
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
