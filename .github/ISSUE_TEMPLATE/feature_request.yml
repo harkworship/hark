@@ -31,5 +31,5 @@ body:
     attributes:
       label: Before you send it
       options:
-        - label: I searched the [existing issues](https://github.com/hijacker-mills/hark/issues) and nobody has asked for this yet.
+        - label: I searched the [existing issues](https://github.com/harkworship/hark/issues) and nobody has asked for this yet.
           required: true

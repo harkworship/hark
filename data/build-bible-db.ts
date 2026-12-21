@@ -233,48 +233,6 @@ const TRANSLATIONS_META: Array<{
     language: "en",
     license: "Public Domain",
   },
-  {
-    file: "NIV.json",
-    abbreviation: "NIV",
-    title: "New International Version",
-    language: "en",
-    license: "Biblica",
-  },
-  {
-    file: "ESV.json",
-    abbreviation: "ESV",
-    title: "English Standard Version",
-    language: "en",
-    license: "Crossway",
-  },
-  {
-    file: "NASB.json",
-    abbreviation: "NASB",
-    title: "New American Standard Bible",
-    language: "en",
-    license: "Lockman Foundation",
-  },
-  {
-    file: "NKJV.json",
-    abbreviation: "NKJV",
-    title: "New King James Version",
-    language: "en",
-    license: "Thomas Nelson",
-  },
-  {
-    file: "NLT.json",
-    abbreviation: "NLT",
-    title: "New Living Translation",
-    language: "en",
-    license: "Tyndale House",
-  },
-  {
-    file: "AMP.json",
-    abbreviation: "AMP",
-    title: "Amplified Bible",
-    language: "en",
-    license: "Lockman Foundation",
-  },
   // Non-English
   {
     file: "SpaRV.json",
@@ -295,7 +253,7 @@ const TRANSLATIONS_META: Array<{
     abbreviation: "PorBLivre",
     title: "Biblia Livre",
     language: "pt",
-    license: "Public Domain",
+    license: "CC BY 3.0 BR, © Diego Santos, Mario Sérgio and Marco Teles",
   },
 ]
 
@@ -533,7 +491,7 @@ function main() {
       "SDA Hymnal",
       "en",
       "sda",
-      "Source: ariseforgod/adventist_hymnal (public domain typesetting)",
+      "Seventh-day Adventist Hymnal (1985). Many words and tunes are still in copyright; text from ariseforgod/adventist_hymnal.",
       1,
       0,
     )

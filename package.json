@@ -27,6 +27,7 @@
     "download:whisper": "bun run data/download-whisper-model.ts",
     "download:ndi-sdk": "sh scripts/fetch-ndi-sdk.sh",
     "setup:windows": "powershell -ExecutionPolicy Bypass -File scripts/setup-windows.ps1",
+    "collect:licenses": "bun run scripts/collect-licenses.ts",
     "setup:all": "bun run data/prepare-embeddings.ts"
   },
   "dependencies": {

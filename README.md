@@ -25,7 +25,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 ## What it can do
 
 - Detect verses from direct references ("Romans 8:28"), from quoted text, and from paraphrase, using local embeddings over every KJV verse. Reading mode follows along once a chapter is announced ("next verse", "chapter 5").
-- Switch translation by voice ("read that in the NIV").
+- Switch translation by voice ("read that in the ASV").
 - Catch hymn numbers in the church's chosen hymnal and song titles after a cue like "let's sing".
 - Search the Bible by reference or by full text, search songs by title or first line, and browse media and presentations.
 - Import PowerPoint decks and hymnals. [documentation/hymnal-import-format.md](documentation/hymnal-import-format.md) lists the hymnal formats.
@@ -34,7 +34,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
-Ten translations come bundled: KJV, NIV, ESV, NASB, NKJV, NLT, AMP, Spanish RV, French JND and Portuguese Bíblia Livre. Hymnals include the SDA Hymnal, a Twi SDA hymnal with the Nkekaho supplement, and about 200 public domain hymns.
+The installer comes with the King James Version, the SDA Hymnal and about 200 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
 
 ## Building from source
 
@@ -43,7 +43,6 @@ You need:
 - [Bun](https://bun.sh/) for packages and the setup scripts
 - [Rust](https://rustup.rs/) 1.77.2 or newer
 - the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform
-- Python 3, for the licensed translations
 - CMake and libclang, because the Whisper build compiles whisper.cpp
 
 Install CMake and libclang:
@@ -66,7 +65,7 @@ It installs LLVM and CMake with winget and sets `LIBCLANG_PATH`. Open a new term
 ### Setup
 
 ```bash
-git clone https://github.com/hijacker-mills/hark.git
+git clone https://github.com/harkworship/hark.git
 cd hark
 bun install
 bun run setup:all
@@ -74,13 +73,12 @@ bun run setup:all
 
 `setup:all` builds everything Hark needs that isn't in the repo. It skips any step whose output already exists, and `--force` reruns all of them. The steps, in order:
 
-1. Create a Python virtualenv in `.venv` for the Bible Gateway download.
-2. Download the Bible translations, the openbible.info cross references and the hymnals.
-3. Build `data/hark.db`, the SQLite database with full-text search.
-4. Download the embedding model, EmbeddingGemma-300M as 4-bit ONNX (about 200 MB), into `models/embedding`.
-5. Export the KJV verses to JSON.
-6. Compute an embedding for every verse with the same model, through the Rust `precompute` binary.
-7. Download the Whisper model, `ggml-large-v3-turbo-q8_0.bin` (874 MB), into `models/whisper`. Development builds use it from there. Installers leave it out, and the app downloads it when the operator chooses speech on this computer.
+1. Download the public domain Bibles (KJV, Reina-Valera, Darby French, Bíblia Livre), the openbible.info cross references and the hymnals.
+2. Build `data/hark.db`, the SQLite database with full-text search.
+3. Download the embedding model, EmbeddingGemma-300M as 4-bit ONNX (about 200 MB), into `models/embedding`.
+4. Export the KJV verses to JSON.
+5. Compute an embedding for every verse with the same model, through the Rust `precompute` binary.
+6. Download the Whisper model, `ggml-large-v3-turbo-q8_0.bin` (874 MB), into `models/whisper`. Development builds use it from there. Installers leave it out, and the app downloads it when the operator chooses speech on this computer.
 
 The database, models and embeddings are gitignored.
 
@@ -147,6 +145,10 @@ Read [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) before opening a pull re
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Hark's code is MIT licensed. See [LICENSE](LICENSE).
+
+Hark ships things other people made, each under its own terms: the EmbeddingGemma model (Gemma Terms of Use, see [NOTICE](NOTICE)), the NDI runtime, Bible text, hymns, fonts and open source libraries. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists them all. Installers carry the same files, plus every dependency's licence text, which `bun run collect:licenses` writes to `licenses/dependencies.txt`.
+
+Some hymns in the SDA Hymnal are still in copyright, and we're asking the publishers for permission. Showing a copyrighted hymn or song in a service usually needs a licence such as CCLI or OneLicense, the same as with any presentation software.
 
 Hark started as a fork of [Rhema](https://github.com/openbezal/rhema) by OpenBezal, which is also MIT licensed. Their copyright notice stays in the LICENSE file.

@@ -80,6 +80,6 @@ You can use AI tools. You're still the author, so read, understand and test ever
 
 ## Questions and reports
 
-Bugs, feature ideas and questions go in [issues](https://github.com/hijacker-mills/hark/issues/new/choose). A recording or exact steps gets a bug fixed much faster. Security problems go by email, as described in [SECURITY.md](SECURITY.md), never in a public issue.
+Bugs, feature ideas and questions go in [issues](https://github.com/harkworship/hark/issues/new/choose). A recording or exact steps gets a bug fixed much faster. Security problems go by email, as described in [SECURITY.md](SECURITY.md), never in a public issue.
 
 Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md).
