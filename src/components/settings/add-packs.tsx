@@ -57,7 +57,7 @@ function useWatchList() {
 /** "850 hymns · Twi, English" */
 function hymnalLine(h: CatalogueHymnal): string {
   const hymns = h.songs === 1 ? "1 hymn" : `${h.songs} hymns`
-  return [hymns, h.languages.map(languageName).join(", ")].join(" · ")
+  return [hymns, [...new Set(h.languages)].map(languageName).join(", ")].join(" · ")
 }
 
 /** Add, how far it has got, or why it stopped. */
