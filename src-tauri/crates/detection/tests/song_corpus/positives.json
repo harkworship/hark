@@ -181,6 +181,8 @@
   {"name": "hymn this afternoon", "category": "positive/number/frame", "fragments": ["The hymn this afternoon is 9."], "expect": [{"after_fragment": 0, "query": "hymn-number:9"}]},
   {"name": "him said alone", "category": "positive/number/frame", "fragments": ["Him 418."], "expect": [{"after_fragment": 0, "query": "hymn-number:418"}]},
   {"name": "him said alone, then a call to stand", "category": "positive/number/frame", "fragments": ["Him 17, all stand."], "expect": [{"after_fragment": 0, "query": "hymn-number:17"}]},
+  {"name": "hymn number paused on and", "category": "positive/number/split", "fragments": ["Hymn four hundred and.", "Sixty nine."], "expect": [{"after_fragment": 1, "query": "hymn-number:469"}]},
+  {"name": "digits paused on and stay cards", "category": "positive/number/split", "fragments": ["Hymn 400 and.", "69."], "expect": [{"after_fragment": 0, "query": "hymn-card:400"}, {"after_fragment": 1, "query": "hymn-card:469"}]},
   {"name": "him said alone, spoken", "category": "positive/number/frame", "fragments": ["Him twelve."], "expect": [{"after_fragment": 0, "query": "hymn-number:12"}]},
   {"name": "singer named before give us", "category": "positive/title/singer", "fragments": ["Auntie Akos, give us Rock of Ages."], "expect": [{"after_fragment": 0, "query": "title:Rock of Ages", "cued": true}]},
   {"name": "singer will now sing", "category": "positive/title/singer", "fragments": ["Brother Kojo will now sing It Is Well with My Soul."], "expect": [{"after_fragment": 0, "query": "title:It Is Well with My Soul", "cued": true}]},

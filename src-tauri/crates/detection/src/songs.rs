@@ -1345,7 +1345,7 @@ impl SongSpotter {
         }
         // "four hundred and" then "please stand": the number was never finished, so nothing
         // shows for it, as when its rest doesn't come in time.
-        let unfinished = snippet.trim_end().ends_with(" and");
+        let unfinished = ends_on(&snippet, "and");
         let found = self.with_number(number, snippet, text, now);
         // "hymn 4" then "56" may be 456 cut in two, so the 4 is only a card. So is a number
         // the next fragment refuses or puts in the past: "Hymn 300" / "we won't sing it". A
@@ -1848,7 +1848,8 @@ fn open_number(number: i32, text: &str) -> Option<String> {
         ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
     let mut words = text.split_whitespace().rev();
     let mut last = words.next()?;
-    if last.eq_ignore_ascii_case("and") && number % 100 == 0 {
+    // "Hymn four hundred and." is no 400: the stop is the pause before the rest.
+    if last.trim_end_matches(['.', ',']).eq_ignore_ascii_case("and") && number % 100 == 0 {
         last = words.next()?;
     }
     let said_twice = text
@@ -3902,7 +3903,7 @@ fn not_this_one_then(tokens: &[Token<'_>]) -> Option<usize> {
 /// Whether a spelled number is left open on "and" ("four hundred and"), which is no 400 yet:
 /// the next fragment finishes it, up to the same 20 s a pending number lasts.
 fn open_and(state: &PendingHymn) -> bool {
-    matches!(state.kind, PendingKind::Open(_)) && state.snippet.trim_end().ends_with(" and")
+    matches!(state.kind, PendingKind::Open(_)) && ends_on(&state.snippet, "and")
 }
 
 /// Whether `text` ends on "on second thought", so what it names is not final.
