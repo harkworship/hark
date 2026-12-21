@@ -4816,13 +4816,67 @@ mod tests {
     }
 
     #[test]
+    fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
+        let titles = [
+            "Lift High the Cross",
+            "Blessed Assurance",
+            "It Is Well With My Soul",
+        ];
+        let index = Arc::new(TitleIndex::new(titles));
+        let heard = |fragments: &[&str]| {
+            let mut s = SongSpotter::new();
+            s.set_titles(index.clone());
+            let t0 = Instant::now();
+            let mut out = Vec::new();
+            for (at, text) in fragments.iter().enumerate() {
+                out = s.spot_at(text, t0 + Duration::from_secs(2 * at as u64));
+            }
+            (
+                out.iter()
+                    .map(|q| match q {
+                        SongQuery::Title(t) => {
+                            format!("{}{}", t.text, if t.cued { "" } else { "?" })
+                        }
+                        other => format!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+                s.pending.is_some(),
+            )
+        };
+        assert_eq!(
+            heard(&["Processional hymn, Lift High the Cross."]),
+            (vec!["Lift High the Cross".into()], false)
+        );
+        assert_eq!(
+            heard(&["The choir will now sing.", "Blessed Assurance."]),
+            (vec!["Blessed Assurance".into()], false)
+        );
+        // Part of a longer name, talk about the past or a question: nothing.
+        assert_eq!(
+            heard(&["Then Blessed Assurance Comes Home, a novel."]).0,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            heard(&["We sang It Is Well With My Soul at her funeral."]).0,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            heard(&["Can it be well with my soul tonight?"]).0,
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn a_hymnal_named_alone_goes_with_the_number_next() {
         let key = |s: &SongSpotter| s.named_hymnal().map(|named| named.key.into_owned());
         let mut s = SongSpotter::new();
         let t0 = Instant::now();
         assert_eq!(s.spot_at("Our Methodist hymnal.", t0), vec![]);
         let out = s.spot_at("Hymn 820.", t0 + Duration::from_secs(2));
-        assert!(matches!(out[..], [SongQuery::HymnNumber { number: 820, .. }]), "{out:?}");
+        assert!(
+            matches!(out[..], [SongQuery::HymnNumber { number: 820, .. }]),
+            "{out:?}"
+        );
         assert_eq!(key(&s).as_deref(), Some("mhb"));
         // A hymnal named this time wins, and the one named before lasts one call.
         s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(4));

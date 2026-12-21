@@ -8,10 +8,13 @@
 
 use std::collections::HashMap;
 
+/// A title's words as matched, and the title as installed.
+type Entry = (Box<[String]>, String);
+
 /// Every installed title, keyed by its first word, for the spotter to scan fragments with.
 #[derive(Debug, Default)]
 pub struct TitleIndex {
-    by_first: HashMap<String, Vec<(Box<[String]>, String)>>,
+    by_first: HashMap<String, Vec<Entry>>,
     len: usize,
 }
 
@@ -23,7 +26,7 @@ impl TitleIndex {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut by_first: HashMap<String, Vec<(Box<[String]>, String)>> = HashMap::new();
+        let mut by_first: HashMap<String, Vec<Entry>> = HashMap::new();
         let mut len = 0;
         for title in titles {
             let title = title.as_ref();
