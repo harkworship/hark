@@ -7339,6 +7339,32 @@ mod tests {
     }
 
     #[test]
+    fn a_hymn_sung_every_week_is_a_card() {
+        for (said, number) in [
+            ("Every Sunday we sing hymn 5.", 5),
+            ("Every morning I sing hymn 20.", 20),
+            ("The choir, they sing hymn 20.", 20),
+            ("We sing hymn 45, we pray, we go home.", 45),
+            ("We sing hymn 1, hymn 2, we do praise and worship for one hour.", 2),
+        ] {
+            let found = spot(said);
+            assert!(
+                matches!(found[..], [SongQuery::HymnCard { number: n, .. }] if n == number),
+                "{said}: {found:?}"
+            );
+        }
+        for said in [
+            "Now we sing hymn 20.",
+            "This morning we sing hymn 20.",
+            "Every one stand, we sing hymn 20.",
+            "We sing hymn 20, we stand to sing.",
+            "We sing hymn 20, we do verses 1 and 3.",
+        ] {
+            assert_eq!(numbers(said), [20], "{said}");
+        }
+    }
+
+    #[test]
     fn only_a_plain_call_to_sing_beats_a_past_tense_tail() {
         for talk in [
             "We didn't sing hymn 72 last week",
