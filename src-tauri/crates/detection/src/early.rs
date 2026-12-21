@@ -89,6 +89,11 @@ impl EarlyQuotes {
         let mut hits: Vec<EarlyHit> = Vec::new();
         let mut start = 0;
         for end in 0..words.len() {
+            // A run never spans the end of a sentence. Words either side of a
+            // full stop can fit a verse neither sentence quotes.
+            if end > 0 && ends_sentence(words[end - 1]) {
+                start = end;
+            }
             while start <= end {
                 let run = words[start..=end].join(" ");
                 let distinct = distinct_significant_word_count(&run);
@@ -120,6 +125,11 @@ impl EarlyQuotes {
         }
         hits
     }
+}
+
+/// The same sentence end the sentence buffer flushes on.
+fn ends_sentence(word: &str) -> bool {
+    word.ends_with(['.', '!', '?'])
 }
 
 /// Whether a run of `words` words with `distinct` different significant words
@@ -234,6 +244,7 @@ mod tests {
         ((59, 4, 8), "draw nigh to god and he will draw nigh to you cleanse your hands ye sinners"),
         ((40, 6, 33), "but seek ye first the kingdom of god and his righteousness"),
         ((43, 8, 2), "and early in the morning he came again into the temple and all the people came unto him and he sat down and taught them"),
+        ((49, 4, 2), "with all lowliness and meekness with longsuffering forbearing one another in love"),
     ];
 
     fn words(s: &str) -> String {
@@ -307,6 +318,16 @@ mod tests {
         let mut asked = vec![];
         // Only John 8:2 holds these words, but a preacher telling the story says them too.
         assert_eq!(early.find("then Jesus sat down and taught them on the hill", lookup(&mut asked)), []);
+    }
+
+    #[test]
+    fn a_run_never_spans_the_end_of_a_sentence() {
+        let mut early = EarlyQuotes::new();
+        let mut asked = vec![];
+        // Colossians 3:12 ends and 3:13 starts. Ephesians 4:2 holds the words across the stop.
+        let text = "kindness, humbleness of mind, meekness, longsuffering. Forbearing one another, and";
+        assert_eq!(early.find(text, lookup(&mut asked)), []);
+        assert!(asked.iter().all(|a| !a.contains("longsuffering. Forbearing")), "{asked:?}");
     }
 
     #[test]
