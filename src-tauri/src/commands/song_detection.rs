@@ -408,8 +408,12 @@ fn code_song(
             }),
         };
     }
+    // The codes may sit in a hymnal of their own that came in the same pack.
     let own = hark_detection::family_twi(number_hymnal, &installed).map(|h| h.slug.as_str());
-    let at = hits.iter().position(|song| Some(song.hymnal_slug.as_str()) == own).unwrap_or(0);
+    let at = hits
+        .iter()
+        .position(|song| own.is_some_and(|own| hark_detection::same_pack(&song.hymnal_slug, own)))
+        .unwrap_or(0);
     Ok(hits.into_iter().nth(at))
 }
 
@@ -1099,6 +1103,26 @@ mod tests {
             assert_eq!(results[0].title, "N3 \u{b7} Three");
             assert!((results[0].confidence - 0.75).abs() < f64::EPSILON);
             assert!(!results[0].auto_queued);
+            drop(db);
+        }
+
+        #[test]
+        fn a_code_resolves_in_the_supplement_that_came_with_the_familys_twi_hymnal() {
+            let (db, _b, _u) = make_db();
+            install_twi(&db, "pcg-twi", "Presbyterian Hymnal (Twi)", "pcg", &[coded("N31 \u{b7} Other")]);
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(41, "Sda Twi", "sda twi")]);
+            let meta = hark_bible::NewHymnal {
+                name: "Nkekaho (SDA Twi)".to_string(),
+                language: "tw".to_string(),
+                family: None,
+                license: String::new(),
+            };
+            db.create_user_hymnal("sda-twi-nkekaho", meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", true), &mut cd);
+            assert_eq!(missing, None);
+            let found: Vec<_> = results.iter().map(|r| (r.hymnal_slug.as_str(), r.title.as_str())).collect();
+            assert_eq!(found, [("sda-twi-nkekaho", "N31 \u{b7} Thirty One")]);
             drop(db);
         }
 

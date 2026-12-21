@@ -293,7 +293,16 @@ pub fn book_for(named: &HymnalName, number_hymnal: &str, installed: &[HymnalInfo
         if let Some(own) = family_twi(number_hymnal, installed) {
             return NamedBook::Installed(own.slug.clone());
         }
-        if let [only] = installed.iter().filter(|h| is_twi(h)).collect::<Vec<_>>().as_slice() {
+        let books: Vec<_> = installed
+            .iter()
+            .filter(|h| {
+                is_twi(h)
+                    && !installed
+                        .iter()
+                        .any(|o| o.slug != h.slug && is_twi(o) && same_pack(&h.slug, &o.slug))
+            })
+            .collect();
+        if let [only] = books.as_slice() {
             return NamedBook::Installed(only.slug.clone());
         }
         let family = family_of(number_hymnal, installed);
@@ -317,6 +326,13 @@ pub fn family_twi<'a>(number_hymnal: &str, installed: &'a [HymnalInfo]) -> Optio
     }
     let family = own.family.as_deref()?;
     installed.iter().find(|h| is_twi(h) && h.family.as_deref() == Some(family))
+}
+
+/// Whether `slug` is `book` or came in the same pack after it, as `sda-twi-nkekaho` comes with
+/// `sda-twi`. A pack's hymnals are named by the pack's id, alone or followed by a dash.
+pub fn same_pack(slug: &str, book: &str) -> bool {
+    slug.strip_prefix(book)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
 fn family_of<'a>(slug: &'a str, installed: &'a [HymnalInfo]) -> &'a str {
@@ -411,7 +427,10 @@ mod tests {
         // A family with no Twi book reads it as before.
         let popular = hymnal("popular", "en", None);
         assert_eq!(book("popular", &[sda.clone(), popular.clone()]), "missing Presbyterian Hymnal (Twi)");
-        assert_eq!(book("popular", &[popular, sda_twi.clone(), pcg_twi.clone()]), "pcg-twi");
+        assert_eq!(book("popular", &[popular.clone(), sda_twi.clone(), pcg_twi.clone()]), "pcg-twi");
+        // The Nkekaho comes in the SDA Twi pack, so it is part of that book, not a second one.
+        let nkekaho = hymnal("sda-twi-nkekaho", "tw", None);
+        assert_eq!(book("popular", &[popular, sda_twi.clone(), nkekaho]), "sda-twi");
         // Naming the church keeps to its book.
         let pcg_named = hymnal_named("PCG Twi hymn 41").unwrap();
         assert_eq!(shown(book_for(&pcg_named, "sda", &both)), "pcg-twi");
