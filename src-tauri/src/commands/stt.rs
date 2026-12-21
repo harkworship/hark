@@ -1404,13 +1404,21 @@ fn emit_direct(
             .iter()
             .map(|m| {
                 let vr = &m.detection.verse_ref;
+                let verse_end = super::detection::range_end(m);
                 super::detection::DetectionResult {
-                    verse_ref: format!("{} {}:{}", vr.book_name, vr.chapter, vr.verse_start),
+                    verse_ref: super::detection::reference_label(
+                        &vr.book_name,
+                        vr.chapter,
+                        vr.verse_start,
+                        verse_end,
+                        m.detection.is_chapter_only,
+                    ),
                     verse_text: String::new(),
                     book_name: vr.book_name.clone(),
                     book_number: vr.book_number,
                     chapter: vr.chapter,
                     verse: vr.verse_start,
+                    verse_end,
                     confidence: m.detection.confidence,
                     source: "direct".to_string(),
                     auto_queued: m.auto_queued,
