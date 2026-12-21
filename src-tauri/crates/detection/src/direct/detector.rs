@@ -1560,7 +1560,7 @@ impl DirectDetector {
         let guess = other || doubt;
         let called = show_chapter && address == Address::Book;
         let offer_chapter = match address {
-            Address::Chapter { at_end, talk, .. } if found.distance == 0 => {
+            Address::Chapter { at_end, paused, talk, .. } if found.distance == 0 => {
                 let whole = ends_on_phrase(&before, WHOLE_CHAPTER);
                 // "Pastor John, 5 minutes" and "Acts of kindness, 4 families": a name or a
                 // word needs "chapter" or a cue before its number counts.
@@ -1573,9 +1573,19 @@ impl DirectDetector {
                 let asked = whole || at_end && (alone || called || ordered);
                 // "Job 38 is where God answers" talks about the chapter, so it's at most a card.
                 let talked = talk && !abbreviated;
-                let open = licensed || whole || ordered || talked;
-                (open || written_ordinal(mention) || !named && !abbreviated)
-                    .then_some(if asked && !guess { SURE_CHAPTER } else { GUESS })
+                // "Revelation 21." said as the whole fragment points at the chapter. A name
+                // ("Daniel 2.") gets a card, and "Mark, 10." with its comma stays quiet.
+                let bare = alone
+                    && last
+                    && paused
+                    && !abbreviated
+                    && tail.first().is_some_and(Token::is_number)
+                    && tail.iter().all(|token| token.is_number() || token.kind == Kind::Stop);
+                let name = NAME_BOOKS.contains(&book.number) && !(licensed || whole || ordered);
+                let open = licensed || whole || ordered || talked || bare;
+                (open || written_ordinal(mention) || !named && !abbreviated).then_some(
+                    if asked && !guess && !(bare && name) { SURE_CHAPTER } else { GUESS },
+                )
             }
             _ => None,
         };
@@ -4465,6 +4475,22 @@ mod tests {
             "James 6 feet tall, he can reach the light.",
             "Daniel 2 boxes are in the hall.",
         ] {
+            assert!(refs(&[said])[0].is_empty(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_bare_chapter_said_alone_is_heard() {
+        for (said, chapter, confidence) in [
+            ("Revelation 21.", "Revelation 21:1", SURE_CHAPTER),
+            ("Acts 4.", "Acts 4:1", SURE_CHAPTER),
+            ("Judges seven.", "Judges 7:1", SURE_CHAPTER),
+            ("Daniel 2.", "Daniel 2:1", GUESS),
+            ("Mark 10.", "Mark 10:1", GUESS),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), confidence)], "{said}");
+        }
+        for said in ["Mark, 10.", "Number 6.", "Acts 4 people."] {
             assert!(refs(&[said])[0].is_empty(), "{said}");
         }
     }
