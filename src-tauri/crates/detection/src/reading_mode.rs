@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use serde::Serialize;
@@ -9,16 +9,33 @@ use crate::direct::parser::number_prefix;
 /// The verses stay loaded so it can pick up again.
 const READING_MODE_TIMEOUT_MS: u128 = 180_000;
 
-/// Share of a verse's words the transcript must contain to count as a match.
-const MIN_WORD_OVERLAP: f64 = 0.40;
+/// How far ahead a reading can jump without a spoken command.
+const MAX_JUMP: usize = 5;
+
+/// How far back a verse still competes. A fragment that fits an earlier verse
+/// better is the reader repeating it, not moving on.
+const LOOK_BACK: usize = 3;
+
+/// Share of a verse's weight the last two fragments must cover to move there,
+/// by how many verses ahead it is. Further jumps need more. Long verses count
+/// as the chapter's average, so their first clause is enough.
+const MOVE_COVERAGE: [f32; MAX_JUMP] = [0.15, 0.25, 0.35, 0.45, 0.45];
+
+/// After this many fragments in a row that add nothing to the current verse,
+/// the speaker is probably preaching, not reading.
+const STALE_FRAGMENTS: u32 = 3;
+
+/// Share of the whole verse needed to move while preaching.
+const STALE_MOVE_COVERAGE: f32 = 0.5;
 
 #[derive(Debug, Clone)]
 struct LoadedVerse {
     verse_number: i32,
     text: String,
-    /// Lowercase words, computed once at load.
-    words: HashSet<String>,
-    word_count: usize,
+    /// Distinct content word ids, into the chapter's vocabulary.
+    words: Vec<u32>,
+    /// Sum of the words' rarity weights.
+    weight: f32,
 }
 
 /// Emitted when reading mode moves to a new verse.
@@ -77,10 +94,25 @@ pub struct ReadingMode {
     /// Every verse in the chapter.
     verses: Vec<LoadedVerse>,
     last_match_time: Instant,
-    /// Transcript text since the last advance, so a verse can match across
-    /// several fragments.
-    accumulated_text: String,
     bare_number_context: BareNumberContext,
+    /// Content word stem to id, for this chapter.
+    vocab: HashMap<String, u32>,
+    /// Rarity weight of each word id within the chapter.
+    idf: Vec<f32>,
+    /// Verse indices that hold each word id.
+    postings: Vec<Vec<u16>>,
+    /// Word ids of the current verse already heard. A word heard again is
+    /// evidence for a later verse, not more of this one.
+    heard: Vec<bool>,
+    /// Word ids from the last fragment that the current verse didn't explain.
+    /// A verse split across two fragments adds up.
+    last_free: Vec<u32>,
+    /// Fragments in a row that added nothing to the current verse.
+    stale: u32,
+    /// Average verse weight in the chapter.
+    average_weight: f32,
+    /// Per-verse scores, reused between fragments.
+    scores: Vec<f32>,
 }
 
 impl ReadingMode {
@@ -95,8 +127,15 @@ impl ReadingMode {
             current_index: 0,
             verses: Vec::new(),
             last_match_time: Instant::now(),
-            accumulated_text: String::new(),
             bare_number_context: BareNumberContext::None,
+            vocab: HashMap::new(),
+            idf: Vec::new(),
+            postings: Vec::new(),
+            heard: Vec::new(),
+            last_free: Vec::new(),
+            stale: 0,
+            average_weight: 0.0,
+            scores: Vec::new(),
         }
     }
 
@@ -115,19 +154,36 @@ impl ReadingMode {
         verses: Vec<(i32, String)>,
     ) {
         // Keep the whole chapter so "verse N" can also go backward.
-        let loaded: Vec<LoadedVerse> = verses
-            .into_iter()
-            .map(|(v, text)| {
-                let words = text_to_word_set(&text);
-                let word_count = words.len();
-                LoadedVerse {
-                    verse_number: v,
-                    text,
-                    words,
-                    word_count,
+        let mut vocab: HashMap<String, u32> = HashMap::new();
+        let mut postings: Vec<Vec<u16>> = Vec::new();
+        let mut loaded: Vec<LoadedVerse> = Vec::with_capacity(verses.len());
+        for (index, (verse_number, text)) in verses.into_iter().enumerate() {
+            let index = u16::try_from(index).unwrap_or(u16::MAX);
+            let mut words = Vec::new();
+            for stem in content_stems(&text) {
+                let next_id = u32::try_from(vocab.len()).unwrap_or(u32::MAX);
+                let id = *vocab.entry(stem).or_insert(next_id);
+                if id == next_id {
+                    postings.push(Vec::new());
                 }
-            })
+                if !words.contains(&id) {
+                    words.push(id);
+                    postings[id as usize].push(index);
+                }
+            }
+            loaded.push(LoadedVerse { verse_number, text, words, weight: 0.0 });
+        }
+        // Rare words in the chapter say more about which verse is being read.
+        #[expect(clippy::cast_precision_loss, reason = "verse counts are small")]
+        let idf: Vec<f32> = postings
+            .iter()
+            .map(|p| (1.0 + loaded.len() as f32 / p.len() as f32).ln())
             .collect();
+        for verse in &mut loaded {
+            verse.weight = verse.words.iter().map(|&id| idf[id as usize]).sum();
+        }
+        #[expect(clippy::cast_precision_loss, reason = "verse counts are small")]
+        let average_weight = loaded.iter().map(|v| v.weight).sum::<f32>() / loaded.len().max(1) as f32;
 
         if loaded.is_empty() {
             log::warn!("[READING] No verses loaded for {book_name} {chapter}:{start_verse}");
@@ -152,7 +208,13 @@ impl ReadingMode {
         self.current_index = start_index;
         self.verses = loaded;
         self.last_match_time = Instant::now();
-        self.accumulated_text.clear();
+        self.heard = vec![false; vocab.len()];
+        self.vocab = vocab;
+        self.idf = idf;
+        self.postings = postings;
+        self.last_free.clear();
+        self.stale = 0;
+        self.average_weight = average_weight;
     }
 
     pub fn is_active(&self) -> bool {
@@ -210,7 +272,7 @@ impl ReadingMode {
         }
         self.active = false;
         self.verses.clear();
-        self.accumulated_text.clear();
+        self.last_free.clear();
     }
 
     /// Looks for a chapter command such as "chapter N", "next chapter", or
@@ -360,63 +422,132 @@ impl ReadingMode {
             return None;
         }
 
-        if !self.accumulated_text.is_empty() {
-            self.accumulated_text.push(' ');
-        }
-        self.accumulated_text.push_str(text);
+        self.follow_text(text)
+    }
 
-        // Only advance_to clears this, so it keeps growing until a match or
-        // the timeout. Log when it gets big.
-        if self.accumulated_text.len() > 4096 {
-            log::warn!(
-                "[READING] accumulated_text large: {} bytes (no advance since last clear)",
-                self.accumulated_text.len(),
-            );
-        }
+    /// Matches a fragment against the verses around the current one and
+    /// moves when it is clearly reading a later verse.
+    ///
+    /// Each content word is weighted by how rare it is in the chapter. Words
+    /// of the current verse not heard yet belong to it. Every other word is
+    /// evidence for the verses that contain it. The best verse nearby must be
+    /// ahead and cover enough of itself over the last two fragments, more the
+    /// further it jumps, and much more once the speaker has stopped reading.
+    fn follow_text(&mut self, text: &str) -> Option<ReadingAdvance> {
+        let ids = self.word_ids(text);
+        let cur = self.current_index;
+        let lo = cur.saturating_sub(LOOK_BACK);
+        let hi = (cur + MAX_JUMP).min(self.verses.len() - 1);
 
-        let transcript_words = text_to_word_set(&self.accumulated_text);
-
-        if let Some(current) = self.verses.get(self.current_index) {
-            let overlap = word_overlap(&transcript_words, &current.words, current.word_count);
-            if overlap >= MIN_WORD_OVERLAP {
-                // Matching the current verse alone isn't enough to advance.
-                // Move on only if the text also matches the next verse.
-                let next_idx = self.current_index + 1;
-                if next_idx < self.verses.len() {
-                    let next = &self.verses[next_idx];
-                    let next_overlap = word_overlap(&transcript_words, &next.words, next.word_count);
-
-                    if next_overlap >= MIN_WORD_OVERLAP {
-                        return self.advance_to(next_idx);
-                    }
+        self.scores.clear();
+        self.scores.resize(hi - lo + 1, 0.0);
+        let mut fresh = 0.0;
+        // Weight of every current-verse word, heard or not. Preaching
+        // repeats the verse just read, so a move must beat this too.
+        let mut stay = 0.0;
+        let mut free = Vec::with_capacity(ids.len());
+        for &id in &ids {
+            let weight = self.idf[id as usize];
+            if self.verses[cur].words.contains(&id) {
+                stay += weight;
+                if !self.heard[id as usize] {
+                    fresh += weight;
+                    continue;
                 }
+            }
+            free.push(id);
+            for &v in &self.postings[id as usize] {
+                let v = v as usize;
+                if v != cur && (lo..=hi).contains(&v) {
+                    self.scores[v - lo] += weight;
+                }
+            }
+        }
+        self.scores[cur - lo] = fresh;
 
-                self.last_match_time = Instant::now();
-                return None;
+        // Best verse, ties going to the current one, then the nearest ahead,
+        // then the nearest behind.
+        let rank = |v: usize| if v >= cur { v - cur } else { MAX_JUMP + cur - v };
+        let best = (lo..=hi)
+            .max_by(|&a, &b| {
+                self.scores[a - lo]
+                    .partial_cmp(&self.scores[b - lo])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| rank(b).cmp(&rank(a)))
+            })
+            .unwrap_or(cur);
+
+        // A verse made only of words the current one also has can still be
+        // next, but only straight after reading.
+        let score = self.scores[best - lo];
+        let beats_stay = score > stay || (self.stale == 0 && score > 0.0 && score >= stay);
+        if best > cur && beats_stay {
+            let target = &self.verses[best];
+            let mut matched = 0;
+            let mut covered = 0.0;
+            for &id in &target.words {
+                if free.contains(&id) || self.last_free.contains(&id) {
+                    matched += 1;
+                    covered += self.idf[id as usize];
+                }
+            }
+            let ready = if self.stale >= STALE_FRAGMENTS {
+                covered >= STALE_MOVE_COVERAGE * target.weight
+            } else {
+                covered >= MOVE_COVERAGE[best - cur - 1] * target.weight.min(self.average_weight)
+            };
+            // One shared word is enough only straight after reading the
+            // current verse; anywhere else it is a coincidence. Skipping
+            // verses takes three.
+            let enough = if best - cur > 1 {
+                matched >= 3
+            } else {
+                matched >= 2 || self.stale == 0
+            };
+            if ready && enough {
+                let heard: Vec<u32> = target
+                    .words
+                    .iter()
+                    .copied()
+                    .filter(|id| free.contains(id) || self.last_free.contains(id))
+                    .collect();
+                let advance = self.advance_to(best);
+                for id in heard {
+                    self.heard[id as usize] = true;
+                }
+                return advance;
             }
         }
 
-        // The reader may have moved on before we matched the current verse.
-        let next_idx = self.current_index + 1;
-        if next_idx < self.verses.len() {
-            let next = &self.verses[next_idx];
-            let overlap = word_overlap(&transcript_words, &next.words, next.word_count);
-            if overlap >= MIN_WORD_OVERLAP {
-                return self.advance_to(next_idx);
+        for &id in &ids {
+            if self.verses[cur].words.contains(&id) {
+                self.heard[id as usize] = true;
             }
         }
-
-        // Or skipped a verse.
-        let skip_idx = self.current_index + 2;
-        if skip_idx < self.verses.len() {
-            let skip = &self.verses[skip_idx];
-            let overlap = word_overlap(&transcript_words, &skip.words, skip.word_count);
-            if overlap >= MIN_WORD_OVERLAP {
-                return self.advance_to(skip_idx);
-            }
+        // Any new word of the current verse means it is still being read.
+        // Preaching repeats words already heard.
+        if fresh > 0.0 {
+            self.stale = 0;
+            self.last_match_time = Instant::now();
+        } else {
+            self.stale = self.stale.saturating_add(1);
         }
-
+        self.last_free = free;
         None
+    }
+
+    /// Distinct chapter word ids in `text`. Words the chapter doesn't use
+    /// can't point at a verse, so they are dropped.
+    fn word_ids(&self, text: &str) -> Vec<u32> {
+        let mut ids = Vec::new();
+        for stem in content_stems(text) {
+            if let Some(&id) = self.vocab.get(&stem) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
     }
 
     /// Handles verse navigation commands:
@@ -444,8 +575,8 @@ impl ReadingMode {
             }
         }
 
-        if trimmed == "next" || trimmed == "next." || trimmed == "next verse"
-            || trimmed == "next verse." {
+        let command = command_words(trimmed);
+        if matches!(command.as_str(), "next" | "next verse" | "next one" | "the next verse" | "the next one") {
             let next_idx = self.current_index + 1;
             if next_idx < self.verses.len() {
                 log::info!("[READING] 'Next' command detected");
@@ -454,8 +585,7 @@ impl ReadingMode {
             return None;
         }
 
-        if trimmed == "previous verse" || trimmed == "previous verse."
-            || trimmed == "go back" || trimmed == "go back." {
+        if matches!(command.as_str(), "previous verse" | "previous one" | "the previous verse" | "go back") {
             if self.current_index > 0 {
                 let prev_idx = self.current_index - 1;
                 log::info!("[READING] 'Previous' command detected");
@@ -470,6 +600,11 @@ impl ReadingMode {
             .replace("verses verses ", "verses ");
 
         let verse_num = extract_verse_number(&cleaned)?;
+        // A lone number while preaching is more likely an answer or a count
+        // than a verse. "Verse N" still works.
+        if self.stale >= STALE_FRAGMENTS && !cleaned.contains("verse") {
+            return None;
+        }
 
         for (idx, v) in self.verses.iter().enumerate() {
             if v.verse_number == verse_num {
@@ -487,9 +622,15 @@ impl ReadingMode {
         let verse_number = verse.verse_number;
         let verse_text = verse.text.clone();
 
+        if let Some(old) = self.verses.get(self.current_index) {
+            for &id in &old.words {
+                self.heard[id as usize] = false;
+            }
+        }
         self.current_index = index;
         self.last_match_time = Instant::now();
-        self.accumulated_text.clear();
+        self.last_free.clear();
+        self.stale = 0;
 
         let reference = format!("{} {}:{verse_number}", self.book_name, self.chapter);
         log::info!("[READING] Advanced to: {reference}");
@@ -526,23 +667,35 @@ fn extract_verse_number(text: &str) -> Option<i32> {
         }
     }
 
-    // "first N" only counts at the start.
-    if let Some(rest) = text.strip_prefix("first ") {
-        return parse_number_token(rest);
-    }
+    // "first N" only counts as the whole fragment.
+    let text = text.strip_prefix("first ").unwrap_or(text);
 
-    if let Some((first_num, rest_after_first)) = parse_number_and_rest(text) {
-        let rest_trimmed = rest_after_first.trim_start();
-        // A second number means chapter and verse.
-        if let Some((_second_num, _)) = parse_number_and_rest(rest_trimmed) {
-            log::debug!("[READING] Found two numbers '{} {}...' - deferring to chapter command handler",
-                first_num, rest_trimmed.split_whitespace().next().unwrap_or(""));
-            return None; // Let check_chapter_command handle it
-        }
-        return Some(first_num);
-    }
+    // A bare number counts only on its own, as in "Five." Numbers that start
+    // a sentence ("One thing alone...") are not commands. Two numbers, like
+    // "5 2", are left to check_chapter_command as chapter and verse.
+    let (number, rest) = parse_number_and_rest(text)?;
+    rest.trim_matches(|c: char| !c.is_alphanumeric())
+        .is_empty()
+        .then_some(number)
+        .filter(|number| (1..=176).contains(number))
+}
 
-    None
+/// The words of a short spoken command, without punctuation or leading
+/// fillers like "okay" and "now", and without a trailing "please".
+fn command_words(text: &str) -> String {
+    const FILLERS: &[&str] = &["okay", "ok", "now", "so", "and", "alright", "then", "right"];
+    let cleaned: String = text
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '\'' { c } else { ' ' })
+        .collect();
+    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
+    while words.first().is_some_and(|w| FILLERS.contains(w)) {
+        words.remove(0);
+    }
+    if words.last() == Some(&"please") {
+        words.pop();
+    }
+    words.join(" ")
 }
 
 /// Parses a digit or spoken number at the start of `text`. Accepts 1 to 176,
@@ -596,31 +749,55 @@ fn parse_number_and_rest(text: &str) -> Option<(i32, &str)> {
     number_prefix(text)
 }
 
-/// Lowercase words of `text` with punctuation removed, except apostrophes.
-fn text_to_word_set(text: &str) -> HashSet<String> {
-    text.split_whitespace()
-        .map(|w| {
-            w.to_lowercase()
-                .chars()
-                .filter(|c| c.is_alphanumeric() || *c == '\'')
-                .collect::<String>()
+/// Words that say nothing about which verse is being read: function words,
+/// KJV pronouns and helpers, and the commonest verbs.
+const STOPWORDS: &[&str] = &[
+    "a", "about", "after", "all", "also", "am", "an", "and", "any", "are", "art", "as", "at",
+    "be", "because", "been", "but", "by", "can", "could", "did", "do", "does", "doth", "don't",
+    "for", "from", "had", "has", "hast", "hath", "have", "he", "her", "him", "himself", "his",
+    "how", "i", "if", "in", "into", "is", "it", "its", "let's", "me", "mine", "my", "no", "nor",
+    "not", "now", "o", "of", "oh", "on", "or", "our", "ours", "shall", "shalt", "she", "should",
+    "so", "than", "that", "the", "thee", "their", "them", "then", "there", "these", "they",
+    "thine", "this", "those", "thou", "thy", "to", "unto", "upon", "us", "was", "we", "were",
+    "what", "when", "which", "who", "whom", "will", "wilt", "with", "would", "ye", "you",
+    "your", "yours",
+];
+
+/// Content word stems of `text`, in order, repeats included.
+fn content_stems(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '\u{2019}'))
+        .filter_map(|raw| {
+            let word = raw.trim_matches(|c| c == '\'' || c == '\u{2019}').to_lowercase().replace('\u{2019}', "'");
+            if word.len() < 2 || STOPWORDS.contains(&word.as_str()) {
+                return None;
+            }
+            let word = word.strip_suffix("'s").unwrap_or(&word).replace('\'', "");
+            Some(stem(&word))
         })
-        .filter(|w| w.len() >= 2) // Skip single-char words
-        .collect()
 }
 
-/// Fraction of `verse_words` that appear in `transcript_words`.
-fn word_overlap(
-    transcript_words: &HashSet<String>,
-    verse_words: &HashSet<String>,
-    verse_word_count: usize,
-) -> f64 {
-    if verse_word_count == 0 {
-        return 0.0;
+/// A rough stem that lets KJV and modern forms meet: "maketh", "makes" and
+/// "make" all give "mak"; "enemies" and "enemy" give "enemy".
+fn stem(word: &str) -> String {
+    let keep = |rest: &str| rest.len() >= 3;
+    let mut base = word.to_string();
+    if let Some(rest) = word.strip_suffix("ies").filter(|r| keep(r)) {
+        base = format!("{rest}y");
+    } else {
+        for suffix in ["eth", "est", "ing", "ed", "es", "s"] {
+            if let Some(rest) = word.strip_suffix(suffix).filter(|r| keep(r)) {
+                if suffix == "s" && (rest.ends_with('s') || rest.ends_with('u')) {
+                    break;
+                }
+                base = rest.to_string();
+                break;
+            }
+        }
     }
-    let matches = verse_words.intersection(transcript_words).count();
-    #[expect(clippy::cast_precision_loss, reason = "word counts are small enough for f64 precision")]
-    { matches as f64 / verse_word_count as f64 }
+    if base.len() > 3 && base.ends_with('e') {
+        base.pop();
+    }
+    base
 }
 
 #[cfg(test)]
@@ -701,12 +878,26 @@ mod tests {
     }
 
     #[test]
-    fn test_word_overlap_function() {
-        let transcript = text_to_word_set("for it seemed good to the holy ghost");
-        let verse = text_to_word_set("For it seemed good to the Holy Ghost, and to us, to lay upon you no greater burden than these necessary things;");
-        let count = verse.len();
-        let overlap = word_overlap(&transcript, &verse, count);
-        assert!(overlap > 0.3); // At least some overlap
+    fn kjv_and_modern_forms_share_a_stem() {
+        for group in [
+            &["maketh", "makes", "make"][..],
+            &["cometh", "comes", "come", "coming"],
+            &["leadeth", "leads", "lead"],
+            &["enemies", "enemy"],
+            &["condemned", "condemn"],
+            &["waters", "water"],
+        ] {
+            let stems: Vec<String> = group.iter().map(|w| stem(w)).collect();
+            assert!(stems.iter().all(|s| *s == stems[0]), "{group:?} gave {stems:?}");
+        }
+        assert_eq!(stem("thing"), "thing");
+        assert_eq!(stem("darkness"), "darkness");
+    }
+
+    #[test]
+    fn stopwords_and_possessives_drop_out() {
+        let stems: Vec<String> = content_stems("For his name's sake, I shall not want.").collect();
+        assert_eq!(stems, vec!["nam", "sak", "want"]);
     }
 
     #[test]
@@ -734,6 +925,99 @@ mod tests {
     fn test_extract_verse_number_bare() {
         assert_eq!(extract_verse_number("3."), Some(3));
         assert_eq!(extract_verse_number("12"), Some(12));
+    }
+
+    fn psalm_103() -> Vec<(i32, String)> {
+        [
+            "Bless the Lord, O my soul: and all that is within me, bless his holy name.",
+            "Bless the Lord, O my soul, and forget not all his benefits:",
+            "Who forgiveth all thine iniquities; who healeth all thy diseases;",
+            "Who redeemeth thy life from destruction; who crowneth thee with lovingkindness and tender mercies;",
+            "Who satisfieth thy mouth with good things; so that thy youth is renewed like the eagle\u{2019}s.",
+            "The Lord executeth righteousness and judgment for all that are oppressed.",
+            "He made known his ways unto Moses, his acts unto the children of Israel.",
+            "The Lord is merciful and gracious, slow to anger, and plenteous in mercy.",
+            "He will not always chide: neither will he keep his anger for ever.",
+            "He hath not dealt with us after our sins; nor rewarded us according to our iniquities.",
+            "For as the heaven is high above the earth, so great is his mercy toward them that fear him.",
+            "As far as the east is from the west, so far hath he removed our transgressions from us.",
+        ]
+        .iter()
+        .zip(1..)
+        .map(|(text, verse)| (verse, text.to_string()))
+        .collect()
+    }
+
+    /// Feeds fragments in order and checks where each one leaves the reading.
+    fn follow(start: i32, steps: &[(&str, Option<i32>)]) {
+        let mut rm = ReadingMode::new();
+        rm.start(1, 19, "Psalms", 103, start, psalm_103());
+        for (text, want) in steps {
+            let got = rm.check_transcript(text).map(|advance| advance.verse);
+            assert_eq!(got, *want, "after {text:?}");
+        }
+    }
+
+    #[test]
+    fn follows_kjv_modern_wording_a_skip_and_next_one() {
+        follow(
+            1,
+            &[
+                ("Bless the Lord O my soul and all that is within me", None),
+                ("bless his holy name", None),
+                ("Bless the Lord, O my soul, and forget not all his benefits", Some(2)),
+                ("who forgives all your sins and heals all your diseases", Some(3)),
+                ("who redeems your life from the pit", Some(4)),
+                ("and crowns you with love and compassion", None),
+                ("The Lord executeth righteousness and judgment for all that are oppressed", Some(6)),
+                ("Next one.", Some(7)),
+                ("The Lord is merciful and gracious, slow to anger", Some(8)),
+                ("and plenteous in mercy.", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn preaching_after_the_reading_stays_put() {
+        follow(
+            8,
+            &[
+                ("The Lord is merciful and gracious, slow to anger, and plenteous in mercy.", None),
+                ("Slow to anger.", None),
+                ("Aren't you glad he does not stay angry with you?", None),
+                ("He does not hold a grudge forever.", None),
+                ("He does not treat us as our sins deserve.", None),
+                ("One thing I know.", None),
+                ("Three times Peter denied him, and three times he was restored.", None),
+                ("Fear him, and you will find mercy.", None),
+                ("Our sins are gone, church.", None),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_number_starting_a_sentence_is_not_a_verse() {
+        assert_eq!(extract_verse_number("one thing alone may not look good"), None);
+        assert_eq!(extract_verse_number("three things i want to tell you"), None);
+        assert_eq!(extract_verse_number("first, not second"), None);
+        assert_eq!(extract_verse_number("first five"), Some(5));
+    }
+
+    #[test]
+    fn spoken_next_and_back_commands() {
+        let verses: Vec<(i32, String)> = (1..=10).map(|i| (i, format!("Verse {i} text."))).collect();
+        for (said, want) in [
+            ("Next one.", Some(4)),
+            ("Okay, next verse please.", Some(4)),
+            ("The next verse.", Some(4)),
+            ("Go back.", Some(2)),
+            ("Previous one.", Some(2)),
+            ("Next, we pray.", None),
+        ] {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 1, "Genesis", 5, 3, verses.clone());
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), want, "{said}");
+        }
     }
 
     #[test]
