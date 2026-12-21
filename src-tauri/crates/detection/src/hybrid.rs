@@ -74,9 +74,11 @@ pub const NO_SHARED_WORDS_PENALTY: f64 = 0.15;
 pub const CROWD_LEAD: f64 = 0.08;
 
 /// How far a hit drops when it is less than [`CROWD_LEAD`] over the crowd and
-/// shares under half of the sentence's telling words. Most such hits are
-/// coincidences, and 0.14 takes them under the 0.45 suggestion floor unless
-/// the meaning match is strong.
+/// shares no more than half of the sentence's telling words. Most such hits
+/// are coincidences, and 0.14 takes them under the 0.45 suggestion floor
+/// unless the meaning match is strong. Half is not enough there: it is one
+/// word of two or two of four, as "holy spirit" or "give" and "offering",
+/// which any verse on the subject shares.
 pub const IN_THE_CROWD_PENALTY: f64 = 0.14;
 
 /// How far the best hit must lead the second for it to stand out. A verse
@@ -152,7 +154,7 @@ pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str,
         if agreement == Some(0.0) {
             detection.confidence -= NO_SHARED_WORDS_PENALTY;
         }
-        if lead < CROWD_LEAD && agreement.is_none_or(|a| a < WORDS_AGREE) {
+        if lead < CROWD_LEAD && agreement.is_none_or(|a| a <= WORDS_AGREE) {
             detection.confidence -= IN_THE_CROWD_PENALTY;
         }
     }
@@ -530,6 +532,24 @@ mod tests {
         // Not when the second is close behind, nor when the search reports no crowd.
         assert!(weighed(0.70, Some(0.55)) < DEFAULT_AUTO_QUEUE_THRESHOLD);
         assert!(weighed(0.60, None) < DEFAULT_AUTO_QUEUE_THRESHOLD);
+    }
+
+    #[test]
+    fn a_hit_in_the_crowd_needs_more_than_half_its_words() {
+        // "holy spirit" is half of four telling words, which any verse on the
+        // Spirit shares.
+        let said = "The Holy Spirit moves in this service.";
+        let verse = "Cast me not away from thy presence; and take not thy holy spirit from me.";
+        let mut d = vector_detection(19, 51, 11, 0.56);
+        let field = VectorField::new(&[d.clone(), vector_detection(44, 2, 4, 0.55)], Some(0.50));
+        weigh_vector_hit(&mut d, said, verse, &field);
+        assert!(d.confidence < 0.45, "{}", d.confidence);
+
+        // Three of four is enough.
+        let said = "Do not take your holy spirit away.";
+        let mut d = vector_detection(19, 51, 11, 0.56);
+        weigh_vector_hit(&mut d, said, verse, &field);
+        assert!((d.confidence - 0.56).abs() < 1e-9);
     }
 
     #[test]
