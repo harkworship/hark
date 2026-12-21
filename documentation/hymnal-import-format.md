@@ -214,7 +214,7 @@ The first hymnal of a family (built-in first, then `sort_order`, then name) is t
 
 The Twi version is the Memeneda Akwanhwefo Nnwom. `data/build-twi-sda-hymnal.py` turns the Rejnac Foundation's `lyrics.json` ([rejnac-foundation/twi-hymnal](https://github.com/rejnac-foundation/twi-hymnal)) into Hark JSON, repairing the stand-in characters that file was typed with, and `build-hymnal-packs.py` packs it as `sda-twi`. Hymns 1 to 695 keep their numbers, apart from 215 to 219, which have no words in the source. Each chorus is stored once, after verse 1, as a `Refrain`, the way the English hymnal stores it.
 
-The Nkekaho supplement (N1 to N44 and NG1 to NG20) is in the same hymnal. It has no English counterpart, so its songs carry `number = null` and keep their code in the title, as in `"N31 · Revive Thy Work O Lord"`.
+The Nkekaho supplement (N1 to N44 and NG1 to NG20) comes in the same pack as a hymnal of its own, `sda-twi-nkekaho`, named Nkekaho (SDA Twi). It has no English version, so it has no family and shows in the hymnal picker. Its songs carry `number = null` and keep their code in the title, as in `"N31 · Revive Thy Work O Lord"`. Searching for a code such as N31 or "n 31" puts that song first.
 
 ### User-imported hymnals and `family`
 

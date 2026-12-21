@@ -8,14 +8,21 @@ their publisher.
 
     {"Songs": [{"ID", "Text" (title), "Verses": [{"ID"?, "Tag"? (1 = chorus), "Text"}]}]}
 
-Output, the Hark JSON that build-hymnal-packs.py packs as sda-twi:
+Output, two Hark JSON files that build-hymnal-packs.py packs together as
+sda-twi:
 
-    {"name": "SDA Hymnal (Twi)", "language": "tw", "family": "sda", "songs": [...]}
+    sda-twi.json          {"name": "SDA Hymnal (Twi)", "language": "tw",
+                           "family": "sda", "songs": [...]}
+    sda-twi-nkekaho.json  {"name": "Nkekaho (SDA Twi)", "language": "tw",
+                           "songs": [...]}
 
-Hymns 1 to 695 keep their numbers. The Nkekaho songs have no number and a title
-like "N31 · Revive Thy Work O Lord", so the code stays what people say. Each
-hymn's chorus is stored once, after verse 1, as a "Refrain" like the English
-SDA Hymnal in hark.db.
+Hymns 1 to 695 keep their numbers and join the English SDA Hymnal's family, so
+the Twi or English switch finds them. The Nkekaho supplement has no English
+version, so it is a hymnal of its own with no family, which keeps it in the
+hymnal picker and in search. Its songs have no number and a title like
+"N31 · Revive Thy Work O Lord", so the code stays what people say. Each hymn's
+chorus is stored once, after verse 1, as a "Refrain" like the English SDA
+Hymnal in hark.db.
 
 The source was typed with stand-in characters. What this script repairs:
 
@@ -44,10 +51,10 @@ stay. Hyphens inside words (N-kyerɛ) are kept as typed.
 
 Usage:
 
-    python3 -I data/build-twi-sda-hymnal.py LYRICS_JSON OUT_JSON
+    python3 -I data/build-twi-sda-hymnal.py LYRICS_JSON OUT_DIR
 
-It prints what it changed. Put OUT_JSON in build-hymnal-packs.py's SOURCES_DIR
-as sda-twi.json.
+It writes sda-twi.json and sda-twi-nkekaho.json into OUT_DIR, build-hymnal-packs.py's
+SOURCES_DIR, and prints what it changed.
 """
 
 import difflib
@@ -60,6 +67,7 @@ from collections import Counter
 from pathlib import Path
 
 NAME = "SDA Hymnal (Twi)"
+NKEKAHO_NAME = "Nkekaho (SDA Twi)"
 MAIN_MAX = 695
 LINE_BREAK_TARGET = 150
 GATE_MAX_LINE = 175
@@ -432,7 +440,17 @@ def build(source):
         songs.append({"number": number, "title": title, "sections": sections})
 
     longest = gate(songs)
-    hymnal = {"name": NAME, "language": "tw", "family": "sda", "songs": songs}
+    hymnal = {
+        "name": NAME,
+        "language": "tw",
+        "family": "sda",
+        "songs": [s for s in songs if s["number"] is not None],
+    }
+    nkekaho = {
+        "name": NKEKAHO_NAME,
+        "language": "tw",
+        "songs": [s for s in songs if s["number"] is None],
+    }
     report = {
         "songs in": len(raw),
         "songs out": len(songs),
@@ -448,17 +466,20 @@ def build(source):
         "ɛ/ɔ settled in mixed songs": dict(Counter(how for _, _, how in open_log)),
         "ɛ/ɔ words changed in mixed songs": sum(1 for w, d, _ in open_log if normalize_akan(w) != d),
     }
-    return hymnal, report, caron_log, open_log
+    return (hymnal, nkekaho), report, caron_log, open_log
 
 
 def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     source = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
-    hymnal, report, _, _ = build(source)
-    Path(sys.argv[2]).write_text(
-        json.dumps(hymnal, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
-    )
+    hymnals, report, _, _ = build(source)
+    out = Path(sys.argv[2])
+    out.mkdir(parents=True, exist_ok=True)
+    for name, hymnal in zip(("sda-twi.json", "sda-twi-nkekaho.json"), hymnals):
+        (out / name).write_text(
+            json.dumps(hymnal, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+        )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
