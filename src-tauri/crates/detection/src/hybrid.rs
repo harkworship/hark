@@ -9,11 +9,14 @@
 //! - Vector hits keep their cosine similarity, weighed by [`weigh_vector_hit`]:
 //!   less 0.15 when the verse shares none of the sentence's telling words,
 //!   less 0.14 when it barely rises over the crowd of loosely related verses
-//!   and shares few words, and sure when it is close, far ahead of the next
-//!   verse and shares most words. The best hit skips the cuts when it stands
-//!   clear of both the crowd and the second hit.
+//!   and shares no more than half its words, and sure when it is close, far
+//!   ahead of the next verse and shares most words. The best hit skips the
+//!   cuts when it stands clear of both the crowd and the second hit. In a
+//!   prayer only that standout hit is kept.
 //! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
 //!   A short phrase quote the vector search also puts clearly first is sure.
+//! - Hits more than 0.04 behind the best are dropped, so one quote shows its
+//!   verse and close parallels, not every loosely related verse.
 //! - Only the best candidate can reach the 0.80 auto-queue line.
 
 use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTier, TieredBm25Result};
@@ -83,7 +86,8 @@ pub const IN_THE_CROWD_PENALTY: f64 = 0.14;
 
 /// How far the best hit must lead the second for it to stand out. A verse
 /// that stands out from the crowd and the second hit skips both cuts, since a
-/// quote in modern words often shares no word with the King James text.
+/// quote in modern words often shares no word with the King James text. It is
+/// also how close a hit must stay to the best to be shown beside it.
 pub const STANDOUT_MARGIN: f64 = 0.04;
 
 /// Share of the sentence's telling words a verse must use to agree with it.
@@ -246,6 +250,13 @@ pub fn combine_semantic(
 
     out.extend(vector);
     rank(&mut out);
+    // Keep the best and what it doesn't stand out from, as parallels. The
+    // vector search's own best stays too when the words picked another verse.
+    if let Some(top) = out.first().map(|d| d.confidence) {
+        out.retain(|d| {
+            top - d.confidence <= STANDOUT_MARGIN || similarity(d).is_some_and(|s| field.best - s <= STANDOUT_MARGIN)
+        });
+    }
     // A short quote the vector search also clearly puts first is sure.
     if let Some(top) = out.first_mut() {
         if phrase_backed && best_vector == Some(same_verse_key(&top.verse_ref)) {
@@ -329,11 +340,13 @@ mod tests {
 
     #[test]
     fn and_tier_min_max_normalizes_into_band() {
-        // The best rank (-5.0) maps to 0.70 and the worst (-1.0) to 0.50.
+        // The best rank (-5.0) maps to 0.70, -4.6 to 0.68 and the worst (-1.0)
+        // to 0.50, which is too far behind to show.
         let out = combine_semantic(
             LONG_QUOTE,
             &[
                 fts(FtsTier::And, -5.0, 59, 1, 22),
+                fts(FtsTier::And, -4.6, 45, 8, 28),
                 fts(FtsTier::And, -1.0, 43, 3, 16),
             ],
             vec![],
@@ -341,9 +354,9 @@ mod tests {
         );
         assert_eq!(out.len(), 2);
         let best = out.iter().find(|d| d.verse_ref.book_number == 59).unwrap();
-        let worst = out.iter().find(|d| d.verse_ref.book_number == 43).unwrap();
+        let next = out.iter().find(|d| d.verse_ref.book_number == 45).unwrap();
         assert!((best.confidence - AND_MAX_CONFIDENCE).abs() < 1e-9);
-        assert!((worst.confidence - AND_MIN_CONFIDENCE).abs() < 1e-9);
+        assert!((next.confidence - 0.68).abs() < 1e-9);
         assert!(matches!(best.source, DetectionSource::QuoteMatch { .. }));
     }
 
@@ -579,6 +592,42 @@ mod tests {
         let field = VectorField::new(&[d.clone(), vector_detection(23, 61, 1, 0.60)], Some(0.53));
         weigh_vector_hit(&mut d, "The Lord heals every broken heart.", verse, &field);
         assert!((d.confidence - 0.61).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hits_far_behind_the_leader_are_dropped() {
+        let said = "Love your neighbour as yourself.";
+        let out = combine_semantic(
+            said,
+            &[],
+            vec![
+                vector_detection(40, 22, 39, 0.65),
+                vector_detection(45, 13, 10, 0.62),
+                vector_detection(48, 5, 14, 0.615),
+                vector_detection(41, 12, 33, 0.59),
+            ],
+            1,
+        );
+        let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.book_number).collect();
+        assert_eq!(verses, [40, 45, 48]);
+    }
+
+    #[test]
+    fn the_vector_best_stays_beside_a_word_match_that_passes_it() {
+        // The AND tier and the vector search pick different verses of a psalm.
+        let said = "When I am afraid, I put my trust in you.";
+        let out = combine_semantic(
+            said,
+            &[fts(FtsTier::And, -9.0, 19, 56, 11)],
+            vec![
+                vector_detection(19, 56, 3, 0.71),
+                vector_detection(19, 56, 11, 0.67),
+                vector_detection(20, 29, 25, 0.52),
+            ],
+            1,
+        );
+        let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
+        assert_eq!(verses, [11, 3]);
     }
 
     #[test]
