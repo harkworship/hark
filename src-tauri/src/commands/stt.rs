@@ -1896,6 +1896,7 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                 if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses) {
                     // Emit the first verse of the new chapter.
                     emit_if_live(app, live, "reading_mode_verse", &advance);
+                    follow_reading(app, &advance);
                     return true;
                 }
             }
@@ -1916,10 +1917,18 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
 
     if let Some(advance) = advance {
         emit_if_live(app, live, "reading_mode_verse", &advance);
+        follow_reading(app, &advance);
         return true;
     }
 
     false
+}
+
+/// "The next verse" steps on from the verse reading mode moved to, not the
+/// last one said aloud.
+fn follow_reading(app: &AppHandle, advance: &ReadingAdvance) {
+    let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
+    lock_or_recover(&detector_state).follow_reading(advance.book_number, advance.chapter, advance.verse);
 }
 
 /// A Bible switch the voice asked for, as the frontend hears it. `revision`

@@ -571,6 +571,16 @@ impl DirectDetector {
         &self.recent_detections
     }
 
+    /// Reading mode moved on to `chapter:verse` of `book`. The newest verse heard follows it
+    /// within the book, so "the next verse" steps on from where the room is.
+    pub fn follow_reading(&mut self, book: i32, chapter: i32, verse: i32) {
+        if let Some(front) = self.recent_detections.front_mut().filter(|front| front.book_number == book) {
+            front.chapter = chapter;
+            front.verse_start = verse;
+            front.verse_end = None;
+        }
+    }
+
     /// Return the translation abbreviation, such as "NIV", if the transcript
     /// asks to switch translation.
     ///
@@ -1152,6 +1162,9 @@ impl DirectDetector {
                 });
             let start = results.len();
             self.forget_put_off(results, past_start.min(start), tokens, (past, found));
+            // A whole chapter this name reads waits outside `results`, so turning the name
+            // down puts back the chapter that waited before it.
+            let chapter_before = self.pending_chapter.clone();
             let taken = self.named_reference(found, tokens, until, text, cue, now, results);
             if !taken {
                 self.forget_named_book(found, text);
@@ -1167,6 +1180,7 @@ impl DirectDetector {
             let again = || taken && self.read_again(found, &results[past_start..start]);
             if lead > 0 && start > past_start && (!taken || lead == 2 || again()) {
                 self.turn_down(results, (past_start, start), taken);
+                self.pending_chapter = chapter_before;
                 // What it was turned down for comes right after it, in the same breath.
                 let next = matches[index + 1..].iter().find(|next| !pidgin_na(text, next));
                 if next.is_some_and(|next| said_on(token_span(tokens, found.end, next.start))) {
@@ -1188,9 +1202,10 @@ impl DirectDetector {
             } else {
                 // "John 3 16, um, John 3 17": nothing says why a second
                 // reference follows, so the first is only a card.
-                if let Some(prev) =
-                    past.filter(|_| past_start < start && results.len() > start)
-                {
+                // A whole chapter read only waits, so it can be set aside too.
+                let read = results.len() > start;
+                let chapter_read = self.pending_chapter != chapter_before;
+                if let Some(prev) = past.filter(|_| past_start < start && (read || chapter_read)) {
                     match parser::unexplained_gap(tokens, prev.end, found.start) {
                         // "Turn to John 3:16, not John 3:17": the second was set aside.
                         Some(Between::Refused)
@@ -1203,16 +1218,17 @@ impl DirectDetector {
                             for dropped in results.drain(start..) {
                                 self.recent_detections.retain(|verse| *verse != dropped.verse_ref);
                             }
+                            self.pending_chapter = chapter_before;
                             self.anchor = None;
                         }
-                        Some(between) => {
+                        Some(between) if read => {
                             let hedged = between == Between::Hedged;
                             let upto = if hedged { results.len() } else { start };
                             for earlier in &mut results[past_start..upto] {
                                 earlier.confidence = earlier.confidence.min(GUESS);
                             }
                         }
-                        None => {}
+                        _ => {}
                     }
                 }
                 start
@@ -4728,6 +4744,20 @@ mod tests {
     }
 
     #[test]
+    fn the_next_verse_follows_reading_mode() {
+        let mut detector = DirectDetector::new();
+        detector.detect("Romans 12:1.");
+        // Reading mode followed the reader on to verse 3.
+        detector.follow_reading(45, 12, 3);
+        let found = detector.detect("Now the next verse.");
+        let names: Vec<_> = found.iter().map(|d| (d.verse_ref.chapter, d.verse_ref.verse_start)).collect();
+        assert_eq!(names, [(12, 4)]);
+        // Reading in another book leaves the newest verse alone.
+        detector.follow_reading(43, 3, 16);
+        assert_eq!(detector.recent_detections().front().map(|v| v.verse_start), Some(4));
+    }
+
+    #[test]
     fn each_verse_said_again_in_a_list_is_heard() {
         assert_eq!(
             refs(&["Deuteronomy 6, verse 4, verse 5 and verse 9."])[0],
@@ -6568,6 +6598,17 @@ mod tests {
         // Said alone, the chapter comes out once the room is quiet, as a sure chapter.
         let found = heard(&["Turn to Hebrews 11."]);
         assert!(found[0].iter().any(|(name, conf)| name == "Hebrews 11:1" && *conf >= 0.8));
+    }
+
+    #[test]
+    fn a_chapter_turned_down_does_not_come_out_later() {
+        for said in [
+            &["Turn to John 3:16, not Romans 8."][..],
+            &["Turn to John 3:16, not Romans 8.", "He loved the world."],
+        ] {
+            let found = refs(said);
+            assert!(found.iter().flatten().all(|name| !name.starts_with("Romans")), "{said:?}: {found:?}");
+        }
     }
 
     #[test]
