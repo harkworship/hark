@@ -3021,7 +3021,8 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     let just = told == "asked"
         && (object.first().is_some_and(named)
             || who.iter().any(|word| matches!(*word, "have" | "has") || word.ends_with("'ve")));
-    !just && !(leader && object.iter().any(|word| matches!(*word, "us" | "me")))
+    let to_us = leader && object.iter().any(|word| matches!(*word, "us" | "me"));
+    !just && !to_us
 }
 
 /// Whether the clause after an item is only a time or place phrase with no verb, as in "tonight",
