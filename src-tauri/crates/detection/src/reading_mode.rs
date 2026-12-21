@@ -331,7 +331,7 @@ impl ReadingMode {
         }
 
         let held = self.pending_chapter.take();
-        match self.parse_chapter_command(trimmed) {
+        match self.parse_chapter_command(trimmed, held.unwrap_or(self.chapter)) {
             Some(change) if change.start_verse.is_none() => {
                 self.pending_chapter = Some(change.new_chapter);
                 None
@@ -351,7 +351,9 @@ impl ReadingMode {
         }
     }
 
-    fn parse_chapter_command(&mut self, trimmed: &str) -> Option<ChapterChange> {
+    /// `base` is the chapter a step counts from: the one waiting for its
+    /// verse if there is one, so "next chapter" twice moves two chapters.
+    fn parse_chapter_command(&mut self, trimmed: &str, base: i32) -> Option<ChapterChange> {
 
         // "next chapter" and "previous chapter" are handled further down.
         if !trimmed.contains("next") && !trimmed.contains("previous") {
@@ -406,7 +408,7 @@ impl ReadingMode {
         }
 
         if let Some(step) = chapter_step(trimmed) {
-            let new_chapter = self.chapter + step;
+            let new_chapter = base + step;
             if new_chapter < 1 {
                 return None;
             }
@@ -452,6 +454,11 @@ impl ReadingMode {
     /// works while paused and turns reading mode back on.
     pub fn check_transcript(&mut self, text: &str) -> Option<ReadingAdvance> {
         if !self.active || self.verses.is_empty() {
+            return None;
+        }
+        // A new chapter is waiting for its verse, so a number said with it
+        // ("chapter", then "7") must not move the old chapter.
+        if self.pending_chapter.is_some() {
             return None;
         }
 
@@ -608,7 +615,8 @@ impl ReadingMode {
             .iter()
             .map(|id| u32::from(self.verses[cur].words.contains(id)))
             .sum();
-        let echo = self.is_echo(fresh, stay, ahead, repeated, repeated >= words);
+        // A fragment of stopwords alone ("And.") has no words to repeat.
+        let echo = self.is_echo(fresh, stay, ahead, repeated, words > 0 && repeated >= words);
         let mut fresh_words = 0;
         for &id in ids {
             if self.verses[cur].words.contains(&id) {
@@ -1303,6 +1311,18 @@ mod tests {
     }
 
     #[test]
+    fn a_fragment_of_stopwords_is_not_an_echo() {
+        let mut rm = ReadingMode::new();
+        rm.start(1, 41, "Mark", 4, 37, mark_4());
+        rm.check_transcript(
+            "And there arose a great storm of wind, and the waves beat into the ship, so that it was now full.",
+        );
+        assert!(!rm.preaching);
+        assert_eq!(rm.check_transcript("And."), None);
+        assert!(!rm.preaching, "a lone stopword is not preaching");
+    }
+
+    #[test]
     fn follows_a_modern_reading_through_words_the_kjv_says_differently() {
         let mut rm = ReadingMode::new();
         rm.start(1, 41, "Mark", 4, 37, mark_4());
@@ -1455,6 +1475,33 @@ mod tests {
         assert_eq!(rm.check_chapter_command("Sorry, chapter 8."), None);
         let change = rm.check_chapter_command("Verse 2.").unwrap();
         assert_eq!((change.new_chapter, change.start_verse), (8, Some(2)));
+    }
+
+    #[test]
+    fn a_held_chapter_number_does_not_move_the_old_chapter() {
+        let verses: Vec<(i32, String)> =
+            (1..=10).map(|i| (i, format!("Verse {i} text."))).collect();
+        let mut rm = ReadingMode::new();
+        rm.start(1, 1, "Genesis", 5, 1, verses);
+        // In the order stt.rs runs them: the chapter command, then the verse check.
+        assert_eq!(rm.check_chapter_command("Genesis chapter"), None);
+        assert_eq!(rm.check_transcript("Genesis chapter"), None);
+        assert_eq!(rm.check_chapter_command("7"), None);
+        assert_eq!(rm.check_transcript("7"), None);
+        let change = rm.check_chapter_command("Verse 3.").unwrap();
+        assert_eq!((change.new_chapter, change.start_verse), (7, Some(3)));
+    }
+
+    #[test]
+    fn next_chapter_twice_moves_two_chapters() {
+        let verses: Vec<(i32, String)> =
+            (1..=10).map(|i| (i, format!("Verse {i} text."))).collect();
+        let mut rm = ReadingMode::new();
+        rm.start(1, 1, "Genesis", 5, 1, verses);
+        assert_eq!(rm.check_chapter_command("Next chapter."), None);
+        assert_eq!(rm.check_chapter_command("Next chapter."), None);
+        let change = rm.check_chapter_command("Verse 2.").unwrap();
+        assert_eq!((change.new_chapter, change.start_verse), (7, Some(2)));
     }
 
     #[test]
