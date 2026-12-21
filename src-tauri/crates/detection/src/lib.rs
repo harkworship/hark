@@ -15,6 +15,7 @@ pub mod direct;
 pub mod semantic;
 pub mod merger;
 pub mod hybrid;
+pub mod quote;
 pub mod pipeline;
 pub mod sentence_buffer;
 pub mod reading_mode;

@@ -1590,13 +1590,15 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
     }
+    // Search the quote itself, without a lead-in like "The Bible says,".
+    let said = hark_detection::quote::quote_body(transcript);
 
     // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
     //    handle, so the query never makes other commands wait on it.
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
         let db = lock_or_recover(&managed).bible_db.clone();
-        word_hits(db, transcript, live.session)
+        word_hits(db, said, live.session)
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
@@ -1604,7 +1606,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
         let mut pipeline = lock_or_recover(&pipeline_state);
         if pipeline.has_semantic() {
-            pipeline.detect_semantic_raw(transcript)
+            pipeline.detect_semantic_raw(said)
         } else {
             log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
             vec![]
@@ -1635,6 +1637,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
                     verse_start: v.verse,
                     verse_end: None,
                 };
+                hybrid::weigh_vector_hit(&mut d, said, &v.text);
                 Some(d)
             })
             .collect()
@@ -1645,7 +1648,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let mut combined = hybrid::combine_semantic(transcript, &fts, vector, now_ms);
+    let mut combined = hybrid::combine_semantic(said, &fts, vector, now_ms);
     if combined.is_empty() {
         return;
     }

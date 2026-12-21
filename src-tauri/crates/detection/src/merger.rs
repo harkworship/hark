@@ -6,7 +6,7 @@ use crate::types::{Detection, DetectionSource};
 const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
 
 /// Detections at or above this confidence are auto-queued.
-const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
+pub(crate) const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Minimum gap between auto-queued results, in milliseconds.
 const DEFAULT_COOLDOWN: Duration = Duration::from_millis(2_500);
