@@ -36,6 +36,8 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(
         tauri_plugin_log::Builder::new()
             .level(tauri_plugin_log::log::LevelFilter::Info)
+            // ONNX Runtime logs about 170 lines per verse embedding at info.
+            .level_for("ort", tauri_plugin_log::log::LevelFilter::Warn)
             .build(),
     );
     // Quit saves first, like closing the window (see quit.rs).
