@@ -6,15 +6,22 @@
 //! - AND tier maps BM25 rank onto 0.50 to 0.70 with min-max scaling. From
 //!   fewer than 4 different significant words it gets 0.40 and only backs a
 //!   vector hit.
-//! - Vector hits keep their cosine similarity, less 0.15 when the verse shares
-//!   none of the sentence's telling words ([`weigh_vector_hit`]).
+//! - Vector hits keep their cosine similarity, weighed by [`weigh_vector_hit`]:
+//!   less 0.15 when the verse shares none of the sentence's telling words,
+//!   less 0.14 when it barely rises over the crowd of loosely related verses
+//!   and shares few words, and sure when it is close, far ahead of the next
+//!   verse and shares most words. The best hit skips the cuts when it stands
+//!   clear of both the crowd and the second hit.
 //! - A verse found by both takes the higher score plus 0.08, capped at 0.95.
+//!   A short phrase quote the vector search also puts clearly first is sure.
 //! - Only the best candidate can reach the 0.80 auto-queue line.
 
 use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTier, TieredBm25Result};
 
 pub use crate::merger::{AGREEMENT_BOOST, BOOST_CAP};
 use crate::merger::{rank, DEFAULT_AUTO_QUEUE_THRESHOLD};
+use crate::quote::word_agreement;
+use crate::semantic::detector::{VectorHits, DEFAULT_CONFIDENCE_THRESHOLD as VECTOR_FLOOR};
 use crate::types::{Detection, DetectionSource, VerseRef};
 
 /// Confidence for a phrase-tier hit with at least [`QUOTE_LONG_MIN_WORDS`]
@@ -60,11 +67,97 @@ const AND_SPREAD_EPSILON: f64 = 1e-9;
 /// meaning match is strong.
 pub const NO_SHARED_WORDS_PENALTY: f64 = 0.15;
 
-/// Lowers a resolved vector hit whose verse shares no telling word with what
-/// was said. A sentence with no telling words at all keeps its score.
-pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str) {
-    if crate::quote::word_agreement(said, verse_text) == Some(0.0) {
-        detection.confidence -= NO_SHARED_WORDS_PENALTY;
+/// How far over the crowd level ([`VectorHits::crowd`]) a hit must be to count
+/// as picked out of it. A quote, even a loose one, usually clears it. A prayer
+/// or announcement that only sounds scriptural sits among many verses at
+/// about the same distance.
+pub const CROWD_LEAD: f64 = 0.08;
+
+/// How far a hit drops when it is less than [`CROWD_LEAD`] over the crowd and
+/// shares under half of the sentence's telling words. Most such hits are
+/// coincidences, and 0.14 takes them under the 0.45 suggestion floor unless
+/// the meaning match is strong.
+pub const IN_THE_CROWD_PENALTY: f64 = 0.14;
+
+/// How far the best hit must lead the second for it to stand out. A verse
+/// that stands out from the crowd and the second hit skips both cuts, since a
+/// quote in modern words often shares no word with the King James text.
+pub const STANDOUT_MARGIN: f64 = 0.04;
+
+/// Share of the sentence's telling words a verse must use to agree with it.
+pub const WORDS_AGREE: f64 = 0.5;
+
+/// A best hit at least this close in meaning, at least [`SURE_MARGIN`] ahead
+/// of the second and agreeing in words is sure on its own.
+pub const SURE_SIMILARITY: f64 = 0.68;
+pub const SURE_MARGIN: f64 = 0.10;
+
+/// A phrase-tier quote is sure when the vector search puts the same verse
+/// first by at least this much, even when the quote is short.
+pub const PHRASE_SURE_MARGIN: f64 = 0.05;
+
+/// How one sentence's vector hits sit against each other. Read it from the
+/// search before weighing the hits one by one.
+#[derive(Debug, Clone, Copy)]
+pub struct VectorField {
+    best: f64,
+    /// The second hit, or the similarity floor when there is none.
+    second: f64,
+    crowd: Option<f64>,
+}
+
+impl VectorField {
+    pub fn of(hits: &VectorHits) -> Self {
+        Self::new(&hits.detections, hits.crowd)
+    }
+
+    fn new(detections: &[Detection], crowd: Option<f64>) -> Self {
+        let mut sims: Vec<f64> = detections.iter().filter_map(similarity).collect();
+        sims.sort_by(|a, b| b.total_cmp(a));
+        Self {
+            best: sims.first().copied().unwrap_or(0.0),
+            second: sims.get(1).copied().unwrap_or(VECTOR_FLOOR),
+            crowd,
+        }
+    }
+
+    fn margin(&self) -> f64 {
+        self.best - self.second
+    }
+}
+
+fn similarity(detection: &Detection) -> Option<f64> {
+    match detection.source {
+        DetectionSource::Semantic { similarity } => Some(similarity),
+        _ => None,
+    }
+}
+
+/// Weighs a resolved vector hit by the words its verse shares with what was
+/// said and by how it sits in `field`. A sentence with no telling words at all
+/// counts as sharing none for the crowd cut but keeps its score otherwise.
+pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str, field: &VectorField) {
+    let Some(sim) = similarity(detection) else { return };
+    let agreement = word_agreement(said, verse_text);
+    let Some(crowd) = field.crowd else {
+        // The synonym ensemble reports no crowd, so only the word check runs.
+        if agreement == Some(0.0) {
+            detection.confidence -= NO_SHARED_WORDS_PENALTY;
+        }
+        return;
+    };
+    let best = sim >= field.best;
+    let lead = sim - crowd;
+    if !(best && lead >= CROWD_LEAD && field.margin() >= STANDOUT_MARGIN) {
+        if agreement == Some(0.0) {
+            detection.confidence -= NO_SHARED_WORDS_PENALTY;
+        }
+        if lead < CROWD_LEAD && agreement.is_none_or(|a| a < WORDS_AGREE) {
+            detection.confidence -= IN_THE_CROWD_PENALTY;
+        }
+    }
+    if best && sim >= SURE_SIMILARITY && field.margin() >= SURE_MARGIN && agreement.is_some_and(|a| a >= WORDS_AGREE) {
+        detection.confidence = detection.confidence.max(DEFAULT_AUTO_QUEUE_THRESHOLD);
     }
 }
 
@@ -96,6 +189,17 @@ pub fn combine_semantic(
     };
 
     let and_stands_alone = distinct_significant_word_count(query) >= AND_MIN_DISTINCT_WORDS;
+
+    let vector: Vec<Detection> = vector.into_iter().filter(|d| d.verse_ref.book_number > 0).collect();
+    let field = VectorField::new(&vector, None);
+    let best_vector = vector
+        .iter()
+        .find(|d| similarity(d).is_some_and(|s| s >= field.best))
+        .map(|d| same_verse_key(&d.verse_ref));
+    let phrase_backed = best_vector.is_some_and(|key| {
+        field.margin() >= PHRASE_SURE_MARGIN
+            && fts.iter().any(|r| r.tier == FtsTier::Phrase && (r.book_number, r.chapter, r.verse) == key)
+    });
 
     let mut out: Vec<Detection> = Vec::with_capacity(fts.len() + vector.len());
     for r in fts {
@@ -129,8 +233,14 @@ pub fn combine_semantic(
         });
     }
 
-    out.extend(vector.into_iter().filter(|detection| detection.verse_ref.book_number > 0));
+    out.extend(vector);
     rank(&mut out);
+    // A short quote the vector search also clearly puts first is sure.
+    if let Some(top) = out.first_mut() {
+        if phrase_backed && best_vector == Some(same_verse_key(&top.verse_ref)) {
+            top.confidence = top.confidence.max(DEFAULT_AUTO_QUEUE_THRESHOLD);
+        }
+    }
     // One sentence quotes one verse, so only the best match can be sure. The
     // rest stay suggestions, as "the beginning of knowledge" next to "the
     // beginning of wisdom".
@@ -138,6 +248,10 @@ pub fn combine_semantic(
         d.confidence = d.confidence.min(DEFAULT_AUTO_QUEUE_THRESHOLD - 0.01);
     }
     out
+}
+
+fn same_verse_key(v: &VerseRef) -> (i32, i32, i32) {
+    (v.book_number, v.chapter, v.verse_start)
 }
 
 #[cfg(test)]
@@ -318,9 +432,10 @@ mod tests {
         // on meaning but shares no telling word.
         let said = "he will never leave you nor forsake you.";
         let mut wrong = vector_detection(5, 15, 16, 0.63);
-        weigh_vector_hit(&mut wrong, said, "And it shall be, if he say unto thee, I will not go away from thee;");
         let mut right = vector_detection(58, 13, 5, 0.61);
-        weigh_vector_hit(&mut right, said, "for he hath said, I will never leave thee, nor forsake thee.");
+        let field = VectorField::new(&[wrong.clone(), right.clone()], None);
+        weigh_vector_hit(&mut wrong, said, "And it shall be, if he say unto thee, I will not go away from thee;", &field);
+        weigh_vector_hit(&mut right, said, "for he hath said, I will never leave thee, nor forsake thee.", &field);
         assert!((wrong.confidence - (0.63 - NO_SHARED_WORDS_PENALTY)).abs() < 1e-9);
         assert!((right.confidence - 0.61).abs() < 1e-9);
 
@@ -360,8 +475,81 @@ mod tests {
     #[test]
     fn a_sentence_without_telling_words_keeps_its_vector_score() {
         let mut d = vector_detection(62, 4, 8, 0.70);
-        weigh_vector_hit(&mut d, "God is good.", "He that loveth not knoweth not God; for God is love.");
+        let field = VectorField::new(&[d.clone()], Some(0.55));
+        weigh_vector_hit(&mut d, "God is good.", "He that loveth not knoweth not God; for God is love.", &field);
         assert!((d.confidence - 0.70).abs() < 1e-9);
+    }
+
+    const DO_NOT_FEAR: &str = "Fear thou not; for I am with thee: be not dismayed; for I am thy God: \
+        I will strengthen thee; yea, I will help thee; yea, I will uphold thee with the right hand of my righteousness.";
+
+    #[test]
+    fn a_best_hit_clear_of_the_crowd_keeps_its_score_without_shared_words() {
+        // Said in modern words, the verse shares none of them.
+        let said = "Don't be afraid, I'm beside you, don't be discouraged, I'm your God.";
+        let mut d = vector_detection(23, 41, 10, 0.67);
+        let field = VectorField::new(&[d.clone(), vector_detection(24, 1, 8, 0.62)], Some(0.58));
+        weigh_vector_hit(&mut d, said, DO_NOT_FEAR, &field);
+        assert!((d.confidence - 0.67).abs() < 1e-9);
+
+        // With a close second it no longer stands out, so the word check holds.
+        let mut d = vector_detection(23, 41, 10, 0.67);
+        let field = VectorField::new(&[d.clone(), vector_detection(24, 1, 8, 0.65)], Some(0.58));
+        weigh_vector_hit(&mut d, said, DO_NOT_FEAR, &field);
+        assert!((d.confidence - (0.67 - NO_SHARED_WORDS_PENALTY)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_hit_lost_in_the_crowd_with_few_shared_words_drops_under_the_floor() {
+        let said = "Make sure you sign up for the picnic at the welcome desk after service.";
+        let verse = "Let all things be done decently and in order.";
+        let mut d = vector_detection(46, 14, 40, 0.57);
+        let field = VectorField::new(&[d.clone(), vector_detection(19, 122, 1, 0.56)], Some(0.52));
+        weigh_vector_hit(&mut d, said, verse, &field);
+        assert!(d.confidence < 0.45, "{}", d.confidence);
+
+        // The same distance from the crowd is fine when most words agree.
+        let said = "Let everything be done in order and decently.";
+        let mut d = vector_detection(46, 14, 40, 0.57);
+        weigh_vector_hit(&mut d, said, verse, &field);
+        assert!((d.confidence - 0.57).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_close_clear_vector_hit_that_agrees_in_words_is_sure() {
+        let said = "Seek first the kingdom of God and his righteousness, and all these things will be given to you.";
+        let verse = "But seek ye first the kingdom of God, and his righteousness; and all these things shall be added unto you.";
+        let weighed = |second: f64, crowd: Option<f64>| {
+            let mut d = vector_detection(40, 6, 33, 0.74);
+            let field = VectorField::new(&[d.clone(), vector_detection(42, 12, 31, second)], crowd);
+            weigh_vector_hit(&mut d, said, verse, &field);
+            d.confidence
+        };
+        assert!(weighed(0.60, Some(0.55)) >= DEFAULT_AUTO_QUEUE_THRESHOLD);
+
+        // Not when the second is close behind, nor when the search reports no crowd.
+        assert!(weighed(0.70, Some(0.55)) < DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(weighed(0.60, None) < DEFAULT_AUTO_QUEUE_THRESHOLD);
+    }
+
+    #[test]
+    fn a_short_phrase_quote_the_vector_search_puts_clearly_first_is_sure() {
+        let phrase = [fts(FtsTier::Phrase, -5.0, 16, 8, 10)];
+        let out = combine_semantic(
+            SHORT_QUOTE,
+            &phrase,
+            vec![vector_detection(16, 8, 10, 0.70), vector_detection(19, 21, 1, 0.63)],
+            1,
+        );
+        assert!(out[0].confidence >= DEFAULT_AUTO_QUEUE_THRESHOLD);
+
+        let out = combine_semantic(
+            SHORT_QUOTE,
+            &phrase,
+            vec![vector_detection(16, 8, 10, 0.70), vector_detection(19, 21, 1, 0.68)],
+            1,
+        );
+        assert!(out[0].confidence < DEFAULT_AUTO_QUEUE_THRESHOLD);
     }
 
     #[test]

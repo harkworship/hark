@@ -1602,16 +1602,18 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     };
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
-    let vector_raw = {
+    let hits = {
         let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
         let mut pipeline = lock_or_recover(&pipeline_state);
         if pipeline.has_semantic() {
-            pipeline.detect_semantic_raw(said)
+            pipeline.detect_semantic_hits(said)
         } else {
             log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
-            vec![]
+            hark_detection::VectorHits::default()
         }
     };
+    let field = hybrid::VectorField::of(&hits);
+    let vector_raw = hits.detections;
 
     if fts.is_empty() && vector_raw.is_empty() {
         log::info!("[DET-SEMANTIC] No candidates");
@@ -1637,7 +1639,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
                     verse_start: v.verse,
                     verse_end: None,
                 };
-                hybrid::weigh_vector_hit(&mut d, said, &v.text);
+                hybrid::weigh_vector_hit(&mut d, said, &v.text, &field);
                 Some(d)
             })
             .collect()
