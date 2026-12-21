@@ -109,10 +109,11 @@ const STOPWORDS: &[&str] = &[
 /// everything else separates words. Empty tokens are dropped.
 fn tokenize(s: &str) -> Vec<String> {
     // "'Tis" is "Tis" in the song list, so an apostrophe only counts inside a word.
-    s.split(|ch: char| !(ch.is_alphanumeric() || ch == '\''))
-        .map(|word| word.trim_matches('\''))
+    // Song words write "there’ll" where titles write "there'll": one apostrophe for both.
+    s.split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’'))
+        .map(|word| word.trim_matches(['\'', '’']).replace('’', "'"))
         .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
+        .map(|word| word.to_ascii_lowercase())
         .collect()
 }
 
@@ -417,25 +418,38 @@ fn code_song(
     Ok(hits.into_iter().nth(at))
 }
 
+/// Whether two hymnals' songs are one song: one first line starts the other, as in
+/// "Praise to the Lord, the Almighty," and "Praise to the Lord, the Almighty, the King of
+/// creation!". Three words at least, so a short shared opening proves nothing.
+pub(crate) fn same_song(a: &str, b: &str) -> bool {
+    let (a, b) = (tokenize(a), tokenize(b));
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short.len() >= 3 && long.starts_with(&short)
+}
+
 /// Title hits for `text`: songs whose title holds it as a phrase first, then the
-/// full-text hits, each song once. The phrase search keeps an exact title from being
-/// ranked out of the full-text top five by songs that share its common words.
+/// full-text hits, then the operator's hymnal's songs whose words hold it as a phrase,
+/// each song once. The phrase searches keep an exact title, or the operator's copy of a
+/// song another hymnal titles with its first line ("Come, We That Love the Lord" for
+/// "Marching to Zion"), from being ranked out by songs that share its common words.
 fn title_hits(
     db: &hark_bible::BibleDb,
     text: &str,
+    number_hymnal: &str,
 ) -> Result<hark_bible::songs::SongsWithPreviews, hark_bible::BibleError> {
     let (mut hits, mut previews) = db.search_song_titles_with_previews(text, 5)?;
-    let (more, more_previews) = db.search_songs_with_previews(text, None, 5)?;
-    if hits.is_empty() {
-        return Ok((more, more_previews));
-    }
-    for song in more {
-        if !hits.iter().any(|h| h.hymnal_slug == song.hymnal_slug && h.id == song.id) {
-            hits.push(song);
+    for (more, more_previews) in [
+        db.search_songs_with_previews(text, None, 5)?,
+        db.search_song_words_with_previews(text, Some(number_hymnal), 3)?,
+    ] {
+        let fresh: Vec<_> = more
+            .into_iter()
+            .filter(|song| !hits.iter().any(|h| h.hymnal_slug == song.hymnal_slug && h.id == song.id))
+            .collect();
+        hits.extend(fresh);
+        if let (Ok(previews), Ok(more)) = (&mut previews, more_previews) {
+            previews.extend(more);
         }
-    }
-    if let (Ok(previews), Ok(more)) = (&mut previews, more_previews) {
-        previews.extend(more);
     }
     Ok((hits, previews))
 }
@@ -525,7 +539,7 @@ pub fn resolve_queries(
                 let cued = cand.cued;
 
                 // Title phrase hits, then up to 5 full-text hits, across all hymnals.
-                let (hits, previews) = match title_hits(db, text) {
+                let (hits, previews) = match title_hits(db, text, number_hymnal) {
                     Ok(found) => found,
                     Err(e) => {
                         log_failure(&SEARCH_WARNED, "Title search failed, skipping titles", &e);
@@ -551,10 +565,11 @@ pub fn resolve_queries(
                     .collect();
 
                 // Score each hit and keep the best. An exact match always beats a
-                // partial one, then the higher confidence, then a song whose title it is
-                // over one whose first line it is, then the operator's hymnal, then the
-                // earlier hit.
-                let mut best: Option<(&hark_bible::SongSummary, bool, f64)> = None;
+                // partial one, then the higher confidence. Then the operator's hymnal
+                // when both are one song, as their first lines show; otherwise a song
+                // whose title it is over one whose first line it is, then the
+                // operator's hymnal, then the earlier hit.
+                let mut best: Option<(&hark_bible::SongSummary, bool, f64, &str)> = None;
                 for song in &hits {
                     let first = first_line_map
                         .get(&(song.hymnal_slug.as_str(), song.id))
@@ -572,17 +587,23 @@ pub fn resolve_queries(
                     let Some(conf) = title_confidence(overlap, exact, cued) else {
                         continue;
                     };
-                    let better = best.map_or(true, |(held, held_exact, held_conf)| {
+                    let better = best.map_or(true, |(held, held_exact, held_conf, held_first)| {
                         let named = |s: &hark_bible::SongSummary| normalized_eq(text, &s.title);
-                        (exact, conf, named(song), song.hymnal_slug == number_hymnal)
-                            > (held_exact, held_conf, named(held), held.hymnal_slug == number_hymnal)
+                        let (mine, theirs) = (song.hymnal_slug == number_hymnal, held.hymnal_slug == number_hymnal);
+                        if (exact, conf) != (held_exact, held_conf) {
+                            return (exact, conf) > (held_exact, held_conf);
+                        }
+                        if mine != theirs && same_song(first, held_first) {
+                            return mine;
+                        }
+                        (named(song), mine) > (named(held), theirs)
                     });
                     if better {
-                        best = Some((song, exact, conf));
+                        best = Some((song, exact, conf, first));
                     }
                 }
 
-                let Some((song, _, confidence)) = best else {
+                let Some((song, _, confidence, _)) = best else {
                     continue;
                 };
 
@@ -703,6 +724,12 @@ mod tests {
     fn normalized_eq_ignores_an_apostrophe_that_opens_a_word() {
         assert!(normalized_eq("'Tis so sweet to trust in Jesus", "Tis So Sweet to Trust in Jesus"));
         assert!(!normalized_eq("Tis so sweet", "It's so sweet"));
+    }
+
+    #[test]
+    fn normalized_eq_takes_a_curly_apostrophe_as_a_straight_one() {
+        assert!(normalized_eq("O there'll be joy", "O there’ll be joy,"));
+        assert!(normalized_eq("’Tis so sweet", "'Tis So Sweet"));
     }
 
     #[test]
@@ -1200,6 +1227,63 @@ mod tests {
             let (results, _) = resolve_queries(&db, "user-a", None, &[said], &mut cd);
             assert_eq!(results.len(), 1);
             assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-b", Some(9)));
+        }
+
+        /// The same hymn in two hymnals, said by one book's title that is the other's first
+        /// line, is the operator's hymnal's: their first lines show it is one song.
+        #[test]
+        fn the_same_song_in_two_hymnals_is_the_operators() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(1, "Praise to the Lord", "Praise to the Lord, the Almighty,")]);
+            install(
+                &db,
+                "user-b",
+                "Second Hymnal",
+                &[song(9, "Praise to the Lord, the Almighty", "Praise to the Lord, the Almighty, the King of creation!")],
+            );
+            for (text, cued) in [("Praise to the Lord, the Almighty", false), ("praise to the lord the almighty", true)] {
+                let mut cd = SongCooldown::new();
+                let (results, _) = resolve_queries(&db, "user-a", None, &[title(text, cued)], &mut cd);
+                assert_eq!(results.len(), 1);
+                assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-a", Some(1)), "{text}");
+                // The other hymnal's operator gets theirs.
+                let (results, _) = resolve_queries(&db, "user-b", None, &[title(text, cued)], &mut cd);
+                assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-b", Some(9)), "{text}");
+            }
+        }
+
+        /// The operator's copy of a song is found even when other hymnals' songs fill the
+        /// full-text top five: it is titled by another name, its first line is what was said.
+        #[test]
+        fn the_operators_copy_is_found_past_the_full_text_top_five() {
+            let (db, _b, _u) = make_db();
+            let others: Vec<_> = (1..=6)
+                .map(|n| song(n, &format!("Come, We That Love the Lord {n}"), "Come, we that love the Lord, and let our joys be known"))
+                .collect();
+            install(&db, "user-b", "Second Hymnal", &others);
+            install(&db, "user-b2", "Third Hymnal", &[song(9, "Come, We That Love the Lord", "Come, we that love the Lord, and let our joys be known")]);
+            install(&db, "user-a", "First Hymnal", &[song(422, "Marching to Zion", "Come, we that love the Lord,")]);
+            let mut cd = SongCooldown::new();
+            let (results, _) = resolve_queries(&db, "user-a", None, &[title("Come, we that love the Lord", true)], &mut cd);
+            assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-a", Some(422)));
+        }
+
+        fn title(text: &str, cued: bool) -> hark_detection::SongQuery {
+            hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                text: text.into(),
+                cued,
+                snippet: String::new(),
+                whole: true,
+            })
+        }
+
+        #[test]
+        fn same_song_needs_one_first_line_to_start_the_other() {
+            assert!(same_song("Praise to the Lord, the Almighty,", "Praise to the Lord, the Almighty, the King of creation!"));
+            assert!(same_song("Amazing grace! How sweet the sound", "Amazing grace! how sweet the sound,"));
+            assert!(!same_song("Jesus, keep me near the cross", "There a precious fountain"));
+            assert!(!same_song("O Lord,", "O Lord, my God"));
+            assert!(!same_song("", "Holy holy holy"));
         }
 
         /// The titles for a session are read before its first fragment and kept through the
