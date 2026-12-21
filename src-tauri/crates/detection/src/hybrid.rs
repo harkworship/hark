@@ -755,7 +755,7 @@ mod tests {
         };
         assert_eq!(keep_better(vec![], at(0.82))[0].confidence, 0.82);
         assert_eq!(keep_better(at(0.50), at(0.70))[0].confidence, 0.70);
-        assert!(keep_better(vec![], at(0.55)).is_empty());
+        assert_eq!(keep_better(vec![], at(0.55)), Vec::<Detection>::new());
         assert_eq!(keep_better(at(0.72), at(0.70))[0].confidence, 0.72);
     }
 
