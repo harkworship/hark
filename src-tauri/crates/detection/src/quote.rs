@@ -24,8 +24,13 @@ const MAX_CUE_WORDS: usize = 5;
 /// "Jesus said" or "Paul tells us" taken off. The cue is a few words ending in a
 /// speech verb, and it names a source (the Bible, God, a capitalised name) or
 /// ends in a comma or colon. Anything else comes back unchanged, so "The fool
-/// hath said in his heart" keeps its words.
+/// hath said in his heart" keeps its words. Words that address the room, as
+/// in "Brethren," or ", my sister.", come off too.
 pub fn quote_body(text: &str) -> &str {
+    drop_address(drop_cue(text))
+}
+
+fn drop_cue(text: &str) -> &str {
     let words: Vec<(usize, &str)> = word_spans(text).take(MAX_CUE_WORDS + 4).collect();
     for (i, &(_, word)) in words.iter().enumerate().take(MAX_CUE_WORDS + 1) {
         let clean = bare(word);
@@ -58,6 +63,70 @@ pub fn quote_body(text: &str) -> &str {
         return if bare_words(rest) == 0 { text } else { rest };
     }
     text
+}
+
+/// Words a preacher calls the room by, or says to get its attention, before or
+/// after a quote: "Brethren, the joy of the Lord is your strength."
+const ADDRESS: &[&str] = &[
+    "brethren", "brothers", "brother", "sisters", "sister", "church", "beloved", "saints",
+    "friends", "friend", "family", "people", "children", "everybody", "everyone",
+    "congregation", "folks", "listen", "remember", "look", "amen", "hallelujah", "yes", "well",
+    "now",
+];
+
+/// Words that may come before an address: "my dear friends", "and church".
+const BEFORE_ADDRESS: &[&str] = &["my", "dear", "o", "oh", "and", "so"];
+
+/// Fewest words a quote keeps once the address is off, so "Church, amen." or
+/// "Thank you, everyone." stay whole.
+const MIN_QUOTE_WORDS: usize = 3;
+
+/// Takes off an address at the start, which ends in punctuation within the
+/// first four words ("My dear friends,", "Listen, church,"), and one after a
+/// last comma (", beloved.", ", my brother!"). A verse that opens with an
+/// address itself, as "Children, obey your parents", loses that word and
+/// still matches.
+fn drop_address(mut text: &str) -> &str {
+    loop {
+        let words: Vec<(usize, &str)> = word_spans(text).take(5).collect();
+        let mut cut = None;
+        for (i, &(_, word)) in words.iter().take(4).enumerate() {
+            let b = bare(word);
+            let address = ADDRESS.contains(&b.as_str());
+            if address && word.ends_with([',', ':', ';', '!']) {
+                cut = Some(i);
+                break;
+            }
+            if !(address || (BEFORE_ADDRESS.contains(&b.as_str()) && i + 1 < words.len())) {
+                break;
+            }
+        }
+        let Some(i) = cut else { break };
+        let (start, word) = words[i];
+        let rest = text[start + word.len()..].trim_start_matches(|c: char| c.is_whitespace() || ",:;!".contains(c));
+        if bare_words(rest) < MIN_QUOTE_WORDS {
+            break;
+        }
+        text = rest;
+    }
+    if let Some(comma) = text.rfind(',') {
+        let tail: Vec<&str> = text[comma + 1..].split_whitespace().collect();
+        let last = tail.last().map(|w| w.trim_end_matches(['.', '!', '?']));
+        let addressed = match (tail.len(), last) {
+            (1, Some(w)) => is_address(w),
+            (2, Some(w)) => BEFORE_ADDRESS.contains(&tail[0].to_lowercase().as_str()) && is_address(w),
+            _ => false,
+        };
+        if addressed && bare_words(&text[..comma]) >= MIN_QUOTE_WORDS {
+            return &text[..comma];
+        }
+    }
+    text
+}
+
+/// One whole address word, with no other marks on it.
+fn is_address(word: &str) -> bool {
+    word.chars().all(char::is_alphabetic) && ADDRESS.contains(&word.to_lowercase().as_str())
 }
 
 /// A capitalised first word that names someone, as Whisper writes "Paul said"
@@ -166,6 +235,38 @@ mod tests {
             "Somebody say,",
             "We said goodbye to our friends after the service on Sunday afternoon.",
             "I told my wife about the conference.",
+        ] {
+            assert_eq!(quote_body(text), text, "{text}");
+        }
+    }
+
+    #[test]
+    fn quote_body_drops_an_address_to_the_room() {
+        let cases = [
+            ("Brethren, the joy of the Lord is your strength.", "the joy of the Lord is your strength."),
+            ("Brothers and sisters, the Lord is my shepherd.", "the Lord is my shepherd."),
+            ("My dear friends, weeping may endure for a night.", "weeping may endure for a night."),
+            ("Listen, church, God is our refuge and strength.", "God is our refuge and strength."),
+            ("Saints, the name of the Lord is a strong tower.", "the name of the Lord is a strong tower."),
+            ("Be still and know that I am God, my brother.", "Be still and know that I am God"),
+            ("The joy of the Lord is your strength, church!", "The joy of the Lord is your strength"),
+            ("Church, the Bible says, cast all your care upon him.", "cast all your care upon him."),
+        ];
+        for (input, want) in cases {
+            assert_eq!(quote_body(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn quote_body_keeps_words_that_only_look_like_an_address() {
+        for text in [
+            "Church, amen.",
+            "Thank you, everyone.",
+            "Behold, I stand at the door and knock.",
+            "Now the God of hope fill you with all joy.",
+            "Peace I leave with you, my peace I give unto you.",
+            "Go ye therefore, and teach all nations.",
+            "Our children need a church family.",
         ] {
             assert_eq!(quote_body(text), text, "{text}");
         }
