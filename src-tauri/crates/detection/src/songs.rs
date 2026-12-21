@@ -7357,6 +7357,7 @@ mod tests {
             "Now we sing hymn 20.",
             "This morning we sing hymn 20.",
             "Every one stand, we sing hymn 20.",
+            "Let all the people sing hymn 20.",
             "We sing hymn 20, we stand to sing.",
             "We sing hymn 20, we do verses 1 and 3.",
         ] {
