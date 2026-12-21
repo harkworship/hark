@@ -89,6 +89,20 @@ fn build_song_fts_query(input: &str) -> String {
         .join(" ")
 }
 
+/// An FTS5 query for titles that hold `input` as a phrase, as in
+/// `title : "to god be the glory"`. Empty when `input` has no words.
+fn build_title_phrase_query(input: &str) -> String {
+    let words: Vec<String> = input
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    format!("title : \"{}\"", words.join(" "))
+}
+
 /// A summary `SELECT` over one database, `main` or `userdb`.
 ///
 /// `collection` comes from a same-DB `LEFT JOIN hymnals`, so it shows the
@@ -375,6 +389,27 @@ impl BibleDb {
         let conn = self.live_conn();
         let conn = conn.unchecked_transaction()?;
         let found = Self::search_songs_on(&conn, query, hymnal, limit)?;
+        let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
+        let previews = Self::song_previews_on(&conn, &keys);
+        Ok((found, previews))
+    }
+
+    /// Songs whose title holds `query` as a whole phrase, with their first lines, as
+    /// [`Self::search_songs_with_previews`] gives them. A spoken title is looked up this
+    /// way too, so the song it names exactly is never ranked out by songs that share
+    /// its common words.
+    pub fn search_song_titles_with_previews(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
+        let fts = build_title_phrase_query(query);
+        if fts.is_empty() {
+            return Ok((vec![], Ok(vec![])));
+        }
+        let conn = self.live_conn();
+        let conn = conn.unchecked_transaction()?;
+        let found = Self::search_songs_fts(&conn, &fts, None, limit)?;
         let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
         let previews = Self::song_previews_on(&conn, &keys);
         Ok((found, previews))
@@ -723,6 +758,12 @@ mod tests {
     fn fts_query_empty() {
         assert_eq!(build_song_fts_query("  "), String::new());
     }
+
+    #[test]
+    fn title_phrase_query_quotes_the_words_in_the_title_column() {
+        assert_eq!(build_title_phrase_query("To God Be The Glory!"), "title : \"to god be the glory\"");
+        assert_eq!(build_title_phrase_query("\"*"), String::new());
+    }
 }
 
 #[cfg(test)]
@@ -994,6 +1035,22 @@ mod integration {
         // FTS over the empty user corpus works without a "no such table" error.
         let hits = db.search_songs("amazing", None, 10).unwrap();
         assert_eq!(hits.len(), 1);
+        drop(db);
+    }
+
+    #[test]
+    fn title_phrase_search_finds_titles_holding_the_words_in_order() {
+        let (db, _b, _u) = fixture();
+        let titles = |query: &str| {
+            let (hits, previews) = db.search_song_titles_with_previews(query, 5).unwrap();
+            assert_eq!(previews.unwrap().len(), hits.len());
+            hits.into_iter().map(|s| (s.hymnal_slug, s.number)).collect::<Vec<_>>()
+        };
+        assert_eq!(titles("Holy, Holy, Holy Lord"), [("sda".to_string(), Some(2))]);
+        // Words out of order, or only in the lyrics, are no title.
+        for query in ["lord holy", "God Almighty", "grace amazing", "  "] {
+            assert_eq!(titles(query), Vec::new(), "{query}");
+        }
         drop(db);
     }
 

@@ -1328,6 +1328,7 @@ fn release_held(app: &AppHandle, live: &Live) {
     } else {
         Vec::new()
     };
+    let named = spotter.named_hymnal();
     drop(spotter);
     if found.is_empty() && songs.is_empty() {
         return;
@@ -1336,7 +1337,7 @@ fn release_held(app: &AppHandle, live: &Live) {
     // when said.
     let reads = found.iter().any(|found| found.is_chapter_only && found.confidence >= 0.90);
     let sent = emit_direct(app, live, found, "", t0);
-    emit_songs(app, live, &songs, "", t0);
+    emit_songs(app, live, &songs, named, "", t0);
     if sent && reads {
         check_reading_mode(app, live, "", true);
     }
@@ -1485,8 +1486,9 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
     let queries = spotter.spot(live.session, transcript);
+    let named = spotter.named_hymnal();
     drop(spotter);
-    emit_songs(app, live, &queries, transcript, t0);
+    emit_songs(app, live, &queries, named, transcript, t0);
 }
 
 /// Resolve spotted queries and emit them. Fragments and the hold-release tick
@@ -1495,6 +1497,7 @@ fn emit_songs(
     app: &AppHandle,
     live: &Live,
     queries: &[hark_detection::SongQuery],
+    named: Option<&hark_detection::HymnalName>,
     transcript: &str,
     t0: std::time::Instant,
 ) {
@@ -1506,7 +1509,7 @@ fn emit_songs(
     //    handle and the hymnal slug, so a hymnal import never holds it up. The
     //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
     //    doc comment above for why try-and-skip isn't used here.
-    let results = {
+    let (results, missing) = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
         let (db, number_hymnal) = {
             let app_state = lock_or_recover(&app_managed);
@@ -1520,9 +1523,13 @@ fn emit_songs(
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(&db, &number_hymnal, queries, &mut cooldown)
+        super::song_detection::resolve_queries(&db, &number_hymnal, named, queries, &mut cooldown)
     }; // cooldown guard drops here
 
+    if let Some(missing) = missing {
+        log::info!("[DET-SONG] Heard {} {}, not installed", missing.hymnal, missing.number);
+        emit_if_live(app, live, crate::events::EVENT_SONG_HYMNAL_MISSING, &missing);
+    }
     if results.is_empty() {
         return;
     }

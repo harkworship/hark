@@ -44,6 +44,15 @@ pub struct SongDetectionResult {
     pub transcript_snippet: String,
 }
 
+/// A hymn number said with a hymnal Hark doesn't have, for the island to mention once.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HymnalMissing {
+    /// The hymnal's name as the operator knows it, e.g. "Methodist Hymn Book".
+    pub hymnal: String,
+    pub number: i64,
+}
+
 // ── Confidence policy (pure, unit-tested) ────────────────────────────────────
 
 /// The spotter only reports a hymn number next to a word like "hymn" or
@@ -276,6 +285,11 @@ impl SessionSpotter {
         self.spotter.spot_at(text, now)
     }
 
+    /// The hymnal named with the numbers the last spot or release gave, if any.
+    pub fn named_hymnal(&self) -> Option<&'static hark_detection::HymnalName> {
+        self.spotter.named_hymnal()
+    }
+
     /// Whether `session` holds a call. A session that is not the current one holds nothing.
     pub fn is_holding(&self, session: u64) -> bool {
         session == self.session && self.spotter.is_holding()
@@ -305,22 +319,95 @@ impl Default for SessionSpotter {
 
 // ── Resolver ─────────────────────────────────────────────────────────────────
 
+/// Where spoken numbers are looked up.
+enum NumberBook {
+    /// An installed hymnal's slug.
+    Installed(String),
+    /// A hymnal was named that Hark doesn't have. Its numbers mean nothing here.
+    Missing(&'static str),
+    /// The hymnals couldn't be listed, so no number can be placed safely.
+    Unknown,
+}
+
+/// The hymnal numbers belong to: the one named with them if any, else the operator's.
+/// A named hymnal never falls back to the operator's, since its number 46 is another hymn.
+fn number_book(
+    db: &hark_bible::BibleDb,
+    number_hymnal: &str,
+    named: Option<&hark_detection::HymnalName>,
+) -> NumberBook {
+    let Some(named) = named else {
+        return NumberBook::Installed(number_hymnal.to_string());
+    };
+    let installed = match db.list_hymnals() {
+        Ok(installed) => installed,
+        Err(e) => {
+            log::warn!("[DET-SONG] Hymnal list failed, skipping named numbers: {e}");
+            return NumberBook::Unknown;
+        }
+    };
+    installed
+        .iter()
+        .find(|h| h.slug == named.key)
+        .or_else(|| installed.iter().find(|h| named.is(&h.slug, &h.name)))
+        .map_or(NumberBook::Missing(named.name), |h| NumberBook::Installed(h.slug.clone()))
+}
+
+/// Title hits for `text`: songs whose title holds it as a phrase first, then the
+/// full-text hits, each song once. The phrase search keeps an exact title from being
+/// ranked out of the full-text top five by songs that share its common words.
+fn title_hits(
+    db: &hark_bible::BibleDb,
+    text: &str,
+) -> Result<hark_bible::songs::SongsWithPreviews, hark_bible::BibleError> {
+    let (mut hits, mut previews) = db.search_song_titles_with_previews(text, 5)?;
+    let (more, more_previews) = db.search_songs_with_previews(text, None, 5)?;
+    if hits.is_empty() {
+        return Ok((more, more_previews));
+    }
+    for song in more {
+        if !hits.iter().any(|h| h.hymnal_slug == song.hymnal_slug && h.id == song.id) {
+            hits.push(song);
+        }
+    }
+    if let (Ok(previews), Ok(more)) = (&mut previews, more_previews) {
+        previews.extend(more);
+    }
+    Ok((hits, previews))
+}
+
 /// Resolve spotted queries against the hymnal DB. Every match comes back as a
 /// suggestion, and `auto_queued` follows the confidence bands and cooldown.
+///
+/// `named` is the hymnal said with the numbers. When it isn't installed the numbers
+/// resolve to nothing and come back as [`HymnalMissing`] for the operator to hear about.
 pub fn resolve_queries(
     db: &hark_bible::BibleDb,
     number_hymnal: &str,
+    named: Option<&hark_detection::HymnalName>,
     queries: &[hark_detection::SongQuery],
     cooldown: &mut SongCooldown,
-) -> Vec<SongDetectionResult> {
+) -> (Vec<SongDetectionResult>, Option<HymnalMissing>) {
     let mut raw: Vec<SongDetectionResult> = Vec::new();
+    let mut missing = None;
+    let mut book = None;
 
     for query in queries {
         match query {
             hark_detection::SongQuery::HymnNumber { number, snippet }
             | hark_detection::SongQuery::HymnCard { number, snippet } => {
-                let Ok(Some(song)) = db.get_song_by_number(number_hymnal, i64::from(*number))
-                else {
+                let slug = match book.get_or_insert_with(|| number_book(db, number_hymnal, named)) {
+                    NumberBook::Installed(slug) => slug.as_str(),
+                    NumberBook::Missing(hymnal) => {
+                        missing = Some(HymnalMissing {
+                            hymnal: (*hymnal).to_string(),
+                            number: i64::from(*number),
+                        });
+                        continue;
+                    }
+                    NumberBook::Unknown => continue,
+                };
+                let Ok(Some(song)) = db.get_song_by_number(slug, i64::from(*number)) else {
                     continue;
                 };
                 // A card is a number that may not be whole yet, so it never queues.
@@ -347,8 +434,8 @@ pub fn resolve_queries(
                 let text = &cand.text;
                 let cued = cand.cued;
 
-                // FTS search, at most 5 hits, across all hymnals.
-                let (hits, previews) = match db.search_songs_with_previews(text, None, 5) {
+                // Title phrase hits, then up to 5 full-text hits, across all hymnals.
+                let (hits, previews) = match title_hits(db, text) {
                     Ok(found) => found,
                     Err(e) => {
                         log_failure(&SEARCH_WARNED, "Title search failed, skipping titles", &e);
@@ -373,8 +460,11 @@ pub fn resolve_queries(
                     .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
                     .collect();
 
-                // Score each hit and keep the best.
-                let best = hits.iter().filter_map(|song| {
+                // Score each hit and keep the best. An exact match always beats a
+                // partial one, then the higher confidence, then the operator's hymnal,
+                // then the earlier hit.
+                let mut best: Option<(&hark_bible::SongSummary, bool, f64)> = None;
+                for song in &hits {
                     let first = first_line_map
                         .get(&(song.hymnal_slug.as_str(), song.id))
                         .copied()
@@ -384,11 +474,19 @@ pub fn resolve_queries(
                     let overlap = ov_title.max(ov_first);
                     let exact = normalized_eq(text, &song.title)
                         || (!first.is_empty() && normalized_eq(text, first));
-                    let conf = title_confidence(overlap, exact, cued)?;
-                    Some((song, conf))
-                }).max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    let Some(conf) = title_confidence(overlap, exact, cued) else {
+                        continue;
+                    };
+                    let better = best.map_or(true, |(held, held_exact, held_conf)| {
+                        (exact, conf, song.hymnal_slug == number_hymnal)
+                            > (held_exact, held_conf, held.hymnal_slug == number_hymnal)
+                    });
+                    if better {
+                        best = Some((song, exact, conf));
+                    }
+                }
 
-                let Some((song, confidence)) = best else {
+                let Some((song, _, confidence)) = best else {
                     continue;
                 };
 
@@ -426,7 +524,7 @@ pub fn resolve_queries(
             deduped.push(result);
         }
     }
-    deduped
+    (deduped, missing)
 }
 
 // ── Tauri commands ───────────────────────────────────────────────────────────
@@ -785,7 +883,7 @@ mod tests {
                 snippet: "hymn 1".to_string(),
             }];
             let mut cd = SongCooldown::new();
-            let results = resolve_queries(&db, "sda", &queries, &mut cd);
+            let results = resolve_queries(&db, "sda", None, &queries, &mut cd).0;
             assert_eq!(results.len(), 1, "one result expected");
             let r = &results[0];
             assert!((r.confidence - 0.95).abs() < f64::EPSILON);
@@ -798,7 +896,7 @@ mod tests {
             let (db, _b, _u) = make_db();
             let card = hark_detection::SongQuery::HymnCard { number: 1, snippet: "hymn 1".into() };
             let mut cd = SongCooldown::new();
-            let results = resolve_queries(&db, "sda", &[card], &mut cd);
+            let results = resolve_queries(&db, "sda", None, &[card], &mut cd).0;
             assert!((results[0].confidence - 0.75).abs() < f64::EPSILON);
             assert!(!results[0].auto_queued);
         }
@@ -814,16 +912,121 @@ mod tests {
             }];
             let mut cd = SongCooldown::new();
             assert!(cd.enter_session(5));
-            assert!(resolve_queries(&db, "sda", &queries, &mut cd)[0].auto_queued);
+            assert!(resolve_queries(&db, "sda", None, &queries, &mut cd).0[0].auto_queued);
 
             assert!(cd.enter_session(6));
-            let next = resolve_queries(&db, "sda", &queries, &mut cd);
+            let next = resolve_queries(&db, "sda", None, &queries, &mut cd).0;
             assert!(next[0].auto_queued, "the new session queues the hymn");
 
             // A late lookup from session 5 is turned away and leaves session 6 alone.
             assert!(!cd.enter_session(5));
             assert!(cd.enter_session(6));
-            assert!(!resolve_queries(&db, "sda", &queries, &mut cd)[0].auto_queued);
+            assert!(!resolve_queries(&db, "sda", None, &queries, &mut cd).0[0].auto_queued);
+        }
+
+        fn song(number: i64, title: &str, words: &str) -> hark_bible::NewSong {
+            hark_bible::NewSong {
+                number: Some(number),
+                title: title.to_string(),
+                sections: vec![hark_bible::NewSongSection {
+                    label: "Verse 1".to_string(),
+                    kind: "verse".to_string(),
+                    text: words.to_string(),
+                }],
+            }
+        }
+
+        fn install(db: &BibleDb, slug: &str, name: &str, songs: &[hark_bible::NewSong]) {
+            let meta = hark_bible::NewHymnal {
+                name: name.to_string(),
+                language: "en".to_string(),
+                family: None,
+                license: String::new(),
+            };
+            db.create_user_hymnal(slug, meta, songs).unwrap();
+        }
+
+        fn number(n: i32) -> Vec<hark_detection::SongQuery> {
+            vec![hark_detection::SongQuery::HymnNumber { number: n, snippet: format!("hymn {n}") }]
+        }
+
+        fn named(key: &str) -> Option<&'static hark_detection::HymnalName> {
+            hark_detection::HYMNAL_NAMES.iter().find(|h| h.key == key)
+        }
+
+        #[test]
+        fn a_number_said_with_an_installed_hymnal_resolves_there_and_not_in_the_default() {
+            let (db, _b, _u) = make_db();
+            install(&db, "pcg", "Presbyterian Hymnal", &[song(1, "Nyame Ye", "Nyame ye ohene")]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", named("pcg"), &number(1), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(results.len(), 1);
+            assert_eq!((results[0].hymnal_slug.as_str(), results[0].title.as_str()), ("pcg", "Nyame Ye"));
+            drop(db);
+        }
+
+        /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.
+        #[test]
+        fn a_user_hymnal_is_found_by_its_name() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-1234", "Methodist Hymn Book", &[song(2, "O For A Thousand", "O for a thousand tongues")]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", named("mhb"), &number(2), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].hymnal_slug, "user-1234");
+            drop(db);
+        }
+
+        #[test]
+        fn a_number_said_with_a_hymnal_hark_lacks_is_reported_and_never_falls_back() {
+            let (db, _b, _u) = make_db();
+            let mut cd = SongCooldown::new();
+            // SDA has a hymn 1, which a fallback would wrongly show.
+            let (results, missing) = resolve_queries(&db, "sda", named("mhb"), &number(1), &mut cd);
+            assert!(results.is_empty(), "no hymn from another hymnal");
+            assert_eq!(
+                missing,
+                Some(HymnalMissing { hymnal: "Methodist Hymn Book".to_string(), number: 1 })
+            );
+        }
+
+        #[test]
+        fn a_number_missing_from_the_named_hymnal_gives_nothing() {
+            let (db, _b, _u) = make_db();
+            install(&db, "pcg", "Presbyterian Hymnal", &[song(5, "Five", "five")]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", named("pcg"), &number(1), &mut cd);
+            assert!(results.is_empty());
+            assert_eq!(missing, None);
+            drop(db);
+        }
+
+        /// Songs sharing a title's common words outrank it in full-text search. The
+        /// exact title still wins, even over a partial match said after a cue.
+        #[test]
+        fn an_exact_title_beats_songs_that_share_its_words() {
+            let (db, _b, _u) = make_db();
+            let mut songs: Vec<_> = (1..=8)
+                .map(|n| song(n, &format!("Glory Be To God On High {n}"), &"be the glory to god ".repeat(4)))
+                .collect();
+            let long_verses = "great things he hath done so loved he the world ".repeat(20);
+            songs.push(song(9, "To God Be The Glory", &long_verses));
+            install(&db, "user-glory", "Glory Songs", &songs);
+
+            for cued in [false, true] {
+                let query = hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                    text: "To God be the glory".to_string(),
+                    cued,
+                    snippet: "To God be the glory".to_string(),
+                });
+                let mut cd = SongCooldown::new();
+                let (results, _) = resolve_queries(&db, "sda", None, &[query], &mut cd);
+                assert_eq!(results.len(), 1);
+                assert_eq!(results[0].title, "To God Be The Glory", "cued {cued}");
+            }
+            drop(db);
         }
 
         #[test]
@@ -834,7 +1037,7 @@ mod tests {
                 snippet: "hymn 999".to_string(),
             }];
             let mut cd = SongCooldown::new();
-            let results = resolve_queries(&db, "sda", &queries, &mut cd);
+            let results = resolve_queries(&db, "sda", None, &queries, &mut cd).0;
             assert!(results.is_empty(), "unknown hymn number must produce no results");
         }
 
@@ -866,7 +1069,7 @@ mod tests {
                 },
             )];
             let mut cd = SongCooldown::new();
-            let results = resolve_queries(&db, "sda", &queries, &mut cd);
+            let results = resolve_queries(&db, "sda", None, &queries, &mut cd).0;
 
             // The bundled song (sda id=1) exactly matches its own first line, so it
             // must be the top result with at least exact-band confidence.
