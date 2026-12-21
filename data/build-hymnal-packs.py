@@ -52,6 +52,14 @@ PACKS = [
         "© the authors and publishers",
         [("ch.json", "catholic-hymnal")],
     ),
+    # Made by build-twi-sda-hymnal.py. It joins the built-in English SDA
+    # Hymnal's family, so the Twi or English switch finds it.
+    (
+        "sda-twi",
+        "SDA Hymnal (Twi)",
+        "© the authors and publishers",
+        [("sda-twi.json", "sda-twi")],
+    ),
 ]
 
 # The section kinds Hark knows (KNOWN_KINDS in hymnal_import.rs).
