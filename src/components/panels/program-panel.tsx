@@ -118,7 +118,7 @@ export function ProgramPanel() {
               aria-hidden
               data-slot="program-dot"
               className={cn(
-                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:block",
+                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block [@container_piece_(max-height:176px)_and_(max-width:160px)]:block",
                 onAir && reachesRoom ? "bg-live" : "bg-warning",
               )}
             />
@@ -184,7 +184,7 @@ export function ProgramPanel() {
             data-slot="program-place"
             title={staleText ?? (placeLabel || undefined)}
             className={cn(
-              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden",
+              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:160px)]:hidden",
               // The operator reads why the room still has old words without hovering.
               staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
             )}
@@ -196,13 +196,13 @@ export function ProgramPanel() {
               piece it becomes a circle and keeps its name. */}
           <Button
             variant="secondary"
-            className={`${CIRCLE_DARK} @max-[19rem]/controls:size-10 @max-[19rem]/controls:px-0! @max-[5rem]/controls:size-9!`}
+            className={`${CIRCLE_DARK} @max-[304px]/controls:size-10 @max-[304px]/controls:px-0! @max-[80px]/controls:size-9!`}
             disabled={!onAir && !retained}
             title="Clear slide"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
             <XIcon />
-            <span className="@max-[19rem]/controls:sr-only">Clear slide</span>
+            <span className="@max-[304px]/controls:sr-only">Clear slide</span>
           </Button>
         </div>
       </div>

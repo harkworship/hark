@@ -8,9 +8,9 @@ import { ZoomButtons } from "./frame-controls"
 import { MediaControls, PlayPauseButton, Scrubber } from "./media-controls"
 
 // Shown only when the bar itself is at least this wide.
-const WIDE = "hidden @min-[40rem]/bar:inline-flex"
-const MID = "hidden @min-[28rem]/bar:inline-flex"
-const MID_BLOCK = "hidden @min-[28rem]/bar:block"
+const WIDE = "hidden @min-[640px]/bar:inline-flex"
+const MID = "hidden @min-[448px]/bar:inline-flex"
+const MID_BLOCK = "hidden @min-[448px]/bar:block"
 
 /**
  * One row for the image or video on air. The Slides piece shows it whenever
@@ -58,7 +58,7 @@ export function LiveMediaBar({
           aria-hidden
           data-slot={live ? "live-dot" : "preview-dot"}
           className={cn(
-            "size-2 shrink-0 rounded-full @min-[40rem]/bar:hidden",
+            "size-2 shrink-0 rounded-full @min-[640px]/bar:hidden",
             live ? "bg-live" : "bg-chalk",
           )}
         />

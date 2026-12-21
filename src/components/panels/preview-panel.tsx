@@ -98,24 +98,24 @@ export function PreviewPanel() {
             disabled={!hasPreview}
             onClick={() => scheduleActions.commitLive()}
             title="Show (Enter)"
-            className="@max-[14rem]/controls:px-3.5 @max-[5rem]/controls:size-9! @max-[5rem]/controls:px-0!"
+            className="@max-[224px]/controls:px-3.5 @max-[80px]/controls:size-9! @max-[80px]/controls:px-0!"
           >
-            <ArrowUpRightIcon className="size-4 @max-[14rem]/controls:hidden @max-[5rem]/controls:block" />
-            <span className="@max-[5rem]/controls:sr-only">Show</span>
-            <CornerDownLeftIcon aria-hidden className="size-4 @max-[14rem]/controls:hidden" />
+            <ArrowUpRightIcon className="size-4 @max-[224px]/controls:hidden @max-[80px]/controls:block" />
+            <span className="@max-[80px]/controls:sr-only">Show</span>
+            <CornerDownLeftIcon aria-hidden className="size-4 @max-[224px]/controls:hidden" />
           </Button>
           {summaryId && (
             <SummaryThemePicker
               own={deckOwn}
               prefix="Theme · "
               variant="secondary"
-              className="max-w-[10rem] @max-[14rem]/controls:hidden"
+              className="max-w-[10rem] @max-[224px]/controls:hidden"
               onPick={(id) => summaryDeck.setTheme(summaryId, id)}
             />
           )}
           <span
             data-slot="preview-key-hint"
-            className="hidden text-sm leading-[1.3] font-semibold whitespace-nowrap text-text-2 @min-[28rem]/controls:inline"
+            className="hidden text-sm leading-[1.3] font-semibold whitespace-nowrap text-text-2 @min-[448px]/controls:inline"
           >
             or press Enter
           </span>

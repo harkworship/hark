@@ -303,7 +303,7 @@ describe("On screen piece", () => {
   it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
     // jsdom has no container queries, so this checks the classes.
     await act(async () => root.render(<ProgramPanel />))
-    const NARROW = "@max-[19rem]/controls:"
+    const NARROW = "@max-[304px]/controls:"
     expect(controls().className).toContain("@container/controls")
     const clear = button("Clear slide")!
     expect(clear.className).toContain(`${NARROW}size-10`)

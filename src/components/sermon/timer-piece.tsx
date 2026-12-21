@@ -111,7 +111,7 @@ function resetTimer() {
  * side column wide.
  */
 const SLIM_CIRCLE =
-  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(10rem<width<=15rem)]:size-8! [@container_piece_(8rem<height<=11rem)_and_(max-width:15rem)]:size-8! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
+  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:128px)_and_(160px<width<=240px)]:size-8! [@container_piece_(128px<height<=176px)_and_(max-width:240px)]:size-8! [@container_piece_(max-height:128px)_and_(max-width:160px)]:size-6!"
 
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
@@ -132,13 +132,13 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(11rem<height<=16rem)]:gap-2 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:gap-1 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:px-2"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
     >
-      {/* A short strip under 20rem wide has no room for the target beside the
-          count. A box under 16rem tall drops what the count and bar already
+      {/* A short strip under 320px wide has no room for the target beside the
+          count. A box under 256px tall drops what the count and bar already
           say, the title when narrow and the standing line, so Start stays in view. */}
-      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:6.5rem)_and_(max-width:20rem)]:hidden">
-        <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:11rem)_and_(max-width:52rem)]:hidden [@container_piece_(max-height:16rem)_and_(max-width:16rem)]:hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden">
+        <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:176px)_and_(max-width:832px)]:hidden [@container_piece_(max-height:256px)_and_(max-width:256px)]:hidden">
           Sermon timer
         </h2>
         <TargetPicker minutes={minutes} />
@@ -147,16 +147,16 @@ export function TimerPiece() {
       <div className="flex shrink-0 flex-wrap items-baseline gap-x-2">
         <span
           data-part="digits"
-          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl [@container_piece_(max-height:11rem)_and_(10rem<width<=15rem)]:group-data-hours/timer:text-2xl [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:group-data-hours/timer:text-xl piece-tiny:[@container_piece_(max-width:10rem)]:text-2xl"
+          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[288px]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl [@container_piece_(max-height:176px)_and_(160px<width<=240px)]:group-data-hours/timer:text-2xl [@container_piece_(max-height:176px)_and_(max-width:160px)]:group-data-hours/timer:text-xl piece-tiny:[@container_piece_(max-width:160px)]:text-2xl"
         >
           0:00
         </span>
-        <span className="text-sm text-text-3 [@container_piece_(max-height:11rem)_and_(max-width:32rem)]:hidden">
+        <span className="text-sm text-text-3 [@container_piece_(max-height:176px)_and_(max-width:512px)]:hidden">
           of {clockText(minutes * 60_000)}
         </span>
       </div>
 
-      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:11rem)_and_(max-width:32rem)]:hidden">
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:176px)_and_(max-width:512px)]:hidden">
         {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
             property, which multiplies with the transform the paint sets. */}
         <div
@@ -167,11 +167,11 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(11rem<height<=16rem)]:hidden [@container_piece_(max-height:11rem)_and_(max-width:44rem)]:hidden"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(176px<height<=256px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:704px)]:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 
-      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:8rem)_and_(max-width:15rem)]:gap-1">
+      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:128px)_and_(max-width:240px)]:gap-1">
         {running ? (
           <Button
             data-part="run"

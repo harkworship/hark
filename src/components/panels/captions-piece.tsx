@@ -94,8 +94,8 @@ export function CaptionsPiece() {
       className={cn(
         PIECE_SHELL,
         "gap-1 px-6 piece-strip:items-center piece-strip:py-0",
-        // Under 19rem the words get no room beside the status, so it goes on top.
-        "[@container_piece_(max-width:19rem)]:flex-col [@container_piece_(max-width:19rem)]:items-stretch [@container_piece_(max-width:19rem)]:justify-center [@container_piece_(max-width:19rem)]:gap-0.5 [@container_piece_(max-width:19rem)]:px-4",
+        // Under 304px the words get no room beside the status, so it goes on top.
+        "[@container_piece_(max-width:304px)]:flex-col [@container_piece_(max-width:304px)]:items-stretch [@container_piece_(max-width:304px)]:justify-center [@container_piece_(max-width:304px)]:gap-0.5 [@container_piece_(max-width:304px)]:px-4",
       )}
     >
       <span
@@ -120,7 +120,7 @@ export function CaptionsPiece() {
           className={cn(
             "text-left text-base leading-normal tracking-normal",
             quiet
-              ? "text-text-2 piece-strip:line-clamp-2 [@container_piece_(max-width:19rem)]:text-sm [@container_piece_(max-width:19rem)]:leading-tight"
+              ? "text-text-2 piece-strip:line-clamp-2 [@container_piece_(max-width:304px)]:text-sm [@container_piece_(max-width:304px)]:leading-tight"
               : "text-text piece-strip:overflow-hidden piece-strip:text-ellipsis piece-strip:whitespace-nowrap",
           )}
         >

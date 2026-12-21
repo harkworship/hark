@@ -14,29 +14,29 @@ import { cn } from "@/lib/utils"
  * monitor and keeps the controls.
  */
 export const MONITOR_CONTENT =
-  "flex min-h-0 flex-1 flex-col justify-between gap-2 piece-strip:min-w-0 piece-strip:flex-row piece-strip:items-center piece-strip:justify-start piece-strip:gap-4 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:min-w-10 piece-tiny:flex! [&>[data-slot=monitor]]:piece-mini:hidden [&>[data-slot=monitor]]:piece-tiny:hidden [&>[data-slot=monitor]]:[@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden"
+  "flex min-h-0 flex-1 flex-col justify-between gap-2 piece-strip:min-w-0 piece-strip:flex-row piece-strip:items-center piece-strip:justify-start piece-strip:gap-4 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:176px)_and_(max-width:160px)]:min-w-10 piece-tiny:flex! [&>[data-slot=monitor]]:piece-mini:hidden [&>[data-slot=monitor]]:piece-tiny:hidden [&>[data-slot=monitor]]:[@container_piece_(max-height:176px)_and_(max-width:160px)]:hidden"
 
 /**
  * The control row under a monitor: 40 tall, 8 between controls. It is a
  * container so its labels can step aside in a narrow piece.
  */
 export const MONITOR_CONTROLS =
-  "@container/controls flex h-10 shrink-0 items-center gap-2 piece-strip:min-w-20 piece-strip:flex-1 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:min-w-10"
+  "@container/controls flex h-10 shrink-0 items-center gap-2 piece-strip:min-w-20 piece-strip:flex-1 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:176px)_and_(max-width:160px)]:min-w-10"
 
 /**
- * The header over a monitor. In the smallest strip, under 6.5rem tall and one
+ * The header over a monitor. In the smallest strip, under 104px tall and one
  * side column wide, More goes so the title and the one control fit. A wider
  * or taller piece brings it back.
  */
 export const MONITOR_HEADER =
-  "piece-mini:piece-tiny:[&_[data-piece-more]]:hidden [@container_piece_(max-height:6.5rem)_and_(max-width:10rem)]:[&_[data-slot=panel-title]]:text-base"
+  "piece-mini:piece-tiny:[&_[data-piece-more]]:hidden [@container_piece_(max-height:104px)_and_(max-width:160px)]:[&_[data-slot=panel-title]]:text-base"
 
 /**
  * The Preview or On screen piece. In a slim band the header goes on top. One
  * side column wide and short, the title steps down a size and sits closer to
  * its control, so it can be read.
  */
-export const MONITOR_SHELL = `${PIECE_SHELL} ${BAND_SLIM_COLUMN} [@container_piece_(max-height:6.5rem)_and_(max-width:10rem)]:gap-2`
+export const MONITOR_SHELL = `${PIECE_SHELL} ${BAND_SLIM_COLUMN} [@container_piece_(max-height:104px)_and_(max-width:160px)]:gap-2`
 
 /** Circle button Dark MD: control/dark with its 1px dark edge. */
 export const CIRCLE_DARK = "border-control-edge"

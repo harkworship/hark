@@ -152,14 +152,14 @@ function HeardRow({
         aria-label={reference}
         aria-description={`${how}. Shift F10 opens its menu.`}
         tabIndex={0}
-        className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(3.5rem<height<=4.5rem)]:py-0.5"
+        className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
         onDoubleClick={onShow}
       >
         {/* One side column wide, Show goes under the reference so the
             reference keeps the width. A strip has no height for that. */}
         <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
           <span
-            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[10rem]/heard-card:text-base"
+            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[160px]/heard-card:text-base"
             title={`${reference} · ${how}`}
           >
             {reference}
@@ -169,24 +169,24 @@ function HeardRow({
           {state === "on-air" ? (
             <Badge
               variant="live"
-              className="@max-[10rem]/heard-card:size-2.5 @max-[10rem]/heard-card:p-0"
+              className="@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0"
             >
-              <span className="@max-[10rem]/heard-card:sr-only">On air</span>
+              <span className="@max-[160px]/heard-card:sr-only">On air</span>
             </Badge>
           ) : state === "shown" ? (
-            <Badge variant="outline" className="@max-[10rem]/heard-card:hidden">
+            <Badge variant="outline" className="@max-[160px]/heard-card:hidden">
               Shown
             </Badge>
           ) : (
             // In a narrow card Show becomes a circle, so the reference keeps the room.
             <Button
               variant="secondary"
-              className="@max-[11rem]/heard-card:size-10 @max-[11rem]/heard-card:px-0!"
+              className="@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0!"
               onClick={onShow}
               aria-label={`Show ${reference}`}
             >
               <ArrowUpRightIcon />
-              <span className="@max-[11rem]/heard-card:sr-only">Show</span>
+              <span className="@max-[176px]/heard-card:sr-only">Show</span>
             </Button>
           )}
         </div>
@@ -366,13 +366,13 @@ export function DetectionsPanel() {
   const { listRef, below, seeMore } = useRowsBelow()
 
   return (
-    // A strip under 4.5rem tall trims its padding so a card's 44px row fits.
+    // A strip under 72px tall trims its padding so a card's 44px row fits.
     <div
       data-slot="detections-panel"
       className={cn(
         PIECE_SHELL,
         BAND_SLIM_COLUMN,
-        "h-full [@container_piece_(max-height:4.5rem)]:py-1.5",
+        "h-full [@container_piece_(max-height:72px)]:py-1.5",
       )}
     >
       <PanelHeader

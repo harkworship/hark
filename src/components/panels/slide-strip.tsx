@@ -638,10 +638,10 @@ function Half({
       )}
     >
       {/* In a strip the name comes first. A strip two side columns wide or
-          less, or a half under 16rem, gives it all the room the list leaves. */}
+          less, or a half under 256px, gives it all the room the list leaves. */}
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[60%] piece-strip:@max-[16rem]/half:max-w-none piece-strip:@max-[16rem]/half:min-w-0 piece-strip:@max-[16rem]/half:flex-1 [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:max-w-none [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:min-w-0 [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:flex-1"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[60%] piece-strip:@max-[256px]/half:max-w-none piece-strip:@max-[256px]/half:min-w-0 piece-strip:@max-[256px]/half:flex-1 [@container_piece_(max-height:176px)_and_(max-width:240px)]:max-w-none [@container_piece_(max-height:176px)_and_(max-width:240px)]:min-w-0 [@container_piece_(max-height:176px)_and_(max-width:240px)]:flex-1"
       >
         <span
           aria-hidden
@@ -658,7 +658,7 @@ function Half({
         </h3>
         <span
           data-slot="slide-place"
-          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[22rem]/half:hidden piece-strip:@max-[40rem]/half:hidden"
+          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-strip:@max-[640px]/half:hidden"
         >
           {place}
         </span>
@@ -666,7 +666,7 @@ function Half({
         {status && (
           <span
             data-slot="slide-status"
-            className="min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[34rem]/half:hidden"
+            className="min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[544px]/half:hidden"
           >
             {status}
           </span>
@@ -674,7 +674,7 @@ function Half({
         {view.kind === "list" && (
           <span
             data-slot="slide-keys"
-            className="flex shrink-0 items-center gap-1 @max-[16rem]/half:hidden piece-strip:@max-[28rem]/half:hidden"
+            className="flex shrink-0 items-center gap-1 @max-[256px]/half:hidden piece-strip:@max-[448px]/half:hidden"
           >
             <KeyChip side={side} label={formatBinding(bindings[steps.back])} back />
             <KeyChip side={side} label={formatBinding(bindings[steps.on])} />
@@ -763,9 +763,9 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
   return (
-    // A strip two side columns wide or less, or a strip half under 16rem,
+    // A strip two side columns wide or less, or a strip half under 256px,
     // keeps the name over the list.
-    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-strip:@max-[16rem]/half:hidden piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:hidden">
+    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-strip:@max-[256px]/half:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
       <ul
         ref={listRef}
         role="list"
@@ -900,7 +900,7 @@ const PartRow = memo(function PartRow({
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
     // A narrow piece drops the picture and lets the title wrap, so the words
-    // keep the room. A strip 24rem wide or less drops the picture too. Narrow
+    // keep the room. A strip 384px wide or less drops the picture too. Narrow
     // and strip height, the title alone is left. One side column wide, it
     // loses the dot and steps down a size. The detail needs a band's height,
     // and there it keeps to two lines.
@@ -913,14 +913,14 @@ function Alone({ title, detail }: { title: string; detail: string }) {
         <div className="flex min-h-8 shrink-0 items-center gap-2 piece-narrow:items-start">
           <span
             aria-hidden
-            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-width:10rem)]:hidden"
+            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-width:160px)]:hidden"
           />
-          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:10rem)]:text-base">
+          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:160px)]:text-base">
             {title}
           </h3>
           <SlidesMore />
         </div>
-        <p className="text-sm leading-[1.4] text-text-3 piece-band:line-clamp-2 piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:6.5rem)]:hidden">
+        <p className="text-sm leading-[1.4] text-text-3 piece-band:line-clamp-2 piece-tiny:hidden [@container_piece_(max-height:104px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
           {detail}
         </p>
       </div>

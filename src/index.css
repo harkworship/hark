@@ -237,11 +237,16 @@
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
-/* A desk piece at strip height: two rows anywhere on a window up to about
+/* Piece and room sizes are in px, never rem. On Linux, WebKitGTK zooms the page
+   by the desktop's text scaling (0.91 on a common setup) and then scales rem in
+   a container query by it too, while the container is still measured in CSS px.
+   A 78px card fails "under 5rem" there. px matches on every platform.
+
+   A desk piece at strip height: two rows anywhere on a window up to about
    1440x900 (52 to 176 px). A header over the content leaves the content no
    room, so it lays out in a row. */
 @custom-variant piece-strip {
-  @container piece (max-height: 11rem) {
+  @container piece (max-height: 176px) {
     @slot;
   }
 }
@@ -249,40 +254,40 @@
 /* The taller strip, such as the middle band. Search sits there on the default
    desk and keeps its header over the field. After piece-strip, so it wins. */
 @custom-variant piece-band {
-  @container piece (6.5rem < height <= 11rem) {
+  @container piece (104px < height <= 176px) {
     @slot;
   }
 }
 
 /* A desk piece two side columns wide or less. */
 @custom-variant piece-narrow {
-  @container piece (max-width: 15rem) {
+  @container piece (max-width: 240px) {
     @slot;
   }
 }
-/* A strip 24rem wide or less: too narrow for a header beside the content. */
+/* A strip 384px wide or less: too narrow for a header beside the content. */
 @custom-variant piece-slim {
-  @container piece (max-height: 11rem) and (max-width: 24rem) {
+  @container piece (max-height: 176px) and (max-width: 384px) {
     @slot;
   }
 }
-/* A slim strip in the top band (under 6.5rem tall): one row and little else. */
+/* A slim strip in the top band (under 104px tall): one row and little else. */
 @custom-variant piece-mini {
-  @container piece (max-height: 6.5rem) and (max-width: 24rem) {
+  @container piece (max-height: 104px) and (max-width: 384px) {
     @slot;
   }
 }
-/* A small square, two side columns wide and up to 8rem tall: room for a
+/* A small square, two side columns wide and up to 128px tall: room for a
    header and little else. */
 @custom-variant piece-tiny {
-  @container piece (max-height: 8rem) and (max-width: 15rem) {
+  @container piece (max-height: 128px) and (max-width: 240px) {
     @slot;
   }
 }
 /* Two bottom rows on a 600 px tall window (52 px): room for one 40 px control
    and little padding. Last, so its padding wins. */
 @custom-variant piece-thin {
-  @container piece (max-height: 3.5rem) {
+  @container piece (max-height: 56px) {
     @slot;
   }
 }
@@ -290,21 +295,21 @@
 /* An empty state's room (a monitor, or the transcript before it has words)
    too short for an icon and a line of detail. Only the title fits. */
 @custom-variant room-short {
-  @container room (max-height: 6.5rem) {
+  @container room (max-height: 104px) {
     @slot;
   }
 }
 
 /* A room too short for a 64px object beside three lines of detail. */
 @custom-variant room-tight {
-  @container room (max-height: 9rem) {
+  @container room (max-height: 144px) {
     @slot;
   }
 }
 
 /* A room too short to stack a 64px object over the title and detail, so they sit side by side. */
 @custom-variant room-low {
-  @container room (max-height: 11rem) {
+  @container room (max-height: 176px) {
     @slot;
   }
 }
@@ -704,7 +709,7 @@
 [data-slot="slide-strip"][data-more-after] {
   --fade-after: 4rem;
 }
-@container slides (min-height: 19rem) {
+@container slides (min-height: 304px) {
   [data-slot="slide-strip"] {
     mask-image: linear-gradient(
       to bottom,

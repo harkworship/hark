@@ -509,7 +509,7 @@ describe.each([
     const card = host.querySelector("[data-slot=summary-piece]")!
     const body = card.querySelector("[data-part=body]")!
     const list = body.querySelector("[data-part=points]")!
-    const short = "[@container(height<20rem)]:"
+    const short = "[@container(height<320px)]:"
     expect(card.className).toContain("[container-type:size]")
     expect(card.className).toContain("overflow-hidden")
     expect(body.parentElement).toBe(card)

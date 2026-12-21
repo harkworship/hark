@@ -379,13 +379,13 @@ export function SchedulePanel() {
               title="Nothing planned yet"
               detail="Add scripture, songs and slides in the order you will use them."
             >
-              {/* Beside the header in a strip under 19rem wide, only the plus fits. */}
+              {/* Beside the header in a strip under 304px wide, only the plus fits. */}
               <Button
                 onClick={() => search.openFinder()}
-                className="[@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:aspect-square [@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:px-0"
+                className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0"
               >
                 <PlusIcon />
-                <span className="[@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:sr-only">
+                <span className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:sr-only">
                   Add item
                 </span>
               </Button>

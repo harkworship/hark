@@ -73,7 +73,7 @@ export function EmptyState({
         !side && (compact ? "gap-1.5 p-3 short:p-2" : "gap-2 p-4"),
         side && "p-3 short:p-2",
         // A side column already has the piece's padding and needs every pixel.
-        !side && "[@container_piece_(max-width:10rem)]:px-0",
+        !side && "[@container_piece_(max-width:160px)]:px-0",
         besideWhenLow && "room-low:flex-row room-low:gap-4 room-low:text-left",
         // A piece at strip height has one line: no object, the words and any
         // action in a row.
@@ -95,7 +95,7 @@ export function EmptyState({
           // they need more height before it fits.
           !compact &&
             !side &&
-            "[@container_piece_(max-height:16rem)]:hidden [@container_piece_(max-height:22rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:32rem)_and_(max-width:10rem)]:hidden",
+            "[@container_piece_(max-height:256px)]:hidden [@container_piece_(max-height:352px)_and_(max-width:240px)]:hidden [@container_piece_(max-height:512px)_and_(max-width:160px)]:hidden",
         )}
       />
       <div
@@ -109,9 +109,9 @@ export function EmptyState({
         <p
           className={cn(
             "font-display leading-tight font-semibold text-text piece-strip:min-w-0 piece-strip:truncate",
-            // A strip under 26rem wide keeps the action and drops the title,
+            // A strip under 416px wide keeps the action and drops the title,
             // which would only fit a letter or two beside it.
-            children && "[@container_piece_(max-height:11rem)_and_(max-width:26rem)]:hidden",
+            children && "[@container_piece_(max-height:176px)_and_(max-width:416px)]:hidden",
             compact ? "text-base" : "text-lg",
           )}
         >
@@ -120,13 +120,13 @@ export function EmptyState({
         <p
           className={cn(
             "max-w-72 text-compact leading-snug text-text-2 piece-strip:max-w-none piece-strip:min-w-0 piece-strip:truncate room-short:hidden",
-            // A strip under 40rem wide, or a full empty state under 12rem tall
-            // (20rem when narrow, where the detail wraps to four lines), has no
+            // A strip under 640px wide, or a full empty state under 192px tall
+            // (320px when narrow, where the detail wraps to four lines), has no
             // room for the detail, so it goes rather than push the action out.
-            "[@container_piece_(max-height:11rem)_and_(max-width:40rem)]:hidden",
+            "[@container_piece_(max-height:176px)_and_(max-width:640px)]:hidden",
             !compact &&
               !side &&
-              "[@container_piece_(max-height:12rem)]:hidden [@container_piece_(max-height:20rem)_and_(max-width:15rem)]:hidden",
+              "[@container_piece_(max-height:192px)]:hidden [@container_piece_(max-height:320px)_and_(max-width:240px)]:hidden",
           )}
         >
           {detail}
@@ -136,7 +136,7 @@ export function EmptyState({
             className={cn(
               "mt-2 flex flex-col gap-2 piece-strip:mt-0 piece-strip:shrink-0",
               // In a side column an action keeps its words and drops its icon.
-              "[@container_piece_(max-width:10rem)]:[&_button]:px-4! [@container_piece_(max-width:10rem)]:[&_button>svg]:hidden",
+              "[@container_piece_(max-width:160px)]:[&_button]:px-4! [@container_piece_(max-width:160px)]:[&_button>svg]:hidden",
               !side && "items-center",
             )}
           >

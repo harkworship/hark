@@ -72,26 +72,26 @@ export function SearchPiece() {
         }
       />
       {/* A tiny band keeps the field under the title. A small square keeps it
-          as a round button, and under 10rem wide there is no room for that
+          as a round button, and under 160px wide there is no room for that
           beside the title, so it goes and More still opens the finder. */}
       <button
         type="button"
         data-slot="search-field"
         onClick={() => search.openFinder()}
-        className="@container/field flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:11rem)_and_(min-width:10rem)]:flex!"
+        className="@container/field flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:176px)_and_(min-width:160px)]:flex!"
       >
         <SearchIcon aria-hidden className="size-5 shrink-0 text-text" />
         <span className="min-w-0 flex-1 truncate piece-mini:piece-tiny:sr-only">
           Search verses, hymns, media
         </span>
-        <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold @max-[13rem]/field:hidden piece-tiny:hidden">
+        <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold @max-[208px]/field:hidden piece-tiny:hidden">
           {findKey}
         </kbd>
       </button>
       {/* Mounted only while the window is shut, so one library at a time
           drives the shared song search. */}
       {!browsing && (
-        <LibraryView className="-mx-4 -mb-4 hidden border-t border-hairline [@container_search-piece_(min-height:16rem)]:flex" />
+        <LibraryView className="-mx-4 -mb-4 hidden border-t border-hairline [@container_search-piece_(min-height:256px)]:flex" />
       )}
     </div>
   )

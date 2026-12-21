@@ -15,7 +15,7 @@ const PIECE_SHELL =
 
 /**
  * For a piece whose content wants a row of its own: in a slim strip of the
- * middle band (121 tall, 24rem wide or less) the header goes back on top and
+ * middle band (121 tall, 384px wide or less) the header goes back on top and
  * the content sits under it, since there is no width to put it beside.
  */
 const BAND_SLIM_COLUMN =

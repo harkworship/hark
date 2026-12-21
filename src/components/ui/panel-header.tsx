@@ -79,12 +79,12 @@ function PieceMore({ title, children }: { title: string; children: React.ReactNo
 }
 
 /**
- * For a piece header in a short slim strip (under 6.5rem tall, 15 to 24rem
+ * For a piece header in a short slim strip (under 104px tall, 240 to 384px
  * wide): the title gives its width to the content beside it and stays for
  * screen readers. Narrower, a tiny piece keeps only its header, so the title
  * stays.
  */
 const TITLE_GIVES_WAY =
-  "[@container_piece_(max-height:6.5rem)_and_(15rem<width<=24rem)]:[&_[data-slot=panel-title]]:sr-only"
+  "[@container_piece_(max-height:104px)_and_(240px<width<=384px)]:[&_[data-slot=panel-title]]:sr-only"
 
 export { PanelHeader, PieceMore, TITLE_GIVES_WAY }
