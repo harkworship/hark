@@ -2502,6 +2502,7 @@ pub(crate) fn points_back(before: &str, after: &str, called: bool) -> bool {
     let own = parser::order_after_comma(before);
     past_talk(own.as_deref().unwrap_or(before), after, called)
         || parser::negated(before)
+        || parser::told_to_others(before)
         || parser::leaves_for_now(before, after)
         || if called {
             // A verse can also be asked about, loved, or somebody else's to read.
@@ -6588,6 +6589,54 @@ mod tests {
             "As a child I memorized John 3:16",
         ] {
             assert!(only_cards(&[said]), "{said}");
+        }
+    }
+
+    #[test]
+    fn an_order_given_to_somebody_else_is_a_card() {
+        for said in [
+            &["I told him to read Proverbs 31."][..],
+            &["I told him to read John 3:16."],
+            &["I told him", "to read Proverbs 31."],
+            &["I told him to read", "Proverbs 31."],
+            &["She asked me to read Psalm 91."],
+            &["He told us to read Proverbs 31."],
+            &["The doctor told her to read Psalm 91."],
+            &["My pastor told me to read Psalm 91."],
+            &["I always tell young men to read Proverbs 5."],
+            &["I told my son, read Proverbs 31."],
+            &["Then he said to them, turn to John 3:16."],
+            &["The Lord said read Isaiah 40."],
+            &["My mother made me read Psalm 119."],
+            &["I had to read Leviticus 11."],
+            &["I love to read Psalm 91."],
+            &["Some people read Psalm 91."],
+            &["You should read Proverbs 31."],
+            &["Go home and read Proverbs 31."],
+        ] {
+            assert!(only_cards(said), "{said:?}: {:?}", heard(said));
+        }
+        for said in [
+            "I want you to read Proverbs 31.",
+            "I'm asking you to turn to Psalm 23.",
+            "I told you to turn to Romans 8.",
+            "The pastor asked us to turn to Psalm 23.",
+            "I've been asked to read Psalm 23.",
+            "I've asked Sister Ama to read Psalm 23.",
+            "I will ask Elder Mensah to read Psalm 23.",
+            "I asked everyone to open to Romans 8.",
+            "I'd like to read Psalm 23.",
+            "We should read Psalm 23.",
+            "Tell your neighbour to turn to John 3:16.",
+            "As I told you, turn to John 3:16.",
+            "I told him to wait. Turn to Proverbs 31.",
+            "I told him to wait, turn to Proverbs 31.",
+            "I told him no, so let us read Proverbs 31.",
+            "I made a mistake, turn to John 3:16.",
+            "I made a mistake go to John 3:16.",
+            "God made me glad, turn to Psalm 23.",
+        ] {
+            assert!(best(&[said]) >= 0.8, "{said}: {:?}", heard(&[said]));
         }
     }
 
