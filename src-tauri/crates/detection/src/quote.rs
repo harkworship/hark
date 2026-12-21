@@ -106,18 +106,14 @@ const MAX_LEAD_TAIL: usize = 6;
 /// there is none or the quote after it is too short to search.
 pub fn after_lead_in(text: &str) -> Option<&str> {
     let words: Vec<(usize, &str)> = word_spans(text).collect();
-    let mut cut = None;
-    for (i, &(_, verb)) in words.iter().enumerate() {
-        if !is_reporting(verb) {
-            continue;
-        }
-        if let Some(at) = lead_in_end(&words, i) {
-            cut = Some(at);
-        }
-    }
-    let rest = text[cut?..].trim_start_matches(|c: char| c.is_whitespace() || ",:;".contains(c));
-    let rest = drop_address(rest);
-    (hark_bible::significant_word_count(rest) >= 2).then_some(rest)
+    // From the last lead-in back, so one inside the quote itself ("which told
+    // me all things that ever I did") that leaves too little falls back.
+    (0..words.len()).rev().filter(|&i| is_reporting(words[i].1)).find_map(|i| {
+        let at = lead_in_end(&words, i)?;
+        let rest = text[at..].trim_start_matches(|c: char| c.is_whitespace() || ",:;".contains(c));
+        let rest = drop_address(rest);
+        (hark_bible::significant_word_count(rest) >= 2).then_some(rest)
+    })
 }
 
 /// Who a verb is said to. Only after one of these does a capital start the
@@ -423,6 +419,7 @@ mod tests {
             ("My pastor reminded us that God opposes the proud.", "God opposes the proud."),
             ("When the stones flew, Stephen cried out, Lord, lay not this sin to their charge.", "Lord, lay not this sin to their charge."),
             ("She begged him: have mercy on me, O Lord.", "have mercy on me, O Lord."),
+            ("The woman ran into the town calling, Come, see a man, which told me all things that ever I did.", "Come, see a man, which told me all things that ever I did."),
         ];
         for (input, want) in cases {
             assert_eq!(after_lead_in(input), Some(want), "{input}");
