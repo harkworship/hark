@@ -2959,6 +2959,13 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     let low = lowered(before);
     let clause = clause(&low);
     let words = clause_words(clause);
+    // "He enjoys singing hymn 15".
+    if words.windows(2).any(|pair| {
+        matches!(pair[0], "likes" | "loves" | "enjoys" | "enjoyed" | "prefers")
+            && matches!(pair[1], "singing" | "reading")
+    }) {
+        return true;
+    }
     let Some(call) = words.iter().rposition(|word| CALL_VERBS.contains(word)) else {
         return false;
     };
@@ -2974,6 +2981,13 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     }
     if let Some([.., "like" | "love" | "enjoy" | "prefer"]) = to {
         return !would(lead.len() - 2);
+    }
+    // "She likes to read" and "We always sing" are habits. "Let us always read" is an order.
+    if let Some([.., "likes" | "loves" | "enjoys" | "prefers"]) = to {
+        return true;
+    }
+    if let [.., who, "always" | "often" | "usually" | "sometimes"] = lead {
+        return matches!(*who, "i" | "we" | "they" | "he" | "she" | "people");
     }
     if let [.., who, "said" | "says"] = to.unwrap_or(lead) {
         return OTHERS.contains(who);
