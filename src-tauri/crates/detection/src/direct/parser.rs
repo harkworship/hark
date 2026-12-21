@@ -333,8 +333,8 @@ pub(super) enum Address {
         at_end: bool,
         /// A comma or full stop came straight after the number: "Ezekiel 37, the valley".
         paused: bool,
-        /// The words after the number talk about the chapter: "Job 38 is where God answers".
-        talk: bool,
+        /// How plainly the words after the number talk about the chapter.
+        talk: Talk,
     },
     Verse {
         chapter: Option<i32>,
@@ -342,6 +342,17 @@ pub(super) enum Address {
         end: Option<i32>,
         also: Also,
     },
+}
+
+/// How plainly the words after a chapter number talk about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Talk {
+    /// Nothing says so, or they count something: "Ruth 2 cars are blocking".
+    No,
+    /// They could be about a person too: "John 3 about the parking", "Mark 3 Sarah wants".
+    Loose,
+    /// A verb and its object: "Job 38 is where God answers", "Acts 2 shows us".
+    Clear,
 }
 
 /// The verses named after the first, in the order said: "verses 3, 5 and 9" or "3:23 and
@@ -1873,7 +1884,7 @@ fn corrected(
                         awaiting_verse: false,
                         at_end: true,
                         paused: true,
-                        talk: false,
+                        talk: Talk::No,
                     },
                 };
             }
@@ -3982,7 +3993,7 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
                 awaiting_verse: true,
                 at_end: true,
                 paused: true,
-                talk: false,
+                talk: Talk::No,
             },
             after_marker,
         ));
@@ -4050,10 +4061,10 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
 }
 
 /// Words after a chapter number that talk about the chapter rather than count something:
-/// "Job 38 is where God answers", "Acts 2 shows us", "Romans 12 about our bodies",
-/// "John 17 Jesus prays" and "Matthew 6 we go read". "Ruth 2 cars are blocking" and
-/// "Job 1 for the ushers" are not.
-fn chapter_talk(rest: &[Token<'_>]) -> bool {
+/// "Job 38 is where God answers", "Acts 2 shows us" and "Matthew 6 we go read" plainly,
+/// "Romans 12 about our bodies" and "John 17 Jesus prays" loosely. "Ruth 2 cars are
+/// blocking" and "Job 1 for the ushers" are not talk.
+fn chapter_talk(rest: &[Token<'_>]) -> Talk {
     let word = |at: usize| match rest.get(at).map(|token| token.kind) {
         Some(Kind::Word(word)) => Some(word),
         _ => None,
@@ -4071,18 +4082,36 @@ fn chapter_talk(rest: &[Token<'_>]) -> bool {
         ])
     };
     let Some(first) = word(0) else {
-        return false;
+        return Talk::No;
     };
-    // A known verb may go on with "with": "Job 1 opens with a scene". "Ruth 2 cars with" can't.
-    let known = among(first, &["is", "was", "has", "had"])
-        || NOT_PLURALS.iter().any(|verb| first.eq_ignore_ascii_case(verb));
-    among(first, &["about", "where", "which", "we", "he", "she", "they"])
-        || verb(first) && word(1).is_some_and(object)
+    // A known verb may go on with "with", and one that tells with "of": "Job 1 opens with a
+    // scene", "Acts 9 tells of Saul". "Ruth 2 cars with" and "Mark 4 is of no use" can't.
+    let tells = NOT_PLURALS.iter().any(|verb| first.eq_ignore_ascii_case(verb));
+    let known = tells || among(first, &["is", "was", "has", "had"]);
+    // "we go read", "we see": someone reading the chapter, where "Mark 2 we said" is not.
+    let reading = |at: usize| {
+        word(at).is_some_and(|word| {
+            among(word, &["read", "see", "learn", "find", "hear", "study", "look", "meet"])
+        })
+    };
+    // "we go read", "we will see", "we dey read" (Ghana).
+    let going = word(1).is_some_and(|go| among(go, &["go", "will", "can", "shall", "dey"]));
+    let reader = among(first, &["we", "you", "i", "he", "she", "they"]);
+    if verb(first) && word(1).is_some_and(object)
         || known && word(1).is_some_and(|next| next.eq_ignore_ascii_case("with"))
-        // "John 17 Jesus prays": a new subject and its verb.
-        || first.starts_with(char::is_uppercase)
-            && first != "I"
-            && word(1).is_some_and(|next| next.starts_with(char::is_lowercase) && verb(next))
+        || tells && word(1).is_some_and(|next| next.eq_ignore_ascii_case("of"))
+        || reader && (reading(1) || going && reading(2))
+    {
+        return Talk::Clear;
+    }
+    let subject = first.starts_with(char::is_uppercase)
+        && first != "I"
+        && word(1).is_some_and(|next| next.starts_with(char::is_lowercase) && verb(next));
+    if among(first, &["about", "where", "which"]) || subject {
+        Talk::Loose
+    } else {
+        Talk::No
+    }
 }
 
 /// Words that may close a reference as a full stop would: "together", "with me", "please".

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::automaton::{BookMatch, BookMatcher};
 use super::books::{BOOKS, FAMILY_NAMES};
 use super::parser::{
-    self, Address, Also, Between, Carry, Kind, Token, HOLD_LATE, HOLD_WINDOW,
+    self, Address, Also, Between, Carry, Kind, Talk, Token, HOLD_LATE, HOLD_WINDOW,
 };
 use super::verse_limits::verse_limit;
 use crate::types::{Detection, DetectionSource, VerseRef};
@@ -1486,7 +1486,7 @@ impl DirectDetector {
                 awaiting_verse: false,
                 at_end: true,
                 paused: true,
-                talk: false,
+                talk: Talk::No,
             },
             (Some(Address::Chapter { number, .. }), None) if said_verse.is_some() => {
                 Address::Verse {
@@ -1571,11 +1571,28 @@ impl DirectDetector {
                 });
                 let ordered = reading_order(&before);
                 let asked = whole || at_end && (alone || called || ordered);
+                // With nothing asking for it, a word or a name needs its capital ("our job 1
+                // is the children" is not Job), and "Song 5" is a song.
+                let as_book = !named
+                    || mention.starts_with(char::is_uppercase)
+                        && !(book.number == 22 && mention.eq_ignore_ascii_case("song"));
                 // "Job 38 is where God answers" talks about the chapter, so it's at most a card.
-                let talked = talk && !abbreviated;
+                // Loose talk after a word or a name needs "in" before it: "In John 17 Jesus
+                // prays" but not "Mark 3 Sarah wants to know".
+                let framed = before.trim_end().rsplit(' ').next().is_some_and(|word| {
+                    word.eq_ignore_ascii_case("in")
+                });
+                let talked = !abbreviated
+                    && as_book
+                    && match talk {
+                        Talk::No => false,
+                        Talk::Loose => framed || !named,
+                        Talk::Clear => true,
+                    };
                 // "Revelation 21." said as the whole fragment points at the chapter. A name
                 // ("Daniel 2.") gets a card, and "Mark, 10." with its comma stays quiet.
                 let bare = alone
+                    && as_book
                     && last
                     && paused
                     && !abbreviated
@@ -1851,7 +1868,7 @@ impl DirectDetector {
                     },
                     now,
                 );
-                let placed = (at_end || paused || talk) && !awaiting_verse;
+                let placed = (at_end || paused || talk != Talk::No) && !awaiting_verse;
                 if let Some(confidence) = offer_chapter.filter(|_| placed) {
                     let chapter = reference(book, number, 1, None);
                     let found = detection(chapter, confidence, text.to_owned(), true);
@@ -4458,6 +4475,9 @@ mod tests {
             ("Think about what Paul says in Romans 12 about our bodies.", "Romans 12:1"),
             ("Na Matthew 6 we go read now.", "Matthew 6:1"),
             ("Daniel 3 is the story of the furnace.", "Daniel 3:1"),
+            ("Na Luke 15 we dey read today.", "Luke 15:1"),
+            ("In Mark 4 we see the sower.", "Mark 4:1"),
+            ("James 5 speaks of patience.", "James 5:1"),
         ] {
             assert_eq!(heard(&[said])[0], [(chapter.to_owned(), GUESS)], "{said}");
         }
@@ -4474,6 +4494,14 @@ mod tests {
             "John 3 of you need to stay behind.",
             "James 6 feet tall, he can reach the light.",
             "Daniel 2 boxes are in the hall.",
+            // A person, a job or a song, not a chapter.
+            "Song 5 is the one we sing next.",
+            "Our job 1 is the children.",
+            "Mark 2 we said last week was full.",
+            "James 1 he called yesterday.",
+            "John 3 about the parking.",
+            "Mark 3 Sarah wants to know.",
+            "Mark 4 is of no use to us.",
         ] {
             assert!(refs(&[said])[0].is_empty(), "{said}");
         }
@@ -4490,7 +4518,7 @@ mod tests {
         ] {
             assert_eq!(heard(&[said])[0], [(chapter.to_owned(), confidence)], "{said}");
         }
-        for said in ["Mark, 10.", "Number 6.", "Acts 4 people."] {
+        for said in ["Mark, 10.", "Number 6.", "Acts 4 people.", "Song 5.", "job 3."] {
             assert!(refs(&[said])[0].is_empty(), "{said}");
         }
     }
