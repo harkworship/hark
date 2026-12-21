@@ -89,6 +89,9 @@ const MUSIC: &[&str] = &[
     "minister", "voices", "singers", "accompanist", "accompanists", "trumpet", "trumpets", "brass",
     "strings", "guitar", "drummer", "drums",
 ];
+/// Music words a sermon also says about God: "We worship the Rock of Ages", "render praise to
+/// the King". With no other music talk they make a title a card, never sure.
+const SAID_OF_GOD: &[&str] = &["worship", "praise", "minister", "render"];
 /// Words a title can hold in capitals in any sentence, so they show nothing about casing.
 const PROPER: &[&str] = &[
     "i", "god", "jesus", "lord", "christ", "spirit", "father", "savior", "king", "holy", "zion",
@@ -128,9 +131,9 @@ fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let rest = &text[at..];
-        let start = at + rest.find(|ch: char| ch.is_ascii_alphanumeric())?;
+        let start = at + rest.find(char::is_alphanumeric)?;
         let len = text[start..]
-            .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '\'' || ch == '’'))
+            .find(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’'))
             .unwrap_or(text.len() - start);
         let word = text[start..start + len].trim_end_matches(['\'', '’']);
         at = start + len;
@@ -140,7 +143,7 @@ fn words(text: &str) -> impl Iterator<Item = Word<'_>> {
 
 /// A word as the index keys it: lowercase, one apostrophe, one spelling.
 fn key(word: &str) -> String {
-    let lower = word.to_ascii_lowercase().replace('’', "'");
+    let lower = word.to_lowercase().replace('’', "'");
     SPELLINGS.iter().find(|(uk, _)| *uk == lower).map_or(lower, |(_, us)| (*us).to_string())
 }
 
@@ -149,7 +152,7 @@ fn among(word: &str, list: &[&str]) -> bool {
 }
 
 fn capital(word: &str) -> bool {
-    word.starts_with(|ch: char| ch.is_ascii_uppercase())
+    word.starts_with(char::is_uppercase)
 }
 
 /// How the words of a run were cased, leaving out a first word that opens the sentence.
@@ -227,7 +230,9 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     if at == 0 && said_last {
         return None;
     }
-    let music = keys.iter().chain(&last).any(|w| among(w, MUSIC));
+    let music_words = || keys.iter().chain(&last).filter(|w| among(w, MUSIC));
+    let music = music_words().next().is_some();
+    let of_songs = music_words().any(|w| !among(w, SAID_OF_GOD));
     let starts_sentence = |w: &Word| {
         let lead = text[..w.start].trim_end();
         lead.is_empty() || lead.ends_with(['.', '!', '?'])
@@ -254,7 +259,7 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     let len = end - at;
     match casing(&all[at..end], opens_sentence) {
         Casing::Title { capitals } => {
-            if music && !goes_on && !asked && !owned {
+            if of_songs && !goes_on && !asked && !owned {
                 Some(true)
             } else {
                 (music || capitals >= 2 && len >= 3).then_some(false)
@@ -303,6 +308,15 @@ mod tests {
         assert_eq!(heard("Lift your voices with Bringing in the Sheaves.", ""), sure("Bringing in the Sheaves"));
         assert_eq!(heard("Our recessional is Lead On, O King Eternal.", ""), sure("Lead On, O King Eternal"));
         assert_eq!(heard("The organ carries Amazing Grace.", ""), sure("Amazing Grace"));
+    }
+
+    #[test]
+    fn music_words_said_of_god_make_only_a_card() {
+        assert_eq!(heard("We worship the Rock of Ages.", ""), card("Rock of Ages"));
+        assert_eq!(heard("Praise Him, the Rock of Ages.", ""), card("Rock of Ages"));
+        assert_eq!(heard("Rock of Ages.", "Let us worship."), card("Rock of Ages"));
+        // Song talk beside them still makes it sure.
+        assert_eq!(heard("The worship team sings Amazing Grace.", ""), sure("Amazing Grace"));
     }
 
     #[test]
@@ -372,6 +386,15 @@ mod tests {
     fn one_word_titles_are_left_out() {
         assert_eq!(heard("The choir sings Redeemed!", ""), vec![]);
         assert_eq!(index().len(), 10);
+    }
+
+    #[test]
+    fn letters_past_ascii_are_letters() {
+        // Twi writes "ɛ" and "ɔ": "Yɛ" and "Yɔ" are different words, and "Ɔdɔ" has a capital.
+        let index = TitleIndex::new(["Onyame Yɛ Ɔdɔ"]);
+        let got = heard_titles(&index, "The choir sings Onyame Yɛ Ɔdɔ.", "");
+        assert_eq!(got, vec![Heard { title: "Onyame Yɛ Ɔdɔ".into(), sure: true }]);
+        assert_eq!(heard_titles(&index, "The choir sings Onyame Yɔ Ɔdɔ.", ""), vec![]);
     }
 
     #[test]

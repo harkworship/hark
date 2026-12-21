@@ -267,6 +267,10 @@ impl SessionSpotter {
 
     /// The installed titles for `session`, read by the caller with no lock held.
     pub fn set_titles(&mut self, session: u64, titles: std::sync::Arc<hark_detection::songs::TitleIndex>) {
+        // A read for a session already over finished late, so it must not replace the new one.
+        if session < self.session {
+            return;
+        }
         if session == self.session {
             self.spotter.set_titles(titles.clone());
         }
@@ -1028,6 +1032,19 @@ mod tests {
             assert!(matches!(&found[..], [hark_detection::SongQuery::Title(t)] if t.cued && t.whole));
             // The next session reads them again, for a hymnal added in between.
             assert!(spotter.wants_titles(4));
+        }
+
+        /// A read that finishes after the next session started is dropped.
+        #[test]
+        fn titles_read_for_an_old_session_are_dropped() {
+            let index = |title: &str| std::sync::Arc::new(hark_detection::songs::TitleIndex::new([title]));
+            let mut spotter = SessionSpotter::new();
+            spotter.spot(4, "Good morning.");
+            spotter.set_titles(4, index("Bringing in the Sheaves"));
+            spotter.set_titles(3, index("Rock of Ages"));
+            assert!(!spotter.wants_titles(4));
+            let found = spotter.spot(4, "Lift your voices with Bringing in the Sheaves.");
+            assert!(matches!(&found[..], [hark_detection::SongQuery::Title(_)]), "{found:?}");
         }
 
         /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.

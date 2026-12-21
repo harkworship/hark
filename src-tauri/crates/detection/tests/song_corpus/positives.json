@@ -162,6 +162,7 @@
   {"name": "digits one at a time then an address", "category": "positive/number/digits", "fragments": ["Let us sing hymn number seven, two, one, everyone."], "expect": [{"after_fragment": 0, "query": "hymn-number:721"}]},
   {"name": "digits one at a time with no commas", "category": "positive/number/digits", "fragments": ["Hymn 4 0 6, let us stand"], "expect": [{"after_fragment": 0, "query": "hymn-number:406"}]},
   {"name": "him number opens the sentence", "category": "positive/number/him-hem", "fragments": ["Him number 88, let us stand"], "expect": [{"after_fragment": 0, "query": "hymn-number:88"}]},
+  {"name": "him number in title case", "category": "positive/number/him-hem", "fragments": ["Him Number 88, let us stand"], "expect": [{"after_fragment": 0, "query": "hymn-number:88"}]},
   {"name": "hymn books earlier license him", "category": "positive/number/him-hem", "fragments": ["Take your hymn books and go to him 19."], "expect": [{"after_fragment": 0, "query": "hymn-number:19"}]},
   {"name": "hymnals then him number", "category": "positive/number/him-hem", "fragments": ["Hymnals out please, him number 61"], "expect": [{"after_fragment": 0, "query": "hymn-number:61"}]},
   {"name": "bare hymnal name before a number", "category": "positive/number/named", "fragments": ["Let us sing Sankey 214."], "expect": [{"after_fragment": 0, "query": "hymn-number:214"}]},

@@ -71,10 +71,12 @@ const CUES: &[(&str, Cue)] = &[
     ("mhb", Cue::Hymn),
     ("sda", Cue::Hymn),
     ("pcg", Cue::Hymn),
+    ("nch", Cue::Hymn),
     ("sankey", Cue::Hymn),
     ("sacred songs and solos", Cue::Hymn),
     ("golden bells", Cue::Hymn),
     ("mission praise", Cue::Hymn),
+    ("ancient and modern", Cue::Hymn),
     ("hymnary", Cue::Hymn),
     ("him", Cue::Homophone),
     ("hem", Cue::Homophone),
@@ -999,7 +1001,7 @@ impl SongSpotter {
         let mut first = None;
         if pending.is_none() && titles.is_empty() {
             if text.contains(" is ") || text.contains(" will be ") {
-                if let Some(head) = one_sentence(text).and_then(|said| title_before_order(said, &said.to_lowercase())) {
+                if let Some(head) = one_sentence(text).and_then(|said| title_before_order(said, &said.to_ascii_lowercase())) {
                     titles.push((head.to_owned(), true));
                 }
             }
@@ -2012,7 +2014,7 @@ fn homophone_is_licensed(before: &str, after: &str, is_pm: bool) -> bool {
         }
         // "Him number 72" opens its sentence, where "give him number 5" or "belongs to him
         // number one" goes to a person.
-        let numbered = after.split_whitespace().next().is_some_and(|word| word == "number");
+        let numbered = after.split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case("number"));
         let opens = last_words(sentence_tail(before), 1)
             .next()
             .is_none_or(|word| is_any(word, &["open", "sing", "singing"]));
@@ -3276,7 +3278,8 @@ fn plain_title_words(sentence: &str) -> Option<Vec<&str>> {
 fn title_shape(text: &str, led: bool) -> Option<SongQuery> {
     let sentence = one_sentence(text)?;
     let snippet = || snippet_window(text);
-    let lower = sentence.to_lowercase();
+    // ASCII only, so offsets in `lower` stay offsets in `sentence` ("ẞ" lowercases shorter).
+    let lower = sentence.to_ascii_lowercase();
     if CALLS_AFTER_TITLE.iter().any(|call| lower.ends_with(call)) {
         return title_then_call(text);
     }
@@ -3384,7 +3387,7 @@ fn title_after_order(sentence: &str, lower: &str) -> Option<String> {
 /// takes it, as a card.
 fn title_then_call(text: &str) -> Option<SongQuery> {
     let sentence = one_sentence(text)?;
-    let lower = sentence.to_lowercase();
+    let lower = sentence.to_ascii_lowercase();
     let cut = CALLS_AFTER_TITLE.iter().find_map(|call| lower.strip_suffix(call))?;
     let head = &sentence[..cut.len()];
     let words = title_words(head)?;
@@ -4645,6 +4648,19 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_that_lowercases_to_another_length_does_not_panic() {
+        // "ẞ" lowercases to the shorter "ß", so an offset found in a lowercased copy lands one
+        // byte early in the sentence, here inside the "é".
+        for text in [
+            "ẞ Great Is Thy Faithfulnessé will be the opening song.",
+            "ẞ Rock of Agesé is our opening song.",
+            "ẞ Rock of Agesé, let's sing.",
+        ] {
+            let _ = spot(text);
+        }
+    }
+
+    #[test]
     fn suppression_number_wins_over_title() {
         // "our opening hymn" is a cue and "hymn ... 86" is a number. Only the
         // number should come out, not a junk "is 86" title.
@@ -5061,6 +5077,19 @@ mod tests {
         let out = spot("from the hymnal 415");
         assert_eq!(out.len(), 1);
         assert!(matches!(out[0], SongQuery::HymnNumber { number: 415, .. }));
+    }
+
+    #[test]
+    fn a_hymnal_named_by_its_letters_cues_the_number() {
+        let key = |s: &SongSpotter| s.named_hymnal().map(|named| named.key.into_owned());
+        for (text, number, hymnal) in [
+            ("Turn to NCH 45.", 45, "nch"),
+            ("Ancient and Modern 165.", 165, "ancient-and-modern"),
+        ] {
+            let mut s = SongSpotter::new();
+            assert_eq!(numbers_after(&mut s, text), [number], "{text}");
+            assert_eq!(key(&s).as_deref(), Some(hymnal), "{text}");
+        }
     }
 
     // Holding a hymn word across fragments.
