@@ -262,7 +262,7 @@ impl SessionSpotter {
     /// Whether `session` still needs the installed titles read. They are read once a session,
     /// so a hymnal added between services is heard in the next one.
     pub fn wants_titles(&self, session: u64) -> bool {
-        session >= self.session && self.titles.as_ref().is_none_or(|(read, _)| *read != session)
+        session >= self.session && self.titles.as_ref().map_or(true, |(read, _)| *read != session)
     }
 
     /// The installed titles for `session`, read by the caller with no lock held.
