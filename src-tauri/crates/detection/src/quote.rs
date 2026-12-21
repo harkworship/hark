@@ -91,7 +91,7 @@ const MIN_QUOTE_WORDS: usize = 3;
 
 /// Takes off an address at the start, which ends in punctuation within the
 /// first four words ("My dear friends,", "Listen, church,"), and one after a
-/// last comma (", beloved.", ", my brother!"). A verse that opens with an
+/// last comma (", beloved.", ", my brothers and sisters!"). A verse that opens with an
 /// address itself, as "Children, obey your parents", loses that word and
 /// still matches.
 fn drop_address(mut text: &str) -> &str {
@@ -120,11 +120,12 @@ fn drop_address(mut text: &str) -> &str {
     if let Some(comma) = text.rfind(',') {
         let tail: Vec<&str> = text[comma + 1..].split_whitespace().collect();
         let last = tail.last().map(|w| w.trim_end_matches(['.', '!', '?']));
-        let addressed = match (tail.len(), last) {
-            (1, Some(w)) => is_address(w),
-            (2, Some(w)) => BEFORE_ADDRESS.contains(&tail[0].to_lowercase().as_str()) && is_address(w),
-            _ => false,
-        };
+        // ", church", ", my brother", ", my brothers and sisters".
+        let addressed = tail.len() <= 4
+            && last.is_some_and(is_address)
+            && tail[..tail.len() - 1]
+                .iter()
+                .all(|w| is_address(w) || BEFORE_ADDRESS.contains(&w.to_lowercase().as_str()));
         if addressed && bare_words(&text[..comma]) >= MIN_QUOTE_WORDS {
             return &text[..comma];
         }
@@ -259,6 +260,9 @@ mod tests {
             ("Be still and know that I am God, my brother.", "Be still and know that I am God"),
             ("The joy of the Lord is your strength, church!", "The joy of the Lord is your strength"),
             ("Church, the Bible says, cast all your care upon him.", "cast all your care upon him."),
+            ("Prayer changes things, my brothers and sisters.", "Prayer changes things"),
+            ("Love never fails, brothers and sisters!", "Love never fails"),
+            ("God is our refuge, my dear friends.", "God is our refuge"),
         ];
         for (input, want) in cases {
             assert_eq!(quote_body(input), want, "{input}");
