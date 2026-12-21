@@ -1565,8 +1565,9 @@ impl DirectDetector {
                 let called = self.anchor.is_some_and(|anchor| {
                     anchor.called && anchor.phase == Phase::Book && anchor.book.number == book.number
                 });
-                let asked = whole || at_end && (alone || called || reading_order(&before));
-                (licensed || whole || written_ordinal(mention) || !named && !abbreviated)
+                let ordered = reading_order(&before);
+                let asked = whole || at_end && (alone || called || ordered);
+                (licensed || whole || ordered || written_ordinal(mention) || !named && !abbreviated)
                     .then_some(if asked && !guess { SURE_CHAPTER } else { GUESS })
             }
             _ => None,
@@ -2407,7 +2408,7 @@ const READING_ORDERS: &[&str] = &[
     "flip to", "flip over to", "turn over to", "find", "read", "read from", "reading from",
     "let's read", "let us read", "let us take", "let's take", "we are reading", "we're reading",
     "our text is", "our scripture is", "reading is from", "the lesson is from", "is taken from",
-    "we will be reading from", "go to the book of", "turn go",
+    "we will be reading from", "go to the book of", "turn go", "open", "open up", "open up to",
 ];
 
 /// A chapter that is no chapter of `book`, said as 3 or 4 digits, read as the chapter and verse
@@ -2444,10 +2445,20 @@ fn reading_order(before: &str) -> bool {
     }
     let tokens = parser::tokenize(before);
     let last = tokens.iter().rev().find(|token| !matches!(token.kind, Kind::Comma | Kind::Stop));
+    // "Our call to worship is Psalm 15" and "The gospel reading is Luke 15" name the reading.
+    let announced = || {
+        parser::tokenize(last_sentence(before)).iter().any(|token| token.is_any(ANNOUNCED))
+    };
     ends_on_phrase(before, READING_ORDERS)
         || last.is_some_and(|last| last.is_any(&["from", "in", "to"]))
-            && tokens.iter().any(|token| token.is_any(READING_WORDS))
+            && (tokens.iter().any(|token| token.is_any(READING_WORDS)) || announced())
+        || last.is_some_and(|last| last.is_word("is")) && announced()
 }
+
+/// Words that name the reading of a service: "the epistle", "our call to worship".
+const ANNOUNCED: &[&str] = &[
+    "text", "reading", "scripture", "passage", "lesson", "gospel", "epistle", "worship",
+];
 
 /// Whether `prefix` ends on one of `phrases`, as whole words, ignoring case.
 fn ends_on_phrase(prefix: &str, phrases: &[&str]) -> bool {
@@ -4405,6 +4416,41 @@ mod tests {
         // A number with words after it may be a count, so it stays a card.
         let found = heard(&["John 3:16", "no, 17 people came"]);
         assert!(found[1].iter().all(|(_, score)| *score <= GUESS), "{found:?}");
+    }
+
+    #[test]
+    fn a_service_reading_announced_by_name_is_a_sure_chapter() {
+        for (said, chapter) in [
+            ("The call to worship is from Psalm 100.", "Psalms 100:1"),
+            ("Our responsive reading is Psalm 24.", "Psalms 24:1"),
+            ("The Old Testament lesson is Isaiah 40.", "Isaiah 40:1"),
+            ("Our epistle this morning is Colossians 3.", "Colossians 3:1"),
+            ("The gospel reading is Luke 15.", "Luke 15:1"),
+            ("Our text for today is John 15.", "John 15:1"),
+            ("The New Testament reading is Acts 2.", "Acts 2:1"),
+            ("Open Galatians 4.", "Galatians 4:1"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), SURE_CHAPTER)], "{said}");
+        }
+        // Nothing names a reading before "is", so a name stays a name.
+        for said in [
+            "The man at the door is John, 15 minutes early.",
+            "Our leader is Mark 2 days a week.",
+        ] {
+            assert!(refs(&[said])[0].is_empty(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_verse_to_start_from_after_the_chapter_is_the_verse() {
+        for (said, verse) in [
+            ("Ruth chapter 1, we start from verse 15.", "Ruth 1:15"),
+            ("Acts chapter 9, we'll begin at verse 3.", "Acts 9:3"),
+            ("Psalm 91, let us begin from verse 9.", "Psalms 91:9"),
+        ] {
+            assert_eq!(queued(&[said]), [[verse]], "{said}");
+        }
+        assert!(refs(&["Lesson 4, we start from page 10."])[0].is_empty());
     }
 
     #[test]

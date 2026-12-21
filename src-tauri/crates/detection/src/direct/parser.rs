@@ -398,7 +398,8 @@ fn leads_to_verse(token: &Token<'_>) -> bool {
         || token.is_any(&[
             "and", "at", "from", "in", "the", "then", "beginning", "starting", "reading", "read",
             "look", "looking", "i'm", "i’m", "i", "am", "we", "we're", "we’re", "we'll", "we’ll",
-            "will", "are", "uh", "um", "er", "ah",
+            "will", "are", "uh", "um", "er", "ah", "start", "begin", "let's", "let’s", "let", "us",
+            "shall",
         ])
 }
 
