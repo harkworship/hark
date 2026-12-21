@@ -540,6 +540,8 @@ pub struct DirectDetector {
     /// A whole chapter said with no verse yet, and when. The next fragment or a quiet room
     /// sends it, unless a verse in it comes first.
     pending_chapter: Option<(Detection, Instant)>,
+    /// The last call named a whole chapter, not a verse of it.
+    whole_chapter: bool,
     /// The sentence the last fragment left open, for "Last week we read" / "John 3:16".
     carry: Carry,
 }
@@ -562,6 +564,7 @@ impl DirectDetector {
             cue_at: None,
             held: None,
             pending_chapter: None,
+            whole_chapter: false,
             carry: Carry::default(),
         }
     }
@@ -569,6 +572,12 @@ impl DirectDetector {
     /// Recent verses, newest first.
     pub fn recent_detections(&self) -> &VecDeque<VerseRef> {
         &self.recent_detections
+    }
+
+    /// Whether the newest of [`Self::recent_detections`] is a whole chapter the last call sent,
+    /// so its first verse was not asked for by number.
+    pub fn named_whole_chapter(&self) -> bool {
+        self.whole_chapter
     }
 
     /// Reading mode moved on to `chapter:verse` of `book`. The newest verse heard follows it
@@ -632,6 +641,7 @@ impl DirectDetector {
 
     /// [`Self::detect`] at a given time, so tests can step past the timeouts.
     pub fn detect_at(&mut self, text: &str, now: Instant) -> Vec<Detection> {
+        self.whole_chapter = false;
         let waiting = self
             .pending_chapter
             .take()
@@ -695,6 +705,7 @@ impl DirectDetector {
                 self.recent_detections.pop_back();
             }
             self.recent_detections.push_front(chapter.verse_ref.clone());
+            self.whole_chapter = true;
         }
         chapter
     }
@@ -2502,6 +2513,7 @@ pub(crate) fn points_back(before: &str, after: &str, called: bool) -> bool {
     let own = parser::order_after_comma(before);
     past_talk(own.as_deref().unwrap_or(before), after, called)
         || parser::negated(before)
+        || parser::told_to_others(before)
         || parser::leaves_for_now(before, after)
         || if called {
             // A verse can also be asked about, loved, or somebody else's to read.
@@ -6592,12 +6604,81 @@ mod tests {
     }
 
     #[test]
+    fn an_order_given_to_somebody_else_is_a_card() {
+        for said in [
+            &["I told him to read Proverbs 31."][..],
+            &["I told him to read John 3:16."],
+            &["I told him", "to read Proverbs 31."],
+            &["I told him to read", "Proverbs 31."],
+            &["She asked me to read Psalm 91."],
+            &["He told us to read Proverbs 31."],
+            &["The doctor told her to read Psalm 91."],
+            &["My pastor told me to read Psalm 91."],
+            &["I always tell young men to read Proverbs 5."],
+            &["I told my son, read Proverbs 31."],
+            &["Then he said to them, turn to John 3:16."],
+            &["The Lord said read Isaiah 40."],
+            &["My mother made me read Psalm 119."],
+            &["I had to read Leviticus 11."],
+            &["I love to read Psalm 91."],
+            &["Some people read Psalm 91."],
+            &["You should read Proverbs 31."],
+            &["Go home and read Proverbs 31."],
+        ] {
+            assert!(only_cards(said), "{said:?}: {:?}", heard(said));
+        }
+        for said in [
+            "I want you to read Proverbs 31.",
+            "I'm asking you to turn to Psalm 23.",
+            "I told you to turn to Romans 8.",
+            "The pastor asked us to turn to Psalm 23.",
+            "I've been asked to read Psalm 23.",
+            "I've asked Sister Ama to read Psalm 23.",
+            "I will ask Elder Mensah to read Psalm 23.",
+            "I asked everyone to open to Romans 8.",
+            "I'd like to read Psalm 23.",
+            "We should read Psalm 23.",
+            "Tell your neighbour to turn to John 3:16.",
+            "As I told you, turn to John 3:16.",
+            "I told him to wait. Turn to Proverbs 31.",
+            "I told him to wait, turn to Proverbs 31.",
+            "I told him no, so let us read Proverbs 31.",
+            "I made a mistake, turn to John 3:16.",
+            "I made a mistake go to John 3:16.",
+            "God made me glad, turn to Psalm 23.",
+        ] {
+            assert!(best(&[said]) >= 0.8, "{said}: {:?}", heard(&[said]));
+        }
+    }
+
+    #[test]
     fn a_whole_chapter_waits_for_its_verse() {
         // The verse said next replaces the chapter, so only the verse is heard.
         assert_eq!(queued(&["Turn to Hebrews 11.", "verse 6"]), [vec![], vec!["Hebrews 11:6"]]);
         // Said alone, the chapter comes out once the room is quiet, as a sure chapter.
         let found = heard(&["Turn to Hebrews 11."]);
         assert!(found[0].iter().any(|(name, conf)| name == "Hebrews 11:1" && *conf >= 0.8));
+    }
+
+    #[test]
+    fn a_whole_chapter_is_told_apart_from_its_first_verse() {
+        let mut detector = DirectDetector::new();
+        detector.detect("Let us read Psalm 23.");
+        detector.detect("The Lord is my shepherd, I shall not want.");
+        assert!(detector.named_whole_chapter());
+        detector.detect("He makes me lie down in green pastures.");
+        assert!(!detector.named_whole_chapter());
+        detector.detect("Turn to Psalm 23 verse 1.");
+        assert!(!detector.named_whole_chapter());
+        // Released by a quiet room.
+        detector.detect("Let us read Psalm 91.");
+        assert!(!detector.named_whole_chapter());
+        assert_eq!(detector.release_held(Instant::now() + CHAPTER_WAIT).len(), 1);
+        assert!(detector.named_whole_chapter());
+        // Another call in the fragment that sends it is the newer one.
+        detector.detect("Let us read Psalm 23.");
+        detector.detect("Turn to John 3:16.");
+        assert!(!detector.named_whole_chapter());
     }
 
     #[test]

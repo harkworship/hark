@@ -15,6 +15,7 @@ import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { heardTitle, heardVerses, markPracticeHeard, spanOf } from "./heard-today"
 import { island } from "./island"
+import { isBlanked } from "./remote-snapshot"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
 
@@ -105,12 +106,18 @@ let lastAutoTake = Number.NEGATIVE_INFINITY
 const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
 
 /**
+ * Hands-off mode may put something on screen now. While Blank is on it may
+ * not: the operator made the room dark, so only the operator brings it back.
+ */
+const mayTake = () => handsOff() && !isBlanked(useBroadcastStore.getState())
+
+/**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
- * the cooldown waits on the heard card instead.
+ * the cooldown, or while Blank is on, waits on the heard card instead.
  */
 function autoTakes(sure: boolean): boolean {
-  if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+  if (!mayTake() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -453,9 +460,9 @@ function holdTake(ms: number, take: () => void): void {
 }
 
 /**
- * Reading mode moved to the next verse. Without hands-off mode it goes to the
- * heard card like any other hit, so it never replaces what the operator cued
- * in Preview. Hands-off mode follows it in the Bible panel and takes it live
+ * Reading mode moved to the next verse. Without hands-off mode, or while Blank
+ * is on, it goes to the heard card like any other hit, so it never replaces
+ * what the operator cued in Preview. Hands-off mode follows it in the Bible panel and takes it live
  * under the same cooldown as any other hit, so a quick run of verses does not
  * flicker the screen. A verse read inside the cooldown goes live when it ends,
  * unless something newer was heard, anything was cued into Preview or Live was
@@ -480,7 +487,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   // Inside the passage on screen: the operator can page to it, so no card.
   // Hands-off mode steps the passage to it instead of replacing it.
   if (followLivePassage(verse, handsOff())) return
-  if (!handsOff()) {
+  if (!mayTake()) {
     const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
     offerHeard(
       { verses: [verse], title, chapterOnly: false, confidence: 1, autoQueued: true },
@@ -494,14 +501,13 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     return
   }
   bibleActions.selectVerse(verse, "ai-direct")
-  if (!handsOff()) return
   const session = transcription.session()
   holdTake(Math.max(0, lastAutoTake + COOLDOWN_MS - Date.now()), () => {
     const unchanged =
       seq === heard &&
       session === transcription.session() &&
       useBibleStore.getState().selectedVerse === verse
-    if (!unchanged || !handsOff()) return
+    if (!unchanged || !mayTake()) return
     lastAutoTake = Date.now()
     scheduleActions.commitLive()
   })
