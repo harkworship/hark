@@ -116,6 +116,22 @@ describe("On screen after the control window reloads", () => {
     expect(black().disabled).toBe(true)
   })
 
+  it("marks the old frame in amber, never red, and says it in the row a strip keeps", async () => {
+    await reload()
+    const place = host.querySelector('[data-slot="program-place"]')!
+    expect(place.textContent).toBe("Still on the room screen")
+    expect(place.className).toContain("text-warning")
+    const ring = host.querySelector('[data-slot="monitor-ring"]')!
+    expect(ring.className).toContain("inset-ring-warning")
+    expect(ring.className).not.toContain("inset-ring-live")
+    expect(host.querySelector('[data-slot="program-dot"]')!.className).toContain("bg-warning")
+
+    await act(async () => black().click())
+    expect(place.textContent).toBe("")
+    expect(ring.className).not.toContain("inset-ring-warning")
+    expect(host.querySelector('[data-slot="program-dot"]')).toBeNull()
+  })
+
   it("is back to normal once something new is taken", async () => {
     await reload()
     expect(title()).toBe("Still on the room screen")

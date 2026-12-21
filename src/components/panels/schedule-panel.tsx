@@ -382,7 +382,7 @@ export function SchedulePanel() {
               {/* Beside the header in a strip under 304px wide, only the plus fits. */}
               <Button
                 onClick={() => search.openFinder()}
-                className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0"
+                className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0!"
               >
                 <PlusIcon />
                 <span className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:sr-only">

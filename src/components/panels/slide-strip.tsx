@@ -631,17 +631,17 @@ function Half({
       data-side={side}
       aria-label={name}
       className={cn(
-        // At strip height the list is one row, beside the name.
-        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-strip:flex-row piece-strip:items-center piece-strip:gap-4",
+        // With room for one row only, the list sits beside the name.
+        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-row:flex-row piece-row:items-center piece-row:gap-4",
         enter && "split-animate-in motion-reduce:animate-none",
         side === "preview" && !alone && "piece-mini:hidden",
       )}
     >
-      {/* In a strip the name comes first. A strip two side columns wide or
+      {/* In one row the name comes first. A strip two side columns wide or
           less, or a half under 256px, gives it all the room the list leaves. */}
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[60%] piece-strip:@max-[256px]/half:max-w-none piece-strip:@max-[256px]/half:min-w-0 piece-strip:@max-[256px]/half:flex-1 [@container_piece_(max-height:176px)_and_(max-width:240px)]:max-w-none [@container_piece_(max-height:176px)_and_(max-width:240px)]:min-w-0 [@container_piece_(max-height:176px)_and_(max-width:240px)]:flex-1"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-row:max-w-[60%] piece-row:@max-[256px]/half:max-w-none piece-row:@max-[256px]/half:min-w-0 piece-row:@max-[256px]/half:flex-1 [@container_piece_(max-height:176px)_and_(max-width:240px)]:max-w-none [@container_piece_(max-height:176px)_and_(max-width:240px)]:min-w-0 [@container_piece_(max-height:176px)_and_(max-width:240px)]:flex-1"
       >
         <span
           aria-hidden
@@ -658,7 +658,7 @@ function Half({
         </h3>
         <span
           data-slot="slide-place"
-          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-strip:@max-[640px]/half:hidden"
+          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-row:@max-[640px]/half:hidden"
         >
           {place}
         </span>
@@ -674,7 +674,7 @@ function Half({
         {view.kind === "list" && (
           <span
             data-slot="slide-keys"
-            className="flex shrink-0 items-center gap-1 @max-[256px]/half:hidden piece-strip:@max-[448px]/half:hidden"
+            className="flex shrink-0 items-center gap-1 @max-[256px]/half:hidden piece-row:@max-[448px]/half:hidden"
           >
             <KeyChip side={side} label={formatBinding(bindings[steps.back])} back />
             <KeyChip side={side} label={formatBinding(bindings[steps.on])} />
@@ -740,7 +740,7 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   const listRef = useRef<HTMLUListElement>(null)
   const { at, parts } = view
   // Keep the outlined row in view, with one row above it to read from when
-  // there is room for two (a strip has room for one). When a
+  // there is room for two (a short strip has room for one). When a
   // row of this list has focus, focus follows the outline, so Enter shows the
   // part the arrows stepped to. A row reached with Tab passes its hold on
   // Space and Enter along, so Enter presses the new row and never Takes.
@@ -763,16 +763,16 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
   return (
-    // A strip two side columns wide or less, or a strip half under 256px,
-    // keeps the name over the list.
-    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-strip:@max-[256px]/half:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
+    // A strip two side columns wide or less, or a half under 256px in a
+    // one-row strip, keeps the name and drops the list.
+    <div className="flex min-h-0 flex-1 flex-col piece-row:min-w-0 piece-row:justify-center piece-row:self-stretch piece-row:@max-[256px]/half:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
       <ul
         ref={listRef}
         role="list"
         data-slot="slide-list"
         data-side={side}
         aria-label={side === "preview" ? "Parts in Preview" : "Parts on screen"}
-        className="flex min-h-0 shrink flex-col overflow-y-auto piece-strip:max-h-7.5"
+        className="flex min-h-0 shrink flex-col overflow-y-auto piece-row:max-h-7.5"
       >
         {parts.map((part, i) => (
           <PartRow
@@ -793,7 +793,7 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
       {view.ending && (
         <p
           data-slot="slide-ending"
-          className="px-3 pt-1 text-sm leading-[1.3] text-text-3 piece-strip:hidden"
+          className="px-3 pt-1 text-sm leading-[1.3] text-text-3 piece-row:hidden"
         >
           {view.ending}
         </p>

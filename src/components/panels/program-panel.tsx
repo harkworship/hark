@@ -92,6 +92,8 @@ export function ProgramPanel() {
   const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
+  // A strip has no room for the empty state that says this, so the row does.
+  const roomNote = staleText ?? (retained ? "Still on the room screen" : null)
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
   const placeLabel = onAir
@@ -136,7 +138,7 @@ export function ProgramPanel() {
             black plays here as in the room and the next take fades in. */}
         <Monitor
           live={onAir && reachesRoom}
-          warn={onAir && !reachesRoom}
+          warn={(onAir && !reachesRoom) || retained}
           tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
         >
           <StagePreview
@@ -179,17 +181,29 @@ export function ProgramPanel() {
             </div>
           )}
         </Monitor>
-        <div data-slot="program-controls" className={MONITOR_CONTROLS}>
+        <div
+          data-slot="program-controls"
+          className={cn(
+            MONITOR_CONTROLS,
+            // A band tall enough puts the name over Clear slide, so it can be read.
+            "[@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:h-auto [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-col [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:items-start [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:justify-center [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:gap-1",
+          )}
+        >
           <span
             data-slot="program-place"
-            title={staleText ?? (placeLabel || undefined)}
+            title={roomNote ?? (placeLabel || undefined)}
             className={cn(
               "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:160px)]:hidden",
               // The operator reads why the room still has old words without hovering.
-              staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
+              staleText
+                ? "line-clamp-2 text-warning"
+                : retained
+                  ? "hidden text-warning piece-strip:line-clamp-2"
+                  : "truncate text-text-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:line-clamp-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:whitespace-normal",
+              "empty:hidden [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:w-full [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-none",
             )}
           >
-            {staleText ?? placeLabel}
+            {roomNote ?? placeLabel}
           </span>
           {/* Clear slide takes the room screen to black without closing it,
               including a frame the room kept across a reload. In a narrow

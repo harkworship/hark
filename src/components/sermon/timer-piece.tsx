@@ -23,6 +23,7 @@ import {
   progress,
   standingText,
 } from "@/lib/sermon-timer"
+import { cn } from "@/lib/utils"
 import { clampSermonMinutes, useSettingsStore } from "@/stores/settings-store"
 
 const PRESETS = [20, 25, 30, 35, 40, 45]
@@ -108,10 +109,18 @@ function resetTimer() {
  * A timer button in a slim strip: a circle with its name kept for screen
  * readers. In a strip two side columns wide or less the circles shrink to
  * 32px so two fit beside the count, and to 24px only in a short strip one
- * side column wide.
+ * side column wide. The area you can press stays at least 36px each way: it
+ * runs over the padding and the gap around the circle, never over the other
+ * button. The insets count from inside the button's 1px border.
  */
 const SLIM_CIRCLE =
-  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:128px)_and_(160px<width<=240px)]:size-8! [@container_piece_(128px<height<=176px)_and_(max-width:240px)]:size-8! [@container_piece_(max-height:128px)_and_(max-width:160px)]:size-6!"
+  "relative piece-slim:size-9 piece-slim:px-0! piece-slim:after:absolute piece-slim:after:-inset-y-[7px] [@container_piece_(max-height:128px)_and_(160px<width<=240px)]:size-8! [@container_piece_(128px<height<=176px)_and_(max-width:240px)]:size-8! [@container_piece_(max-height:128px)_and_(max-width:160px)]:size-6!"
+
+/** Start or Pause reaches left, over the end of the count. Reset takes the gap and the padding. */
+const SLIM_REACH = {
+  run: "piece-slim:after:-left-[13px] piece-slim:after:-right-px",
+  reset: "piece-slim:after:-left-[5px] piece-slim:after:-right-[9px]",
+}
 
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
@@ -178,7 +187,7 @@ export function TimerPiece() {
             variant="secondary"
             size="sm"
             title="Pause"
-            className={SLIM_CIRCLE}
+            className={cn(SLIM_CIRCLE, SLIM_REACH.run)}
             onClick={sermonTimer.pause}
           >
             <PauseIcon />
@@ -189,7 +198,7 @@ export function TimerPiece() {
             data-part="run"
             size="sm"
             title={fresh ? "Start" : "Resume"}
-            className={SLIM_CIRCLE}
+            className={cn(SLIM_CIRCLE, SLIM_REACH.run)}
             onClick={sermonTimer.start}
           >
             <PlayIcon />
@@ -201,7 +210,7 @@ export function TimerPiece() {
             variant="outline"
             size="sm"
             title="Reset"
-            className={SLIM_CIRCLE}
+            className={cn(SLIM_CIRCLE, SLIM_REACH.reset)}
             onClick={resetTimer}
           >
             <RotateCcwIcon />

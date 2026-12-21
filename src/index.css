@@ -259,6 +259,14 @@
   }
 }
 
+/* A strip with room for one row only: under 104px tall, or a slim one, where
+   two halves stack. A list sits beside its name there, not under it. */
+@custom-variant piece-row {
+  @container piece ((max-height: 104px) or ((max-height: 176px) and (max-width: 384px))) {
+    @slot;
+  }
+}
+
 /* A desk piece two side columns wide or less. */
 @custom-variant piece-narrow {
   @container piece (max-width: 240px) {

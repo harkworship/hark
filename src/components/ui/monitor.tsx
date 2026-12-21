@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 
 import { Badge } from "@/components/ui/badge"
-import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
+import { PIECE_SHELL } from "@/components/ui/piece"
 import { cn } from "@/lib/utils"
 
 /**
@@ -24,19 +24,20 @@ export const MONITOR_CONTROLS =
   "@container/controls flex h-10 shrink-0 items-center gap-2 piece-strip:min-w-20 piece-strip:flex-1 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:176px)_and_(max-width:160px)]:min-w-10"
 
 /**
- * The header over a monitor. In the smallest strip, under 104px tall and one
- * side column wide, More goes so the title and the one control fit. A wider
+ * The header over a monitor. In the smallest strip, under 104px tall and two
+ * side columns wide or less, More goes so the title and the one control fit. A wider
  * or taller piece brings it back.
  */
 export const MONITOR_HEADER =
   "piece-mini:piece-tiny:[&_[data-piece-more]]:hidden [@container_piece_(max-height:104px)_and_(max-width:160px)]:[&_[data-slot=panel-title]]:text-base"
 
 /**
- * The Preview or On screen piece. In a slim band the header goes on top. One
- * side column wide and short, the title steps down a size and sits closer to
+ * The Preview or On screen piece. In a band up to 480px wide the header goes
+ * on top, so the two match side by side on the default desks. One side column
+ * wide and short, the title steps down a size and sits closer to
  * its control, so it can be read.
  */
-export const MONITOR_SHELL = `${PIECE_SHELL} ${BAND_SLIM_COLUMN} [@container_piece_(max-height:104px)_and_(max-width:160px)]:gap-2`
+export const MONITOR_SHELL = `${PIECE_SHELL} [@container_piece_(104px<height<=176px)_and_(max-width:480px)]:flex-col [@container_piece_(104px<height<=176px)_and_(max-width:480px)]:gap-1 [@container_piece_(104px<height<=176px)_and_(max-width:480px)]:[&>[data-slot=panel-header]]:self-auto [@container_piece_(max-height:104px)_and_(max-width:160px)]:gap-2`
 
 /** Circle button Dark MD: control/dark with its 1px dark edge. */
 export const CIRCLE_DARK = "border-control-edge"
@@ -51,7 +52,7 @@ export const CIRCLE_DARK = "border-control-edge"
  * The monitor is a size container, so a frame with `STAGE_FIT` inside takes
  * the widest 16:9 box that fits it. A short piece shrinks the monitor's
  * height before the control row. In a strip it is as tall as the row (under
- * the header in a slim band) and keeps its shape, narrowing only if it must.
+ * the header in a band up to 480px wide) and keeps its shape, narrowing only if it must.
  */
 export function Monitor({
   live = false,
@@ -72,7 +73,7 @@ export function Monitor({
       data-slot="monitor"
       data-live={live || undefined}
       className={cn(
-        "[container-type:size] relative flex aspect-[11/6] min-h-0 w-full shrink items-center justify-center overflow-hidden rounded-md bg-[#050508] [container-name:room] piece-strip:h-auto piece-strip:w-[calc((100cqh-1.5rem)*11/6)] piece-strip:min-w-12 piece-band:piece-slim:w-[calc((100cqh-3.75rem)*11/6)] piece-thin:w-[calc((100cqh-0.75rem)*11/6)]",
+        "[container-type:size] relative flex aspect-[11/6] min-h-0 w-full shrink items-center justify-center overflow-hidden rounded-md bg-[#050508] [container-name:room] piece-strip:h-auto piece-strip:w-[calc((100cqh-1.5rem)*11/6)] piece-strip:min-w-12 piece-thin:w-[calc((100cqh-0.75rem)*11/6)] [@container_piece_(104px<height<=176px)_and_(max-width:480px)]:w-[calc((100cqh-3.75rem)*11/6)]",
         className,
       )}
     >

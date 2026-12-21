@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -358,12 +358,19 @@ function useRowsBelow() {
     next?.focus({ preventScroll: true })
   }
 
-  return { listRef, below, seeMore }
+  /** In a strip the cards run sideways, so a plain mouse wheel moves them too. */
+  const wheel = (e: WheelEvent<HTMLDivElement>) => {
+    const list = e.currentTarget
+    if (list.scrollWidth <= list.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+    list.scrollLeft += e.deltaY
+  }
+
+  return { listRef, below, seeMore, wheel }
 }
 
 export function DetectionsPanel() {
   const entries = useEntries()
-  const { listRef, below, seeMore } = useRowsBelow()
+  const { listRef, below, seeMore, wheel } = useRowsBelow()
 
   return (
     // A strip under 72px tall trims its padding so a card's 44px row fits.
@@ -397,6 +404,7 @@ export function DetectionsPanel() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-band:piece-tiny:flex!">
         <div
           ref={listRef}
+          onWheel={wheel}
           className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"
         >
           <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
