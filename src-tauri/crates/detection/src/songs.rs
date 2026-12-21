@@ -1,6 +1,6 @@
 //! Spots hymn numbers and cued song titles for the app to resolve against its hymnals.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use aho_corasick::AhoCorasick;
@@ -18,6 +18,9 @@ use crate::direct::parser::{
 };
 use crate::direct::detector::{first_sentence, last_sentence, points_back};
 use crate::hymnal_names::{hymnal_named, HymnalName};
+
+mod known_titles;
+pub use known_titles::TitleIndex;
 
 /// A spoken reference to a hymn or song. The app layer resolves it against
 /// the hymnal database.
@@ -397,6 +400,10 @@ pub struct SongSpotter {
     /// When the last fragment called the room to worship ("Let's all stand."), so a title
     /// said alone in the next one may be in sentence case.
     led_in: Option<Instant>,
+    /// The installed titles, so one said word for word is heard with no cue.
+    titles: Option<Arc<TitleIndex>>,
+    /// The fragment before, whose music talk counts for a title in this one.
+    last_text: String,
 }
 
 impl SongSpotter {
@@ -410,7 +417,14 @@ impl SongSpotter {
             releasable: false,
             named: None,
             led_in: None,
+            titles: None,
+            last_text: String::new(),
         }
+    }
+
+    /// Hears the installed titles said word for word, with or without a cue.
+    pub fn set_titles(&mut self, titles: Arc<TitleIndex>) {
+        self.titles = Some(titles);
     }
 
     /// An open number that nothing went on with in time was whole, but late: a card.
@@ -447,7 +461,20 @@ impl SongSpotter {
         let marked = has_pause_mark(text);
         let text = if marked { pauses(text) } else { text.into() };
         self.carry.advance(&text, now);
-        let found = self.spot_again(&text, now);
+        let mut found = self.spot_again(&text, now);
+        // A title the cues missed: only when nothing else was heard or is held, so a call
+        // the cues read, or refused, keeps its own reading. A hymn word waiting on its number
+        // is answered by a title instead: "Processional hymn, Lift High the Cross."
+        let waits = matches!(self.pending, Some(PendingHymn { kind: PendingKind::Number { .. }, .. }));
+        if found.is_empty() && (self.pending.is_none() || waits) {
+            found = self.known_titles(&text);
+            if waits && !found.is_empty() {
+                self.pending = None;
+                self.releasable = false;
+            }
+        }
+        self.last_text.clear();
+        self.last_text.push_str(&text);
         self.named = self.hymnal_for(&found, &text);
         // A lead-in lasts one fragment. A pause word between keeps it.
         let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
@@ -457,6 +484,21 @@ impl SongSpotter {
             self.led_in = None;
         }
         found
+    }
+
+    fn known_titles(&self, text: &str) -> Vec<SongQuery> {
+        let Some(index) = self.titles.as_deref() else { return Vec::new() };
+        known_titles::heard_titles(index, text, &self.last_text)
+            .into_iter()
+            .map(|heard| {
+                SongQuery::Title(TitleCandidate {
+                    text: heard.title,
+                    cued: heard.sure,
+                    snippet: snippet_window(text),
+                    whole: true,
+                })
+            })
+            .collect()
     }
 
     /// The hymnal the hymn numbers in the last [`Self::spot_at`] or [`Self::release_held`]
