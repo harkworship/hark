@@ -831,6 +831,7 @@ impl SongSpotter {
                     // corrections finds its last title. Later ones read a window,
                     // so many cues in one fragment stay linear.
                     let window = if full_scans == 0 { after } else { title_window(after) };
+                    let window = described_title(window).unwrap_or(window);
                     full_scans += 1;
                     let (after, back, replaced) = after_title_correction(window);
                     // "Amazing Grace, maybe not" takes it back: a card at most. So
@@ -933,6 +934,9 @@ impl SongSpotter {
                 if let Some(head) = one_sentence(text).and_then(|said| title_before_order(said, &said.to_lowercase())) {
                     titles.push((head.to_owned(), true));
                 }
+            }
+            if titles.is_empty() && hold.is_none() {
+                titles.extend(announced_title(text));
             }
             if titles.is_empty() {
                 first = title_then_call(text);
@@ -2867,6 +2871,37 @@ fn gives_time(after: &str) -> bool {
     after.split_whitespace().take(3).any(|word| is_any(word.trim_end_matches([',', '.']), SPANS))
 }
 
+/// What follows a few words about the song, as in "that old song, Softly and Tenderly" or
+/// "the hymn of the month: Great Is Thy Faithfulness". The words have to name a song and the
+/// title after them has to start with a capital, so "that old song, Brother Kwame" and "that
+/// classic, you know the one" name no title.
+fn described_title(after: &str) -> Option<&str> {
+    const OPENS: &[&str] =
+        &["that", "the", "our", "this", "my", "a", "an", "one", "another", "his", "her", "their"];
+    const SONG_NOUNS: &[&str] = &[
+        "song", "hymn", "chorus", "classic", "favourite", "favorite", "anthem", "tune",
+        "selection", "number", "piece",
+    ];
+    let at = after.find([',', ':'])?;
+    let words: Vec<&str> = after[..at].split_whitespace().collect();
+    let plain = |word: &&str| word.chars().all(|ch| ch.is_lowercase() || ch == '\'' || ch == '-');
+    if words.is_empty()
+        || words.len() > 6
+        || !is_any(words[0], OPENS)
+        || !words.iter().all(plain)
+        || !words.iter().any(|word| is_any(word, SONG_NOUNS))
+    {
+        return None;
+    }
+    let rest = &after[at + 1..];
+    let first = rest.split(|ch: char| !(ch.is_alphanumeric() || ch == '\'')).find(|w| !w.is_empty())?;
+    // "O" opens many titles, where "Brother" or "church" speaks to someone.
+    let speaks_to = is_any(first, SINGER_TITLES)
+        || is_any(first, SINGERS)
+        || !first.eq_ignore_ascii_case("o") && is_any(first, ADDRESS_WORDS);
+    (first.starts_with(char::is_uppercase) && !speaks_to && !names_no_song_part(rest)).then_some(rest)
+}
+
 /// Whether what follows "open with" or "praise God with" is a part of the service, a Bible
 /// passage or a person, not a song: "Let's open with Prayer", "start with Psalm 23".
 fn names_no_song_part(after: &str) -> bool {
@@ -3059,6 +3094,162 @@ fn title_then_call(text: &str) -> Option<SongQuery> {
         SongQuery::Title(title) => Some(SongQuery::Title(TitleCandidate { whole: spoken_to, ..title })),
         other => Some(other),
     }
+}
+
+/// Verbs that announce a song, with the words they need before the title: "the choir will now
+/// minister Balm in Gilead", "Youth, give us Stand Up for Jesus", "Sister Ama will take us
+/// through What a Friend". `None` stands for a word that names God, as in "let's worship the
+/// King with Crown Him".
+const ANNOUNCING_VERBS: &[(&[&str], &[Option<&str>])] = &[
+    (&["sing", "singing"], &[]),
+    (&["minister", "ministering", "render", "rendering", "perform", "performing"], &[]),
+    (&["present", "presenting"], &[]),
+    (&["give", "giving"], &[Some("us")]),
+    (&["lead", "leading"], &[Some("us"), Some("in")]),
+    (&["take", "taking", "carry", "carrying"], &[Some("us"), Some("through")]),
+    (&["usher", "ushering"], &[Some("us"), Some("in"), Some("with")]),
+    (&["bless", "blessing"], &[Some("us"), Some("with")]),
+    (
+        &[
+            "worship", "worshipping", "worshiping", "praise", "praising", "glorify", "glorifying",
+            "magnify", "magnifying", "exalt", "exalting", "honour", "honouring", "honor",
+            "honoring", "adore", "adoring", "extol", "extolling", "bless", "blessing",
+        ],
+        &[None, Some("with")],
+    ),
+];
+
+/// How many words name God at `words[at..]`, as in "God", "the Lord" or "the King".
+fn names_god_at(words: &[&str], at: usize) -> usize {
+    let word = |i: usize| words.get(at + i).copied().unwrap_or("");
+    let lead = usize::from(is_any(word(0), &["the", "our", "his"]));
+    if is_any(word(lead), &["god", "lord", "king", "jesus", "christ", "him", "saviour", "savior"])
+        || lead == 1 && word(1).eq_ignore_ascii_case("name")
+    {
+        return lead + 1;
+    }
+    0
+}
+
+/// Whether `words` say who the song is for or who sings it, so the verb after them calls a
+/// song: "let's", "we'll be", "Children," or "the choir will".
+fn opens_announcement(clause: &str, words: &[&str], ing: bool) -> bool {
+    const SOON: &[&str] = &["now", "all", "please", "kindly", "together", "also", "again", "just", "then"];
+    let mut words = words.to_vec();
+    while words.last().is_some_and(|word| is_any(word, SOON)) {
+        words.pop();
+    }
+    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let ends = |tail: &[&str]| lower.ends_with(tail);
+    // "Children, sing" or "Mummies, please lead us in": a group spoken to.
+    if clause.trim_end().ends_with(',') || lower.is_empty() {
+        let head = clause.trim_end().trim_end_matches(',');
+        let spoken: Vec<&str> = head.split_whitespace().collect();
+        let groups = &["mummies", "mothers", "fathers", "daddies", "kids", "youths", "adults", "ladies"];
+        return clause.trim_end().ends_with(',')
+            && (1..=3).contains(&spoken.len())
+            && spoken.last().is_some_and(|last| {
+                let last = last.trim_matches(|ch: char| !ch.is_alphanumeric());
+                !last.eq_ignore_ascii_case("o")
+                    && (is_any(last, ADDRESS_WORDS) || is_any(last, SINGERS) || is_any(last, groups))
+                    || names_singer(head)
+            });
+    }
+    if !ing && (ends(&["let's"]) || ends(&["let’s"]) || ends(&["let", "us"])) {
+        return true;
+    }
+    let will = if ing {
+        ["we'll be", "we will be", "we shall be", "we are", "we're", "we’re", "we’ll be"]
+            .iter()
+            .any(|lead| ends(&lead.split(' ').collect::<Vec<_>>()))
+    } else {
+        ["we'll", "we’ll", "we will", "we shall", "we are going to", "we're going to"]
+            .iter()
+            .any(|lead| ends(&lead.split(' ').collect::<Vec<_>>()))
+    };
+    if will {
+        return true;
+    }
+    // "The youth will", "Sister Ama is going to" or "the choir is" with an -ing verb.
+    let modal: &[&[&str]] = if ing {
+        &[&["is"], &["are"], &["will", "be"]]
+    } else {
+        &[&["will"], &["shall"], &["is", "going", "to"], &["are", "going", "to"], &["is", "about", "to"], &["are", "about", "to"]]
+    };
+    modal.iter().any(|modal| {
+        ends(modal) && {
+            let subject = &words[..words.len() - modal.len()];
+            !subject.is_empty() && names_singer(&subject.join(" "))
+        }
+    })
+}
+
+/// A title called with a verb other than a cue, as in "the choir will now minister Balm in
+/// Gilead", "Children, sing This Little Light of Mine" or "let us glorify God with Rock of
+/// Ages". Who calls it has to be clear and the title has to start with a capital, so "the
+/// elders will lead us in prayer" and "we praise God with the Holy Spirit" are talk.
+fn announced_title(text: &str) -> Option<(String, bool)> {
+    let sentence = one_sentence(text)?;
+    let spans: Vec<(usize, &str)> = sentence
+        .split_whitespace()
+        .map(|word| (word.as_ptr() as usize - sentence.as_ptr() as usize, word))
+        .collect();
+    let words: Vec<&str> = spans
+        .iter()
+        .map(|(_, word)| word.trim_matches(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’')))
+        .collect();
+    for (verb, word) in words.iter().enumerate().take(12) {
+        let Some((_, needs)) = ANNOUNCING_VERBS.iter().find(|(verbs, _)| is_any(word, verbs)) else {
+            continue;
+        };
+        // The verb can't end a clause: "sing," leaves the title to another reader.
+        if spans[verb].1.ends_with([',', ':']) {
+            continue;
+        }
+        let mut at = verb + 1;
+        let fits = needs.iter().all(|need| match need {
+            Some(need) => {
+                let ok = words.get(at).is_some_and(|word| word.eq_ignore_ascii_case(need));
+                at += 1;
+                ok
+            }
+            None => {
+                let god = names_god_at(&words, at);
+                at += god;
+                god > 0
+            }
+        });
+        if !fits || at >= words.len() {
+            continue;
+        }
+        let before = &sentence[..spans[verb].0];
+        let ing = word.to_lowercase().ends_with("ing");
+        let clause = sentence_tail_keep_comma(before);
+        let said: Vec<&str> = clause.split_whitespace().collect();
+        let tail_from = clause.rfind(',').map_or(0, |comma| comma + 1);
+        let after_comma: Vec<&str> = clause[tail_from..].split_whitespace().collect();
+        let opens = if after_comma.len() < said.len() && after_comma.iter().all(|word| {
+            is_any(word, &["now", "all", "please", "kindly", "together", "also", "again", "just"])
+        }) {
+            // "Youth, please give us": the address is the whole clause before the comma.
+            opens_announcement(&clause[..tail_from], &[], ing)
+        } else {
+            opens_announcement(clause, &said, ing)
+        };
+        if !opens {
+            return None;
+        }
+        let rest = &sentence[spans[at].0..];
+        let first = rest.trim_start_matches(['"', '“', '‘']);
+        if !first.starts_with(char::is_uppercase) || names_no_song_part(rest) || gives_time(rest) {
+            return None;
+        }
+        let title = read_title(rest, false, true)?;
+        let cued = !negated(before) && !announces_later(text);
+        return Some((title, cued));
+    }
+    None
 }
 
 /// The fragment when it is one plain sentence, with its full stop taken off.
@@ -7459,6 +7650,78 @@ mod tests {
             ("My grandmother kept her hymn book for 40 years.", "She sang 3 songs every morning."),
         ] {
             assert_eq!(spotted(&format!("{books} || {talk}")), Vec::<String>::new(), "{books} / {talk}");
+        }
+    }
+
+    #[test]
+    fn a_title_announced_with_another_verb_than_sing_is_a_call() {
+        for (said, title) in [
+            ("The choir will now minister Balm in Gilead.", "Balm in Gilead"),
+            ("Let's worship the King with Crown Him With Many Crowns.", "Crown Him With Many Crowns"),
+            ("The praise team will now lead us in Great Is Thy Faithfulness.", "Great Is Thy Faithfulness"),
+            ("The youth will bless us with Blessed Assurance.", "Blessed Assurance"),
+            ("We'll be praising God with Rock of Ages this morning.", "Rock of Ages"),
+            ("Sister Ama will take us through What a Friend We Have in Jesus.", "What a Friend We Have in Jesus"),
+            ("The choir will usher us in with Standing on the Promises.", "Standing on the Promises"),
+            ("Let us glorify God with Rock of Ages.", "Rock of Ages"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "The Lord will bless us with peace in this new year.",
+            "Let's worship the King with our whole heart.",
+            "The elders will now lead us in prayer.",
+            "The choir will minister to the sick after service.",
+            "We praise God with the Holy Spirit in our midst.",
+            "Pastor will take us through Romans this quarter.",
+            "God has blessed us with Jesus Christ His Son.",
+            "Moses will lead us into the Promised Land.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+    }
+
+    #[test]
+    fn a_group_spoken_to_before_the_call_is_a_singer() {
+        for (said, title) in [
+            ("Children, sing This Little Light of Mine.", "This Little Light of Mine"),
+            ("Youth, give us Stand Up, Stand Up for Jesus.", "Stand Up Stand Up for Jesus"),
+            ("Everybody, sing Amazing Grace.", "Amazing Grace"),
+            ("Mummies, lead us in What a Friend We Have in Jesus.", "What a Friend We Have in Jesus"),
+            ("Church, sing It Is Well With My Soul.", "It Is Well With My Soul"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "Children, sing to the Lord a new song.",
+            "Everybody, give us a clap offering.",
+            "Youth, give us your attention for a moment.",
+            "Church, sing it like you mean it.",
+            "Mummies, lead us in the closing prayer.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+    }
+
+    #[test]
+    fn a_few_words_about_the_song_can_stand_between_the_call_and_its_title() {
+        for (said, title) in [
+            ("Let's sing that old song, Softly and Tenderly.", "Softly and Tenderly"),
+            ("Let's sing that old hymn, The Old Rugged Cross.", "The Old Rugged Cross"),
+            ("We'll sing the hymn of the month, Great Is Thy Faithfulness.", "Great Is Thy Faithfulness"),
+            ("Choir, give us that classic, Blessed Assurance.", "Blessed Assurance"),
+            ("Let's sing our theme song, To God Be the Glory.", "To God Be the Glory"),
+            ("Let us sing that beautiful hymn, It Is Well With My Soul.", "It Is Well With My Soul"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "Let's sing that old song again.",
+            "Let's sing that old song, Brother Kwame.",
+            "Give us that classic, you know the one.",
+            "Let's sing that song, Pastor Mensah, before you preach.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
         }
     }
 }
