@@ -169,5 +169,16 @@
   {"name": "who sings then will sing", "category": "positive/title/cued", "fragments": ["The congregation will sing It Is Well", "please stand"], "expect": [{"after_fragment": 0, "query": "title:It Is Well", "cued": false}, {"after_fragment": 1, "query": "title:It Is Well", "cued": true}]},
   {"name": "singers asked to give us a song", "category": "positive/title/cued", "fragments": ["Singers, give us Blessed Assurance."], "expect": [{"after_fragment": 0, "query": "title:Blessed Assurance", "cued": true}]},
   {"name": "raise our voices with a title", "category": "positive/title/cued", "fragments": ["Let's raise our voices with Great Is Thy Faithfulness."], "expect": [{"after_fragment": 0, "query": "title:Great Is Thy Faithfulness", "cued": true}]},
-  {"name": "pidgin make we all sing", "category": "positive/title/cued", "fragments": ["Make we all sing Amazing Grace."], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": true}]}
+  {"name": "pidgin make we all sing", "category": "positive/title/cued", "fragments": ["Make we all sing Amazing Grace."], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": true}]},
+  {"name": "number then your hymnals", "category": "positive/number/frame", "fragments": ["Kindly turn to 418 in your hymnals."], "expect": [{"after_fragment": 0, "query": "hymn-number:418"}]},
+  {"name": "number then the hymnal", "category": "positive/number/frame", "fragments": ["Number 62 in the hymnal."], "expect": [{"after_fragment": 0, "query": "hymn-number:62"}]},
+  {"name": "song number then our hymnal", "category": "positive/number/frame", "fragments": ["Song number 133 in our hymnal, please."], "expect": [{"after_fragment": 0, "query": "hymn-number:133"}]},
+  {"name": "go to then the hymnal", "category": "positive/number/frame", "fragments": ["Go to 275 in the hymnal."], "expect": [{"after_fragment": 0, "query": "hymn-number:275"}]},
+  {"name": "number then a named hymn book", "category": "positive/number/frame", "fragments": ["Turn to 88 in the Ewe hymn book."], "expect": [{"after_fragment": 0, "query": "hymn-number:88"}]},
+  {"name": "hymn of response", "category": "positive/number/frame", "fragments": ["Our hymn of response is 301."], "expect": [{"after_fragment": 0, "query": "hymn-number:301"}]},
+  {"name": "hymn for the offering", "category": "positive/number/frame", "fragments": ["The hymn for the offering will be 57."], "expect": [{"after_fragment": 0, "query": "hymn-number:57"}]},
+  {"name": "hymn of dedication number", "category": "positive/number/frame", "fragments": ["Our hymn of dedication is number 612."], "expect": [{"after_fragment": 0, "query": "hymn-number:612"}]},
+  {"name": "hymn this afternoon", "category": "positive/number/frame", "fragments": ["The hymn this afternoon is 9."], "expect": [{"after_fragment": 0, "query": "hymn-number:9"}]},
+  {"name": "him said alone", "category": "positive/number/frame", "fragments": ["Him 418."], "expect": [{"after_fragment": 0, "query": "hymn-number:418"}]},
+  {"name": "him said alone, spoken", "category": "positive/number/frame", "fragments": ["Him twelve."], "expect": [{"after_fragment": 0, "query": "hymn-number:12"}]}
 ] }

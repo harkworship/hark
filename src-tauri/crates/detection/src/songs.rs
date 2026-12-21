@@ -818,7 +818,10 @@ impl SongSpotter {
                 }
                 cue => {
                     let homophone = !matches!(cue, Cue::Hymn);
-                    if homophone && !homophone_is_licensed(before, after, matches!(cue, Cue::Pm)) {
+                    if homophone
+                        && !homophone_is_licensed(before, after, matches!(cue, Cue::Pm))
+                        && !(phrase == "him" && him_alone(before, &text[start..]))
+                    {
                         continue;
                     }
                     let tokens = tokens.get_or_insert_with(|| tokenize(text));
@@ -826,7 +829,8 @@ impl SongSpotter {
                     let waiting = (&mut hold, &mut carry);
                     let found = (&mut numbers, &mut joined);
                     let before = with_carry(before, self.carry.before());
-                    hymn_word(&before, (text, tail), homophone, found, waiting);
+                    let book = phrase.starts_with("hymnal") || phrase.starts_with("hymnbook");
+                    hymn_word(&before, (text, tail), (homophone, book), found, waiting);
                 }
             }
         }
@@ -3395,7 +3399,7 @@ fn number_after_cue(tail: &[Token], text: &str, homophone: bool, called: bool) -
 fn hymn_word(
     before: &str,
     (text, tail): (&str, &[Token]),
-    homophone: bool,
+    (homophone, book): (bool, bool),
     (numbers, joined): (&mut Vec<i32>, &mut Vec<i32>),
     (hold, carry): (&mut Option<PendingKind>, &mut String),
 ) {
@@ -3442,7 +3446,9 @@ fn hymn_word(
             later.retain(|&other| other != sum - number);
             joined.extend(later);
         }
-    } else if let Some(number) = number_before_hymn_books(before, tail) {
+    } else if let Some(number) = number_before_hymn_books(before, tail, book)
+        .or_else(|| (!homophone).then(|| number_after_frame(tail, text, called)).flatten())
+    {
         if !numbers.contains(&number) {
             numbers.push(number);
         }
@@ -3499,24 +3505,66 @@ fn talks_about(before: &str, called: bool) -> bool {
         .is_some_and(|word| is_any(word, TALK_BEFORE) || is_any(word, &["for"]) && !called)
 }
 
-/// "Number 12 in your hymn books": the number comes first and the hymn word
-/// after it, with `tail` holding at most the word "books".
-fn number_before_hymn_books(before: &str, tail: &[Token]) -> Option<i32> {
-    if tail.first().is_some_and(|token| !token.is_any(&["book", "books"])) {
+/// "Number 12 in your hymn books" or "turn to 530 in the Ga hymnal": the number comes
+/// first and the hymn word after it. `tail` holds at most "books", or the end of the clause
+/// when the hymn word is itself a book (`book`), as in "in your hymnals." A name of up to
+/// two words may stand before the hymn word.
+fn number_before_hymn_books(before: &str, tail: &[Token], book: bool) -> Option<i32> {
+    let ends = match tail.first() {
+        None => book,
+        Some(token) if token.is_any(&["book", "books"]) => true,
+        Some(token) => book && (matches!(token.kind, Kind::Stop | Kind::Comma) || token.is_word("please")),
+    };
+    if !ends {
         return None;
     }
-    let mut words = last_words(before, 4);
-    let (your, within) = (words.next()?, words.next()?);
-    let (said, lead) = (words.next()?, words.next()?);
+    let words: Vec<&str> = last_words(before, 7).collect();
+    let your = words.iter().take(3).position(|word| is_any(word, &["your", "our", "the", "my"]))?;
+    let name = words[..your].iter().all(|word| word.chars().all(char::is_alphabetic));
+    let (within, said, lead) = (words.get(your + 1)?, words.get(your + 2)?, words.get(your + 3)?);
     let number = said
         .parse::<i32>()
         .ok()
         .or_else(|| parse_spoken_number(said))
         .filter(|number| (1..=999).contains(number))?;
-    (is_any(your, &["your", "our", "the"])
+    // "Turn to 530 in your hymnals", where "from 3 to 40 in our hymn books" counts.
+    let turned = is_any(lead, &["to"])
+        && words.get(your + 4).is_some_and(|word| is_any(word, &["turn", "go", "open", "flip"]));
+    (name
         && is_any(within, &["in", "from"])
-        && is_any(lead, &["number", "no"]))
-    .then_some(number)
+        && (is_any(lead, &["number", "no", "page", "hymn", "song"]) || turned))
+        .then_some(number)
+}
+
+/// Words that make "hymn ... is 12" talk about something other than which hymn it is:
+/// "the hymn we sang is 300 years old", "the hymn writer is 80".
+const NOT_A_FRAME: &[&str] = &[
+    "we", "i", "you", "he", "she", "they", "it", "that", "which", "who", "writer", "writers",
+    "author", "composer", "practice", "rehearsal", "book", "books", "sheet", "sheets", "board",
+    "list", "count", "number", "numbers", "sang", "sung",
+];
+
+/// "Our hymn of praise is 12" or "the hymn for the offertory will be 340": a short "of" or
+/// "for" phrase, or a time of day, between the hymn word and "is" or "will be" its number.
+fn number_after_frame(tail: &[Token], text: &str, called: bool) -> Option<i32> {
+    if !tail.first()?.is_any(&["of", "for", "this", "today", "tonight"]) {
+        return None;
+    }
+    let at = tail.iter().take(6).position(|token| token.is_any(&["is", "will"]))?;
+    let plain = tail[..at]
+        .iter()
+        .all(|token| matches!(token.kind, Kind::Word(_)) && !token.is_any(NOT_A_FRAME));
+    plain.then(|| number_after_cue(&tail[at..], text, false, called)).flatten()
+}
+
+/// "Him 300." said on its own is "hymn 300": it opens its sentence and the number ends it,
+/// where "give him 300" and "Him 3 times" don't.
+fn him_alone(before: &str, from: &str) -> bool {
+    let number = from.get(3..).unwrap_or_default().trim().trim_end_matches(['.', '!']);
+    from.starts_with('H')
+        && sentence_tail_keep_comma(before).trim().is_empty()
+        && (number.parse::<i32>().is_ok_and(|n| (1..=999).contains(&n))
+            || parse_spoken_number(number).is_some())
 }
 
 /// Whether "after the hymn" or "during the opening hymn" ends `before`.

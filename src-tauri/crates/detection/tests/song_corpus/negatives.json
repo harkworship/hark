@@ -172,5 +172,14 @@
   {"name": "give us in a prayer", "category": "negative/title/phrase", "fragments": ["Give us this day our daily bread"], "expect": []},
   {"name": "give us said to God", "category": "negative/title/phrase", "fragments": ["Lord, give us Your strength today"], "expect": []},
   {"name": "give us with no singer asked", "category": "negative/title/phrase", "fragments": ["He will give us Peace"], "expect": []},
-  {"name": "band will give us time", "category": "negative/title/phrase", "fragments": ["Our band will give us Five minutes", "to set up"], "expect": []}
+  {"name": "band will give us time", "category": "negative/title/phrase", "fragments": ["Our band will give us Five minutes", "to set up"], "expect": []},
+  {"name": "counts books from and to", "category": "negative/number", "fragments": ["We went from 3 to 40 in our hymn books."], "expect": []},
+  {"name": "number of hymnals", "category": "negative/number", "fragments": ["We have 40 in the hymnals cupboard."], "expect": []},
+  {"name": "hymn writer age", "category": "negative/number", "fragments": ["The hymn writer is 85 years old."], "expect": []},
+  {"name": "hymn we sang is old", "category": "negative/number", "fragments": ["The hymn we sang is 300 years old."], "expect": []},
+  {"name": "hymn of praise counts minutes", "category": "negative/number", "fragments": ["The hymn of praise is 4 minutes long."], "expect": []},
+  {"name": "hymn practice time", "category": "negative/number", "fragments": ["Our hymn practice is at 4."], "expect": []},
+  {"name": "give him a number", "category": "negative/number", "fragments": ["Give him 300."], "expect": []},
+  {"name": "him counts times", "category": "negative/number", "fragments": ["Him 3 times a day we thank."], "expect": []},
+  {"name": "him mid sentence", "category": "negative/number", "fragments": ["We thank him 40 times."], "expect": []}
 ] }
