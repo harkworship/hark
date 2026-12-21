@@ -403,6 +403,10 @@ struct Anchor {
     fixing: bool,
     /// The verse was turned down or told of another time, so a fix to it is no call either.
     back: bool,
+    /// The book came with no numbers, as in "The prophet Jeremiah." or "We are in Nehemiah
+    /// this morning.", so only a fragment that opens on the chapter and gives a verse goes on
+    /// from it: "Chapter 18, verse 4."
+    strict: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -473,6 +477,10 @@ const PREVIOUS_VERSE_PHRASES: &[&str] = &[
     "the same verse",
     "repeat that verse",
 ];
+
+/// Ways to say the verse after the one just read. Closed: "next", "following" and "after".
+const NEXT_VERSE_PHRASES: &[&str] =
+    &["next verse", "following verse", "verse after that", "verse after it", "verse that follows"];
 
 /// A verse waiting for the next fragment to refuse it: the sentence before it and what came
 /// after it, so the release reads them as one fragment would.
@@ -756,6 +764,19 @@ impl DirectDetector {
                     .any(|phrase| find_ascii_ci_word(text, phrase).is_some())
             {
                 return vec![detection(reference.clone(), GUESS, text.to_owned(), false)];
+            }
+            // "Romans 12:1", then "now the next verse": the one after it, as a card.
+            let next = reference.verse_end.unwrap_or(reference.verse_start) + 1;
+            let stepped = matches.is_empty()
+                && song_talk_start.is_none()
+                && !tokens.iter().any(Token::is_number)
+                && NEXT_VERSE_PHRASES.iter().any(|phrase| find_ascii_ci_word(text, phrase).is_some())
+                && verse_limit(reference.book_number, reference.chapter).is_some_and(|top| next <= top);
+            if stepped {
+                let verse = VerseRef { verse_start: next, verse_end: None, ..reference.clone() };
+                self.recent_detections.push_front(verse.clone());
+                self.recent_detections.truncate(5);
+                return vec![detection(verse, GUESS, text.to_owned(), false)];
             }
         }
 
@@ -1358,7 +1379,10 @@ impl DirectDetector {
                 }
             }
         };
-        if anchor.loose && !matches!(address, Some(Address::Verse { chapter: Some(_), .. })) {
+        let full = matches!(address, Some(Address::Verse { chapter: Some(_), .. }));
+        if (anchor.loose || anchor.strict) && !full
+            || anchor.strict && !tokens.first().is_some_and(parser::chapter_word)
+        {
             return false;
         }
         let drifted = matches!(address, Some(Address::Verse { chapter: None, first, .. })
@@ -1447,6 +1471,11 @@ impl DirectDetector {
                 .find(|token| !matches!(token.kind, Kind::Comma | Kind::Stop))
                 .is_some_and(parser::chapter_word);
         if !licensed && name_or_age(&text[..found.start], found.book_number, tail) {
+            let ends = tail.iter().all(|token| matches!(token.kind, Kind::Comma | Kind::Stop))
+                && tail.iter().any(|token| token.kind == Kind::Stop);
+            if ends && after_person_title(&text[..found.start]) {
+                self.remember_name(Book::from(found), now);
+            }
             return false;
         }
         let book = Book::from(found);
@@ -1501,7 +1530,10 @@ impl DirectDetector {
                 }
             }
             (Some(address), _) => address,
-            (None, None) => return false,
+            (None, None) => {
+                self.remember_name(book, now);
+                return false;
+            }
         };
         // "Romans 828" and "John 316": the transcriber ran the chapter and verse together.
         let run_together = match address {
@@ -1832,6 +1864,20 @@ impl DirectDetector {
         true
     }
 
+    /// Keeps a book said with no numbers for "Chapter 4, verse 6." said next. A chapter
+    /// already open, or the same book asked for, is kept instead.
+    fn remember_name(&mut self, book: Book, now: Instant) {
+        if self.anchor.is_some_and(|anchor| {
+            anchor.phase != Phase::Book || anchor.book.number == book.number
+        }) {
+            return;
+        }
+        self.remember(book, Phase::Book, now);
+        if let Some(anchor) = &mut self.anchor {
+            anchor.strict = true;
+        }
+    }
+
     fn chapter_of(&self, book: Book) -> Option<i32> {
         self.anchor
             .filter(|anchor| anchor.book.number == book.number)
@@ -1848,6 +1894,7 @@ impl DirectDetector {
             gap: Gap::Clear,
             fixing: false,
             back: false,
+            strict: false,
         });
     }
 
@@ -4633,6 +4680,50 @@ mod tests {
         for said in ["Romans 5, 8 sandwiches are left.", "Micah 6, 8 people came."] {
             assert!(refs(&[said])[0].iter().all(|found| found.matches(':').count() == 1
                 && !found.ends_with(":8")), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_book_said_without_numbers_takes_the_chapter_said_next() {
+        for (first, then, verse) in [
+            ("The prophet Jonah.", "Chapter 2, verse 9.", "Jonah 2:9"),
+            ("Our apostle John.", "Chapter 3, verse 16.", "John 3:16"),
+            ("Haggai is short this morning.", "Chapter 1, verse 5.", "Haggai 1:5"),
+        ] {
+            assert_eq!(refs(&[first, then])[1], [verse.to_owned()], "{first} {then}");
+        }
+        for (first, then) in [
+            ("Thank you, Mark.", "12 people stayed for lunch."),
+            ("I spoke with Jonah.", "2 more chairs please."),
+            ("Pastor Mark.", "Chapter 3 is about the budget."),
+            ("Brother John.", "3:16 is when we start."),
+            ("Acts of kindness matter.", "Chapter 2 of the handbook says so."),
+        ] {
+            assert!(refs(&[first, then]).iter().all(Vec::is_empty), "{first} {then}");
+        }
+        // A person named while a chapter is open leaves the chapter open.
+        let found = refs(&["Romans 8:28.", "Thank you, Pastor Mark.", "And verse 29."]);
+        assert_eq!(found[2], ["Romans 8:29"]);
+    }
+
+    #[test]
+    fn the_next_verse_after_a_verse_is_the_one_after_it() {
+        for (verse, then, next) in [
+            ("Romans 12:1.", "Now the next verse.", "Romans 12:2"),
+            ("John 1:1.", "And the verse after that.", "John 1:2"),
+            ("Acts 2:38.", "Look at the following verse.", "Acts 2:39"),
+            ("Mark 4:3-5.", "Then the next verse.", "Mark 4:6"),
+        ] {
+            assert_eq!(refs(&[verse, then])[1], [next.to_owned()], "{verse} {then}");
+        }
+        for (verse, then) in [
+            ("Psalm 117:2.", "Now the next verse."),
+            ("Romans 12:1.", "Let us sing the next verse."),
+            ("Romans 12.", "Now the next verse."),
+            ("Romans 12:1.", "The next verse, verse 9."),
+        ] {
+            assert!(!refs(&[verse, then])[1].iter().any(|found| found.ends_with(":2")
+                || found.starts_with("Psalms")), "{verse} {then}");
         }
     }
 
