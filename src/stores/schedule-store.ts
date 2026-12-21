@@ -1298,10 +1298,6 @@ export function useLiveOnAir(): boolean {
 }
 
 /**
- * The verse of an item that is one verse alone, or null. The Slides piece
- * opens such an item into its chapter, and stepping reads on through it.
- */
-/**
  * Whether the passage on screen, or held behind Blank, holds this verse in any
  * translation, so the operator can page to it. With `step`, a passage the room
  * sees moves to the slide holding the verse. One held behind Blank stays held.
@@ -1326,6 +1322,10 @@ export function followLivePassage(
   return true
 }
 
+/**
+ * The verse of an item that is one verse alone, or null. The Slides piece
+ * opens such an item into its chapter, and stepping reads on through it.
+ */
 export function singleVerse(item: ScheduleItem | null): Verse | null {
   return item?.kind === "scripture" && item.verses.length === 1 ? item.verses[0] : null
 }
