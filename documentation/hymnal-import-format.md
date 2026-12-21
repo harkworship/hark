@@ -183,16 +183,16 @@ Open the Manage Hymnals dialog from the Songs tab by clicking the folder-import 
 
 ## Bundled Collections
 
-Hark ships with four read-only hymnals:
+Hark ships with two read-only hymnals:
 
 | Hymnal | Slug | Source | License / posture |
 |--------|------|--------|---------|
 | **SDA Hymnal** | `sda` | [ariseforgod/adventist_hymnal](https://github.com/ariseforgod/adventist_hymnal) community dataset | Public-domain typesetting |
 | **Popular Hymns** | `popular` | [Open Hymnal Project](http://www.openhymnal.org/) | Public domain |
-| **SDA Hymnal (Twi)** | `sda-twi` | [twisdahymnal.com](https://twisdahymnal.com) (public site) | Twi translation of the SDA Hymnal; bundled for church use |
-| **Nkekaho** | `nkekaho` | [twisdahymnal.com](https://twisdahymnal.com) (public site) | Twi-only SDA supplements; bundled for church use |
 
 These are compiled into the app bundle and cannot be modified or deleted. They appear in the Manage Hymnals dialog with a "Built-in" badge.
+
+Other hymnals come as packs that the operator adds with one press. Hark reads the list from `catalogue.json` in the hark-packs repo, downloads the zip, and puts its hymnals in `user-hymnals.db`. `data/build-hymnal-packs.py` builds the packs and the catalogue's `hymnals` list.
 
 ---
 
@@ -202,23 +202,19 @@ These are compiled into the app bundle and cannot be modified or deleted. They a
 
 The `family` field on a hymnal row groups language versions of the **same numbered collection** under a single label.  Hymns in the same family share identical numbers across every language version, so hymn #125 in the English SDA Hymnal is the same composition as #125 in the Twi or Ewe version.
 
-### SDA language versions
+The first hymnal of a family (built-in first, then `sort_order`, then name) is the one the hymnal picker shows. The others have no picker entry. When a hymn is open, the TW/EN switch finds the same number in the other language.
 
-The bundled database contains the English SDA Hymnal plus its Twi version, both sharing `family = 'sda'`:
+### SDA language versions
 
 | Hymnal | Slug | `language` | Status |
 |--------|------|-----------|--------|
 | SDA Hymnal (English) | `sda` | `en` | Bundled |
-| SDA Hymnal (Twi) | `sda-twi` | `tw` | Bundled |
-| (future languages, e.g. Ewe) | — | `ee`, … | Follow the same pattern |
+| SDA Hymnal (Twi) | `sda-twi` | `tw` | Hymnal pack `sda-twi` |
+| (future languages, e.g. Ewe) | — | `ee`, … | A pack with `family = "sda"` |
 
-Both versions cover the same 695 hymn numbers, so hymn #125 is the same composition in either language.  The Twi version ships via `bun run download:twi-hymnal`, which scrapes [twisdahymnal.com](https://twisdahymnal.com) into `data/sources/twi-hymnal.json`, and `data/build-bible-db.ts` imports it as the `sda-twi` row.  Future language versions follow the same pattern: produce a `data/sources/<lang>-hymnal.json` in the hymn-source shape (`{number, title, sections:[{label, kind, lines}]}`), then add a guarded `hymnals` row + `importHymns` call with `family = 'sda'` and the new `language` code.
+The Twi version is the Memeneda Akwanhwefo Nnwom. `data/build-twi-sda-hymnal.py` turns the Rejnac Foundation's `lyrics.json` ([rejnac-foundation/twi-hymnal](https://github.com/rejnac-foundation/twi-hymnal)) into Hark JSON, repairing the stand-in characters that file was typed with, and `build-hymnal-packs.py` packs it as `sda-twi`. Hymns 1 to 695 keep their numbers, apart from 215 to 219, which have no words in the source. Each chorus is stored once, after verse 1, as a `Refrain`, the way the English hymnal stores it.
 
-Note that **Nkekaho** (slug `nkekaho`) is a separate bundled **Twi-only** supplement collection (the N/NG codes on twisdahymnal.com).  It has no English counterpart, so it is *not* part of the `sda` family and its songs carry `number = null` (the original `N#`/`NG#` code is kept in the title, e.g. `"N1 · …"`).  It is produced by the same `download:twi-hymnal` run into `data/sources/nkekaho-hymnal.json`.
-
-### Future quick-switch design intent
-
-Because all members of a family share matching hymn numbers, the app will be able to offer a language-version toggle directly on the hymn detail view: switching from English to Twi loads hymn #N from the `tw` row without a separate search.  This is a **planned capability** — the UI toggle is not yet implemented.
+The Nkekaho supplement (N1 to N44 and NG1 to NG20) is in the same hymnal. It has no English counterpart, so its songs carry `number = null` and keep their code in the title, as in `"N31 · Revive Thy Work O Lord"`.
 
 ### User-imported hymnals and `family`
 
