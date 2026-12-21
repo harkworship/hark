@@ -461,6 +461,16 @@ impl SongSpotter {
         let marked = has_pause_mark(text);
         let text = if marked { pauses(text) } else { text.into() };
         self.carry.advance(&text, now);
+        // "Our Methodist hymnal." then "Hymn 820.": a hymn word still waiting on its number
+        // brings the hymnal it named, as long as it waits.
+        let waited = match &self.pending {
+            Some(PendingHymn { kind: PendingKind::Number { .. }, snippet, armed_at, .. })
+                if now.duration_since(*armed_at) < PENDING_HYMN_TTL =>
+            {
+                Some(snippet.clone())
+            }
+            _ => None,
+        };
         let mut found = self.spot_again(&text, now);
         // A title the cues missed: only when nothing else was heard or is held, so a call
         // the cues read, or refused, keeps its own reading. A hymn word waiting on its number
@@ -475,7 +485,10 @@ impl SongSpotter {
         }
         self.last_text.clear();
         self.last_text.push_str(&text);
-        self.named = self.hymnal_for(&found, &text);
+        let numbered = found.iter().any(|query| said(query).is_some());
+        self.named = self
+            .hymnal_for(&found, &text)
+            .or_else(|| waited.filter(|_| numbered).and_then(|line| hymnal_named(&line)));
         // A lead-in lasts one fragment. A pause word between keeps it.
         let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
         if leads_in(&text) {
@@ -4800,6 +4813,27 @@ mod tests {
                 whole: false,
             })]
         );
+    }
+
+    #[test]
+    fn a_hymnal_named_alone_goes_with_the_number_next() {
+        let key = |s: &SongSpotter| s.named_hymnal().map(|named| named.key.into_owned());
+        let mut s = SongSpotter::new();
+        let t0 = Instant::now();
+        assert_eq!(s.spot_at("Our Methodist hymnal.", t0), vec![]);
+        let out = s.spot_at("Hymn 820.", t0 + Duration::from_secs(2));
+        assert!(matches!(out[..], [SongQuery::HymnNumber { number: 820, .. }]), "{out:?}");
+        assert_eq!(key(&s).as_deref(), Some("mhb"));
+        // A hymnal named this time wins, and the one named before lasts one call.
+        s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(4));
+        s.spot_at("Sankey hymn 12.", t0 + Duration::from_secs(6));
+        assert_eq!(key(&s).as_deref(), Some("sankey"));
+        s.spot_at("Hymn 13.", t0 + Duration::from_secs(8));
+        assert_eq!(key(&s), None);
+        // Long after, the hymn word no longer waits, and its hymnal goes with it.
+        s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(10));
+        s.spot_at("Hymn 14.", t0 + Duration::from_secs(40));
+        assert_eq!(key(&s), None);
     }
 
     #[test]
