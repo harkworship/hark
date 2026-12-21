@@ -110,6 +110,15 @@ describe.each([
     expect(sermon.toggle).toHaveBeenCalled()
   })
 
+  it("keeps the footer in a short card with Sermon off once words are heard", () => {
+    const footer = () => host.querySelector("[data-part=hint]")!.parentElement!
+    act(() => useSermonSummaryStore.setState({ enabled: false }))
+    expect(footer().className).toContain("[@container(height<320px)]:hidden")
+    act(() => useTranscriptStore.setState({ segments: [{ text: "grace and peace" }] as never }))
+    expect(footer().className).not.toContain("[@container(height<320px)]:hidden")
+    expect(button("Rewrite now")!.disabled).toBe(false)
+  })
+
   it("says so, with a Sign in button, instead of claiming to listen when signed out", () => {
     act(() => useCloudStore.setState({ phase: "signedOut" }))
     expect(host.textContent).toContain("needs a free Hark Cloud account")

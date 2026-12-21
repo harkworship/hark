@@ -94,9 +94,10 @@ export function CaptionsPiece() {
       className={cn(
         PIECE_SHELL,
         "gap-1 px-6 piece-strip:items-center",
-        // Under 304px the words get no room beside the status, so it goes on top,
-        // with less padding so the status and a line of words fit a short strip.
-        "[@container_piece_(max-width:304px)]:flex-col [@container_piece_(max-width:304px)]:items-stretch [@container_piece_(max-width:304px)]:justify-center [@container_piece_(max-width:304px)]:gap-0.5 [@container_piece_(max-width:304px)]:px-4 [@container_piece_(max-width:304px)]:py-2!",
+        // Under 304px the words get no room beside the status, so it goes on top.
+        // 8px keeps the status off the top edge; under 64px tall that would cut
+        // the line of words, so it drops to 2px.
+        "[@container_piece_(max-width:304px)]:flex-col [@container_piece_(max-width:304px)]:items-stretch [@container_piece_(max-width:304px)]:justify-center [@container_piece_(max-width:304px)]:gap-0.5 [@container_piece_(max-width:304px)]:px-4 [@container_piece_(max-width:304px)_and_(height<64px)]:py-0.5! [@container_piece_(max-width:304px)_and_(height>=64px)]:py-2!",
       )}
     >
       <span

@@ -323,11 +323,13 @@ export function SummaryPiece() {
     }
   }
 
-  // With nothing in it and Sermon off, the footer holds only disabled buttons,
-  // so a short card drops it, and one under 80px tall is a single row: the name
-  // and Turn on Sermon side by side.
+  // With nothing in it, Sermon off and no words heard, the footer holds only
+  // disabled buttons, so a short card drops it, and one under 80px tall is a
+  // single row: the name and Turn on Sermon side by side. Once words are heard
+  // Rewrite now works, so the footer stays.
   const lone =
     !sermon.enabled &&
+    !heardAny &&
     count === 0 &&
     !gone &&
     earlier.length === 0 &&
@@ -473,6 +475,7 @@ export function SummaryPiece() {
                   square has room for a circle under the header and no more. */}
               <Button
                 size="sm"
+                title="Turn on Sermon"
                 onClick={turnOn}
                 className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0! [@container(height<80px)_and_(width<352px)]:size-8 [@container(height<80px)_and_(width<352px)]:p-0!"
               >
