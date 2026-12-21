@@ -76,6 +76,9 @@ const CUES: &[(&str, Cue)] = &[
     ("sda", Cue::Hymn),
     ("pcg", Cue::Hymn),
     ("nch", Cue::Hymn),
+    // "PCG Twi 12": the church's Twi book named before its number.
+    ("pcg twi", Cue::Hymn),
+    ("sda twi", Cue::Hymn),
     ("sankey", Cue::Hymn),
     ("sacred songs and solos", Cue::Hymn),
     ("golden bells", Cue::Hymn),
@@ -5120,6 +5123,16 @@ mod tests {
         s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(10));
         s.spot_at("Hymn 14.", t0 + Duration::from_secs(40));
         assert_eq!(key(&s), None);
+    }
+
+    #[test]
+    fn a_church_twi_book_named_before_its_number_cues_it() {
+        for (text, want) in [("PCG Twi 12, let us sing.", "pcg-twi"), ("SDA Twi 41.", "sda-twi")] {
+            let mut s = SongSpotter::new();
+            let out = s.spot(text);
+            assert!(matches!(out[..], [SongQuery::HymnNumber { .. }]), "{text}: {out:?}");
+            assert_eq!(s.named_hymnal().map(|named| named.key.into_owned()).as_deref(), Some(want), "{text}");
+        }
     }
 
     #[test]
