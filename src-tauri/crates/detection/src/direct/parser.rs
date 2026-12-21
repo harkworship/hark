@@ -579,22 +579,15 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
         );
     let mut closed = also.is_empty();
     if let Some(token) = tokens.get(separator) {
-        let conjunction = token.is_word("and");
-        if conjunction
-            || also.is_empty()
-                && (token.kind == Kind::Dash
-                    || token.is_any(&["to", "through", "thru"])
-                    || (token.is_any(&["up", "down"])
-                        && tokens
-                            .get(separator + 1)
-                            .is_some_and(|next| next.is_word("to"))))
-        {
-            let mut next = separator + if token.is_any(&["up", "down"]) { 2 } else { 1 };
-            // "through to verse 20"
-            next += usize::from(
-                token.is_any(&["through", "thru"])
-                    && tokens.get(next).is_some_and(|word| word.is_word("to")),
-            );
+        // "Genesis 1:1, then chapter 2 verse 7" lists the next one too.
+        let conjunction = token.is_word("and")
+            || token.is_word("then") && tokens.get(separator + 1).is_some_and(chapter_word);
+        // "to verse 18", "through to 20", "to the end of verse 18"
+        let lead = (also.is_empty() && !conjunction)
+            .then(|| range_lead(&tokens[separator..]))
+            .flatten();
+        if conjunction || also.is_empty() && token.kind == Kind::Dash || lead.is_some() {
+            let mut next = separator + lead.map_or(1, |(skip, said)| skip - usize::from(said));
             // "and, 17": Whisper may put a comma after the "and".
             let commas = tokens[next..].iter().take_while(|t| t.kind == Kind::Comma).count();
             next += commas * usize::from(conjunction);
@@ -691,11 +684,16 @@ fn closes_list(tokens: &[Token<'_>], at: usize) -> bool {
 /// "6:23" at `at`, a chapter and verse said with a colon and nothing after them that makes
 /// them a time or a count.
 fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32)> {
-    let (chapter, colon) = consume_number_at(tokens, at)?;
-    if tokens.get(colon)?.kind != Kind::Colon {
+    // "and chapter 53 verse 3" says it in words.
+    let said = tokens.get(at).is_some_and(chapter_word);
+    let (chapter, colon) = consume_number_at(tokens, at + usize::from(said))?;
+    let comma = usize::from(said && tokens.get(colon)?.kind == Kind::Comma);
+    let marker = tokens.get(colon + comma)?;
+    let marked = if said { verse_word(marker) } else { marker.kind == Kind::Colon };
+    if !marked {
         return None;
     }
-    let (verse, after) = explicit_verse_number(tokens, colon + 1)?;
+    let (verse, after) = explicit_verse_number(tokens, colon + comma + 1)?;
     // "and 4:32 say the same" is a verse. "and 6:30 on Sunday" and "and 4:30 pm" are not.
     let counted = tokens.get(after).is_some_and(|tail| {
         quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
@@ -4015,10 +4013,15 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
             let address = verse_range(tokens, verse, after_verse, Some(chapter));
             // After a comma the number has to look like a verse: "Psalm 23,
             // one of my favourites" is still Psalm 23.
+            // "Jeremiah 29, 11 for us" and "Romans 10, 9 please" close the same way.
             let verse_like = matches!(address, Address::Verse { end: Some(_), .. })
                 || !tokens
                     .get(after_verse)
-                    .is_some_and(|token| !matches!(token.kind, Kind::Comma | Kind::Stop));
+                    .is_some_and(|token| !matches!(token.kind, Kind::Comma | Kind::Stop))
+                || tokens[after_verse..]
+                    .iter()
+                    .enumerate()
+                    .all(|(at, token)| closing_word(token) || at == 0 && token.is_word("for"));
             if !comma || verse_like {
                 return Some((address, after_verse));
             }
@@ -4029,14 +4032,7 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
     }
     // "Psalm 91 together" and "Jonah chapter two this morning" end the
     // reference as surely as a full stop does.
-    let at_end = rest.iter().all(|token| {
-        ignore_intro(token)
-            || token.is_any(ADDRESS_WORDS)
-            || token.is_any(&[
-                "together", "please", "today", "tonight", "now", "right", "this", "morning",
-                "evening", "afternoon", "with", "me", "us", "everyone", "everybody",
-            ])
-    });
+    let at_end = rest.iter().all(closing_word);
     Some((
         Address::Chapter {
             number: chapter,
@@ -4046,6 +4042,16 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
         },
         after_chapter,
     ))
+}
+
+/// Words that may close a reference as a full stop would: "together", "with me", "please".
+fn closing_word(token: &Token<'_>) -> bool {
+    ignore_intro(token)
+        || token.is_any(ADDRESS_WORDS)
+        || token.is_any(&[
+            "together", "please", "today", "tonight", "now", "right", "this", "morning",
+            "evening", "afternoon", "with", "me", "us", "everyone", "everybody",
+        ])
 }
 
 pub(super) fn parse_address(tokens: &[Token<'_>], grouped: bool) -> Option<Address> {
@@ -4154,21 +4160,29 @@ pub(super) fn counts_plural(tokens: &[Token<'_>]) -> bool {
 }
 
 /// A range lead at the start of `tokens`: "to", "through to", "till", "until",
-/// "down to", "up to" or "on to", then an optional "verse" or "verses". Gives
-/// the tokens it takes and whether "verse" was said, but only when a number
-/// follows, so "to chapter 5" is left alone.
+/// "down to", "up to", "on to" or "all the way to", then an optional "the end of" and
+/// "verse" or "verses". Gives the tokens it takes and whether "verse" was said, but only
+/// when a number follows, so "to chapter 5" is left alone.
 pub(super) fn range_lead(tokens: &[Token<'_>]) -> Option<(usize, bool)> {
-    let first = tokens.first()?;
+    let word_at = |at: usize, words: &[&str]| tokens.get(at).is_some_and(|t| t.is_any(words));
+    // "all the way to" and "all the way down to"
+    let way = if word_at(0, &["all"]) && word_at(1, &["the"]) && word_at(2, &["way"]) {
+        3 + usize::from(word_at(3, &["up", "down"]))
+    } else {
+        0
+    };
+    let first = tokens.get(way)?;
     let mut next = if first.is_any(&["to", "through", "thru", "till", "until"]) {
-        1 + usize::from(
-            first.is_any(&["through", "thru"]) && tokens.get(1).is_some_and(|t| t.is_word("to")),
-        )
-    } else if first.is_any(&["up", "down", "on"]) && tokens.get(1).is_some_and(|t| t.is_word("to"))
-    {
+        way + 1 + usize::from(first.is_any(&["through", "thru"]) && word_at(way + 1, &["to"]))
+    } else if way == 0 && first.is_any(&["up", "down", "on"]) && word_at(1, &["to"]) {
         2
     } else {
         return None;
     };
+    // "to the end of verse 18"
+    if word_at(next, &["the"]) && word_at(next + 1, &["end"]) && word_at(next + 2, &["of"]) {
+        next += 3;
+    }
     let said_verse = tokens.get(next).is_some_and(verse_word);
     next += usize::from(said_verse);
     tokens.get(next).is_some_and(Token::is_number).then_some((next, said_verse))
@@ -4380,5 +4394,61 @@ mod tests {
         for said in ["Isaiah 41:10, fear not", "John 3:16, it is well"] {
             assert!(!trails_off(&tokenize(said)), "{said}");
         }
+    }
+
+    fn range_of(said: &str) -> Option<(Option<i32>, i32, Option<i32>)> {
+        match parse_address(&tokenize(said), false)? {
+            Address::Verse { chapter, first, end, .. } => Some((chapter, first, end)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_range_may_run_to_the_end_of_a_verse_or_all_the_way_to_it() {
+        for (said, want) in [
+            ("16 from verse 15 to the end of verse 18", (16, 15, 18)),
+            ("2 from verse 8 until verse 14", (2, 8, 14)),
+            ("91 verse 1 down to the end of verse 6", (91, 1, 6)),
+            ("1 verse 1 all the way to verse 14", (1, 1, 14)),
+            ("8:31 all the way down to 39", (8, 31, 39)),
+        ] {
+            let (chapter, first, end) = want;
+            assert_eq!(range_of(said), Some((Some(chapter), first, Some(end))), "{said}");
+        }
+        // "the end of the chapter" names no verse.
+        assert_eq!(range_of("3:16 to the end of the chapter"), Some((Some(3), 16, None)));
+    }
+
+    #[test]
+    fn a_comma_verse_may_close_with_for_us_or_please() {
+        for said in ["29, 11 for us", "10, 9 please", "46, 10 with me", "41, 10 this morning"] {
+            assert!(range_of(said).is_some_and(|(_, first, _)| first > 1), "{said}");
+        }
+        for said in [
+            "14, 6 chairs are missing",
+            "12, 5 pm for the rehearsal",
+            "23, 4 for the ushers",
+        ] {
+            assert_eq!(range_of(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_list_may_name_its_next_chapter_in_words() {
+        for said in [
+            "9:6, and chapter 53 verse 3",
+            "5:8 and also chapter 53 verse 3",
+            "1:1, then chapter 53 verse 3",
+        ] {
+            let Some(Address::Verse { also, .. }) = parse_address(&tokenize(said), false) else {
+                panic!("{said}");
+            };
+            assert_eq!(also.len(), 1, "{said}");
+        }
+        let said = "3:16, and chapter 2 of the study guide";
+        let Some(Address::Verse { also, .. }) = parse_address(&tokenize(said), false) else {
+            panic!("{said}");
+        };
+        assert!(also.is_empty());
     }
 }
