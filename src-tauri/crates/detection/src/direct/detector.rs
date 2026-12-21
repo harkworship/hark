@@ -1469,7 +1469,9 @@ impl DirectDetector {
         // A one-chapter book needs no chapter, so a near miss like "June 3"
         // would be a whole reference. Only take one after a cue.
         let single = verse_limit(book.number, 2).is_none();
-        if book.edits != 0 && (common || single) && !licensed {
+        // "Mathew 6:33" is Whisper's spelling of the book when a verse follows, but only a card.
+        let misheard = book.edits != 0 && common && !single && !licensed;
+        if book.edits != 0 && (common || single) && !licensed && !(misheard && verse_said(tail)) {
             return false;
         }
         let last = until == text.len();
@@ -1538,6 +1540,7 @@ impl DirectDetector {
         let before = parser::with_carry(&text[..found.start], self.carry.before());
         let looking_back = points_back(&before, &text[found.end..], true);
         let other = looking_back
+            || misheard
             || abbreviated
             || (sentence_cap && !licensed && !has_colon_form(tail))
             || (!licensed && name_talk(book.number, &text[..found.start], tail))
@@ -2041,6 +2044,14 @@ fn has_colon_form(tail: &[Token<'_>]) -> bool {
     let mut words = tail.iter().skip_while(|token| token.kind == Kind::Comma);
     words.next().is_some_and(Token::is_number)
         && words.next().is_some_and(|token| token.kind == Kind::Colon || token.is_word("colon"))
+}
+
+/// "6:33" right after the name, with minutes no clock would give: "6:30" may be a time.
+fn verse_said(tail: &[Token<'_>]) -> bool {
+    matches!(tail, [chapter, colon, verse, ..]
+        if chapter.is_number()
+            && colon.kind == Kind::Colon
+            && matches!(verse.kind, Kind::Number(minutes) if minutes % 5 != 0))
 }
 
 /// A first-name book that is a person: "John, 7:30 works for me" or "tell John".
@@ -4416,6 +4427,25 @@ mod tests {
         // A number with words after it may be a count, so it stays a card.
         let found = heard(&["John 3:16", "no, 17 people came"]);
         assert!(found[1].iter().all(|(_, score)| *score <= GUESS), "{found:?}");
+    }
+
+    #[test]
+    fn a_misheard_gospel_name_with_a_verse_is_a_card() {
+        for (said, verse) in [
+            ("Mathew 6:33.", "Matthew 6:33"),
+            ("Mathew 5:14 says we are the light.", "Matthew 5:14"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(verse.to_owned(), GUESS)], "{said}");
+        }
+        // The same spelling is a person before a count, a time or a comma.
+        for said in [
+            "Mathew, 3 more chairs please.",
+            "Mathew 6:30 at the gate.",
+            "Mathew, 6:33.",
+            "Mathew 5 minutes.",
+        ] {
+            assert!(refs(&[said])[0].is_empty(), "{said}");
+        }
     }
 
     #[test]
