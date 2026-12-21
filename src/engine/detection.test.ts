@@ -1250,7 +1250,7 @@ describe("detection events", () => {
       handlers.get("song_hymnal_missing")!({
         payload: {
           session: transcription.session(),
-          data: { hymnal: "Methodist Hymn Book", number: 432 },
+          data: { hymnal: "Methodist Hymn Book", number: 432, lacks: "hymnal" },
         },
       })
     missing()
@@ -1281,7 +1281,7 @@ describe("detection events", () => {
       handlers.get("song_hymnal_missing")!({
         payload: {
           session: transcription.session(),
-          data: { hymnal: "SDA Hymnal (Twi)", number: null, code },
+          data: { hymnal: "SDA Hymnal (Twi)", number: null, code, lacks: "hymnal" },
         },
       })
     said("N31")
@@ -1304,23 +1304,60 @@ describe("detection events", () => {
     await transcription.start()
     const said = (data: object) =>
       handlers.get("song_hymnal_missing")!({ payload: { session: transcription.session(), data } })
-    said({ hymnal: "Popular Hymns", number: 12, code: null, off: true })
+    said({ hymnal: "Popular Hymns", number: 12, code: null, lacks: "off" })
     expect(island.get().notice).toMatchObject({
       tone: "info",
       title: "Heard Popular Hymns 12",
       detail: "Popular Hymns is turned off. Turn it on in Manage hymnals in Library > Songs.",
     })
     island.reset()
-    said({ hymnal: "SDA Hymnal (Twi)", number: null, code: "N31", off: true })
+    said({ hymnal: "SDA Hymnal (Twi)", number: null, code: "N31", lacks: "off" })
     expect(island.get().notice).toMatchObject({
       title: "Heard N31 from the SDA Hymnal (Twi)",
       detail: "SDA Hymnal (Twi) is turned off. Turn it on in Manage hymnals in Library > Songs.",
     })
     // Told as missing earlier, a hymnal added but left off is told again.
     island.reset()
-    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, off: false })
-    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, off: true })
+    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, lacks: "hymnal" })
+    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, lacks: "off" })
     expect(island.get().notice?.detail).toContain("is turned off")
+    stop()
+  })
+
+  it("says when Hark's copy of the hymnal has no such hymn", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const said = (data: object) =>
+      handlers.get("song_hymnal_missing")!({ payload: { session: transcription.session(), data } })
+    said({ hymnal: "SDA Hymnal", number: 215, code: null, lacks: "song" })
+    expect(island.get().notice).toMatchObject({
+      tone: "info",
+      title: "Heard SDA Hymnal 215",
+      detail: "Hark's copy has no 215. Search Songs by its title.",
+    })
+    said({ hymnal: "SDA Hymnal (Twi)", number: null, code: "N47", lacks: "song" })
+    expect(island.get().notice).toMatchObject({
+      title: "Heard N47 from the SDA Hymnal (Twi)",
+      detail: "Hark's copy has no N47. Search Songs by its title.",
+    })
+    stop()
+  })
+
+  it("warns once a session when the songs can't be read", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const unread = () =>
+      handlers.get("songs_unread")!({ payload: { session: transcription.session(), data: null } })
+    unread()
+    expect(island.get().notice).toMatchObject({ tone: "warn", title: "Couldn't read the songs" })
+    island.reset()
+    unread()
+    expect(island.get().notice).toBeNull()
+
+    await transcription.stop()
+    await transcription.start()
+    unread()
+    expect(island.get().notice?.title).toBe("Couldn't read the songs")
     stop()
   })
 
@@ -1331,7 +1368,7 @@ describe("detection events", () => {
     handlers.get("song_hymnal_missing")!({
       payload: {
         session: transcription.session(),
-        data: { hymnal: "Sacred Songs and Solos", number: 9 },
+        data: { hymnal: "Sacred Songs and Solos", number: 9, lacks: "hymnal" },
       },
     })
     stop()

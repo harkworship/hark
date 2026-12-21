@@ -45,7 +45,7 @@ export interface SongDetectionResult {
   transcriptSnippet: string
 }
 
-/** A hymn number or code heard with a hymnal Hark doesn't have. */
+/** A hymn number or code that was called and Hark can't show. */
 export interface HymnalMissing {
   /** The hymnal's name as the operator knows it, e.g. "Methodist Hymn Book". */
   hymnal: string
@@ -53,8 +53,8 @@ export interface HymnalMissing {
   number?: number | null
   /** The code, as in "N31", when a code was said instead. */
   code?: string | null
-  /** The hymnal is installed but turned off in Manage hymnals. */
-  off?: boolean
+  /** Hark doesn't have the hymnal, it is turned off, or Hark's copy has no such hymn. */
+  lacks: "hymnal" | "off" | "song"
 }
 
 /** A hymnal/collection the song library can browse and search within. */

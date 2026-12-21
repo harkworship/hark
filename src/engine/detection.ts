@@ -22,6 +22,7 @@ import type {
 } from "@/types"
 import { heardTitle, heardVerses, markPracticeHeard, spanOf } from "./heard-today"
 import { island } from "./island"
+import { notify } from "./notify"
 import { isBlanked } from "./remote-snapshot"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
@@ -432,27 +433,46 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
 let toldMissing = { session: 0, keys: new Set<string>() }
 
 /**
- * A hymn number was said with a hymnal Hark doesn't have, or has turned off.
- * Nothing is shown, since that number is another hymn in the hymnals Hark
- * has, so say so once. A code like "N31" is only in one hymnal, so adding it
- * is the fix. A hymnal that is off only needs turning on.
+ * A hymn was called that Hark can't show. Its number is another hymn in
+ * another hymnal, so nothing comes up and the operator is told why, once.
+ * A code like "N31" is only in one hymnal, so adding it is the fix. A hymnal
+ * that is off only needs turning on.
  */
-export function handleHymnalMissing({ hymnal, number, code, off }: HymnalMissing): void {
+export function handleHymnalMissing({ hymnal, number, code, lacks }: HymnalMissing): void {
   if (practicing()) return
   const session = transcription.session()
   if (toldMissing.session !== session) toldMissing = { session, keys: new Set() }
-  const key = `${hymnal}:${code ?? number}${off ? ":off" : ""}`
+  const key = `${hymnal}:${code ?? number}:${lacks}`
   if (toldMissing.keys.has(key)) return
   toldMissing.keys.add(key)
   island.notify({
     id: `hymnal-missing:${key}`,
     tone: "info",
     title: code ? `Heard ${code} from the ${hymnal}` : `Heard ${hymnal} ${number}`,
-    detail: off
-      ? `${hymnal} is turned off. Turn it on in Manage hymnals in Library > Songs.`
-      : code
-        ? `Add the ${hymnal} with Manage hymnals in Library > Songs.`
-        : "That hymnal isn't in Hark. Search Songs by its title.",
+    detail: whyMissing({ hymnal, number, code, lacks }),
+  })
+}
+
+function whyMissing({ hymnal, number, code, lacks }: HymnalMissing): string {
+  if (lacks === "off")
+    return `${hymnal} is turned off. Turn it on in Manage hymnals in Library > Songs.`
+  if (lacks === "song") return `Hark's copy has no ${code ?? number}. Search Songs by its title.`
+  if (code) return `Add the ${hymnal} with Manage hymnals in Library > Songs.`
+  return "That hymnal isn't in Hark. Search Songs by its title."
+}
+
+/** The session the operator was last told that songs can't be read in. */
+let toldUnread = 0
+
+/** The song library couldn't be read, so a hymn called may not come up. Say so once a session. */
+export function handleSongsUnread(): void {
+  const session = transcription.session()
+  if (practicing() || toldUnread === session) return
+  toldUnread = session
+  notify.warn("Couldn't read the songs", {
+    id: "songs-unread",
+    detail:
+      "Hymns called now may not come up. Pick them yourself, and restart Hark after the service.",
   })
 }
 
@@ -573,6 +593,7 @@ export function startDetectionEvents(): () => void {
       void handleSongDetections(detections)
     }),
     onDetection<HymnalMissing>("song_hymnal_missing", handleHymnalMissing),
+    onDetection<null>("songs_unread", handleSongsUnread),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }

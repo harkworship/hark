@@ -1562,7 +1562,7 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
         // and again after a hymnal is turned on or off.
         let switches = spotter.switches();
         drop(spotter);
-        let titles = installed_titles(app);
+        let titles = installed_titles(app, live);
         spotter = lock_or_recover(&spotter_state);
         if let Some(titles) = titles {
             spotter.set_titles(live.session, switches, titles);
@@ -1575,21 +1575,27 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
 }
 
 /// Every installed song title and first line, for the spotter to hear one said with no cue. `None` while the
-/// DB isn't open, so the next fragment asks again. A failed read gives none, and the spotter
-/// hears cued titles only, as before.
-fn installed_titles(app: &AppHandle) -> Option<Arc<hark_detection::songs::TitleIndex>> {
+/// DB isn't open, so the next fragment asks again. A failed read gives none and tells the
+/// operator, and the spotter hears cued titles only, as before.
+fn installed_titles(app: &AppHandle, live: &Live) -> Option<Arc<hark_detection::songs::TitleIndex>> {
     let app_managed: State<'_, Mutex<AppState>> = app.state();
     let db = lock_or_recover(&app_managed).bible_db.clone()?;
     let t0 = std::time::Instant::now();
+    let mut unread = false;
     let titles = db.song_titles().unwrap_or_else(|e| {
+        unread = true;
         log::warn!("[DET-SONG] Couldn't read song titles, hearing cued titles only: {e}");
         Vec::new()
     });
     // First lines are weaker evidence, so one heard is only a card. Without them titles still work.
     let lines = db.song_first_lines().unwrap_or_else(|e| {
+        unread = true;
         log::warn!("[DET-SONG] Couldn't read first lines, hearing titles only: {e}");
         Vec::new()
     });
+    if unread {
+        emit_if_live(app, live, crate::events::EVENT_SONGS_UNREAD, ());
+    }
     let index = hark_detection::songs::TitleIndex::new(&titles).with_first_lines(&lines);
     log::info!("[DET-SONG] {} titles and first lines to hear, read in {:?}", index.len(), t0.elapsed());
     Some(Arc::new(index))
@@ -1613,7 +1619,7 @@ fn emit_songs(
     //    handle and the hymnal slug, so a hymnal import never holds it up. The
     //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
     //    doc comment above for why try-and-skip isn't used here.
-    let (results, missing) = {
+    let super::song_detection::Resolved { results, missing, unread } = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
         let (db, number_hymnal) = {
             let app_state = lock_or_recover(&app_managed);
@@ -1631,8 +1637,11 @@ fn emit_songs(
     }; // cooldown guard drops here
 
     if let Some(missing) = missing {
-        log::info!("[DET-SONG] Heard {} {}, not installed", missing.hymnal, missing.said());
+        log::info!("[DET-SONG] Heard {} {}, lacks {:?}", missing.hymnal, missing.said(), missing.lacks);
         emit_if_live(app, live, crate::events::EVENT_SONG_HYMNAL_MISSING, &missing);
+    }
+    if unread {
+        emit_if_live(app, live, crate::events::EVENT_SONGS_UNREAD, ());
     }
     if results.is_empty() {
         return;
