@@ -491,10 +491,18 @@ impl SongSpotter {
         // is answered by a title instead: "Processional hymn, Lift High the Cross."
         let waits = matches!(self.pending, Some(PendingHymn { kind: PendingKind::Number { .. }, .. }));
         if found.is_empty() && (self.pending.is_none() || waits) {
-            found = self.known_titles(&text);
+            found = self.known_titles(&text, false);
             if waits && !found.is_empty() {
                 self.pending = None;
                 self.releasable = false;
+            }
+        } else if self.guessed_titles(&found) {
+            // The cues read a title the hymnals lack: "Let us sing King of My Life" for the
+            // first line "King of my life, I crown thee now". What the hymnals hold is meant.
+            let cued = found.iter().any(|query| matches!(query, SongQuery::Title(title) if title.cued));
+            let heard = self.known_titles(&text, cued);
+            if !heard.is_empty() {
+                found = heard;
             }
         }
         let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
@@ -555,14 +563,23 @@ impl SongSpotter {
         found
     }
 
-    fn known_titles(&self, text: &str) -> Vec<SongQuery> {
+    /// Whether all `found` holds is titles, none of them one the hymnals hold.
+    fn guessed_titles(&self, found: &[SongQuery]) -> bool {
+        let Some(index) = self.titles.as_deref() else { return false };
+        !found.is_empty()
+            && found.iter().all(|query| matches!(query, SongQuery::Title(title) if !index.names_whole(&title.text)))
+    }
+
+    /// The installed titles heard in `text`. `cued` is a call to sing the cues read, which
+    /// makes a title sure but never a first line or a slip.
+    fn known_titles(&self, text: &str, cued: bool) -> Vec<SongQuery> {
         let Some(index) = self.titles.as_deref() else { return Vec::new() };
         known_titles::heard_titles(index, text, &self.last_text)
             .into_iter()
             .map(|heard| {
                 SongQuery::Title(TitleCandidate {
                     text: heard.title,
-                    cued: heard.sure,
+                    cued: heard.sure || cued && !heard.weak,
                     snippet: snippet_window(text),
                     whole: true,
                 })
@@ -5048,6 +5065,36 @@ mod tests {
                 whole: false,
             })]
         );
+    }
+
+    /// The cues read a title the hymnals lack, so the installed title or first line in the
+    /// same words is meant. A call to sing makes the title sure, never a first line or a slip.
+    #[test]
+    fn an_installed_title_takes_the_place_of_a_title_the_hymnals_lack() {
+        let index = Arc::new(
+            TitleIndex::new(["Lead Me to Calvary", "Lead Them, My God, to Thee", "Hover O'er Me, Holy Spirit"])
+                .with_first_lines(["King of my life, I crown thee now,"]),
+        );
+        let heard = |fragments: &[&str]| {
+            let mut s = SongSpotter::new();
+            s.set_titles(index.clone());
+            let t0 = Instant::now();
+            let mut out = Vec::new();
+            for (at, text) in fragments.iter().enumerate() {
+                out = s.spot_at(text, t0 + Duration::from_secs(2 * at as u64));
+            }
+            out.iter()
+                .map(|q| match q {
+                    SongQuery::Title(t) => format!("{}{}", t.text, if t.cued { "" } else { "?" }),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heard(&["Let us sing King Of My Life, I Crown Thee Now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["let us sing king of my life, i crown thee now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["Our closing hymn is Lead them, my", "God, to thee."]), ["Lead Them, My God, to Thee"]);
+        assert_eq!(heard(&["Let us sing Hover Over Me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
+        assert_eq!(heard(&["Hover over", "me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
     }
 
     #[test]
