@@ -1574,7 +1574,7 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     emit_songs(app, live, &queries, named.as_ref(), transcript, t0);
 }
 
-/// Every installed song title, for the spotter to hear one said with no cue. `None` while the
+/// Every installed song title and first line, for the spotter to hear one said with no cue. `None` while the
 /// DB isn't open, so the next fragment asks again. A failed read gives none, and the spotter
 /// hears cued titles only, as before.
 fn installed_titles(app: &AppHandle) -> Option<Arc<hark_detection::songs::TitleIndex>> {
@@ -1585,8 +1585,13 @@ fn installed_titles(app: &AppHandle) -> Option<Arc<hark_detection::songs::TitleI
         log::warn!("[DET-SONG] Couldn't read song titles, hearing cued titles only: {e}");
         Vec::new()
     });
-    let index = hark_detection::songs::TitleIndex::new(&titles);
-    log::info!("[DET-SONG] {} titles to hear, read in {:?}", index.len(), t0.elapsed());
+    // First lines are weaker evidence, so one heard is only a card. Without them titles still work.
+    let lines = db.song_first_lines().unwrap_or_else(|e| {
+        log::warn!("[DET-SONG] Couldn't read first lines, hearing titles only: {e}");
+        Vec::new()
+    });
+    let index = hark_detection::songs::TitleIndex::new(&titles).with_first_lines(&lines);
+    log::info!("[DET-SONG] {} titles and first lines to hear, read in {:?}", index.len(), t0.elapsed());
     Some(Arc::new(index))
 }
 
@@ -1702,6 +1707,10 @@ fn run_semantic_detection(
         log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
     };
+    if names_song_only(app, live, transcript, said) {
+        log::info!("[DET-SEMANTIC] Skipping, it names a song and no verse says it");
+        return;
+    }
 
     #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
     let now_ms = std::time::SystemTime::now()
@@ -1762,6 +1771,24 @@ fn run_semantic_detection(
     }
     emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
+}
+
+/// Whether a sentence is only an installed song title or first line that no verse says word for
+/// word. "Amazing grace." then opens the song card alone, not a loose quote card above it, while
+/// "Great is thy faithfulness." is still searched. A failed phrase read searches as before.
+fn names_song_only(app: &AppHandle, live: &Live, sentence: &str, said: &str) -> bool {
+    use super::song_detection::SessionSpotter;
+
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    if !lock_or_recover(&spotter_state).names_song(live.session, sentence) {
+        return false;
+    }
+    let db = {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        db
+    };
+    db.is_some_and(|db| db.phrase_verses(said, 1).is_ok_and(|verses| verses.is_empty()))
 }
 
 /// Drops verses the direct detector emitted recently. Direct wins.

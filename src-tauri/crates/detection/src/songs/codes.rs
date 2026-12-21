@@ -218,10 +218,18 @@ fn judge(text: &str, tokens: &[Token<'_>], (start, end): (usize, usize), before:
     if sure {
         return Some(true);
     }
-    // With no cue, only a code said almost alone is a card: "N 31." or "Number N31."
-    let alone = lead_clause.split_whitespace().count() <= 3
-        && tokens.get(end).is_none_or(|token| matches!(token.kind, Kind::Stop | Kind::Comma));
-    alone.then_some(false)
+    // With no cue, only a code said almost alone is a card: "N 31." or "Number N31." So is one
+    // said straight after "go to", as in "Let us go to N 15.", since "go" is no song word.
+    let pause = tokens.get(end).is_none_or(|token| matches!(token.kind, Kind::Stop | Kind::Comma));
+    let alone = lead_clause.split_whitespace().count() <= 3 || goes_to(lead_clause);
+    (alone && pause).then_some(false)
+}
+
+/// Whether words end in "go to": "Let us go to" before a code.
+fn goes_to(words: &str) -> bool {
+    let mut words = words.split_whitespace().rev().map(|word| word.trim_matches(|ch: char| !ch.is_alphanumeric()));
+    words.next().is_some_and(|word| word.eq_ignore_ascii_case("to"))
+        && words.next().is_some_and(|word| word.eq_ignore_ascii_case("go"))
 }
 
 /// Whether the words after a code let it be a call: the end, a pause, or a word like "please".
@@ -286,6 +294,18 @@ mod tests {
         assert_eq!(heard(&["N 31."]), ["N31 card"]);
         assert_eq!(heard(&["SDN 31."]), ["N31 card"]);
         assert_eq!(heard(&["Number N31."]), ["N31 card"]);
+    }
+
+    #[test]
+    fn a_code_said_after_go_to_is_a_card() {
+        for text in ["Let us go to N 15.", "let us go to n 15.", "Let Us Go To N15.", "Now we go to N 15, please."] {
+            assert_eq!(heard(&[text]), ["N15 card"], "{text}");
+        }
+        assert_eq!(heard(&["Let us go to.", "N 15."]), ["N15 card"]);
+        // A place on the road is no call.
+        for text in ["Let us go to N 15 junction.", "We go to N1 and then Kasoa.", "Go to N 1 after church."] {
+            assert!(heard(&[text]).iter().all(|got| !got.starts_with('N')), "{text}: {:?}", heard(&[text]));
+        }
     }
 
     #[test]

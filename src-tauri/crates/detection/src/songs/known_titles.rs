@@ -8,15 +8,38 @@
 
 use std::collections::HashMap;
 
-/// A title's words as matched, and the title as installed.
-type Entry = (Box<[String]>, String);
+/// A title or first line as matched, the text as installed, and whether it is a first line.
+struct Entry {
+    words: Box<[String]>,
+    text: String,
+    first_line: bool,
+}
+
+/// A long entry as one run of letters, for hearing it through a small slip.
+struct Letters {
+    letters: Box<[char]>,
+    text: String,
+}
 
 /// Every installed title, keyed by its first word, for the spotter to scan fragments with.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct TitleIndex {
     by_first: HashMap<String, Vec<Entry>>,
+    /// Entries long enough to hear through a slip, keyed by their first letter.
+    by_letter: HashMap<char, Vec<Letters>>,
     len: usize,
 }
+
+impl std::fmt::Debug for TitleIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TitleIndex").field("len", &self.len).finish_non_exhaustive()
+    }
+}
+
+/// Letters an entry needs before a slip in it is heard: the rest of the words carry it.
+const SLIP_LETTERS: usize = 16;
+/// Words a first line needs to be heard: shorter ones ("Our Father,") are everyday words.
+const FIRST_LINE_WORDS: usize = 4;
 
 impl TitleIndex {
     /// Builds the index from every installed title. A one-word title ("Redeemed!") is left
@@ -26,25 +49,52 @@ impl TitleIndex {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut by_first: HashMap<String, Vec<Entry>> = HashMap::new();
-        let mut len = 0;
+        let mut index = Self::default();
         for title in titles {
-            let title = title.as_ref();
-            let words: Box<[String]> = words(title).map(|w| key(w.text)).collect();
-            if words.len() < 2 {
-                continue;
-            }
-            let list = by_first.entry(words[0].clone()).or_default();
-            if list.iter().any(|(have, _)| *have == words) {
-                continue;
-            }
-            list.push((words, title.trim().to_string()));
-            len += 1;
+            index.add(title.as_ref(), false);
         }
-        Self { by_first, len }
+        index
     }
 
-    /// How many distinct titles it holds.
+    /// Adds the songs' first lines, as the app reads them from the first verse. A first
+    /// line is weaker evidence than a title, so one heard is only ever a card. One under
+    /// four words, or one that is already a title, is left out.
+    #[must_use]
+    pub fn with_first_lines<I, S>(mut self, lines: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for line in lines {
+            let line = line.as_ref().trim().trim_end_matches([',', ';', ':', '.', '!', '?']);
+            if words(line).nth(FIRST_LINE_WORDS - 1).is_some() {
+                self.add(line, true);
+            }
+        }
+        self
+    }
+
+    fn add(&mut self, text: &str, first_line: bool) {
+        // Song words write "there’ll" where titles write "there'll"; the search wants the plain one.
+        let text = &text.trim().replace('’', "'");
+        let words: Box<[String]> = words(text).map(|w| key(w.text)).collect();
+        if words.len() < 2 {
+            return;
+        }
+        let list = self.by_first.entry(words[0].clone()).or_default();
+        if list.iter().any(|have| have.words == words) {
+            return;
+        }
+        let letters: Box<[char]> = words.iter().flat_map(|w| w.chars()).filter(|ch| ch.is_alphanumeric()).collect();
+        if words.len() >= 4 && letters.len() >= SLIP_LETTERS {
+            let text = text.clone();
+            self.by_letter.entry(letters[0]).or_default().push(Letters { letters, text });
+        }
+        list.push(Entry { words, text: text.clone(), first_line });
+        self.len += 1;
+    }
+
+    /// How many distinct titles and first lines it holds.
     pub fn len(&self) -> usize {
         self.len
     }
@@ -53,14 +103,58 @@ impl TitleIndex {
         self.len == 0
     }
 
-    /// The longest title that starts at word `at`, and how many words it has.
-    fn longest_at(&self, keys: &[String], at: usize) -> Option<(usize, &str)> {
+    /// Whether every word of `text` is one installed title or first line, said alone.
+    pub fn names_whole(&self, text: &str) -> bool {
+        let keys: Vec<String> = words(text).map(|w| key(w.text)).collect();
+        !keys.is_empty() && self.longest_at(&keys, 0).is_some_and(|(len, _)| len == keys.len())
+    }
+
+    /// The longest entry that starts at word `at`, and how many words it has.
+    fn longest_at(&self, keys: &[String], at: usize) -> Option<(usize, &Entry)> {
         let list = self.by_first.get(&keys[at])?;
         list.iter()
-            .filter(|(words, _)| keys[at..].starts_with(words))
-            .max_by_key(|(words, _)| words.len())
-            .map(|(words, title)| (words.len(), title.as_str()))
+            .filter(|entry| keys[at..].starts_with(&entry.words))
+            .max_by_key(|entry| entry.words.len())
+            .map(|entry| (entry.words.len(), entry))
     }
+
+    /// The long entry `letters` comes closest to, within a slip of one letter in ten:
+    /// "give to our god a mortal praise" for "Give to Our God Immortal Praise".
+    fn slipped(&self, letters: &[char]) -> Option<&Letters> {
+        self.by_letter
+            .get(letters.first()?)?
+            .iter()
+            .filter_map(|entry| {
+                let have = entry.letters.len();
+                let most = (have / 10).max(1);
+                (have.abs_diff(letters.len()) <= most)
+                    .then(|| within(letters, &entry.letters, most))
+                    .flatten()
+                    .map(|distance| (distance, entry))
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, entry)| entry)
+    }
+}
+
+/// The edit distance between `a` and `b` when it is at most `most`, by letters.
+fn within(a: &[char], b: &[char], most: usize) -> Option<usize> {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        let mut best = row[0];
+        for (j, cb) in b.iter().enumerate() {
+            let next = (row[j + 1] + 1).min(row[j] + 1).min(diagonal + usize::from(ca != cb));
+            diagonal = row[j + 1];
+            row[j + 1] = next;
+            best = best.min(next);
+        }
+        if best > most {
+            return None;
+        }
+    }
+    (row[b.len()] <= most).then_some(row[b.len()])
 }
 
 /// The text after the last sentence end, so talk in an earlier sentence is left behind.
@@ -72,9 +166,11 @@ fn last_sentence(text: &str) -> &str {
 /// A title heard in a fragment, and whether it may be queued or is only a card.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Heard {
-    /// The installed title, as the hymnal writes it.
+    /// The installed title or first line, as the hymnal writes it.
     pub title: String,
     pub sure: bool,
+    /// A first line, or a title heard through a slip, which a call to sing never makes sure.
+    pub weak: bool,
 }
 
 /// Words that put a title in a song's world when said in the fragment or the one before.
@@ -108,9 +204,10 @@ const SMALL: &[&str] = &[
 ];
 /// A negation before the title: "we won't sing Amazing Grace".
 const NEGATIONS: &[&str] = &["not", "don't", "won't", "never", "didn't", "can't", "cannot", "no"];
-/// Talk about a song rather than a call to it: what was sung, written or said.
+/// Talk about a song rather than a call to it: what was sung, written or said, or a line
+/// the room is asked to say back ("Somebody say amen.").
 const TALK: &[&str] = &[
-    "sang", "sung", "played", "hummed", "wrote", "written", "composed", "said", "says",
+    "sang", "sung", "played", "hummed", "wrote", "written", "composed", "say", "said", "says",
     "practised", "practiced", "remember", "remembers", "remembered", "loved", "was", "were",
     "had", "did", "yesterday",
 ];
@@ -191,33 +288,103 @@ fn casing(run: &[Word], opens_sentence: bool) -> Casing {
     }
 }
 
-/// The installed titles said word for word in `text`, each as sure or as a card. `before`
-/// is the fragment before, whose music talk counts for this one. A run with no music talk
-/// near it needs title casing and two capitals to be even a card; only one with music talk,
-/// title casing, and nothing past, asked or owned about it is sure.
+/// The installed titles said in `text`, each as sure or as a card. `before` is the fragment
+/// before, whose music talk counts for this one. A run with no music talk near it needs
+/// title casing and two capitals to be even a card, unless it is all the fragment says;
+/// only one with music talk, title casing or a sentence to itself, and nothing past, asked
+/// or owned about it is sure. When nothing is heard word for word, a title split over the
+/// two fragments, then a long title said through a small slip, is looked for.
 pub(super) fn heard_titles(index: &TitleIndex, text: &str, before: &str) -> Vec<Heard> {
+    let found = runs(index, text, before, 0);
+    if !found.is_empty() || index.is_empty() {
+        return found;
+    }
+    // "Jesus, the very" then "thought of thee." Only a run that crosses into this fragment.
+    let last = last_sentence(before).trim();
+    if !last.is_empty() {
+        let joined = format!("{last} {text}");
+        let found = runs(index, &joined, "", last.len() + 1);
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    let found = slips(index, text, before);
+    // "Hover over" then "me, Holy Spirit." A sentence still open crosses into this fragment.
+    if found.is_empty() && !last.is_empty() && !before.trim_end().ends_with(['.', '!', '?']) {
+        return slips(index, &format!("{last} {text}"), "");
+    }
+    found
+}
+
+/// The runs in `text` that are a whole installed entry, ending at or past byte `from`.
+fn runs(index: &TitleIndex, text: &str, before: &str, from: usize) -> Vec<Heard> {
     let all: Vec<Word> = words(text).collect();
     let keys: Vec<String> = all.iter().map(|w| key(w.text)).collect();
     let mut found = Vec::new();
     let mut at = 0;
     while at < all.len() {
-        let Some((len, title)) = index.longest_at(&keys, at) else {
+        let Some((len, entry)) = index.longest_at(&keys, at) else {
             at += 1;
             continue;
         };
         let end = at + len;
-        if let Some(sure) = level(text, &all, &keys, at, end, before) {
-            found.push(Heard { title: title.to_string(), sure });
+        let crosses = from == 0 || all[at].start < from && all[end - 1].end > from;
+        if crosses {
+            if let Some(sure) = level(text, &all, &keys, at, end, before) {
+                found.push(Heard { title: entry.text.clone(), sure: sure && !entry.first_line, weak: entry.first_line });
+            }
         }
         at = end;
     }
     found
 }
 
+/// A long entry said through a small slip, as a card: as a sentence of its own when the
+/// fragment says nothing else or music was talked about, or ending a sentence after music
+/// talk ("Let us sing Hover Over Me, Holy Spirit").
+fn slips(index: &TitleIndex, text: &str, before: &str) -> Vec<Heard> {
+    if text.trim_end().ends_with(['!', '?']) {
+        return Vec::new();
+    }
+    let sentences: Vec<&str> = text.split_inclusive(['.', '!', '?']).filter(|s| s.contains(char::is_alphanumeric)).collect();
+    let said_last = words(last_sentence(before)).any(|w| refuses(&key(w.text)));
+    let mut found = Vec::new();
+    for (at, sentence) in sentences.iter().enumerate() {
+        let keys: Vec<String> = words(sentence).map(|w| key(w.text)).collect();
+        if keys.iter().any(|k| refuses(k)) {
+            continue;
+        }
+        // Music talk beside the sentence, not in it: "praise" in the title says nothing.
+        let others = sentences.iter().enumerate().filter(|(other, _)| *other != at).map(|(_, s)| *s);
+        let music = others.chain([before]).flat_map(words).any(|w| among(&key(w.text), MUSIC));
+        let alone = sentences.len() == 1 && !said_last && !sentence.trim_end().ends_with(['!', '?']);
+        for from in 0..keys.len() {
+            let run = &keys[from..];
+            if run.len() < 4 {
+                break;
+            }
+            // Past the first word only after music talk in the sentence: "let us sing".
+            let led = if from == 0 { alone || music } else { keys[..from].iter().any(|k| among(k, MUSIC)) };
+            if run.len() > 12 || !led {
+                continue;
+            }
+            let letters: Vec<char> = run.iter().flat_map(|k| k.chars()).filter(|ch| ch.is_alphanumeric()).collect();
+            if let Some(entry) = index.slipped(&letters) {
+                found.push(Heard { title: entry.text.clone(), sure: false, weak: true });
+                break;
+            }
+        }
+    }
+    found
+}
+
+fn refuses(word: &str) -> bool {
+    among(word, NEGATIONS) || among(word, TALK)
+}
+
 /// `Some(true)` for sure, `Some(false)` for a card, `None` for talk.
 fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, before: &str) -> Option<bool> {
     let (first, final_) = (&all[at], &all[end - 1]);
-    let refuses = |w: &String| among(w, NEGATIONS) || among(w, TALK);
     // Only the run's own sentence says whether it is talk: "That was lovely. Now sing it."
     let opened = text[..first.start].rfind(['.', '!', '?']).map_or(0, |stop| stop + 1);
     let mut own = all[..at].iter().zip(keys).filter(|(w, _)| w.start >= opened);
@@ -230,7 +397,8 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     if at == 0 && said_last {
         return None;
     }
-    let music_words = || keys.iter().chain(&last).filter(|w| among(w, MUSIC));
+    // The title's own words are no music talk: "Sing to the Lord of Harvest" alone is no call.
+    let music_words = || keys[..at].iter().chain(&keys[end..]).chain(&last).filter(|w| among(w, MUSIC));
     let music = music_words().next().is_some();
     let of_songs = music_words().any(|w| !among(w, SAID_OF_GOD));
     let starts_sentence = |w: &Word| {
@@ -254,21 +422,34 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     // "Rock of Ages of old" goes on past the title.
     let goes_on = next_glued && next.is_some_and(|n| n.text.eq_ignore_ascii_case("of"));
     let rest = &text[final_.end..];
-    let asked = rest.find(['.', '!', '?']).is_some_and(|stop| rest[stop..].starts_with('?'));
+    let stop = rest.find(['.', '!', '?']);
+    let asked = stop.is_some_and(|stop| rest[stop..].starts_with('?'));
+    let shouted = stop.is_some_and(|stop| rest[stop..].starts_with('!'));
     let owned = at > 0 && among(&keys[at - 1], POSSESSIVES);
-    let len = end - at;
-    match casing(&all[at..end], opens_sentence) {
-        Casing::Title { capitals } => {
-            if of_songs && !goes_on && !asked && !owned {
-                Some(true)
-            } else {
-                (music || capitals >= 2 && len >= 3).then_some(false)
-            }
-        }
-        Casing::Neutral => music.then_some(false),
-        // A lower-case title is only a card, long, with music talk, and the last thing said.
-        Casing::Lower => (music && len >= 4 && next.is_none()).then_some(false),
+    // "A Mighty Fortress was written by Luther" is talk about the song.
+    if next.is_some_and(|n| stop.is_none_or(|stop| n.start < final_.end + stop) && refuses(&keys[end])) {
+        return None;
     }
+    // Said as a sentence of its own, a title shows itself whatever the casing: "So let's
+    // sing. Give to our God immortal praise." All the fragment says, it is a card.
+    let alone = opens_sentence && !rest[..stop.unwrap_or(rest.len())].contains(char::is_alphanumeric);
+    let whole = alone && at == 0 && end == all.len() && !shouted && !asked && !exclaimed(&keys[at..end]);
+    let len = end - at;
+    let sure_ok = of_songs && !goes_on && !asked && !owned;
+    match casing(&all[at..end], opens_sentence) {
+        Casing::Title { .. } if sure_ok => Some(true),
+        _ if sure_ok && alone && !shouted && len >= 3 => Some(true),
+        Casing::Title { capitals } => (music || capitals >= 2 && len >= 3 || whole).then_some(false),
+        Casing::Neutral => (music || whole).then_some(false),
+        // A lower-case title in a longer sentence is only a card, long, with music talk,
+        // and the last thing said.
+        Casing::Lower => (music && (alone || len >= 4 && next.is_none()) || whole).then_some(false),
+    }
+}
+
+/// What a preacher calls out on its own, a song title or not, as the cue path reads it.
+fn exclaimed(keys: &[String]) -> bool {
+    among(&keys.join(" "), super::EXCLAIMED)
 }
 
 #[cfg(test)]
@@ -393,15 +574,110 @@ mod tests {
         // Twi writes "ɛ" and "ɔ": "Yɛ" and "Yɔ" are different words, and "Ɔdɔ" has a capital.
         let index = TitleIndex::new(["Onyame Yɛ Ɔdɔ"]);
         let got = heard_titles(&index, "The choir sings Onyame Yɛ Ɔdɔ.", "");
-        assert_eq!(got, vec![Heard { title: "Onyame Yɛ Ɔdɔ".into(), sure: true }]);
+        assert_eq!(got, vec![Heard { title: "Onyame Yɛ Ɔdɔ".into(), sure: true, weak: false }]);
         assert_eq!(heard_titles(&index, "The choir sings Onyame Yɔ Ɔdɔ.", ""), vec![]);
+    }
+
+    fn heard_in(index: &TitleIndex, text: &str, before: &str) -> Vec<(String, bool)> {
+        heard_titles(index, text, before).into_iter().map(|h| (h.title, h.sure)).collect()
+    }
+
+    #[test]
+    fn a_title_said_as_all_the_fragment_says_is_a_card_however_it_is_cased() {
+        for said in ["Great is thy faithfulness.", "great is thy faithfulness.", "Great Is Thy Faithfulness."] {
+            assert_eq!(heard(said, ""), card("Great Is Thy Faithfulness"), "{said}");
+        }
+        assert_eq!(heard("Amazing grace.", ""), card("Amazing Grace"));
+        // A line said back to the preacher is no song.
+        assert_eq!(heard("Great is thy faithfulness.", "Somebody say amen."), vec![]);
+        // Shouted or asked, it is talk.
+        assert_eq!(heard("Amazing grace!", ""), vec![]);
+        assert_eq!(heard("Amazing grace?", ""), vec![]);
+        // With anything else said beside it, the old rules hold.
+        assert_eq!(heard("Amazing grace, brethren.", ""), vec![]);
+    }
+
+    #[test]
+    fn a_title_in_a_sentence_of_its_own_after_a_call_to_sing_is_sure() {
+        for said in ["Let's sing. Great is thy faithfulness.", "let's sing. great is thy faithfulness."] {
+            assert_eq!(heard(said, ""), sure("Great Is Thy Faithfulness"), "{said}");
+        }
+        assert_eq!(heard("Great is thy faithfulness.", "Let us sing."), sure("Great Is Thy Faithfulness"));
+        // Two words are too few to be sure of.
+        assert_eq!(heard("Let's sing. Amazing grace.", ""), card("Amazing Grace"));
+        // A music word in the title itself is no call to sing it.
+        let index = TitleIndex::new(["Sing to the Lord of Harvest"]);
+        assert_eq!(heard_in(&index, "Sing to the Lord of Harvest.", ""), vec![("Sing to the Lord of Harvest".to_string(), false)]);
+    }
+
+    #[test]
+    fn talk_right_after_a_title_is_not_a_call() {
+        assert_eq!(heard("The choir knows Amazing Grace was written by Newton.", ""), vec![]);
+        assert_eq!(heard("Our choir loves it. Great Is Thy Faithfulness was sung last week.", ""), vec![]);
+    }
+
+    #[test]
+    fn a_title_split_over_two_fragments_is_heard() {
+        let index = TitleIndex::new(["Jesus the Very Thought of Thee", "Amazing Grace"]);
+        for (before, text) in [
+            ("Jesus, the very", "thought of thee."),
+            ("jesus the very", "thought of thee."),
+            ("Now let us sing. Jesus, the Very", "Thought of Thee."),
+        ] {
+            assert_eq!(heard_in(&index, text, before).len(), 1, "{before} | {text}");
+        }
+        // A title said whole in the fragment before is that fragment's, not this one's.
+        assert_eq!(heard_in(&index, "Thank you.", "Jesus the very thought of thee."), vec![]);
+    }
+
+    #[test]
+    fn a_long_title_said_through_a_small_slip_is_a_card() {
+        let index = TitleIndex::new(["Give to Our God Immortal Praise", "Amazing Grace"]);
+        let want = vec![("Give to Our God Immortal Praise".to_string(), false)];
+        for said in ["Give to our God a mortal praise.", "give to our god a mortal praise.", "Give To Our God A Mortal Praise."] {
+            assert_eq!(heard_in(&index, said, ""), want, "{said}");
+        }
+        assert_eq!(heard_in(&index, "Give to our God a mortal praise.", "So let's sing."), want);
+        assert_eq!(heard_in(&index, "a mortal praise.", "Give to our God"), want);
+        // Inside a longer sermon fragment with no music talk it is nothing.
+        assert_eq!(heard_in(&index, "We came. Give to our God a mortal praise.", ""), vec![]);
+        // A short title is never heard through a slip.
+        assert_eq!(heard_in(&index, "Amazing grade.", ""), vec![]);
+        assert_eq!(heard_in(&index, "Give to our God a mortal praise, he said.", ""), vec![]);
+    }
+
+    #[test]
+    fn a_first_line_is_heard_but_never_sure() {
+        let index = TitleIndex::new(["Praise to the Lord"]).with_first_lines(["Praise to the Lord, the Almighty,", "Our Father,"]);
+        assert_eq!(index.len(), 2, "a first line under four words is left out");
+        let want = vec![("Praise to the Lord, the Almighty".to_string(), false)];
+        let curly = TitleIndex::new(["Joy By and By"]).with_first_lines(["O there’ll be joy when the work is done,"]);
+        let line = vec![("O there'll be joy when the work is done".to_string(), false)];
+        assert_eq!(heard_in(&curly, "O there'll be joy when the work is done.", ""), line);
+        for said in ["Praise to the Lord, the Almighty.", "praise to the lord the almighty.", "Praise To The Lord, The Almighty."] {
+            assert_eq!(heard_in(&index, said, ""), want, "{said}");
+        }
+        assert_eq!(heard_in(&index, "Let's sing Praise to the Lord, the Almighty.", ""), want);
+        assert_eq!(heard_in(&index, "the almighty.", "Praise to the Lord,"), want);
+        // A first line that is also a title stays a title.
+        let index = TitleIndex::new(["Amazing Grace How Sweet"]).with_first_lines(["Amazing grace! How sweet"]);
+        assert_eq!(index.len(), 1);
+    }
+
+    #[test]
+    fn names_whole_is_a_fragment_that_is_one_entry() {
+        let index = index();
+        assert!(index.names_whole("Amazing grace."));
+        assert!(index.names_whole("  great is thy faithfulness "));
+        assert!(!index.names_whole("Amazing grace, brethren."));
+        assert!(!index.names_whole(""));
     }
 
     #[test]
     fn british_spellings_and_curly_apostrophes_match() {
         let index = TitleIndex::new(["Jesus, Savior, Pilot Me", "The Lord's My Shepherd"]);
         let got = heard_titles(&index, "The band plays Jesus, Saviour, Pilot Me.", "");
-        assert_eq!(got, vec![Heard { title: "Jesus, Savior, Pilot Me".into(), sure: true }]);
+        assert_eq!(got, vec![Heard { title: "Jesus, Savior, Pilot Me".into(), sure: true, weak: false }]);
         let got = heard_titles(&index, "The choir sings The Lord’s My Shepherd.", "");
         assert_eq!(got.len(), 1);
     }

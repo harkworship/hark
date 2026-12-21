@@ -241,6 +241,19 @@ const SUNG: &[&str] = &[
     "sang", "sung", "had", "did", "was", "were", "remember", "practised", "practiced", "yesterday",
     "loved", "wrote",
 ];
+/// Whether a number comes straight before the hymn word of the call at `call`, as "Three hymn 15"
+/// heard for "Twi hymn 15". The word was misheard, so which hymnal is meant is in doubt.
+fn misheard_hymnal(tokens: &[Token<'_>], call: Option<usize>) -> bool {
+    let Some(call) = call else { return false };
+    let hymn = |at: usize| tokens[at].is_any(&["hymn", "hymnal"]);
+    let word = match call.checked_sub(1) {
+        Some(at) if hymn(at) => at,
+        Some(at) if at > 0 && tokens[at].is_word("number") && hymn(at - 1) => at - 1,
+        _ => return false,
+    };
+    word.checked_sub(1).is_some_and(|at| tokens[at].is_number())
+}
+
 /// "Hymn 34 is one of my favourites" describes a hymn rather than calling it.
 const TALK_AFTER_NUMBER: &[&str] = &["is", "was", "has", "had", "would", "were", "every"];
 /// "That old hymn." talks about a hymn, so no number is coming.
@@ -491,10 +504,18 @@ impl SongSpotter {
         // is answered by a title instead: "Processional hymn, Lift High the Cross."
         let waits = matches!(self.pending, Some(PendingHymn { kind: PendingKind::Number { .. }, .. }));
         if found.is_empty() && (self.pending.is_none() || waits) {
-            found = self.known_titles(&text);
+            found = self.known_titles(&text, false);
             if waits && !found.is_empty() {
                 self.pending = None;
                 self.releasable = false;
+            }
+        } else if self.guessed_titles(&found) {
+            // The cues read a title the hymnals lack: "Let us sing King of My Life" for the
+            // first line "King of my life, I crown thee now". What the hymnals hold is meant.
+            let cued = found.iter().any(|query| matches!(query, SongQuery::Title(title) if title.cued));
+            let heard = self.known_titles(&text, cued);
+            if !heard.is_empty() {
+                found = heard;
             }
         }
         let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
@@ -555,14 +576,23 @@ impl SongSpotter {
         found
     }
 
-    fn known_titles(&self, text: &str) -> Vec<SongQuery> {
+    /// Whether all `found` holds is titles, none of them one the hymnals hold.
+    fn guessed_titles(&self, found: &[SongQuery]) -> bool {
+        let Some(index) = self.titles.as_deref() else { return false };
+        !found.is_empty()
+            && found.iter().all(|query| matches!(query, SongQuery::Title(title) if !index.names_whole(&title.text)))
+    }
+
+    /// The installed titles heard in `text`. `cued` is a call to sing the cues read, which
+    /// makes a title sure but never a first line or a slip.
+    fn known_titles(&self, text: &str, cued: bool) -> Vec<SongQuery> {
         let Some(index) = self.titles.as_deref() else { return Vec::new() };
         known_titles::heard_titles(index, text, &self.last_text)
             .into_iter()
             .map(|heard| {
                 SongQuery::Title(TitleCandidate {
                     text: heard.title,
-                    cued: heard.sure,
+                    cued: heard.sure || cued && !heard.weak,
                     snippet: snippet_window(text),
                     whole: true,
                 })
@@ -1308,7 +1338,7 @@ impl SongSpotter {
             // A fix is read for the call before the number it replaces.
             let queued = tokens.iter().position(|t| t.kind == Kind::Number(number));
             let call = fixed.map(|(first, _)| first).or(queued).or(at);
-            let refused = self.refused(text, &tokens, call);
+            let refused = self.refused(text, &tokens, call) || misheard_hymnal(&tokens, call);
             // A fix with fewer digits stays a card, so nothing is held to queue it.
             if hedged && !cut {
                 let (kind, carry) = (PendingKind::Held(number), after.to_string());
@@ -5050,6 +5080,36 @@ mod tests {
         );
     }
 
+    /// The cues read a title the hymnals lack, so the installed title or first line in the
+    /// same words is meant. A call to sing makes the title sure, never a first line or a slip.
+    #[test]
+    fn an_installed_title_takes_the_place_of_a_title_the_hymnals_lack() {
+        let index = Arc::new(
+            TitleIndex::new(["Lead Me to Calvary", "Lead Them, My God, to Thee", "Hover O'er Me, Holy Spirit"])
+                .with_first_lines(["King of my life, I crown thee now,"]),
+        );
+        let heard = |fragments: &[&str]| {
+            let mut s = SongSpotter::new();
+            s.set_titles(index.clone());
+            let t0 = Instant::now();
+            let mut out = Vec::new();
+            for (at, text) in fragments.iter().enumerate() {
+                out = s.spot_at(text, t0 + Duration::from_secs(2 * at as u64));
+            }
+            out.iter()
+                .map(|q| match q {
+                    SongQuery::Title(t) => format!("{}{}", t.text, if t.cued { "" } else { "?" }),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heard(&["Let us sing King Of My Life, I Crown Thee Now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["let us sing king of my life, i crown thee now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["Our closing hymn is Lead them, my", "God, to thee."]), ["Lead Them, My God, to Thee"]);
+        assert_eq!(heard(&["Let us sing Hover Over Me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
+        assert_eq!(heard(&["Hover over", "me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
+    }
+
     #[test]
     fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
         let titles = [
@@ -5901,6 +5961,19 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A number said straight before the hymn word is a misheard word, as "Three hymn 15" for
+    /// "Twi hymn 15", so the hymnal is in doubt and the number is only a card.
+    #[test]
+    fn a_number_straight_before_the_hymn_word_is_a_card() {
+        for text in ["Three hymn 15.", "three hymn 15", "Three Hymn 15.", "Three hymn number 15.", "Three hymn fifteen."] {
+            assert_eq!(spotted(text), ["card hymn 15"], "{text}");
+        }
+        assert_eq!(spotted("Three || hymn 15."), ["hymn 15"], "a fragment apart is no misheard word");
+        for text in ["Hymn 15.", "Verse three, hymn 15.", "Let us sing hymn 15."] {
+            assert_eq!(spotted(text), ["hymn 15"], "{text}");
+        }
     }
 
     #[test]
