@@ -2974,7 +2974,7 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     let to = lead.strip_suffix(&["to"]);
     match lead {
         [.., "had", "to"] | [.., "go", "home", "and"] | [.., "people" | "they" | "he" | "she"]
-            if verb == "read" => return true,
+            if matches!(verb, "read" | "sing") => return true,
         [.., who, "should" | "must"] if verb == "read" => return !matches!(*who, "we" | "i"),
         [.., "said", "to", "him" | "her" | "them"] | [.., "said", "to", "my", _] => return true,
         _ => {}
@@ -2988,6 +2988,9 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     }
     if let [.., who, "always" | "often" | "usually" | "sometimes"] = lead {
         return matches!(*who, "i" | "we" | "they" | "he" | "she" | "people");
+    }
+    if every_day(lead) {
+        return true;
     }
     if let [.., who, "said" | "says"] = to.unwrap_or(lead) {
         return OTHERS.contains(who);
@@ -3023,6 +3026,59 @@ pub(crate) fn told_to_others(before: &str) -> bool {
             || who.iter().any(|word| matches!(*word, "have" | "has") || word.ends_with("'ve")));
     let to_us = leader && object.iter().any(|word| matches!(*word, "us" | "me"));
     !just && !to_us
+}
+
+/// Whether `lead`, the words before "read" or "sing", tells of a habit: "every morning I", "each
+/// Sunday in our house we". "Every day, and today we" is about today, so only a word or three may
+/// stand between, and none that joins on another clause.
+fn every_day(lead: &[&str]) -> bool {
+    const AFRESH: &[&str] = &["and", "but", "so", "now", "today", "tonight", "this", "then", "let"];
+    let Some((who, rest)) = lead.split_last() else {
+        return false;
+    };
+    let time = |word: &str| {
+        super::detector::TIMES.contains(&word)
+            || matches!(word, "day" | "morning" | "evening" | "afternoon" | "sabbath")
+    };
+    matches!(*who, "i" | "we" | "they" | "he" | "she" | "people")
+        && (0..rest.len()).rev().take(6).any(|at| {
+            let after = &rest[at + 1..];
+            let after = after.strip_prefix(&["single"]).unwrap_or(after);
+            matches!(rest[at], "every" | "each")
+                && after.first().is_some_and(|word| time(word))
+                && !after.iter().any(|word| AFRESH.contains(word))
+        })
+}
+
+/// Whether an item sits in a list of what is done in a service: "We sing hymn 1, hymn 2, we pray,
+/// we go home". Nobody is asked to open it now.
+pub(crate) fn lists_what_is_done(before: &str, after: &str) -> bool {
+    const DONE: &[&str] =
+        &["pray", "preach", "worship", "praise", "dance", "clap", "close", "leave", "sleep", "eat"];
+    // Nearly every item has no ", we" after it, so look there before reading anything. A verse
+    // has its own numbers in front of the comma.
+    let Some((item, next)) = after.split_once(',') else {
+        return false;
+    };
+    let numbers = item.split(|ch: char| !ch.is_alphanumeric()).all(|word| {
+        word.bytes().all(|byte| byte.is_ascii_digit())
+            || matches!(word, "chapter" | "verse" | "verses" | "to" | "and")
+            || parse_spoken_number(word).is_some()
+    });
+    let mut next = next.split_whitespace().map(|word| {
+        word.trim_matches(|ch: char| !ch.is_alphanumeric()).to_lowercase()
+    });
+    if !numbers || !next.next().is_some_and(|who| matches!(who.as_str(), "i" | "we" | "they")) {
+        return false;
+    }
+    let done = match (next.next().as_deref(), next.next().as_deref()) {
+        (Some("go"), Some(place)) => place == "home",
+        (Some("do"), Some(what)) => matches!(what, "praise" | "praises" | "worship" | "prayers"),
+        (Some(verb), _) => DONE.contains(&verb),
+        _ => false,
+    };
+    let low = lowered(before);
+    done && matches!(clause_words(clause(&low))[..], ["i" | "we" | "they", "sing" | "read", ..])
 }
 
 /// Whether the clause after an item is only a time or place phrase with no verb, as in "tonight",

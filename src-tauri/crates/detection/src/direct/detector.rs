@@ -2515,6 +2515,7 @@ pub(crate) fn points_back(before: &str, after: &str, called: bool) -> bool {
         || parser::negated(before)
         || parser::told_to_others(before)
         || parser::leaves_for_now(before, after)
+        || parser::lists_what_is_done(before, after)
         || if called {
             // A verse can also be asked about, loved, or somebody else's to read.
             parser::negates_verse_after(after)
@@ -6653,6 +6654,39 @@ mod tests {
             "I made a mistake, turn to John 3:16.",
             "I made a mistake go to John 3:16.",
             "God made me glad, turn to Psalm 23.",
+        ] {
+            assert!(best(&[said]) >= 0.8, "{said}: {:?}", heard(&[said]));
+        }
+    }
+
+    #[test]
+    fn what_someone_does_every_day_is_a_card() {
+        for said in [
+            &["Every morning I read Psalm 91."][..],
+            &["Every morning I read Psalm 91:1."],
+            &["Every Sunday we read Psalm 23:1."],
+            &["Every day, we read Psalm 23:4."],
+            &["Each night I read John 3:16."],
+            &["Every single day we read Psalm 23:1."],
+            &["Every Sunday morning they read Psalm 23:1."],
+            &["Every time we read John 3:16 we see love."],
+            &["Every morning", "I read Psalm 91:1."],
+            &["We read Psalm 23:1, we pray, we go home."],
+        ] {
+            assert!(only_cards(said), "{said:?}: {:?}", heard(said));
+        }
+        for said in [
+            "Everybody read John 3:16.",
+            "Every one of us, let us read John 3:16.",
+            "We read John 3:16.",
+            "This morning we read John 3:16.",
+            "We thank God every day, and today we read John 3:16.",
+            "God is good every time and now we read John 3:16.",
+            "Every Sunday is a gift. We read John 3:16.",
+            "Every eye closed, we read John 3:16.",
+            "We read John 3:16, we see love.",
+            "We read John 3:16, then we pray.",
+            "Every day this week we will read Psalm 23:1.",
         ] {
             assert!(best(&[said]) >= 0.8, "{said}: {:?}", heard(&[said]));
         }
