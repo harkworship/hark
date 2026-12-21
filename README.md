@@ -109,7 +109,7 @@ bun run tauri build -- --features gpu-whisper
 
 ### NDI
 
-The NDI 6 runtime libraries for Linux, Windows and macOS live in `sdk/ndi/`, taken from NDI's official SDK, and the installers ship them with Hark, so users don't install NDI themselves. `bun run download:ndi-sdk` fetches a newer SDK from NDI's download server; it needs curl, 7z, cpio and innoextract and asks you to accept NDI's SDK license first. NDI® is a registered trademark of Vizrt NDI AB.
+The NDI SDK isn't in this repo, because NDI's licence doesn't allow it. `bun run download:ndi-sdk linux` (or `windows`, `macos`, or nothing for all three) fetches it from NDI's download server into `sdk/ndi/` once you accept NDI's SDK licence. It needs curl, 7z, cpio and innoextract. Without the SDK, Hark runs and says NDI isn't available. Installer builds need it and stop if it's missing. Installers ship the NDI runtime with NDI's licence, its notices and `EULA-NDI.txt`, so users don't install NDI themselves. NDI® is a registered trademark of Vizrt NDI AB.
 
 ## Working on Hark
 

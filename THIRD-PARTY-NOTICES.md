@@ -10,7 +10,7 @@ Hark's own code is MIT licensed (see [LICENSE](LICENSE)). The installers also ca
 
 ## Libraries
 
-**NDI** runtime, © Vizrt NDI AB, under the [NDI SDK License Agreement](https://ndi.link/ndisdk_license). The installers include it in the `ndi` folder with NDI's licence and third-party notices. You may not modify, reverse engineer, decompile or disassemble it. NDI® is a registered trademark of Vizrt NDI AB. Hark is not made or endorsed by NDI.
+**NDI** runtime, © Vizrt NDI AB, under the [NDI SDK License Agreement](https://ndi.link/ndisdk_license). The installers include it in the `ndi` folder with NDI's licence, its third-party notices and `EULA-NDI.txt`, the terms you accept by using it. You may not modify, reverse engineer, decompile or disassemble it. NDI® is a registered trademark of Vizrt NDI AB. Hark is not made or endorsed by NDI.
 
 **whisper.cpp and ggml**, © The ggml authors, MIT licence. Compiled into Hark for speech recognition.
 
