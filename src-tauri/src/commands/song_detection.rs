@@ -95,22 +95,15 @@ const STOPWORDS: &[&str] = &[
     "your", "our", "his", "her",
 ];
 
-/// Split `s` into lowercase alphanumeric runs. Apostrophes stay in a word and
+/// Split `s` into lowercase alphanumeric runs. Apostrophes inside a word stay and
 /// everything else separates words. Empty tokens are dropped.
 fn tokenize(s: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut cur = String::new();
-    for ch in s.chars() {
-        if ch.is_alphanumeric() || ch == '\'' {
-            cur.push(ch.to_ascii_lowercase());
-        } else if !cur.is_empty() {
-            tokens.push(std::mem::take(&mut cur));
-        }
-    }
-    if !cur.is_empty() {
-        tokens.push(cur);
-    }
-    tokens
+    // "'Tis" is "Tis" in the song list, so an apostrophe only counts inside a word.
+    s.split(|ch: char| !(ch.is_alphanumeric() || ch == '\''))
+        .map(|word| word.trim_matches('\''))
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
 }
 
 /// Word overlap of `spoken` against `candidate` (a title or first lyric line),
@@ -605,6 +598,12 @@ mod tests {
             normalized_eq("it is well with my soul", "It Is Well With My Soul"),
             "case-insensitive full match must be true"
         );
+    }
+
+    #[test]
+    fn normalized_eq_ignores_an_apostrophe_that_opens_a_word() {
+        assert!(normalized_eq("'Tis so sweet to trust in Jesus", "Tis So Sweet to Trust in Jesus"));
+        assert!(!normalized_eq("Tis so sweet", "It's so sweet"));
     }
 
     #[test]
