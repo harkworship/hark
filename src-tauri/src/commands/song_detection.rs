@@ -454,8 +454,9 @@ pub fn resolve_queries(
                     .collect();
 
                 // Score each hit and keep the best. An exact match always beats a
-                // partial one, then the higher confidence, then the operator's hymnal,
-                // then the earlier hit.
+                // partial one, then the higher confidence, then a song whose title it is
+                // over one whose first line it is, then the operator's hymnal, then the
+                // earlier hit.
                 let mut best: Option<(&hark_bible::SongSummary, bool, f64)> = None;
                 for song in &hits {
                     let first = first_line_map
@@ -475,8 +476,9 @@ pub fn resolve_queries(
                         continue;
                     };
                     let better = best.map_or(true, |(held, held_exact, held_conf)| {
-                        (exact, conf, song.hymnal_slug == number_hymnal)
-                            > (held_exact, held_conf, held.hymnal_slug == number_hymnal)
+                        let named = |s: &hark_bible::SongSummary| normalized_eq(text, &s.title);
+                        (exact, conf, named(song), song.hymnal_slug == number_hymnal)
+                            > (held_exact, held_conf, named(held), held.hymnal_slug == number_hymnal)
                     });
                     if better {
                         best = Some((song, exact, conf));
@@ -967,6 +969,25 @@ mod tests {
             assert_eq!(results.len(), 1);
             assert_eq!((results[0].hymnal_slug.as_str(), results[0].title.as_str()), ("pcg", "Nyame Ye"));
             drop(db);
+        }
+
+        /// "Jesus, Keep Me Near the Cross" is one song's title and another's first line. The
+        /// song that bears the name is the one meant, even from another hymnal.
+        #[test]
+        fn a_title_said_word_for_word_beats_a_first_line_that_matches() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(1, "Near the Cross", "Jesus, keep me near the cross")]);
+            install(&db, "user-b", "Second Hymnal", &[song(9, "Jesus, Keep Me Near the Cross", "There a precious fountain")]);
+            let said = hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                text: "Jesus, Keep Me Near the Cross".into(),
+                cued: true,
+                snippet: String::new(),
+                whole: true,
+            });
+            let mut cd = SongCooldown::new();
+            let (results, _) = resolve_queries(&db, "user-a", None, &[said], &mut cd);
+            assert_eq!(results.len(), 1);
+            assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-b", Some(9)));
         }
 
         /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.
