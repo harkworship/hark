@@ -73,6 +73,105 @@ fn drop_cue(text: &str) -> &str {
     text
 }
 
+/// Verbs that bring in someone's words in a story: "the jailer asked them,",
+/// "Mary answered,", "my mother taught me that". English has a small, fixed
+/// set of these verbs of saying, asking, calling out, praying, singing,
+/// writing, reading and believing, so this list is closed. Inflections are
+/// matched by [`is_reporting`], so "prays", "prayed" and "praying" all count.
+const REPORTING: &[&str] = &[
+    "say", "tell", "speak", "ask", "answer", "reply", "respond", "cry", "call", "shout", "yell",
+    "scream", "whisper", "murmur", "mutter", "exclaim", "announce", "declare", "proclaim",
+    "preach", "pray", "sing", "chant", "read", "write", "quote", "recite", "repeat", "add",
+    "explain", "insist", "warn", "beg", "plead", "confess", "command", "order", "urge",
+    "remind", "promise", "teach", "believe", "know", "learn", "remember", "think", "agree",
+    "admit", "sigh", "groan",
+];
+
+/// Past forms of [`REPORTING`] that don't end in "ed".
+const REPORTING_IRREGULAR: &[&str] = &[
+    "said", "saith", "told", "spoke", "spake", "spoken", "wrote", "written", "sang", "sung",
+    "knew", "known", "taught", "thought", "learnt", "besought",
+];
+
+/// Most words between a reporting verb and the comma that ends the lead-in:
+/// "wrote on the board in big letters," is six.
+const MAX_LEAD_TAIL: usize = 6;
+
+/// The quote after a story lead-in, when the sentence has one: "Every morning
+/// my mother would pray, Search me, O God" gives "Search me, O God". A
+/// lead-in ends in a reporting verb and up to a few more words, then a comma
+/// or colon ("Esther sent word, ", "the jailer asked them,"), or "that"
+/// ("my pastor reminded us that"), or "unto him" and a capital, as Whisper
+/// writes "said unto him Lord I believe". The last lead-in wins. `None` when
+/// there is none or the quote after it is too short to search.
+pub fn after_lead_in(text: &str) -> Option<&str> {
+    let words: Vec<(usize, &str)> = word_spans(text).collect();
+    let mut cut = None;
+    for (i, &(_, verb)) in words.iter().enumerate() {
+        if !is_reporting(verb) {
+            continue;
+        }
+        if let Some(at) = lead_in_end(&words, i) {
+            cut = Some(at);
+        }
+    }
+    let rest = text[cut?..].trim_start_matches(|c: char| c.is_whitespace() || ",:;".contains(c));
+    let rest = drop_address(rest);
+    (hark_bible::significant_word_count(rest) >= 2).then_some(rest)
+}
+
+/// Who a verb is said to. Only after one of these does a capital start the
+/// quote, so "speak to Peter about it" stays whole.
+const OBJECTS: &[&str] = &["us", "you", "them", "him", "her", "me"];
+
+/// Byte offset where the quote starts after the reporting verb at `i`.
+fn lead_in_end(words: &[(usize, &str)], i: usize) -> Option<usize> {
+    let end = |j: usize| words[j].0 + words[j].1.len();
+    // "said unto him Lord I believe": a capital after the words a verb takes.
+    let mut k = i + 1;
+    while k < words.len() && k <= i + 2 && !ends_clause(words[k - 1].1) && AFTER_VERB.contains(&bare(words[k].1).as_str()) {
+        k += 1;
+    }
+    let to_someone = k > i + 1 && OBJECTS.contains(&bare(words[k - 1].1).as_str());
+    if to_someone && k < words.len() && !ends_clause(words[k - 1].1) && words[k].1.starts_with(char::is_uppercase) {
+        return Some(words[k].0);
+    }
+    for j in i..words.len().min(i + MAX_LEAD_TAIL + 1) {
+        let w = words[j].1;
+        if j > i && w == "that" {
+            return Some(end(j));
+        }
+        if w.ends_with([',', ':']) {
+            return (j + 1 < words.len()).then(|| end(j));
+        }
+        if w.ends_with(['.', '?', '!', ';']) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Whether a word is one of the [`REPORTING`] verbs in any form: "prays",
+/// "cried", "begged", "quoting", "teaches".
+fn is_reporting(word: &str) -> bool {
+    let b = bare(word);
+    if REPORTING.contains(&b.as_str()) || REPORTING_IRREGULAR.contains(&b.as_str()) {
+        return true;
+    }
+    ["ing", "ed", "es", "s", "d"].iter().any(|suffix| {
+        let Some(stem) = b.strip_suffix(suffix) else { return false };
+        let mut forms = vec![stem.to_string(), format!("{stem}e")];
+        if let Some(s) = stem.strip_suffix('i') {
+            forms.push(format!("{s}y"));
+        }
+        let bytes = stem.as_bytes();
+        if bytes.len() > 2 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
+            forms.push(stem[..stem.len() - 1].to_string());
+        }
+        forms.iter().any(|f| f.len() > 2 && REPORTING.contains(&f.as_str()))
+    })
+}
+
 /// Words a preacher calls the room by, or says to get its attention, before or
 /// after a quote: "Brethren, the joy of the Lord is your strength."
 const ADDRESS: &[&str] = &[
@@ -311,6 +410,48 @@ mod tests {
         assert_eq!(search_text("43."), None);
         assert_eq!(search_text("The Bible says, Jesus wept."), Some("Jesus wept."));
         assert_eq!(search_text("Jesus said, love one another."), Some("love one another."));
+    }
+
+    #[test]
+    fn after_lead_in_finds_the_quote_after_a_story() {
+        let cases = [
+            ("At the funeral the widow stood up and said, The Lord gave, and the Lord hath taken away.", "The Lord gave, and the Lord hath taken away."),
+            ("Jesus told Martha, I am the resurrection and the life.", "I am the resurrection and the life."),
+            ("Every morning my mother would pray, Search me, O God, and know my heart.", "Search me, O God, and know my heart."),
+            ("The jailer came in trembling and asked them, Sirs, what must I do to be saved?", "Sirs, what must I do to be saved?"),
+            ("Then the man answered and said unto him Lord I believe help thou mine unbelief.", "Lord I believe help thou mine unbelief."),
+            ("My pastor reminded us that God opposes the proud.", "God opposes the proud."),
+            ("When the stones flew, Stephen cried out, Lord, lay not this sin to their charge.", "Lord, lay not this sin to their charge."),
+            ("She begged him: have mercy on me, O Lord.", "have mercy on me, O Lord."),
+        ];
+        for (input, want) in cases {
+            assert_eq!(after_lead_in(input), Some(want), "{input}");
+        }
+    }
+
+    #[test]
+    fn after_lead_in_leaves_sentences_without_one() {
+        for text in [
+            "I can do all things through Christ which strengtheneth me.",
+            "When I am afraid, I will put my trust in you.",
+            "The mechanic told me, brakes.",
+            "We prayed for an hour. Then we left, all of us together.",
+            "Jesus told Martha I am the resurrection.",
+            "Our first goal is to speak to Peter about the second item.",
+            "My grandmother would sing in the kitchen every evening while cooking.",
+        ] {
+            assert_eq!(after_lead_in(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn is_reporting_matches_inflections() {
+        for w in ["said", "prays", "prayed", "praying", "cried", "cries", "begged", "quoted", "teaches", "Answered,", "taught"] {
+            assert!(is_reporting(w), "{w}");
+        }
+        for w in ["sad", "not", "begun", "the", "bedside", "reader"] {
+            assert!(!is_reporting(w), "{w}");
+        }
     }
 
     #[test]

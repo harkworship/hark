@@ -272,6 +272,25 @@ pub fn combine_semantic(
     out
 }
 
+/// Least a quote cut from after a lead-in needs to replace the whole
+/// sentence's matches. Most such quotes are everyday words ("take care of your
+/// mother") that loosely meet some verse at 0.50 to 0.58, so only a clear
+/// match counts.
+pub const LEAD_IN_QUOTE_MIN: f64 = 0.60;
+
+/// Of the matches for a whole sentence and for the quote after its lead-in
+/// (see [`crate::quote::after_lead_in`]), the set whose best is stronger. The
+/// quote's set must reach [`LEAD_IN_QUOTE_MIN`]. A tie keeps the whole
+/// sentence.
+pub fn keep_better(whole: Vec<Detection>, quote: Vec<Detection>) -> Vec<Detection> {
+    let top = |d: &[Detection]| d.first().map_or(0.0, |d| d.confidence);
+    if top(&quote) >= LEAD_IN_QUOTE_MIN && top(&quote) > top(&whole) {
+        quote
+    } else {
+        whole
+    }
+}
+
 fn same_verse_key(v: &VerseRef) -> (i32, i32, i32) {
     (v.book_number, v.chapter, v.verse_start)
 }
@@ -628,6 +647,19 @@ mod tests {
         );
         let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
         assert_eq!(verses, [11, 3]);
+    }
+
+    #[test]
+    fn the_quote_after_a_lead_in_wins_only_when_it_clearly_matches() {
+        let at = |c: f64| {
+            let mut d = vector_detection(18, 1, 21, 0.6);
+            d.confidence = c;
+            vec![d]
+        };
+        assert_eq!(keep_better(vec![], at(0.82))[0].confidence, 0.82);
+        assert_eq!(keep_better(at(0.50), at(0.70))[0].confidence, 0.70);
+        assert!(keep_better(vec![], at(0.55)).is_empty());
+        assert_eq!(keep_better(at(0.72), at(0.70))[0].confidence, 0.72);
     }
 
     #[test]
