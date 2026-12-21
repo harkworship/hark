@@ -1,11 +1,20 @@
 {
+  "build": {
+    "beforeBuildCommand": "bun scripts/stage-ndi-bundle.ts && bun run build"
+  },
   "bundle": {
     "resources": {
       "../data/hark-starter.db": "hark.db",
       "../models/embedding/": "models/embedding/",
       "../embeddings/verses.bin": "embeddings/verses.bin",
       "../embeddings/verses-ids.bin": "embeddings/verses-ids.bin",
-      "../embeddings/verses.bin.json": "embeddings/verses.bin.json"
+      "../embeddings/verses.bin.json": "embeddings/verses.bin.json",
+      "../sdk/ndi/bundle/": "ndi/"
+    },
+    "macOS": {
+      "frameworks": [
+        "../sdk/ndi/macos/libndi.dylib"
+      ]
     }
   }
 }

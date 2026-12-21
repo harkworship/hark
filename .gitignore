@@ -59,3 +59,7 @@ ghs.json
 .planning/
 # Agent worktrees
 .worktrees/
+
+# NDI SDK, fetched from NDI with `bun run download:ndi-sdk`. Its license
+# forbids redistributing it outside a product, so it never goes in git.
+sdk/ndi/

@@ -12,7 +12,7 @@ bun run setup:all      # Bibles, hymnals, database, models, embeddings
 bun run tauri dev
 ```
 
-If you're only touching UI, you can skip most of `setup:all`. Verse detection, Bible search and the output windows need the database and embeddings, so build those before working on anything there. The NDI runtime is already in `sdk/ndi/`.
+If you're only touching UI, you can skip most of `setup:all`. Verse detection, Bible search and the output windows need the database and embeddings, so build those before working on anything there. NDI's SDK isn't in git: without it NDI says it isn't available and the rest of Hark works. `bun run download:ndi-sdk linux` (or `windows`, `macos`) fetches it from NDI into `sdk/ndi/`, and installer builds need it.
 
 Open devtools in the app window with F12, or Cmd+Option+I on a Mac. For Rust logs, set `RUST_LOG`:
 
