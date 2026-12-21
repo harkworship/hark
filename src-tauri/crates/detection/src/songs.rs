@@ -2146,6 +2146,7 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     while start < 3 && tokens.get(start).is_some_and(lead_word) {
         start += 1;
     }
+    start = past_fillers(tokens, start);
     let lead = start;
     while start < lead + 3
         && tokens.get(start).is_some_and(|token| {
@@ -2154,20 +2155,15 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
         })
     {
         let period_after_no = tokens[start].is_word("no")
-            && tokens
-                .get(start + 1)
-                .is_some_and(|token| token.kind == Kind::Stop);
+            && tokens.get(start + 1).is_some_and(|token| token.kind == Kind::Stop);
         start += 1 + usize::from(period_after_no);
     }
+    let start = past_fillers(tokens, start);
     let Some((value, end)) = hymn_value(tokens, start) else {
         return Reading::Nothing;
     };
     // "Hymn number 3, 4." or "2, 1, 2, 3" is read a digit at a time, but not as any hymn.
-    if value < 10
-        && tokens
-            .get(end + number_joint(tokens, end))
-            .is_some_and(single_digit)
-    {
+    if value < 10 && digit_at(tokens, end + number_joint(tokens, end)).is_some() {
         return Reading::Nothing;
     }
     // "hymn 45, not 45 but 46" refuses the call, so 45 stands for nothing.
@@ -2332,22 +2328,40 @@ fn digits_go_on(number: i32, text: &str, snippet: &str) -> Option<Vec<SongQuery>
     Some(found.into_iter().collect())
 }
 
+/// Past a filler and its commas at `at`, as in "hymn, uh, 45" or "hymn number, um, 256".
+fn past_fillers(tokens: &[Token<'_>], at: usize) -> usize {
+    const FILLERS: &[&str] = &["uh", "um", "er", "erm", "ah", "eh", "hmm"];
+    let skip = |token: &Token<'_>| token.kind == Kind::Comma || token.is_any(FILLERS);
+    let end = at + tokens[at.min(tokens.len())..].iter().take_while(|t| skip(t)).count();
+    if tokens[at.min(end)..end].iter().any(|token| token.is_any(FILLERS)) {
+        end
+    } else {
+        at
+    }
+}
+
 /// One digit, as in "1" or "one", the way a number is read out a digit at a time.
 fn single_digit(token: &Token<'_>) -> bool {
-    digit_value(token, None).is_some()
+    !token.is_any(&ZERO_WORDS[3..]) && digit_value(token, None).is_some()
+}
+
+/// The digit at `at` in a number read out a digit at a time, with what follows it to say
+/// whether an "oh" is a zero.
+fn digit_at(tokens: &[Token<'_>], at: usize) -> Option<i32> {
+    let next = tokens.get(at + 1 + number_joint(tokens, at + 1));
+    digit_value(tokens.get(at)?, next)
 }
 
 /// Words for zero when a number is read out a digit at a time, as in "one oh five" or
-/// "three nought nine". "oh" and "o" only count with a digit after them, so "hymn 3, oh
-/// what a joy" keeps its cry.
+/// "three nought nine". "oh" and "o" only count with a digit, another zero or the end of
+/// the sentence after them, so "hymn 3, oh what a joy" keeps its cry.
 const ZERO_WORDS: &[&str] = &["zero", "nought", "naught", "oh", "o"];
 
 /// The value of a digit token, as in "3", "three" or "nought". `next` is the token after
-/// it, which an "oh" needs to be a zero.
+/// it, which says whether an "oh" is a zero.
 fn digit_value(token: &Token<'_>, next: Option<&Token<'_>>) -> Option<i32> {
-    const WORDS: &[&str] = &[
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-    ];
+    const WORDS: &[&str] =
+        &["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
     match token.kind {
         // "0244" is a phone number, not a 2.
         Kind::Number(n @ 0..=9) if token.end - token.start == 1 => Some(n),
@@ -2356,7 +2370,8 @@ fn digit_value(token: &Token<'_>, next: Option<&Token<'_>>) -> Option<i32> {
                 return Some(0);
             }
             if token.is_any(ZERO_WORDS) {
-                return next.is_some_and(|next| single_digit(next)).then_some(0);
+                let ends = |next: &Token<'_>| next.kind == Kind::Stop || next.is_any(ZERO_WORDS);
+                return next.is_none_or(|next| single_digit(next) || ends(next)).then_some(0);
             }
             let at = WORDS.iter().position(|w| w.eq_ignore_ascii_case(word))?;
             i32::try_from(at + 1).ok()
@@ -2374,43 +2389,35 @@ fn number_joint(tokens: &[Token<'_>], at: usize) -> usize {
     let glued = token.kind == Kind::Dash
         && at > 0
         && tokens[at - 1].end == token.start
-        && tokens
-            .get(at + 1)
-            .is_some_and(|next| next.start == token.end);
+        && tokens.get(at + 1).is_some_and(|next| next.start == token.end);
     usize::from(token.kind == Kind::Comma || glued)
 }
 
 /// A number read out a digit at a time: "3, 3, 0", "4-1-9", "one oh five", or "two double
-/// five" with a digit said twice. Exactly three digits, the first not zero. Four or more are
-/// a phone number or a count, so none.
+/// five" with a digit said twice. Exactly three digits, the first not zero, or "double"
+/// and one digit. Four or more are a phone number or a count, so none.
 fn digit_run(tokens: &[Token<'_>], start: usize) -> Option<(i32, usize)> {
     let (mut value, mut count, mut end) = (0, 0, start);
     while count <= 3 {
-        let at = if count == 0 {
-            start
-        } else {
-            end + number_joint(tokens, end)
-        };
+        let at = if count == 0 { start } else { end + number_joint(tokens, end) };
         let times = match tokens.get(at) {
             Some(token) if token.is_word("double") => 2,
             Some(token) if token.is_word("triple") => 3,
             _ => 1,
         };
-        let digit_at = at + usize::from(times > 1);
-        let next = tokens.get(digit_at + 1 + number_joint(tokens, digit_at + 1));
-        let Some(digit) = tokens
-            .get(digit_at)
-            .and_then(|token| digit_value(token, next))
-        else {
+        let at = at + usize::from(times > 1);
+        let Some(digit) = digit_at(tokens, at) else {
             break;
         };
         for _ in 0..times {
             value = value * 10 + digit;
         }
         count += times;
-        end = digit_at + 1;
+        end = at + 1;
     }
-    (count == 3 && value >= 100).then_some((value, end))
+    // "Hymn double four." is 44, where "hymn double four" may go on as "double four five".
+    let doubled = count == 2 && tokens[start].is_word("double") && end < tokens.len();
+    (count == 3 && value >= 100 || doubled && value >= 10).then_some((value, end))
 }
 
 /// A hundred said with its tens in digits or after a pause: "4 hundred and 9", "four
@@ -2456,10 +2463,12 @@ fn number_goes_on(tokens: &[Token<'_>], end: usize) -> bool {
         return false;
     };
     let more = match next.kind {
+        // "1,000" is one number written with a comma.
+        Kind::Number(_) if joint == 1 && next.start == tokens[end].end => return true,
         // Digits after a comma are read by `later_numbers`, and right after it by the caller.
         Kind::Number(_) => joint == 1 && tokens[end].kind == Kind::Dash,
         Kind::Word(_) => {
-            next.is_number() || single_digit(next) || next.is_any(&["double", "triple"])
+            next.is_number() || digit_at(tokens, at).is_some() || next.is_any(&["double", "triple"])
         }
         _ => false,
     };
@@ -6250,20 +6259,20 @@ mod tests {
     fn digits_read_out_across_fragments_are_one_number() {
         let said = |fragments: &[&str]| {
             let mut spotter = SongSpotter::new();
-            let found: Vec<i32> = fragments
-                .iter()
-                .flat_map(|text| numbers_after(&mut spotter, text))
-                .collect();
+            let found: Vec<i32> =
+                fragments.iter().flat_map(|text| numbers_after(&mut spotter, text)).collect();
             found
         };
         assert_eq!(said(&["Hymn number five,", "six, two."]), [562]);
         assert_eq!(said(&["Hymn number 2,", "1, 2."]), [212]);
         assert_eq!(said(&["Hymn number...", "2", "1 2."]), [212]);
+        assert_eq!(said(&["Hymn, uh,", "45."]), [45]);
         for fragments in [
             &["Hymn number...", "2", "1 2"][..],
             &["Hymn number five,", "six, two, three."],
             &["Hymn 5,", "2, 3 verses only."],
             &["Hymn number 2,", "1, 2, go!"],
+            &["Hymn double four", "five."],
         ] {
             assert_eq!(said(fragments), Vec::<i32>::new(), "{fragments:?}");
         }
@@ -6284,6 +6293,11 @@ mod tests {
             ("Hymn three-sixty-five, please.", 365),
             ("Hymn 4 hundred and 9.", 409),
             ("Hymn four hundred, eighty two.", 482),
+            ("Hymn one, oh, oh.", 100),
+            ("Hymn five double oh.", 500),
+            ("Hymn double four.", 44),
+            ("Hymn, uh, 45.", 45),
+            ("Hymn number, um, two, five, six.", 256),
         ] {
             assert_eq!(numbers(said), [want], "{said}");
         }
@@ -6311,6 +6325,9 @@ mod tests {
             "Hymn 6-2-1-4.",
             "Hymn three, fifteen.",
             "Hymn two-forty-forty.",
+            "Hymn 1,000.",
+            "Hymn one oh",
+            "Hymn double oh.",
         ] {
             assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
         }
