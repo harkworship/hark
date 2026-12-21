@@ -12,7 +12,14 @@ import {
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { practicing } from "@/lib/first-launch"
-import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
+import type {
+  DetectionResult,
+  HymnalMissing,
+  ReadingAdvance,
+  Song,
+  SongDetectionResult,
+  Verse,
+} from "@/types"
 import { heardTitle, heardVerses, markPracticeHeard, spanOf } from "./heard-today"
 import { island } from "./island"
 import { all } from "./tauri"
@@ -414,6 +421,28 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   }
 }
 
+/** The missing hymnal numbers already told about, and the session they were heard in. */
+let toldMissing = { session: 0, keys: new Set<string>() }
+
+/**
+ * A hymn number was said with a hymnal Hark doesn't have. Nothing is shown,
+ * since that number is another hymn in the hymnals Hark has, so say so once.
+ */
+export function handleHymnalMissing({ hymnal, number }: HymnalMissing): void {
+  if (practicing()) return
+  const session = transcription.session()
+  if (toldMissing.session !== session) toldMissing = { session, keys: new Set() }
+  const key = `${hymnal}:${number}`
+  if (toldMissing.keys.has(key)) return
+  toldMissing.keys.add(key)
+  island.notify({
+    id: `hymnal-missing:${key}`,
+    tone: "info",
+    title: `Heard ${hymnal} ${number}`,
+    detail: "That hymnal isn't in Hark. Search Songs by its title.",
+  })
+}
+
 /** Cancels the verse reading mode is holding until the cooldown ends. */
 let cancelHeld: (() => void) | undefined
 
@@ -531,6 +560,7 @@ export function startDetectionEvents(): () => void {
       if (practicing()) markPracticeHeard()
       void handleSongDetections(detections)
     }),
+    onDetection<HymnalMissing>("song_hymnal_missing", handleHymnalMissing),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }

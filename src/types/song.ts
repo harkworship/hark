@@ -45,6 +45,13 @@ export interface SongDetectionResult {
   transcriptSnippet: string
 }
 
+/** A hymn number heard with a hymnal Hark doesn't have. */
+export interface HymnalMissing {
+  /** The hymnal's name as the operator knows it, e.g. "Methodist Hymn Book". */
+  hymnal: string
+  number: number
+}
+
 /** A hymnal/collection the song library can browse and search within. */
 export interface HymnalInfo {
   /** Stable identifier used in commands (e.g. "sda", "popular"). */

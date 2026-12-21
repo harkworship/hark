@@ -1212,6 +1212,51 @@ describe("detection events", () => {
     useBibleStore.setState({ selectedVerse: null })
   })
 
+  it("tells the operator once when a hymn is called from a hymnal Hark lacks", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const missing = () =>
+      handlers.get("song_hymnal_missing")!({
+        payload: {
+          session: transcription.session(),
+          data: { hymnal: "Methodist Hymn Book", number: 432 },
+        },
+      })
+    missing()
+    expect(island.get().notice).toMatchObject({
+      tone: "info",
+      title: "Heard Methodist Hymn Book 432",
+      detail: "That hymnal isn't in Hark. Search Songs by its title.",
+    })
+    expect(island.get().heard).toEqual([])
+
+    // The same call heard again, say as the number is repeated, is not told twice.
+    island.reset()
+    missing()
+    expect(island.get().notice).toBeNull()
+
+    // A new session may tell it again.
+    await transcription.stop()
+    await transcription.start()
+    missing()
+    expect(island.get().notice?.title).toBe("Heard Methodist Hymn Book 432")
+    stop()
+  })
+
+  it("keeps a missing hymnal off the island during setup's Try it", async () => {
+    useSettingsStore.setState({ setupDone: false })
+    const stop = startDetectionEvents()
+    await transcription.start()
+    handlers.get("song_hymnal_missing")!({
+      payload: {
+        session: transcription.session(),
+        data: { hymnal: "Sacred Songs and Solos", number: 9 },
+      },
+    })
+    stop()
+    expect(island.get().notice).toBeNull()
+  })
+
   it("acts on a detection from the running transcription", async () => {
     const stop = startDetectionEvents()
     await transcription.start()

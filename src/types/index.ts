@@ -8,6 +8,7 @@ export type {
   SongSummary,
   SongHit,
   SongDetectionResult,
+  HymnalMissing,
   HymnalInfo,
 } from "./song"
 export type { MediaItem, MediaFrame, ImportedMediaFile } from "./media"
