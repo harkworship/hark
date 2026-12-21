@@ -351,8 +351,8 @@ export function SummaryPiece() {
           <p
             className={cn(
               "flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2",
-              !signedOut &&
-                !sermon.capped &&
+              // As StatusText reads: a problem shows only while Sermon is on.
+              !(sermon.enabled && !updating && (signedOut || sermon.capped)) &&
                 "[@container_piece_(max-height:5.5rem)_and_(max-width:15rem)]:hidden",
             )}
           >

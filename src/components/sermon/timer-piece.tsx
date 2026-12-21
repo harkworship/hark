@@ -106,11 +106,12 @@ function resetTimer() {
 
 /**
  * A timer button in a slim strip: a circle with its name kept for screen
- * readers. In a short strip two side columns wide or less the circles shrink
- * so two of them fit beside the count, and more at one side column wide.
+ * readers. In a strip two side columns wide or less the circles shrink to
+ * 32px so two fit beside the count, and to 24px only in a short strip one
+ * side column wide.
  */
 const SLIM_CIRCLE =
-  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(10rem<width<=15rem)]:size-8! [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:size-6!"
+  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(10rem<width<=15rem)]:size-8! [@container_piece_(8rem<height<=11rem)_and_(max-width:15rem)]:size-8! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
 
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
