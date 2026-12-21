@@ -21,6 +21,7 @@ use crate::hymnal_names::{hymnal_named, HymnalName};
 
 mod codes;
 mod known_titles;
+pub use codes::plain_title;
 pub use known_titles::TitleIndex;
 
 /// A spoken reference to a hymn or song. The app layer resolves it against
@@ -252,6 +253,20 @@ fn misheard_hymnal(tokens: &[Token<'_>], call: Option<usize>) -> bool {
         _ => return false,
     };
     word.checked_sub(1).is_some_and(|at| tokens[at].is_number())
+}
+
+/// [`misheard_hymnal`] with the pause after the misheard word: "Three" or "Let us sing three",
+/// then "hymn 15." A number with a word of its own ("Hymn 120", "Psalm 23") is another call, and
+/// so is one with a stop after it.
+fn misheard_before(before: &str, tokens: &[Token<'_>]) -> bool {
+    if !tokens.first().is_some_and(|token| token.is_any(&["hymn", "hymnal"])) {
+        return false;
+    }
+    match &tokenize(before)[..] {
+        [number] => number.is_number(),
+        [.., lead, number] => number.is_number() && lead.is_any(&["sing", "singing"]),
+        [] => false,
+    }
 }
 
 /// "Hymn 34 is one of my favourites" describes a hymn rather than calling it.
@@ -1352,7 +1367,9 @@ impl SongSpotter {
             // A fix is read for the call before the number it replaces.
             let queued = tokens.iter().position(|t| t.kind == Kind::Number(number));
             let call = fixed.map(|(first, _)| first).or(queued).or(at);
-            let refused = self.refused(text, &tokens, call) || misheard_hymnal(&tokens, call);
+            let refused = self.refused(text, &tokens, call)
+                || misheard_hymnal(&tokens, call)
+                || misheard_before(&self.last_text, &tokens);
             // A fix with fewer digits stays a card, so nothing is held to queue it.
             if hedged && !cut {
                 let (kind, carry) = (PendingKind::Held(number), after.to_string());
@@ -2906,8 +2923,12 @@ fn tidy_titles(found: Vec<SongQuery>) -> Vec<SongQuery> {
                 _ => 0,
             };
             let rest = &words[skipped..];
-            let junk = rest.iter().all(|word| {
-                NO_TITLE.contains(&word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()))
+            let plain = |word: &&str| word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+            // "Three hymn fifteen" and "three hymns" count hymns. They name none.
+            let counts = rest.iter().any(|word| matches!(plain(word).as_str(), "hymn" | "hymns"));
+            let junk = rest.iter().map(plain).all(|word| {
+                NO_TITLE.contains(&word.as_str())
+                    || counts && (word == "hymns" || parse_spoken_number(&word).is_some())
             });
             if junk {
                 return None;
@@ -6063,7 +6084,15 @@ mod tests {
         for text in ["Three hymn 15.", "three hymn 15", "Three Hymn 15.", "Three hymn number 15.", "Three hymn fifteen."] {
             assert_eq!(spotted(text), ["card hymn 15"], "{text}");
         }
-        assert_eq!(spotted("Three || hymn 15."), ["hymn 15"], "a fragment apart is no misheard word");
+        // The pause may fall after the misheard word. A stop makes it a word of its own.
+        for text in ["Three || hymn 15.", "Let us sing three || hymn fifteen."] {
+            assert_eq!(spotted(text), ["card hymn 15"], "{text}");
+        }
+        for text in ["Three. || Hymn 15.", "Turn to Psalm 23 || hymn 15.", "Verse three || hymn 15."] {
+            assert_eq!(spotted(text), ["hymn 15"], "{text}");
+        }
+        assert_eq!(spotted("Let us sing three hymn fifteen."), ["card hymn 15"], "and no title");
+        assert_eq!(spotted("Let us sing three hymns."), Vec::<String>::new());
         for text in ["Hymn 15.", "Verse three, hymn 15.", "Let us sing hymn 15."] {
             assert_eq!(spotted(text), ["hymn 15"], "{text}");
         }

@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use super::codes::plain_title;
+
 /// A title or first line as matched, the text as installed, and whether it is a first line.
 struct Entry {
     words: Box<[String]>,
@@ -51,7 +53,7 @@ impl TitleIndex {
     {
         let mut index = Self::default();
         for title in titles {
-            index.add(title.as_ref(), false);
+            index.add(plain_title(title.as_ref()), false);
         }
         index
     }

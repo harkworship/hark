@@ -42,6 +42,12 @@ const CODE_CUES: &[&str] = &[
     "open", "take", "rise", "stand",
 ];
 
+/// Words that make "N1" a road, so a cue like "turn" or "take" beside it is no call.
+const ROAD: &[&str] = &[
+    "road", "roads", "highway", "motorway", "junction", "roundabout", "traffic", "onto", "drove",
+    "driving",
+];
+
 /// Words that can come before the number after the Nkekaho is named: "Nkekaho number 31".
 const NUMBER_WORDS: &[&str] = &["number", "no"];
 
@@ -63,6 +69,12 @@ pub(super) fn might_hold(text: &str) -> bool {
             _ => false,
         }
     })
+}
+
+/// A title without the code it is listed under: "Awake My Soul" for "N1 · Awake My Soul".
+/// People say the title alone.
+pub fn plain_title(title: &str) -> &str {
+    title.split_once(" · ").filter(|(code, _)| glued(code).is_some()).map_or(title, |(_, plain)| plain)
 }
 
 /// "Nkekaho", as Whisper may write it with Twi letters.
@@ -214,7 +226,10 @@ fn judge(text: &str, tokens: &[Token<'_>], (start, end): (usize, usize), before:
     let cued = |words: &str| {
         words.split(|ch: char| !ch.is_alphanumeric()).any(|word| among(word, CODE_CUES) || is_nkekaho(word))
     };
-    let sure = form == Form::Named || cued(lead_clause) || cued(rest) || (opens && cued(before));
+    // "We go to N1 and turn left at Kasoa" is the road, whatever cue is in it.
+    let road = [lead_clause, rest].iter().any(|words| tells_the_way(words));
+    let sure = form == Form::Named
+        || !road && (cued(lead_clause) || cued(rest) || (opens && cued(before)));
     if sure {
         return Some(true);
     }
@@ -223,6 +238,13 @@ fn judge(text: &str, tokens: &[Token<'_>], (start, end): (usize, usize), before:
     let pause = tokens.get(end).is_none_or(|token| matches!(token.kind, Kind::Stop | Kind::Comma));
     let alone = lead_clause.split_whitespace().count() <= 3 || goes_to(lead_clause);
     (alone && pause).then_some(false)
+}
+
+/// Whether words tell the way on a road: "turn left at", "take the highway".
+fn tells_the_way(words: &str) -> bool {
+    let words: Vec<&str> = words.split(|ch: char| !ch.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    words.iter().any(|word| among(word, ROAD))
+        || words.windows(2).any(|pair| among(pair[0], &["turn", "turned"]) && among(pair[1], &["left", "right"]))
 }
 
 /// Whether words end in "go to": "Let us go to" before a code.
@@ -305,6 +327,33 @@ mod tests {
         // A place on the road is no call.
         for text in ["Let us go to N 15 junction.", "We go to N1 and then Kasoa.", "Go to N 1 after church."] {
             assert!(heard(&[text]).iter().all(|got| !got.starts_with('N')), "{text}: {:?}", heard(&[text]));
+        }
+    }
+
+    #[test]
+    fn a_road_is_never_a_sure_code() {
+        for text in [
+            "We go to N1 and turn left at Kasoa.",
+            "Turn left at N1.",
+            "Turn onto N1.",
+            "Take N1 and the N6 road.",
+            "We take the highway, N1, to Winneba.",
+        ] {
+            assert!(heard(&[text]).iter().all(|got| !got.ends_with("sure")), "{text}: {:?}", heard(&[text]));
+        }
+        assert_eq!(heard(&["All right, turn to N1."]), ["N1 sure"]);
+        assert_eq!(heard(&["Those left, stand and sing N1."]), ["N1 sure"]);
+    }
+
+    #[test]
+    fn a_title_is_said_without_its_code() {
+        for (listed, plain) in [
+            ("N1 \u{b7} Awake My Soul", "Awake My Soul"),
+            ("NG3 \u{b7} Yesu Ne Me", "Yesu Ne Me"),
+            ("Nearer \u{b7} Still Nearer", "Nearer \u{b7} Still Nearer"),
+            ("Amazing Grace", "Amazing Grace"),
+        ] {
+            assert_eq!(super::plain_title(listed), plain);
         }
     }
 
