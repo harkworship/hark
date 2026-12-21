@@ -31,6 +31,28 @@ pub struct HymnalInfo {
     pub song_count: i64,
 }
 
+/// The hymnals turned off, as a set for lookups and as a JSON array that song
+/// queries bind and read with `json_each`.
+#[derive(Debug)]
+pub(crate) struct OffHymnals {
+    pub(crate) slugs: std::collections::HashSet<String>,
+    pub(crate) json: String,
+}
+
+impl OffHymnals {
+    fn new(slugs: &[String]) -> Self {
+        let slugs: std::collections::HashSet<String> = slugs.iter().cloned().collect();
+        let json = serde_json::to_string(&slugs).unwrap_or_else(|_| "[]".to_owned());
+        Self { slugs, json }
+    }
+}
+
+impl Default for OffHymnals {
+    fn default() -> Self {
+        Self::new(&[])
+    }
+}
+
 /// New-hymnal metadata for [`BibleDb::create_user_hymnal`].
 ///
 /// It has no identity or ordering fields. The caller passes `slug` separately,
@@ -90,6 +112,24 @@ fn fts_body(sections: &[NewSongSection]) -> String {
 }
 
 impl BibleDb {
+    /// Turn these hymnals off and every other one on. An off hymnal stays in
+    /// [`Self::list_hymnals`] and its songs still open by id, so what was already chosen
+    /// keeps working, but lists, searches, numbers, codes and titles leave it out.
+    /// A slug that isn't installed is harmless.
+    pub fn set_hymnals_off(&self, slugs: &[String]) {
+        let off = OffHymnals::new(slugs);
+        *self.off.write().unwrap_or_else(std::sync::PoisonError::into_inner) = std::sync::Arc::new(off);
+    }
+
+    /// Whether the operator turned this hymnal off.
+    pub fn hymnal_is_off(&self, slug: &str) -> bool {
+        self.hymnals_off().slugs.contains(slug)
+    }
+
+    pub(crate) fn hymnals_off(&self) -> std::sync::Arc<OffHymnals> {
+        self.off.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
     /// List every hymnal from both the bundled and user databases.
     ///
     /// Each row has a live song count from its own database. Builtins come first,
@@ -611,6 +651,36 @@ mod write_tests {
         ];
         assert_eq!(fts_body(&sections), "line a\nline b\nline c");
         assert_eq!(fts_body(&[]), "");
+    }
+
+    // ── off ─────────────────────────────────────────────────────────
+
+    const NO_SONGS: [crate::songs::SongSummary; 0] = [];
+    #[test]
+    fn an_off_hymnal_stays_in_the_list_so_it_can_come_back_on() {
+        let (db, _b, _u) = fixture();
+        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        db.set_hymnals_off(&["sda".to_string(), "user-aaa".to_string()]);
+        assert!(db.hymnal_is_off("sda") && db.hymnal_is_off("user-aaa"));
+        assert!(!db.hymnal_is_off("popular"));
+        let slugs: Vec<String> = db.list_hymnals().unwrap().into_iter().map(|h| h.slug).collect();
+        assert!(slugs.contains(&"sda".to_string()) && slugs.contains(&"user-aaa".to_string()));
+        assert_eq!(db.search_songs("uniquelyricword", None, 10).unwrap(), NO_SONGS);
+        db.set_hymnals_off(&[]);
+        assert!(!db.hymnal_is_off("sda"));
+        assert_eq!(db.search_songs("uniquelyricword", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_an_off_hymnal_leaves_nothing_behind() {
+        let (db, _b, _u) = fixture();
+        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        db.set_hymnals_off(&["user-aaa".to_string()]);
+        db.delete_user_hymnal("user-aaa").unwrap();
+        assert_eq!(count_songs(&db, "user-aaa"), 0);
+        // A hymnal added again under the same slug is still off until turned on.
+        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        assert_eq!(db.search_songs("uniquelyricword", None, 10).unwrap(), NO_SONGS);
     }
 
     // ── create ──────────────────────────────────────────────────────
