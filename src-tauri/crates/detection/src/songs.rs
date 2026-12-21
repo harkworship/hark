@@ -2040,16 +2040,17 @@ fn homophone_is_licensed(before: &str, after: &str, is_pm: bool) -> bool {
     if !is_pm && turns_to(sentence_tail(before)) {
         return true;
     }
-    // "Let us stand for him 225": standing is a call too, but only with the number said
-    // straight after, as "stand for him." and "rise for him, 1, 2, 3" are worship.
-    let number_next = || {
-        let word = after.split_whitespace().next().unwrap_or("");
-        let word = word.trim_end_matches(['.', ',', '!', '?']);
-        word.starts_with(|ch: char| ch.is_ascii_digit()) || parse_spoken_number(word).is_some()
+    // "Let us stand for him 225.": standing is a call too, but only with the number said
+    // straight after and ending the sentence, as "stand for him one more time" and "rise
+    // for him 1, 2, 3, rise!" are worship.
+    let number_ends = || {
+        let tokens = tokenize(after);
+        hymn_value(&tokens, 0)
+            .is_some_and(|(_, end)| tokens.get(end).is_none_or(|token| token.kind == Kind::Stop))
     };
     previous.any(|word| {
         is_any(word, &["open", "turn", "sing", "singing"])
-            || is_any(word, &["stand", "rise"]) && !is_pm && number_next()
+            || is_any(word, &["stand", "rise"]) && !is_pm && number_ends()
     })
 }
 
@@ -6346,6 +6347,9 @@ mod tests {
             "Let us sing to him, 1, 2, 3, go!",
             "Let us kneel before him 5 minutes.",
             "Rise for him, a hundred people stood.",
+            "Let us stand for him one more time.",
+            "Rise for him 1, 2, 3, rise!",
+            "We stand for him 7 days a week.",
         ] {
             assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
         }
