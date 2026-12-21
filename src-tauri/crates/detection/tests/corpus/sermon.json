@@ -99,7 +99,7 @@
   {"name":"zero chapter", "category":"negative/bounds", "fragments":["John 0:16"], "expect":[]},
   {"name":"huge digit groups", "category":"negative/bounds", "fragments":["John 99999999999:16"], "expect":[]},
   {"name":"psalm past the end", "category":"negative/bounds", "fragments":["Psalm 151:1"], "expect":[]},
-  {"name":"chapter mention is not a request", "category":"negative/chapter", "fragments":["Genesis three is about the fall"], "expect":[]},
+  {"name":"chapter talked about is a card, not a request", "category":"positive/chapter", "fragments":["Genesis three is about the fall"], "expect":[{"after_fragment":1,"ref":"Genesis 3","auto":false}]},
   {"name":"statute chapter", "category":"negative/chapter", "fragments":["Turn with me to chapter eight of the handbook"], "expect":[]},
   {"name":"at a time with no book", "category":"negative/plain", "fragments":["We will meet at 3:16 this afternoon"], "expect":[]},
   {"name":"verse of a poem", "category":"negative/plain", "fragments":["The poet skips the first verse and reads verses sixteen through eighteen"], "expect":[]},

@@ -333,6 +333,8 @@ pub(super) enum Address {
         at_end: bool,
         /// A comma or full stop came straight after the number: "Ezekiel 37, the valley".
         paused: bool,
+        /// The words after the number talk about the chapter: "Job 38 is where God answers".
+        talk: bool,
     },
     Verse {
         chapter: Option<i32>,
@@ -1871,6 +1873,7 @@ fn corrected(
                         awaiting_verse: false,
                         at_end: true,
                         paused: true,
+                        talk: false,
                     },
                 };
             }
@@ -3979,6 +3982,7 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
                 awaiting_verse: true,
                 at_end: true,
                 paused: true,
+                talk: false,
             },
             after_marker,
         ));
@@ -4039,9 +4043,46 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
             awaiting_verse: false,
             at_end,
             paused: rest.first().is_some_and(|token| matches!(token.kind, Kind::Comma | Kind::Stop)),
+            talk: chapter_talk(rest),
         },
         after_chapter,
     ))
+}
+
+/// Words after a chapter number that talk about the chapter rather than count something:
+/// "Job 38 is where God answers", "Acts 2 shows us", "Romans 12 about our bodies",
+/// "John 17 Jesus prays" and "Matthew 6 we go read". "Ruth 2 cars are blocking" and
+/// "Job 1 for the ushers" are not.
+fn chapter_talk(rest: &[Token<'_>]) -> bool {
+    let word = |at: usize| match rest.get(at).map(|token| token.kind) {
+        Some(Kind::Word(word)) => Some(word),
+        _ => None,
+    };
+    // A verb, then what it does to the chapter: "is where", "tells us", "has the".
+    let verb = |word: &str| {
+        among(word, &["is", "was", "has", "had"])
+            || NOT_PLURALS.iter().any(|verb| word.eq_ignore_ascii_case(verb))
+            || word.len() > 3 && word.ends_with('s') && !word.ends_with("ss")
+    };
+    let object = |word: &str| {
+        among(word, &[
+            "the", "a", "an", "us", "me", "him", "her", "them", "you", "how", "what", "where",
+            "why", "when", "that", "about", "all", "one", "my", "our", "his", "called",
+        ])
+    };
+    let Some(first) = word(0) else {
+        return false;
+    };
+    // A known verb may go on with "with": "Job 1 opens with a scene". "Ruth 2 cars with" can't.
+    let known = among(first, &["is", "was", "has", "had"])
+        || NOT_PLURALS.iter().any(|verb| first.eq_ignore_ascii_case(verb));
+    among(first, &["about", "where", "which", "we", "he", "she", "they"])
+        || verb(first) && word(1).is_some_and(object)
+        || known && word(1).is_some_and(|next| next.eq_ignore_ascii_case("with"))
+        // "John 17 Jesus prays": a new subject and its verb.
+        || first.starts_with(char::is_uppercase)
+            && first != "I"
+            && word(1).is_some_and(|next| next.starts_with(char::is_lowercase) && verb(next))
 }
 
 /// Words that may close a reference as a full stop would: "together", "with me", "please".
@@ -4132,7 +4173,7 @@ const NOT_PLURALS: &[&str] = &[
     "gives", "speaks", "reveals", "calls", "commands", "warns", "assures", "proclaims", "goes",
     "means", "begins", "continues", "comes", "makes", "works", "ends", "starts", "instructs",
     "urges", "offers", "holds", "brings", "keeps", "takes", "does", "always", "sometimes",
-    "perhaps", "its", "yes",
+    "perhaps", "its", "yes", "opens", "closes", "describes", "explains",
 ];
 
 /// "Matthew 25 10 virgins" and "Matthew 14 5 loaves": two bare numbers and a

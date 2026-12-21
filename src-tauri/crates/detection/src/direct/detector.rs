@@ -1486,6 +1486,7 @@ impl DirectDetector {
                 awaiting_verse: false,
                 at_end: true,
                 paused: true,
+                talk: false,
             },
             (Some(Address::Chapter { number, .. }), None) if said_verse.is_some() => {
                 Address::Verse {
@@ -1559,7 +1560,7 @@ impl DirectDetector {
         let guess = other || doubt;
         let called = show_chapter && address == Address::Book;
         let offer_chapter = match address {
-            Address::Chapter { at_end, .. } if found.distance == 0 => {
+            Address::Chapter { at_end, talk, .. } if found.distance == 0 => {
                 let whole = ends_on_phrase(&before, WHOLE_CHAPTER);
                 // "Pastor John, 5 minutes" and "Acts of kindness, 4 families": a name or a
                 // word needs "chapter" or a cue before its number counts.
@@ -1570,7 +1571,10 @@ impl DirectDetector {
                 });
                 let ordered = reading_order(&before);
                 let asked = whole || at_end && (alone || called || ordered);
-                (licensed || whole || ordered || written_ordinal(mention) || !named && !abbreviated)
+                // "Job 38 is where God answers" talks about the chapter, so it's at most a card.
+                let talked = talk && !abbreviated;
+                let open = licensed || whole || ordered || talked;
+                (open || written_ordinal(mention) || !named && !abbreviated)
                     .then_some(if asked && !guess { SURE_CHAPTER } else { GUESS })
             }
             _ => None,
@@ -1799,6 +1803,7 @@ impl DirectDetector {
                 awaiting_verse,
                 at_end,
                 paused,
+                talk,
             } => {
                 if verse_limit(book.number, number).is_none() {
                     // "Jude 24" names a verse, since Jude has one chapter.
@@ -1836,7 +1841,8 @@ impl DirectDetector {
                     },
                     now,
                 );
-                if let Some(confidence) = offer_chapter.filter(|_| (at_end || paused) && !awaiting_verse) {
+                let placed = (at_end || paused || talk) && !awaiting_verse;
+                if let Some(confidence) = offer_chapter.filter(|_| placed) {
                     let chapter = reference(book, number, 1, None);
                     let found = detection(chapter, confidence, text.to_owned(), true);
                     self.pending_chapter = Some((found, now));
@@ -4427,6 +4433,40 @@ mod tests {
         // A number with words after it may be a count, so it stays a card.
         let found = heard(&["John 3:16", "no, 17 people came"]);
         assert!(found[1].iter().all(|(_, score)| *score <= GUESS), "{found:?}");
+    }
+
+    #[test]
+    fn a_chapter_talked_about_mid_sentence_is_a_card() {
+        for (said, chapter) in [
+            ("Genesis 3 is where sin comes into the story.", "Genesis 3:1"),
+            ("Acts 2 shows us what happened at Pentecost.", "Acts 2:1"),
+            ("Mark 4 has the parable of the sower.", "Mark 4:1"),
+            ("Ruth 1 tells how Naomi lost everything.", "Ruth 1:1"),
+            ("In John 17 Jesus prays for his disciples.", "John 17:1"),
+            ("Hebrews 11 lists the heroes of faith.", "Hebrews 11:1"),
+            ("James 2 talks about faith and works.", "James 2:1"),
+            ("Think about what Paul says in Romans 12 about our bodies.", "Romans 12:1"),
+            ("Na Matthew 6 we go read now.", "Matthew 6:1"),
+            ("Daniel 3 is the story of the furnace.", "Daniel 3:1"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), GUESS)], "{said}");
+        }
+        // A number that counts, ranges or lists something after a name is no chapter.
+        for said in [
+            "Mark 2 things down before we go.",
+            "Ruth 2 cars are blocking the gate.",
+            "James 5 years ago was not a member here.",
+            "John 3 o'clock is when we start.",
+            "Numbers 12 to 20 please come forward.",
+            "Numbers 5 and 6 on the form.",
+            "Job 1 for the ushers is the car park.",
+            "Mark 10 out of 10 for the choir.",
+            "John 3 of you need to stay behind.",
+            "James 6 feet tall, he can reach the light.",
+            "Daniel 2 boxes are in the hall.",
+        ] {
+            assert!(refs(&[said])[0].is_empty(), "{said}");
+        }
     }
 
     #[test]
