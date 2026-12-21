@@ -303,7 +303,7 @@ const CALL_TAIL: &[&str] = &[
     "is", "will", "be", "number", "no", "to", "at", "the", "your", "our", "please", "today",
     "this", "morning", "evening", "now", "everyone", "we", "are", "going", "sing", "let", "us",
     "let's", "let’s", "all", "and", "turn", "open", "in", "book", "books", "next", "for", "of",
-    "from", "on", "page", "day", "um", "uh", "er", "ah", "erm", "hmm",
+    "from", "on", "page", "day", "ready", "out", "um", "uh", "er", "ah", "erm", "hmm",
 ];
 /// Words that can follow a hymn number and end in "s" without being a count.
 const NUMBER_TAIL: &[&str] = &[
@@ -1502,6 +1502,10 @@ impl SongSpotter {
                 }
                 return vec![SongQuery::HymnNumber { number, snippet }];
             }
+            // "Take your hymn books." then "We are singing 357." calls the number in a sentence.
+            if let Some(number) = number_after_call(&tokens, text) {
+                return vec![SongQuery::HymnNumber { number, snippet: state.snippet }];
+            }
         }
         let title = match state.kind {
             PendingKind::Title { capital, cued } | PendingKind::Comma { capital, cued } => {
@@ -1845,6 +1849,52 @@ fn read_pending_number(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     alone.then_some(number)
 }
 
+/// The one number in `tokens` when it is called in a sentence of its own, as in "we are
+/// singing 357", "let's go to 100" or "our first song is 300". Only a hymn word in the fragment
+/// before makes this a hymn, and the number has to end its clause, so "we are singing in 5
+/// minutes" and "share 2 things" stay talk.
+fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32> {
+    let at = tokens.iter().position(Token::is_number)?;
+    let (number, end) = hymn_value(tokens, at)?;
+    if tokens[end..].iter().any(Token::is_number) || !(1..=1500).contains(&number) {
+        return None;
+    }
+    let before = &text[..tokens[at].start];
+    let said = sentence_tail(before);
+    if negated(said) || announces_later(text) {
+        return None;
+    }
+    let mut words = last_words(said, 6);
+    let last = words.next()?;
+    let called = is_any(last, &["sing", "singing", "number", "no"])
+        || turns_to(said)
+        || is_any(last, &["is", "be"])
+            && words.any(|word| is_any(word, &["song", "hymn", "one", "selection"]));
+    if !called {
+        return None;
+    }
+    // Ends its clause, or only says when or who: "357, please" or "108 this morning".
+    let rest = &tokens[end..];
+    let ends = match rest.first().map(|token| token.kind) {
+        None | Some(Kind::Stop) => true,
+        Some(Kind::Comma) => true,
+        _ => {
+            let words: Vec<_> = rest
+                .iter()
+                .take_while(|token| token.kind != Kind::Stop && token.kind != Kind::Comma)
+                .collect();
+            words.len() <= 3
+                && words.iter().all(|token| {
+                    token.is_any(&[
+                        "this", "morning", "evening", "afternoon", "today", "tonight", "now",
+                        "please", "together", "everyone", "everybody", "church", "brethren",
+                    ])
+                })
+        }
+    };
+    ends.then_some(number)
+}
+
 /// "hymn 300 and twenty" is 320 said in two steps, so 300 alone is no hymn. `number` is the
 /// round hundred at `at`. Gives the sum when "and" and a number under a hundred follow it, or
 /// the hundred and true when they count something: "hymn 100 and 1 people came" is a card.
@@ -1913,7 +1963,24 @@ fn homophone_is_licensed(before: &str, after: &str, is_pm: bool) -> bool {
     {
         return false;
     }
+    // "Turn with me to him 459": a few small words can stand between the turn and the "to".
+    if !is_pm && turns_to(sentence_tail(before)) {
+        return true;
+    }
     previous.any(|word| is_any(word, &["open", "turn", "sing", "singing"]))
+}
+
+/// Whether `before` ends in a turn or open to, as in "turn with me to" or "let us all turn to".
+fn turns_to(before: &str) -> bool {
+    const BETWEEN: &[&str] =
+        &["with", "me", "us", "all", "please", "kindly", "now", "again", "together", "quickly"];
+    let mut words = last_words(before, 6);
+    if !words.next().is_some_and(|word| word.eq_ignore_ascii_case("to")) {
+        return false;
+    }
+    words
+        .find(|word| !is_any(word, BETWEEN))
+        .is_some_and(|word| is_any(word, &["turn", "open", "go", "flip"]))
 }
 
 /// The words of `before` after its last full stop or question mark.
@@ -3855,7 +3922,7 @@ fn hymn_word(
         hedge_follows(tail, end) && puts_off(&tail[end..]) == Some(PutOff::Wait)
     }) {
         joined.push(number);
-    } else if !last_words(before, 1).any(|word| is_any(word, NOT_A_CALL))
+    } else if !hymn_is_talked_of(before)
         && !call_to_sing(before, "").1
         && !points_back(before, "", true)
         && !talks_about(before, called)
@@ -3970,6 +4037,16 @@ fn follows_time_word(before: &str) -> bool {
     last_words(before, 4)
         .find(|word| !is_any(word, HYMN_WORDS))
         .is_some_and(|word| is_any(word, TIME_WORDS))
+}
+
+/// Whether a hymn word after `before` is talk, as in "that old hymn". "Take a hymnal" asks for
+/// one, so it still waits for the number.
+fn hymn_is_talked_of(before: &str) -> bool {
+    let mut words = last_words(before, 3);
+    let last = words.next().unwrap_or("");
+    is_any(last, NOT_A_CALL)
+        && !(is_any(last, &["a", "an"])
+            && words.any(|word| is_any(word, &["take", "grab", "get", "pick", "bring"])))
 }
 
 /// Whether what follows a hymn word is only a call that still wants its
@@ -7343,5 +7420,45 @@ mod tests {
         }
         let got = cued(&["Let's sing Amazing Grace", "we won't sing the last verse"]);
         assert!(got.iter().any(|(_, cued)| *cued), "{got:?}");
+    }
+
+    #[test]
+    fn a_hymn_number_after_a_turn_to_him_with_me_is_a_hymn() {
+        assert_eq!(numbers("Turn with me to him 459."), [459]);
+        assert_eq!(numbers("Open with me to him 100."), [100]);
+        assert_eq!(numbers("Let us all turn to him 300."), [300]);
+        for talk in [
+            "Turn to him in prayer for 2 minutes.",
+            "Turn with me to him who loved us 2000 years ago.",
+            "Open your heart to him 1 more time.",
+            "Turn to him 7 days a week.",
+            "Give him 5 cedis.",
+        ] {
+            assert_eq!(numbers(talk), Vec::<i32>::new(), "{talk}");
+        }
+    }
+
+    #[test]
+    fn a_number_called_in_the_fragment_after_a_hymn_book_is_a_hymn() {
+        for (books, call, number) in [
+            ("Brethren, kindly take your hymn book.", "We are singing 357.", 357),
+            ("Please take your hymnals.", "We'll be singing 462.", 462),
+            ("Brothers and sisters, reach for your hymn books.", "Let's go to 100.", 100),
+            ("Kindly pick up the SDA hymnal.", "We are singing 108 this morning.", 108),
+            ("Get your hymn books ready.", "Our first song is 300.", 300),
+            ("Everybody take a hymnal.", "Turn to 250.", 250),
+        ] {
+            assert_eq!(numbers_by_fragment(&[books, call]), [(1, number)], "{books} / {call}");
+        }
+        for (books, talk) in [
+            ("Take your hymn books.", "We have 3 visitors today."),
+            ("Please take your hymnals.", "I want to share 2 things with you."),
+            ("Take your hymnals.", "We are singing in 5 minutes."),
+            ("Take your hymn books.", "Read with me John 3:16."),
+            ("Open your hymnals.", "We are on page 12 of the bulletin."),
+            ("My grandmother kept her hymn book for 40 years.", "She sang 3 songs every morning."),
+        ] {
+            assert_eq!(spotted(&format!("{books} || {talk}")), Vec::<String>::new(), "{books} / {talk}");
+        }
     }
 }
