@@ -20,7 +20,7 @@ use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTie
 
 pub use crate::merger::{AGREEMENT_BOOST, BOOST_CAP};
 use crate::merger::{rank, DEFAULT_AUTO_QUEUE_THRESHOLD};
-use crate::quote::word_agreement;
+use crate::quote::{calls_on_god, word_agreement};
 use crate::semantic::detector::{VectorHits, DEFAULT_CONFIDENCE_THRESHOLD as VECTOR_FLOOR};
 use crate::types::{Detection, DetectionSource, VerseRef};
 
@@ -138,6 +138,11 @@ fn similarity(detection: &Detection) -> Option<f64> {
 /// Weighs a resolved vector hit by the words its verse shares with what was
 /// said and by how it sits in `field`. A sentence with no telling words at all
 /// counts as sharing none for the crowd cut but keeps its score otherwise.
+///
+/// A sentence that calls on God, as "Father, we lift up the sick", is a prayer
+/// in the speaker's own words. The vector search finds verses that pray alike,
+/// so a hit counts only when it stands out. A prayed verse is still found by
+/// its words in the FTS tiers.
 pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str, field: &VectorField) {
     let Some(sim) = similarity(detection) else { return };
     let agreement = word_agreement(said, verse_text);
@@ -151,6 +156,10 @@ pub fn weigh_vector_hit(detection: &mut Detection, said: &str, verse_text: &str,
     let best = sim >= field.best;
     let lead = sim - crowd;
     if !(best && lead >= CROWD_LEAD && field.margin() >= STANDOUT_MARGIN) {
+        if calls_on_god(said) {
+            detection.confidence = 0.0;
+            return;
+        }
         if agreement == Some(0.0) {
             detection.confidence -= NO_SHARED_WORDS_PENALTY;
         }
@@ -550,6 +559,26 @@ mod tests {
         let mut d = vector_detection(19, 51, 11, 0.56);
         weigh_vector_hit(&mut d, said, verse, &field);
         assert!((d.confidence - 0.56).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_prayer_only_keeps_a_vector_hit_that_stands_out() {
+        let said = "Lord, heal every broken heart in this room.";
+        let verse = "He healeth the broken in heart, and bindeth up their wounds.";
+        let weighed = |second: f64| {
+            let mut d = vector_detection(19, 147, 3, 0.61);
+            let field = VectorField::new(&[d.clone(), vector_detection(23, 61, 1, second)], Some(0.52));
+            weigh_vector_hit(&mut d, said, verse, &field);
+            d.confidence
+        };
+        assert!(weighed(0.60) < 0.45, "a prayer among close verses");
+        assert!((weighed(0.55) - 0.61).abs() < 1e-9, "a prayer that picks one verse out");
+
+        // The same words said as a statement keep the usual weighing.
+        let mut d = vector_detection(19, 147, 3, 0.61);
+        let field = VectorField::new(&[d.clone(), vector_detection(23, 61, 1, 0.60)], Some(0.53));
+        weigh_vector_hit(&mut d, "The Lord heals every broken heart.", verse, &field);
+        assert!((d.confidence - 0.61).abs() < 1e-9);
     }
 
     #[test]

@@ -85,6 +85,26 @@ const ADDRESS: &[&str] = &[
 /// Words that may come before an address: "my dear friends", "and church".
 const BEFORE_ADDRESS: &[&str] = &["my", "dear", "o", "oh", "and", "so"];
 
+/// Names a prayer calls on God by, and words that may come before one, as in
+/// "Heavenly Father," or "Oh Lord Jesus,".
+const GOD: &[&str] = &["lord", "father", "god", "jesus", "spirit", "abba"];
+const BEFORE_GOD: &[&str] = &["o", "oh", "dear", "heavenly", "holy", "almighty", "gracious", "our", "my"];
+
+/// Whether a sentence opens by calling on God, as a prayer does: "Father, we
+/// lift up the sick", "Holy Spirit, fill this place".
+pub fn calls_on_god(text: &str) -> bool {
+    for word in text.split_whitespace().take(3) {
+        let b = bare(word);
+        if GOD.contains(&b.as_str()) && word.ends_with([',', '!']) {
+            return true;
+        }
+        if !(GOD.contains(&b.as_str()) || BEFORE_GOD.contains(&b.as_str())) {
+            return false;
+        }
+    }
+    false
+}
+
 /// Fewest words a quote keeps once the address is off, so "Church, amen." or
 /// "Thank you, everyone." stay whole.
 const MIN_QUOTE_WORDS: usize = 3;
@@ -291,6 +311,29 @@ mod tests {
         assert_eq!(search_text("43."), None);
         assert_eq!(search_text("The Bible says, Jesus wept."), Some("Jesus wept."));
         assert_eq!(search_text("Jesus said, love one another."), Some("love one another."));
+    }
+
+    #[test]
+    fn calls_on_god_finds_a_prayer() {
+        for text in [
+            "Father, we lift up the sick in our congregation.",
+            "Heavenly Father, bless this food.",
+            "Oh Lord Jesus, have mercy on us.",
+            "Holy Spirit, fill this place with your glory.",
+            "Lord! Hear our cry.",
+        ] {
+            assert!(calls_on_god(text), "{text}");
+        }
+        for text in [
+            "The Lord is my shepherd.",
+            "Father Abraham had many sons.",
+            "God is our refuge and strength.",
+            "Lord of lords and King of kings.",
+            "Jesus wept.",
+            "My dear friends, God is faithful.",
+        ] {
+            assert!(!calls_on_god(text), "{text}");
+        }
     }
 
     #[test]
