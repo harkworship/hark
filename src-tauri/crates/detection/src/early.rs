@@ -95,16 +95,17 @@ impl EarlyQuotes {
                 start = end;
             }
             while start <= end {
-                let run = core(&words[start..=end]);
+                let run = words[start..=end].join(" ");
                 let distinct = distinct_significant_word_count(&run);
                 if distinct < 2 {
                     break;
                 }
-                let asked = run.to_lowercase();
+                let core = core(&words[start..=end]);
+                let asked = core.to_lowercase();
                 let verses = if let Some(verses) = self.seen.get(&asked) {
                     verses.clone()
                 } else {
-                    let Some(verses) = lookup(&run) else { return hits };
+                    let Some(verses) = lookup(&core) else { return hits };
                     self.seen.insert(asked, verses.clone());
                     verses
                 };
@@ -112,7 +113,7 @@ impl EarlyQuotes {
                     start += 1;
                     continue;
                 }
-                let longer = run.split_whitespace().count();
+                let longer = end - start + 1;
                 if let ([verse], true) = (verses.as_slice(), says_enough(distinct, longer)) {
                     match hits.iter_mut().find(|h| h.verse == *verse) {
                         Some(h) if h.words.split_whitespace().count() < longer => h.words = run,
@@ -127,10 +128,10 @@ impl EarlyQuotes {
     }
 }
 
-/// A run without the little words at its ends. "To give thanks unto the
-/// Lord" fits Psalm 92:1 alone, but only because of the "to": the words a
-/// preacher means are in a dozen verses. A run must fit one verse on the
-/// strength of its own words.
+/// A run without the little words at its ends, as it is looked up. "To give
+/// thanks unto the Lord" fits Psalm 92:1 alone, but only because of the "to":
+/// the words a preacher means are in a dozen verses. A run must fit one verse
+/// on the strength of its own words.
 fn core(run: &[&str]) -> String {
     let plain = |w: &&str| distinct_significant_word_count(w) == 0;
     let first = run.iter().position(|w| !plain(w)).unwrap_or(run.len());
@@ -258,6 +259,7 @@ mod tests {
         ((49, 4, 2), "with all lowliness and meekness with longsuffering forbearing one another in love"),
         ((19, 92, 1), "it is a good thing to give thanks unto the lord and to sing praises unto thy name o most high"),
         ((19, 107, 1), "o give thanks unto the lord for he is good for his mercy endureth for ever"),
+        ((19, 46, 10), "be still and know that i am god i will be exalted among the heathen"),
     ];
 
     fn words(s: &str) -> String {
@@ -287,7 +289,7 @@ mod tests {
         let text = "so church seek ye first the kingdom of God and his";
         let hits = early.find(text, lookup(&mut asked));
         assert_eq!(verses(&hits), vec![(40, 6, 33)]);
-        assert_eq!(hits[0].words, "seek ye first the kingdom of God");
+        assert_eq!(hits[0].words, "seek ye first the kingdom of God and his");
     }
 
     #[test]
@@ -355,6 +357,15 @@ mod tests {
         // A significant word that only one verse holds still settles it.
         let hits = early.find("it is a good thing to give thanks unto the Lord", lookup(&mut asked));
         assert_eq!(verses(&hits), vec![(19, 92, 1)]);
+    }
+
+    #[test]
+    fn the_little_words_at_the_edge_still_count_toward_a_long_run() {
+        let mut early = EarlyQuotes::new();
+        let mut asked = vec![];
+        // "Still", "know", "God": three, in a run of eight with the "be".
+        let hits = early.find("so remember be still and know that I am God", lookup(&mut asked));
+        assert_eq!(verses(&hits), vec![(19, 46, 10)]);
     }
 
     #[test]
