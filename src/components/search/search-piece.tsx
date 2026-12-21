@@ -20,7 +20,8 @@ import { LibraryView } from "./library-window"
  * field. The field opens the finder on All. Its chip shows the find key, which opens
  * the finder on Songs and swaps it to All from there. More also opens the
  * Bible picker and the Library window (⌘L). A piece made taller on a desk
- * shows the libraries under the field as well.
+ * shows the libraries under the field as well. In a strip the field sits
+ * beside the title, and in a small square it is a round button.
  */
 export function SearchPiece() {
   const browsing = useLibrary().open
@@ -30,10 +31,14 @@ export function SearchPiece() {
   return (
     <div
       data-slot="search-piece"
-      className={cn(PIECE_SHELL, "[container-type:size] [container-name:search-piece]")}
+      className={cn(
+        PIECE_SHELL,
+        "[container-type:size] [container-name:search-piece] piece-band:flex-col piece-band:gap-3 piece-band:py-4 piece-tiny:flex-row piece-tiny:items-center piece-tiny:gap-2 piece-tiny:py-3",
+      )}
     >
       <PanelHeader
         title="Search"
+        className="piece-band:self-auto piece-tiny:self-center"
         menu={
           <>
             <DropdownMenuItem onSelect={() => search.openFinder()}>
@@ -66,15 +71,20 @@ export function SearchPiece() {
           </>
         }
       />
+      {/* A small square keeps the field as a round button. Under 10rem wide
+          there is no room for it beside the title, so it goes with the rest
+          of the content and More still opens the finder. */}
       <button
         type="button"
         data-slot="search-field"
         onClick={() => search.openFinder()}
-        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus"
+        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:w-full piece-band:flex-none piece-tiny:size-11 piece-tiny:flex-none piece-tiny:justify-center piece-tiny:p-0 [@container_piece_(max-height:8rem)_and_(min-width:10rem)]:flex!"
       >
         <SearchIcon aria-hidden className="size-5 shrink-0 text-text" />
-        <span className="min-w-0 flex-1 truncate">Search verses, hymns, media</span>
-        <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold">
+        <span className="min-w-0 flex-1 truncate piece-tiny:sr-only">
+          Search verses, hymns, media
+        </span>
+        <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold piece-tiny:hidden">
           {findKey}
         </kbd>
       </button>

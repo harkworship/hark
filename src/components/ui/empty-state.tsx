@@ -73,6 +73,9 @@ export function EmptyState({
         !side && (compact ? "gap-1.5 p-3 short:p-2" : "gap-2 p-4"),
         side && "p-3 short:p-2",
         besideWhenLow && "room-low:flex-row room-low:gap-4 room-low:text-left",
+        // A piece at strip height has one line: no object, the words and any
+        // action in a row.
+        "piece-strip:flex-row piece-strip:justify-start piece-strip:p-0 piece-strip:text-left",
         className,
       )}
     >
@@ -84,6 +87,10 @@ export function EmptyState({
           // Beside the words it takes their width, so a short room drops it
           // and the detail gets the whole line.
           side && "room-tight:hidden",
+          "piece-strip:hidden",
+          // A full empty state in a narrow or short piece drops it too, so the
+          // action stays in view.
+          !compact && !side && "piece-narrow:hidden [@container_piece_(max-height:16rem)]:hidden",
         )}
       />
       <div
@@ -91,19 +98,40 @@ export function EmptyState({
           "flex min-w-0 flex-col gap-1",
           !side && "items-center",
           besideWhenLow && "room-low:items-start",
+          "piece-strip:flex-row piece-strip:items-center piece-strip:gap-4",
         )}
       >
         <p
           className={cn(
-            "font-display leading-tight font-semibold text-text",
+            "font-display leading-tight font-semibold text-text piece-strip:shrink-0",
             compact ? "text-base" : "text-lg",
           )}
         >
           {title}
         </p>
-        <p className="max-w-72 text-compact leading-snug text-text-2 room-short:hidden">{detail}</p>
+        <p
+          className={cn(
+            "max-w-72 text-compact leading-snug text-text-2 piece-strip:max-w-none piece-strip:min-w-0 piece-strip:truncate room-short:hidden",
+            // A strip under 40rem wide, or a full empty state under 12rem tall
+            // (20rem when narrow, where the detail wraps to four lines), has no
+            // room for the detail, so it goes rather than push the action out.
+            "[@container_piece_(max-height:8rem)_and_(max-width:40rem)]:hidden",
+            !compact &&
+              !side &&
+              "[@container_piece_(max-height:12rem)]:hidden [@container_piece_(max-height:20rem)_and_(max-width:15rem)]:hidden",
+          )}
+        >
+          {detail}
+        </p>
         {children && (
-          <div className={cn("mt-2 flex flex-col gap-2", !side && "items-center")}>{children}</div>
+          <div
+            className={cn(
+              "mt-2 flex flex-col gap-2 piece-strip:mt-0 piece-strip:shrink-0",
+              !side && "items-center",
+            )}
+          >
+            {children}
+          </div>
         )}
       </div>
     </div>

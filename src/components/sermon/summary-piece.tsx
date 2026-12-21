@@ -328,9 +328,11 @@ export function SummaryPiece() {
     >
       <div
         data-part="body"
-        className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
+        className="flex h-full flex-col piece-tiny:justify-center piece-tiny:[&>:not(:first-child)]:hidden [@container(height<20rem)]:overflow-y-auto"
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
+        {/* Too narrow for the status beside the name, it goes under it. Narrow
+            and strip height, this line is all the piece keeps. */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 piece-tiny:border-b-0 [@container(height<20rem)]:py-2">
           <h2
             ref={heading}
             data-part="heading"
@@ -340,7 +342,7 @@ export function SummaryPiece() {
             Sermon summary
           </h2>
           <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
-          <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
+          <p className="flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2">
             {updating && <Loader />}
             <span className="truncate">
               <StatusText

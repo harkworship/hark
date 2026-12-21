@@ -79,6 +79,7 @@ export function PreviewPanel() {
               title="Nothing in Preview"
               detail="Add something to the schedule, or search for a verse."
               compact
+              className="piece-strip:hidden"
             />
           )}
         </Monitor>

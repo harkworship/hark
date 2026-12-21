@@ -623,13 +623,14 @@ function Half({
       data-side={side}
       aria-label={name}
       className={cn(
-        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+        // At strip height the list is one row, beside the name.
+        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-strip:flex-row piece-strip:items-center piece-strip:gap-4",
         enter && "split-animate-in motion-reduce:animate-none",
       )}
     >
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[45%] piece-tiny:max-w-none piece-tiny:flex-1"
       >
         <span
           aria-hidden
@@ -727,7 +728,8 @@ function SlidesMore() {
 function PartList({ side, view }: { side: Side; view: SideView }) {
   const listRef = useRef<HTMLUListElement>(null)
   const { at, parts } = view
-  // Keep the outlined row in view, with one row above it to read from. When a
+  // Keep the outlined row in view, with one row above it to read from when
+  // there is room for two (a strip has room for one). When a
   // row of this list has focus, focus follows the outline, so Enter shows the
   // part the arrows stepped to. A row reached with Tab passes its hold on
   // Space and Enter along, so Enter presses the new row and never Takes.
@@ -742,7 +744,7 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
     const top = row.offsetTop - list.offsetTop
     const above = top - row.offsetHeight
     if (above < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = Math.max(0, above)
+      list.scrollTop = Math.max(0, list.clientHeight < row.offsetHeight * 2 ? top : above)
     }
   }, [at, parts])
   const where = side === "preview" ? "in Preview" : "on screen"
@@ -750,14 +752,14 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-tiny:hidden">
       <ul
         ref={listRef}
         role="list"
         data-slot="slide-list"
         data-side={side}
         aria-label={side === "preview" ? "Parts in Preview" : "Parts on screen"}
-        className="flex min-h-0 shrink flex-col overflow-y-auto"
+        className="flex min-h-0 shrink flex-col overflow-y-auto piece-strip:max-h-7.5"
       >
         {parts.map((part, i) => (
           <PartRow
@@ -776,7 +778,10 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
         ))}
       </ul>
       {view.ending && (
-        <p data-slot="slide-ending" className="px-3 pt-1 text-sm leading-[1.3] text-text-3">
+        <p
+          data-slot="slide-ending"
+          className="px-3 pt-1 text-sm leading-[1.3] text-text-3 piece-strip:hidden"
+        >
           {view.ending}
         </p>
       )}
@@ -881,17 +886,23 @@ const PartRow = memo(function PartRow({
 /** The bar with nothing to list: a title and a line under it. */
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
-    <div data-slot="slides-alone" className="flex min-h-0 flex-1 items-start gap-4">
-      <EmptyObject name="slides" className="size-16" />
+    // A narrow piece drops the picture and lets the title wrap, so the words
+    // keep the room. Narrow and strip height, the title alone is left, and
+    // one side column wide it loses the dot and steps down a size.
+    <div data-slot="slides-alone" className="flex min-h-0 min-w-0 flex-1 items-start gap-4">
+      <EmptyObject name="slides" className="size-16 piece-strip:size-12 piece-narrow:hidden" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex h-8 shrink-0 items-center gap-2">
-          <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-dim" />
-          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text">
+        <div className="flex min-h-8 shrink-0 items-center gap-2 piece-narrow:items-start">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:hidden"
+          />
+          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:text-base">
             {title}
           </h3>
           <SlidesMore />
         </div>
-        <p className="text-sm leading-[1.4] text-text-3">{detail}</p>
+        <p className="text-sm leading-[1.4] text-text-3 piece-tiny:hidden">{detail}</p>
       </div>
     </div>
   )

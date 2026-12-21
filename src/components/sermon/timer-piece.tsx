@@ -103,9 +103,18 @@ function resetTimer() {
 }
 
 /**
+ * A timer button in a narrow piece: a circle with its name kept for screen
+ * readers. In the smallest square, one side column wide, the two circles stack
+ * smaller beside the count.
+ */
+const NARROW_CIRCLE =
+  "piece-narrow:size-8 piece-narrow:px-0! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
+
+/**
  * The Sermon timer piece: how long the sermon has run against the target the
  * operator sets. Amber as the target nears and once it passes, never red,
- * since red means on air.
+ * since red means on air. At strip height it lays out in one line, and a
+ * piece that is narrow as well keeps just the count and its buttons.
  */
 export function TimerPiece() {
   const clock = useSermonClock()
@@ -118,24 +127,26 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-tiny:gap-2"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-tiny:hidden">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text">Sermon timer</h2>
         <TargetPicker minutes={minutes} />
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      <div className="flex shrink-0 flex-wrap items-baseline gap-x-2">
         <span
           data-part="digits"
-          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl"
+          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl"
         >
           0:00
         </span>
-        <span className="text-sm text-text-3">of {clockText(minutes * 60_000)}</span>
+        <span className="text-sm text-text-3 piece-tiny:hidden">
+          of {clockText(minutes * 60_000)}
+        </span>
       </div>
 
-      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset">
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 piece-tiny:hidden">
         {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
             property, which multiplies with the transform the paint sets. */}
         <div
@@ -146,26 +157,45 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate piece-tiny:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 
-      <div className="mt-auto flex flex-wrap gap-2">
+      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:flex-col [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:gap-1">
         {running ? (
-          <Button data-part="run" variant="secondary" size="sm" onClick={sermonTimer.pause}>
+          <Button
+            data-part="run"
+            variant="secondary"
+            size="sm"
+            title="Pause"
+            className={NARROW_CIRCLE}
+            onClick={sermonTimer.pause}
+          >
             <PauseIcon />
-            Pause
+            <span className="piece-narrow:sr-only">Pause</span>
           </Button>
         ) : (
-          <Button data-part="run" size="sm" onClick={sermonTimer.start}>
+          <Button
+            data-part="run"
+            size="sm"
+            title={fresh ? "Start" : "Resume"}
+            className={NARROW_CIRCLE}
+            onClick={sermonTimer.start}
+          >
             <PlayIcon />
-            {fresh ? "Start" : "Resume"}
+            <span className="piece-narrow:sr-only">{fresh ? "Start" : "Resume"}</span>
           </Button>
         )}
         {!fresh && (
-          <Button variant="outline" size="sm" onClick={resetTimer}>
+          <Button
+            variant="outline"
+            size="sm"
+            title="Reset"
+            className={NARROW_CIRCLE}
+            onClick={resetTimer}
+          >
             <RotateCcwIcon />
-            Reset
+            <span className="piece-narrow:sr-only">Reset</span>
           </Button>
         )}
       </div>

@@ -68,7 +68,10 @@ const STATUS: Record<State, string> = {
 /**
  * Live captions (Figma "Live captions"): one line of what Hark hears right
  * now, with verse references in Glacier. It has no header. When the line is
- * too long the start is cut, so the newest words stay in view.
+ * too long the start is cut, so the newest words stay in view. A piece taller
+ * than the strip puts the status over the words, which wrap and fill it from
+ * the bottom up, so again the newest words stay in view. A narrow strip stacks
+ * the status over one line.
  */
 export function CaptionsPiece() {
   const heardAt = useHeardAt()
@@ -88,7 +91,11 @@ export function CaptionsPiece() {
     <div
       data-slot="captions-piece"
       data-state={state}
-      className={cn(PIECE_SHELL, "flex-row items-center gap-4 px-6 py-0")}
+      className={cn(
+        PIECE_SHELL,
+        "gap-1 px-6 piece-strip:items-center piece-strip:py-0",
+        "piece-narrow:flex-col piece-narrow:items-stretch piece-narrow:justify-center piece-narrow:gap-0.5 piece-narrow:px-4",
+      )}
     >
       <span
         data-part="status"
@@ -99,30 +106,34 @@ export function CaptionsPiece() {
       >
         {STATUS[state]}
       </span>
-      {/* Right to left only for the overflow, so the ellipsis lands at the
-          start and the end of the line shows. The words inside stay left to
-          right, and a short line still sits at the left. */}
-      <p
-        data-part="caption"
-        dir="rtl"
-        className={cn(
-          "min-w-0 flex-1 overflow-hidden text-left text-base leading-normal tracking-normal text-ellipsis whitespace-nowrap",
-          quiet ? "text-text-2" : "text-text",
-        )}
-      >
-        <span dir="ltr">
-          {quiet ??
-            splitVerseRefs(words).map((part, i) =>
-              part.ref ? (
-                <span key={i} data-ref className="text-hear">
-                  {part.text}
-                </span>
-              ) : (
-                part.text
-              ),
-            )}
-        </span>
-      </p>
+      {/* Taller than the strip, the words wrap and sit at the foot, and the
+          oldest lines go off the top. On the strip's one line it runs right
+          to left only for the overflow, so the ellipsis lands at the start and
+          the end of the line shows. The words inside stay left to right, and
+          a short line still sits at the left. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end overflow-hidden piece-strip:justify-center">
+        <p
+          data-part="caption"
+          dir="rtl"
+          className={cn(
+            "text-left text-base leading-normal tracking-normal piece-strip:overflow-hidden piece-strip:text-ellipsis piece-strip:whitespace-nowrap",
+            quiet ? "text-text-2" : "text-text",
+          )}
+        >
+          <span dir="ltr">
+            {quiet ??
+              splitVerseRefs(words).map((part, i) =>
+                part.ref ? (
+                  <span key={i} data-ref className="text-hear">
+                    {part.text}
+                  </span>
+                ) : (
+                  part.text
+                ),
+              )}
+          </span>
+        </p>
+      </div>
     </div>
   )
 }

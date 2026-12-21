@@ -115,9 +115,13 @@ export function TranscriptPanel() {
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
-    <div data-slot="transcript-panel" className={PIECE_SHELL}>
+    <div
+      data-slot="transcript-panel"
+      className={cn(PIECE_SHELL, "piece-band:piece-tiny:flex-col piece-band:piece-tiny:gap-1")}
+    >
       <PanelHeader
         title="Transcript"
+        className="piece-band:piece-tiny:self-auto"
         menu={
           <>
             {listening || stopFailed ? (
@@ -139,10 +143,12 @@ export function TranscriptPanel() {
         }
       />
 
-      {/* The room the empty state fits its detail to. */}
+      {/* The room the empty state fits its detail to. Narrow at the taller strip
+          height, as on the Main desk in a small window, the words go under the
+          header rather than leave the piece. */}
       <div
         ref={followTranscript}
-        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room]"
+        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] piece-band:piece-tiny:block!"
       >
         <div
           className={cn(

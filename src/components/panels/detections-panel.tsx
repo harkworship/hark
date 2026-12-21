@@ -152,7 +152,7 @@ function HeardRow({
         aria-label={reference}
         aria-description={`${how}. Shift F10 opens its menu.`}
         tabIndex={0}
-        className="flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus"
+        className="flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:justify-center piece-strip:py-1.5"
         onDoubleClick={onShow}
       >
         <div className="flex h-10 items-center gap-2">
@@ -167,21 +167,27 @@ function HeardRow({
           ) : state === "shown" ? (
             <Badge variant="outline">Shown</Badge>
           ) : (
-            <Button variant="secondary" onClick={onShow} aria-label={`Show ${reference}`}>
+            // In a narrow piece Show becomes a circle, so the reference keeps the room.
+            <Button
+              variant="secondary"
+              className="piece-narrow:size-10 piece-narrow:px-0!"
+              onClick={onShow}
+              aria-label={`Show ${reference}`}
+            >
               <ArrowUpRightIcon />
-              Show
+              <span className="piece-narrow:sr-only">Show</span>
             </Button>
           )}
         </div>
         {text && (
-          <p className="line-clamp-3 text-base leading-[1.45] tracking-[-0.005em] text-text-2">
+          <p className="line-clamp-3 text-base leading-[1.45] tracking-[-0.005em] text-text-2 piece-strip:hidden">
             {text}
           </p>
         )}
         <p
           data-part="meta"
           className={cn(
-            "text-sm leading-[1.4] tracking-[-0.005em]",
+            "text-sm leading-[1.4] tracking-[-0.005em] piece-strip:hidden",
             justNow || (newest && when === null) ? "text-hear" : "text-text-2",
           )}
         >
@@ -366,9 +372,13 @@ export function DetectionsPanel() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex min-h-full flex-col gap-2">
+      {/* At strip height the cards run sideways and show only the reference and Show. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        <div
+          ref={listRef}
+          className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"
+        >
+          <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
             {entries.length === 0 && (
               <EmptyState
                 object="found"
@@ -387,7 +397,10 @@ export function DetectionsPanel() {
         </div>
 
         {below > 0 && (
-          <div data-part="footer" className="flex h-10 shrink-0 items-center gap-2 pl-3">
+          <div
+            data-part="footer"
+            className="flex h-10 shrink-0 items-center gap-2 pl-3 piece-strip:hidden"
+          >
             <span className="min-w-0 flex-1 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
               {below} earlier · scroll for more
             </span>

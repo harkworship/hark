@@ -35,12 +35,17 @@ function PanelHeader({
   return (
     <div
       data-slot="panel-header"
-      className={cn("@container/panel-header flex min-h-8 shrink-0 items-center gap-2", className)}
+      className={cn(
+        // One side column wide, the title gives way to More rather than push
+        // it out of the piece.
+        "@container/panel-header flex min-h-8 shrink-0 items-center gap-2 piece-strip:[container-type:normal] piece-strip:self-center piece-narrow:min-w-0 piece-narrow:shrink",
+        className,
+      )}
       {...props}
     >
-      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text">
+      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text piece-narrow:min-w-0 piece-narrow:shrink">
         {icon}
-        {title}
+        <span className="piece-narrow:truncate">{title}</span>
       </span>
       {children && <div className="flex min-w-0 items-center justify-end gap-1">{children}</div>}
       {menu && <PieceMore title={title}>{menu}</PieceMore>}
