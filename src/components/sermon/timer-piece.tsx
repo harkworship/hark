@@ -132,11 +132,13 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:gap-1 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:px-2"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(11rem<height<=16rem)]:gap-2 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:gap-1 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:px-2"
     >
-      {/* A short strip under 20rem wide has no room for the target beside the count. */}
+      {/* A short strip under 20rem wide has no room for the target beside the
+          count. A box under 16rem tall drops what the count and bar already
+          say, the title when narrow and the standing line, so Start stays in view. */}
       <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:6.5rem)_and_(max-width:20rem)]:hidden">
-        <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:11rem)_and_(max-width:52rem)]:hidden">
+        <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:11rem)_and_(max-width:52rem)]:hidden [@container_piece_(max-height:16rem)_and_(max-width:16rem)]:hidden">
           Sermon timer
         </h2>
         <TargetPicker minutes={minutes} />
@@ -165,7 +167,7 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(max-height:11rem)_and_(max-width:44rem)]:hidden"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(11rem<height<=16rem)]:hidden [@container_piece_(max-height:11rem)_and_(max-width:44rem)]:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 

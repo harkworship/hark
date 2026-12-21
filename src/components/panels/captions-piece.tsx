@@ -94,7 +94,8 @@ export function CaptionsPiece() {
       className={cn(
         PIECE_SHELL,
         "gap-1 px-6 piece-strip:items-center piece-strip:py-0",
-        "piece-narrow:flex-col piece-narrow:items-stretch piece-narrow:justify-center piece-narrow:gap-0.5 piece-narrow:px-4",
+        // Under 19rem the words get no room beside the status, so it goes on top.
+        "[@container_piece_(max-width:19rem)]:flex-col [@container_piece_(max-width:19rem)]:items-stretch [@container_piece_(max-width:19rem)]:justify-center [@container_piece_(max-width:19rem)]:gap-0.5 [@container_piece_(max-width:19rem)]:px-4",
       )}
     >
       <span
@@ -110,14 +111,17 @@ export function CaptionsPiece() {
           oldest lines go off the top. On the strip's one line it runs right
           to left only for the overflow, so the ellipsis lands at the start and
           the end of the line shows. The words inside stay left to right, and
-          a short line still sits at the left. */}
+          a short line still sits at the left. A quiet note is not a running
+          line, so it reads from its start and wraps onto a second line. */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end overflow-hidden piece-strip:justify-center">
         <p
           data-part="caption"
-          dir="rtl"
+          dir={quiet ? "ltr" : "rtl"}
           className={cn(
-            "text-left text-base leading-normal tracking-normal piece-strip:overflow-hidden piece-strip:text-ellipsis piece-strip:whitespace-nowrap",
-            quiet ? "text-text-2" : "text-text",
+            "text-left text-base leading-normal tracking-normal",
+            quiet
+              ? "text-text-2 piece-strip:line-clamp-2 [@container_piece_(max-width:19rem)]:text-sm [@container_piece_(max-width:19rem)]:leading-tight"
+              : "text-text piece-strip:overflow-hidden piece-strip:text-ellipsis piece-strip:whitespace-nowrap",
           )}
         >
           <span dir="ltr">

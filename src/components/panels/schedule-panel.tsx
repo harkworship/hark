@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { PanelHeader } from "@/components/ui/panel-header"
+import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
@@ -339,6 +339,9 @@ export function SchedulePanel() {
     <div data-slot="schedule-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
       <PanelHeader
         title="Schedule"
+        // With items, a short slim strip gives the title's width to them. Empty,
+        // the title stays beside the plus so the piece still says what it is.
+        className={items.length > 0 ? TITLE_GIVES_WAY : undefined}
         menu={
           <>
             <DropdownMenuItem onSelect={() => search.openFinder()}>
@@ -376,9 +379,15 @@ export function SchedulePanel() {
               title="Nothing planned yet"
               detail="Add scripture, songs and slides in the order you will use them."
             >
-              <Button onClick={() => search.openFinder()}>
+              {/* Beside the header in a strip under 19rem wide, only the plus fits. */}
+              <Button
+                onClick={() => search.openFinder()}
+                className="[@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:aspect-square [@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:px-0"
+              >
                 <PlusIcon />
-                Add item
+                <span className="[@container_piece_(max-height:6.5rem)_and_(max-width:19rem)]:sr-only">
+                  Add item
+                </span>
               </Button>
             </EmptyState>
           )}

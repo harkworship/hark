@@ -900,10 +900,15 @@ const PartRow = memo(function PartRow({
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
     // A narrow piece drops the picture and lets the title wrap, so the words
-    // keep the room. Narrow and strip height, the title alone is left. One
-    // side column wide, it loses the dot and steps down a size.
+    // keep the room. A strip 24rem wide or less drops the picture too. Narrow
+    // and strip height, the title alone is left. One side column wide, it
+    // loses the dot and steps down a size. The detail needs a band's height,
+    // and there it keeps to two lines.
     <div data-slot="slides-alone" className="flex min-h-0 min-w-0 flex-1 items-start gap-4">
-      <EmptyObject name="slides" className="size-16 piece-strip:size-12 piece-narrow:hidden" />
+      <EmptyObject
+        name="slides"
+        className="size-16 piece-strip:size-12 piece-narrow:hidden piece-slim:hidden"
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex min-h-8 shrink-0 items-center gap-2 piece-narrow:items-start">
           <span
@@ -915,7 +920,9 @@ function Alone({ title, detail }: { title: string; detail: string }) {
           </h3>
           <SlidesMore />
         </div>
-        <p className="text-sm leading-[1.4] text-text-3 piece-tiny:hidden">{detail}</p>
+        <p className="text-sm leading-[1.4] text-text-3 piece-band:line-clamp-2 piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:6.5rem)]:hidden">
+          {detail}
+        </p>
       </div>
     </div>
   )

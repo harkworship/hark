@@ -109,8 +109,9 @@ export function EmptyState({
         <p
           className={cn(
             "font-display leading-tight font-semibold text-text piece-strip:min-w-0 piece-strip:truncate",
-            // A strip one side column wide keeps the action and drops the title.
-            children && "[@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden",
+            // A strip under 26rem wide keeps the action and drops the title,
+            // which would only fit a letter or two beside it.
+            children && "[@container_piece_(max-height:11rem)_and_(max-width:26rem)]:hidden",
             compact ? "text-base" : "text-lg",
           )}
         >

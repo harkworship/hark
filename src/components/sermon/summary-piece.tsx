@@ -323,6 +323,17 @@ export function SummaryPiece() {
     }
   }
 
+  // With nothing in it and Sermon off, the footer holds only disabled buttons,
+  // so a short card drops it, and one under 5rem tall is a single row: the name
+  // and Turn on Sermon side by side.
+  const lone =
+    !sermon.enabled &&
+    count === 0 &&
+    !gone &&
+    earlier.length === 0 &&
+    dropped === 0 &&
+    sermon.status !== "error"
+
   // The card is a size container. When it is short, as it can be at the
   // smallest desk size, the whole card scrolls, so no point and no action is
   // cut off. Taller, only the points scroll, between a fixed header and footer.
@@ -333,12 +344,21 @@ export function SummaryPiece() {
     >
       <div
         data-part="body"
-        className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
+        className={cn(
+          "flex h-full flex-col [@container(height<20rem)]:overflow-y-auto",
+          lone && "[@container(height<5rem)]:flex-row [@container(height<5rem)]:items-center",
+        )}
       >
         {/* Too narrow for the status beside the name, it goes under it. The
             smallest square drops it so the button under it stays in view,
             unless it says why the summary stopped. */}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2",
+            lone &&
+              "[@container(height<5rem)]:min-w-0 [@container(height<5rem)]:flex-1 [@container(height<5rem)]:flex-nowrap [@container(height<5rem)]:border-b-0",
+          )}
+        >
           <h2
             ref={heading}
             data-part="heading"
@@ -354,6 +374,7 @@ export function SummaryPiece() {
               // As StatusText reads: a problem shows only while Sermon is on.
               !(sermon.enabled && !updating && (signedOut || sermon.capped)) &&
                 "[@container_piece_(max-height:5.5rem)_and_(max-width:15rem)]:hidden",
+              lone && "[@container(height<5rem)_and_(width<22rem)]:hidden",
             )}
           >
             {updating && <Loader />}
@@ -368,7 +389,12 @@ export function SummaryPiece() {
               />
             </span>
           </p>
-          <p className="hidden shrink-0 text-xs text-text-3 @[36rem]:block">
+          <p
+            className={cn(
+              "hidden shrink-0 text-xs text-text-3 @[36rem]:block",
+              lone && "[@container(height<5rem)]:hidden",
+            )}
+          >
             Rewrites at most once a minute as new words come in.
           </p>
         </div>
@@ -431,7 +457,10 @@ export function SummaryPiece() {
         <div
           ref={list}
           data-part="points"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 piece-tiny:py-1! [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-4 py-3 piece-tiny:py-1! [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2",
+            lone && "[@container(height<5rem)]:py-0! [@container(height<5rem)]:pl-0",
+          )}
         >
           {!sermon.enabled && count === 0 && !gone ? (
             <div className="flex h-full flex-col items-start justify-center gap-3">
@@ -444,10 +473,12 @@ export function SummaryPiece() {
               <Button
                 size="sm"
                 onClick={turnOn}
-                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0!"
+                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0! [@container(height<5rem)_and_(width<22rem)]:size-8 [@container(height<5rem)_and_(width<22rem)]:p-0!"
               >
                 <SparklesIcon />
-                <span className="piece-tiny:sr-only">Turn on Sermon</span>
+                <span className="piece-tiny:sr-only [@container(height<5rem)_and_(width<22rem)]:sr-only">
+                  Turn on Sermon
+                </span>
               </Button>
             </div>
           ) : count === 0 && !gone ? (
@@ -570,7 +601,12 @@ export function SummaryPiece() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<20rem)]:py-2",
+            lone && "[@container(height<20rem)]:hidden",
+          )}
+        >
           <p data-part="hint" className="mr-auto text-sm text-text-2">
             {count === 0
               ? "No points yet. Add to schedule works once the first points are in."

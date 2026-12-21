@@ -366,7 +366,15 @@ export function DetectionsPanel() {
   const { listRef, below, seeMore } = useRowsBelow()
 
   return (
-    <div data-slot="detections-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN, "h-full")}>
+    // A strip under 4.5rem tall trims its padding so a card's 44px row fits.
+    <div
+      data-slot="detections-panel"
+      className={cn(
+        PIECE_SHELL,
+        BAND_SLIM_COLUMN,
+        "h-full [@container_piece_(max-height:4.5rem)]:py-1.5",
+      )}
+    >
       <PanelHeader
         title="Heard today"
         className={TITLE_GIVES_WAY}
