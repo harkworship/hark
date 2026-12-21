@@ -108,13 +108,22 @@ pub fn after_lead_in(text: &str) -> Option<&str> {
     let words: Vec<(usize, &str)> = word_spans(text).collect();
     // From the last lead-in back, so one inside the quote itself ("which told
     // me all things that ever I did") that leaves too little falls back.
-    (0..words.len()).rev().filter(|&i| is_reporting(words[i].1)).find_map(|i| {
+    // A reporting word after "his", "the" or "a" is a noun: "keeping his
+    // promise, as some".
+    let verb = |i: usize| is_reporting(words[i].1) && (i == 0 || !DETERMINERS.contains(&bare(words[i - 1].1).as_str()));
+    (0..words.len()).rev().filter(|&i| verb(i)).find_map(|i| {
         let at = lead_in_end(&words, i)?;
         let rest = text[at..].trim_start_matches(|c: char| c.is_whitespace() || ",:;".contains(c));
         let rest = drop_address(rest);
         (hark_bible::significant_word_count(rest) >= 2).then_some(rest)
     })
 }
+
+/// Words that put a noun next: "his promise", "the answer", "a call".
+const DETERMINERS: &[&str] = &[
+    "a", "an", "the", "his", "her", "my", "your", "our", "their", "its", "this", "that", "these",
+    "those", "every", "no", "whose", "thy", "thine",
+];
 
 /// Who a verb is said to. Only after one of these does a capital start the
 /// quote, so "speak to Peter about it" stays whole.
@@ -446,6 +455,7 @@ mod tests {
             ("When the stones flew, Stephen cried out, Lord, lay not this sin to their charge.", "Lord, lay not this sin to their charge."),
             ("She begged him: have mercy on me, O Lord.", "have mercy on me, O Lord."),
             ("The woman ran into the town calling, Come, see a man, which told me all things that ever I did.", "Come, see a man, which told me all things that ever I did."),
+            ("A missionary taught me that the Lord is not slow in keeping his promise, as some count slowness.", "the Lord is not slow in keeping his promise, as some count slowness."),
         ];
         for (input, want) in cases {
             assert_eq!(after_lead_in(input), Some(want), "{input}");

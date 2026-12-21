@@ -320,7 +320,8 @@ pub fn settle_near_tie(out: &mut [Detection], said: &str, verse_text: impl Fn(&V
     let Some((i, best)) = near.into_iter().map(|i| (i, order(&out[i]))).max_by(|a, b| a.1.total_cmp(&b.1)) else {
         return;
     };
-    if best < top_order + ORDER_LEAD {
+    // The small slack lets six words of ten pass four of ten exactly.
+    if best + 1e-9 < top_order + ORDER_LEAD {
         return;
     }
     let cap = DEFAULT_AUTO_QUEUE_THRESHOLD - 0.01;
@@ -716,6 +717,21 @@ mod tests {
         out[1].confidence = 0.60;
         settle_near_tie(&mut out, said, text);
         assert_eq!(out[0].verse_ref.verse_start, 11);
+
+        // Six words of ten in order against four is exactly the lead.
+        let said = "one two three four five six seven eight nine ten";
+        let text = |r: &VerseRef| {
+            Some(match r.verse_start {
+                1 => "one two three four".to_string(),
+                2 => "one two three four five six".to_string(),
+                _ => return None,
+            })
+        };
+        let mut out = vec![vector_detection(19, 1, 1, 0.7), vector_detection(19, 1, 2, 0.7)];
+        out[0].confidence = 0.70;
+        out[1].confidence = 0.68;
+        settle_near_tie(&mut out, said, text);
+        assert_eq!(out[0].verse_ref.verse_start, 2);
     }
 
     #[test]
