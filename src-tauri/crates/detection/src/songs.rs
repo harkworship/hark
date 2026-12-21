@@ -19,6 +19,7 @@ use crate::direct::parser::{
 use crate::direct::detector::{first_sentence, last_sentence, points_back};
 use crate::hymnal_names::{hymnal_named, HymnalName};
 
+mod codes;
 mod known_titles;
 pub use known_titles::TitleIndex;
 
@@ -33,6 +34,9 @@ pub enum SongQuery {
     HymnCard { number: i32, snippet: String },
     /// A candidate song title spoken after a singing cue.
     Title(TitleCandidate),
+    /// A song in the Twi supplement called by its code, as "N31" or "NG3". The app finds the
+    /// song whose title starts with the code. Unless `sure`, it shows as a card.
+    HymnCode { code: String, snippet: String, sure: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -408,6 +412,8 @@ pub struct SongSpotter {
     titles: Option<Arc<TitleIndex>>,
     /// The fragment before, whose music talk counts for a title in this one.
     last_text: String,
+    /// When a fragment named the Nkekaho with no number, so a number opening the next is a code.
+    supplement_at: Option<Instant>,
 }
 
 impl SongSpotter {
@@ -423,6 +429,7 @@ impl SongSpotter {
             led_in: None,
             titles: None,
             last_text: String::new(),
+            supplement_at: None,
         }
     }
 
@@ -487,6 +494,10 @@ impl SongSpotter {
                 self.releasable = false;
             }
         }
+        let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
+        if !filler {
+            found = self.hear_code(found, &text, waited.as_deref(), now);
+        }
         self.last_text.clear();
         self.last_text.push_str(&text);
         let numbered = found.iter().any(|query| said(query).is_some());
@@ -494,12 +505,50 @@ impl SongSpotter {
             .hymnal_for(&found, &text)
             .or_else(|| waited.filter(|_| numbered).and_then(|line| hymnal_named(&line)));
         // A lead-in lasts one fragment. A pause word between keeps it.
-        let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
         if leads_in(&text) {
             self.led_in = Some(now);
         } else if !filler {
             self.led_in = None;
         }
+        found
+    }
+
+    /// Reads a Nkekaho code in `text` and puts it in `found` in place of the hymn number or
+    /// title the other passes read from the same words. Most fragments hold no code shape,
+    /// so this costs one byte scan.
+    fn hear_code(&mut self, mut found: Vec<SongQuery>, text: &str, waited: Option<&str>, now: Instant) -> Vec<SongQuery> {
+        let armed = self.supplement_at.take().is_some_and(|at| now.duration_since(at) < PENDING_HYMN_TTL);
+        if !armed && !codes::might_hold(text) {
+            return found;
+        }
+        let before = waited.unwrap_or(&self.last_text);
+        let Some(heard) = codes::heard_code(text, before, armed) else {
+            // "Let us sing from the Nkekaho." The number comes next, and the supplement is no title.
+            if codes::names_supplement(text) {
+                self.supplement_at = Some(now);
+                found.retain(|query| !matches!(query, SongQuery::Title(title) if codes::is_supplement(&title.text)));
+            }
+            return found;
+        };
+        let words = &text[heard.said.clone()];
+        found.retain(|query| match query {
+            SongQuery::HymnNumber { number, .. } | SongQuery::HymnCard { number, .. } => *number != heard.number,
+            SongQuery::Title(title) => !title.text.contains(words) && !codes::is_supplement(&title.text),
+            SongQuery::HymnCode { .. } => true,
+        });
+        // A hymn word waiting for its number, or the same number held, is answered by the code.
+        let answered = match self.pending.as_ref().map(|state| state.kind) {
+            Some(PendingKind::Number { .. }) => true,
+            Some(PendingKind::Open(number) | PendingKind::Fixing(number) | PendingKind::Held(number)) => {
+                number == heard.number
+            }
+            _ => false,
+        };
+        if answered {
+            self.pending = None;
+            self.releasable = false;
+        }
+        found.push(SongQuery::HymnCode { code: heard.name, snippet: snippet_window(text), sure: heard.sure });
         found
     }
 
@@ -2678,7 +2727,7 @@ fn opens_with_bare_number(tokens: &[Token<'_>]) -> bool {
 fn said(query: &SongQuery) -> Option<i32> {
     match query {
         SongQuery::HymnNumber { number, .. } | SongQuery::HymnCard { number, .. } => Some(*number),
-        SongQuery::Title(_) => None,
+        SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
     }
 }
 
@@ -2705,6 +2754,7 @@ fn into_card(query: SongQuery) -> SongQuery {
     match query {
         SongQuery::HymnNumber { number, snippet } => SongQuery::HymnCard { number, snippet },
         SongQuery::Title(title) => SongQuery::Title(TitleCandidate { cued: false, ..title }),
+        SongQuery::HymnCode { code, snippet, .. } => SongQuery::HymnCode { code, snippet, sure: false },
         card @ SongQuery::HymnCard { .. } => card,
     }
 }
@@ -4709,7 +4759,7 @@ mod tests {
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some((*number, true)),
                 SongQuery::HymnCard { number, .. } => Some((*number, false)),
-                SongQuery::Title(_) => None,
+                SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -4923,7 +4973,7 @@ mod tests {
     fn title(text: &str) -> Option<String> {
         spot(text).into_iter().find_map(|query| match query {
             SongQuery::Title(title) => Some(title.text),
-            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
         })
     }
 
@@ -5289,7 +5339,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::Title(title) => Some(title.text),
-                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -5322,7 +5372,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::Title(title) => Some((title.text, title.cued)),
-                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -5647,7 +5697,7 @@ mod tests {
             .into_iter()
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some(number),
-                SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -5655,7 +5705,7 @@ mod tests {
     fn cued_title(text: &str) -> Option<(String, bool)> {
         spot(text).into_iter().find_map(|query| match query {
             SongQuery::Title(title) => Some((title.text, title.cued)),
-            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
         })
     }
 
@@ -5798,7 +5848,7 @@ mod tests {
                 .flat_map(|text| spotter.spot(text))
                 .filter_map(|query| match query {
                     SongQuery::HymnNumber { number, .. } => Some(number),
-                    SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                    SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -5833,6 +5883,7 @@ mod tests {
                     SongQuery::HymnCard { number, .. } => format!("card hymn {number}"),
                     SongQuery::Title(t) if t.cued => format!("title {}", t.text),
                     SongQuery::Title(t) => format!("card {}", t.text),
+                    SongQuery::HymnCode { code, .. } => format!("code {code}"),
                 });
             }
         }
@@ -6924,7 +6975,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some(number),
-                SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -7027,7 +7078,7 @@ mod tests {
                 match query {
                     SongQuery::HymnNumber { number, .. } => queued.push(number),
                     SongQuery::HymnCard { number, .. } => cards.push(number),
-                    SongQuery::Title(_) => {}
+                    SongQuery::Title(_) | SongQuery::HymnCode { .. } => {}
                 }
             }
         }
@@ -7569,6 +7620,7 @@ mod tests {
                     SongQuery::HymnCard { number, .. } => format!("card hymn {number}"),
                     SongQuery::Title(t) if t.cued => format!("title {}", t.text),
                     SongQuery::Title(t) => format!("card {}", t.text),
+                    SongQuery::HymnCode { code, .. } => format!("code {code}"),
                 });
             }
         }
@@ -8250,7 +8302,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::Title(title) => Some((title.text, title.cued, title.whole)),
-                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }

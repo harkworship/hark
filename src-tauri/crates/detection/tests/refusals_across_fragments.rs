@@ -35,6 +35,7 @@ fn outcome_after(fragments: &str, gap: u64) -> Outcome {
                 SongQuery::HymnNumber { .. } => true,
                 SongQuery::HymnCard { .. } => false,
                 SongQuery::Title(title) => title.cued,
+                SongQuery::HymnCode { sure, .. } => sure,
             };
             (auto, any) = (auto | queued, true);
         }

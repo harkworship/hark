@@ -42,6 +42,7 @@ fn play(steps: &[(&str, u64)]) -> Seen {
                 SongQuery::HymnNumber { number, .. } => (true, format!("hymn {number}")),
                 SongQuery::HymnCard { number, .. } => (false, format!("hymn {number}")),
                 SongQuery::Title(title) => (title.cued, format!("title {}", title.text)),
+                SongQuery::HymnCode { code, sure, .. } => (sure, format!("code {code}")),
             };
             if queued { seen.autos.push(said) } else { seen.cards.push(said) }
         }
