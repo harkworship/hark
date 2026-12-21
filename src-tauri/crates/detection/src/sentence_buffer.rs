@@ -67,6 +67,11 @@ impl SentenceBuffer {
         Some(self.flush())
     }
 
+    /// The words since the last flush, so early quote cards can look at them.
+    pub fn pending(&self) -> &str {
+        &self.buffer
+    }
+
     pub fn has_content(&self) -> bool {
         !self.buffer.is_empty()
     }
@@ -101,6 +106,17 @@ mod tests {
         buf.append("loved the");
         let result = buf.append("world.");
         assert_eq!(result.unwrap(), "God so loved the world.");
+    }
+
+    #[test]
+    fn pending_holds_the_words_not_yet_flushed() {
+        let mut buf = SentenceBuffer::new();
+        assert_eq!(buf.pending(), "");
+        buf.append("draw nigh to God");
+        buf.append("and he will");
+        assert_eq!(buf.pending(), "draw nigh to God and he will");
+        buf.append("draw nigh to you.");
+        assert_eq!(buf.pending(), "");
     }
 
     #[test]
