@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn a_search_reports_the_tenth_best_verse_as_the_crowd() {
         let results = (0..12)
-            .map(|i| SearchResult { verse_id: 2000 + i, similarity: 0.80 - 0.02 * i as f64 })
+            .map(|i: i32| SearchResult { verse_id: 2000 + i64::from(i), similarity: 0.80 - 0.02 * f64::from(i) })
             .collect();
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
         let hits = detector.search("let not your heart be troubled, believe in God");
