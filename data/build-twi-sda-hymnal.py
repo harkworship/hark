@@ -27,6 +27,10 @@ Hymnal in hark.db.
 The source was typed with stand-in characters. What this script repairs:
 
 - Greek ε and έ are the Akan ɛ, and Greek Ͻ is a capital Ɔ.
+- Twi has no c or v, so in the words a c is a misread e ("bac") and a v a
+  misread y ("nhvira"). A capital C starting a word before a consonant
+  ("Cbɔɔ", "n'Csɛe") is a misread Ɔ. The section mark "C." stays, and titles
+  keep both letters because the Nkekaho titles are English.
 - ´ and curly quotes are apostrophes; escaped \\" are plain quotes.
 - ~ joins two words sung on one note. It becomes a space.
 - č stands for either e or ɛ. Each word is settled by looking it up in the
@@ -43,8 +47,8 @@ The source was typed with stand-in characters. What this script repairs:
 Lines follow download-twi-hymnal.ts, the old scraper for the same hymnal: a
 verse is split after . ! ? ; : and a line over 150 characters is broken at the
 comma nearest its middle. The build fails on anything Hark would show wrong: an
-empty section, a line over 175 characters, a leaked verse number, HTML, or any
-stand-in character left over.
+empty section, a line over 175 characters, a leaked verse number, HTML, a c or
+v in the words, or any stand-in character left over.
 
 ā ō ų ė and the grave and acute accents are singing marks on real letters, and
 stay. Hyphens inside words (N-kyerɛ) are kept as typed.
@@ -101,6 +105,9 @@ SWAP = str.maketrans({"ε": "ɔ", "ɛ": "ɔ", "ɔ": "ɛ", "Ɛ": "Ɔ", "Ɔ": "Ɛ"
 
 # Anything left of these means a stand-in character got through.
 LEFTOVER = re.compile(r"[Ͱ-Ͽ֐-׿─-╿č~\\*<>´‘’“”]")
+# A capital C read for Ɔ: it starts a word and a consonant follows. C before h,
+# r or l is left, as English would have it.
+MISREAD_O = re.compile(r"(?<![^\W\d_])C(?=[bdfgkmnpstwy])")
 HTML_ENTITY = re.compile(r"&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);")
 LEAKED_VERSE_NUMBER = re.compile(r"^\s*\d+\.")
 
@@ -128,6 +135,17 @@ def fix_chars(s, tally):
             tally[f"{bad} to {good!r}"] += s.count(bad)
             s = s.replace(bad, good)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def fix_letters(text, tally):
+    """Letters Twi doesn't have, read for ones it does. Words only, not titles."""
+    for bad, good in (("c", "e"), ("v", "y")):
+        if bad in text:
+            tally[f"{bad} to {good!r}"] += text.count(bad)
+            text = text.replace(bad, good)
+    text, n = MISREAD_O.subn("Ɔ", text)
+    tally["C to 'Ɔ'"] += n
+    return text
 
 
 def key(word):
@@ -362,6 +380,8 @@ def gate(songs):
                     bad.append(f"{where}: HTML: {l}")
                 if LEFTOVER.search(l):
                     bad.append(f"{where}: stand-in character: {l}")
+                if re.search(r"[cv]", l):
+                    bad.append(f"{where}: c or v in the words: {l}")
     if bad:
         print("\n".join(bad[:60]), file=sys.stderr)
         raise SystemExit(f"quality gate failed: {len(bad)} problems")
@@ -419,15 +439,18 @@ def build(source):
         text = settle_text(text, lexicon, CARON, caron_fallback, caron_log)
         return normalize_akan(text)
 
+    def words(text, song_id):
+        return fix_letters(repair(text, song_id), tally)
+
     songs = []
     for c in cleaned:
         sections = []
         for i, v in enumerate(c["verses"], 1):
-            sections.append({"kind": "verse", "label": f"Verse {i}", "text": repair(v, c["id"])})
+            sections.append({"kind": "verse", "label": f"Verse {i}", "text": words(v, c["id"])})
             if i == 1 and c["chorus"]:
-                sections.append({"kind": "refrain", "label": "Refrain", "text": repair(c["chorus"], c["id"])})
+                sections.append({"kind": "refrain", "label": "Refrain", "text": words(c["chorus"], c["id"])})
         if not c["verses"]:
-            sections.append({"kind": "refrain", "label": "Refrain", "text": repair(c["chorus"], c["id"])})
+            sections.append({"kind": "refrain", "label": "Refrain", "text": words(c["chorus"], c["id"])})
         for sec in sections:
             lines = to_lines(sec["text"])
             tally["extra lines from breaking at 150"] += sum(1 for l in lines if len(l) > 0) - len(re.split(r"(?<=[.!?;:])\s+", sec["text"]))
