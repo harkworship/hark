@@ -589,20 +589,14 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
     let mut closed = also.is_empty();
     // "John 1:1, 1:14" says the chapter again before each verse.
     let mut current = chapter;
-    if let Some(mut now) = chapter.filter(|_| also.is_empty() && !softened) {
-        while tokens.get(at).is_some_and(|token| token.kind == Kind::Comma) {
-            let Some((other, verse, after_other)) = listed_chapter(tokens, at + 1, now) else {
-                break;
-            };
-            if !also.push(Some(other), verse) {
-                break;
-            }
-            (now, high, at) = (other, verse, after_other);
-        }
-        current = Some(now);
+    if let Some(now) = chapter.filter(|_| also.is_empty() && !softened) {
+        let comma = |at: usize, now| {
+            let comma = tokens.get(at).is_some_and(|token| token.kind == Kind::Comma);
+            comma.then(|| listed_chapter(tokens, at + 1, now)).flatten()
+        };
+        let (now, last, after_last) = list_on(&mut also, now, at, comma);
+        (current, high, at) = (Some(now), last.unwrap_or(high), after_last);
     }
-    // A verse said after a verse in another chapter is in that chapter.
-    let moved = |current: Option<i32>| current.filter(|_| current != chapter);
     let separator = at
         + usize::from(
             tokens
@@ -658,7 +652,7 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
                 if !prose && !counted {
                     if conjunction && (high.checked_add(1) != Some(last) || !also.is_empty()) {
                         // "16, 17 and 19" is a run and one more verse.
-                        closed = also.push(moved(current), last);
+                        closed = also.push(current, last);
                     } else {
                         end = Some(last);
                     }
@@ -668,14 +662,8 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
         }
     }
     // "Hebrews 12:1 and 2, then chapter 13 verse 5" goes on to more verses.
-    while let (true, Some(now)) = (closed, current) {
-        let Some((other, verse, after_other)) = joined(tokens, at, now, !softened) else {
-            break;
-        };
-        if !also.push(moved(Some(other)), verse) {
-            break;
-        }
-        (current, at) = (Some(other), after_other);
+    if let (true, Some(now)) = (closed, current) {
+        list_on(&mut also, now, at, |at, now| joined(tokens, at, now, !softened));
     }
     if !closed {
         also = Also::NONE;
@@ -742,6 +730,24 @@ fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32, usize)> {
         quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
     });
     (!counted && !time_talk(tokens, after)).then_some((chapter, verse, after))
+}
+
+/// Adds each verse `next` reads from `at` on, in chapter `now` or the one it names, until it
+/// reads none or the list is full. Gives the last chapter, the last verse and where it ends.
+fn list_on(
+    also: &mut Also,
+    mut now: i32,
+    mut at: usize,
+    next: impl Fn(usize, i32) -> Option<(i32, i32, usize)>,
+) -> (i32, Option<i32>, usize) {
+    let mut last = None;
+    while let Some((chapter, verse, after)) = next(at, now) {
+        if !also.push(Some(chapter), verse) {
+            break;
+        }
+        (now, last, at) = (chapter, Some(verse), after);
+    }
+    (now, last, at)
 }
 
 /// `other_chapter` after a comma or a joiner, where "10:30" with no word for the chapter is
@@ -3876,7 +3882,7 @@ fn names_a_book_word(word: &str) -> bool {
 const LABELS: &[&str] = &["hymn", "hymns", "number", "no", "page", "pages", "song", "songs"];
 
 /// Whether `pair` read as "chapter verse" is a clock time like "10 30".
-fn clock_like(chapter: i32, verse: i32) -> bool {
+pub(super) fn clock_like(chapter: i32, verse: i32) -> bool {
     (1..=12).contains(&chapter) && (0..60).contains(&verse) && verse % 5 == 0
 }
 

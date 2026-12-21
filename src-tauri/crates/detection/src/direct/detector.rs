@@ -1471,7 +1471,8 @@ impl DirectDetector {
         let single = verse_limit(book.number, 2).is_none();
         // "Mathew 6:33" is Whisper's spelling of the book when a verse follows, but only a card.
         let misheard = book.edits != 0 && common && !single && !licensed;
-        if book.edits != 0 && (common || single) && !licensed && !(misheard && verse_said(tail)) {
+        let verse_follows = verse_said(tail) || pair_said(tail);
+        if book.edits != 0 && (common || single) && !licensed && !(misheard && verse_follows) {
             return false;
         }
         let last = until == text.len();
@@ -1559,8 +1560,18 @@ impl DirectDetector {
         // A fix said after it that can't be read: neither is sure.
         let guess = other || doubt;
         let called = show_chapter && address == Address::Book;
+        // "David wrote Psalm 51 after Nathan came": the chapter is named in passing.
+        let address = match address {
+            Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::No }
+                if written_by(&text[..found.start]) && clause_after(tail) =>
+            {
+                Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::Loose }
+            }
+            other => other,
+        };
         let offer_chapter = match address {
-            Address::Chapter { at_end, paused, talk, .. } if found.distance == 0 => {
+            // A misheard name needs "chapter" or a call before the chapter is offered.
+            Address::Chapter { at_end, paused, talk, .. } if found.distance == 0 || licensed => {
                 let whole = ends_on_phrase(&before, WHOLE_CHAPTER);
                 // "Pastor John, 5 minutes" and "Acts of kindness, 4 families": a name or a
                 // word needs "chapter" or a cue before its number counts.
@@ -1601,7 +1612,11 @@ impl DirectDetector {
                 let name = NAME_BOOKS.contains(&book.number) && !(licensed || whole || ordered);
                 let open = licensed || whole || ordered || talked || bare;
                 (open || written_ordinal(mention) || !named && !abbreviated).then_some(
-                    if asked && !guess && !(bare && name) { SURE_CHAPTER } else { GUESS },
+                    if asked && !guess && !(bare && name) && found.distance == 0 {
+                        SURE_CHAPTER
+                    } else {
+                        GUESS
+                    },
                 )
             }
             _ => None,
@@ -2085,6 +2100,55 @@ fn verse_said(tail: &[Token<'_>]) -> bool {
         if chapter.is_number()
             && colon.kind == Kind::Colon
             && matches!(verse.kind, Kind::Number(minutes) if minutes % 5 != 0))
+}
+
+/// Whether a person wrote, sang or taught what comes next: "David wrote", "Moses sang",
+/// "he preached", "Solomon gives us".
+fn written_by(before: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "wrote", "writes", "penned", "sang", "sings", "prayed", "prays", "preached", "preaches",
+        "taught", "teaches", "explains", "explained", "composed",
+    ];
+    let mut words = before
+        .split_whitespace()
+        .rev()
+        .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()));
+    let Some(mut verb) = words.next() else { return false };
+    let gives = verb.eq_ignore_ascii_case("us");
+    if gives {
+        verb = words.next().unwrap_or_default();
+    }
+    let among = parser::among;
+    let known = if gives { among(verb, &["gives", "gave"]) } else { among(verb, VERBS) };
+    known
+        && words.next().is_some_and(|subject| {
+            subject.starts_with(char::is_uppercase) && subject != "I"
+                || among(subject, &["he", "she"])
+        })
+}
+
+/// Whether the words after a chapter number go on to a new clause, not a count: "Psalm 51
+/// after Nathan came", "Galatians 5 to a church", but not "Psalm 23 years".
+fn clause_after(tail: &[Token<'_>]) -> bool {
+    let Some((_, after)) = parser::consume_number_at(tail, 0) else { return false };
+    tail.get(after).is_some_and(|token| {
+        token.is_any(&[
+            "after", "before", "to", "as", "when", "while", "in", "for", "because", "during",
+            "from", "at", "by", "the", "about", "where", "with",
+        ])
+    })
+}
+
+/// "Mathew 18 20." ends on two numbers, as a chapter and verse do, and is not a time.
+fn pair_said(tail: &[Token<'_>]) -> bool {
+    let comma = usize::from(tail.get(1).is_some_and(|token| token.kind == Kind::Comma));
+    let (Some(Kind::Number(chapter)), Some(Kind::Number(verse))) =
+        (tail.first().map(|token| token.kind), tail.get(1 + comma).map(|token| token.kind))
+    else {
+        return false;
+    };
+    tail.get(2 + comma).is_none_or(|token| token.kind == Kind::Stop)
+        && !parser::clock_like(chapter, verse)
 }
 
 /// A first-name book that is a person: "John, 7:30 works for me" or "tell John".
@@ -4528,6 +4592,10 @@ mod tests {
         for (said, verse) in [
             ("Mathew 6:33.", "Matthew 6:33"),
             ("Mathew 5:14 says we are the light.", "Matthew 5:14"),
+            // The numbers apart, ending the sentence.
+            ("Mathew 18 20.", "Matthew 18:20"),
+            ("Matthews 11, 28.", "Matthew 11:28"),
+            ("Mathew 7 7", "Matthew 7:7"),
         ] {
             assert_eq!(heard(&[said])[0], [(verse.to_owned(), GUESS)], "{said}");
         }
@@ -4537,6 +4605,10 @@ mod tests {
             "Mathew 6:30 at the gate.",
             "Mathew, 6:33.",
             "Mathew 5 minutes.",
+            "Mathew 10 30.",
+            "Mathews 2, 3 of them came.",
+            "Mathew 3 4 chairs.",
+            "Mathew 12 14 and Sarah.",
         ] {
             assert!(refs(&[said])[0].is_empty(), "{said}");
         }
@@ -6340,8 +6412,24 @@ mod tests {
             &["As James says in James 1, count it all joy"][..],
             &["Nehemiah 8, where the people stood, is on my heart"],
             &["Open to Mark 4,", "no, the chapter before"],
+            // Someone wrote or sang the chapter.
+            &["Isaiah wrote Isaiah 6 after the king died"],
+            &["Miriam sang Exodus 15 by the sea"],
+            &["Jeremiah wept, and he wrote Lamentations 3 in the ruins"],
+            &["Solomon gives us Proverbs 3 as a guide"],
         ] {
             assert!(only_cards(said), "{said:?}: {:?}", heard(said));
+        }
+        // A count, a name book or no writer stays quiet.
+        for said in [
+            "David wrote Psalm 23 years ago",
+            "Paul wrote Romans 2 letters home",
+            "Sarah wrote Mark 3 notes after church",
+            "Kofi sang Psalm 2 songs to us",
+            "we visited Ephesus 2 days after",
+            "Paul wrote Galatians 5 people came",
+        ] {
+            assert!(heard(&[said]).iter().all(Vec::is_empty), "{said}: {:?}", heard(&[said]));
         }
     }
 
@@ -6419,5 +6507,30 @@ mod tests {
         assert_eq!(queued(&["Ecclesiastics 3 verse 1"]), [["Ecclesiastes 3:1"]]);
         assert_eq!(queued(&["Song of Songs 8 verse 6"]), [["Song of Solomon 8:6"]]);
         assert_eq!(queued(&["Psalm one nineteen, verse eleven"]), [["Psalms 119:11"]]);
+        // A plural dropped after an ordinal said as a word.
+        for (said, want) in [
+            ("First Thessalonian 5:18", "1 Thessalonians 5:18"),
+            ("Second Timothy chapter 1 verse 7", "2 Timothy 1:7"),
+            ("Second Corinthian four seven", "2 Corinthians 4:7"),
+            ("third John verse 2", "3 John 1:2"),
+        ] {
+            assert_eq!(refs(&[said]).concat(), [want], "{said}");
+        }
+        // A misheard book with "chapter" or a call before it offers the chapter as a card.
+        for said in [
+            "Turn to Second Thessalonian chapter 3.",
+            "Hebrew chapter 11.",
+            "Please open to Ephesian 6.",
+        ] {
+            assert!(only_cards(&[said]), "{said}: {:?}", heard(&[said]));
+        }
+        for said in [
+            "the first Ephesian 2 converts were Jews",
+            "a second Galatian church had 3 elders",
+            "the first Hebrew 12 years old",
+            "the Second Philippian 4 meeting",
+        ] {
+            assert!(heard(&[said]).iter().all(Vec::is_empty), "{said}: {:?}", heard(&[said]));
+        }
     }
 }
