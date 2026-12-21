@@ -120,7 +120,10 @@ pub(crate) fn rank(candidates: &mut Vec<Detection>) {
             {
                 std::mem::swap(winner, &mut duplicate);
             }
+            // A vector hit weighed down below the floor (a prayer, no shared words) is no
+            // agreement.
             if matches!(duplicate.source, DetectionSource::Semantic { .. })
+                && duplicate.confidence >= DEFAULT_CONFIDENCE_THRESHOLD
                 && !evidence.as_ref().is_some_and(|other| duplicate.confidence <= other.confidence)
             {
                 evidence = Some(duplicate);

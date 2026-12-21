@@ -285,6 +285,12 @@ pub fn combine_semantic(
 /// match counts.
 pub const LEAD_IN_QUOTE_MIN: f64 = 0.60;
 
+/// Whether to search the quote after a lead-in as well. A sentence whose
+/// words already found a sure verse is not searched twice.
+pub fn search_after_lead_in(whole: &[Detection]) -> bool {
+    whole.first().is_none_or(|d| d.confidence < DEFAULT_AUTO_QUEUE_THRESHOLD)
+}
+
 /// Of the matches for a whole sentence and for the quote after its lead-in
 /// (see [`crate::quote::after_lead_in`]), the set whose best is stronger. The
 /// quote's set must reach [`LEAD_IN_QUOTE_MIN`]. A tie keeps the whole
@@ -490,6 +496,20 @@ mod tests {
             1,
         );
         assert!((out[0].confidence - BOOST_CAP).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_vector_hit_weighed_below_the_floor_is_no_agreement() {
+        // A prayer zeroes the vector hit, so the words alone set the score.
+        for weighed in [0.0, 0.40] {
+            let out = combine_semantic(
+                LONG_QUOTE,
+                &[fts(FtsTier::Phrase, -8.0, 59, 1, 22)],
+                vec![vector_detection(59, 1, 22, weighed)],
+                1,
+            );
+            assert!((out[0].confidence - QUOTE_LONG_CONFIDENCE).abs() < 1e-9, "{weighed}");
+        }
     }
 
     #[test]

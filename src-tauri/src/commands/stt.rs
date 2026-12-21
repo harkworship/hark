@@ -1601,7 +1601,9 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     // A story lead-in, as "the jailer asked them, Sirs, what must I do", hides
     // the quote among its own words. Search the quote after it too, about one
     // more vector search, and keep whichever matches better.
-    if let Some(quote) = hark_detection::quote::after_lead_in(transcript).filter(|q| *q != said) {
+    let lead_in = hark_detection::quote::after_lead_in(transcript)
+        .filter(|q| *q != said && hybrid::search_after_lead_in(&combined));
+    if let Some(quote) = lead_in {
         log::info!("[DET-SEMANTIC] Also searching the quote after a lead-in: {:?}", truncate_safe(quote, 80));
         combined = hybrid::keep_better(combined, search_quote(app, live, quote, now_ms));
     }

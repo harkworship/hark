@@ -169,8 +169,10 @@ fn is_reporting(word: &str) -> bool {
         if let Some(s) = stem.strip_suffix('i') {
             forms.push(format!("{s}y"));
         }
+        // A doubled last letter ("begg" in "begged"). Only ASCII doubles, so the cut is never
+        // inside a character ("丸s" ends in two equal bytes).
         let bytes = stem.as_bytes();
-        if bytes.len() > 2 && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
+        if bytes.len() > 2 && bytes[bytes.len() - 1].is_ascii() && bytes[bytes.len() - 1] == bytes[bytes.len() - 2] {
             forms.push(stem[..stem.len() - 1].to_string());
         }
         forms.iter().any(|f| f.len() > 2 && REPORTING.contains(&f.as_str()))
@@ -482,7 +484,7 @@ mod tests {
         for w in ["said", "prays", "prayed", "praying", "cried", "cries", "begged", "quoted", "teaches", "Answered,", "taught"] {
             assert!(is_reporting(w), "{w}");
         }
-        for w in ["sad", "not", "begun", "the", "bedside", "reader"] {
+        for w in ["sad", "not", "begun", "the", "bedside", "reader", "丸s", "丸ed", "ẞéd"] {
             assert!(!is_reporting(w), "{w}");
         }
     }
