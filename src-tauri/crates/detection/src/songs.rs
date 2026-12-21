@@ -4338,9 +4338,14 @@ fn number_after_frame(tail: &[Token], text: &str, called: bool) -> Option<i32> {
 }
 
 /// "Him 300." said on its own is "hymn 300": it opens its sentence and the number ends it,
-/// where "give him 300" and "Him 3 times" don't.
+/// where "give him 300" and "Him 3 times" don't. A call to the room may follow a comma, as in
+/// "Him 17, all stand."
 fn him_alone(before: &str, from: &str) -> bool {
-    let number = from.get(3..).unwrap_or_default().trim().trim_end_matches(['.', '!']);
+    let said = from.get(3..).unwrap_or_default().trim();
+    let number = match said.split_once(',') {
+        Some((number, rest)) if leads_in(rest) => number.trim(),
+        _ => said.trim_end_matches(['.', '!']),
+    };
     from.starts_with('H')
         && sentence_tail_keep_comma(before).trim().is_empty()
         && (number.parse::<i32>().is_ok_and(|n| (1..=999).contains(&n))

@@ -218,6 +218,9 @@
   {"name": "stand for the reading", "category": "negative/title/whole", "fragments": ["Let us stand for the reading of God's word.", "The Lord is my shepherd."], "expect": []},
   {"name": "hymn book then visitors", "category": "negative/number/cross-fragment", "fragments": ["Take your hymn books.", "We have 3 visitors today."], "expect": []},
   {"name": "hymn book then minutes", "category": "negative/number/cross-fragment", "fragments": ["Take your hymnals.", "We are singing in 5 minutes."], "expect": []},
+  {"name": "him then a count and a comma", "category": "negative/number/him-hem", "fragments": ["Him 5, all of us thank."], "expect": []},
+  {"name": "give him five then stand", "category": "negative/number/him-hem", "fragments": ["Give him 5, all stand."], "expect": []},
+  {"name": "tell him minutes", "category": "negative/number/him-hem", "fragments": ["Tell him 20 minutes."], "expect": []},
   {"name": "turn to him in prayer", "category": "negative/number/him-hem", "fragments": ["Turn to him in prayer for 2 minutes."], "expect": []},
   {"name": "open your heart to him", "category": "negative/number/him-hem", "fragments": ["Open your heart to him 1 more time."], "expect": []}
 ] }
