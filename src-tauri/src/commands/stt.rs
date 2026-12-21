@@ -1558,12 +1558,14 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
     if spotter.wants_titles(live.session) {
-        // Read with the spotter unlocked, since the read takes `AppState`. Once a session.
+        // Read with the spotter unlocked, since the read takes `AppState`. Once a session,
+        // and again after a hymnal is turned on or off.
+        let switches = spotter.switches();
         drop(spotter);
         let titles = installed_titles(app);
         spotter = lock_or_recover(&spotter_state);
         if let Some(titles) = titles {
-            spotter.set_titles(live.session, titles);
+            spotter.set_titles(live.session, switches, titles);
         }
     }
     let queries = spotter.spot(live.session, transcript);

@@ -115,6 +115,7 @@ pub fn run() {
             commands::detection::stop_reading_mode,
             commands::detection::set_ai_acceleration,
             commands::song_detection::set_number_hymnal,
+            commands::song_detection::set_hymnals_off,
             commands::audio::get_audio_devices,
             commands::audio::set_mic_gain,
             commands::audio::start_mic_check,
@@ -298,6 +299,7 @@ pub fn run() {
 
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut state = managed_state.lock().unwrap();
+                bible_db.set_hymnals_off(&state.hymnals_off);
                 state.bible_db = Some(std::sync::Arc::new(bible_db));
                 drop(state);
             } else {
