@@ -688,8 +688,8 @@ fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32)> {
     let said = tokens.get(at).is_some_and(chapter_word);
     let (chapter, colon) = consume_number_at(tokens, at + usize::from(said))?;
     let comma = usize::from(said && tokens.get(colon)?.kind == Kind::Comma);
-    let marker = tokens.get(colon + comma)?;
-    let marked = if said { verse_word(marker) } else { marker.kind == Kind::Colon };
+    let separator = tokens.get(colon + comma)?;
+    let marked = if said { verse_word(separator) } else { separator.kind == Kind::Colon };
     if !marked {
         return None;
     }
