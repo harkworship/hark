@@ -150,7 +150,7 @@ export function TimerPiece() {
       {/* A short strip under 320px wide has no room for the target beside the
           count. A box under 256px tall drops what the count and bar already
           say, the title when narrow and the standing line, so Start stays in view. */}
-      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden [@container_piece_(max-width:160px)]:flex-wrap">
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden [@container_piece_(max-width:192px)]:flex-wrap">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:176px)_and_(max-width:832px)]:hidden [@container_piece_(max-height:256px)_and_(max-width:256px)]:hidden">
           Sermon timer
         </h2>
