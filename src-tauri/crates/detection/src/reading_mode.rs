@@ -980,6 +980,9 @@ const SAME_WORDS: &[&str] = &[
     "awake awoke wake woke awaken", "man men", "woman women", "child children",
     "foot feet", "tooth teeth", "loaf loaves", "brethren brother", "ever forever",
     "israel israelites",
+    // A word and its noun in "-th", which a modern reading swaps for the other. Closed.
+    "broad breadth", "long length", "deep depth", "high height", "wide width",
+    "strong strength", "true truth", "young youth", "warm warmth", "grow growth",
     // KJV and modern words.
     "ship boat", "pillow cushion", "master teacher rabbi", "perish drown die starve",
     "cease stop drop", "afraid fear fearful terrified frightened scared", "swine pig hog",
@@ -1148,6 +1151,20 @@ mod tests {
             .check_transcript("that ye abstain from meats offered to idols and from blood and from things strangled and from fornication")
             .unwrap();
         assert_eq!(advance.translation_id, 3);
+    }
+
+    #[test]
+    fn a_word_and_its_th_noun_are_the_same_word() {
+        let verses = vec![
+            (1, "Hear my prayer, O LORD, and give ear unto my supplications.".to_string()),
+            (2, "Consider the breadth and length thereof, the depth and height of his strength.".to_string()),
+            (3, "Praise ye the LORD from the earth, ye dragons and all deeps.".to_string()),
+        ];
+        let mut rm = ReadingMode::new();
+        rm.start(1, 19, "Psalms", 200, 1, verses);
+        assert!(rm.check_transcript("Lord, hear my prayer and listen to my pleas.").is_none());
+        let advance = rm.check_transcript("See how broad and long, how deep and high and strong he is.");
+        assert_eq!(advance.map(|advance| advance.verse), Some(2));
     }
 
     #[test]
