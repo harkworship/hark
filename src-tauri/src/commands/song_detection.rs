@@ -1411,7 +1411,8 @@ mod tests {
             spotter.set_titles(3, 0, index.clone());
             assert!(!spotter.wants_titles(3));
             let found = spotter.spot(3, "Lift your voices with Bringing in the Sheaves.");
-            assert!(matches!(&found[..], [hark_detection::SongQuery::Title(t)] if t.cued && t.whole));
+            // No call to sing came before it, so it's a card.
+            assert!(matches!(&found[..], [hark_detection::SongQuery::Title(t)] if !t.cued && t.whole), "{found:?}");
             // The next session reads them again, for a hymnal added in between.
             assert!(spotter.wants_titles(4));
         }

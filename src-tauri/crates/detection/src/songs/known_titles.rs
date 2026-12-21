@@ -430,14 +430,27 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     if next.is_some_and(|n| stop.is_none_or(|stop| n.start < final_.end + stop) && refuses(&keys[end])) {
         return None;
     }
-    // Said as a sentence of its own, a title shows itself whatever the casing: "So let's
-    // sing. Give to our God immortal praise." All the fragment says, it is a card.
-    let alone = opens_sentence && !rest[..stop.unwrap_or(rest.len())].contains(char::is_alphanumeric);
+    // Said as a sentence of its own, a title shows itself whatever the casing. All the
+    // fragment says, it is a card.
+    let ends = !rest[..stop.unwrap_or(rest.len())].contains(char::is_alphanumeric);
+    let alone = opens_sentence && ends;
     let whole = alone && at == 0 && end == all.len() && !shouted && !asked && !exclaimed(&keys[at..end]);
     let len = end - at;
-    let sure_ok = of_songs && !goes_on && !asked && !owned;
+    // Only a call makes a title sure: "Let's sing Amazing Grace", "Our next hymn is It Is
+    // Well", or "So let's sing." then the title. A music word near is no call: "My
+    // grandmother's favourite hymn is Amazing Grace" and "The band of soldiers came with
+    // Judas. Jesus paid it all."
+    let lead = &text[opened..first.start];
+    let in_call = lead.contains(char::is_alphanumeric)
+        && (calls_to_sing(lead) || announces(lead) || singer_sings(lead));
+    let after_call = !lead.contains(char::is_alphanumeric) && {
+        let said = sentence_before(text, first.start, before);
+        calls_to_sing(said) || announces(said) || singer_sings(said) || names_singer(said)
+    };
+    let sure_ok = of_songs && !goes_on && !asked && !owned && (in_call || after_call);
     match casing(&all[at..end], opens_sentence) {
         Casing::Title { .. } if sure_ok => Some(true),
+        // A title in other casing is sure only as its own sentence, after the call.
         _ if sure_ok && alone && !shouted && len >= 3 => Some(true),
         Casing::Title { capitals } => (music || capitals >= 2 && len >= 3 || whole).then_some(false),
         Casing::Neutral => (music || whole).then_some(false),
@@ -445,6 +458,133 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
         // and the last thing said.
         Casing::Lower => (music && (alone || len >= 4 && next.is_none()) || whole).then_some(false),
     }
+}
+
+/// The sentence said just before byte `at` of `text`, from `before` when `at` opens `text`.
+fn sentence_before<'a>(text: &'a str, at: usize, before: &'a str) -> &'a str {
+    let lead = text[..at].trim_end();
+    last_sentence(if lead.is_empty() { before } else { lead })
+}
+
+/// Whether `sentence` ends on a call to sing: "So let's sing", "Let us all stand and sing",
+/// "We will now sing together", "Please stand as we sing the hymn", "As we pray, sing softly".
+/// "The angels sing day and night" only says "sing".
+fn calls_to_sing(sentence: &str) -> bool {
+    const CALLS: [&[&str]; 10] = [
+        &["let's"], &["let", "us"], &["we", "will"], &["we'll"], &["we", "shall"], &["as", "we"], &["while", "we"],
+        &["so", "we"], &["now", "we"], &["please"],
+    ];
+    const BETWEEN: [&[&str]; 4] = [&["stand", "and"], &["rise", "and"], &["all"], &["now"]];
+    const ENDS: &[&str] =
+        &["together", "along", "the", "hymn", "song", "softly", "quietly", "gently", "joyfully", "heartily", "loudly"];
+    let keys_of = |text: &str| {
+        let mut keys: Vec<String> = words(text).map(|w| key(w.text)).collect();
+        while keys.last().is_some_and(|last| among(last, ENDS)) {
+            keys.pop();
+        }
+        keys
+    };
+    // "As we pray, sing softly": a clause that opens on "sing" asks for it.
+    if sentence.contains(',') && keys_of(sentence.rsplit(',').next().unwrap_or_default()) == ["sing"] {
+        return true;
+    }
+    let keys = keys_of(sentence);
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    if keys.ends_with(&["join", "me", "in", "singing"]) {
+        return true;
+    }
+    let Some((&"sing", mut lead)) = keys.split_last() else { return false };
+    while let Some(rest) = BETWEEN.iter().find_map(|skip| lead.strip_suffix(*skip)) {
+        lead = rest;
+    }
+    lead.is_empty() && keys.len() > 1 || CALLS.iter().any(|call| lead.ends_with(call))
+}
+
+/// Whether `sentence` ends on the next song in the order of service: "Our next hymn is", "The
+/// closing song will be", "Processional hymn", "Our recessional is", "Our hymn of response this
+/// morning". "My favourite hymn is" and "The title of that hymn is" talk.
+fn announces(sentence: &str) -> bool {
+    const PARTS: &[&str] = &["processional", "recessional", "offertory", "anthem", "doxology"];
+    const ORDER: &[&str] = &["next", "opening", "closing", "final", "first", "last", "following"];
+    const WHEN: &[&str] = &["morning", "evening", "afternoon", "today", "tonight"];
+    let keys: Vec<String> = words(sentence).map(|w| key(w.text)).collect();
+    let mut keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    loop {
+        if keys.ends_with(&["will", "be"]) {
+            keys.truncate(keys.len() - 2);
+        } else if keys.last().is_some_and(|last| *last == "is" || *last == "this" || among(last, WHEN)) {
+            keys.pop();
+        } else {
+            break;
+        }
+    }
+    // "Our hymn of response", "the song of commitment": the slot it fills in the service.
+    let slot = matches!(keys[..], [.., "our" | "the", "hymn" | "song", "of", _]);
+    if slot {
+        keys.truncate(keys.len() - 2);
+    }
+    let part = match keys.as_slice() {
+        [rest @ .., order, "hymn" | "song" | "selection"] if among(order, ORDER) || among(order, PARTS) => rest,
+        [rest @ .., part] if among(part, PARTS) => rest,
+        [rest @ .., "hymn" | "song"] if slot => rest,
+        _ => return false,
+    };
+    part.last().is_none_or(|word| matches!(*word, "our" | "the" | "and" | "now" | "so"))
+}
+
+/// Whether `sentence` ends on who sings or plays now: "The choir sings", "Now the worship team
+/// will sing", "The band plays", "The youth choir brings us", "The pianist will quietly play",
+/// "Sister Abena sings". "The angels sing", "My grandmother sang" and "the hymn writer gave
+/// us" are no performers.
+fn singer_sings(sentence: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "sing", "sings", "singing", "play", "plays", "playing", "render", "renders", "rendering", "minister",
+        "ministers", "ministering", "bring", "brings", "bringing", "give", "gives", "giving", "lead", "leads",
+        "leading", "prepared",
+    ];
+    // "brings us", "leads us into", "sings for us".
+    const AFTER: &[&str] = &["us", "in", "into", "with", "for"];
+    // "will now sing", "has prepared", "is going to sing", "will quietly sing".
+    const BETWEEN: &[&str] =
+        &["will", "shall", "is", "are", "has", "have", "now", "also", "then", "going", "to", "quietly", "softly", "gently"];
+    // Those who play rather than sing, and groups named for who is in them.
+    const PLAYERS: &[&str] =
+        &["pianist", "organist", "keyboardist", "guitarist", "musicians", "instrumentalists", "chorister", "kids"];
+    // "Sister Abena", "Brother Kofi": a name says nothing, the title before it says a person.
+    const TITLES: &[&str] =
+        &["sister", "brother", "elder", "pastor", "deacon", "deaconess", "auntie", "uncle", "mr", "mrs", "miss", "madam"];
+    // How many of `keys` are left with the `list` words dropped off the end.
+    let trim = |mut keys: &[String], list: &[&str]| -> usize {
+        while keys.last().is_some_and(|last| among(last, list)) {
+            keys = &keys[..keys.len() - 1];
+        }
+        keys.len()
+    };
+    let keys: Vec<String> = words(sentence).map(|w| key(w.text)).collect();
+    let keys = &keys[..trim(&keys, AFTER)];
+    let Some((verb, keys)) = keys.split_last() else { return false };
+    if !among(verb, VERBS) {
+        return false;
+    }
+    match &keys[..trim(keys, BETWEEN)] {
+        [.., title, _] if among(title, TITLES) => true,
+        [.., who] => among(who, super::SINGERS) || among(who, PLAYERS),
+        [] => false,
+    }
+}
+
+/// Whether `sentence` only names who sings next: "Now the choir." or "Up next, the youth".
+/// "Thank you, choir." thanks them.
+fn names_singer(sentence: &str) -> bool {
+    let keys: Vec<String> = words(sentence).map(|w| key(w.text)).collect();
+    let mut keys: &[String] = &keys;
+    while let [lead, rest @ ..] = keys {
+        if !matches!(lead.as_str(), "and" | "now" | "next" | "up" | "so" | "over" | "to" | "the" | "our") {
+            break;
+        }
+        keys = rest;
+    }
+    (1..=2).contains(&keys.len()) && keys.last().is_some_and(|who| among(who, super::SINGERS))
 }
 
 /// What a preacher calls out on its own, a song title or not, as the cue path reads it.
@@ -485,10 +625,55 @@ mod tests {
     }
 
     #[test]
-    fn a_title_cased_title_with_music_talk_is_sure_whatever_the_cue() {
-        assert_eq!(heard("Lift your voices with Bringing in the Sheaves.", ""), sure("Bringing in the Sheaves"));
+    fn a_title_cased_title_after_a_call_or_in_the_order_of_service_is_sure() {
         assert_eq!(heard("Our recessional is Lead On, O King Eternal.", ""), sure("Lead On, O King Eternal"));
-        assert_eq!(heard("The organ carries Amazing Grace.", ""), sure("Amazing Grace"));
+        assert_eq!(heard("Our next hymn is Amazing Grace.", ""), sure("Amazing Grace"));
+        assert_eq!(heard("Please stand as we sing the hymn Amazing Grace.", ""), sure("Amazing Grace"));
+        assert_eq!(heard("Amazing Grace.", "The choir will sing."), sure("Amazing Grace"));
+        assert_eq!(heard("Our hymn of response this morning, Higher Ground.", ""), sure("Higher Ground"));
+        assert_eq!(heard("The youth choir brings us Higher Ground.", ""), sure("Higher Ground"));
+        assert_eq!(heard("The organist will quietly play Amazing Grace.", ""), sure("Amazing Grace"));
+        assert_eq!(heard("Sister Ama sings Amazing Grace.", ""), sure("Amazing Grace"));
+        assert_eq!(heard("Then the band leads us into Higher Ground.", ""), sure("Higher Ground"));
+        assert_eq!(heard("Hands up while we sing Higher Ground.", ""), sure("Higher Ground"));
+        assert_eq!(heard("As we pray, sing softly Amazing Grace.", ""), sure("Amazing Grace"));
+        // Music talk with no call is a card: the room sees nothing until the operator says so.
+        assert_eq!(heard("Lift your voices with Bringing in the Sheaves.", ""), card("Bringing in the Sheaves"));
+        assert_eq!(heard("The organ carries Amazing Grace.", ""), card("Amazing Grace"));
+    }
+
+    #[test]
+    fn a_title_cased_title_in_hymn_talk_is_never_sure() {
+        let index = TitleIndex::new([
+            "Amazing Grace",
+            "It Is Well With My Soul",
+            "It Is Well",
+            "Blessed Assurance",
+            "How Great Thou Art",
+            "Trust and Obey",
+            "Count Your Blessings",
+        ]);
+        for (before, text) in [
+            ("", "My grandmother's favourite hymn is Amazing Grace."),
+            ("", "The song Amazing Grace was written by John Newton."),
+            ("", "The title of that hymn is It Is Well With My Soul."),
+            ("", "Fanny Crosby, the blind hymn writer, gave us Blessed Assurance."),
+            ("", "We all know the chorus of How Great Thou Art."),
+            ("Our marriage song.", "Our marriage must begin with Trust and Obey."),
+            ("Thank you, choir.", "My sermon title is It Is Well."),
+            ("The choir blessed us this morning.", "Amazing Grace is not cheap grace."),
+            ("I love to sing.", "Count Your Blessings is my topic this morning."),
+            ("Thank you, choir.", "Amazing Grace."),
+            ("", "God gives us Amazing Grace."),
+            ("", "My sister sings Amazing Grace."),
+            ("", "The pastor gave us Blessed Assurance."),
+            ("", "Our healing ministry gives us Blessed Assurance."),
+            ("", "In the hymn of the day, How Great Thou Art."),
+            ("", "Whenever we sing Amazing Grace."),
+        ] {
+            let got = heard_titles(&index, text, before);
+            assert!(got.iter().all(|h| !h.sure), "{before} | {text}: {got:?}");
+        }
     }
 
     #[test]
@@ -608,6 +793,42 @@ mod tests {
         // A music word in the title itself is no call to sing it.
         let index = TitleIndex::new(["Sing to the Lord of Harvest"]);
         assert_eq!(heard_in(&index, "Sing to the Lord of Harvest.", ""), vec![("Sing to the Lord of Harvest".to_string(), false)]);
+        for (before, text) in [
+            ("", "Let us all stand and sing. Great is thy faithfulness."),
+            ("We will now sing together.", "Great is thy faithfulness."),
+            ("So, church, let's sing.", "great is thy faithfulness."),
+        ] {
+            assert_eq!(heard(text, before), sure("Great Is Thy Faithfulness"), "{before} | {text}");
+        }
+    }
+
+    #[test]
+    fn a_title_said_alone_in_preaching_with_a_music_word_near_is_never_sure() {
+        let index = TitleIndex::new([
+            "Jesus Paid It All",
+            "The Lord Is My Light",
+            "God Will Take Care of You",
+            "Holy, Holy, Holy",
+            "To God Be the Glory",
+            "God Is Love",
+        ]);
+        for (before, text) in [
+            ("The band of soldiers came with Judas.", "Jesus paid it all."),
+            ("Refrain from anger and forsake wrath.", "The Lord is my light."),
+            ("", "She needed a new organ and the doctors had no answer. God will take care of you."),
+            ("", "My daughter loves to play outside after church. God will take care of you."),
+            ("", "No strings attached. Jesus paid it all."),
+            ("We raised our voices against injustice.", "Jesus paid it all."),
+            ("The angels sing day and night before the throne.", "Holy, holy, holy."),
+            ("They put a new song in my mouth.", "To God be the glory."),
+            ("David would play the harp for Saul when the evil spirit came.", "The Lord is my light."),
+            ("The children will sing next week. Now turn with me to John chapter four.", "God is love."),
+            ("", "the choir was wonderful this morning. god will take care of you."),
+            ("Let's sing it again next Sunday.", "Jesus paid it all."),
+        ] {
+            let heard = heard_in(&index, text, before);
+            assert!(heard.iter().all(|(_, sure)| !sure), "{before} | {text}: {heard:?}");
+        }
     }
 
     #[test]

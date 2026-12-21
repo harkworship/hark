@@ -1051,11 +1051,25 @@ impl SongSpotter {
                     }
                     let tokens = tokens.get_or_insert_with(|| tokenize(text));
                     let tail = &tokens[tokens.partition_point(|token| token.start < end)..];
+                    // "The SDA 28 Fundamental Beliefs" and "Welcome to SDA 101" name a church
+                    // and a class. A hymnal's letters call a number only after a call, as in
+                    // "let us sing MHB 145" or "Our opening hymn is MHB 432", or as a clause
+                    // of their own: "MHB 527, let's stand."
+                    if SHORT_NAMES.contains(&phrase)
+                        && !homophone_is_licensed(before, after, false)
+                        && !names_a_hymn(before)
+                        && !said_alone(before, tail)
+                    {
+                        continue;
+                    }
                     let waiting = (&mut hold, &mut carry);
                     let found = (&mut numbers, &mut joined);
                     let before = with_carry(before, self.carry.before());
                     let book = phrase.starts_with("hymnal") || phrase.starts_with("hymnbook");
-                    hymn_word(&before, (text, tail), (homophone, book), found, waiting);
+                    // "Put away your hymnals" holds the books, where "our Methodist hymnal" names one.
+                    let books = matches!(phrase, "hymnals" | "hymnbooks")
+                        || tail.first().is_some_and(|token| token.is_any(&["book", "books"]));
+                    hymn_word(&before, (text, tail), (homophone, book, books), found, waiting);
                 }
             }
         }
@@ -2024,7 +2038,10 @@ fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     }
     let mut words = last_words(said, 6);
     let last = words.next()?;
-    let called = is_any(last, &["sing", "singing", "number", "no"])
+    // "Point number 1" and "Sabbath school lesson number 4" number something else.
+    let labelled = last_words(last_sentence(before), 2).nth(1).is_some_and(|word| !is_any(word, NUMBER_LEADS));
+    let called = is_any(last, &["sing", "singing"])
+        || is_any(last, &["number", "no"]) && !labelled
         || turns_to(said)
         || is_any(last, &["is", "be"])
             && words.any(|word| is_any(word, &["song", "hymn", "one", "selection"]));
@@ -2051,6 +2068,13 @@ fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     };
     ends.then_some(number)
 }
+
+/// Words that can come straight before "number" when it calls a hymn: "we are singing number
+/// 45", "okay, number 45". Any other word says what is numbered: "point number 1".
+const NUMBER_LEADS: &[&str] = &[
+    "to", "at", "sing", "singing", "is", "be", "hymn", "song", "please", "now", "so", "okay",
+    "ok", "and", "then", "with", "go", "turn",
+];
 
 /// "hymn 300 and twenty" is 320 said in two steps, so 300 alone is no hymn. `number` is the
 /// round hundred at `at`. Gives the sum when "and" and a number under a hundred follow it, or
@@ -2136,6 +2160,27 @@ fn homophone_is_licensed(before: &str, after: &str, is_pm: bool) -> bool {
         is_any(word, &["open", "turn", "sing", "singing"])
             || is_any(word, &["stand", "rise"]) && !is_pm && number_ends()
     })
+}
+
+/// Hymnals named by their letters, which also name a church or a class.
+const SHORT_NAMES: &[&str] = &["mhb", "sda", "pcg", "nch"];
+
+/// A hymnal's letters as a clause of their own: "MHB 432.", "MHB 527, let's stand.", "So, SDA
+/// number 28." or "MHB." then the number. The letters open their clause and the number ends it.
+fn said_alone(before: &str, tail: &[Token]) -> bool {
+    let lead = before.trim_end();
+    let opens = lead.is_empty() || lead.ends_with(['.', '!', '?', ',', ':']);
+    let ends = |end: usize| tail.get(end).is_none_or(|token| matches!(token.kind, Kind::Stop | Kind::Comma));
+    let at = usize::from(tail.first().is_some_and(|token| token.is_any(&["number", "no"])));
+    opens && (ends(0) || hymn_value(tail, at).is_some_and(|(_, end)| ends(end)))
+}
+
+/// Whether `before` ends on the hymn it is about to name: "Our opening hymn is" or "the closing
+/// song". "The hymn writer was" goes on about something else.
+fn names_a_hymn(before: &str) -> bool {
+    let mut words = last_words(last_sentence(before), 5);
+    let hymn = |word: &str| is_any(word, &["hymn", "song", "selection"]);
+    words.next().is_some_and(|last| hymn(last) || is_any(last, &["is", "be"]) && words.any(hymn))
 }
 
 /// Whether `before` ends in a turn or open to, as in "turn with me to" or "let us all turn to".
@@ -4445,7 +4490,7 @@ fn number_after_cue(tail: &[Token], text: &str, homophone: bool, called: bool) -
 fn hymn_word(
     before: &str,
     (text, tail): (&str, &[Token]),
-    (homophone, book): (bool, bool),
+    (homophone, book, books): (bool, bool, bool),
     (numbers, joined): (&mut Vec<i32>, &mut Vec<i32>),
     (hold, carry): (&mut Option<PendingKind>, &mut String),
 ) {
@@ -4508,6 +4553,7 @@ fn hymn_word(
         && !points_back(before, "", true)
         && !talks_about(before, called)
         && calls_for_number(tail)
+        && (!books || opens_the_books(before))
     {
         // "that old hymn." waits for nothing.
         *hold = Some(hymn_hold(before, hold.as_ref()));
@@ -4633,6 +4679,19 @@ fn hymn_is_talked_of(before: &str) -> bool {
     is_any(last, NOT_A_CALL)
         && !(is_any(last, &["a", "an"])
             && words.any(|word| is_any(word, &["take", "grab", "get", "pick", "bring"])))
+}
+
+/// Whether the hymn books said after `before` are being opened, so a number is coming: "Take
+/// your hymn books" or "Hymnals, please". "Put away your hymn books" and "thank you for
+/// holding your hymnals" call for none.
+fn opens_the_books(before: &str) -> bool {
+    const OPENS: &[&str] = &[
+        "take", "open", "turn", "get", "grab", "pick", "bring", "find", "reach", "use", "sing",
+        "singing", "let's", "let", "go",
+    ];
+    let said = last_sentence(before);
+    let mut words = last_words(said, 6).filter(|word| !word.is_empty()).peekable();
+    words.peek().is_none() || words.any(|word| is_any(word, OPENS))
 }
 
 /// Whether what follows a hymn word is only a call that still wants its
@@ -5698,6 +5757,40 @@ mod tests {
         assert_eq!(numbers("I remember hymn 12 from childhood"), Vec::<i32>::new());
         assert_eq!(numbers("open your hymnals to 2 Corinthians"), Vec::<i32>::new());
         assert_eq!(numbers("open your hymnals to 2 please"), [2]);
+    }
+
+    #[test]
+    fn a_hymnals_letters_in_talk_call_no_number() {
+        for text in [
+            "The SDA 28 Fundamental Beliefs.",
+            "The PCG 195 anniversary.",
+            "Welcome to SDA 101.",
+            "I have been SDA 30 years.",
+            "Our NCH 2024 conference.",
+            "The hymn writer was SDA 30 years.",
+            "Welcome to SDA 101, everyone.",
+        ] {
+            assert_eq!(numbers(text), Vec::<i32>::new(), "{text}");
+        }
+        assert_eq!(numbers("MHB 432."), [432]);
+        assert_eq!(numbers("So, SDA number 28."), [28]);
+        assert_eq!(numbers("Our opening hymn is MHB 432."), [432]);
+        assert_eq!(numbers("MHB 527, let's stand."), [527]);
+    }
+
+    #[test]
+    fn hymn_books_put_away_wait_for_no_number() {
+        for (lead, next) in [
+            ("Put away your hymn books.", "Point number 1."),
+            ("Put away your hymn books.", "My first point, number 1, is faith."),
+            ("Thank you for holding your hymn books.", "Sabbath school lesson number 4."),
+            ("Take your hymn books.", "Point number 1."),
+        ] {
+            let out = run(&[(lead, 0), (next, 2)]);
+            assert!(out.iter().all(Vec::is_empty), "{lead} | {next}: {out:?}");
+        }
+        let out = run(&[("Take your hymn books.", 0), ("We are singing number 357.", 2)]);
+        assert!(matches!(out[1][..], [SongQuery::HymnNumber { number: 357, .. }]), "{out:?}");
     }
 
     #[test]
