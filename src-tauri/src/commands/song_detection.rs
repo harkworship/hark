@@ -474,6 +474,10 @@ pub fn resolve_queries(
                     let overlap = ov_title.max(ov_first);
                     let exact = normalized_eq(text, &song.title)
                         || (!first.is_empty() && normalized_eq(text, first));
+                    // A fragment that was only a title, with no cue, counts only word for word.
+                    if cand.whole && !exact {
+                        continue;
+                    }
                     let Some(conf) = title_confidence(overlap, exact, cued) else {
                         continue;
                     };
@@ -1037,12 +1041,36 @@ mod tests {
                     text: "To God be the glory".to_string(),
                     cued,
                     snippet: "To God be the glory".to_string(),
+                    whole: false,
                 });
                 let mut cd = SongCooldown::new();
                 let (results, _) = resolve_queries(&db, "sda", None, &[query], &mut cd);
                 assert_eq!(results.len(), 1);
                 assert_eq!(results[0].title, "To God Be The Glory", "cued {cued}");
             }
+            drop(db);
+        }
+
+        /// A fragment that was only a title ("Rock of Ages.") has no cue, so a song that only
+        /// shares its words is no match. "Rock of Ages, Cleft for Me" said whole still is.
+        #[test]
+        fn a_title_said_alone_matches_only_word_for_word() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-rock", "Rock Songs", &[song(1, "Rock of Ages, Cleft for Me", "rock of ages cleft for me")]);
+            let whole = |text: &str| {
+                let query = hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                    text: text.to_string(),
+                    cued: false,
+                    snippet: text.to_string(),
+                    whole: true,
+                });
+                let mut cd = SongCooldown::new();
+                resolve_queries(&db, "sda", None, &[query], &mut cd).0
+            };
+            assert!(whole("Rock of Ages Cleft").is_empty());
+            let found = whole("Rock of Ages, Cleft for Me");
+            assert_eq!(found.len(), 1);
+            assert!(!found[0].auto_queued);
             drop(db);
         }
 
@@ -1083,6 +1111,7 @@ mod tests {
                     text: "praise the eternal shepherd king".to_string(),
                     cued: false,
                     snippet: "praise the eternal shepherd king".to_string(),
+                    whole: false,
                 },
             )];
             let mut cd = SongCooldown::new();

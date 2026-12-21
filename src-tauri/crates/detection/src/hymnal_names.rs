@@ -255,11 +255,11 @@ mod tests {
 
     /// The key of the hymnal `line` names, or "" for none.
     fn key(line: &str) -> String {
-        hymnal_named(line).map(|hymnal| hymnal.key.into_owned()).unwrap_or_default()
+        hymnal_named(line).map_or_default(|hymnal| hymnal.key.into_owned())
     }
 
     fn shown(line: &str) -> String {
-        hymnal_named(line).map(|hymnal| hymnal.name.into_owned()).unwrap_or_default()
+        hymnal_named(line).map_or_default(|hymnal| hymnal.name.into_owned())
     }
 
     #[test]

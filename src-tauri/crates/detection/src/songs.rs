@@ -39,6 +39,9 @@ pub struct TitleCandidate {
     /// True when a singing cue came before it, so it may be queued. A card has it false.
     pub cued: bool,
     pub snippet: String,
+    /// True when the whole fragment was the title with no cue at all ("Be Thou My Vision."),
+    /// so only a title or first line said word for word may match it.
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -132,12 +135,70 @@ const CUES: &[(&str, Cue)] = &[
     ("make we sing", Cue::Singing),
     ("make we all sing", Cue::Singing),
     ("we go sing", Cue::Singing),
+    // "The men's fellowship will render Onward, Christian Soldiers". Only with a singer before.
+    ("will render", Cue::Named { cued: true }),
+    ("to render", Cue::Named { cued: true }),
+    ("now render", Cue::Named { cued: true }),
+    ("will minister", Cue::Named { cued: true }),
+    ("special number is", Cue::Named { cued: true }),
+    ("special number will be", Cue::Named { cued: true }),
+    ("special song is", Cue::Named { cued: true }),
+    ("special song will be", Cue::Named { cued: true }),
+    ("special item is", Cue::Named { cued: true }),
+    // "Let us praise God with To God Be the Glory", where "open with Psalm 23" reads.
+    ("praise god with", Cue::Named { cued: true }),
+    ("praise the lord with", Cue::Named { cued: true }),
+    ("praise him with", Cue::Named { cued: true }),
+    ("worship god with", Cue::Named { cued: true }),
+    ("worship the lord with", Cue::Named { cued: true }),
+    ("open with", Cue::Named { cued: true }),
+    ("start with", Cue::Named { cued: true }),
+    ("begin with", Cue::Named { cued: true }),
+    ("end with", Cue::Named { cued: true }),
 ];
 
 /// Who can be asked to "give us" a song.
 const SINGERS: &[&str] = &[
     "choir", "youth", "singers", "team", "band", "group", "congregation", "children", "ladies",
-    "men", "women", "brothers", "sisters", "quartet", "soloist",
+    "men", "women", "brothers", "sisters", "quartet", "soloist", "fellowship", "guild",
+    "ensemble", "duet", "trio", "chorale", "chorus",
+];
+
+/// Cues that only ever name a title, never a number.
+const TITLE_ONLY_CUES: &[&str] = &[
+    "will render", "to render", "now render", "will minister", "special number is",
+    "special number will be", "special song is", "special song will be", "special item is",
+    "praise god with", "praise the lord with", "praise him with", "worship god with",
+    "worship the lord with", "open with", "start with", "begin with", "end with",
+];
+
+/// Titles a person who leads a song goes by: "Brother Kwame will sing", "Mama Esi, give us".
+const SINGER_TITLES: &[&str] = &[
+    "mama", "maame", "papa", "brother", "sister", "auntie", "aunty", "uncle", "pastor", "elder",
+    "deacon", "deaconess", "mr", "mrs", "miss", "madam", "nana", "minister", "evangelist",
+    "prophet", "prophetess", "bishop", "reverend", "rev", "dr", "mummy", "daddy", "guest",
+    "leader", "family",
+];
+
+/// Capital words that are no person's name before "will sing": "She will sing", "God will".
+const NOT_NAMES: &[&str] = &[
+    "i", "he", "she", "we", "they", "you", "it", "who", "everyone", "everybody", "someone",
+    "nobody", "all", "god", "jesus", "lord", "christ", "father", "spirit", "heaven", "angels",
+    "saints", "the", "this", "that", "then", "now", "today", "tomorrow", "so", "and", "but",
+    "also", "next", "here", "there", "what", "which", "one", "church",
+];
+
+/// What a service has that isn't a song, so "let's open with Prayer" names none.
+const SERVICE_PARTS: &[&str] = &[
+    "prayer", "prayers", "announcements", "offering", "offertory", "testimony", "testimonies",
+    "scripture", "scriptures", "reading", "readings", "communion", "welcome", "greetings",
+    "benediction", "sermon", "word", "lord's", "bible", "devotion", "silence", "meditation",
+];
+
+/// How a sentence that only greets or thanks opens: "Good Morning Church", "Thank You Jesus".
+const GREETINGS: &[&str] = &[
+    "good", "happy", "thank", "thanks", "welcome", "please", "amen", "hallelujah", "sorry",
+    "excuse", "congratulations", "okay", "ok", "alright", "well", "yes", "no", "hello", "hi",
 ];
 
 const PENDING_HYMN_TTL: Duration = Duration::from_secs(20);
@@ -739,15 +800,26 @@ impl SongSpotter {
             };
             if phrase == "as we sing" && after.starts_with(',')
                 || phrase == "next song" && is_next()
-                || phrase == "give us" && !asks_singer()
+                || phrase == "give us" && !asks_singer() && !names_singer(before) && !opens_call(before, after)
                 // "The youth will sing" names who sings. "She will sing" is talk about a person.
-                || phrase == "will sing"
-                    && !last_words(before, 1).next().is_some_and(|word| is_any(word, SINGERS))
+                || matches!(phrase, "will sing" | "will render" | "will minister") && !names_singer(before)
+                || matches!(phrase, "to render" | "now render") && !singer_in_clause(before)
+                // "The band will give us Five minutes" gives time, not a song.
+                || phrase == "give us" && gives_time(after)
+                // "Let's open with Prayer" and "give us the Announcements" name no song.
+                || (phrase.ends_with(" with") || TITLE_ONLY_CUES.contains(&phrase) || phrase == "give us")
+                    && names_no_song_part(after)
             {
                 continue;
             }
             match CUES[found.pattern().as_usize()].1 {
                 cue @ (Cue::Singing | Cue::Named { .. }) => {
+                    // "The choir is going to render 3 songs" and "Kofi, give us 5 minutes" count:
+                    // these cues only ever name a title.
+                    let singer = || last_words(before, 1).any(|word| is_any(word, SINGERS));
+                    let titles_only = TITLE_ONLY_CUES.contains(&phrase)
+                        || phrase == "give us" && !asks_singer()
+                        || phrase == "will sing" && !singer();
                     let (capital, cued) = match cue {
                         Cue::Named { cued } => (true, cued),
                         _ => (false, true),
@@ -772,7 +844,7 @@ impl SongSpotter {
                     let cued = cued && !back && !replaced && !swapped;
                     let cued = cued && !negated(&said()) && !announces_later(&said());
                     // "let us sing number 245" or "let us sing 245."
-                    if let Some(number) = number_after_singing(tail, text) {
+                    if let Some(number) = number_after_singing(tail, text).filter(|_| !titles_only) {
                         // Only a hymn word gives a second number its own cue, and "sing 2"
                         // may count verses: those are cards. "Let's sing 245" still queues.
                         let at = tokens.len() - tail.len();
@@ -853,9 +925,29 @@ impl SongSpotter {
         if !joined.is_empty() {
             return joined.into_iter().map(|number| card(number, text)).collect();
         }
+        // "It Is Well is our next song" and "Joy to the World, let us sing" name the title
+        // before its cue, so nothing waits.
+        let mut first = None;
+        if pending.is_none() && titles.is_empty() {
+            if text.contains(" is ") || text.contains(" will be ") {
+                if let Some(head) = one_sentence(text).and_then(|said| title_before_order(said, &said.to_lowercase())) {
+                    titles.push((head.to_owned(), true));
+                }
+            }
+            if titles.is_empty() {
+                first = title_then_call(text);
+            }
+            if !titles.is_empty() || first.is_some() {
+                hold = None;
+            }
+        }
+        let holding = hold.is_some();
         self.hold(hold, carry, text, now);
         if !titles.is_empty() {
             return title_queries(titles, text);
+        }
+        if let Some(title) = first {
+            return vec![title];
         }
         let found = match pending {
             // The "hymn" that ends "45, sorry, hymn" is the correction's, not a new call.
@@ -871,7 +963,8 @@ impl SongSpotter {
                     .or_else(|| Some(hymn_value(&tokens, not_this_one_then(&tokens)?)?.0));
                 number.map_or(Vec::new(), |number| vec![card(number, text)])
             }
-            None => Vec::new(),
+            None if holding => Vec::new(),
+            None => cueless_title(text).into_iter().collect(),
         };
         found.into_iter().map(|query| if late { into_card(query) } else { query }).collect()
     }
@@ -1849,6 +1942,15 @@ fn names_a_book(text: &str) -> bool {
     after_opening_book(text).is_some()
 }
 
+/// Whether `text` sends people to a Bible book, as in "Turn to Isaiah" or "we're in
+/// Proverbs". "Dare to Be a Daniel" names a book with no such word before it.
+fn points_to_a_book(text: &str) -> bool {
+    BookMatcher::shared().find_books(text).into_iter().any(|found| {
+        let before = text[..found.start].split_whitespace().next_back().unwrap_or("");
+        is_any(before, &["to", "in", "into", "from", "open", "turn"])
+    })
+}
+
 /// Whether `text` opens with a Bible reference, as in "John 3 16". A book
 /// name with no chapter after it ("Mark my words") is not one.
 fn opens_with_reference(text: &str) -> bool {
@@ -2392,6 +2494,7 @@ fn title_query(text: String, cued: bool, snippet: String) -> SongQuery {
         text,
         cued,
         snippet,
+        whole: false,
     })
 }
 
@@ -2523,6 +2626,14 @@ fn read_title(text: &str, pending: bool, capital: bool) -> Option<String> {
     }) {
         words.pop();
     }
+    // "As Saints of Old for us": who it is sung for is no part of the title. "Abide with Me"
+    // and "God Himself Is With Us" keep their "with".
+    if let [_, _, .., to, whom] = words[..] {
+        let lower = |word: &str| word.starts_with(char::is_lowercase);
+        if lower(to) && lower(whom) && to == "for" && is_any(whom, &["us", "you", "me", "them", "all"]) {
+            words.truncate(words.len() - 2);
+        }
+    }
     // "the second and third stanzas" is talk about the song, not a title.
     if words.iter().any(|word| song_part(word)) {
         return None;
@@ -2645,6 +2756,293 @@ fn cannot_start_title(words: &[&str], capital: bool, no_title: bool) -> bool {
                 || is_any(lead, &["it"])
                     && words.get(1).is_some_and(|word| is_any(word, AFTER_IT))))
         || words.iter().take(3).any(|word| is_any(word, &["page", "pages"]))
+}
+
+/// Words between who sings and the cue: "Papa Kofi, please give us", "Brother Yaw is going to
+/// give us".
+const BEFORE_CUE_HELPERS: &[&str] = &["please", "kindly", "now", "also", "is", "going", "to", "about", "gonna", "will", "shall"];
+
+/// Whether the clause before a cue ends on who sings: a singer word ("the youth"), a title
+/// ("Brother", "Sister,") or a name ("Brother Kwame", "Mama Esi,"), past any helper words.
+fn names_singer(before: &str) -> bool {
+    let clause = sentence_tail_keep_comma(before);
+    let last = clause
+        .split_whitespace()
+        .rev()
+        .map(|word| word.trim_end_matches(','))
+        .find(|word| !word.is_empty() && !is_any(word, BEFORE_CUE_HELPERS));
+    let Some(last) = last else {
+        return false;
+    };
+    let name = last.starts_with(char::is_uppercase)
+        && last.chars().all(char::is_alphabetic)
+        && !is_any(last, NOT_NAMES);
+    is_any(last, SINGERS) || is_any(last, SINGER_TITLES) || name
+}
+
+/// Whether a singer is named in the clause before "to render": "the youth choir is going to".
+fn singer_in_clause(before: &str) -> bool {
+    last_words(sentence_tail(before), 6).any(|word| is_any(word, SINGERS) || is_any(word, SINGER_TITLES))
+}
+
+/// "Give us Blessed Assurance." opening its sentence asks for a song, where "Give us Thy
+/// peace" and "give us this day" pray.
+fn opens_call(before: &str, after: &str) -> bool {
+    let first = after.split_whitespace().next().unwrap_or("");
+    sentence_tail_keep_comma(before).trim().is_empty()
+        && first.starts_with(char::is_uppercase)
+        && !is_any(first.trim_end_matches([',', '.']), &["thy", "thine", "your", "our", "this", "that", "us", "me"])
+}
+
+/// Whether "give us" asks for time: "Five minutes", "a moment", "One Second".
+fn gives_time(after: &str) -> bool {
+    const SPANS: &[&str] = &["minute", "minutes", "second", "seconds", "moment", "moments", "hour", "hours", "break", "chance"];
+    after.split_whitespace().take(3).any(|word| is_any(word.trim_end_matches([',', '.']), SPANS))
+}
+
+/// Whether what follows "open with" or "praise God with" is a part of the service, a Bible
+/// passage or a person, not a song: "Let's open with Prayer", "start with Psalm 23".
+fn names_no_song_part(after: &str) -> bool {
+    let rest = after.trim_start().trim_start_matches(['"', '“', '‘']);
+    let rest = ["the ", "The ", "our ", "Our ", "a ", "A "]
+        .iter()
+        .find_map(|lead| rest.strip_prefix(lead))
+        .unwrap_or(rest);
+    let first = rest.split(|ch: char| !(ch.is_alphanumeric() || ch == '\'')).next().unwrap_or("");
+    names_a_book(rest) || is_any(first, SERVICE_PARTS) || is_any(first, SINGER_TITLES)
+}
+
+/// Lowercase words longer than three letters that a title may hold: "Turn Your Eyes Upon".
+const TITLE_SMALL_WORDS: &[&str] = &["with", "from", "upon", "unto", "into", "over", "thee", "thou", "than", "that", "through"];
+
+/// Words a title in title case keeps lowercase: "Standing on the Promises".
+const LOWER_IN_TITLES: &[&str] = &["a", "an", "the", "and", "or", "but", "nor", "of", "on", "in", "to", "at", "by", "for", "as"];
+
+/// The words of `text` when it reads as a title: two to ten words, the first and every long
+/// one capitalised, no digits.
+fn title_words(text: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(|ch: char| matches!(ch, ',' | '"' | '“' | '”' | '‘' | '’')))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let shaped = (2..=10).contains(&words.len())
+        && words[0].starts_with(char::is_uppercase)
+        && words.iter().all(|word| {
+            word.chars().all(|ch| ch.is_alphabetic() || matches!(ch, '\'' | '’' | '-'))
+                && (capital_or_short(word) || is_any(word, TITLE_SMALL_WORDS))
+        });
+    shaped.then_some(words)
+}
+
+/// Whether a short title-case line is someone spoken to, as in a prayer: "Almighty Father",
+/// "Dear Lord", "Gracious God".
+fn addresses_god(words: &[&str]) -> bool {
+    const CALLED: &[&str] = &["father", "lord", "god", "jesus", "king", "saviour", "savior", "spirit", "christ"];
+    const OPENS: &[&str] = &["dear", "o", "oh", "heavenly", "gracious", "almighty", "mighty", "lord", "father", "abba"];
+    words.len() <= 3 && (is_any(words[0], OPENS) || words.len() == 2 && is_any(words[1], CALLED))
+}
+
+/// Endings that call the room to sing the title said before them: "Rock of Ages, let's
+/// stand", "Shall We Gather at the River, all together".
+const CALLS_AFTER_TITLE: &[&str] = &[
+    ", let's stand", ", let us stand", ", let's all stand", ", let us all stand", ", let's rise",
+    ", let us rise", ", let us all rise", ", please stand", ", please rise", ", all together",
+    ", altogether", ", together", ", everybody", ", everyone", ", everybody sing",
+    ", everyone sing", ", all of us", ", with me", ", let's sing", ", let us sing",
+    ", let us all sing", ", let's all sing",
+];
+
+/// Where a service names a song by its place: "Before the sermon, Sweet Hour of Prayer".
+const SERVICE_SLOTS: &[&str] = &["before", "after", "for", "during"];
+
+/// A title said with no cue before it. A call after it ("Rock of Ages, let's stand", "It Is
+/// Well is our next song") or a singer or a place in the service before it ("Children's choir,
+/// Jesus Loves Me") makes it a call. A fragment that is all one title ("Be Thou My Vision.") is
+/// only a guess: the app takes it when it is a title or first line word for word.
+fn cueless_title(text: &str) -> Option<SongQuery> {
+    let title = title_shape(text)?;
+    // "Wait upon the Lord." and "Instead, Hosanna." put a call off or swap it, read elsewhere.
+    // "Will Your Anchor Hold." only ends on a wait word. Checked last: most talk never gets here.
+    let tokens = tokenize(text);
+    let opens_wait = tokens.iter().find(|token| matches!(token.kind, Kind::Word(_)))
+        .is_some_and(|first| first.is_any(&["wait", "hold", "hang", "stop", "pause"]));
+    match puts_off(&tokens) {
+        Some(PutOff::Wait) if !opens_wait => Some(title),
+        Some(_) => None,
+        None => Some(title),
+    }
+}
+
+fn title_shape(text: &str) -> Option<SongQuery> {
+    let sentence = one_sentence(text)?;
+    let snippet = || snippet_window(text);
+    let lower = sentence.to_lowercase();
+    if CALLS_AFTER_TITLE.iter().any(|call| lower.ends_with(call)) {
+        return title_then_call(text);
+    }
+    // "The special number this morning is Lead Me to Calvary."
+    if let Some(title) = title_after_order(sentence, &lower) {
+        return Some(title_query(title, true, snippet()));
+    }
+    // "Children's choir, Jesus Loves Me." or "Before the sermon, Sweet Hour of Prayer."
+    if let Some((label, rest)) = sentence.split_once(", ") {
+        let label: Vec<&str> = label.split_whitespace().collect();
+        let last = label.last().map_or("", |word| word.trim_matches(|ch: char| !ch.is_alphabetic()));
+        let first = label.first().copied().unwrap_or("");
+        let slot = is_any(first, SERVICE_SLOTS)
+            && label.len() <= 4
+            && label.iter().skip(1).all(|word| word.starts_with(char::is_lowercase));
+        let singer = label.len() <= 4 && (is_any(last, SINGERS) || is_any(first, SINGER_TITLES));
+        let words = title_words(rest).unwrap_or_default();
+        let call = !words.is_empty()
+            && (slot || singer)
+            && !is_any(words[0], GREETINGS)
+            && !names_no_song_part(rest)
+            && !addresses_god(&words);
+        if call {
+            return Some(title_query(words.join(" "), true, snippet()));
+        }
+    }
+    // "Be Thou My Vision." on its own, said as a whole sentence.
+    if !text.trim_end().ends_with(['.', '!']) {
+        return None;
+    }
+    let words = title_words(sentence)?;
+    // A title said alone reads in title case: after the first word, every word but the small
+    // ones has a capital. "Cry out to the Son of David", "We'll end with the
+    // Benediction" and "The Word was with God, and the Word was God" are talk.
+    let main: Vec<&&str> =
+        words[1..].iter().filter(|word| !is_any(word, LOWER_IN_TITLES) && !is_any(word, TITLE_SMALL_WORDS)).collect();
+    let lower = main.iter().filter(|word| !word.starts_with(char::is_uppercase)).count();
+    let talk = lower > 0
+        || is_any(words[0], GREETINGS)
+        || is_any(words[0], SINGER_TITLES)
+        || words.iter().any(|word| is_any(word, ADDRESS_WORDS) && !word.eq_ignore_ascii_case("o"))
+        || addresses_god(&words)
+        || names_a_book(sentence)
+        || points_to_a_book(sentence)
+        || is_any(&words.join(" "), EXCLAIMED);
+    if talk {
+        return None;
+    }
+    match title_query(sentence.to_owned(), false, snippet()) {
+        SongQuery::Title(title) => Some(SongQuery::Title(TitleCandidate { whole: true, ..title })),
+        other => Some(other),
+    }
+}
+
+/// What a preacher calls out on its own, a song title or not: "Praise the Lord!" alone is
+/// no call for the song.
+const EXCLAIMED: &[&str] = &[
+    "praise the lord", "praise god", "praise jesus", "praise him", "thank you jesus",
+    "thank you lord", "glory to god", "glory be to god", "bless the lord", "jesus is lord",
+    "god is good", "god is great", "god is love", "to god be the glory", "the lord is good",
+    "he is lord", "he is risen", "jesus saves", "holy holy holy", "worthy is the lamb",
+];
+
+/// Words that say which song: "our next song", "the closing hymn".
+const ORDER_WORDS: &[&str] = &["next", "closing", "opening", "first", "last", "final", "special", "theme", "response", "offertory"];
+/// Words that say when: "our song this morning", "the special number for today".
+const WHEN_WORDS: &[&str] = &["today", "for", "this", "the", "morning", "evening", "afternoon", "tonight", "now", "service", "sunday"];
+
+/// The title after "Our next selection is" or "The special number this morning will be", with
+/// `lower` the sentence in lowercase. A "number" or an "item" needs an order word, so "the
+/// number is" stays a count.
+fn title_after_order(sentence: &str, lower: &str) -> Option<String> {
+    let (at, len) = lower.find(" is ").map(|at| (at, 4)).or_else(|| lower.find(" will be ").map(|at| (at, 9)))?;
+    let head: Vec<&str> = lower[..at].split_whitespace().collect();
+    let (lead, rest) = head.split_first()?;
+    let noun = rest.iter().position(|word| is_any(word, &["song", "hymn", "selection", "number", "item", "piece"]))?;
+    let ordered = rest[..noun].iter().all(|word| is_any(word, ORDER_WORDS));
+    let plain = is_any(rest[noun], &["song", "hymn", "selection"]) || noun > 0;
+    let fits = is_any(lead, &["our", "the"])
+        && ordered
+        && plain
+        && rest[noun + 1..].len() <= 5
+        && rest[noun + 1..].iter().all(|word| is_any(word, WHEN_WORDS));
+    if !fits {
+        return None;
+    }
+    let tail = &sentence[at + len..];
+    let words = title_words(tail)?;
+    let talk = is_any(words[0], GREETINGS) || names_no_song_part(tail) || addresses_god(&words);
+    (!talk).then(|| words.join(" "))
+}
+
+/// A title said before a call to sing it: "Rock of Ages, let's stand", "Joy to the World, let
+/// us sing". A head that opens or ends on who sings, as "Children of the Heavenly King" does,
+/// may be the room spoken to ("Children of God, let's stand"), so only a title word for word
+/// takes it, as a card.
+fn title_then_call(text: &str) -> Option<SongQuery> {
+    let sentence = one_sentence(text)?;
+    let lower = sentence.to_lowercase();
+    let cut = CALLS_AFTER_TITLE.iter().find_map(|call| lower.strip_suffix(call))?;
+    let head = &sentence[..cut.len()];
+    let words = title_words(head)?;
+    let greets = is_any(words[0], GREETINGS)
+        || words.iter().any(|word| is_any(word, ADDRESS_WORDS))
+        || names_no_song_part(head)
+        || addresses_god(&words);
+    if greets {
+        return None;
+    }
+    let spoken_to = [words[0], words[words.len() - 1]].iter().any(|word| is_any(word, SINGERS) || is_any(word, SINGER_TITLES));
+    match title_query(words.join(" "), !spoken_to, snippet_window(text)) {
+        SongQuery::Title(title) => Some(SongQuery::Title(TitleCandidate { whole: spoken_to, ..title })),
+        other => Some(other),
+    }
+}
+
+/// The fragment when it is one plain sentence, with its full stop taken off.
+fn one_sentence(text: &str) -> Option<&str> {
+    let said = text.trim();
+    // "Joy to the World!" may close on one "!".
+    let said = said.strip_suffix('!').unwrap_or(said);
+    if said.contains(['?', '!', ';', ':']) {
+        return None;
+    }
+    let sentence = said.trim_end_matches(['.', '…']).trim_end();
+    (!sentence.is_empty() && !sentence.contains('.')).then_some(sentence)
+}
+
+/// The words before "is our next song" or "will be the closing hymn" when they read as a
+/// title, with `lower` the sentence in lowercase.
+fn title_before_order<'a>(sentence: &'a str, lower: &str) -> Option<&'a str> {
+    // "Great Is Thy Faithfulness will be the opening song" has an "is" of its own.
+    let splits = lower.match_indices(" is ").map(|(at, _)| (at, 4))
+        .chain(lower.match_indices(" will be ").map(|(at, _)| (at, 9)));
+    let at = splits.filter(|&(at, len)| names_order(&lower[at + len..])).map(|(at, _)| at).min()?;
+    let head = &sentence[..at];
+    let words: Vec<&str> = head.split_whitespace().collect();
+    let lead = words.first()?;
+    // "It Is Well" and "What a Friend We Have in Jesus" open on a word talk opens on too:
+    // said in title case they are titles, where "what we need" is talk.
+    let titled = title_words(head).is_some();
+    let talk = words.len() < 2
+        || words.len() > TITLE_MAX_WORDS
+        || head.contains(',') && !titled
+        || head.bytes().any(|byte| byte.is_ascii_digit())
+        || !titled && (is_any(lead, NOT_TITLE_START) || is_any(lead, NOT_NAMES))
+        // "The Lord is our song" names no title.
+        || words.iter().all(|word| is_any(word, NOT_NAMES))
+        || is_any(lead, GREETINGS)
+        || is_any(lead, &["my", "your", "his", "her", "their", "our", "a", "an"])
+        || words.iter().any(|word| is_any(word, &["song", "songs", "hymn", "hymns"]))
+        || names_no_song_part(head);
+    (!talk).then_some(head)
+}
+
+/// Whether `order` (lowercase) is "our next song" or "the closing hymn for this morning".
+fn names_order(order: &str) -> bool {
+    let order: Vec<&str> = order.split_whitespace().collect();
+    let Some(song) = order.iter().position(|word| is_any(word, &["song", "hymn"])) else {
+        return false;
+    };
+    order.first().is_some_and(|first| is_any(first, &["our", "the"]))
+        && (1..=3).contains(&song)
+        && order[1..song].iter().all(|word| is_any(word, ORDER_WORDS))
+        && order[song + 1..].iter().all(|word| is_any(word, WHEN_WORDS))
 }
 
 fn capital_or_short(word: &str) -> bool {
@@ -3664,6 +4062,7 @@ mod tests {
                 text: "Amazing Grace".to_string(),
                 cued: true,
                 snippet: "ñññ let's sing Amazing Grace.".to_string(),
+                whole: false,
             })]
         );
     }
@@ -3963,6 +4362,7 @@ mod tests {
                 text: "Amazing Grace".to_string(),
                 cued: true,
                 snippet: "let's sing Amazing Grace. Then we pray".to_string(),
+                whole: false,
             })]
         );
     }
@@ -3999,6 +4399,7 @@ mod tests {
                 text: "Holy Holy Holy".to_string(),
                 cued: true,
                 snippet: "we stand and sing Holy Holy Holy.".to_string(),
+                whole: false,
             })]
         );
     }
@@ -5132,6 +5533,26 @@ mod tests {
     #[test]
     fn a_whole_title_before_a_full_stop_still_queues() {
         assert_eq!(spotted("Let us sing Amazing Grace. || Please stand."), ["title Amazing Grace"]);
+    }
+
+    #[test]
+    fn a_sentence_that_sends_people_to_a_book_or_quotes_a_verse_is_no_title() {
+        for said in [
+            "Turn to Isaiah.",
+            "We're in Isaiah.",
+            "Go to Proverbs.",
+            "Open to Second Corinthians.",
+            "The Word was with God, and the Word was God.",
+        ] {
+            assert_eq!(spotted(said), Vec::<String>::new(), "{said}");
+        }
+        for (said, title) in [
+            ("Dare to Be a Daniel.", "Dare to Be a Daniel"),
+            ("Abide with Me.", "Abide with Me"),
+            ("Be Thou My Vision.", "Be Thou My Vision"),
+        ] {
+            assert_eq!(spotted(said), [format!("card {title}")], "{said}");
+        }
     }
 
     #[test]
