@@ -35,6 +35,13 @@ const ECHO_HEARD: f32 = 0.6;
 /// then they are quoting it, and showing it is right.
 const PREACH_MOVE_COVERAGE: f32 = 0.6;
 
+/// Share of a verse that must be said to move there before anything of the current verse was
+/// read. Until then the reader has only named the passage and may well be talking.
+const UNREAD_MOVE_COVERAGE: f32 = 0.5;
+/// Words of the current verse, or the share of it, that show it is being read.
+const READ_WORDS: usize = 2;
+const READ_SHARE: f32 = 0.3;
+
 /// Share of the current verse a one-word repeat must carry to count.
 const ECHO_WEIGHT: f32 = 0.1;
 
@@ -127,6 +134,14 @@ pub struct ReadingMode {
     /// Word ids from the last fragment that the current verse didn't explain.
     /// A verse split across two fragments adds up.
     last_free: Vec<u32>,
+    /// The current verse was named but nothing of it has been read yet.
+    unread: bool,
+    /// Nothing was read or moved to since the passage was named, so a lone number is more
+    /// likely a count than a verse.
+    only_named: bool,
+    /// Set while a passage named as a whole chapter waits for its first verse, which nobody
+    /// asked for, to be read: the words of it said in the last fragment.
+    first_verse: Option<Vec<u32>>,
     /// Fragments in a row that added nothing to the current verse.
     stale: u32,
     /// The speaker has stopped reading to preach. Only a clear reading of
@@ -163,6 +178,9 @@ impl ReadingMode {
             postings: Vec::new(),
             heard: Vec::new(),
             last_free: Vec::new(),
+            unread: true,
+            only_named: true,
+            first_verse: None,
             stale: 0,
             preaching: false,
             read_words: 0,
@@ -247,6 +265,9 @@ impl ReadingMode {
         self.idf = idf;
         self.postings = postings;
         self.last_free.clear();
+        self.unread = true;
+        self.only_named = true;
+        self.first_verse = None;
         self.stale = 0;
         self.preaching = false;
         self.read_words = 0;
@@ -293,13 +314,6 @@ impl ReadingMode {
         } else {
             None
         }
-    }
-
-    /// Makes the next bare number count as a chapter. Call this when a
-    /// "book chapter" phrase arrives without a number.
-    pub fn set_expecting_chapter(&mut self) {
-        self.bare_number_context = BareNumberContext::ExpectingChapter;
-        log::info!("[READING] Context set to ExpectingChapter");
     }
 
     /// Turns reading mode off and drops the loaded verses. Called when the
@@ -474,6 +488,7 @@ impl ReadingMode {
         if !self.verses.is_empty() {
             if let Some(advance) = self.check_verse_number_reference(text) {
                 self.active = true; // resume if paused
+                self.hear(text);
                 return Some(advance);
             }
         }
@@ -483,6 +498,59 @@ impl ReadingMode {
         }
 
         self.follow_text(text)
+    }
+
+    /// Takes in the fragment that named the passage [`Self::start`] just loaded. Its words never
+    /// move the reading, since they name the verse ("Joshua 14:12, Caleb's request"), but what
+    /// they read of it counts. A `whole_chapter` asked for no verse, so its first one is
+    /// returned once it is read: here, when the reading has begun, or on a later fragment.
+    pub fn named(&mut self, said: &str, whole_chapter: bool) -> Option<ReadingAdvance> {
+        self.bare_number_context = BareNumberContext::None;
+        self.first_verse = whole_chapter.then(Vec::new);
+        self.hear(said);
+        let (ids, words, unknown) = self.word_ids(said);
+        self.first_verse_read(&ids, unknown * 2 > words)
+    }
+
+    /// The first verse of a chapter named with no verse, once `ids` and the fragment before
+    /// them say as much of it as a move to a new verse takes. A fragment that was mostly
+    /// `talk`, words the chapter doesn't have, adds nothing to the next one.
+    fn first_verse_read(&mut self, ids: &[u32], talk: bool) -> Option<ReadingAdvance> {
+        let before = self.first_verse.take()?;
+        let verse = self.verses.get(self.current_index)?;
+        let said = |id: &&u32| ids.contains(*id) || before.contains(*id);
+        let covered: f32 = verse.words.iter().filter(said).map(|&id| self.idf[id as usize]).sum();
+        if verse.words.iter().filter(said).count() >= READ_WORDS.min(verse.words.len()).max(1)
+            && covered >= UNREAD_MOVE_COVERAGE * verse.weight.min(self.average_weight)
+        {
+            return self.advance(self.current_index);
+        }
+        let now = verse.words.iter().copied().filter(|id| !talk && ids.contains(id));
+        self.first_verse = Some(now.collect());
+        None
+    }
+
+    /// Counts what `text` says of the current verse as read, without moving. For the fragment
+    /// that named the verse, which often reads its first words too.
+    fn hear(&mut self, text: &str) {
+        if self.verses.is_empty() {
+            return;
+        }
+        let (ids, ..) = self.word_ids(text);
+        for id in ids {
+            if self.verses[self.current_index].words.contains(&id) {
+                self.heard[id as usize] = true;
+            }
+        }
+        self.unread = self.unread && !self.is_read();
+        self.only_named = self.only_named && self.unread;
+    }
+
+    /// Whether enough of the current verse was heard to say it is being read.
+    fn is_read(&self) -> bool {
+        let words = &self.verses[self.current_index].words;
+        words.iter().filter(|&&id| self.heard[id as usize]).count() >= READ_WORDS
+            || self.heard_share(self.current_index) >= READ_SHARE
     }
 
     /// Matches a fragment against the verses around the current one and
@@ -552,7 +620,9 @@ impl ReadingMode {
                     covered += self.idf[id as usize];
                 }
             }
-            let ready = if self.preaching {
+            let ready = if self.unread {
+                covered >= UNREAD_MOVE_COVERAGE * target.weight.min(self.average_weight)
+            } else if self.preaching {
                 covered >= PREACH_MOVE_COVERAGE * target.weight
             } else if self.stale >= STALE_FRAGMENTS {
                 covered >= STALE_MOVE_COVERAGE * target.weight
@@ -565,7 +635,7 @@ impl ReadingMode {
             let enough = if best - cur > 1 || self.preaching {
                 matched >= 3.min(target.words.len())
             } else {
-                matched >= 2 || self.stale == 0
+                matched >= 2 || self.stale == 0 && !self.unread
             };
             if ready && enough {
                 let heard: Vec<u32> = target
@@ -580,6 +650,7 @@ impl ReadingMode {
                 self.note_reading(words, unknown, preaching);
                 let advance = self.advance_to(best);
                 self.preaching = preaching;
+                self.unread = false;
                 for id in heard {
                     self.heard[id as usize] = true;
                 }
@@ -596,7 +667,7 @@ impl ReadingMode {
             talk,
         );
         self.last_free = free;
-        None
+        self.first_verse_read(&ids, unknown * 2 > words)
     }
 
     /// Marks what was heard of the current verse when nothing moved, and
@@ -624,6 +695,8 @@ impl ReadingMode {
                 self.heard[id as usize] = true;
             }
         }
+        self.unread = self.unread && !self.is_read();
+        self.only_named = self.only_named && self.unread;
         // Any new word of the current verse means it is still being read.
         // Preaching repeats words already heard. After preaching, reading
         // shows as two new words, or new words with nothing from outside.
@@ -780,9 +853,10 @@ impl ReadingMode {
             .replace("verses verses ", "verses ");
 
         let verse_num = extract_verse_number(&cleaned)?;
-        // A lone number while preaching is more likely an answer or a count
-        // than a verse. "Verse N" still works.
-        if (self.preaching || self.stale >= STALE_FRAGMENTS) && !cleaned.contains("verse") {
+        // A lone number while preaching, or straight after the passage was named, is more
+        // likely an answer or a count than a verse. "Verse N" still works.
+        let talking = self.preaching || self.only_named || self.stale >= STALE_FRAGMENTS;
+        if talking && !cleaned.contains("verse") {
             return None;
         }
 
@@ -798,10 +872,7 @@ impl ReadingMode {
 
     /// Moves to the verse at `index` and returns the advance event.
     fn advance_to(&mut self, index: usize) -> Option<ReadingAdvance> {
-        let verse = self.verses.get(index)?;
-        let verse_number = verse.verse_number;
-        let verse_text = verse.text.clone();
-
+        let advance = self.advance(index)?;
         if let Some(old) = self.verses.get(self.current_index) {
             for &id in &old.words {
                 self.heard[id as usize] = false;
@@ -810,12 +881,22 @@ impl ReadingMode {
         self.current_index = index;
         self.last_match_time = Instant::now();
         self.last_free.clear();
+        self.unread = true;
+        self.only_named = false;
+        self.first_verse = None;
         self.stale = 0;
         self.preaching = false;
 
-        let reference = format!("{} {}:{verse_number}", self.book_name, self.chapter);
-        log::info!("[READING] Advanced to: {reference}");
+        log::info!("[READING] Advanced to: {}", advance.reference);
+        Some(advance)
+    }
 
+    /// The event for the verse at `index`.
+    fn advance(&self, index: usize) -> Option<ReadingAdvance> {
+        let verse = self.verses.get(index)?;
+        let verse_number = verse.verse_number;
+        let verse_text = verse.text.clone();
+        let reference = format!("{} {}:{verse_number}", self.book_name, self.chapter);
         Some(ReadingAdvance {
             translation_id: self.translation_id,
             book_number: self.book_number,
@@ -1404,6 +1485,154 @@ mod tests {
         ] {
             assert_eq!(rm.check_transcript(text).map(|a| a.verse), want, "after {text:?}");
         }
+    }
+
+    fn chapter(texts: &[&str]) -> Vec<(i32, String)> {
+        texts.iter().zip(1..).map(|(text, verse)| (verse, (*text).to_string())).collect()
+    }
+
+    fn psalm_23() -> Vec<(i32, String)> {
+        chapter(&[
+            "The Lord is my shepherd; I shall not want.",
+            "He maketh me to lie down in green pastures: he leadeth me beside the still waters.",
+            "He restoreth my soul: he leadeth me in the paths of righteousness for his name\u{2019}s sake.",
+            "Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me.",
+            "Thou preparest a table before me in the presence of mine enemies: thou anointest my head with oil; my cup runneth over.",
+            "Surely goodness and mercy shall follow me all the days of my life: and I will dwell in the house of the Lord for ever.",
+        ])
+    }
+
+    fn psalm_1() -> Vec<(i32, String)> {
+        chapter(&[
+            "Blessed is the man that walketh not in the counsel of the ungodly, nor standeth in the way of sinners, nor sitteth in the seat of the scornful.",
+            "But his delight is in the law of the Lord; and in his law doth he meditate day and night.",
+            "And he shall be like a tree planted by the rivers of water, that bringeth forth his fruit in his season; his leaf also shall not wither; and whatsoever he doeth shall prosper.",
+            "The ungodly are not so: but are like the chaff which the wind driveth away.",
+        ])
+    }
+
+    fn john_3() -> Vec<(i32, String)> {
+        chapter(&[
+            "There was a man of the Pharisees, named Nicodemus, a ruler of the Jews:",
+            "The same came to Jesus by night, and said unto him, Rabbi, we know that thou art a teacher come from God: for no man can do these miracles that thou doest, except God be with him.",
+            "Jesus answered and said unto him, Verily, verily, I say unto thee, Except a man be born again, he cannot see the kingdom of God.",
+            "Nicodemus saith unto him, How can a man be born when he is old? can he enter the second time into his mother\u{2019}s womb, and be born?",
+        ])
+    }
+
+    /// Talk right after the passage is named, before any of it is read, moves nothing.
+    #[test]
+    fn talk_before_the_first_verse_is_read_stays_put() {
+        for (verses, said) in [
+            (psalm_23(), "I was walking through the valley last week."),
+            (psalm_23(), "Let us lie down our burdens."),
+            (psalm_23(), "My enemies set a table for me once."),
+            (psalm_1(), "The law of this country says otherwise."),
+            (psalm_1(), "I planted a tree by the river when I was a boy."),
+            (john_3(), "Nicodemus was afraid, so he came at night."),
+            (john_3(), "Jesus answered him."),
+        ] {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 19, "Psalms", 1, 1, verses);
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), None, "{said}");
+            assert_eq!(rm.current_verse(), Some(1), "{said}");
+        }
+    }
+
+    /// A reader whose first verse was missed is still followed once they read the next one.
+    #[test]
+    fn a_reading_whose_first_verse_was_missed_is_picked_up() {
+        for (verses, said, want) in [
+            (psalm_23(), "He makes me lie down in green pastures.", 2),
+            (psalm_1(), "But his delight is in the law of the Lord.", 2),
+            (john_3(), "The same came to Jesus by night and said unto him, Rabbi, we know that thou art a teacher", 2),
+            (psalm_23(), "He restores my soul, he leads me in paths of righteousness", 3),
+        ] {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 19, "Psalms", 1, 1, verses);
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), Some(want), "{said}");
+        }
+    }
+
+    /// A lone number right after the passage is named is not a verse. Once the verse is read,
+    /// or a verse was asked for, it is.
+    #[test]
+    fn a_lone_number_before_the_reading_starts_is_not_a_verse() {
+        let mut rm = ReadingMode::new();
+        rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+        assert_eq!(rm.check_transcript("Three."), None);
+        assert_eq!(rm.check_transcript("Six."), None);
+        assert_eq!(rm.check_transcript("The Lord is my shepherd; I shall not want."), None);
+        assert_eq!(rm.check_transcript("Three.").map(|a| a.verse), Some(3));
+
+        rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+        assert_eq!(rm.check_transcript("Verse three.").map(|a| a.verse), Some(3));
+        assert_eq!(rm.check_transcript("Four.").map(|a| a.verse), Some(4));
+    }
+
+    /// "Let us read Psalm 23." asks for no verse, so verse 1 is given once it is read, and only
+    /// then. Named by its number it was given already.
+    #[test]
+    fn a_whole_chapter_gives_its_first_verse_once_it_is_read() {
+        let start = || {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+            rm
+        };
+        let first = "The Lord is my shepherd; I shall not want.";
+        let second = "He makes me lie down in green pastures.";
+
+        // The chapter waited for a verse, so the fragment that sends it is often verse 1.
+        let mut rm = start();
+        assert_eq!(rm.named(first, true).map(|a| a.verse), Some(1));
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
+
+        // Released by a quiet room, with talk before the reading.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        assert_eq!(rm.check_transcript("I want us to look at this together."), None);
+        assert_eq!(rm.check_transcript("My father was a shepherd."), None);
+        assert_eq!(rm.check_transcript("He kept goats."), None);
+        assert_eq!(rm.check_transcript(first).map(|a| a.reference), Some("Psalms 23:1".into()));
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
+
+        // Read in two pieces.
+        let mut rm = start();
+        assert_eq!(rm.named("The Lord is", true), None);
+        assert_eq!(rm.check_transcript("my shepherd; I shall not want.").map(|a| a.verse), Some(1));
+
+        // The reader's first verse was missed: verse 2 comes next, and never verse 1.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
+        assert_eq!(rm.check_transcript("He leads me beside the still waters."), None);
+
+        let mut rm = start();
+        assert_eq!(rm.named(first, false), None);
+        assert_eq!(rm.check_transcript(first), None);
+    }
+
+    /// "Chapter" said about the last passage says nothing about the number after a new one.
+    #[test]
+    fn a_new_passage_forgets_that_a_chapter_was_expected() {
+        let mut rm = ReadingMode::new();
+        rm.start(1, 43, "John", 3, 1, john_3());
+        assert!(rm.check_chapter_command("John chapter").is_none());
+        rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+        rm.named("Turn to Psalm chapter 23 verse 1.", false);
+        assert!(rm.check_chapter_command("Three.").is_none());
+    }
+
+    /// "Verse 2, he maketh me to lie down" names the verse and reads its first words.
+    #[test]
+    fn the_words_said_with_a_verse_number_count_as_read() {
+        let mut rm = ReadingMode::new();
+        rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+        let named = rm.check_transcript("Verse 2, he maketh me to lie down in green pastures");
+        assert_eq!(named.map(|a| a.verse), Some(2));
+        assert!(!rm.unread);
+        rm.check_transcript("Verse 4.");
+        assert!(rm.unread);
     }
 
     #[test]

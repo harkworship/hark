@@ -2932,6 +2932,84 @@ pub(crate) fn loved_before(before: &str) -> bool {
         && !words.next().is_some_and(|prev| prev.eq_ignore_ascii_case("so"))
 }
 
+/// Whether the order before a verse or hymn is one somebody else was given, or a habit: "I told
+/// him to read", "He said read", "I had to read", "Go home and read". "The pastor asked us to turn
+/// to" and "I've asked Sister Ama to read" are the service itself, so they stay orders.
+pub(crate) fn told_to_others(before: &str) -> bool {
+    const TOLD: &[&str] = &[
+        "told", "asked", "advised", "urged", "begged", "encouraged", "instructed", "commanded",
+        "reminded", "taught", "made",
+    ];
+    const TELL: &[&str] =
+        &["tell", "tells", "ask", "asks", "advise", "advises", "encourage", "encourages", "urge"];
+    const OFTEN: &[&str] =
+        &["i", "we", "they", "he", "she", "always", "often", "usually", "would", "used", "people"];
+    const LEADERS: &[&str] = &[
+        "pastor", "reverend", "rev", "bishop", "prophet", "minister", "elder", "deacon", "apostle",
+        "evangelist", "osofo", "papa", "daddy", "mc", "leader",
+    ];
+    const NAMED: &[&str] = &["brother", "bro", "sister", "sis", "auntie", "uncle", "mama"];
+    // Said to the room, so the order is the room's.
+    const ROOM: &[&str] = &[
+        "you", "your", "everybody", "everyone", "all", "church", "congregation", "choir", "saints",
+    ];
+    // Another clause starts, with its own order: "I told him to wait and now let us turn to".
+    const AFRESH: &[&str] = &["let", "let's", "please", "now", "so", "i", "we", "today"];
+    const OTHERS: &[&str] = &["he", "she", "they", "god", "lord", "angel", "jesus"];
+    let low = lowered(before);
+    let clause = clause(&low);
+    let words = clause_words(clause);
+    let Some(call) = words.iter().rposition(|word| CALL_VERBS.contains(word)) else {
+        return false;
+    };
+    let (lead, verb) = (&words[..call], words[call]);
+    let would = |at: usize| lead[at.saturating_sub(3)..at].iter().any(|word| modal(word));
+    let to = lead.strip_suffix(&["to"]);
+    match lead {
+        [.., "had", "to"] | [.., "go", "home", "and"] | [.., "people" | "they" | "he" | "she"]
+            if verb == "read" => return true,
+        [.., who, "should" | "must"] if verb == "read" => return !matches!(*who, "we" | "i"),
+        [.., "said", "to", "him" | "her" | "them"] | [.., "said", "to", "my", _] => return true,
+        _ => {}
+    }
+    if let Some([.., "like" | "love" | "enjoy" | "prefer"]) = to {
+        return !would(lead.len() - 2);
+    }
+    if let [.., who, "said" | "says"] = to.unwrap_or(lead) {
+        return OTHERS.contains(who);
+    }
+    let Some(at) = lead.iter().rposition(|word| TOLD.contains(word) || TELL.contains(word)) else {
+        return false;
+    };
+    let (who, told, rest) = (&lead[..at], lead[at], &lead[at + 1..]);
+    let object = &rest[..rest.iter().position(|word| *word == "to").unwrap_or(rest.len())];
+    // "I told him, read": the comma starts what was said, where the one in "I told him to wait,
+    // turn to" starts another order.
+    let quoted = object.len() == rest.len();
+    let split = clause.rsplit_once(',').is_some_and(|(_, tail)| {
+        clause_words(tail).iter().any(|word| CALL_VERBS.contains(word))
+    });
+    if object.is_empty()
+        || object.iter().any(|word| ROOM.contains(word))
+        || rest.iter().any(|word| AFRESH.contains(word))
+        || split && !quoted
+        // "He made me read", but "I made a mistake, turn to" and "God made me glad, turn to".
+        || quoted && split == (told == "made")
+        || told == "made" && !matches!(verb, "read" | "sing")
+    {
+        return false;
+    }
+    if TELL.contains(&told) {
+        return who.last().is_some_and(|word| OFTEN.contains(word));
+    }
+    let named = |word: &&str| LEADERS.contains(word) || NAMED.contains(word);
+    let leader = who.iter().any(|word| LEADERS.contains(word)) && !who.contains(&"my");
+    let just = told == "asked"
+        && (object.first().is_some_and(named)
+            || who.iter().any(|word| matches!(*word, "have" | "has") || word.ends_with("'ve")));
+    !just && !(leader && object.iter().any(|word| matches!(*word, "us" | "me")))
+}
+
 /// Whether the clause after an item is only a time or place phrase with no verb, as in "tonight",
 /// "this evening", "at the vigil" or "in the second service". It says when or where something is
 /// meant, so the item is not an order yet. Present time ("today", "now"), a translation, and

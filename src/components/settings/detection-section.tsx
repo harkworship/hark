@@ -52,7 +52,8 @@ export function DetectionSection() {
               <p className="pl-6">
                 Hark waits {COOLDOWN_MS / 1000} seconds between changes so the screen doesn't
                 flicker. A verse read in order goes up when the wait ends. Anything else heard
-                sooner waits for you on the heard card.
+                sooner waits for you on the heard card, and so does everything heard while the
+                screens are blank.
               </p>
             </div>
           }
