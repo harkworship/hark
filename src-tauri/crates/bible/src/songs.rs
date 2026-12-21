@@ -103,6 +103,11 @@ fn song_code(input: &str) -> Option<String> {
 /// An FTS5 query for titles that hold `input` as a phrase, as in
 /// `title : "to god be the glory"`. Empty when `input` has no words.
 fn build_title_phrase_query(input: &str) -> String {
+    build_phrase_query("title", input)
+}
+
+/// An FTS5 query for `column` holding `input` as a phrase. Empty when `input` has no words.
+fn build_phrase_query(column: &str, input: &str) -> String {
     let words: Vec<String> = input
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|w| !w.is_empty())
@@ -111,7 +116,7 @@ fn build_title_phrase_query(input: &str) -> String {
     if words.is_empty() {
         return String::new();
     }
-    format!("title : \"{}\"", words.join(" "))
+    format!("{column} : \"{}\"", words.join(" "))
 }
 
 /// A summary `SELECT` over one database, `main` or `userdb`.
@@ -228,6 +233,34 @@ impl BibleDb {
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The first line of every installed song's first verse, as the song previews read it,
+    /// from the same hymnals [`Self::song_titles`] reads. A song with no verses gives none.
+    pub fn song_first_lines(&self) -> Result<Vec<String>, BibleError> {
+        let conn = self.point_conn();
+        let cte = shadows_cte();
+        let first = |db: &str| {
+            format!(
+                "SELECT (SELECT text FROM {db}.song_sections ss WHERE ss.song_id = s.id \
+                     ORDER BY position ASC LIMIT 1) AS text \
+                 FROM {db}.songs s WHERE s.hymnal_slug NOT IN (SELECT slug FROM shadows)"
+            )
+        };
+        let sql = format!("{cte} SELECT text FROM ({} UNION ALL {}) WHERE text IS NOT NULL", first("main"), first(USER_DB_SCHEMA));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut lines = Vec::new();
+        for text in rows {
+            let text = text?;
+            let line = text.split('\n').next().unwrap_or(&text).trim();
+            if !line.is_empty() {
+                lines.push(line.to_owned());
+            }
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        Ok(lines)
     }
 
     /// Fetch one song by hymnal and id, with its sections in order.
@@ -431,13 +464,33 @@ impl BibleDb {
         query: &str,
         limit: usize,
     ) -> Result<SongsWithPreviews, BibleError> {
-        let fts = build_title_phrase_query(query);
+        self.search_phrase_with_previews(&build_title_phrase_query(query), None, limit)
+    }
+
+    /// Songs whose words hold `query` as a whole phrase, in `hymnal` or all, with their
+    /// first lines. A first line said word for word finds its song this way, where the
+    /// full-text search ranks songs that share its common words above it.
+    pub fn search_song_words_with_previews(
+        &self,
+        query: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
+        self.search_phrase_with_previews(&build_phrase_query("body", query), hymnal, limit)
+    }
+
+    fn search_phrase_with_previews(
+        &self,
+        fts: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
         if fts.is_empty() {
             return Ok((vec![], Ok(vec![])));
         }
         let conn = self.live_conn();
         let conn = conn.unchecked_transaction()?;
-        let found = Self::search_songs_fts(&conn, &fts, None, limit)?;
+        let found = Self::search_songs_fts(&conn, fts, hymnal, limit)?;
         let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
         let previews = Self::song_previews_on(&conn, &keys);
         Ok((found, previews))
@@ -1131,6 +1184,21 @@ mod integration {
     }
 
     // ── list_hymnals ────────────────────────────────────────────────
+
+    #[test]
+    fn words_phrase_search_finds_songs_whose_words_hold_the_phrase() {
+        let (db, _b, _u) = fixture();
+        let found = |query: &str, hymnal: Option<&str>| -> Vec<(String, i64)> {
+            let (hits, previews) = db.search_song_words_with_previews(query, hymnal, 5).unwrap();
+            assert_eq!(previews.unwrap().len(), hits.len());
+            hits.into_iter().map(|s| (s.hymnal_slug, s.id)).collect()
+        };
+        assert_eq!(found("amazing grace, how sweet", None), vec![("popular".to_string(), 3)]);
+        // The words in another order are no phrase.
+        assert_eq!(found("grace amazing", None), vec![]);
+        assert_eq!(found("amazing grace how sweet", Some("sda")), vec![]);
+        assert_eq!(found("", None), vec![]);
+    }
 
     #[test]
     fn list_hymnals_merges_both_dbs_with_counts() {
@@ -2013,6 +2081,32 @@ mod integration {
     // ── search_songs_with_previews ──────────────────────────────────
 
     /// The previews of `query`'s hits, as `(key, first line, sections)`.
+    /// The first line of each song's first verse, from both databases, each line once.
+    #[test]
+    fn first_lines_are_each_songs_first_line_from_both_dbs() {
+        let (db, _b, _u) = fixture();
+        let lines = db.song_first_lines().unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                "Amazing grace how sweet the sound",
+                "Amazing user tune",
+                "Holy holy holy",
+                "Praise to the Lord the Almighty",
+                "User song one",
+            ]
+        );
+    }
+
+    /// A shadow hymnal's first lines are left out, as its titles are.
+    #[test]
+    fn first_lines_leave_out_shadow_hymnals() {
+        let (db, _b, _u) = shadow_family_fixture();
+        let lines = db.song_first_lines().unwrap();
+        assert!(!lines.iter().any(|l| l.contains("Ayeyi") || l.contains("Orphanstanza")), "{lines:?}");
+        assert_eq!(lines.len(), 5);
+    }
+
     fn previews_of(db: &BibleDb, query: &str) -> Vec<((String, i64), String, i64)> {
         let (_, previews) = db.search_songs_with_previews(query, None, 5).unwrap();
         previews.unwrap().into_iter().map(|p| (p.key, p.first_line, p.sections)).collect()
