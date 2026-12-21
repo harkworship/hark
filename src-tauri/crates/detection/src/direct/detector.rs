@@ -637,7 +637,8 @@ impl DirectDetector {
             found.verse_ref.book_number == book && found.verse_ref.chapter == number
         };
         let newer = self.pending_chapter.as_ref().map(|(found, _)| found.verse_ref.book_number);
-        if results.iter().any(same) || newer == Some(book) {
+        let again = self.pending_chapter.as_ref().is_some_and(|(found, _)| same(found));
+        if results.iter().any(same) || again {
             return;
         }
         let asking = self.anchor.is_some_and(|anchor| {
@@ -656,7 +657,9 @@ impl DirectDetector {
             || parser::refusal_phrase_len(&tokens, 0) > 0
             || parser::correction_phrase_len(&tokens, 0) > 0;
         let mut chapter = chapter;
-        if taken_back {
+        // "Turn to Romans 5", then "I mean Romans 6": the newer chapter of the book is the one
+        // meant, so the first goes out as a card.
+        if taken_back || newer == Some(book) {
             chapter.confidence = chapter.confidence.min(GUESS);
         }
         let quiet = results.is_empty();
@@ -4402,6 +4405,21 @@ mod tests {
         // A number with words after it may be a count, so it stays a card.
         let found = heard(&["John 3:16", "no, 17 people came"]);
         assert!(found[1].iter().all(|(_, score)| *score <= GUESS), "{found:?}");
+    }
+
+    #[test]
+    fn a_chapter_corrected_to_another_of_its_book_stays_as_a_card() {
+        for (first, next, old, fixed) in [
+            ("Turn to Romans 5.", "I mean Romans 6.", "Romans 5:1", "Romans 6:1"),
+            ("Open Galatians 4.", "Sorry, Galatians 5.", "Galatians 4:1", "Galatians 5:1"),
+            ("Psalm 22.", "No, Psalm 23.", "Psalms 22:1", "Psalms 23:1"),
+        ] {
+            let found = heard(&[first, next]);
+            assert_eq!(found[1][0], (old.to_owned(), GUESS), "{first} {next}");
+            assert_eq!(found[1][1].0, fixed, "{first} {next}");
+        }
+        // Said again, the same chapter goes out once.
+        assert_eq!(refs(&["Turn to Romans 5.", "Romans 5."])[1], ["Romans 5:1"]);
     }
 
     #[test]
