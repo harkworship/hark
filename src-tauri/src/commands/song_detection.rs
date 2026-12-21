@@ -288,6 +288,11 @@ impl SessionSpotter {
         self.titles = Some((session, titles));
     }
 
+    /// Whether `text`, heard in `session`, is one installed title or first line and nothing else.
+    pub fn names_song(&self, session: u64, text: &str) -> bool {
+        self.titles.as_ref().is_some_and(|(read, titles)| *read == session && titles.names_whole(text))
+    }
+
     /// Spot songs in a fragment heard in `session`.
     pub fn spot(&mut self, session: u64, text: &str) -> Vec<hark_detection::SongQuery> {
         self.spot_at(session, text, std::time::Instant::now())
@@ -1316,6 +1321,23 @@ mod tests {
             assert!(!spotter.wants_titles(4));
             let found = spotter.spot(4, "Lift your voices with Bringing in the Sheaves.");
             assert!(matches!(&found[..], [hark_detection::SongQuery::Title(_)]), "{found:?}");
+        }
+
+        /// The quote search skips a sentence that is only a title or first line of this session.
+        #[test]
+        fn a_sentence_that_is_only_a_title_names_a_song() {
+            let index = hark_detection::songs::TitleIndex::new(["Amazing Grace"]).with_first_lines(["Come, we that love the Lord,"]);
+            let mut spotter = SessionSpotter::new();
+            spotter.spot(5, "Good morning.");
+            assert!(!spotter.names_song(5, "Amazing grace."), "no titles read yet");
+            spotter.set_titles(5, std::sync::Arc::new(index));
+            for text in ["Amazing grace.", "amazing grace", "Amazing Grace!", "Come, we that love the Lord."] {
+                assert!(spotter.names_song(5, text), "{text}");
+            }
+            for text in ["Amazing grace, how can it be?", "His amazing grace.", "Grace."] {
+                assert!(!spotter.names_song(5, text), "{text}");
+            }
+            assert!(!spotter.names_song(6, "Amazing grace."), "another session");
         }
 
         /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.
