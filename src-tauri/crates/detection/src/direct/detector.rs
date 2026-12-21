@@ -1592,7 +1592,11 @@ impl DirectDetector {
                     && talk == Talk::Clear
                     && title.all(|token| token.kind != Kind::Comma);
                 let heading = !named && short_lead(last_sentence(&before));
-                let asked = whole || (at_end || titled) && (alone || heading || called || ordered);
+                // "Isaiah 40, thirty one verses." counts the verses about to be read.
+                let counted = paused && verse_count(tail);
+                let titled = titled || counted;
+                let asked = whole
+                    || (at_end || titled) && (alone || heading || called || ordered || counted);
                 // With nothing asking for it, a word or a name needs its capital ("our job 1
                 // is the children" is not Job), and "Song 5" is a song.
                 let as_book = !named
@@ -2118,6 +2122,12 @@ fn verse_said(tail: &[Token<'_>]) -> bool {
         if chapter.is_number()
             && colon.kind == Kind::Colon
             && matches!(verse.kind, Kind::Number(minutes) if minutes % 5 != 0))
+}
+
+/// A count of verses ends the sentence: "Psalm 1, blessed is the man, six verses."
+fn verse_count(tail: &[Token<'_>]) -> bool {
+    let sentence = tail.iter().position(|token| token.kind == Kind::Stop).unwrap_or(tail.len());
+    matches!(&tail[..sentence], [.., count, verses] if count.is_number() && verses.is_word("verses"))
 }
 
 /// A few words and a comma or colon before the book, as a heading: "Night watch,".
@@ -4595,6 +4605,9 @@ mod tests {
             ("Psalm one hundred and three, all twenty two verses.", "Psalms 103:1"),
             ("Morning reading, Psalm 141.", "Psalms 141:1"),
             ("Revelation 22, the river of life.", "Revelation 22:1"),
+            // A count of its verses says it is about to be read.
+            ("Psalm 1, blessed is the man, six verses.", "Psalms 1:1"),
+            ("Please rise for Isaiah chapter 40, thirty one verses.", "Isaiah 40:1"),
         ] {
             assert_eq!(heard(&[said])[0], [(chapter.to_owned(), SURE_CHAPTER)], "{said}");
         }
@@ -4603,6 +4616,7 @@ mod tests {
             ("Daniel 6, the lions' den.", "Daniel 6:1"),
             ("We loved Psalm 46, a song for the sons of Korah.", "Psalms 46:1"),
             ("Ezekiel 37 brings dry bones back to life.", "Ezekiel 37:1"),
+            ("We covered Isaiah chapter 40, thirty one verses of comfort, last week.", "Isaiah 40:1"),
         ] {
             assert_eq!(heard(&[said])[0], [(chapter.to_owned(), GUESS)], "{said}");
         }
