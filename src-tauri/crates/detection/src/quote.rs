@@ -30,6 +30,14 @@ pub fn quote_body(text: &str) -> &str {
     drop_address(drop_cue(text))
 }
 
+/// What to search for a quote: [`quote_body`], or `None` when it keeps fewer
+/// than two significant words. A lone number like "43." matches verses by
+/// accident, and so does the "amen." left of "If you have your Bible, say amen."
+pub fn search_text(text: &str) -> Option<&str> {
+    let body = quote_body(text);
+    (hark_bible::significant_word_count(body) >= 2).then_some(body)
+}
+
 fn drop_cue(text: &str) -> &str {
     let words: Vec<(usize, &str)> = word_spans(text).take(MAX_CUE_WORDS + 4).collect();
     for (i, &(_, word)) in words.iter().enumerate().take(MAX_CUE_WORDS + 1) {
@@ -270,6 +278,15 @@ mod tests {
         ] {
             assert_eq!(quote_body(text), text, "{text}");
         }
+    }
+
+    #[test]
+    fn search_text_skips_what_has_too_few_words_once_the_cue_is_off() {
+        assert_eq!(search_text("If you have your Bible, say amen."), None);
+        assert_eq!(search_text("Somebody say, hallelujah!"), None);
+        assert_eq!(search_text("43."), None);
+        assert_eq!(search_text("The Bible says, Jesus wept."), Some("Jesus wept."));
+        assert_eq!(search_text("Jesus said, love one another."), Some("love one another."));
     }
 
     #[test]

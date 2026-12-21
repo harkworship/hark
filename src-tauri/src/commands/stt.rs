@@ -1583,15 +1583,14 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let t0 = std::time::Instant::now();
     log::info!("[DET-SEMANTIC] Running on: {:?}", truncate_safe(transcript, 80));
 
-    // A quote needs at least two significant words. A lone number or filler
-    // fragment like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5
-    // tiers by accident and floods the UI with junk suggestion cards.
-    if hark_bible::significant_word_count(transcript) < 2 {
+    // Search the quote itself, without a lead-in like "The Bible says,". It
+    // needs at least two significant words. A lone number or filler fragment
+    // like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5 tiers by
+    // accident and floods the UI with junk suggestion cards.
+    let Some(said) = hark_detection::quote::search_text(transcript) else {
         log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
-    }
-    // Search the quote itself, without a lead-in like "The Bible says,".
-    let said = hark_detection::quote::quote_body(transcript);
+    };
 
     // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
     //    handle, so the query never makes other commands wait on it.
