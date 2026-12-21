@@ -327,6 +327,6 @@ mod tests {
     fn the_code_replaces_the_number_or_title_read_from_it() {
         assert_eq!(heard(&["Hymn N 26 in the Twi hymnal."]), ["N26 sure"]);
         assert_eq!(heard(&["Our closing song is N twelve from the Nkekaho."]), ["N12 sure"]);
-        assert!(heard(&["Let us sing from the Nkekaho."]).is_empty());
+        assert_eq!(heard(&["Let us sing from the Nkekaho."]), Vec::<String>::new());
     }
 }

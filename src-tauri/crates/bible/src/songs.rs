@@ -1937,7 +1937,7 @@ mod integration {
         assert_eq!(titles("N3"), ["N3 \u{b7} Three"]);
         assert_eq!(titles("N31"), ["N31 \u{b7} Thirty One"]);
         assert_eq!(titles("NG3"), ["NG3 \u{b7} Gee Three"]);
-        assert!(titles("N4").is_empty());
+        assert_eq!(titles("N4"), Vec::<String>::new());
         let song = db.songs_by_code("N31").unwrap().remove(0);
         assert_eq!((song.hymnal_slug.as_str(), song.number), ("sda-twi", None));
         drop(db);
