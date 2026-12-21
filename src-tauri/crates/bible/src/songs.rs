@@ -1546,7 +1546,7 @@ mod integration {
         let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
         let first = |q: &str, scope| {
             let hits = db.search_songs(q, scope, 8).unwrap();
-            hits.first().map(|h| h.title.clone()).unwrap_or_default()
+            hits.first().map_or_else(String::new, |h| h.title.clone())
         };
         assert_eq!(first("N3", None), "N3 · Song 103");
         assert_eq!(first("n3", Some("nk")), "N3 · Song 103");
