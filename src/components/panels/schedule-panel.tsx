@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
+import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -336,7 +336,7 @@ export function SchedulePanel() {
   }
 
   return (
-    <div data-slot="schedule-panel" className={PIECE_SHELL}>
+    <div data-slot="schedule-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
       <PanelHeader
         title="Schedule"
         menu={
@@ -362,9 +362,10 @@ export function SchedulePanel() {
         }
       />
 
+      {/* A tiny band still has room under the header for a row or Add item. */}
       <div
         ref={followSchedule}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto piece-band:piece-tiny:block!"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}
       >

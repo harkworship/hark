@@ -78,7 +78,7 @@ export function SearchPiece() {
         type="button"
         data-slot="search-field"
         onClick={() => search.openFinder()}
-        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:8rem)_and_(min-width:10rem)]:flex!"
+        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:11rem)_and_(min-width:10rem)]:flex!"
       >
         <SearchIcon aria-hidden className="size-5 shrink-0 text-text" />
         <span className="min-w-0 flex-1 truncate piece-mini:piece-tiny:sr-only">

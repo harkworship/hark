@@ -10,17 +10,18 @@ import { cn } from "@/lib/utils"
  * 8 apart. At strip height the monitor shrinks to the strip and the controls
  * sit beside it. The controls keep room for Show or Clear slide, and the monitor
  * gives way first. A tiny piece keeps the row (the shell would hide it), and
- * a short slim one or a tiny one drops the monitor and keeps the controls.
+ * a short slim one, a tiny one or a strip one side column wide drops the
+ * monitor and keeps the controls.
  */
 export const MONITOR_CONTENT =
-  "flex min-h-0 flex-1 flex-col justify-between gap-2 piece-strip:min-w-0 piece-strip:flex-row piece-strip:items-center piece-strip:justify-start piece-strip:gap-4 piece-mini:min-w-10 piece-tiny:min-w-10 piece-tiny:flex! [&>[data-slot=monitor]]:piece-mini:hidden [&>[data-slot=monitor]]:piece-tiny:hidden"
+  "flex min-h-0 flex-1 flex-col justify-between gap-2 piece-strip:min-w-0 piece-strip:flex-row piece-strip:items-center piece-strip:justify-start piece-strip:gap-4 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:min-w-10 piece-tiny:flex! [&>[data-slot=monitor]]:piece-mini:hidden [&>[data-slot=monitor]]:piece-tiny:hidden [&>[data-slot=monitor]]:[@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden"
 
 /**
  * The control row under a monitor: 40 tall, 8 between controls. It is a
  * container so its labels can step aside in a narrow piece.
  */
 export const MONITOR_CONTROLS =
-  "@container/controls flex h-10 shrink-0 items-center gap-2 piece-strip:min-w-20 piece-strip:flex-1 piece-mini:min-w-10 piece-tiny:min-w-10"
+  "@container/controls flex h-10 shrink-0 items-center gap-2 piece-strip:min-w-20 piece-strip:flex-1 piece-mini:min-w-10 piece-tiny:min-w-10 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:min-w-10"
 
 /**
  * The header over a monitor. In the smallest strip, under 6.5rem tall and one

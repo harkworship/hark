@@ -72,6 +72,8 @@ export function EmptyState({
         side ? "flex-row gap-4 text-left short:gap-3" : "flex-col text-center",
         !side && (compact ? "gap-1.5 p-3 short:p-2" : "gap-2 p-4"),
         side && "p-3 short:p-2",
+        // A side column already has the piece's padding and needs every pixel.
+        !side && "[@container_piece_(max-width:10rem)]:px-0",
         besideWhenLow && "room-low:flex-row room-low:gap-4 room-low:text-left",
         // A piece at strip height has one line: no object, the words and any
         // action in a row.
@@ -93,12 +95,12 @@ export function EmptyState({
           // they need more height before it fits.
           !compact &&
             !side &&
-            "[@container_piece_(max-height:16rem)]:hidden [@container_piece_(max-height:20rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:32rem)_and_(max-width:10rem)]:hidden",
+            "[@container_piece_(max-height:16rem)]:hidden [@container_piece_(max-height:22rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:32rem)_and_(max-width:10rem)]:hidden",
         )}
       />
       <div
         className={cn(
-          "flex min-w-0 flex-col gap-1",
+          "flex max-w-full min-w-0 flex-col gap-1",
           !side && "items-center",
           besideWhenLow && "room-low:items-start",
           "piece-strip:flex-row piece-strip:items-center piece-strip:gap-4",
@@ -106,7 +108,9 @@ export function EmptyState({
       >
         <p
           className={cn(
-            "font-display leading-tight font-semibold text-text piece-strip:shrink-0",
+            "font-display leading-tight font-semibold text-text piece-strip:min-w-0 piece-strip:truncate",
+            // A strip one side column wide keeps the action and drops the title.
+            children && "[@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden",
             compact ? "text-base" : "text-lg",
           )}
         >
@@ -118,7 +122,7 @@ export function EmptyState({
             // A strip under 40rem wide, or a full empty state under 12rem tall
             // (20rem when narrow, where the detail wraps to four lines), has no
             // room for the detail, so it goes rather than push the action out.
-            "[@container_piece_(max-height:8rem)_and_(max-width:40rem)]:hidden",
+            "[@container_piece_(max-height:11rem)_and_(max-width:40rem)]:hidden",
             !compact &&
               !side &&
               "[@container_piece_(max-height:12rem)]:hidden [@container_piece_(max-height:20rem)_and_(max-width:15rem)]:hidden",
@@ -130,6 +134,8 @@ export function EmptyState({
           <div
             className={cn(
               "mt-2 flex flex-col gap-2 piece-strip:mt-0 piece-strip:shrink-0",
+              // In a side column an action keeps its words and drops its icon.
+              "[@container_piece_(max-width:10rem)]:[&_button]:px-4! [@container_piece_(max-width:10rem)]:[&_button>svg]:hidden",
               !side && "items-center",
             )}
           >

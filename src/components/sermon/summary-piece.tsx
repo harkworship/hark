@@ -332,21 +332,21 @@ export function SummaryPiece() {
     >
       <div
         data-part="body"
-        className="flex h-full flex-col piece-tiny:justify-center piece-tiny:[&>:not(:first-child)]:hidden [@container(height<20rem)]:overflow-y-auto"
+        className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
       >
-        {/* Too narrow for the status beside the name, it goes under it. Narrow
-            and strip height, this line is all the piece keeps. */}
-        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 piece-tiny:border-b-0 [@container(height<20rem)]:py-2">
+        {/* Too narrow for the status beside the name, it goes under it. The
+            smallest square drops it so the button under it stays in view. */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
           <h2
             ref={heading}
             data-part="heading"
             tabIndex={-1}
-            className="rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
+            className="max-w-full min-w-0 truncate rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
           >
             Sermon summary
           </h2>
           <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
-          <p className="flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2">
+          <p className="flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2 [@container_piece_(max-height:5.5rem)_and_(max-width:15rem)]:hidden">
             {updating && <Loader />}
             <span className="truncate">
               <StatusText
@@ -422,16 +422,23 @@ export function SummaryPiece() {
         <div
           ref={list}
           data-part="points"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 piece-tiny:py-1! [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
         >
           {!sermon.enabled && count === 0 && !gone ? (
             <div className="flex h-full flex-col items-start justify-center gap-3">
-              <p className="max-w-prose text-sm text-text-2">
+              {/* A strip keeps the button in view; the header already says Sermon is off. */}
+              <p className="max-w-prose text-sm text-text-2 piece-strip:hidden">
                 Turn on Sermon to listen and write the main points as the preacher speaks.
               </p>
-              <Button size="sm" onClick={turnOn}>
+              {/* A narrow column wraps the label rather than cut it. A small
+                  square has room for a circle under the header and no more. */}
+              <Button
+                size="sm"
+                onClick={turnOn}
+                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0!"
+              >
                 <SparklesIcon />
-                Turn on Sermon
+                <span className="piece-tiny:sr-only">Turn on Sermon</span>
               </Button>
             </div>
           ) : count === 0 && !gone ? (

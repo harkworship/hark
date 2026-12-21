@@ -237,18 +237,19 @@
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 
-/* A desk piece at strip height (two rows of the top band, 78 px, or of the
-   middle band, 121 px): a header over the content leaves the content no room. */
+/* A desk piece at strip height: two rows anywhere on a window up to about
+   1440x900 (52 to 176 px). A header over the content leaves the content no
+   room, so it lays out in a row. */
 @custom-variant piece-strip {
-  @container piece (max-height: 8rem) {
+  @container piece (max-height: 11rem) {
     @slot;
   }
 }
 
-/* The taller strip, the middle band. Search sits there on the default desk
-   and keeps its header over the field. After piece-strip, so it wins. */
+/* The taller strip, such as the middle band. Search sits there on the default
+   desk and keeps its header over the field. After piece-strip, so it wins. */
 @custom-variant piece-band {
-  @container piece (min-height: 6.5rem) and (max-height: 8rem) {
+  @container piece (6.5rem < height <= 11rem) {
     @slot;
   }
 }
@@ -261,7 +262,7 @@
 }
 /* A strip 24rem wide or less: too narrow for a header beside the content. */
 @custom-variant piece-slim {
-  @container piece (max-height: 8rem) and (max-width: 24rem) {
+  @container piece (max-height: 11rem) and (max-width: 24rem) {
     @slot;
   }
 }
@@ -271,7 +272,8 @@
     @slot;
   }
 }
-/* Both at once: room for a header and little else. */
+/* A small square, two side columns wide and up to 8rem tall: room for a
+   header and little else. */
 @custom-variant piece-tiny {
   @container piece (max-height: 8rem) and (max-width: 15rem) {
     @slot;

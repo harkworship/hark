@@ -111,14 +111,15 @@ export function ProgramPanel() {
         title="On screen"
         className={MONITOR_HEADER}
         icon={
-          // Where the monitor gives way, this dot keeps its ring's meaning.
-          onAir && (
+          // Where the monitor gives way, this dot keeps its ring's meaning:
+          // amber also for a frame the room kept from before a reload.
+          (onAir || retained) && (
             <span
               aria-hidden
               data-slot="program-dot"
               className={cn(
-                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block",
-                reachesRoom ? "bg-live" : "bg-warning",
+                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:block",
+                onAir && reachesRoom ? "bg-live" : "bg-warning",
               )}
             />
           )
@@ -183,7 +184,7 @@ export function ProgramPanel() {
             data-slot="program-place"
             title={staleText ?? (placeLabel || undefined)}
             className={cn(
-              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden",
+              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:hidden",
               // The operator reads why the room still has old words without hovering.
               staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
             )}
