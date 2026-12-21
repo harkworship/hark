@@ -135,7 +135,7 @@ export function TimerPiece() {
       className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:gap-1 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:px-2"
     >
       {/* A short strip under 20rem wide has no room for the target beside the count. */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:6.5rem)_and_(max-width:20rem)]:hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:6.5rem)_and_(max-width:20rem)]:hidden">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:11rem)_and_(max-width:52rem)]:hidden">
           Sermon timer
         </h2>
