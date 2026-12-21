@@ -2,6 +2,8 @@
   "bundle": {
     "macOS": {
       "minimumSystemVersion": "13.4",
+      "entitlements": "entitlements.plist",
+      "infoPlist": "Info.plist",
       "frameworks": [
         "../sdk/ndi/macos/libndi.dylib"
       ]

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hark listens to the sermon to spot Bible verses, hymn numbers and song titles as they are spoken.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Hark uses your local network to send the NDI stream feed and to let operators control the screens from a phone.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ndi._tcp</string>
+	</array>
+</dict>
+</plist>

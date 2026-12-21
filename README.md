@@ -34,7 +34,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
-Ten translations come bundled: KJV, NIV, ESV, NASB, NKJV, NLT, AMP, Spanish RV, French JND and Portuguese Bíblia Livre. Hymnals include the SDA Hymnal, a Twi SDA hymnal with the Nkekaho supplement, and about 200 public domain hymns.
+The installer ships with the King James Version (KJV), cross-references, the SDA Hymnal and Popular Hymns; additional Bibles and hymnals install with one press inside Hark. Development builds can include ten translations (KJV, NIV, ESV, NASB, NKJV, NLT, AMP, Spanish RV, French JND and Portuguese Bíblia Livre) and the Twi SDA hymnal with the Nkekaho supplement.
 
 ## Building from source
 
@@ -66,7 +66,7 @@ It installs LLVM and CMake with winget and sets `LIBCLANG_PATH`. Open a new term
 ### Setup
 
 ```bash
-git clone https://github.com/hijacker-mills/hark.git
+git clone https://github.com/harkworship/hark.git
 cd hark
 bun install
 bun run setup:all
@@ -105,7 +105,7 @@ Bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.co
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-The Release workflow builds the Windows, Mac (Apple silicon) and Linux installers and puts them on a draft release in [harkworship/hark-releases](https://github.com/harkworship/hark-releases). Write what changed and publish it there. A tag with a suffix, like `v0.2.0-rc.1`, makes a pre-release for testing. The secrets it needs are listed at the top of `.github/workflows/release.yml`.
+The Release workflow builds the Windows, Mac (Apple silicon and Intel) and Linux installers and puts them on a draft release in [harkworship/hark-releases](https://github.com/harkworship/hark-releases). Write what changed and publish it there. A tag with a suffix, like `v0.2.0-rc.1`, makes a pre-release for testing. The secrets it needs are listed at the top of `.github/workflows/release.yml`.
 
 ### Speech recognition
 

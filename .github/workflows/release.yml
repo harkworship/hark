@@ -72,11 +72,13 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          base="${version%%-*}"
           if gh release view "$tag" --repo "$RELEASES_REPO" > /dev/null 2>&1; then
             echo "Release ${tag} already exists on ${RELEASES_REPO}. New files will replace old ones."
             exit 0
           fi
-          flags=(--draft --title "Hark ${tag#v}")
+          flags=(--draft --title "Hark ${version}")
           case "$tag" in *-*) flags+=(--prerelease) ;; esac
           cat > notes.md <<EOF
           <!-- Write what changed for operators here, then publish. -->
@@ -85,10 +87,10 @@ jobs:
 
           | Computer | File |
           |---|---|
-          | Windows 10 or 11 | \`Hark_${tag#v}_x64-setup.exe\` |
-          | Mac with Apple silicon | \`Hark_${tag#v}_aarch64.dmg\` |
-          | Mac with an Intel chip | \`Hark_${tag#v}_x64.dmg\` |
-          | Linux | \`Hark_${tag#v}_amd64.AppImage\`, or the \`.deb\` for Debian and Ubuntu |
+          | Windows 10 or 11 | \`Hark_${base}_x64-setup.exe\` |
+          | Mac with Apple silicon | \`Hark_${base}_aarch64.dmg\` |
+          | Mac with an Intel chip | \`Hark_${base}_x64.dmg\` |
+          | Linux | \`Hark_${base}_amd64.AppImage\`, or the \`.deb\` for Debian and Ubuntu |
           EOF
           gh release create "$tag" --repo "$RELEASES_REPO" "${flags[@]}" --notes-file notes.md
 
@@ -176,6 +178,16 @@ jobs:
           test -f "${dir}/${ORT_INTEL_RELEASE}/libonnxruntime.a"
           echo "ORT_LIB_LOCATION=${dir}/${ORT_INTEL_RELEASE}" >> "$GITHUB_ENV"
 
+      # sdk/ndi/macos/libndi.dylib is universal (~27 MB x86_64 + ~4 MB arm64).
+      # Keep only the slice this single-arch Mac installer runs on.
+      - name: Thin libndi.dylib to this Mac architecture
+        if: runner.os == 'macOS'
+        run: |
+          arch="$( [ "${{ matrix.ort_intel }}" = "true" ] && echo x86_64 || echo arm64 )"
+          lipo -thin "$arch" sdk/ndi/macos/libndi.dylib -output sdk/ndi/macos/libndi.dylib.thin
+          mv -f sdk/ndi/macos/libndi.dylib.thin sdk/ndi/macos/libndi.dylib
+          lipo -info sdk/ndi/macos/libndi.dylib
+
       - name: Build
         env:
           CERT: ${{ secrets.APPLE_CERTIFICATE }}
@@ -197,12 +209,34 @@ jobs:
               echo "::warning::No Apple signing secrets, so the Mac build is unsigned. macOS will call it damaged until the user clears quarantine."
             fi
           fi
-          ls -l data/hark-starter.db embeddings models/embedding
           bun run tauri build --bundles "${{ matrix.bundles }}" --config src-tauri/tauri.bundle.conf.json
 
       - name: Strip host-bound libraries from the AppImage
         if: runner.os == 'Linux'
         run: bash scripts/repack-appimage.sh
+
+      # Tauri writes data.tar.gz inside .deb packages. Recompressing the data
+      # member directly with xz preserves every tar entry, owner and permission
+      # while shrinking the download by ~15-20 MB.
+      - name: Recompress .deb with xz
+        if: runner.os == 'Linux'
+        run: |
+          shopt -s nullglob
+          for deb in src-tauri/target/release/bundle/deb/*.deb; do
+            deb_abs="$(readlink -f "$deb")"
+            work="$(mktemp -d)"
+            (
+              cd "$work"
+              ar x "$deb_abs"
+              if [ -f data.tar.gz ]; then
+                gzip -dc data.tar.gz | xz -T0 -6 > data.tar.xz
+                rm data.tar.gz
+                ar rcs repacked.deb debian-binary control.tar.* data.tar.xz
+                mv -f repacked.deb "$deb_abs"
+              fi
+            )
+            rm -rf "$work"
+          done
 
       - name: Upload to the draft
         env:
