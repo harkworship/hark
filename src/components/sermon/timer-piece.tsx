@@ -54,6 +54,8 @@ function bindTimer(root: HTMLDivElement | null) {
       ? "Starts when Sermon starts listening"
       : standingText(time, target)
     root.dataset.phase = phase
+    // Past an hour the count gains a place, so a narrow strip sets it smaller.
+    root.toggleAttribute("data-hours", time >= 3_600_000)
     // Say it once when the phase moves on, not when the piece first shows.
     if (last !== undefined && phase !== last)
       announce.textContent = phaseAnnouncement(phase, target, time)
@@ -104,11 +106,11 @@ function resetTimer() {
 
 /**
  * A timer button in a slim strip: a circle with its name kept for screen
- * readers. In the smallest square, one side column wide, the circles shrink so
- * two of them fit beside a smaller count.
+ * readers. In a short strip two side columns wide or less the circles shrink
+ * so two of them fit beside the count, and more at one side column wide.
  */
 const SLIM_CIRCLE =
-  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
+  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(10rem<width<=15rem)]:size-8! [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:size-6!"
 
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
@@ -129,9 +131,10 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:gap-1 [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:px-2"
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 piece-band:piece-slim:basis-full piece-mini:hidden">
+      {/* A short strip under 20rem wide has no room for the target beside the count. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:6.5rem)_and_(max-width:20rem)]:hidden">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:11rem)_and_(max-width:52rem)]:hidden">
           Sermon timer
         </h2>
@@ -141,7 +144,7 @@ export function TimerPiece() {
       <div className="flex shrink-0 flex-wrap items-baseline gap-x-2">
         <span
           data-part="digits"
-          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl piece-tiny:[@container_piece_(max-width:10rem)]:text-2xl"
+          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl [@container_piece_(max-height:11rem)_and_(10rem<width<=15rem)]:group-data-hours/timer:text-2xl [@container_piece_(max-height:11rem)_and_(max-width:10rem)]:group-data-hours/timer:text-xl piece-tiny:[@container_piece_(max-width:10rem)]:text-2xl"
         >
           0:00
         </span>
@@ -165,7 +168,7 @@ export function TimerPiece() {
       />
       <p data-part="announce" role="status" className="sr-only" />
 
-      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:gap-1">
+      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:8rem)_and_(max-width:15rem)]:gap-1">
         {running ? (
           <Button
             data-part="run"
@@ -230,7 +233,8 @@ function TargetPicker({ minutes }: { minutes: number }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button ref={trigger} variant="outline" size="xs">
-          Target {minutes} min
+          {/* A strip keeps the minutes; the word stays for screen readers. */}
+          <span className="piece-strip:sr-only">Target</span> {minutes} min
         </Button>
       </PopoverTrigger>
       <PopoverContent

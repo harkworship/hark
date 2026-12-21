@@ -86,6 +86,19 @@ describe("TimerPiece", () => {
     expect(part("bar").style.transform).toBe("scaleX(1)")
   })
 
+  it("marks a count past an hour, so a narrow strip can set it smaller", () => {
+    const piece = host.querySelector<HTMLElement>("[data-slot=timer-piece]")!
+    act(() => sermonTimer.start())
+    act(() => vi.advanceTimersByTime(59 * MIN + 59_000 + 10))
+    expect(part("digits").textContent).toBe("59:59")
+    expect(piece.hasAttribute("data-hours")).toBe(false)
+    act(() => vi.advanceTimersByTime(1000))
+    expect(part("digits").textContent).toBe("1:00:00")
+    expect(piece.hasAttribute("data-hours")).toBe(true)
+    act(() => sermonTimer.reset())
+    expect(piece.hasAttribute("data-hours")).toBe(false)
+  })
+
   it("stops ticking while paused", () => {
     act(() => sermonTimer.start())
     act(() => vi.advanceTimersByTime(MIN))

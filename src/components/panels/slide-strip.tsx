@@ -637,9 +637,10 @@ function Half({
         side === "preview" && !alone && "piece-mini:hidden",
       )}
     >
+      {/* A strip side column wide gives the name all the room the list leaves. */}
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[45%] piece-tiny:max-w-none piece-tiny:min-w-0 piece-tiny:flex-1"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[45%] [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:max-w-none [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:min-w-0 [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:flex-1"
       >
         <span
           aria-hidden
@@ -672,7 +673,7 @@ function Half({
         {view.kind === "list" && (
           <span
             data-slot="slide-keys"
-            className="flex shrink-0 items-center gap-1 @max-[16rem]/half:hidden"
+            className="flex shrink-0 items-center gap-1 @max-[16rem]/half:hidden piece-strip:@max-[28rem]/half:hidden"
           >
             <KeyChip side={side} label={formatBinding(bindings[steps.back])} back />
             <KeyChip side={side} label={formatBinding(bindings[steps.on])} />
@@ -761,7 +762,8 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
   return (
-    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-tiny:hidden">
+    // A strip two side columns wide or less keeps the name over the list.
+    <div className="flex min-h-0 flex-1 flex-col piece-strip:min-w-0 piece-strip:justify-center piece-strip:self-stretch piece-tiny:hidden [@container_piece_(max-height:11rem)_and_(max-width:15rem)]:hidden">
       <ul
         ref={listRef}
         role="list"

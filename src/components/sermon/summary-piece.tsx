@@ -18,6 +18,7 @@ import { useDeckMarks } from "@/hooks/use-summary-deck"
 import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
 import { SummaryThemeDialog } from "./summary-theme-picker"
 import { updatedAgo } from "@/lib/summary-points"
+import { cn } from "@/lib/utils"
 import {
   closestPoint,
   type EarlierSummary,
@@ -335,7 +336,8 @@ export function SummaryPiece() {
         className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
       >
         {/* Too narrow for the status beside the name, it goes under it. The
-            smallest square drops it so the button under it stays in view. */}
+            smallest square drops it so the button under it stays in view,
+            unless it says why the summary stopped. */}
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
           <h2
             ref={heading}
@@ -346,7 +348,14 @@ export function SummaryPiece() {
             Sermon summary
           </h2>
           <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
-          <p className="flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2 [@container_piece_(max-height:5.5rem)_and_(max-width:15rem)]:hidden">
+          <p
+            className={cn(
+              "flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2",
+              !signedOut &&
+                !sermon.capped &&
+                "[@container_piece_(max-height:5.5rem)_and_(max-width:15rem)]:hidden",
+            )}
+          >
             {updating && <Loader />}
             <span className="truncate">
               <StatusText
