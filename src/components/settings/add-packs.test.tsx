@@ -81,6 +81,20 @@ describe("Hymnals you can add", () => {
     expect(rows()[0]).toContain("Presbyterian Hymnal")
   })
 
+  it("names each language once when a pack has two hymnals in one language", async () => {
+    const twi = {
+      ...PCG,
+      id: "sda-twi",
+      name: "SDA Hymnal (Twi)",
+      languages: ["tw", "tw"],
+      songs: 690,
+    }
+    invoke.mockResolvedValue({ bibles: [], hymnals: [twi] })
+    await open()
+    expect(rows()[0]).toContain("690 hymns · Twi")
+    expect(rows()[0]).not.toContain("Twi, Twi")
+  })
+
   it("asks for the list each time it opens, and keeps the one it has when offline", async () => {
     invoke.mockResolvedValueOnce({ bibles: [BSB], hymnals: [] })
     await open()

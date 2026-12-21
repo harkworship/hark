@@ -7,8 +7,9 @@ Each pack is a zip holding one pack.json:
 
 A pack can hold one book in more than one language. The hymnals share a
 family, the first one is the one the Hymns tab shows, and the Twi or English
-switch finds the others. Every slug is the pack's id or starts with "id-", so
-Hark can tell a pack is already on the computer.
+switch finds the others. A supplement with no other language can come along as
+a hymnal with no family, so it shows on its own. Every slug is the pack's id or
+starts with "id-", so Hark can tell a pack is already on the computer.
 
 Sources are Hark hymnal JSON files, the same format Manage hymnals imports:
 
@@ -51,6 +52,15 @@ PACKS = [
         "Catholic Hymnal",
         "© the authors and publishers",
         [("ch.json", "catholic-hymnal")],
+    ),
+    # Made by build-twi-sda-hymnal.py. The hymns join the built-in English SDA
+    # Hymnal's family, so the Twi or English switch finds them. The Nkekaho
+    # supplement has no English version and shows as its own hymnal.
+    (
+        "sda-twi",
+        "SDA Hymnal (Twi)",
+        "© the authors and publishers",
+        [("sda-twi.json", "sda-twi"), ("sda-twi-nkekaho.json", "sda-twi-nkekaho")],
     ),
 ]
 
@@ -114,10 +124,11 @@ def main():
                 raise SystemExit(f"{slug}: must be {pack_id} or start with {pack_id}-")
             hymnal = json.loads((sources / file).read_text(encoding="utf-8"))
             counts.append(check(hymnal, file))
-            if len(members) > 1 and not hymnal.get("family"):
-                raise SystemExit(f"{file}: a pack with more than one hymnal needs a family")
             hymnals.append({"slug": slug, **hymnal})
             languages.append(hymnal.get("language") or "en")
+        families = {h["family"] for h in hymnals if h.get("family")}
+        if len(members) > 1 and len(families) != 1:
+            raise SystemExit(f"{pack_id}: the languages of one book share one family")
         zip_name = f"{pack_id}.zip"
         unpacked = write_zip({"format": 1, "hymnals": hymnals}, out / zip_name)
         blob = (out / zip_name).read_bytes()

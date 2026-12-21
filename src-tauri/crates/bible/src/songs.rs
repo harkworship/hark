@@ -90,6 +90,16 @@ fn build_song_fts_query(input: &str) -> String {
         .join(" ")
 }
 
+/// A song code typed as "N31", "n 31" or "NG3", as the one word a title holds it as.
+/// Supplements like the Twi SDA Nkekaho are known by these codes, not by numbers.
+fn song_code(input: &str) -> Option<String> {
+    let lower = input.to_lowercase();
+    let (letters, digits) = lower.split_at(lower.find(|c: char| c.is_ascii_digit())?);
+    let letters = letters.trim_end();
+    (matches!(letters, "n" | "ng") && digits.chars().all(|c| c.is_ascii_digit()))
+        .then(|| format!("{letters}{digits}"))
+}
+
 /// An FTS5 query for titles that hold `input` as a phrase, as in
 /// `title : "to god be the glory"`. Empty when `input` has no words.
 fn build_title_phrase_query(input: &str) -> String {
@@ -445,6 +455,19 @@ impl BibleDb {
         }
         if q.chars().all(|c| c.is_ascii_digit()) {
             return Self::search_songs_numeric(conn, q, hymnal, limit);
+        }
+        if let Some(code) = song_code(q) {
+            // "N3" is the song coded N3, so it comes before N30 to N39.
+            let exact = format!("title : {code}");
+            let mut found = Self::search_songs_fts(conn, &exact, hymnal, limit)?;
+            for song in Self::search_songs_fts(conn, &format!("{code}*"), hymnal, limit)? {
+                let key = (&song.hymnal_slug, song.id);
+                if !found.iter().any(|f| (&f.hymnal_slug, f.id) == key) {
+                    found.push(song);
+                }
+            }
+            found.truncate(limit);
+            return Ok(found);
         }
 
         let fts = build_song_fts_query(q);
@@ -1385,6 +1408,50 @@ mod integration {
         // Prefix matching still works ("ama" → "amazing").
         let prefix = db.search_songs("ama", None, 50).unwrap();
         assert_eq!(prefix.len(), 2);
+        drop(db);
+    }
+
+    #[test]
+    fn a_song_code_finds_that_song_first() {
+        let (db, bundled, user) = fixture();
+        drop(db);
+        // A supplement known by codes, with no numbers. N3 has the longest words, so
+        // a plain prefix search ranks it below N30 to N39.
+        let conn = Connection::open(user.path()).unwrap();
+        conn.execute(
+            "INSERT INTO hymnals (slug, name, language, family, license, builtin, sort_order) \
+                 VALUES ('nk', 'Nkekaho', 'tw', NULL, '', 0, 101)",
+            [],
+        )
+        .unwrap();
+        let long = "Nyame ayɛ adɛ ".repeat(40);
+        for (id, code) in (3..=3).chain(30..=39).map(|n| (100 + n, format!("N{n}"))) {
+            let title = format!("{code} · Song {id}");
+            let body: &str = if code == "N3" { &long } else { "Yɛn Nyame" };
+            conn.execute(
+                "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
+                     VALUES (?1, 'nk', NULL, ?2, 'Nkekaho')",
+                rusqlite::params![id, title],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO songs_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id, title, body],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
+        let first = |q: &str, scope| {
+            let hits = db.search_songs(q, scope, 8).unwrap();
+            hits.first().map(|h| h.title.clone()).unwrap_or_default()
+        };
+        assert_eq!(first("N3", None), "N3 · Song 103");
+        assert_eq!(first("n3", Some("nk")), "N3 · Song 103");
+        assert_eq!(first("N 3", None), "N3 · Song 103");
+        // Still a prefix search after the code: N30 to N39 follow.
+        assert_eq!(db.search_songs("N3", None, 20).unwrap().len(), 11);
+        assert_eq!(first("N31", None), "N31 · Song 131");
         drop(db);
     }
 
