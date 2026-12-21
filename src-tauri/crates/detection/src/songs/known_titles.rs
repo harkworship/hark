@@ -45,7 +45,8 @@ const FIRST_LINE_WORDS: usize = 4;
 
 impl TitleIndex {
     /// Builds the index from every installed title. A one-word title ("Redeemed!") is left
-    /// out: a single word is said in sermons too often to mean a song.
+    /// out: a single word is said in sermons too often to mean a song. So is a name of God
+    /// ("Holy Spirit"). A call to sing still finds both.
     pub fn new<I, S>(titles: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -80,7 +81,7 @@ impl TitleIndex {
         // Song words write "there’ll" where titles write "there'll"; the search wants the plain one.
         let text = &text.trim().replace('’', "'");
         let words: Box<[String]> = words(text).map(|w| key(w.text)).collect();
-        if words.len() < 2 {
+        if words.len() < 2 || words.len() == 2 && words.iter().all(|w| among(w, PROPER)) {
             return;
         }
         let list = self.by_first.entry(words[0].clone()).or_default();
@@ -297,18 +298,22 @@ fn casing(run: &[Word], opens_sentence: bool) -> Casing {
 /// or owned about it is sure. When nothing is heard word for word, a title split over the
 /// two fragments, then a long title said through a small slip, is looked for.
 pub(super) fn heard_titles(index: &TitleIndex, text: &str, before: &str) -> Vec<Heard> {
-    let found = runs(index, text, before, 0);
-    if !found.is_empty() || index.is_empty() {
-        return found;
+    if index.is_empty() {
+        return Vec::new();
     }
+    let found = runs(index, text, before, 0);
     // "Jesus, the very" then "thought of thee." Only a run that crosses into this fragment.
     let last = last_sentence(before).trim();
     if !last.is_empty() {
         let joined = format!("{last} {text}");
-        let found = runs(index, &joined, "", last.len() + 1);
-        if !found.is_empty() {
-            return found;
+        let split = runs(index, &joined, "", last.len() + 1);
+        // "Come down," then "O love divine." is the one title, not the "O Love Divine" in it.
+        if !split.is_empty() && found.iter().all(|short| split.iter().any(|long| holds(&long.title, &short.title))) {
+            return split;
         }
+    }
+    if !found.is_empty() {
+        return found;
     }
     let found = slips(index, text, before);
     // "Hover over" then "me, Holy Spirit." A sentence still open crosses into this fragment.
@@ -316,6 +321,13 @@ pub(super) fn heard_titles(index: &TitleIndex, text: &str, before: &str) -> Vec<
         return slips(index, &format!("{last} {text}"), "");
     }
     found
+}
+
+/// Whether the title `long` has all the words of `short` in a row.
+fn holds(long: &str, short: &str) -> bool {
+    let keys = |title: &str| words(title).map(|w| key(w.text)).collect::<Vec<_>>();
+    let (long, short) = (keys(long), keys(short));
+    long.windows(short.len().max(1)).any(|run| run == short)
 }
 
 /// The runs in `text` that are a whole installed entry, ending at or past byte `from`.
@@ -455,7 +467,12 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
         // A title in other casing is sure only as its own sentence, after the call.
         _ if sure_ok && alone && !shouted && len >= 3 => Some(true),
         Casing::Title { capitals } => (music || capitals >= 2 && len >= 3 || whole).then_some(false),
-        Casing::Neutral => (music || whole).then_some(false),
+        // "We praise him, for the Lord is King" is a sermon. "Let us worship with Holy, Holy,
+        // Holy" names a song.
+        Casing::Neutral => {
+            let brought_in = alone || at > 0 && keys[at - 1] == "with";
+            (of_songs || music && brought_in || whole).then_some(false)
+        }
         // A lower-case title in a longer sentence is only a card, long, with music talk,
         // and the last thing said.
         Casing::Lower => (music && (alone || len >= 4 && next.is_none()) || whole).then_some(false),
@@ -642,6 +659,41 @@ mod tests {
         // Music talk with no call is a card: the room sees nothing until the operator says so.
         assert_eq!(heard("Lift your voices with Bringing in the Sheaves.", ""), card("Bringing in the Sheaves"));
         assert_eq!(heard("The organ carries Amazing Grace.", ""), card("Amazing Grace"));
+    }
+
+    #[test]
+    fn names_of_god_in_a_sermon_are_no_title() {
+        let index = TitleIndex::new(["Holy Spirit", "The Lord Is King", "O Lord of Heaven", "Holy, Holy, Holy"]);
+        for (text, before) in [
+            ("We praise God with the Holy Spirit in our midst.", ""),
+            ("Holy Spirit.", ""),
+            ("Holy Spirit.", "Let us worship him."),
+            ("We praise him, for the Lord is King.", ""),
+            ("And we worship you, O Lord of heaven, today.", ""),
+        ] {
+            assert_eq!(heard_titles(&index, text, before), [], "{text}");
+        }
+        // Song talk, or a sentence of its own, still brings one up.
+        for (text, title) in [
+            ("The choir has The Lord is King.", "The Lord Is King"),
+            ("The Lord is King.", "The Lord Is King"),
+            ("Our hymn of praise, holy, holy, holy.", "Holy, Holy, Holy"),
+        ] {
+            let found: Vec<String> = heard_titles(&index, text, "").into_iter().map(|h| h.title).collect();
+            assert_eq!(found, [title], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_title_split_by_a_pause_beats_a_shorter_one_inside_it() {
+        let index = TitleIndex::new(["Come Down, O Love Divine", "O Love Divine", "Higher Ground"]);
+        let heard = |text: &str, before: &str| -> Vec<String> {
+            heard_titles(&index, text, before).into_iter().map(|h| h.title).collect()
+        };
+        assert_eq!(heard("O love divine.", "Come down,"), ["Come Down, O Love Divine"]);
+        assert_eq!(heard("O love divine.", "Let us pray."), ["O Love Divine"]);
+        // Another title said in the same breath is not lost to the split one.
+        assert_eq!(heard("O Love Divine. Then we sing Higher Ground.", "Come Down,"), ["O Love Divine", "Higher Ground"]);
     }
 
     #[test]
