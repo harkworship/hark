@@ -30,6 +30,11 @@ concurrency:
 
 env:
   RELEASES_REPO: harkworship/hark-releases
+  # ort has no Intel Mac download, so the Intel build links a static
+  # ONNX Runtime we built with pyke's script (the onnxruntime-intel-mac branch
+  # of hark-releases). It lives on a release in this repo.
+  ORT_INTEL_RELEASE: onnxruntime-1.24.2-x86_64-apple-darwin
+  ORT_INTEL_SHA256: af3588c0eda4d392fea17e635efe47f77348801ed667687e1007afe8a16d1186
 
 jobs:
   draft:
@@ -82,6 +87,7 @@ jobs:
           |---|---|
           | Windows 10 or 11 | \`Hark_${tag#v}_x64-setup.exe\` |
           | Mac with Apple silicon | \`Hark_${tag#v}_aarch64.dmg\` |
+          | Mac with an Intel chip | \`Hark_${tag#v}_x64.dmg\` |
           | Linux | \`Hark_${tag#v}_amd64.AppImage\`, or the \`.deb\` for Debian and Ubuntu |
           EOF
           gh release create "$tag" --repo "$RELEASES_REPO" "${flags[@]}" --notes-file notes.md
@@ -104,6 +110,10 @@ jobs:
           - name: macOS Apple silicon
             os: macos-15
             bundles: app,dmg
+          - name: macOS Intel
+            os: macos-15-intel
+            bundles: app,dmg
+            ort_intel: true
     defaults:
       run:
         shell: bash
@@ -152,6 +162,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-bundle-inputs.sh
+
+      - name: Fetch ONNX Runtime for Intel Macs
+        if: matrix.ort_intel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/ort"
+          mkdir -p "$dir"
+          gh release download "$ORT_INTEL_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "${ORT_INTEL_RELEASE}.tar.xz" --dir "$dir"
+          echo "${ORT_INTEL_SHA256}  ${dir}/${ORT_INTEL_RELEASE}.tar.xz" | shasum -a 256 -c
+          tar -C "$dir" -xJf "${dir}/${ORT_INTEL_RELEASE}.tar.xz"
+          test -f "${dir}/${ORT_INTEL_RELEASE}/libonnxruntime.a"
+          echo "ORT_LIB_LOCATION=${dir}/${ORT_INTEL_RELEASE}" >> "$GITHUB_ENV"
 
       - name: Build
         env:
