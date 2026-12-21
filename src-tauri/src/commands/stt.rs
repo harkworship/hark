@@ -1762,10 +1762,10 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     // different book on a weak match. Bare numbers cause false positives, like
     // "verse 5" read as "Job 3:5", and those would hijack the reading session.
     if direct_found {
-        let verse_info = {
+        let (verse_info, whole_chapter) = {
             let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
             let detector = lock_or_recover(&detector_state);
-            detector.recent_detections().front().cloned()
+            (detector.recent_detections().front().cloned(), detector.named_whole_chapter())
         };
 
         if let Some(recent) = verse_info {
@@ -1841,15 +1841,14 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                         verses,
                     );
 
-                    // If the transcript says "chapter", expect a chapter number next. This
-                    // handles "Genesis chapter", a pause, then "5".
-                    let lower = transcript.to_lowercase();
-                    if lower.contains("chapter") && !lower.contains("next") && !lower.contains("previous") {
-                        rm.set_expecting_chapter();
-                    }
-                    // The words that started reading name the passage. Reading them as the
-                    // text would move on before a verse is read: "Joshua 14:12, Caleb's request".
-                    return false;
+                    // A chapter alone puts nothing on screen, so its first verse goes out when
+                    // it is read.
+                    let first = rm.named(transcript, whole_chapter);
+                    drop(rm);
+                    let Some(first) = first else { return false };
+                    emit_if_live(app, live, "reading_mode_verse", &first);
+                    follow_reading(app, &first);
+                    return true;
                 }
             }
         }

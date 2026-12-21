@@ -540,6 +540,8 @@ pub struct DirectDetector {
     /// A whole chapter said with no verse yet, and when. The next fragment or a quiet room
     /// sends it, unless a verse in it comes first.
     pending_chapter: Option<(Detection, Instant)>,
+    /// The last call named a whole chapter, not a verse of it.
+    whole_chapter: bool,
     /// The sentence the last fragment left open, for "Last week we read" / "John 3:16".
     carry: Carry,
 }
@@ -562,6 +564,7 @@ impl DirectDetector {
             cue_at: None,
             held: None,
             pending_chapter: None,
+            whole_chapter: false,
             carry: Carry::default(),
         }
     }
@@ -569,6 +572,12 @@ impl DirectDetector {
     /// Recent verses, newest first.
     pub fn recent_detections(&self) -> &VecDeque<VerseRef> {
         &self.recent_detections
+    }
+
+    /// Whether the newest of [`Self::recent_detections`] is a whole chapter the last call sent,
+    /// so its first verse was not asked for by number.
+    pub fn named_whole_chapter(&self) -> bool {
+        self.whole_chapter
     }
 
     /// Reading mode moved on to `chapter:verse` of `book`. The newest verse heard follows it
@@ -632,6 +641,7 @@ impl DirectDetector {
 
     /// [`Self::detect`] at a given time, so tests can step past the timeouts.
     pub fn detect_at(&mut self, text: &str, now: Instant) -> Vec<Detection> {
+        self.whole_chapter = false;
         let waiting = self
             .pending_chapter
             .take()
@@ -695,6 +705,7 @@ impl DirectDetector {
                 self.recent_detections.pop_back();
             }
             self.recent_detections.push_front(chapter.verse_ref.clone());
+            self.whole_chapter = true;
         }
         chapter
     }
@@ -6647,6 +6658,27 @@ mod tests {
         // Said alone, the chapter comes out once the room is quiet, as a sure chapter.
         let found = heard(&["Turn to Hebrews 11."]);
         assert!(found[0].iter().any(|(name, conf)| name == "Hebrews 11:1" && *conf >= 0.8));
+    }
+
+    #[test]
+    fn a_whole_chapter_is_told_apart_from_its_first_verse() {
+        let mut detector = DirectDetector::new();
+        detector.detect("Let us read Psalm 23.");
+        detector.detect("The Lord is my shepherd, I shall not want.");
+        assert!(detector.named_whole_chapter());
+        detector.detect("He makes me lie down in green pastures.");
+        assert!(!detector.named_whole_chapter());
+        detector.detect("Turn to Psalm 23 verse 1.");
+        assert!(!detector.named_whole_chapter());
+        // Released by a quiet room.
+        detector.detect("Let us read Psalm 91.");
+        assert!(!detector.named_whole_chapter());
+        assert_eq!(detector.release_held(Instant::now() + CHAPTER_WAIT).len(), 1);
+        assert!(detector.named_whole_chapter());
+        // Another call in the fragment that sends it is the newer one.
+        detector.detect("Let us read Psalm 23.");
+        detector.detect("Turn to John 3:16.");
+        assert!(!detector.named_whole_chapter());
     }
 
     #[test]
