@@ -668,31 +668,39 @@ mod lookup_tests {
         assert!(c[..c.len() - dev].iter().all(|p| !p.starts_with("/repo")));
     }
 
-    /// The bundle config in tauri.<os>.conf.json must put the lib under a
-    /// name the resolver looks for.
+    /// Installers ship the lib from the folder scripts/stage-ndi-bundle.ts
+    /// fills, under a name the resolver looks for, plus the files NDI's
+    /// license asks to go out with it. The SDK itself isn't in git.
     #[test]
     fn bundle_config_matches_lookup() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
-        let linux = read("tauri.linux.conf.json");
-        assert!(linux.contains("\"ndi/libndi.so.6\""), "{linux}");
-        let windows = read("tauri.windows.conf.json");
-        assert!(windows.contains("\"ndi/Processing.NDI.Lib.x64.dll\""), "{windows}");
-        let macos = read("tauri.macos.conf.json");
-        assert!(macos.contains("libndi.dylib"), "{macos}");
-        for (file, src) in [
-            ("tauri.linux.conf.json", "sdk/ndi/linux/libndi.so"),
-            ("tauri.windows.conf.json", "sdk/ndi/windows/Processing.NDI.Lib.x64.dll"),
-            ("tauri.macos.conf.json", "sdk/ndi/macos/libndi.dylib"),
+        let config = read("src-tauri/tauri.bundle.conf.json");
+        assert!(
+            config.contains("\"../sdk/ndi/bundle/\": \"ndi/\""),
+            "{config}"
+        );
+        assert!(
+            config.contains("\"../sdk/ndi/macos/libndi.dylib\""),
+            "{config}"
+        );
+        assert!(config.contains("stage-ndi-bundle.ts"), "{config}");
+        let stage = read("scripts/stage-ndi-bundle.ts");
+        for shipped in [
+            "\"libndi.so.6\"",
+            "\"Processing.NDI.Lib.x64.dll\"",
+            "\"NDI SDK License Agreement.txt\"",
+            "\"libndi_licenses.txt\"",
+            "\"EULA-NDI.txt\"",
         ] {
-            assert!(read(file).contains(&format!("../{src}")), "{file}");
-            assert!(root.join("..").join(src).exists(), "{src} missing from the repo");
-            // NDI's license asks for these files to go out with its library.
-            for notice in ["sdk/ndi/NDI SDK License Agreement.txt", "sdk/ndi/libndi_licenses.txt"] {
-                assert!(read(file).contains(&format!("../{notice}")), "{file} lacks {notice}");
-                assert!(root.join("..").join(notice).exists(), "{notice} missing from the repo");
-            }
+            assert!(stage.contains(shipped), "stage script lacks {shipped}");
         }
+        let name = library_file_names()[0];
+        assert!(
+            stage.contains(&format!("\"{name}\"")) || config.contains(name),
+            "{name} never shipped"
+        );
+        assert!(root.join("src-tauri/EULA-NDI.txt").exists());
     }
 
     #[test]
@@ -792,7 +800,8 @@ mod live_tests {
     use super::*;
 
     /// Loads the real libndi from a fake install's `ndi` folder, starts two
-    /// senders and pushes frames through both. Skips when the repo has no lib.
+    /// senders and pushes frames through both. Skips when sdk/ndi hasn't been
+    /// fetched.
     #[test]
     fn real_library_sends_from_bundled_dir() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../").join(dev_sdk_paths()[0]);
