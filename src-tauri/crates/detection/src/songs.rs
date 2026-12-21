@@ -1115,6 +1115,9 @@ impl SongSpotter {
         text: &str,
         (now, silent): (Instant, bool),
     ) -> Vec<SongQuery> {
+        if let Some(found) = digits_go_on(number, text, &snippet) {
+            return found;
+        }
         let tokens = tokenize(text);
         // "Hymn 300, and" then "20": the "and" that ended the held fragment opens this one.
         let linked = ends_on(&carry, "and");
@@ -1305,15 +1308,10 @@ impl SongSpotter {
     ) -> Vec<SongQuery> {
         // "Hymn number" then "2" then "1 2": 212 a digit at a time, so the 2
         // was only its first digit.
-        let spoken = tokenize(text);
-        if (1..=9).contains(&number)
-            && spoken.iter().any(single_digit)
-            && spoken.iter().all(|token| {
-                single_digit(token) || matches!(token.kind, Kind::Comma | Kind::Stop)
-            })
-        {
-            return Vec::new();
+        if let Some(found) = digits_go_on(number, text, &snippet) {
+            return found;
         }
+        let spoken = tokenize(text);
         // "Hymn 300" then "and" then "twenty": the "and" only joins, so the hold goes on.
         let bare_and = text.trim().trim_end_matches([',', '.']).eq_ignore_ascii_case("and");
         if number % 100 == 0 && bare_and {
@@ -2308,6 +2306,30 @@ fn counts_after_fix(tokens: &[Token<'_>], end: usize) -> bool {
         && !word.contains(['\'', '’'])
         && (is_any(word, IRREGULAR_PLURALS)
             || word.len() > 3 && word.ends_with('s') && !word.ends_with("ss"))
+}
+
+/// A one-digit number whose next fragment is only more digits, as in "hymn number five,"
+/// then "six, two.": the digits are one number, or no hymn when they make none. Without a
+/// stop after them, more digits may still come, so they are no hymn either.
+fn digits_go_on(number: i32, text: &str, snippet: &str) -> Option<Vec<SongQuery>> {
+    let spoken = tokenize(text);
+    let digit = |token: &Token<'_>| single_digit(token) || token.is_any(ZERO_WORDS);
+    if !(1..=9).contains(&number)
+        || !spoken.iter().any(single_digit)
+        || !spoken
+            .iter()
+            .all(|token| digit(token) || matches!(token.kind, Kind::Comma | Kind::Stop))
+    {
+        return None;
+    }
+    let joined = format!("{number}, {text}");
+    let tokens = tokenize(&joined);
+    let run = digit_run(&tokens, 0).filter(|&(_, end)| {
+        end < tokens.len() && tokens[end..].iter().all(|token| token.kind == Kind::Stop)
+    });
+    let snippet = snippet.to_owned();
+    let found = run.map(|(number, _)| SongQuery::HymnNumber { number, snippet });
+    Some(found.into_iter().collect())
 }
 
 /// One digit, as in "1" or "one", the way a number is read out a digit at a time.
@@ -6222,6 +6244,29 @@ mod tests {
         }
         assert!(found.iter().all(|number| *number != 2), "{found:?}");
         assert_eq!(numbers("Hymn number 212"), [212]);
+    }
+
+    #[test]
+    fn digits_read_out_across_fragments_are_one_number() {
+        let said = |fragments: &[&str]| {
+            let mut spotter = SongSpotter::new();
+            let found: Vec<i32> = fragments
+                .iter()
+                .flat_map(|text| numbers_after(&mut spotter, text))
+                .collect();
+            found
+        };
+        assert_eq!(said(&["Hymn number five,", "six, two."]), [562]);
+        assert_eq!(said(&["Hymn number 2,", "1, 2."]), [212]);
+        assert_eq!(said(&["Hymn number...", "2", "1 2."]), [212]);
+        for fragments in [
+            &["Hymn number...", "2", "1 2"][..],
+            &["Hymn number five,", "six, two, three."],
+            &["Hymn 5,", "2, 3 verses only."],
+            &["Hymn number 2,", "1, 2, go!"],
+        ] {
+            assert_eq!(said(fragments), Vec::<i32>::new(), "{fragments:?}");
+        }
     }
 
     #[test]
