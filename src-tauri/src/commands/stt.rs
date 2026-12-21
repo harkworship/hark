@@ -1847,6 +1847,9 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                     if lower.contains("chapter") && !lower.contains("next") && !lower.contains("previous") {
                         rm.set_expecting_chapter();
                     }
+                    // The words that started reading name the passage. Reading them as the
+                    // text would move on before a verse is read: "Joshua 14:12, Caleb's request".
+                    return false;
                 }
             }
         }
