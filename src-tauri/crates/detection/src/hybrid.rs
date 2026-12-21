@@ -98,6 +98,11 @@ pub const WORDS_AGREE: f64 = 0.5;
 pub const SURE_SIMILARITY: f64 = 0.68;
 pub const SURE_MARGIN: f64 = 0.10;
 
+/// Furthest the vector search's own best may sit behind a word match and still
+/// be shown beside it. Further back, the words have settled it, as an exact
+/// KJV quote at 0.82 against a loosely similar verse at 0.53.
+pub const VECTOR_BEST_BEHIND: f64 = 0.10;
+
 /// A phrase-tier quote is sure when the vector search puts the same verse
 /// first by at least this much, even when the quote is short.
 pub const PHRASE_SURE_MARGIN: f64 = 0.05;
@@ -251,10 +256,12 @@ pub fn combine_semantic(
     out.extend(vector);
     rank(&mut out);
     // Keep the best and what it doesn't stand out from, as parallels. The
-    // vector search's own best stays too when the words picked another verse.
+    // vector search's own best stays too when the words picked another verse
+    // just ahead of it.
     if let Some(top) = out.first().map(|d| d.confidence) {
         out.retain(|d| {
-            top - d.confidence <= STANDOUT_MARGIN || similarity(d).is_some_and(|s| field.best - s <= STANDOUT_MARGIN)
+            top - d.confidence <= STANDOUT_MARGIN
+                || (top - d.confidence <= VECTOR_BEST_BEHIND && similarity(d).is_some_and(|s| field.best - s <= STANDOUT_MARGIN))
         });
     }
     // A short quote the vector search also clearly puts first is sure.
@@ -647,6 +654,18 @@ mod tests {
         );
         let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
         assert_eq!(verses, [11, 3]);
+    }
+
+    #[test]
+    fn the_vector_best_goes_when_a_word_match_is_far_ahead() {
+        let out = combine_semantic(
+            LONG_QUOTE,
+            &[fts(FtsTier::Phrase, -9.0, 18, 1, 21)],
+            vec![vector_detection(23, 52, 5, 0.53), vector_detection(18, 1, 21, 0.50)],
+            1,
+        );
+        let verses: Vec<(i32, i32)> = out.iter().map(|d| (d.verse_ref.book_number, d.verse_ref.chapter)).collect();
+        assert_eq!(verses, [(18, 1)]);
     }
 
     #[test]
