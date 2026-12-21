@@ -93,9 +93,10 @@ export function CaptionsPiece() {
       data-state={state}
       className={cn(
         PIECE_SHELL,
-        "gap-1 px-6 piece-strip:items-center piece-strip:py-0",
-        // Under 304px the words get no room beside the status, so it goes on top.
-        "[@container_piece_(max-width:304px)]:flex-col [@container_piece_(max-width:304px)]:items-stretch [@container_piece_(max-width:304px)]:justify-center [@container_piece_(max-width:304px)]:gap-0.5 [@container_piece_(max-width:304px)]:px-4",
+        "gap-1 px-6 piece-strip:items-center",
+        // Under 304px the words get no room beside the status, so it goes on top,
+        // with less padding so the status and a line of words fit a short strip.
+        "[@container_piece_(max-width:304px)]:flex-col [@container_piece_(max-width:304px)]:items-stretch [@container_piece_(max-width:304px)]:justify-center [@container_piece_(max-width:304px)]:gap-0.5 [@container_piece_(max-width:304px)]:px-4 [@container_piece_(max-width:304px)]:py-2!",
       )}
     >
       <span
@@ -120,7 +121,7 @@ export function CaptionsPiece() {
           className={cn(
             "text-left text-base leading-normal tracking-normal",
             quiet
-              ? "text-text-2 piece-strip:line-clamp-2 [@container_piece_(max-width:304px)]:text-sm [@container_piece_(max-width:304px)]:leading-tight"
+              ? "text-text-2 piece-strip:line-clamp-2 [@container_piece_(max-width:304px)]:text-sm [@container_piece_(max-width:304px)]:leading-tight [@container_piece_(max-width:304px)_and_(height<80px)]:line-clamp-1"
               : "text-text piece-strip:overflow-hidden piece-strip:text-ellipsis piece-strip:whitespace-nowrap",
           )}
         >
