@@ -575,11 +575,12 @@ fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)> {
         }
     }
 
-    // No "chapter" keyword, as in "3 verse 5".
+    // No "chapter" keyword, as in "3 verse 5". "verse" must follow the
+    // number straight away, or "1 Corinthians 13 verse 4" reads as 1:4.
     if let Some((chapter, rest_after_number)) = parse_number_and_rest(text) {
         log::debug!("[EXTRACT] Number-first pattern: chapter={}, rest: {:?}", chapter, rest_after_number);
-        if let Some(verse_pos) = rest_after_number.find("verse ") {
-            let verse_rest = &rest_after_number[verse_pos + "verse ".len()..];
+        let rest = rest_after_number.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
+        if let Some(verse_rest) = rest.strip_prefix("verse ") {
             if let Some((verse, _)) = parse_number_and_rest(verse_rest) {
                 return Some((chapter, Some(verse)));
             }
@@ -883,6 +884,9 @@ mod tests {
         assert_eq!(extract_chapter_and_verse("chapter three verse five"), Some((3, Some(5))));
         assert_eq!(extract_chapter_and_verse("chapter three verse five."), Some((3, Some(5))));
         assert_eq!(extract_chapter_and_verse("hello world"), None);
+        assert_eq!(extract_chapter_and_verse("3, verse 5"), Some((3, Some(5))));
+        assert_eq!(extract_chapter_and_verse("1 corinthians 13 verse 4."), None);
+        assert_eq!(extract_chapter_and_verse("2 timothy 3 verse 16"), None);
     }
 
     #[test]
