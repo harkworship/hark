@@ -286,7 +286,7 @@ impl SessionSpotter {
     }
 
     /// The hymnal named with the numbers the last spot or release gave, if any.
-    pub fn named_hymnal(&self) -> Option<&'static hark_detection::HymnalName> {
+    pub fn named_hymnal(&self) -> Option<hark_detection::HymnalName> {
         self.spotter.named_hymnal()
     }
 
@@ -324,7 +324,7 @@ enum NumberBook {
     /// An installed hymnal's slug.
     Installed(String),
     /// A hymnal was named that Hark doesn't have. Its numbers mean nothing here.
-    Missing(&'static str),
+    Missing(String),
     /// The hymnals couldn't be listed, so no number can be placed safely.
     Unknown,
 }
@@ -350,7 +350,7 @@ fn number_book(
         .iter()
         .find(|h| h.slug == named.key)
         .or_else(|| installed.iter().find(|h| named.is(&h.slug, &h.name)))
-        .map_or(NumberBook::Missing(named.name), |h| NumberBook::Installed(h.slug.clone()))
+        .map_or(NumberBook::Missing(named.name.to_string()), |h| NumberBook::Installed(h.slug.clone()))
 }
 
 /// Title hits for `text`: songs whose title holds it as a phrase first, then the
@@ -400,7 +400,7 @@ pub fn resolve_queries(
                     NumberBook::Installed(slug) => slug.as_str(),
                     NumberBook::Missing(hymnal) => {
                         missing = Some(HymnalMissing {
-                            hymnal: (*hymnal).to_string(),
+                            hymnal: hymnal.clone(),
                             number: i64::from(*number),
                         });
                         continue;
@@ -990,6 +990,23 @@ mod tests {
                 missing,
                 Some(HymnalMissing { hymnal: "Methodist Hymn Book".to_string(), number: 1 })
             );
+        }
+
+        /// A book Hark has no entry for is read from the words said, and found by them.
+        #[test]
+        fn a_book_named_aloud_resolves_in_the_installed_one_with_its_name_or_is_reported() {
+            let (db, _b, _u) = make_db();
+            let ga = hark_detection::hymnal_named("Turn to the Ga hymn book, number 1.");
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
+            assert!(results.is_empty(), "never SDA hymn 1");
+            assert_eq!(missing, Some(HymnalMissing { hymnal: "Ga hymn book".to_string(), number: 1 }));
+            install(&db, "user-55", "Ga Hymnal", &[song(1, "Ga One", "ga one")]);
+            let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].hymnal_slug, "user-55");
+            drop(db);
         }
 
         #[test]

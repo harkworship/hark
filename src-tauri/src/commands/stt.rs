@@ -1337,7 +1337,7 @@ fn release_held(app: &AppHandle, live: &Live) {
     // when said.
     let reads = found.iter().any(|found| found.is_chapter_only && found.confidence >= 0.90);
     let sent = emit_direct(app, live, found, "", t0);
-    emit_songs(app, live, &songs, named, "", t0);
+    emit_songs(app, live, &songs, named.as_ref(), "", t0);
     if sent && reads {
         check_reading_mode(app, live, "", true);
     }
@@ -1488,7 +1488,7 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     let queries = spotter.spot(live.session, transcript);
     let named = spotter.named_hymnal();
     drop(spotter);
-    emit_songs(app, live, &queries, named, transcript, t0);
+    emit_songs(app, live, &queries, named.as_ref(), transcript, t0);
 }
 
 /// Resolve spotted queries and emit them. Fragments and the hold-release tick

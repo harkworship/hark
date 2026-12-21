@@ -332,7 +332,7 @@ pub struct SongSpotter {
     /// Whether the call held now is one a quiet room releases, kept so a timer asks cheaply.
     releasable: bool,
     /// The hymnal named with the numbers the last call gave, as in "MHB 432".
-    named: Option<&'static HymnalName>,
+    named: Option<HymnalName>,
 }
 
 impl SongSpotter {
@@ -390,13 +390,13 @@ impl SongSpotter {
     /// The hymnal the hymn numbers in the last [`Self::spot_at`] or [`Self::release_held`]
     /// were said with, as in "MHB 432" or "PCG hymn 46". `None` when no hymnal was named,
     /// so the number goes to the operator's own hymnal.
-    pub fn named_hymnal(&self) -> Option<&'static HymnalName> {
-        self.named
+    pub fn named_hymnal(&self) -> Option<HymnalName> {
+        self.named.clone()
     }
 
     /// The hymnal named in the sentence that gave `found` its numbers. The held call's own
     /// words count, as in "Methodist Hymn Book," then "number 1."
-    fn hymnal_for(&self, found: &[SongQuery], text: &str) -> Option<&'static HymnalName> {
+    fn hymnal_for(&self, found: &[SongQuery], text: &str) -> Option<HymnalName> {
         let mut line = String::new();
         for query in found {
             if let SongQuery::HymnNumber { snippet, .. } | SongQuery::HymnCard { snippet, .. } = query {
