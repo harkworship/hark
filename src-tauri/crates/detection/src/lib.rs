@@ -25,7 +25,7 @@ pub use types::*;
 pub use error::*;
 pub use direct::detector::DirectDetector;
 pub use songs::{SongQuery, SongSpotter, TitleCandidate};
-pub use semantic::detector::SemanticDetector;
+pub use semantic::detector::{SemanticDetector, VectorHits};
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;
 pub use sentence_buffer::SentenceBuffer;

@@ -13,7 +13,27 @@ use crate::types::{Detection, DetectionSource, VerseRef};
 const DEFAULT_CACHE_CAPACITY: usize = 256;
 
 /// Results with lower cosine similarity are dropped.
-const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.50;
+pub const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.50;
+
+/// Most verses a search returns.
+const MAX_HITS: usize = 5;
+
+/// How deep a single-embedding search looks. The verse at this rank shows how
+/// close an ordinary verse comes to the sentence, which [`VectorHits::crowd`]
+/// reports. The index scans every verse anyway, so looking deeper costs
+/// nothing.
+const CROWD_RANK: usize = 10;
+
+/// What one vector search found.
+#[derive(Debug, Default)]
+pub struct VectorHits {
+    /// Up to five verses over the similarity floor, best first.
+    pub detections: Vec<Detection>,
+    /// Similarity of the tenth-best verse, the level a crowd of loosely
+    /// related verses reaches. A real quote stands well above it. `None` when
+    /// the search ranked fewer verses or ran the synonym ensemble.
+    pub crowd: Option<f64>,
+}
 
 /// Finds verses whose meaning is close to the transcript text by embedding
 /// it and searching the vector index.
@@ -72,11 +92,17 @@ impl SemanticDetector {
     /// Each `VerseRef` is a placeholder of zeros and an empty name. The
     /// caller resolves it from `verse_id`.
     pub fn detect(&mut self, text: &str) -> Vec<Detection> {
+        self.search(text).detections
+    }
+
+    /// Like [`Self::detect`], and also reports the crowd level.
+    pub fn search(&mut self, text: &str) -> VectorHits {
         if !self.is_ready() {
-            return vec![];
+            return VectorHits::default();
         }
 
         let mut detections = Vec::new();
+        let mut crowd = None;
 
         if self.use_synonyms {
             // About three embed calls: the original text, a synonym rewrite
@@ -85,7 +111,7 @@ impl SemanticDetector {
                 text,
                 self.embedder.as_ref(),
                 self.index.as_ref(),
-                5,
+                MAX_HITS,
             ) {
                 Ok(results) => {
                     let now = Self::timestamp_ms();
@@ -106,9 +132,10 @@ impl SemanticDetector {
             }
         } else {
             // One embed call. This works well for exact quotes.
-            let Ok(embedding) = self.embedder.embed(text) else { return vec![] };
+            let Ok(embedding) = self.embedder.embed(text) else { return VectorHits::default() };
 
-            let Ok(results) = self.index.search(&embedding, 5) else { return vec![] };
+            let Ok(results) = self.index.search(&embedding, CROWD_RANK) else { return VectorHits::default() };
+            crowd = results.get(CROWD_RANK - 1).map(|r| r.similarity);
 
             self.cache
                 .insert(text.to_string(), (embedding, results.clone()));
@@ -134,9 +161,9 @@ impl SemanticDetector {
                 .partial_cmp(&a.confidence)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        detections.truncate(5);
+        detections.truncate(MAX_HITS);
 
-        detections
+        VectorHits { detections, crowd }
     }
 
     pub fn set_confidence_threshold(&mut self, threshold: f64) {
@@ -253,6 +280,21 @@ mod tests {
                 DetectionSource::Semantic { .. }
             ));
         }
+    }
+
+    #[test]
+    fn a_search_reports_the_tenth_best_verse_as_the_crowd() {
+        let results = (0..12)
+            .map(|i| SearchResult { verse_id: 2000 + i, similarity: 0.80 - 0.02 * i as f64 })
+            .collect();
+        let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
+        let hits = detector.search("let not your heart be troubled, believe in God");
+        assert_eq!(hits.detections.len(), 5);
+        assert!((hits.crowd.unwrap() - 0.62).abs() < 1e-9);
+
+        let results = vec![SearchResult { verse_id: 1001, similarity: 0.70 }];
+        let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
+        assert_eq!(detector.search("let not your heart be troubled, believe in God").crowd, None);
     }
 
     #[test]

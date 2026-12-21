@@ -1,6 +1,6 @@
 use crate::direct::detector::DirectDetector;
 use crate::merger::{DetectionMerger, MergedDetection};
-use crate::semantic::detector::SemanticDetector;
+use crate::semantic::detector::{SemanticDetector, VectorHits};
 use crate::types::Detection;
 
 /// Shorter text carries too little meaning to embed usefully.
@@ -60,10 +60,16 @@ impl DetectionPipeline {
     /// then sends them through the app's managed `DetectionMerger`. That way
     /// direct and semantic results share one cooldown.
     pub fn detect_semantic_raw(&mut self, text: &str) -> Vec<Detection> {
+        self.detect_semantic_hits(text).detections
+    }
+
+    /// Like [`Self::detect_semantic_raw`], and also reports the crowd level
+    /// that `hybrid::VectorField` weighs hits against.
+    pub fn detect_semantic_hits(&mut self, text: &str) -> VectorHits {
         if !self.semantic.is_ready() || text.split_whitespace().nth(MIN_WORDS_FOR_VECTOR - 1).is_none() {
-            return vec![];
+            return VectorHits::default();
         }
-        self.semantic.detect(text)
+        self.semantic.search(text)
     }
 
     /// True once the model is loaded and the index has entries.
