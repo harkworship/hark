@@ -331,13 +331,52 @@ pub(super) enum Address {
         number: i32,
         awaiting_verse: bool,
         at_end: bool,
+        /// A comma or full stop came straight after the number: "Ezekiel 37, the valley".
+        paused: bool,
     },
     Verse {
         chapter: Option<i32>,
         first: i32,
         end: Option<i32>,
-        also: Option<i32>,
+        also: Also,
     },
+}
+
+/// The verses named after the first, in the order said: "verses 3, 5 and 9" or "3:23 and
+/// 6:23". A chapter of `None` is the first verse's chapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Also {
+    verses: [(Option<i32>, i32); 4],
+    len: u8,
+}
+
+impl Also {
+    pub(super) const NONE: Self = Self { verses: [(None, 0); 4], len: 0 };
+
+    fn push(&mut self, chapter: Option<i32>, verse: i32) -> bool {
+        let Some(slot) = self.verses.get_mut(usize::from(self.len)) else { return false };
+        *slot = (chapter, verse);
+        self.len += 1;
+        true
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    pub(super) fn len(self) -> usize {
+        usize::from(self.len)
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (Option<i32>, i32)> + '_ {
+        self.verses[..usize::from(self.len)].iter().copied()
+    }
+
+    fn contains(self, chapter: Option<i32>, verse: i32) -> bool {
+        self.iter().any(|(said, listed)| {
+            listed == verse && (said.is_none() || chapter.is_none() || said == chapter)
+        })
+    }
 }
 
 pub(super) fn chapter_word(token: &Token<'_>) -> bool {
@@ -529,23 +568,25 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
         }
     }
     let listed = top != first;
-    let separator = after
+    let mut end = listed.then_some(top);
+    let (mut also, high, at) = comma_list(tokens, top, after);
+    let separator = at
         + usize::from(
             tokens
-                .get(after)
+                .get(at)
                 .is_some_and(|token| token.kind == Kind::Comma),
         );
-    let mut end = listed.then_some(top);
-    let mut also = None;
+    let mut closed = also.is_empty();
     if let Some(token) = tokens.get(separator) {
         let conjunction = token.is_word("and");
         if conjunction
-            || token.kind == Kind::Dash
-            || token.is_any(&["to", "through", "thru"])
-            || (token.is_any(&["up", "down"])
-                && tokens
-                    .get(separator + 1)
-                    .is_some_and(|next| next.is_word("to")))
+            || also.is_empty()
+                && (token.kind == Kind::Dash
+                    || token.is_any(&["to", "through", "thru"])
+                    || (token.is_any(&["up", "down"])
+                        && tokens
+                            .get(separator + 1)
+                            .is_some_and(|next| next.is_word("to"))))
         {
             let mut next = separator + if token.is_any(&["up", "down"]) { 2 } else { 1 };
             // "through to verse 20"
@@ -556,6 +597,8 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
             // "and, 17": Whisper may put a comma after the "and".
             let commas = tokens[next..].iter().take_while(|t| t.kind == Kind::Comma).count();
             next += commas * usize::from(conjunction);
+            // "and also verse 9"
+            next += usize::from(conjunction && tokens.get(next).is_some_and(|t| t.is_word("also")));
             // "and, church, verse 17": an address after the "and" is passed over. "and um 17"
             // stays a card, since a filler there may be a number that has not come yet.
             if conjunction {
@@ -567,7 +610,13 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
             }
             let said_verse = tokens.get(next).is_some_and(verse_separator);
             next += usize::from(said_verse);
-            if let Some((last, after_last)) = explicit_verse_number(tokens, next) {
+            if let Some((other, verse)) = conjunction
+                .then(|| chapter.and(other_chapter(tokens, next)))
+                .flatten()
+            {
+                // "Romans 3:23 and 6:23" names a verse in another chapter.
+                closed = also.push(Some(other), verse);
+            } else if let Some((last, after_last)) = explicit_verse_number(tokens, next) {
                 let tail = tokens.get(after_last);
                 // "John 3:16 and 3 more things" is prose. "and 18", "and 18
                 // says" and "and verse 18" are verses. "and 2" after 16 is not a verse
@@ -575,21 +624,24 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
                 let ended = tail.is_none_or(|tail| matches!(tail.kind, Kind::Comma | Kind::Stop));
                 let prose = conjunction
                     && !said_verse
-                    && (last <= top || last > top.saturating_add(10) && !ended);
+                    && (last <= high || last > high.saturating_add(10) && !ended);
                 // "and 6 of the sheep" counts, like "verse 5 of Romans" does.
                 let counted = tail.is_some_and(|tail| {
                     quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
                 });
                 if !prose && !counted {
-                    if conjunction && top.checked_add(1) != Some(last) {
-                        // "16, 17 and 19" is not a run, so it reads as before.
-                        (end, also) = (None, (!listed).then_some(last));
+                    if conjunction && (high.checked_add(1) != Some(last) || !also.is_empty()) {
+                        // "16, 17 and 19" is a run and one more verse.
+                        closed = also.push(None, last);
                     } else {
                         end = Some(last);
                     }
                 }
             }
         }
+    }
+    if !closed {
+        also = Also::NONE;
     }
     Address::Verse {
         chapter,
@@ -599,11 +651,64 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
     }
 }
 
+/// "verses 3, 5 and 9": numbers after commas, rising from `top`, that an "and" and one more
+/// number close. Gives the list, its highest verse and where it ends, or nothing.
+fn comma_list(tokens: &[Token<'_>], top: i32, after: usize) -> (Also, i32, usize) {
+    let mut also = Also::NONE;
+    let (mut high, mut at) = (top, after);
+    while tokens.get(at).is_some_and(|token| token.kind == Kind::Comma) {
+        match explicit_verse_number(tokens, at + 1) {
+            Some((next, after_next))
+                if next > high
+                    && tokens.get(after_next).is_some_and(|tail| {
+                        tail.kind == Kind::Comma || tail.is_word("and")
+                    })
+                    && also.push(None, next) =>
+            {
+                (high, at) = (next, after_next);
+            }
+            _ => break,
+        }
+    }
+    if also.is_empty() || closes_list(tokens, at) {
+        (also, high, at)
+    } else {
+        (Also::NONE, top, after)
+    }
+}
+
+/// Whether an "and" and a number close a list at `at`: "3, 5 and 9", "4, 5, and 7".
+fn closes_list(tokens: &[Token<'_>], at: usize) -> bool {
+    let at = at + usize::from(tokens.get(at).is_some_and(|token| token.kind == Kind::Comma));
+    tokens.get(at).is_some_and(|token| token.is_word("and"))
+        && tokens[at + 1..]
+            .iter()
+            .find(|token| !token.is_any(&["also", "verse", "verses"]))
+            .is_some_and(Token::is_number)
+}
+
+/// "6:23" at `at`, a chapter and verse said with a colon and nothing after them that makes
+/// them a time or a count.
+fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32)> {
+    let (chapter, colon) = consume_number_at(tokens, at)?;
+    if tokens.get(colon)?.kind != Kind::Colon {
+        return None;
+    }
+    let (verse, after) = explicit_verse_number(tokens, colon + 1)?;
+    // "and 4:32 say the same" is a verse. "and 6:30 on Sunday" and "and 4:30 pm" are not.
+    let counted = tokens.get(after).is_some_and(|tail| {
+        quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
+    });
+    (!counted && !time_talk(tokens, after)).then_some((chapter, verse))
+}
+
 fn chapter_number(tokens: &[Token<'_>], start: usize, grouped: bool) -> Option<(i32, usize)> {
     if grouped {
         if let Some((number, end)) = grouped_hundreds(tokens, start) {
+            // "one nineteen, verse one oh five": a comma may come before the "verse".
+            let next = end + usize::from(tokens.get(end).is_some_and(|t| t.kind == Kind::Comma));
             if number <= 150
-                && (end == tokens.len() || tokens.get(end).is_some_and(verse_separator))
+                && (end == tokens.len() || tokens.get(next).is_some_and(verse_separator))
             {
                 return Some((number, end));
             }
@@ -1766,6 +1871,7 @@ fn corrected(
                         number,
                         awaiting_verse: false,
                         at_end: true,
+                        paused: true,
                     },
                 };
             }
@@ -1773,8 +1879,8 @@ fn corrected(
         }
     }
     // A verse that something else follows and nothing explains is a guess.
-    if let Address::Verse { chapter, first, end, .. } = result {
-        doubt |= unused_second(tokens, end_at, grouped, (chapter, first, end.unwrap_or(first)));
+    if let Address::Verse { chapter, first, end, also } = result {
+        doubt |= unused_second(tokens, end_at, grouped, (chapter, first, end.unwrap_or(first)), also);
     }
     (result, doubt)
 }
@@ -3686,6 +3792,7 @@ fn unused_second(
     from: usize,
     grouped: bool,
     (chapter, verse, top): (Option<i32>, i32, i32),
+    also: Also,
 ) -> bool {
     let mut words = 0;
     for (at, token) in tokens.iter().enumerate().skip(from) {
@@ -3739,7 +3846,8 @@ fn unused_second(
                 continue;
             };
             let same_chapter = said.is_none_or(|said| Some(said) == chapter);
-            let repeat = (verse..=top).contains(&first) && same_chapter;
+            let repeat = (verse..=top).contains(&first) && same_chapter
+                || also.contains(said.or(chapter), first);
             // "John 3:16, not 3:17" keeps the first, as "hymn 72, not 73" does.
             // A word of address before the "not" changes nothing: "3:16, church, not 3:17".
             let mut said = lead
@@ -3871,6 +3979,7 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
                 number: chapter,
                 awaiting_verse: true,
                 at_end: true,
+                paused: true,
             },
             after_marker,
         ));
@@ -3932,6 +4041,7 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
             number: chapter,
             awaiting_verse: false,
             at_end,
+            paused: rest.first().is_some_and(|token| matches!(token.kind, Kind::Comma | Kind::Stop)),
         },
         after_chapter,
     ))
@@ -4075,7 +4185,8 @@ pub(super) fn bare_verse(tokens: &[Token<'_>], allow_prose: bool) -> Option<Addr
     let bounded = matches!(tail.map(|token| token.kind), None | Some(Kind::Comma | Kind::Stop));
     let range = matches!(
         result,
-        Address::Verse { end: Some(_), .. } | Address::Verse { also: Some(_), .. }
+        Address::Verse { end: Some(_), .. }
+    ) || matches!(result, Address::Verse { also, .. } if !also.is_empty()
     );
     (range
         || bounded

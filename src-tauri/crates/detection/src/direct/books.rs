@@ -46,7 +46,7 @@ pub const BOOKS: &[BookInfo] = &[
     BookInfo { number: 18, name: "Job", abbreviation: "Job", aliases: &["Job", "Jb"] },
     BookInfo { number: 19, name: "Psalms", abbreviation: "Ps", aliases: &["Psalm", "Psalms", "Ps", "Psa", "Psm", "Pss"] },
     BookInfo { number: 20, name: "Proverbs", abbreviation: "Prov", aliases: &["Prov", "Pro", "Prv", "Pr"] },
-    BookInfo { number: 21, name: "Ecclesiastes", abbreviation: "Eccl", aliases: &["Eccl", "Ecc", "Ec", "Qoh"] },
+    BookInfo { number: 21, name: "Ecclesiastes", abbreviation: "Eccl", aliases: &["Eccl", "Ecc", "Ec", "Qoh", "Ecclesiastics"] },
     // No "So" alias. It would match the English word "so" in transcripts.
     BookInfo { number: 22, name: "Song of Solomon", abbreviation: "Song", aliases: &["Song", "Song of Solomon", "Songs of Solomon", "Song of Songs", "SOS", "Cant", "Canticles"] },
     // No "Is" alias. It would match the English word "is" in transcripts.
@@ -175,6 +175,8 @@ pub fn is_abbreviation(book_number: i32, mention: &str) -> bool {
         "song of songs",
         "canticles",
         "acts of the apostles",
+        // How transcribers often spell Ecclesiastes.
+        "ecclesiastics",
     ];
     let Some(book) = usize::try_from(book_number - 1).ok().and_then(|at| BOOKS.get(at)) else {
         return false;

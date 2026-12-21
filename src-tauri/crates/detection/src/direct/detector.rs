@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::automaton::{BookMatch, BookMatcher};
 use super::books::{BOOKS, FAMILY_NAMES};
 use super::parser::{
-    self, Address, Between, Carry, Kind, Token, HOLD_LATE, HOLD_WINDOW,
+    self, Address, Also, Between, Carry, Kind, Token, HOLD_LATE, HOLD_WINDOW,
 };
 use super::verse_limits::verse_limit;
 use crate::types::{Detection, DetectionSource, VerseRef};
@@ -890,9 +890,10 @@ impl DirectDetector {
             (now.duration_since(at) < parser::HOLD_LATE).then_some(chapter)
         });
         let mut released = self.release_verse(now);
+        // No fragment came after a waiting chapter, so it is the newest thing said even when a
+        // verse held from before it goes out with it.
         if let Some(chapter) = chapter {
-            let newest = released.is_empty();
-            released.insert(0, self.send_chapter(chapter, newest));
+            released.insert(0, self.send_chapter(chapter, true));
         }
         released
     }
@@ -1479,18 +1480,32 @@ impl DirectDetector {
                 number,
                 awaiting_verse: false,
                 at_end: true,
+                paused: true,
             },
             (Some(Address::Chapter { number, .. }), None) if said_verse.is_some() => {
                 Address::Verse {
                     chapter: Some(number),
                     first: said_verse.unwrap_or_default(),
                     end: None,
-                    also: None,
+                    also: Also::NONE,
                 }
             }
             (Some(address), _) => address,
             (None, None) => return false,
         };
+        // "Romans 828" and "John 316": the transcriber ran the chapter and verse together.
+        let run_together = match address {
+            Address::Chapter { number, awaiting_verse: false, .. } => {
+                split_digits(book.number, number, tail, text)
+            }
+            _ => None,
+        };
+        let address = run_together.map_or(address, |(chapter, first)| Address::Verse {
+            chapter: Some(chapter),
+            first,
+            end: None,
+            also: Also::NONE,
+        });
         if !licensed && common {
             match address {
                 // "John" on its own, then "3:16" in the next fragment.
@@ -1525,6 +1540,12 @@ impl DirectDetector {
             || (!licensed && name_talk(book.number, &text[..found.start], tail))
             || single && !cue && matches!(address, Address::Chapter { .. })
             || parser::counts_plural(tail)
+            || run_together.is_some()
+            // "John 3 16, 17 and 19" may be counting. A colon or "verses" says it's a list.
+            || matches!(address, Address::Verse { end, also, .. }
+                    if also.len() > 1 || end.is_some() && also.len() == 1)
+                && !has_colon_form(tail)
+                && !tail.iter().any(parser::verse_word)
             // "X, not Y" keeps X only as an order that Y ends, and never when Y is X.
             || parser::refused_number(tail, book.number == 19)
                 .is_some_and(|(at, same)| same || !refusal_stands((text, &*before), tokens, at));
@@ -1565,7 +1586,7 @@ impl DirectDetector {
             let second = chapter.zip(parser::verse_after_pause(tail, book.number == 19));
             if let Some((chapter, first)) = second {
                 let chapter = Some(chapter);
-                let address = Address::Verse { chapter, first, end: None, also: None };
+                let address = Address::Verse { chapter, first, end: None, also: Also::NONE };
                 self.accept(book, address, snippet, now, None, results);
             }
         }
@@ -1632,7 +1653,7 @@ impl DirectDetector {
             return true;
         }
         let chapter = Some(said.unwrap_or(chapter));
-        let address = Address::Verse { chapter, first, end, also: None };
+        let address = Address::Verse { chapter, first, end, also: Also::NONE };
         let before = results.len();
         let accepted = self.accept(anchor.book, address, text, now, None, results);
         // A fix that ends on its number ("no, I mean 4 32") is a plain call, as
@@ -1673,15 +1694,17 @@ impl DirectDetector {
         if !word.is_word("and") || anchor.gap != Gap::Clear {
             return false;
         }
-        let Some(Address::Verse { first, end: None, also: None, .. }) =
-            parser::bare_verse(rest, false)
+        let Some(Address::Verse { first, end: None, .. }) =
+            parser::bare_verse(rest, false).filter(|address| {
+                !matches!(address, Address::Verse { also, .. } if !also.is_empty())
+            })
         else {
             return false;
         };
         if first <= last || first > last + 10 {
             return false;
         }
-        let address = Address::Verse { chapter: Some(chapter), first, end: None, also: None };
+        let address = Address::Verse { chapter: Some(chapter), first, end: None, also: Also::NONE };
         let before = results.len();
         let accepted = self.accept(anchor.book, address, text, now, None, results);
         for found in &mut results[before..] {
@@ -1716,7 +1739,7 @@ impl DirectDetector {
         let Some(Address::Verse {
             first: end,
             end: None,
-            also: None,
+            also: Also::NONE,
             ..
         }) = parser::bare_verse(&tokens[skip..], said_verse)
         else {
@@ -1768,6 +1791,7 @@ impl DirectDetector {
                 number,
                 awaiting_verse,
                 at_end,
+                paused,
             } => {
                 if verse_limit(book.number, number).is_none() {
                     // "Jude 24" names a verse, since Jude has one chapter.
@@ -1780,7 +1804,7 @@ impl DirectDetector {
                                 chapter: Some(1),
                                 first: number,
                                 end: None,
-                                also: None,
+                                also: Also::NONE,
                             },
                             text,
                             now,
@@ -1805,7 +1829,7 @@ impl DirectDetector {
                     },
                     now,
                 );
-                if let Some(confidence) = offer_chapter.filter(|_| at_end && !awaiting_verse) {
+                if let Some(confidence) = offer_chapter.filter(|_| (at_end || paused) && !awaiting_verse) {
                     let chapter = reference(book, number, 1, None);
                     let found = detection(chapter, confidence, text.to_owned(), true);
                     self.pending_chapter = Some((found, now));
@@ -1840,20 +1864,20 @@ impl DirectDetector {
                         && now.duration_since(anchor.at) < REPEAT_WINDOW
                         && self.recent_detections.front() == Some(&verse)
                 });
-                self.remember(book, Phase::Confirmed(chapter), now);
                 if !repeated {
                     self.emit(verse, book.edits, text, results);
                 }
-                if let Some(also) =
-                    also.filter(|&verse| verse != first && (1..=limit).contains(&verse))
-                {
-                    self.emit(
-                        reference(book, chapter, also, None),
-                        book.edits,
-                        text,
-                        results,
-                    );
+                // "and 6:23" moves on to that chapter, so a verse said next is read there.
+                let mut last = chapter;
+                for (said, verse) in also.iter() {
+                    let other = said.unwrap_or(chapter);
+                    let fits = verse_limit(book.number, other).is_some_and(|top| verse <= top);
+                    if verse >= 1 && fits && (other, verse) != (chapter, first) {
+                        self.emit(reference(book, other, verse, None), book.edits, text, results);
+                        last = other;
+                    }
                 }
+                self.remember(book, Phase::Confirmed(last), now);
             }
         }
         true
@@ -2382,6 +2406,32 @@ const READING_ORDERS: &[&str] = &[
     "our text is", "our scripture is", "reading is from", "the lesson is from", "is taken from",
     "we will be reading from", "go to the book of", "turn go",
 ];
+
+/// A chapter that is no chapter of `book`, said as 3 or 4 digits, read as the chapter and verse
+/// run together: "828" is 8:28 in Romans. Only when exactly one split is a real verse.
+fn split_digits(book: i32, number: i32, tail: &[Token<'_>], text: &str) -> Option<(i32, i32)> {
+    if verse_limit(book, number).is_some() {
+        return None;
+    }
+    let token = tail.iter().find(|token| token.kind != Kind::Comma)?;
+    let digits = text.get(token.start..token.end)?;
+    let whole = token.kind == Kind::Number(number)
+        && (3..=4).contains(&digits.len())
+        && digits.bytes().all(|byte| byte.is_ascii_digit());
+    if !whole {
+        return None;
+    }
+    let mut readings = (1..digits.len()).filter_map(|at| {
+        let (chapter, verse) = digits.split_at(at);
+        let (chapter, verse) = (chapter.parse().ok()?, verse.parse().ok()?);
+        let real = !digits[at..].starts_with('0')
+            && verse >= 1
+            && verse_limit(book, chapter).is_some_and(|top| verse <= top);
+        real.then_some((chapter, verse))
+    });
+    let only = readings.next()?;
+    readings.next().is_none().then_some(only)
+}
 
 /// Whether the sentence before a chapter asks the room to read it: "Let's read", "Turn with
 /// me to", or "Our reading this morning is from". A quote ("as David says in") never does.
@@ -6085,5 +6135,72 @@ mod tests {
         ] {
             assert!(only_cards(&[said]), "{said}");
         }
+    }
+
+    #[test]
+    fn a_whole_chapter_waits_for_its_verse() {
+        // The verse said next replaces the chapter, so only the verse is heard.
+        assert_eq!(queued(&["Turn to Hebrews 11.", "verse 6"]), [vec![], vec!["Hebrews 11:6"]]);
+        // Said alone, the chapter comes out once the room is quiet, as a sure chapter.
+        let found = heard(&["Turn to Hebrews 11."]);
+        assert!(found[0].iter().any(|(name, conf)| name == "Hebrews 11:1" && *conf >= 0.8));
+    }
+
+    #[test]
+    fn a_chapter_named_in_passing_is_a_card() {
+        for said in [
+            &["As James says in James 1, count it all joy"][..],
+            &["Nehemiah 8, where the people stood, is on my heart"],
+            &["Open to Mark 4,", "no, the chapter before"],
+        ] {
+            assert!(only_cards(said), "{said:?}: {:?}", heard(said));
+        }
+    }
+
+    #[test]
+    fn a_person_or_a_word_before_a_number_is_not_a_chapter() {
+        for said in [
+            "Brother Mark, 10 minutes left.",
+            "Ruth is 40 next month.",
+            "Job number 2 is done.",
+            "Daniel and his 3 sons are here.",
+            "Numbers grew, 12 new members joined.",
+            "Acts of mercy: 3 visits a week.",
+            "Pastor John, 5 minutes",
+        ] {
+            assert!(heard(&[said]).iter().all(Vec::is_empty), "{said}: {:?}", heard(&[said]));
+        }
+    }
+
+    #[test]
+    fn every_verse_in_a_list_is_heard() {
+        for (said, want) in [
+            ("Hebrews 4:12 and 10:24", vec!["Hebrews 4:12", "Hebrews 10:24"]),
+            ("Luke 6 verses 27, 31 and 35", vec!["Luke 6:27", "Luke 6:31", "Luke 6:35"]),
+            ("Romans 5:1, 5 and 8", vec!["Romans 5:1", "Romans 5:5", "Romans 5:8"]),
+            ("Psalm 46:1 and also verse 10", vec!["Psalms 46:1", "Psalms 46:10"]),
+        ] {
+            assert_eq!(queued(&[said]), [want], "{said}");
+        }
+        // A list with no colon and no "verses" may be counting, so it stays a card.
+        assert!(only_cards(&["Luke 6 27, 31 and 35"]));
+    }
+
+    #[test]
+    fn digits_run_together_split_only_one_way() {
+        // Romans has 16 chapters, so "1012" can only be 10:12.
+        assert_eq!(refs(&["Romans 1012"]), [["Romans 10:12"]]);
+        assert!(only_cards(&["Romans 1012"]));
+        // "John 111" could be 1:11 or 11:1, so it says nothing.
+        assert!(heard(&["John 111 tells"]).iter().all(Vec::is_empty));
+        // A real chapter number is never split.
+        assert_eq!(refs(&["Psalm 119"]).concat(), ["Psalms 119:1"]);
+    }
+
+    #[test]
+    fn misheard_book_names_and_hundreds_are_read() {
+        assert_eq!(queued(&["Ecclesiastics 3 verse 1"]), [["Ecclesiastes 3:1"]]);
+        assert_eq!(queued(&["Song of Songs 8 verse 6"]), [["Song of Solomon 8:6"]]);
+        assert_eq!(queued(&["Psalm one nineteen, verse eleven"]), [["Psalms 119:11"]]);
     }
 }
