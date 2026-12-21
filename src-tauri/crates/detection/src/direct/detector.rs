@@ -3128,7 +3128,7 @@ mod tests {
         assert!(detector.anchor.is_some());
 
         // Backdate the pending reference past the timeout.
-        let long_ago = Instant::now() - Duration::from_secs(20);
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
         detector.anchor.as_mut().unwrap().at = long_ago;
         detector.pending_chapter.as_mut().unwrap().1 = long_ago;
 
@@ -4810,7 +4810,7 @@ mod tests {
         ] {
             assert_eq!(queued(&[said]), [[verse]], "{said}");
         }
-        assert!(refs(&["Lesson 4, we start from page 10."])[0].is_empty());
+        assert_eq!(refs(&["Lesson 4, we start from page 10."])[0], Vec::<String>::new());
     }
 
     #[test]

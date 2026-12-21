@@ -125,8 +125,7 @@ fn result(
     let (verse_text, book_name, book_number, chapter, verse, translation_id) = match resolved {
         Some(v) => (v.text, v.book_name, v.book_number, v.chapter, v.verse, v.translation_id),
         None => {
-            let name = vr.book_name.clone();
-            (String::new(), name, vr.book_number, vr.chapter, vr.verse_start, active_translation_id)
+            (String::new(), vr.book_name.clone(), vr.book_number, vr.chapter, vr.verse_start, active_translation_id)
         }
     };
     let chapter_only = merged.detection.is_chapter_only;
