@@ -53,6 +53,8 @@ export interface HymnalMissing {
   number?: number | null
   /** The code, as in "N31", when a code was said instead. */
   code?: string | null
+  /** The hymnal is installed but turned off in Manage hymnals. */
+  off?: boolean
 }
 
 /** A hymnal/collection the song library can browse and search within. */
