@@ -795,10 +795,12 @@ fn joined(tokens: &[Token<'_>], at: usize, now: i32, comma: bool) -> Option<(i32
     if !tokens.get(next).is_some_and(verse_word) {
         return listed_chapter(tokens, next, now);
     }
-    if words == 0 {
+    let (verse, after) = explicit_verse_number(tokens, next + 1)?;
+    // "verse 3, verse 8 and verse 12": a comma lists a verse said again only when the
+    // list goes on, so "8:28, verse 29." stays a fix.
+    if words == 0 && !joined(tokens, after, now, comma).is_some() {
         return None;
     }
-    let (verse, after) = explicit_verse_number(tokens, next + 1)?;
     let counted = tokens.get(after).is_some_and(|tail| {
         quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
     });
@@ -4127,7 +4129,10 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
                 || tokens[after_verse..]
                     .iter()
                     .enumerate()
-                    .all(|(at, token)| closing_word(token) || at == 0 && token.is_word("for"));
+                    .all(|(at, token)| closing_word(token) || at == 0 && token.is_word("for"))
+                // "Acts 17, 11 describes the Bereans": a verb opens the sentence about the verse.
+                || matches!(tokens.get(after_verse).map(|token| token.kind),
+                    Some(Kind::Word(word)) if NOT_PLURALS.contains(&word) || among(word, &["is", "was", "has"]));
             if !comma || verse_like {
                 return Some((address, after_verse));
             }
@@ -4152,9 +4157,10 @@ fn address(tokens: &[Token<'_>], grouped: bool) -> Option<(Address, usize)> {
 }
 
 /// Words after a chapter number that talk about the chapter rather than count something:
-/// "Job 38 is where God answers", "Acts 2 shows us" and "Matthew 6 we go read" plainly,
-/// "Romans 12 about our bodies" and "John 17 Jesus prays" loosely. "Ruth 2 cars are
-/// blocking" and "Job 1 for the ushers" are not talk.
+/// "Job 38 is where God answers", "Acts 2 shows us", "Matthew 6 we go read" and "Revelation
+/// 21, a new heaven" plainly. Any other clause is loose talk: "Romans 9 wrestles with", "John
+/// 17 Jesus prays". A count, a time or a range is not talk: "Ruth 2 cars", "Mark 10 out of 10"
+/// is loose, and the caller asks more of a book that is also a name or a word.
 fn chapter_talk(rest: &[Token<'_>]) -> Talk {
     let word = |at: usize| match rest.get(at).map(|token| token.kind) {
         Some(Kind::Word(word)) => Some(word),
@@ -4172,6 +4178,17 @@ fn chapter_talk(rest: &[Token<'_>]) -> Talk {
             "why", "when", "that", "about", "all", "one", "my", "our", "his", "called",
         ])
     };
+    // "Luke 15 has three lost things", but not "has 3 kids".
+    let things = |at: usize| {
+        consume_number_at(rest, at).is_some_and(|(_, after)| {
+            !rest.get(after).is_some_and(|next| quantity_word(next) || next.is_word("of"))
+        })
+    };
+    // "Revelation 21, a new heaven": a comma, then what the chapter is.
+    if rest.first().is_some_and(|token| token.kind == Kind::Comma) {
+        let phrase = word(1).is_some_and(|det| among(det, &["a", "an", "the", "all", "my", "our"]));
+        return if phrase { Talk::Clear } else { Talk::No };
+    }
     let Some(first) = word(0) else {
         return Talk::No;
     };
@@ -4188,21 +4205,30 @@ fn chapter_talk(rest: &[Token<'_>]) -> Talk {
     // "we go read", "we will see", "we dey read" (Ghana).
     let going = word(1).is_some_and(|go| among(go, &["go", "will", "can", "shall", "dey"]));
     let reader = among(first, &["we", "you", "i", "he", "she", "they"]);
-    if verb(first) && word(1).is_some_and(object)
+    if verb(first) && (word(1).is_some_and(object) || known && things(1))
         || known && word(1).is_some_and(|next| next.eq_ignore_ascii_case("with"))
         || tells && word(1).is_some_and(|next| next.eq_ignore_ascii_case("of"))
         || reader && (reading(1) || going && reading(2))
     {
         return Talk::Clear;
     }
-    let subject = first.starts_with(char::is_uppercase)
-        && first != "I"
-        && word(1).is_some_and(|next| next.starts_with(char::is_lowercase) && verb(next));
-    if among(first, &["about", "where", "which"]) || subject {
-        Talk::Loose
-    } else {
-        Talk::No
-    }
+    // Any other clause that opens on a verb or a joining word: "Romans 9 wrestles with",
+    // "Genesis 1 opened", "Psalm 51 after Nathan came", "John 17 Jesus prays". A noun
+    // ("Genesis 2 hall is booked"), a count, a time or another number is not talk.
+    let clause = verb(first)
+        || first.len() > 4 && first.ends_with("ed")
+        || among(first, &[
+            "about", "where", "which", "after", "before", "to", "as", "when", "while", "in",
+            "for", "because", "during", "from", "at", "by", "with", "through", "into", "can",
+            "will", "should", "must", "may", "might", "we", "you", "they", "he", "she", "it",
+        ])
+        || first.starts_with(char::is_uppercase)
+            && first != "I"
+            && word(1).is_some_and(|next| next.starts_with(char::is_lowercase) && verb(next));
+    let counts = quantity_word(&rest[0])
+        || time_talk(rest, 0)
+        || rest.get(1).is_some_and(Token::is_number);
+    if clause && !counts { Talk::Loose } else { Talk::No }
 }
 
 /// Words that may close a reference as a full stop would: "together", "with me", "please".
@@ -4305,6 +4331,14 @@ fn plural_noun(word: &str) -> bool {
                 && word.ends_with('s')
                 && !["ss", "us", "is", "as", "os"].iter().any(|end| word.ends_with(end))
                 && !NOT_PLURALS.contains(&word))
+}
+
+/// Whether a plural noun follows the chapter number at the start of `tail`: "Romans 2 letters".
+pub(super) fn plural_after_number(tail: &[Token<'_>]) -> bool {
+    let at = usize::from(tail.first().is_some_and(chapter_word));
+    consume_number_at(tail, at).is_some_and(|(_, after)| {
+        matches!(tail.get(after).map(|token| token.kind), Some(Kind::Word(word)) if plural_noun(word))
+    })
 }
 
 /// Whether `tokens` open with "C V" said with no colon, comma or "verse", and

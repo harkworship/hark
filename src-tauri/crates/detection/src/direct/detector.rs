@@ -448,6 +448,9 @@ pub(crate) const TIMES: &[&str] = &[
 /// Books that are also first names. "John, 7:30 works for me" is a person
 /// and a time, so a comma straight after the name leaves it a card.
 const NAME_BOOKS: &[i32] = &[8, 15, 17, 18, 27, 29, 30, 40, 41, 42, 43, 59, 56, 65];
+/// Prophets whose names children are given now: "Little Isaiah 3 is in the creche".
+/// Loose talk after one is no chapter, as after the names above.
+const GIVEN_NAMES: &[i32] = &[6, 23, 24, 32, 33, 39];
 /// "Actually" corrects only when what comes before the next book is a way of
 /// asking for it, as in "actually, let's go to". "Actually echoes" does not.
 const ACTUALLY_LEADS: &[&str] = &[
@@ -1560,12 +1563,14 @@ impl DirectDetector {
         // A fix said after it that can't be read: neither is sure.
         let guess = other || doubt;
         let called = show_chapter && address == Address::Book;
-        // "David wrote Psalm 51 after Nathan came": the chapter is named in passing.
+        // "Romans 9 wrestles with" opens the sentence, so the plural is a verb. Later in
+        // one, as in "Paul wrote Romans 2 letters home", it counts.
+        let alone = !last_sentence(&before).chars().any(char::is_alphanumeric);
         let address = match address {
-            Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::No }
-                if written_by(&text[..found.start]) && clause_after(tail) =>
+            Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::Loose }
+                if !alone && parser::plural_after_number(tail) =>
             {
-                Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::Loose }
+                Address::Chapter { number, awaiting_verse, at_end, paused, talk: Talk::No }
             }
             other => other,
         };
@@ -1576,12 +1581,18 @@ impl DirectDetector {
                 // "Pastor John, 5 minutes" and "Acts of kindness, 4 families": a name or a
                 // word needs "chapter" or a cue before its number counts.
                 let named = common || NAME_BOOKS.contains(&book.number);
-                let alone = !last_sentence(&before).chars().any(char::is_alphanumeric);
                 let called = self.anchor.is_some_and(|anchor| {
                     anchor.called && anchor.phase == Phase::Book && anchor.book.number == book.number
                 });
                 let ordered = reading_order(&before);
-                let asked = whole || at_end && (alone || called || ordered);
+                // "Psalm 90, a prayer of Moses" names the chapter as surely as "Psalm 90." does,
+                // and so does a short lead in before it: "Night watch, Psalm 134."
+                let mut title = tail.iter().skip_while(|token| token.kind != Kind::Comma).skip(1);
+                let titled = paused
+                    && talk == Talk::Clear
+                    && title.all(|token| token.kind != Kind::Comma);
+                let heading = !named && short_lead(last_sentence(&before));
+                let asked = whole || (at_end || titled) && (alone || heading || called || ordered);
                 // With nothing asking for it, a word or a name needs its capital ("our job 1
                 // is the children" is not Job), and "Song 5" is a song.
                 let as_book = !named
@@ -1593,11 +1604,12 @@ impl DirectDetector {
                 let framed = before.trim_end().rsplit(' ').next().is_some_and(|word| {
                     word.eq_ignore_ascii_case("in")
                 });
+                let given = named || GIVEN_NAMES.contains(&book.number);
                 let talked = !abbreviated
                     && as_book
                     && match talk {
                         Talk::No => false,
-                        Talk::Loose => framed || !named,
+                        Talk::Loose => framed || !given,
                         Talk::Clear => true,
                     };
                 // "Revelation 21." said as the whole fragment points at the chapter. A name
@@ -1611,8 +1623,14 @@ impl DirectDetector {
                     && tail.iter().all(|token| token.is_number() || token.kind == Kind::Stop);
                 let name = NAME_BOOKS.contains(&book.number) && !(licensed || whole || ordered);
                 let open = licensed || whole || ordered || talked || bare;
-                (open || written_ordinal(mention) || !named && !abbreviated).then_some(
-                    if asked && !guess && !(bare && name) && found.distance == 0 {
+                // A child's name opens the sentence ("Jonah 2 goals", "Little Isaiah 3 is in"),
+                // where the book after a word in lowercase is said mid-sentence.
+                let mid = before.trim_end().rsplit(' ').next().is_some_and(|word| {
+                    word.starts_with(char::is_lowercase) && word.ends_with(char::is_alphabetic)
+                });
+                let loose_name = given && talk == Talk::Loose && !mid;
+                (open || written_ordinal(mention) || !named && !abbreviated && !loose_name).then_some(
+                    if asked && !guess && !((bare || titled) && name) && found.distance == 0 {
                         SURE_CHAPTER
                     } else {
                         GUESS
@@ -2102,41 +2120,12 @@ fn verse_said(tail: &[Token<'_>]) -> bool {
             && matches!(verse.kind, Kind::Number(minutes) if minutes % 5 != 0))
 }
 
-/// Whether a person wrote, sang or taught what comes next: "David wrote", "Moses sang",
-/// "he preached", "Solomon gives us".
-fn written_by(before: &str) -> bool {
-    const VERBS: &[&str] = &[
-        "wrote", "writes", "penned", "sang", "sings", "prayed", "prays", "preached", "preaches",
-        "taught", "teaches", "explains", "explained", "composed",
-    ];
-    let mut words = before
-        .split_whitespace()
-        .rev()
-        .map(|word| word.trim_matches(|letter: char| !letter.is_alphanumeric()));
-    let Some(mut verb) = words.next() else { return false };
-    let gives = verb.eq_ignore_ascii_case("us");
-    if gives {
-        verb = words.next().unwrap_or_default();
-    }
-    let among = parser::among;
-    let known = if gives { among(verb, &["gives", "gave"]) } else { among(verb, VERBS) };
-    known
-        && words.next().is_some_and(|subject| {
-            subject.starts_with(char::is_uppercase) && subject != "I"
-                || among(subject, &["he", "she"])
-        })
-}
-
-/// Whether the words after a chapter number go on to a new clause, not a count: "Psalm 51
-/// after Nathan came", "Galatians 5 to a church", but not "Psalm 23 years".
-fn clause_after(tail: &[Token<'_>]) -> bool {
-    let Some((_, after)) = parser::consume_number_at(tail, 0) else { return false };
-    tail.get(after).is_some_and(|token| {
-        token.is_any(&[
-            "after", "before", "to", "as", "when", "while", "in", "for", "because", "during",
-            "from", "at", "by", "the", "about", "where", "with",
-        ])
-    })
+/// A few words and a comma or colon before the book, as a heading: "Night watch,".
+fn short_lead(sentence: &str) -> bool {
+    let lead = sentence.trim_end();
+    lead.ends_with([',', ':'])
+        && lead.split_whitespace().count() <= 4
+        && !lead.chars().any(|letter| letter.is_ascii_digit())
 }
 
 /// "Mathew 18 20." ends on two numbers, as a chapter and verse do, and is not a time.
@@ -4572,6 +4561,76 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_with_any_clause_after_it_is_a_card() {
+        // A clean book name and a number that fits make a chapter whatever the clause says.
+        for (said, chapter) in [
+            ("Nahum 1 announces the fall of Nineveh.", "Nahum 1:1"),
+            ("Zechariah 9 looks ahead to a king on a donkey.", "Zechariah 9:1"),
+            ("Ezekiel 37 brings dry bones back to life.", "Ezekiel 37:1"),
+            ("Lamentations 3 sounds like a man at the end of himself.", "Lamentations 3:1"),
+            // A name or a word book needs "chapter", or a plain verb or a comma before its clause.
+            ("James chapter 4 warns against boasting about tomorrow.", "James 4:1"),
+            ("Acts chapter 12 is Peter's escape from prison.", "Acts 12:1"),
+            ("Luke 24 has two friends walking to Emmaus.", "Luke 24:1"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), GUESS)], "{said}");
+        }
+        for said in [
+            "Mark 12 people signed up for the retreat.",
+            "James, 3 more chairs please.",
+            "Ruth 4 sandwiches went missing from the kitchen.",
+            "Ezekiel 2 of them came late.",
+            "Hosea 40 minutes is too long.",
+            "John 3 is on the door tonight.",
+        ] {
+            assert!(refs(&[said])[0].is_empty(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_chapter_announced_with_a_few_words_after_it_is_sure() {
+        for (said, chapter) in [
+            ("Psalm 46, a song for the sons of Korah.", "Psalms 46:1"),
+            ("Isaiah 55, an invitation to come and drink.", "Isaiah 55:1"),
+            ("Psalm one hundred and three, all twenty two verses.", "Psalms 103:1"),
+            ("Morning reading, Psalm 141.", "Psalms 141:1"),
+            ("Revelation 22, the river of life.", "Revelation 22:1"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), SURE_CHAPTER)], "{said}");
+        }
+        // A name is still a card, and talk about a chapter is not the reading.
+        for (said, chapter) in [
+            ("Daniel 6, the lions' den.", "Daniel 6:1"),
+            ("We loved Psalm 46, a song for the sons of Korah.", "Psalms 46:1"),
+            ("Ezekiel 37 brings dry bones back to life.", "Ezekiel 37:1"),
+        ] {
+            assert_eq!(heard(&[said])[0], [(chapter.to_owned(), GUESS)], "{said}");
+        }
+    }
+
+    #[test]
+    fn a_verse_after_a_comma_may_lead_a_sentence() {
+        for (said, verse) in [
+            ("Romans 5, 8 shows how God loves us.", "Romans 5:8"),
+            ("Micah 6, 8 is what the Lord asks of us.", "Micah 6:8"),
+        ] {
+            assert_eq!(refs(&[said])[0], [verse.to_owned()], "{said}");
+        }
+        for said in ["Romans 5, 8 sandwiches are left.", "Micah 6, 8 people came."] {
+            assert!(refs(&[said])[0].iter().all(|found| found.matches(':').count() == 1
+                && !found.ends_with(":8")), "{said}");
+        }
+    }
+
+    #[test]
+    fn each_verse_said_again_in_a_list_is_heard() {
+        assert_eq!(
+            refs(&["Deuteronomy 6, verse 4, verse 5 and verse 9."])[0],
+            ["Deuteronomy 6:4", "Deuteronomy 6:5", "Deuteronomy 6:9"]
+        );
+    }
+
+    #[test]
     fn a_bare_chapter_said_alone_is_heard() {
         for (said, chapter, confidence) in [
             ("Revelation 21.", "Revelation 21:1", SURE_CHAPTER),
@@ -6428,6 +6487,9 @@ mod tests {
             "Kofi sang Psalm 2 songs to us",
             "we visited Ephesus 2 days after",
             "Paul wrote Galatians 5 people came",
+            // A child's name opening the sentence, with loose talk after it.
+            "Young Jeremiah 4 is at the front desk.",
+            "Micah 3 tries in the rugby match.",
         ] {
             assert!(heard(&[said]).iter().all(Vec::is_empty), "{said}: {:?}", heard(&[said]));
         }
