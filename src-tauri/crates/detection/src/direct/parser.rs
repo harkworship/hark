@@ -2974,7 +2974,8 @@ pub(crate) fn told_to_others(before: &str) -> bool {
     let to = lead.strip_suffix(&["to"]);
     match lead {
         [.., "had", "to"] | [.., "go", "home", "and"] | [.., "people" | "they" | "he" | "she"]
-            if matches!(verb, "read" | "sing") => return true,
+            // "Let all the people sing" asks the room.
+            if matches!(verb, "read" | "sing") => return !lead.contains(&"let"),
         [.., who, "should" | "must"] if verb == "read" => return !matches!(*who, "we" | "i"),
         [.., "said", "to", "him" | "her" | "them"] | [.., "said", "to", "my", _] => return true,
         _ => {}
