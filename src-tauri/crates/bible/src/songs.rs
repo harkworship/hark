@@ -532,6 +532,24 @@ impl BibleDb {
         Ok(None)
     }
 
+    /// The songs, in any hymnal, whose title starts with `code`, a space, a middle dot and a
+    /// space, as the Twi SDA hymnal's supplement writes "N31 · Title". The match is exact,
+    /// so N3 never finds N31. `main` comes before `userdb`.
+    pub fn songs_by_code(&self, code: &str) -> Result<Vec<SongSummary>, BibleError> {
+        let conn = self.point_conn();
+        let mut found = Vec::new();
+        for db in ["main", USER_DB_SCHEMA] {
+            let sql = format!(
+                "{} WHERE substr(s.title, 1, length(?1) + 3) = ?1 || ' \u{b7} ' ORDER BY s.hymnal_slug",
+                summary_select(db)
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(rusqlite::params![code], map_summary)?;
+            found.extend(rows.collect::<Result<Vec<_>, _>>()?);
+        }
+        Ok(found)
+    }
+
     /// The first lyric line and section count of each song, for search results.
     ///
     /// Each pair checks `main` first, then `userdb`, and a song with no sections
@@ -798,7 +816,7 @@ mod integration {
 
     use super::*;
     use crate::db::hymnal_schema_ddl;
-    use crate::hymnals::HymnalInfo;
+    use crate::hymnals::{HymnalInfo, NewHymnal, NewSong};
     use rusqlite::Connection;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1894,6 +1912,34 @@ mod integration {
         let song = db.get_song_by_number("user-test", 10).unwrap().unwrap();
         assert_eq!(song.hymnal_slug, "user-test");
         assert_eq!(song.number, Some(10));
+        drop(db);
+    }
+
+    #[test]
+    fn songs_by_code_matches_the_whole_code() {
+        let (db, _b, _u) = fixture();
+        let meta = NewHymnal {
+            name: "SDA Hymnal (Twi)".into(),
+            language: "tw".into(),
+            family: Some("sda".into()),
+            license: String::new(),
+        };
+        let coded = |title: &str| NewSong { number: None, title: title.into(), sections: Vec::new() };
+        db.create_user_hymnal(
+            "sda-twi",
+            meta,
+            &[coded("N3 \u{b7} Three"), coded("N31 \u{b7} Thirty One"), coded("NG3 \u{b7} Gee Three")],
+        )
+        .unwrap();
+        let titles = |code: &str| -> Vec<String> {
+            db.songs_by_code(code).unwrap().into_iter().map(|s| s.title).collect()
+        };
+        assert_eq!(titles("N3"), ["N3 \u{b7} Three"]);
+        assert_eq!(titles("N31"), ["N31 \u{b7} Thirty One"]);
+        assert_eq!(titles("NG3"), ["NG3 \u{b7} Gee Three"]);
+        assert!(titles("N4").is_empty());
+        let song = db.songs_by_code("N31").unwrap().remove(0);
+        assert_eq!((song.hymnal_slug.as_str(), song.number), ("sda-twi", None));
         drop(db);
     }
 
