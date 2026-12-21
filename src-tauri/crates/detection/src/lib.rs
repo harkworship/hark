@@ -20,11 +20,13 @@ pub mod pipeline;
 pub mod sentence_buffer;
 pub mod reading_mode;
 pub mod songs;
+pub mod hymnal_names;
 
 pub use types::*;
 pub use error::*;
 pub use direct::detector::DirectDetector;
 pub use songs::{SongQuery, SongSpotter, TitleCandidate};
+pub use hymnal_names::{hymnal_named, HymnalName, HYMNAL_NAMES};
 pub use semantic::detector::{SemanticDetector, VectorHits};
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;

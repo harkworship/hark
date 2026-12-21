@@ -116,7 +116,6 @@
 
   { "name": "no call word, deacons after hymn number", "category": "negative/number/count",
     "fragments": ["the hymn 3 deacons will come forward"], "expect": [] },
-  {"name":"digit by digit hymn number gives nothing alone","category":"negative/number/digits","fragments":["Hymn number 2, 1, 2."],"expect":[]},
   {"name":"digit by digit hymn number split over fragments","category":"negative/number/digits","fragments":["Hymn number...","2","1 2"],"expect":[]},
   {"name":"title does not start with as","category":"negative/title/phrase","fragments":["Let us sing as the ushers come forward"],"expect":[]},
   {"name":"title does not start with while","category":"negative/title/phrase","fragments":["Let us sing while the children go out"],"expect":[]},
@@ -165,6 +164,13 @@
   {"name": "a capital It Is stays in the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry, It Is Finished"], "expect": [{"after_fragment": 0, "query": "title:It Is Finished", "cued": false}]},
   {"name": "a capital Its stays in the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry, It's Your Blood"], "expect": [{"after_fragment": 0, "query": "title:It's Your Blood", "cued": false}]},
   {"name": "sorry church does not join the title", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, sorry church, Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Blessed Assurance", "cued": false}]},
-  {"name": "a no then the title across fragments is a card", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, no", "Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}, {"after_fragment": 1, "query": "title:Blessed Assurance", "cued": false}]}
-
+  {"name": "a no then the title across fragments is a card", "category": "negative/correction", "fragments": ["let's sing Amazing Grace, no", "Blessed Assurance"], "expect": [{"after_fragment": 0, "query": "title:Amazing Grace", "cued": false}, {"after_fragment": 1, "query": "title:Blessed Assurance", "cued": false}]},
+  {"name": "two digits one at a time are too unsure", "category": "negative/number/digits", "fragments": ["Hymn number 3, 4."], "expect": []},
+  {"name": "four digits one at a time are no hymn", "category": "negative/number/digits", "fragments": ["Hymn number 2, 1, 2, 3."], "expect": []},
+  {"name": "him number goes to a person", "category": "negative/number/him-hem", "fragments": ["Tell him number five is ready"], "expect": []},
+  {"name": "belongs to him number one", "category": "negative/number/him-hem", "fragments": ["This belongs to him number one"], "expect": []},
+  {"name": "give us in a prayer", "category": "negative/title/phrase", "fragments": ["Give us this day our daily bread"], "expect": []},
+  {"name": "give us said to God", "category": "negative/title/phrase", "fragments": ["Lord, give us Your strength today"], "expect": []},
+  {"name": "give us with no singer asked", "category": "negative/title/phrase", "fragments": ["He will give us Peace"], "expect": []},
+  {"name": "band will give us time", "category": "negative/title/phrase", "fragments": ["Our band will give us Five minutes", "to set up"], "expect": []}
 ] }
