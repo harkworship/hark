@@ -1243,6 +1243,31 @@ describe("detection events", () => {
     stop()
   })
 
+  it("says which hymnal to add when a code is called that Hark lacks", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const said = (code: string) =>
+      handlers.get("song_hymnal_missing")!({
+        payload: {
+          session: transcription.session(),
+          data: { hymnal: "SDA Hymnal (Twi)", number: null, code },
+        },
+      })
+    said("N31")
+    expect(island.get().notice).toMatchObject({
+      tone: "info",
+      title: "Heard N31 from the SDA Hymnal (Twi)",
+      detail: "Add the SDA Hymnal (Twi) with Manage hymnals in Library > Songs.",
+    })
+    // Each code is told once, and another code is told on its own.
+    island.reset()
+    said("N31")
+    expect(island.get().notice).toBeNull()
+    said("NG3")
+    expect(island.get().notice?.title).toBe("Heard NG3 from the SDA Hymnal (Twi)")
+    stop()
+  })
+
   it("keeps a missing hymnal off the island during setup's Try it", async () => {
     useSettingsStore.setState({ setupDone: false })
     const stop = startDetectionEvents()

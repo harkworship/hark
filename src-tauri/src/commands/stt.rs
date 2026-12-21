@@ -1552,7 +1552,7 @@ fn emit_songs(
     }; // cooldown guard drops here
 
     if let Some(missing) = missing {
-        log::info!("[DET-SONG] Heard {} {}, not installed", missing.hymnal, missing.number);
+        log::info!("[DET-SONG] Heard {} {}, not installed", missing.hymnal, missing.said());
         emit_if_live(app, live, crate::events::EVENT_SONG_HYMNAL_MISSING, &missing);
     }
     if results.is_empty() {

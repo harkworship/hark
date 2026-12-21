@@ -40,16 +40,19 @@ export interface SongDetectionResult {
   title: string
   collection: string
   confidence: number
-  source: "hymn-number" | "title"
+  source: "hymn-number" | "hymn-code" | "title"
   autoQueued: boolean
   transcriptSnippet: string
 }
 
-/** A hymn number heard with a hymnal Hark doesn't have. */
+/** A hymn number or code heard with a hymnal Hark doesn't have. */
 export interface HymnalMissing {
   /** The hymnal's name as the operator knows it, e.g. "Methodist Hymn Book". */
   hymnal: string
-  number: number
+  /** The hymn number, when a number was said. */
+  number?: number | null
+  /** The code, as in "N31", when a code was said instead. */
+  code?: string | null
 }
 
 /** A hymnal/collection the song library can browse and search within. */

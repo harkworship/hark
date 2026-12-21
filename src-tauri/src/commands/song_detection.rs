@@ -38,19 +38,29 @@ pub struct SongDetectionResult {
     pub title: String,
     pub collection: String,
     pub confidence: f64,
-    /// Either `"hymn-number"` or `"title"`.
+    /// `"hymn-number"`, `"hymn-code"` or `"title"`.
     pub source: String,
     pub auto_queued: bool,
     pub transcript_snippet: String,
 }
 
-/// A hymn number said with a hymnal Hark doesn't have, for the island to mention once.
+/// A hymn number or code said with a hymnal Hark doesn't have, for the island to mention once.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HymnalMissing {
     /// The hymnal's name as the operator knows it, e.g. "Methodist Hymn Book".
     pub hymnal: String,
-    pub number: i64,
+    /// The hymn number, when a number was said.
+    pub number: Option<i64>,
+    /// The code, as in "N31", when a code was said instead.
+    pub code: Option<String>,
+}
+
+impl HymnalMissing {
+    /// What was said in that hymnal: "46" or "N31".
+    pub fn said(&self) -> String {
+        self.code.clone().or_else(|| self.number.map(|n| n.to_string())).unwrap_or_default()
+    }
 }
 
 // ── Confidence policy (pure, unit-tested) ────────────────────────────────────
@@ -364,11 +374,43 @@ fn number_book(
             return NumberBook::Unknown;
         }
     };
-    installed
-        .iter()
-        .find(|h| h.slug == named.key)
-        .or_else(|| installed.iter().find(|h| named.is(&h.slug, &h.name)))
-        .map_or(NumberBook::Missing(named.name.to_string()), |h| NumberBook::Installed(h.slug.clone()))
+    match hark_detection::book_for(named, number_hymnal, &installed) {
+        hark_detection::NamedBook::Installed(slug) => NumberBook::Installed(slug),
+        hark_detection::NamedBook::Missing(hymnal) => NumberBook::Missing(hymnal.name.into_owned()),
+    }
+}
+
+/// The song a code like "N31" names: the one in the Twi hymnal of the operator's family
+/// first, then any hymnal that has it. `Err` names the hymnal to add when none has the code.
+fn code_song(
+    db: &hark_bible::BibleDb,
+    number_hymnal: &str,
+    code: &str,
+) -> Result<Option<hark_bible::SongSummary>, HymnalMissing> {
+    let hits = match db.songs_by_code(code) {
+        Ok(hits) => hits,
+        Err(e) => {
+            log_failure(&SEARCH_WARNED, "Code search failed, skipping codes", &e);
+            return Ok(None);
+        }
+    };
+    let Ok(installed) = db.list_hymnals() else {
+        return Ok(hits.into_iter().next());
+    };
+    if hits.is_empty() {
+        let book = hark_detection::code_hymnal();
+        return match hark_detection::book_for(book, number_hymnal, &installed) {
+            hark_detection::NamedBook::Installed(_) => Ok(None),
+            hark_detection::NamedBook::Missing(_) => Err(HymnalMissing {
+                hymnal: book.name.to_string(),
+                number: None,
+                code: Some(code.to_string()),
+            }),
+        };
+    }
+    let own = hark_detection::family_twi(number_hymnal, &installed).map(|h| h.slug.as_str());
+    let at = hits.iter().position(|song| Some(song.hymnal_slug.as_str()) == own).unwrap_or(0);
+    Ok(hits.into_iter().nth(at))
 }
 
 /// Title hits for `text`: songs whose title holds it as a phrase first, then the
@@ -392,6 +434,31 @@ fn title_hits(
         previews.extend(more);
     }
     Ok((hits, previews))
+}
+
+/// A song found by its number or code, queued when sure enough and not queued lately.
+fn suggestion(
+    song: hark_bible::SongSummary,
+    confidence: f64,
+    source: &str,
+    snippet: &str,
+    cooldown: &mut SongCooldown,
+) -> SongDetectionResult {
+    let auto_queued = confidence >= AUTO_QUEUE_THRESHOLD && cooldown.allow_auto(&song.hymnal_slug, song.id);
+    if auto_queued {
+        cooldown.note(&song.hymnal_slug, song.id);
+    }
+    SongDetectionResult {
+        hymnal_slug: song.hymnal_slug,
+        song_id: song.id,
+        number: song.number,
+        title: song.title,
+        collection: song.collection,
+        confidence,
+        source: source.to_string(),
+        auto_queued,
+        transcript_snippet: snippet.to_string(),
+    }
 }
 
 /// Resolve spotted queries against the hymnal DB. Every match comes back as a
@@ -419,7 +486,8 @@ pub fn resolve_queries(
                     NumberBook::Missing(hymnal) => {
                         missing = Some(HymnalMissing {
                             hymnal: hymnal.clone(),
-                            number: i64::from(*number),
+                            number: Some(i64::from(*number)),
+                            code: None,
                         });
                         continue;
                     }
@@ -431,22 +499,22 @@ pub fn resolve_queries(
                 // A card is a number that may not be whole yet, so it never queues.
                 let card = matches!(query, hark_detection::SongQuery::HymnCard { .. });
                 let confidence = if card { 0.75 } else { number_confidence() };
-                let auto_queued = confidence >= AUTO_QUEUE_THRESHOLD
-                    && cooldown.allow_auto(&song.hymnal_slug, song.id);
-                if auto_queued {
-                    cooldown.note(&song.hymnal_slug, song.id);
-                }
-                raw.push(SongDetectionResult {
-                    hymnal_slug: song.hymnal_slug,
-                    song_id: song.id,
-                    number: song.number,
-                    title: song.title,
-                    collection: song.collection,
-                    confidence,
-                    source: "hymn-number".to_string(),
-                    auto_queued,
-                    transcript_snippet: snippet.clone(),
-                });
+                raw.push(suggestion(song, confidence, "hymn-number", snippet, cooldown));
+            }
+            hark_detection::SongQuery::HymnCode { code, snippet, sure } => {
+                let song = match code_song(db, number_hymnal, code) {
+                    Ok(Some(song)) => song,
+                    Ok(None) => continue,
+                    // Only a code said as a call is worth telling the operator about.
+                    Err(lacking) => {
+                        if *sure {
+                            missing = Some(lacking);
+                        }
+                        continue;
+                    }
+                };
+                let confidence = if *sure { number_confidence() } else { 0.75 };
+                raw.push(suggestion(song, confidence, "hymn-code", snippet, cooldown));
             }
             hark_detection::SongQuery::Title(cand) => {
                 let text = &cand.text;
@@ -816,7 +884,7 @@ mod tests {
             .filter_map(|q| match q {
                 hark_detection::SongQuery::HymnNumber { number, .. }
                 | hark_detection::SongQuery::HymnCard { number, .. } => Some(*number),
-                hark_detection::SongQuery::Title(_) => None,
+                hark_detection::SongQuery::HymnCode { .. } | hark_detection::SongQuery::Title(_) => None,
             })
             .collect()
     }
@@ -984,6 +1052,101 @@ mod tests {
             hark_detection::HYMNAL_NAMES.iter().find(|h| h.key == key)
         }
 
+        fn install_twi(db: &BibleDb, slug: &str, name: &str, family: &str, songs: &[hark_bible::NewSong]) {
+            let meta = hark_bible::NewHymnal {
+                name: name.to_string(),
+                language: "tw".to_string(),
+                family: Some(family.to_string()),
+                license: String::new(),
+            };
+            db.create_user_hymnal(slug, meta, songs).unwrap();
+        }
+
+        fn coded(title: &str) -> hark_bible::NewSong {
+            hark_bible::NewSong { number: None, title: title.to_string(), sections: Vec::new() }
+        }
+
+        fn code(code: &str, sure: bool) -> Vec<hark_detection::SongQuery> {
+            vec![hark_detection::SongQuery::HymnCode {
+                code: code.to_string(),
+                snippet: format!("sing {code}"),
+                sure,
+            }]
+        }
+
+        #[test]
+        fn a_code_resolves_in_the_twi_hymnal_of_the_operators_family_first() {
+            let (db, _b, _u) = make_db();
+            install_twi(&db, "pcg-twi", "Presbyterian Hymnal (Twi)", "pcg", &[coded("N31 \u{b7} Other")]);
+            install_twi(
+                &db,
+                "sda-twi",
+                "SDA Hymnal (Twi)",
+                "sda",
+                &[coded("N3 \u{b7} Three"), coded("N31 \u{b7} Thirty One")],
+            );
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", true), &mut cd);
+            assert_eq!(missing, None);
+            let found: Vec<_> = results
+                .iter()
+                .map(|r| (r.hymnal_slug.as_str(), r.title.as_str(), r.number, r.source.as_str(), r.auto_queued))
+                .collect();
+            assert_eq!(found, [("sda-twi", "N31 \u{b7} Thirty One", None, "hymn-code", true)]);
+            // A code said almost alone is a card.
+            let (results, _) = resolve_queries(&db, "sda", None, &code("N3", false), &mut cd);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].title, "N3 \u{b7} Three");
+            assert!((results[0].confidence - 0.75).abs() < f64::EPSILON);
+            assert!(!results[0].auto_queued);
+            drop(db);
+        }
+
+        #[test]
+        fn a_code_hark_lacks_is_reported_only_when_said_as_a_call_and_its_hymnal_is_missing() {
+            let (db, _b, _u) = make_db();
+            let mut cd = SongCooldown::new();
+            let lacking = Some(HymnalMissing {
+                hymnal: "SDA Hymnal (Twi)".to_string(),
+                number: None,
+                code: Some("N31".to_string()),
+            });
+            let mut said = |sure| {
+                let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", sure), &mut cd);
+                assert!(results.is_empty());
+                missing
+            };
+            assert_eq!(said(true), lacking);
+            assert_eq!(said(false), None);
+            // The hymnal is there and lacks the code: nothing to add, so nothing said.
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[coded("N3 \u{b7} Three")]);
+            let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", true), &mut cd);
+            assert!(results.is_empty());
+            assert_eq!(missing, None);
+            drop(db);
+        }
+
+        #[test]
+        fn a_twi_hymn_number_is_read_in_the_twi_hymnal_of_the_operators_family() {
+            let (db, _b, _u) = make_db();
+            let twi = named("twi");
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", twi, &number(41), &mut cd);
+            assert!(results.is_empty());
+            assert_eq!(
+                missing,
+                Some(HymnalMissing { hymnal: "SDA Hymnal (Twi)".to_string(), number: Some(41), code: None })
+            );
+            install_twi(&db, "pcg-twi", "Presbyterian Hymnal (Twi)", "pcg", &[song(41, "Pcg Twi", "pcg twi")]);
+            // The only Twi hymnal there is.
+            let (results, _) = resolve_queries(&db, "sda", twi, &number(41), &mut cd);
+            assert_eq!(results[0].hymnal_slug, "pcg-twi");
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(41, "Sda Twi", "sda twi")]);
+            let (results, _) = resolve_queries(&db, "sda", twi, &number(41), &mut cd);
+            assert_eq!(results[0].hymnal_slug, "sda-twi");
+            drop(db);
+        }
+
         #[test]
         fn a_number_said_with_an_installed_hymnal_resolves_there_and_not_in_the_default() {
             let (db, _b, _u) = make_db();
@@ -1069,7 +1232,7 @@ mod tests {
             assert!(results.is_empty(), "no hymn from another hymnal");
             assert_eq!(
                 missing,
-                Some(HymnalMissing { hymnal: "Methodist Hymn Book".to_string(), number: 1 })
+                Some(HymnalMissing { hymnal: "Methodist Hymn Book".to_string(), number: Some(1), code: None })
             );
         }
 
@@ -1081,7 +1244,7 @@ mod tests {
             let mut cd = SongCooldown::new();
             let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
             assert!(results.is_empty(), "never SDA hymn 1");
-            assert_eq!(missing, Some(HymnalMissing { hymnal: "Ga hymn book".to_string(), number: 1 }));
+            assert_eq!(missing, Some(HymnalMissing { hymnal: "Ga hymn book".to_string(), number: Some(1), code: None }));
             install(&db, "user-55", "Ga Hymnal", &[song(1, "Ga One", "ga one")]);
             let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
             assert_eq!(missing, None);
