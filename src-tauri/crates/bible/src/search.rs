@@ -778,6 +778,34 @@ impl BibleDb {
         Ok(out)
     }
 
+    /// The verses that hold `text` word for word, as the phrase tier reads it,
+    /// each once as (book, chapter, verse) and at most `limit` of them, in no set
+    /// order. Nothing is ranked, so the query stops at the `limit`th verse.
+    /// Early quote cards ask it whether the words heard so far fit one verse.
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "limit is a small count that fits in i64"
+    )]
+    pub fn phrase_verses(&self, text: &str, limit: usize) -> Result<Vec<(i32, i32, i32)>, BibleError> {
+        let phrase = build_phrase_query(text);
+        if phrase.is_empty() {
+            return Ok(vec![]);
+        }
+        let conn = self.live_conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT v.book_number, v.chapter, v.verse \
+             FROM verses_fts fts \
+             JOIN verses v ON v.rowid = fts.rowid \
+             JOIN translations t ON v.translation_id = t.id \
+             WHERE fts.text MATCH ?1 AND t.language = 'en' \
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![phrase, limit as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(BibleError::from)
+    }
+
     pub fn search_books(&self, query: &str) -> Result<Vec<Book>, BibleError> {
         let conn = self.point_conn();
         let pattern = format!("{query}%");
@@ -1559,6 +1587,33 @@ mod tests {
             // Manual search, with all 3 tiers, still finds both verses.
             let manual = db.search_verses_bm25("shepherd doers", 10).unwrap();
             assert!(!manual.is_empty(), "manual search keeps the OR tier");
+        }
+
+        #[test]
+        fn phrase_verses_lists_each_verse_holding_the_words_once() {
+            let (db, tmp) = fixture();
+            drop(db);
+            let conn = Connection::open(tmp.path()).unwrap();
+            conn.execute_batch(
+                "INSERT INTO translations (id, name, abbreviation, language) VALUES \
+                 (2, 'World English Bible', 'WEB', 'en'), (3, 'Louis Segond', 'LSG', 'fr');",
+            )
+            .unwrap();
+            seed_in(&conn, 2, 10, (19, "Psalms", 23, 1), "The LORD is my shepherd; I shall lack nothing.");
+            seed_in(&conn, 3, 11, (43, "Jean", 1, 1), "The LORD is my shepherd in another tongue.");
+            drop(conn);
+            let db = BibleDb::open(tmp.path()).unwrap();
+            // Two English translations hold it, and it is still one verse. The
+            // French row is never searched.
+            assert_eq!(db.phrase_verses("the Lord is my shepherd", 5).unwrap(), vec![(19, 23, 1)]);
+            // A word in three verses, then cut at the limit.
+            let mut all = db.phrase_verses("not", 5).unwrap();
+            all.sort_unstable();
+            assert_eq!(all, vec![(19, 23, 1), (43, 3, 16), (59, 1, 22)]);
+            assert_eq!(db.phrase_verses("not", 2).unwrap().len(), 2);
+            // Out of order, or nothing to search, matches nothing.
+            assert_eq!(db.phrase_verses("shepherd my is", 5).unwrap(), []);
+            assert_eq!(db.phrase_verses("", 5).unwrap(), []);
         }
 
         #[test]
