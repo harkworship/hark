@@ -464,8 +464,9 @@ export function SummaryPiece() {
         >
           {!sermon.enabled && count === 0 && !gone ? (
             <div className="flex h-full flex-col items-start justify-center gap-3">
-              {/* A strip keeps the button in view; the header already says Sermon is off. */}
-              <p className="max-w-prose text-sm text-text-2 piece-strip:hidden">
+              {/* A strip, or a box under 16rem both ways, keeps the button in
+                  view; the header already says Sermon is off. */}
+              <p className="max-w-prose text-sm text-text-2 piece-strip:hidden [@container(height<16rem)_and_(width<16rem)]:hidden">
                 Turn on Sermon to listen and write the main points as the preacher speaks.
               </p>
               {/* A narrow column wraps the label rather than cut it. A small
