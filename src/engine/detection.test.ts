@@ -669,6 +669,37 @@ describe("reading mode in hands-off mode", () => {
       expect(onAir()).toBe("John 3:16")
     })
 
+    it("puts what it hears on the card while the screens are blank", async () => {
+      useBroadcastStore.getState().toggleBlack()
+      wait(5000)
+      handleReadingAdvance(advance(18))
+      const heardVerse = handleDetections([detection(20)])
+      pending.get(20)!(verse(20))
+      await heardVerse
+      await handleSongDetections([
+        {
+          hymnalSlug: "sda",
+          songId: 250,
+          number: 250,
+          title: "Amazing Grace",
+          collection: "SDA Hymnal",
+          confidence: 0.95,
+          source: "hymn-number",
+          autoQueued: true,
+          transcriptSnippet: "hymn 250",
+        },
+      ])
+      wait(5000)
+
+      expect(onAir()).toBeUndefined()
+      expect(heardTitles()).toEqual(expect.arrayContaining(["John 3:18", "John 3:20", "Hymn 250"]))
+      // Blank again brings back what the room was seeing, and hands-off goes on from there.
+      useBroadcastStore.getState().toggleBlack()
+      expect(onAir()).toBe("John 3:16")
+      handleReadingAdvance(advance(19))
+      expect(onAir()).toBe("John 3:19")
+    })
+
     it("does not air the held verse over a build slide the operator steps with Next", () => {
       const bullet = {
         id: "bullet",
