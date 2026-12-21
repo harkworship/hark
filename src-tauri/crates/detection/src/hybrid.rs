@@ -23,7 +23,7 @@ use hark_bible::{distinct_significant_word_count, significant_word_count, FtsTie
 
 pub use crate::merger::{AGREEMENT_BOOST, BOOST_CAP};
 use crate::merger::{rank, DEFAULT_AUTO_QUEUE_THRESHOLD};
-use crate::quote::{calls_on_god, word_agreement};
+use crate::quote::{calls_on_god, word_agreement, word_order_agreement};
 use crate::semantic::detector::{VectorHits, DEFAULT_CONFIDENCE_THRESHOLD as VECTOR_FLOOR};
 use crate::types::{Detection, DetectionSource, VerseRef};
 
@@ -296,6 +296,38 @@ pub fn keep_better(whole: Vec<Detection>, quote: Vec<Detection>) -> Vec<Detectio
     } else {
         whole
     }
+}
+
+/// How close behind the top a match must be to count as a near tie.
+pub const NEAR_TIE: f64 = 0.06;
+
+/// How much more of the sentence, in order, a near-tie match must have to
+/// pass the top. 0.2 is two words of a ten-word quote.
+pub const ORDER_LEAD: f64 = 0.2;
+
+/// Settles a near tie between two verses by the words each has in the order
+/// they were said, as Psalm 56:3 against 56:11, which share their telling
+/// words. `verse_text` gives the KJV text of a match. A tie it
+/// settles is close by nature, so neither match is sure afterwards.
+pub fn settle_near_tie(out: &mut [Detection], said: &str, verse_text: impl Fn(&VerseRef) -> Option<String>) {
+    let Some(top) = out.first().map(|d| d.confidence) else { return };
+    let order = |d: &Detection| verse_text(&d.verse_ref).map_or(0.0, |t| word_order_agreement(said, &t));
+    let near: Vec<usize> = (1..out.len()).filter(|&i| top - out[i].confidence <= NEAR_TIE).collect();
+    if near.is_empty() {
+        return;
+    }
+    let top_order = order(&out[0]);
+    let Some((i, best)) = near.into_iter().map(|i| (i, order(&out[i]))).max_by(|a, b| a.1.total_cmp(&b.1)) else {
+        return;
+    };
+    if best < top_order + ORDER_LEAD {
+        return;
+    }
+    let cap = DEFAULT_AUTO_QUEUE_THRESHOLD - 0.01;
+    let (high, low) = (top.min(cap), out[i].confidence.min(cap));
+    out[0].confidence = low;
+    out[i].confidence = high;
+    out.swap(0, i);
 }
 
 fn same_verse_key(v: &VerseRef) -> (i32, i32, i32) {
@@ -654,6 +686,36 @@ mod tests {
         );
         let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
         assert_eq!(verses, [11, 3]);
+    }
+
+    #[test]
+    fn a_near_tie_goes_to_the_verse_with_the_words_in_order() {
+        let said = "When I am afraid, I will put my trust in you.";
+        let text = |r: &VerseRef| {
+            Some(match r.verse_start {
+                3 => "What time I am afraid, I will trust in thee.".to_string(),
+                11 => "In God have I put my trust: I will not be afraid what man can do unto me.".to_string(),
+                _ => return None,
+            })
+        };
+        let mut out = combine_semantic(
+            said,
+            &[fts(FtsTier::And, -9.0, 19, 56, 11)],
+            vec![vector_detection(19, 56, 3, 0.71), vector_detection(19, 56, 11, 0.67)],
+            1,
+        );
+        settle_near_tie(&mut out, said, text);
+        let verses: Vec<i32> = out.iter().map(|d| d.verse_ref.verse_start).collect();
+        assert_eq!(verses, [3, 11]);
+        assert!(out[0].confidence > out[1].confidence);
+        assert!(out[0].confidence < DEFAULT_AUTO_QUEUE_THRESHOLD);
+
+        // Far apart, the order of the words doesn't matter.
+        let mut out = vec![vector_detection(19, 56, 11, 0.9), vector_detection(19, 56, 3, 0.6)];
+        out[0].confidence = 0.80;
+        out[1].confidence = 0.60;
+        settle_near_tie(&mut out, said, text);
+        assert_eq!(out[0].verse_ref.verse_start, 11);
     }
 
     #[test]

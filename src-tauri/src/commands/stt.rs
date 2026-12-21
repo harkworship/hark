@@ -1713,7 +1713,18 @@ fn search_quote(app: &AppHandle, live: &Live, said: &str, now_ms: u64) -> Vec<ha
             .collect()
     };
 
-    hybrid::combine_semantic(said, &fts, vector, now_ms)
+    let mut combined = hybrid::combine_semantic(said, &fts, vector, now_ms);
+    if combined.len() > 1 {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        if let Some(db) = db {
+            // The KJV text, which both searches index.
+            hybrid::settle_near_tie(&mut combined, said, |r| {
+                db.get_verse(1, r.book_number, r.chapter, r.verse_start).ok().flatten().map(|v| v.text)
+            });
+        }
+    }
+    combined
 }
 
 /// Clear the reading cursor for a new session.

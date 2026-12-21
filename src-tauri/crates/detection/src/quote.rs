@@ -313,6 +313,32 @@ pub fn word_agreement(sentence: &str, verse: &str) -> Option<f64> {
     (total > 0).then(|| f64::from(found) / f64::from(total))
 }
 
+/// Share of the sentence's words that the verse has in the same order, from
+/// 0 to 1, small words included. It tells apart two verses that share the
+/// same telling words: "When I am afraid, I will put my trust in you" keeps
+/// seven words in order with "What time I am afraid, I will trust in thee"
+/// and four with "In God have I put my trust: I will not be afraid".
+pub fn word_order_agreement(sentence: &str, verse: &str) -> f64 {
+    let said: Vec<String> = sentence.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+    let verse: Vec<String> = verse.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+    if said.is_empty() {
+        return 0.0;
+    }
+    // Longest common subsequence, one row at a time.
+    let mut row = vec![0usize; verse.len() + 1];
+    for w in &said {
+        let mut diagonal = 0;
+        for (j, v) in verse.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if same_stem(w, v) { diagonal + 1 } else { above.max(row[j]) };
+            diagonal = above;
+        }
+    }
+    #[expect(clippy::cast_precision_loss, reason = "word counts are small")]
+    let share = row[verse.len()] as f64 / said.len() as f64;
+    share
+}
+
 fn telling_words(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'')
         .map(|w| w.trim_matches('\'').to_lowercase())
@@ -472,6 +498,15 @@ mod tests {
         ] {
             assert!(!calls_on_god(text), "{text}");
         }
+    }
+
+    #[test]
+    fn word_order_agreement_prefers_the_verse_said_in_order() {
+        let said = "When I am afraid, I will put my trust in you.";
+        let near = word_order_agreement(said, "What time I am afraid, I will trust in thee.");
+        let far = word_order_agreement(said, "In God have I put my trust: I will not be afraid what flesh can do unto me.");
+        assert!(near > far + 0.2, "{near} {far}");
+        assert_eq!(word_order_agreement("", "anything"), 0.0);
     }
 
     #[test]
