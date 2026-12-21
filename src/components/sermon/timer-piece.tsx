@@ -103,18 +103,19 @@ function resetTimer() {
 }
 
 /**
- * A timer button in a narrow piece: a circle with its name kept for screen
+ * A timer button in a slim strip: a circle with its name kept for screen
  * readers. In the smallest square, one side column wide, the two circles stack
- * smaller beside the count.
+ * smaller beside the count, since two 36 px circles do not fit its height.
  */
-const NARROW_CIRCLE =
-  "piece-narrow:size-8 piece-narrow:px-0! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
+const SLIM_CIRCLE =
+  "piece-slim:size-9 piece-slim:px-0! [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:size-6!"
 
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
  * operator sets. Amber as the target nears and once it passes, never red,
- * since red means on air. At strip height it lays out in one line, and a
- * piece that is narrow as well keeps just the count and its buttons.
+ * since red means on air. At strip height it lays out in one line and lets
+ * go of parts as the strip narrows: the header first, then the standing, then
+ * the target and bar, so the count and its buttons always fit.
  */
 export function TimerPiece() {
   const clock = useSermonClock()
@@ -127,9 +128,9 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-tiny:gap-2"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-tiny:gap-2 piece-thin:py-1.5"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 piece-tiny:hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 [@container_piece_(max-height:8rem)_and_(max-width:52rem)]:hidden">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text">Sermon timer</h2>
         <TargetPicker minutes={minutes} />
       </div>
@@ -141,12 +142,12 @@ export function TimerPiece() {
         >
           0:00
         </span>
-        <span className="text-sm text-text-3 piece-tiny:hidden">
+        <span className="text-sm text-text-3 [@container_piece_(max-height:8rem)_and_(max-width:32rem)]:hidden">
           of {clockText(minutes * 60_000)}
         </span>
       </div>
 
-      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 piece-tiny:hidden">
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:8rem)_and_(max-width:32rem)]:hidden">
         {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
             property, which multiplies with the transform the paint sets. */}
         <div
@@ -157,7 +158,7 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate piece-tiny:hidden"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(max-height:8rem)_and_(max-width:44rem)]:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 
@@ -168,22 +169,22 @@ export function TimerPiece() {
             variant="secondary"
             size="sm"
             title="Pause"
-            className={NARROW_CIRCLE}
+            className={SLIM_CIRCLE}
             onClick={sermonTimer.pause}
           >
             <PauseIcon />
-            <span className="piece-narrow:sr-only">Pause</span>
+            <span className="piece-slim:sr-only">Pause</span>
           </Button>
         ) : (
           <Button
             data-part="run"
             size="sm"
             title={fresh ? "Start" : "Resume"}
-            className={NARROW_CIRCLE}
+            className={SLIM_CIRCLE}
             onClick={sermonTimer.start}
           >
             <PlayIcon />
-            <span className="piece-narrow:sr-only">{fresh ? "Start" : "Resume"}</span>
+            <span className="piece-slim:sr-only">{fresh ? "Start" : "Resume"}</span>
           </Button>
         )}
         {!fresh && (
@@ -191,11 +192,11 @@ export function TimerPiece() {
             variant="outline"
             size="sm"
             title="Reset"
-            className={NARROW_CIRCLE}
+            className={SLIM_CIRCLE}
             onClick={resetTimer}
           >
             <RotateCcwIcon />
-            <span className="piece-narrow:sr-only">Reset</span>
+            <span className="piece-slim:sr-only">Reset</span>
           </Button>
         )}
       </div>

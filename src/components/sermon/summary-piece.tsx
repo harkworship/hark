@@ -162,6 +162,10 @@ function announceRewrites(el: HTMLElement | null) {
 /** How long the Undo for a dropped point stays in the island. */
 const DROP_UNDO_MS = 8_000
 
+/** Two side columns wide or less, the footer buttons are circles that keep their names. */
+const NARROW_CIRCLE = "piece-narrow:size-8 piece-narrow:px-0!"
+const NARROW_LABEL = "piece-narrow:sr-only"
+
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
   const store = useSermonSummaryStore.getState()
@@ -562,36 +566,48 @@ export function SummaryPiece() {
             ref={updating || !heardAny ? undefined : holdFocus}
             variant="outline"
             size="sm"
+            className={NARROW_CIRCLE}
+            title="Rewrite now"
             onClick={sermon.refreshNow}
             disabled={updating || !heardAny}
           >
             <RefreshCwIcon />
-            Rewrite now
+            <span className={NARROW_LABEL}>Rewrite now</span>
           </Button>
           <Button
             ref={count === 0 ? undefined : holdFocus}
             variant="outline"
             size="sm"
+            className={NARROW_CIRCLE}
+            title="Save summary"
             onClick={() => void sermon.exportSummary()}
             disabled={count === 0}
           >
             <DownloadIcon />
-            Save summary
+            <span className={NARROW_LABEL}>Save summary</span>
           </Button>
           {marks.inSchedule ? (
-            <Button ref={holdFocus} size="sm" onClick={sermon.cueInPreview}>
+            <Button
+              ref={holdFocus}
+              size="sm"
+              className={NARROW_CIRCLE}
+              title="Cue in Preview"
+              onClick={sermon.cueInPreview}
+            >
               <MonitorUpIcon />
-              Cue in Preview
+              <span className={NARROW_LABEL}>Cue in Preview</span>
             </Button>
           ) : (
             <Button
               ref={count === 0 ? undefined : holdFocus}
               size="sm"
+              className={NARROW_CIRCLE}
+              title="Add to schedule"
               onClick={sermon.addToSchedule}
               disabled={count === 0}
             >
               <CalendarPlusIcon />
-              Add to schedule
+              <span className={NARROW_LABEL}>Add to schedule</span>
             </Button>
           )}
           <PieceMore title="Sermon summary">

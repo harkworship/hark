@@ -33,12 +33,12 @@ export function SearchPiece() {
       data-slot="search-piece"
       className={cn(
         PIECE_SHELL,
-        "[container-type:size] [container-name:search-piece] piece-band:flex-col piece-band:gap-3 piece-band:py-4 piece-tiny:flex-row piece-tiny:items-center piece-tiny:gap-2 piece-tiny:py-3",
+        "[container-type:size] [container-name:search-piece] piece-band:flex-col piece-band:gap-3 piece-band:py-4 piece-mini:piece-tiny:items-center piece-mini:piece-tiny:gap-2 piece-thin:py-1.5",
       )}
     >
       <PanelHeader
         title="Search"
-        className="piece-band:self-auto piece-tiny:self-center"
+        className="piece-band:self-auto"
         menu={
           <>
             <DropdownMenuItem onSelect={() => search.openFinder()}>
@@ -71,17 +71,17 @@ export function SearchPiece() {
           </>
         }
       />
-      {/* A small square keeps the field as a round button. Under 10rem wide
-          there is no room for it beside the title, so it goes with the rest
-          of the content and More still opens the finder. */}
+      {/* A tiny band keeps the field under the title. A small square keeps it
+          as a round button, and under 10rem wide there is no room for that
+          beside the title, so it goes and More still opens the finder. */}
       <button
         type="button"
         data-slot="search-field"
         onClick={() => search.openFinder()}
-        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:w-full piece-band:flex-none piece-tiny:size-11 piece-tiny:flex-none piece-tiny:justify-center piece-tiny:p-0 [@container_piece_(max-height:8rem)_and_(min-width:10rem)]:flex!"
+        className="flex h-11 w-full shrink-0 items-center gap-2.5 rounded-full bg-control pr-1.5 pl-4 text-left text-sm tracking-[-0.005em] text-text-2 inset-ring-1 inset-ring-hairline outline-none hover:bg-control-hover focus-visible:shadow-focus piece-strip:w-auto piece-strip:min-w-0 piece-strip:flex-1 piece-band:flex! piece-band:w-full piece-band:flex-none piece-mini:piece-tiny:size-11 piece-mini:piece-tiny:flex-none piece-mini:piece-tiny:justify-center piece-mini:piece-tiny:p-0 piece-thin:h-10 piece-thin:piece-tiny:size-10 [@container_piece_(max-height:8rem)_and_(min-width:10rem)]:flex!"
       >
         <SearchIcon aria-hidden className="size-5 shrink-0 text-text" />
-        <span className="min-w-0 flex-1 truncate piece-tiny:sr-only">
+        <span className="min-w-0 flex-1 truncate piece-mini:piece-tiny:sr-only">
           Search verses, hymns, media
         </span>
         <kbd className="flex h-8 shrink-0 items-center rounded-full bg-inset px-2.5 font-sans font-semibold piece-tiny:hidden">

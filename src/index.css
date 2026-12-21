@@ -259,9 +259,28 @@
     @slot;
   }
 }
+/* A strip 24rem wide or less: too narrow for a header beside the content. */
+@custom-variant piece-slim {
+  @container piece (max-height: 8rem) and (max-width: 24rem) {
+    @slot;
+  }
+}
+/* A slim strip in the top band (under 6.5rem tall): one row and little else. */
+@custom-variant piece-mini {
+  @container piece (max-height: 6.5rem) and (max-width: 24rem) {
+    @slot;
+  }
+}
 /* Both at once: room for a header and little else. */
 @custom-variant piece-tiny {
   @container piece (max-height: 8rem) and (max-width: 15rem) {
+    @slot;
+  }
+}
+/* Two bottom rows on a 600 px tall window (52 px): room for one 40 px control
+   and little padding. Last, so its padding wins. */
+@custom-variant piece-thin {
+  @container piece (max-height: 3.5rem) {
     @slot;
   }
 }

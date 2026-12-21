@@ -3,7 +3,6 @@ import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
 import { staleNote } from "@/lib/summary-points"
 import { cn } from "@/lib/utils"
 import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -13,6 +12,8 @@ import {
   Monitor,
   MONITOR_CONTENT,
   MONITOR_CONTROLS,
+  MONITOR_HEADER,
+  MONITOR_SHELL,
   OnAirTag,
   RoomOffTag,
 } from "@/components/ui/monitor"
@@ -103,11 +104,25 @@ export function ProgramPanel() {
     : ""
 
   return (
-    <div data-slot="program-panel" className={PIECE_SHELL}>
+    <div data-slot="program-panel" className={MONITOR_SHELL}>
       {/* Clear slide is under the monitor. More keeps the room window's Show
           output. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
+        className={MONITOR_HEADER}
+        icon={
+          // Where the monitor gives way, this dot keeps its ring's meaning.
+          onAir && (
+            <span
+              aria-hidden
+              data-slot="program-dot"
+              className={cn(
+                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block",
+                reachesRoom ? "bg-live" : "bg-warning",
+              )}
+            />
+          )
+        }
         menu={
           <DropdownMenuItem onSelect={() => void outputs.toggle("live")}>
             {outputOpen ? <MonitorOffIcon /> : <MonitorIcon />}
@@ -168,7 +183,7 @@ export function ProgramPanel() {
             data-slot="program-place"
             title={staleText ?? (placeLabel || undefined)}
             className={cn(
-              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums",
+              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden",
               // The operator reads why the room still has old words without hovering.
               staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
             )}
@@ -180,7 +195,7 @@ export function ProgramPanel() {
               piece it becomes a circle and keeps its name. */}
           <Button
             variant="secondary"
-            className={`${CIRCLE_DARK} @max-[19rem]/controls:size-10 @max-[19rem]/controls:px-0!`}
+            className={`${CIRCLE_DARK} @max-[19rem]/controls:size-10 @max-[19rem]/controls:px-0! @max-[5rem]/controls:size-9!`}
             disabled={!onAir && !retained}
             title="Clear slide"
             onClick={() => useBroadcastStore.getState().clearProgram()}

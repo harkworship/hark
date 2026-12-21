@@ -1,8 +1,14 @@
 import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { StagePreview, STAGE_FIT } from "@/components/ui/stage-preview"
-import { Monitor, MONITOR_CONTENT, MONITOR_CONTROLS, NextTag } from "@/components/ui/monitor"
+import {
+  Monitor,
+  MONITOR_CONTENT,
+  MONITOR_CONTROLS,
+  MONITOR_HEADER,
+  MONITOR_SHELL,
+  NextTag,
+} from "@/components/ui/monitor"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { summaryDeck, summaryDeckOf, summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
@@ -42,9 +48,10 @@ export function PreviewPanel() {
   const hasPreview = preview !== null || previewMedia !== null || previewSlide !== null
 
   return (
-    <div data-slot="preview-panel" className={PIECE_SHELL}>
+    <div data-slot="preview-panel" className={MONITOR_SHELL}>
       <PanelHeader
         title="Preview"
+        className={MONITOR_HEADER}
         menu={
           <DropdownMenuItem disabled={!hasPreview} onSelect={() => scheduleActions.clearCue()}>
             <XIcon />
@@ -85,15 +92,16 @@ export function PreviewPanel() {
         </Monitor>
         <div data-slot="preview-controls" className={MONITOR_CONTROLS}>
           {/* Show is Take. Its icons and the key hint step aside in a narrow
-              piece; the word stays. */}
+              piece; the word stays. With no room for the word, it is a circle
+              with the arrow and keeps its name for screen readers. */}
           <Button
             disabled={!hasPreview}
             onClick={() => scheduleActions.commitLive()}
             title="Show (Enter)"
-            className="@max-[14rem]/controls:px-3.5"
+            className="@max-[14rem]/controls:px-3.5 @max-[5rem]/controls:size-9! @max-[5rem]/controls:px-0!"
           >
-            <ArrowUpRightIcon className="size-4 @max-[14rem]/controls:hidden" />
-            Show
+            <ArrowUpRightIcon className="size-4 @max-[14rem]/controls:hidden @max-[5rem]/controls:block" />
+            <span className="@max-[5rem]/controls:sr-only">Show</span>
             <CornerDownLeftIcon aria-hidden className="size-4 @max-[14rem]/controls:hidden" />
           </Button>
           {summaryId && (

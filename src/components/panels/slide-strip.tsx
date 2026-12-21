@@ -85,7 +85,10 @@ export function SlideStrip() {
       {preview.kind === "none" && screen.kind === "none" ? (
         <Alone {...aloneLine(screen)} />
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        // Two side columns wide or less, or a slim band, the halves stack. A
+        // short slim strip has no room for two rows, so the screen side stays
+        // and Preview gives way.
+        <div className="flex min-h-0 flex-1 overflow-hidden piece-narrow:flex-col piece-band:piece-slim:flex-col">
           {preview.kind !== "none" ? (
             <Half
               side="preview"
@@ -97,7 +100,12 @@ export function SlideStrip() {
           ) : (
             leaving === "preview" && <Leaving />
           )}
-          {(both || leaving) && <div aria-hidden className="mx-4 w-px shrink-0 bg-hairline" />}
+          {(both || leaving) && (
+            <div
+              aria-hidden
+              className="mx-4 w-px shrink-0 bg-hairline piece-narrow:mx-0 piece-narrow:my-2 piece-narrow:h-px piece-narrow:w-auto piece-band:piece-slim:mx-0 piece-band:piece-slim:my-2 piece-band:piece-slim:h-px piece-band:piece-slim:w-auto piece-mini:hidden"
+            />
+          )}
           {screen.kind !== "none" ? (
             <Half
               side="screen"
@@ -626,11 +634,12 @@ function Half({
         // At strip height the list is one row, beside the name.
         "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-strip:flex-row piece-strip:items-center piece-strip:gap-4",
         enter && "split-animate-in motion-reduce:animate-none",
+        side === "preview" && !alone && "piece-mini:hidden",
       )}
     >
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[45%] piece-tiny:max-w-none piece-tiny:flex-1"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-strip:max-w-[45%] piece-tiny:max-w-none piece-tiny:min-w-0 piece-tiny:flex-1"
       >
         <span
           aria-hidden
@@ -887,17 +896,17 @@ const PartRow = memo(function PartRow({
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
     // A narrow piece drops the picture and lets the title wrap, so the words
-    // keep the room. Narrow and strip height, the title alone is left, and
-    // one side column wide it loses the dot and steps down a size.
+    // keep the room. Narrow and strip height, the title alone is left. One
+    // side column wide, it loses the dot and steps down a size.
     <div data-slot="slides-alone" className="flex min-h-0 min-w-0 flex-1 items-start gap-4">
       <EmptyObject name="slides" className="size-16 piece-strip:size-12 piece-narrow:hidden" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex min-h-8 shrink-0 items-center gap-2 piece-narrow:items-start">
           <span
             aria-hidden
-            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:hidden"
+            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-width:10rem)]:hidden"
           />
-          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-height:8rem)_and_(max-width:10rem)]:text-base">
+          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:10rem)]:text-base">
             {title}
           </h3>
           <SlidesMore />

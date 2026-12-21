@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
+import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
+import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -152,30 +152,41 @@ function HeardRow({
         aria-label={reference}
         aria-description={`${how}. Shift F10 opens its menu.`}
         tabIndex={0}
-        className="flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:justify-center piece-strip:py-1.5"
+        className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0"
         onDoubleClick={onShow}
       >
-        <div className="flex h-10 items-center gap-2">
+        {/* One side column wide, Show goes under the reference so the
+            reference keeps the width. A strip has no height for that. */}
+        <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
           <span
-            className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text"
+            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[10rem]/heard-card:text-base"
             title={`${reference} · ${how}`}
           >
             {reference}
           </span>
+          {/* In the smallest card the tag shrinks to its dot, so the reference
+              can be read. */}
           {state === "on-air" ? (
-            <Badge variant="live">On air</Badge>
+            <Badge
+              variant="live"
+              className="@max-[10rem]/heard-card:size-2.5 @max-[10rem]/heard-card:p-0"
+            >
+              <span className="@max-[10rem]/heard-card:sr-only">On air</span>
+            </Badge>
           ) : state === "shown" ? (
-            <Badge variant="outline">Shown</Badge>
+            <Badge variant="outline" className="@max-[10rem]/heard-card:hidden">
+              Shown
+            </Badge>
           ) : (
-            // In a narrow piece Show becomes a circle, so the reference keeps the room.
+            // In a narrow card Show becomes a circle, so the reference keeps the room.
             <Button
               variant="secondary"
-              className="piece-narrow:size-10 piece-narrow:px-0!"
+              className="@max-[11rem]/heard-card:size-10 @max-[11rem]/heard-card:px-0!"
               onClick={onShow}
               aria-label={`Show ${reference}`}
             >
               <ArrowUpRightIcon />
-              <span className="piece-narrow:sr-only">Show</span>
+              <span className="@max-[11rem]/heard-card:sr-only">Show</span>
             </Button>
           )}
         </div>
@@ -355,9 +366,10 @@ export function DetectionsPanel() {
   const { listRef, below, seeMore } = useRowsBelow()
 
   return (
-    <div data-slot="detections-panel" className={cn(PIECE_SHELL, "h-full")}>
+    <div data-slot="detections-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN, "h-full")}>
       <PanelHeader
         title="Heard today"
+        className={TITLE_GIVES_WAY}
         menu={
           <DropdownMenuItem
             disabled={entries.length === 0}
@@ -372,8 +384,9 @@ export function DetectionsPanel() {
         }
       />
 
-      {/* At strip height the cards run sideways and show only the reference and Show. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      {/* At strip height the cards run sideways and show only the reference
+          and Show. A tiny band still has a row for them under the header. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-band:piece-tiny:flex!">
         <div
           ref={listRef}
           className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"

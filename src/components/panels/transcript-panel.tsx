@@ -1,5 +1,5 @@
-import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
+import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
+import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from "lucide-react"
@@ -23,7 +23,7 @@ function formatAgo(ms: number): string {
 }
 
 /** A transcript line (Figma "Transcript line"): Inter 16/145%, -0.5%. */
-const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text"
+const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text wrap-break-word"
 
 /** How close to the end still counts as reading the newest words. */
 const END_SLACK_PX = 24
@@ -67,8 +67,15 @@ function followTranscript(box: HTMLDivElement | null) {
     const moved = s.segments !== prev.segments || s.currentPartial !== prev.currentPartial
     if (moved && kept.atEnd) place()
   })
+  // Resizing the piece rewraps the words, which leaves the box off the end.
+  const sized =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(() => kept.atEnd && place())
+  sized?.observe(box)
   return () => {
     off()
+    sized?.disconnect()
     box.removeEventListener("scroll", onScroll)
     cancelAnimationFrame(frame)
   }
@@ -115,13 +122,10 @@ export function TranscriptPanel() {
   const stopFailed = useTranscriptStore((s) => s.stopError !== null)
 
   return (
-    <div
-      data-slot="transcript-panel"
-      className={cn(PIECE_SHELL, "piece-band:piece-tiny:flex-col piece-band:piece-tiny:gap-1")}
-    >
+    <div data-slot="transcript-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
       <PanelHeader
         title="Transcript"
-        className="piece-band:piece-tiny:self-auto"
+        className={TITLE_GIVES_WAY}
         menu={
           <>
             {listening || stopFailed ? (

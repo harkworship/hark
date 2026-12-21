@@ -88,9 +88,12 @@ export function EmptyState({
           // and the detail gets the whole line.
           side && "room-tight:hidden",
           "piece-strip:hidden",
-          // A full empty state in a narrow or short piece drops it too, so the
-          // action stays in view.
-          !compact && !side && "piece-narrow:hidden [@container_piece_(max-height:16rem)]:hidden",
+          // A full empty state in a short piece drops it too, so the action
+          // stays in view. Narrow pieces wrap the detail onto more lines, so
+          // they need more height before it fits.
+          !compact &&
+            !side &&
+            "[@container_piece_(max-height:16rem)]:hidden [@container_piece_(max-height:20rem)_and_(max-width:15rem)]:hidden [@container_piece_(max-height:32rem)_and_(max-width:10rem)]:hidden",
         )}
       />
       <div
