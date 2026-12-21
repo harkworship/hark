@@ -798,7 +798,7 @@ fn joined(tokens: &[Token<'_>], at: usize, now: i32, comma: bool) -> Option<(i32
     let (verse, after) = explicit_verse_number(tokens, next + 1)?;
     // "verse 3, verse 8 and verse 12": a comma lists a verse said again only when the
     // list goes on, so "8:28, verse 29." stays a fix.
-    if words == 0 && !joined(tokens, after, now, comma).is_some() {
+    if words == 0 && joined(tokens, after, now, comma).is_none() {
         return None;
     }
     let counted = tokens.get(after).is_some_and(|tail| {
