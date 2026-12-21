@@ -26,7 +26,7 @@ pub use types::*;
 pub use error::*;
 pub use direct::detector::DirectDetector;
 pub use songs::{SongQuery, SongSpotter, TitleCandidate};
-pub use hymnal_names::{book_for, family_twi, hymnal_named, HymnalName, NamedBook, CODE_HYMNAL, HYMNAL_NAMES};
+pub use hymnal_names::{book_for, family_twi, hymnal_named, HymnalName, NamedBook, code_hymnal, HYMNAL_NAMES};
 pub use semantic::detector::{SemanticDetector, VectorHits};
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;
