@@ -203,6 +203,23 @@ impl BibleDb {
         }
     }
 
+    /// Every installed song title across both databases, once each, so live detection can
+    /// hear a title said with no cue. Shadow hymnals are left out, as in [`Self::list_songs`].
+    pub fn song_titles(&self) -> Result<Vec<String>, BibleError> {
+        let conn = self.point_conn();
+        let cte = shadows_cte();
+        let sql = format!(
+            "{cte} \
+             SELECT title FROM main.songs WHERE hymnal_slug NOT IN (SELECT slug FROM shadows) \
+             UNION \
+             SELECT title FROM {USER_DB_SCHEMA}.songs \
+                 WHERE hymnal_slug NOT IN (SELECT slug FROM shadows)"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Fetch one song by hymnal and id, with its sections in order.
     ///
     /// Looks in `main` first, then `userdb`. Sections load from the database the

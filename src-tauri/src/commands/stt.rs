@@ -1485,10 +1485,35 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     //    not pair with a number heard after the next start.
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
+    if spotter.wants_titles(live.session) {
+        // Read with the spotter unlocked, since the read takes `AppState`. Once a session.
+        drop(spotter);
+        let titles = installed_titles(app);
+        spotter = lock_or_recover(&spotter_state);
+        if let Some(titles) = titles {
+            spotter.set_titles(live.session, titles);
+        }
+    }
     let queries = spotter.spot(live.session, transcript);
     let named = spotter.named_hymnal();
     drop(spotter);
     emit_songs(app, live, &queries, named.as_ref(), transcript, t0);
+}
+
+/// Every installed song title, for the spotter to hear one said with no cue. `None` while the
+/// DB isn't open, so the next fragment asks again. A failed read gives none, and the spotter
+/// hears cued titles only, as before.
+fn installed_titles(app: &AppHandle) -> Option<Arc<hark_detection::songs::TitleIndex>> {
+    let app_managed: State<'_, Mutex<AppState>> = app.state();
+    let db = lock_or_recover(&app_managed).bible_db.clone()?;
+    let t0 = std::time::Instant::now();
+    let titles = db.song_titles().unwrap_or_else(|e| {
+        log::warn!("[DET-SONG] Couldn't read song titles, hearing cued titles only: {e}");
+        Vec::new()
+    });
+    let index = hark_detection::songs::TitleIndex::new(&titles);
+    log::info!("[DET-SONG] {} titles to hear, read in {:?}", index.len(), t0.elapsed());
+    Some(Arc::new(index))
 }
 
 /// Resolve spotted queries and emit them. Fragments and the hold-release tick

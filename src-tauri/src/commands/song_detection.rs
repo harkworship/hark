@@ -246,6 +246,8 @@ impl Default for SongCooldown {
 pub struct SessionSpotter {
     session: u64,
     spotter: hark_detection::SongSpotter,
+    /// The installed titles read for a session, kept across the reset that starts it.
+    titles: Option<(u64, std::sync::Arc<hark_detection::songs::TitleIndex>)>,
 }
 
 impl SessionSpotter {
@@ -253,7 +255,22 @@ impl SessionSpotter {
         Self {
             session: 0,
             spotter: hark_detection::SongSpotter::new(),
+            titles: None,
         }
+    }
+
+    /// Whether `session` still needs the installed titles read. They are read once a session,
+    /// so a hymnal added between services is heard in the next one.
+    pub fn wants_titles(&self, session: u64) -> bool {
+        session >= self.session && self.titles.as_ref().is_none_or(|(read, _)| *read != session)
+    }
+
+    /// The installed titles for `session`, read by the caller with no lock held.
+    pub fn set_titles(&mut self, session: u64, titles: std::sync::Arc<hark_detection::songs::TitleIndex>) {
+        if session == self.session {
+            self.spotter.set_titles(titles.clone());
+        }
+        self.titles = Some((session, titles));
     }
 
     /// Spot songs in a fragment heard in `session`.
@@ -269,8 +286,12 @@ impl SessionSpotter {
         now: std::time::Instant,
     ) -> Vec<hark_detection::SongQuery> {
         if session > self.session {
+            let titles = self.titles.take();
             *self = Self::new();
             self.session = session;
+            if let Some((read, titles)) = titles.filter(|(read, _)| *read == session) {
+                self.set_titles(read, titles);
+            }
         }
         if session != self.session {
             return Vec::new();
@@ -988,6 +1009,25 @@ mod tests {
             let (results, _) = resolve_queries(&db, "user-a", None, &[said], &mut cd);
             assert_eq!(results.len(), 1);
             assert_eq!((results[0].hymnal_slug.as_str(), results[0].number), ("user-b", Some(9)));
+        }
+
+        /// The titles for a session are read before its first fragment and kept through the
+        /// reset that starts it, so a title said with no cue is heard.
+        #[test]
+        fn a_session_hears_the_installed_titles_with_no_cue() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(1, "Bringing in the Sheaves", "Sowing in the morning")]);
+            let titles = db.song_titles().unwrap();
+            assert!(titles.iter().any(|t| t == "Bringing in the Sheaves"));
+            let index = std::sync::Arc::new(hark_detection::songs::TitleIndex::new(&titles));
+            let mut spotter = SessionSpotter::new();
+            assert!(spotter.wants_titles(3));
+            spotter.set_titles(3, index.clone());
+            assert!(!spotter.wants_titles(3));
+            let found = spotter.spot(3, "Lift your voices with Bringing in the Sheaves.");
+            assert!(matches!(&found[..], [hark_detection::SongQuery::Title(t)] if t.cued && t.whole));
+            // The next session reads them again, for a hymnal added in between.
+            assert!(spotter.wants_titles(4));
         }
 
         /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.
