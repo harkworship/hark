@@ -74,6 +74,8 @@ export function EmptyState({
         side && "p-3 short:p-2",
         // A side column already has the piece's padding and needs every pixel.
         !side && "[@container_piece_(max-width:160px)]:px-0",
+        // Just over strip height, the title and action need the padding.
+        !side && "[@container_piece_(176px<height<=208px)]:py-2",
         besideWhenLow && "room-low:flex-row room-low:gap-4 room-low:text-left",
         // A piece at strip height has one line: no object, the words and any
         // action in a row.
@@ -95,7 +97,7 @@ export function EmptyState({
           // they need more height before it fits.
           !compact &&
             !side &&
-            "[@container_piece_(max-height:256px)]:hidden [@container_piece_(max-height:352px)_and_(max-width:240px)]:hidden [@container_piece_(max-height:512px)_and_(max-width:160px)]:hidden",
+            "[@container_piece_(max-height:320px)]:hidden [@container_piece_(max-height:352px)_and_(max-width:240px)]:hidden [@container_piece_(max-height:384px)]:size-16 [@container_piece_(max-height:512px)_and_(max-width:160px)]:hidden",
         )}
       />
       <div
@@ -111,7 +113,9 @@ export function EmptyState({
             "font-display leading-tight font-semibold text-text piece-strip:min-w-0 piece-strip:truncate",
             // A strip under 416px wide keeps the action and drops the title,
             // which would only fit a letter or two beside it.
-            children && "[@container_piece_(max-height:176px)_and_(max-width:416px)]:hidden",
+            // A narrow box barely taller than a strip has no room for it either.
+            children &&
+              "[@container_piece_(max-height:176px)_and_(max-width:416px)]:hidden [@container_piece_(max-height:208px)_and_(max-width:240px)]:hidden",
             compact ? "text-base" : "text-lg",
           )}
         >
@@ -120,13 +124,13 @@ export function EmptyState({
         <p
           className={cn(
             "max-w-72 text-compact leading-snug text-text-2 piece-strip:max-w-none piece-strip:min-w-0 piece-strip:truncate room-short:hidden",
-            // A strip under 640px wide, or a full empty state under 192px tall
+            // A strip under 640px wide, or a full empty state under 248px tall
             // (320px when narrow, where the detail wraps to four lines), has no
             // room for the detail, so it goes rather than push the action out.
             "[@container_piece_(max-height:176px)_and_(max-width:640px)]:hidden",
             !compact &&
               !side &&
-              "[@container_piece_(max-height:192px)]:hidden [@container_piece_(max-height:320px)_and_(max-width:240px)]:hidden",
+              "[@container_piece_(max-height:248px)]:hidden [@container_piece_(max-height:320px)_and_(max-width:240px)]:hidden",
           )}
         >
           {detail}

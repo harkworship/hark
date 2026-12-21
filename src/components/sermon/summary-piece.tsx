@@ -324,7 +324,7 @@ export function SummaryPiece() {
   }
 
   // With nothing in it, Sermon off and no words heard, the footer holds only
-  // disabled buttons, so a short card drops it, and one under 80px tall is a
+  // disabled buttons, so a short card drops it, and one under 104px tall is a
   // single row: the name and Turn on Sermon side by side. Once words are heard
   // Rewrite now works, so the footer stays.
   const lone =
@@ -348,7 +348,7 @@ export function SummaryPiece() {
         data-part="body"
         className={cn(
           "flex h-full flex-col [@container(height<320px)]:overflow-y-auto",
-          lone && "[@container(height<80px)]:flex-row [@container(height<80px)]:items-center",
+          lone && "[@container(height<104px)]:flex-row [@container(height<104px)]:items-center",
         )}
       >
         {/* Too narrow for the status beside the name, it goes under it. The
@@ -358,7 +358,7 @@ export function SummaryPiece() {
           className={cn(
             "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<320px)]:py-2",
             lone &&
-              "[@container(height<80px)]:min-w-0 [@container(height<80px)]:flex-1 [@container(height<80px)]:flex-nowrap [@container(height<80px)]:border-b-0",
+              "[@container(height<104px)]:min-w-0 [@container(height<104px)]:flex-1 [@container(height<104px)]:flex-nowrap [@container(height<104px)]:border-b-0",
           )}
         >
           <h2
@@ -376,7 +376,7 @@ export function SummaryPiece() {
               // As StatusText reads: a problem shows only while Sermon is on.
               !(sermon.enabled && !updating && (signedOut || sermon.capped)) &&
                 "[@container_piece_(max-height:88px)_and_(max-width:240px)]:hidden",
-              lone && "[@container(height<80px)_and_(width<352px)]:hidden",
+              lone && "[@container(height<104px)_and_(width<352px)]:hidden",
             )}
           >
             {updating && <Loader />}
@@ -394,7 +394,7 @@ export function SummaryPiece() {
           <p
             className={cn(
               "hidden shrink-0 text-xs text-text-3 @[576px]:block",
-              lone && "[@container(height<80px)]:hidden",
+              lone && "[@container(height<104px)]:hidden",
             )}
           >
             Rewrites at most once a minute as new words come in.
@@ -461,7 +461,7 @@ export function SummaryPiece() {
           data-part="points"
           className={cn(
             "min-h-0 flex-1 overflow-y-auto px-4 py-3 piece-tiny:py-1! [@container(height<320px)]:flex-none [@container(height<320px)]:overflow-visible [@container(height<320px)]:py-2",
-            lone && "[@container(height<80px)]:py-0! [@container(height<80px)]:pl-0",
+            lone && "[@container(height<104px)]:py-0! [@container(height<104px)]:pl-0",
           )}
         >
           {!sermon.enabled && count === 0 && !gone ? (
@@ -477,10 +477,10 @@ export function SummaryPiece() {
                 size="sm"
                 title="Turn on Sermon"
                 onClick={turnOn}
-                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0! [@container(height<80px)_and_(width<352px)]:size-8 [@container(height<80px)_and_(width<352px)]:p-0!"
+                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0! [@container(height<104px)_and_(width<352px)]:size-8 [@container(height<104px)_and_(width<352px)]:p-0!"
               >
                 <SparklesIcon />
-                <span className="piece-tiny:sr-only [@container(height<80px)_and_(width<352px)]:sr-only">
+                <span className="piece-tiny:sr-only [@container(height<104px)_and_(width<352px)]:sr-only">
                   Turn on Sermon
                 </span>
               </Button>
@@ -608,7 +608,8 @@ export function SummaryPiece() {
         <div
           className={cn(
             "flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<320px)]:py-2",
-            lone && "[@container(height<320px)]:hidden",
+            lone &&
+              "[@container(height<320px)]:hidden [@container(height<480px)_and_(width<352px)]:hidden",
           )}
         >
           <p data-part="hint" className="mr-auto text-sm text-text-2">

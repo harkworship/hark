@@ -122,6 +122,10 @@ const SLIM_REACH = {
   reset: "piece-slim:after:-left-[5px] piece-slim:after:-right-[9px]",
 }
 
+/** In a small narrow box Reset is a circle, so it stays on one line with Start, in view. */
+const BOX_CIRCLE =
+  "[@container_piece_(176px<height<=288px)_and_(max-width:240px)]:size-8 [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:px-0! [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:after:absolute [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:after:-inset-[3px]"
+
 /**
  * The Sermon timer piece: how long the sermon has run against the target the
  * operator sets. Amber as the target nears and once it passes, never red,
@@ -141,12 +145,12 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(384px<width<=416px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
     >
       {/* A short strip under 320px wide has no room for the target beside the
           count. A box under 256px tall drops what the count and bar already
           say, the title when narrow and the standing line, so Start stays in view. */}
-      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden [@container_piece_(max-width:160px)]:flex-wrap">
         <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:176px)_and_(max-width:832px)]:hidden [@container_piece_(max-height:256px)_and_(max-width:256px)]:hidden">
           Sermon timer
         </h2>
@@ -160,12 +164,12 @@ export function TimerPiece() {
         >
           0:00
         </span>
-        <span className="text-sm text-text-3 [@container_piece_(max-height:176px)_and_(max-width:512px)]:hidden">
+        <span className="text-sm text-text-3 [@container_piece_(max-height:176px)_and_(max-width:544px)]:hidden">
           of {clockText(minutes * 60_000)}
         </span>
       </div>
 
-      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:176px)_and_(max-width:512px)]:hidden">
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:176px)_and_(max-width:544px)]:hidden">
         {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
             property, which multiplies with the transform the paint sets. */}
         <div
@@ -176,7 +180,7 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(176px<height<=256px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:704px)]:hidden"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(176px<height<=256px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:704px)]:hidden [@container_piece_(max-height:288px)_and_(max-width:160px)]:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 
@@ -210,11 +214,13 @@ export function TimerPiece() {
             variant="outline"
             size="sm"
             title="Reset"
-            className={cn(SLIM_CIRCLE, SLIM_REACH.reset)}
+            className={cn(SLIM_CIRCLE, SLIM_REACH.reset, BOX_CIRCLE)}
             onClick={resetTimer}
           >
             <RotateCcwIcon />
-            <span className="piece-slim:sr-only">Reset</span>
+            <span className="piece-slim:sr-only [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:sr-only">
+              Reset
+            </span>
           </Button>
         )}
       </div>
