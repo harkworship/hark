@@ -568,6 +568,8 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
     if words > 0 {
         after += run - usize::from(tokens[after + run - 1].kind == Kind::Comma);
     }
+    // "8:28, church, 5:8" may be a correction, so a comma alone no longer lists a verse.
+    let softened = words > 0;
     while tokens.get(after).is_some_and(|token| token.kind == Kind::Comma) {
         match explicit_verse_number(tokens, after + 1) {
             Some((next, end))
@@ -583,14 +585,30 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
     }
     let listed = top != first;
     let mut end = listed.then_some(top);
-    let (mut also, high, at) = comma_list(tokens, top, after);
+    let (mut also, mut high, mut at) = comma_list(tokens, top, after);
+    let mut closed = also.is_empty();
+    // "John 1:1, 1:14" says the chapter again before each verse.
+    let mut current = chapter;
+    if let Some(mut now) = chapter.filter(|_| also.is_empty() && !softened) {
+        while tokens.get(at).is_some_and(|token| token.kind == Kind::Comma) {
+            let Some((other, verse, after_other)) = listed_chapter(tokens, at + 1, now) else {
+                break;
+            };
+            if !also.push(Some(other), verse) {
+                break;
+            }
+            (now, high, at) = (other, verse, after_other);
+        }
+        current = Some(now);
+    }
+    // A verse said after a verse in another chapter is in that chapter.
+    let moved = |current: Option<i32>| current.filter(|_| current != chapter);
     let separator = at
         + usize::from(
             tokens
                 .get(at)
                 .is_some_and(|token| token.kind == Kind::Comma),
         );
-    let mut closed = also.is_empty();
     if let Some(token) = tokens.get(separator) {
         // "Genesis 1:1, then chapter 2 verse 7" lists the next one too.
         let conjunction = token.is_word("and")
@@ -617,13 +635,14 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
             }
             let said_verse = tokens.get(next).is_some_and(verse_separator);
             next += usize::from(said_verse);
-            if let Some((other, verse)) = conjunction
+            if let Some((other, verse, after_other)) = conjunction
                 .then(|| chapter.and(other_chapter(tokens, next)))
                 .flatten()
             {
                 // "Romans 3:23 and 6:23" names a verse in another chapter.
                 closed = also.push(Some(other), verse);
-            } else if let Some((last, after_last)) = explicit_verse_number(tokens, next) {
+                (current, at) = (Some(other), after_other);
+            } else if let Some((last, after_last)) = in_chapter(tokens, next, current) {
                 let tail = tokens.get(after_last);
                 // "John 3:16 and 3 more things" is prose. "and 18", "and 18
                 // says" and "and verse 18" are verses. "and 2" after 16 is not a verse
@@ -639,13 +658,24 @@ fn verse_range(tokens: &[Token<'_>], first: i32, after: usize, chapter: Option<i
                 if !prose && !counted {
                     if conjunction && (high.checked_add(1) != Some(last) || !also.is_empty()) {
                         // "16, 17 and 19" is a run and one more verse.
-                        closed = also.push(None, last);
+                        closed = also.push(moved(current), last);
                     } else {
                         end = Some(last);
                     }
+                    at = after_last;
                 }
             }
         }
+    }
+    // "Hebrews 12:1 and 2, then chapter 13 verse 5" goes on to more verses.
+    while let (true, Some(now)) = (closed, current) {
+        let Some((other, verse, after_other)) = joined(tokens, at, now, !softened) else {
+            break;
+        };
+        if !also.push(moved(Some(other)), verse) {
+            break;
+        }
+        (current, at) = (Some(other), after_other);
     }
     if !closed {
         also = Also::NONE;
@@ -696,7 +726,7 @@ fn closes_list(tokens: &[Token<'_>], at: usize) -> bool {
 
 /// "6:23" at `at`, a chapter and verse said with a colon and nothing after them that makes
 /// them a time or a count.
-fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32)> {
+fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32, usize)> {
     // "and chapter 53 verse 3" says it in words.
     let said = tokens.get(at).is_some_and(chapter_word);
     let (chapter, colon) = consume_number_at(tokens, at + usize::from(said))?;
@@ -711,7 +741,62 @@ fn other_chapter(tokens: &[Token<'_>], at: usize) -> Option<(i32, i32)> {
     let counted = tokens.get(after).is_some_and(|tail| {
         quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
     });
-    (!counted && !time_talk(tokens, after)).then_some((chapter, verse))
+    (!counted && !time_talk(tokens, after)).then_some((chapter, verse, after))
+}
+
+/// `other_chapter` after a comma or a joiner, where "10:30" with no word for the chapter is
+/// more likely a time, unless it stays in the chapter `now`.
+fn listed_chapter(tokens: &[Token<'_>], at: usize, now: i32) -> Option<(i32, i32, usize)> {
+    let said = tokens.get(at).is_some_and(chapter_word);
+    other_chapter(tokens, at)
+        .filter(|&(chapter, verse, _)| said || chapter == now || !clock_like(chapter, verse))
+}
+
+/// A verse number at `at`. "and one fourteen" after John 1:1 is 1:14, said the way a
+/// chapter and verse are read out together.
+fn in_chapter(tokens: &[Token<'_>], at: usize, now: Option<i32>) -> Option<(i32, usize)> {
+    match grouped_hundreds(tokens, at) {
+        Some((number, end)) if now == Some(number / 100) && number % 100 > 0 => {
+            Some((number % 100, end))
+        }
+        _ => explicit_verse_number(tokens, at),
+    }
+}
+
+/// One more verse after a joiner at `at`: ", 1:12", "then chapter 13 verse 5", "and then
+/// 4:7", "also verse 9", "as well as 2:10". A bare number is not one: "then 2 notices".
+/// A comma alone joins only a chapter and verse, and only when `comma` allows it.
+fn joined(tokens: &[Token<'_>], at: usize, now: i32, comma: bool) -> Option<(i32, i32, usize)> {
+    const JOINERS: &[&[&str]] =
+        &[&["and", "then"], &["and", "also"], &["as", "well", "as"], &["and"], &["then"], &["also"]];
+    let commas = tokens[at.min(tokens.len())..]
+        .iter()
+        .take_while(|token| token.kind == Kind::Comma)
+        .count();
+    let start = at + commas;
+    let words = JOINERS
+        .iter()
+        .find(|phrase| {
+            phrase.iter().enumerate().all(|(offset, word)| {
+                tokens.get(start + offset).is_some_and(|token| token.is_word(word))
+            })
+        })
+        .map_or(0, |phrase| phrase.len());
+    if words == 0 && (commas == 0 || !comma) {
+        return None;
+    }
+    let next = start + words;
+    if !tokens.get(next).is_some_and(verse_word) {
+        return listed_chapter(tokens, next, now);
+    }
+    if words == 0 {
+        return None;
+    }
+    let (verse, after) = explicit_verse_number(tokens, next + 1)?;
+    let counted = tokens.get(after).is_some_and(|tail| {
+        quantity_word(tail) || tail.is_word("of") || tail.kind == Kind::Colon
+    });
+    (!counted && verse > 0).then_some((now, verse, after))
 }
 
 fn chapter_number(tokens: &[Token<'_>], start: usize, grouped: bool) -> Option<(i32, usize)> {

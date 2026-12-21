@@ -6367,11 +6367,40 @@ mod tests {
             ("Luke 6 verses 27, 31 and 35", vec!["Luke 6:27", "Luke 6:31", "Luke 6:35"]),
             ("Romans 5:1, 5 and 8", vec!["Romans 5:1", "Romans 5:5", "Romans 5:8"]),
             ("Psalm 46:1 and also verse 10", vec!["Psalms 46:1", "Psalms 46:10"]),
+            // The chapter said again before each verse.
+            ("Romans 8:1, 8:28 and 8:38", vec!["Romans 8:1", "Romans 8:28", "Romans 8:38"]),
+            ("Matthew 5:3, 5:8, 5:9.", vec!["Matthew 5:3", "Matthew 5:8", "Matthew 5:9"]),
+            ("Psalm 34:4, 34:8", vec!["Psalms 34:4", "Psalms 34:8"]),
+            ("Romans 5:1, 5:8 and verse 10", vec!["Romans 5:1", "Romans 5:8", "Romans 5:10"]),
+            ("Genesis 1:1 and one twenty seven", vec!["Genesis 1:1", "Genesis 1:27"]),
+            ("James 1:2, chapter one verse twelve", vec!["James 1:2", "James 1:12"]),
+            ("John 6:35, 8:12 and verse 32", vec!["John 6:35", "John 8:12", "John 8:32"]),
+            // Another chapter after a range.
+            (
+                "Romans 8:1 to 4, and then chapter 12 verse 2",
+                vec!["Romans 8:1", "Romans 12:2"],
+            ),
+            ("James 1:2 to 4, then 1:12", vec!["James 1:2", "James 1:12"]),
+            ("Hebrews 11:1 and 2, also 12:2", vec!["Hebrews 11:1", "Hebrews 12:2"]),
+            (
+                "Ephesians 2:8 and 9 as well as chapter 4 verse 32",
+                vec!["Ephesians 2:8", "Ephesians 4:32"],
+            ),
+            ("Psalm 103:1 down to 5, then 103:12", vec!["Psalms 103:1", "Psalms 103:12"]),
         ] {
             assert_eq!(queued(&[said]), [want], "{said}");
         }
         // A list with no colon and no "verses" may be counting, so it stays a card.
         assert!(only_cards(&["Luke 6 27, 31 and 35"]));
+        // A time or a count after the verse is not another verse.
+        for (said, want) in [
+            ("Romans 8:28, 10:30 we pray", vec!["Romans 8:28"]),
+            ("John 3:16 and 17, then 2 announcements", vec!["John 3:16"]),
+            ("Mark 4:39, then 6:30 on Sunday", vec!["Mark 4:39"]),
+            ("Luke 15:4 and then 3:00 lunch", vec!["Luke 15:4"]),
+        ] {
+            assert_eq!(refs(&[said]), [want], "{said}");
+        }
     }
 
     #[test]
