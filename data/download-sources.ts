@@ -1,6 +1,7 @@
 /**
- * Downloads Bible source data: a pre-built zip of all 10 translations from
- * Google Drive, plus the cross-references dataset from openbible.info.
+ * Downloads Bible source data: the public domain translations Hark builds
+ * hark.db from (the sources-1 release of harkworship/hark-packs), plus the
+ * cross-references dataset from openbible.info (CC BY).
  *
  * Run: bun run data/download-sources.ts
  */
@@ -13,24 +14,12 @@ const DATA_DIR = import.meta.dir
 const SOURCES_DIR = join(DATA_DIR, "sources")
 const CROSS_REFS_DIR = join(DATA_DIR, "cross-refs")
 
-// Pre-built zip of all 10 translations (~74 MB uncompressed). The `confirm=t`
-// query param bypasses Google Drive's "can't scan for viruses" interstitial
-// that would otherwise return an HTML page for files >100 MB.
+// Public domain translations only, in scrollmapper JSON. The KJV is the exact
+// text the installers ship, so the precomputed verse embeddings line up.
 const SOURCES_ZIP_URL =
-  "https://drive.google.com/uc?export=download&id=1HQiNf_nCVRQrMbdmzVG7vq-Fvfqh1nzW&confirm=t"
+  "https://github.com/harkworship/hark-packs/releases/download/sources-1/bible-sources-1.zip"
 
-const EXPECTED_TRANSLATIONS = [
-  "KJV.json",
-  "NIV.json",
-  "ESV.json",
-  "NASB.json",
-  "NKJV.json",
-  "NLT.json",
-  "AMP.json",
-  "SpaRV.json",
-  "FreJND.json",
-  "PorBLivre.json",
-]
+const EXPECTED_TRANSLATIONS = ["KJV.json", "SpaRV.json", "FreJND.json", "PorBLivre.json"]
 
 const CROSS_REFS_URL = "https://a.openbible.info/data/cross-references.zip"
 
@@ -54,10 +43,8 @@ function isZip(bytes: Uint8Array): boolean {
   )
 }
 
-async function unzip(zipPath: string, destDir: string, exclude: string[] = []): Promise<void> {
+async function unzip(zipPath: string, destDir: string): Promise<void> {
   // Windows has no `unzip` binary; use PowerShell's Expand-Archive instead.
-  // Expand-Archive lacks an exclude flag, so macOS junk (`__MACOSX/`, `._*`)
-  // is pruned by the caller afterward.
   if (process.platform === "win32") {
     const proc = Bun.spawn(
       [
@@ -75,9 +62,10 @@ async function unzip(zipPath: string, destDir: string, exclude: string[] = []): 
     return
   }
 
-  const args = ["unzip", "-o", zipPath, "-d", destDir]
-  if (exclude.length > 0) args.push("-x", ...exclude)
-  const proc = Bun.spawn(args, { stdout: "inherit", stderr: "inherit" })
+  const proc = Bun.spawn(["unzip", "-o", zipPath, "-d", destDir], {
+    stdout: "inherit",
+    stderr: "inherit",
+  })
   const exitCode = await proc.exited
   if (exitCode !== 0) {
     throw new Error(`unzip failed (exit ${exitCode}) for ${zipPath}`)
@@ -96,24 +84,15 @@ async function downloadSourcesZip(): Promise<void> {
   const zipDest = join(DATA_DIR, "sources.zip")
   await downloadFile(SOURCES_ZIP_URL, zipDest)
 
-  // Validate that we got a real zip and not Google Drive's HTML interstitial
-  // (happens if the file ID is wrong, the file is private, or quota exceeded).
   const head = new Uint8Array(await Bun.file(zipDest).slice(0, 4).arrayBuffer())
   if (!isZip(head)) {
     await rm(zipDest, { force: true })
-    throw new Error(
-      "Google Drive returned a non-zip response (likely an HTML page). " +
-        "Verify the file's sharing is set to 'Anyone with the link' and that " +
-        "the daily download quota has not been exceeded.",
-    )
+    throw new Error(`${SOURCES_ZIP_URL} did not return a zip file.`)
   }
 
   console.log("  📦 Extracting sources.zip...")
-  // Exclude macOS resource-fork files (`__MACOSX/`, `._*`) that appear when the
-  // zip was created on macOS Finder.
-  await unzip(zipDest, DATA_DIR, ["__MACOSX/*", "*/.*"])
+  await unzip(zipDest, DATA_DIR)
   await rm(zipDest, { force: true })
-  await rm(join(DATA_DIR, "__MACOSX"), { recursive: true, force: true })
 
   const missing = EXPECTED_TRANSLATIONS.filter((f) => !existsSync(join(SOURCES_DIR, f)))
   if (missing.length > 0) {
@@ -140,7 +119,7 @@ async function main() {
   await mkdir(SOURCES_DIR, { recursive: true })
   await mkdir(CROSS_REFS_DIR, { recursive: true })
 
-  console.log("\n📖 Downloading Bible translations (pre-built zip)...\n")
+  console.log("\n📖 Downloading public domain Bible translations...\n")
   await downloadSourcesZip()
 
   console.log("\n🔗 Downloading cross-references...\n")

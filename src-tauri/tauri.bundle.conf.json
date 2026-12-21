@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "bun scripts/stage-ndi-bundle.ts && bun run build"
+    "beforeBuildCommand": "bun scripts/stage-ndi-bundle.ts && bun scripts/collect-licenses.ts && bun run build"
   },
   "bundle": {
     "resources": {
@@ -9,7 +9,11 @@
       "../embeddings/verses.bin": "embeddings/verses.bin",
       "../embeddings/verses-ids.bin": "embeddings/verses-ids.bin",
       "../embeddings/verses.bin.json": "embeddings/verses.bin.json",
-      "../sdk/ndi/bundle/": "ndi/"
+      "../sdk/ndi/bundle/": "ndi/",
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "../licenses/": "licenses/"
     },
     "macOS": {
       "frameworks": [
