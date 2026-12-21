@@ -84,7 +84,8 @@ fn build_song_fts_query(input: &str) -> String {
                 .collect::<String>()
         })
         .filter(|w| !w.is_empty())
-        .map(|w| format!("{w}*"))
+        // FTS5 takes an apostrophe only inside quotes: "jesus'"* matches "Jesus'".
+        .map(|w| if w.contains('\'') { format!("\"{w}\"*") } else { format!("{w}*") })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -755,6 +756,11 @@ mod tests {
     }
 
     #[test]
+    fn fts_query_quotes_words_with_an_apostrophe() {
+        assert_eq!(build_song_fts_query("Jesus' name"), "\"Jesus'\"* name*");
+    }
+
+    #[test]
     fn fts_query_empty() {
         assert_eq!(build_song_fts_query("  "), String::new());
     }
@@ -1034,6 +1040,18 @@ mod integration {
 
         // FTS over the empty user corpus works without a "no such table" error.
         let hits = db.search_songs("amazing", None, 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        drop(db);
+    }
+
+    #[test]
+    fn a_search_with_an_apostrophe_finds_songs_instead_of_failing() {
+        let (db, _b, _u) = fixture();
+        // "Jesus' Name" and "I'm" once made the full-text query a syntax error.
+        for query in ["All Hail the Power of Jesus' Name", "I'm coming home", "Lord's"] {
+            assert!(db.search_songs_with_previews(query, None, 5).is_ok(), "{query}");
+        }
+        let hits = db.search_songs("Amazing Grace'", None, 5).unwrap();
         assert_eq!(hits.len(), 1);
         drop(db);
     }
