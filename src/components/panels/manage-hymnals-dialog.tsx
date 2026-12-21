@@ -543,30 +543,43 @@ export function ManageHymnalsDialog({
     const settings = useSettingsStore.getState()
     const { hymnalsOff: before, numberHymnal: preferred } = settings
     const after = on ? before.filter((s) => s !== slug) : [...before, slug]
-    settings.setHymnalsOff(after)
-    forgetSongs()
-
     const list = useSongStore.getState().hymnals
-    const from = numberHymnalOn(list, preferred, before)
-    const to = numberHymnalOn(list, preferred, after)
     const nameOf = (s: string) => list.find((h) => h.slug === s)?.name ?? s
-    if (to === null) {
-      notify.info("Every hymnal is off", {
-        detail: "Hark won't hear hymn numbers or titles. Turn a hymnal on to search its songs.",
-      })
-    } else if (to !== from) {
-      notify.info(
-        to === preferred
-          ? `Hymn numbers go to ${nameOf(to)} again`
-          : `Hymn numbers now go to ${nameOf(to)}`,
-        from !== null && to !== preferred
-          ? { detail: `${nameOf(from)} is turned off.` }
-          : undefined,
-      )
-    }
 
-    // Move the song list off a hymnal that just went, then search again.
-    void songActions.loadHymnals().then(() => songActions.refresh())
+    void settings.setHymnalsOff(after).then(
+      () => {
+        forgetSongs()
+        const from = numberHymnalOn(list, preferred, before)
+        const to = numberHymnalOn(list, preferred, after)
+        if (to === null) {
+          notify.info("Every hymnal is off", {
+            detail: "Hark won't hear hymn numbers or titles. Turn a hymnal on to search its songs.",
+          })
+        } else if (to !== from) {
+          notify.info(
+            to === preferred
+              ? `Hymn numbers go to ${nameOf(to)} again`
+              : `Hymn numbers now go to ${nameOf(to)}`,
+            from !== null && to !== preferred
+              ? { detail: `${nameOf(from)} is turned off.` }
+              : undefined,
+          )
+        }
+        // Move the song list off a hymnal that just went, then search again.
+        return songActions.loadHymnals().then(() => songActions.refresh())
+      },
+      (err: unknown) => {
+        // Put the switch back the way detection still has it.
+        useSettingsStore.setState((s) => ({
+          hymnalsOff: on
+            ? [...s.hymnalsOff.filter((x) => x !== slug), slug]
+            : s.hymnalsOff.filter((x) => x !== slug),
+        }))
+        notify.error(`Couldn't turn ${nameOf(slug)} ${on ? "on" : "off"}`, {
+          detail: `${String(err)}. Try the switch again.`,
+        })
+      },
+    )
   }, [])
 
   const handleDelete = useCallback(
@@ -580,7 +593,7 @@ export function ManageHymnalsDialog({
           // A deleted hymnal is no longer off.
           const settings = useSettingsStore.getState()
           if (settings.hymnalsOff.includes(slug)) {
-            settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
+            await settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
           }
           // Loading moves the selection off a deleted hymnal. Browse the new
           // one with an empty query.

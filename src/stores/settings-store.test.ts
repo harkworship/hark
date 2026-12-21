@@ -629,7 +629,7 @@ describe("settings store", () => {
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
     mockInvoke.mockClear()
-    useSettingsStore.getState().setHymnalsOff(["sda"])
+    await useSettingsStore.getState().setHymnalsOff(["sda"])
     expect(useSettingsStore.getState().hymnalsOff).toEqual(["sda"])
     expect(mockInvoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: ["sda"] })
     await flushSave()

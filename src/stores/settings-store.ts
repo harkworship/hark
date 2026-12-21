@@ -128,7 +128,8 @@ interface SettingsState {
   setPreacherCanBlank: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
-  setHymnalsOff: (slugs: string[]) => void
+  /** Resolves once detection and search have the new set. */
+  setHymnalsOff: (slugs: string[]) => Promise<void>
   setAiAcceleration: (mode: "auto" | "cpu") => void
   setSermonTargetMinutes: (minutes: number) => void
   setSetupDone: (done: boolean) => void
@@ -194,7 +195,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   },
   setHymnalsOff: (hymnalsOff) => {
     set({ hymnalsOff })
-    void invoke("set_hymnals_off", { slugs: hymnalsOff })
+    return invoke("set_hymnals_off", { slugs: hymnalsOff })
   },
   setAiAcceleration: (aiAcceleration) => {
     set({ aiAcceleration })

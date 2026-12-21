@@ -172,6 +172,20 @@ describe("turning hymnals off and on", () => {
     expect(island.get().notice).toMatchObject({ title: "Every hymnal is off" })
   })
 
+  it("when Rust can't take the change, puts the switch back and says so", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "set_hymnals_off"
+        ? Promise.reject(new Error("bridge down"))
+        : Promise.resolve(cmd === "list_hymnals" ? HYMNALS : cmd.endsWith("_songs") ? [] : null),
+    )
+    await flip("SDA Hymnal")
+
+    expect(toggle("SDA Hymnal").getAttribute("aria-checked")).toBe("true")
+    expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+    expect(island.get().errors.map((n) => n.title)).toEqual(["Couldn't turn SDA Hymnal off"])
+    expect(row("SDA Hymnal").textContent).toContain("Hymn numbers")
+  })
+
   it("moves the song list off a hymnal that is turned off and searches again", async () => {
     useSongStore.setState({ selectedHymnal: "popular" })
     invoke.mockClear()
