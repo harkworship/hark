@@ -6678,6 +6678,7 @@ mod tests {
         for said in [
             "Everybody read John 3:16.",
             "Every one of us, let us read John 3:16.",
+            "Let all the people read John 3:16.",
             "We read John 3:16.",
             "This morning we read John 3:16.",
             "We thank God every day, and today we read John 3:16.",
