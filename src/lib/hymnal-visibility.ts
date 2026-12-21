@@ -1,16 +1,18 @@
 import type { HymnalInfo } from "@/types"
 
 /**
- * Hymnals that get their own picker entry. Within a family only the first
- * hymnal is kept. The list arrives in the backend's order (`builtin DESC,
- * sortOrder, name`, the same one `get_family_sibling` uses), so the first in
- * the list is the family primary. Hidden members, like the sda-twi language
+ * Hymnals that get their own picker entry. Hymnals turned off in Manage
+ * hymnals (`off`, by slug) are left out first. Within a family only the first
+ * hymnal still on is kept. The list arrives in the backend's order (`builtin
+ * DESC, sortOrder, name`, the same one `get_family_sibling` uses), so the first
+ * in the list is the family primary. Hidden members, like the sda-twi language
  * version, stay reachable through the TW/EN/Both switcher on the primary's
  * hymns.
  */
-export function visibleHymnals(hymnals: HymnalInfo[]): HymnalInfo[] {
+export function visibleHymnals(hymnals: HymnalInfo[], off: readonly string[] = []): HymnalInfo[] {
   const seenFamilies = new Set<string>()
   return hymnals.filter((h) => {
+    if (off.includes(h.slug)) return false
     if (h.family == null) return true
     if (seenFamilies.has(h.family)) return false
     seenFamilies.add(h.family)
@@ -23,8 +25,26 @@ export function visibleHymnals(hymnals: HymnalInfo[]): HymnalInfo[] {
  * Primaries, hymnals without a family and unknown slugs come back unchanged,
  * so callers can pass any persisted or stale selection through it.
  */
-export function primaryOfFamily(hymnals: HymnalInfo[], slug: string): string {
+export function primaryOfFamily(
+  hymnals: HymnalInfo[],
+  slug: string,
+  off: readonly string[] = [],
+): string {
   const own = hymnals.find((x) => x.slug === slug)
   if (own?.family == null) return slug
-  return visibleHymnals(hymnals).find((v) => v.family === own.family)?.slug ?? slug
+  return visibleHymnals(hymnals, off).find((v) => v.family === own.family)?.slug ?? slug
+}
+
+/**
+ * The hymnal plain hymn numbers go to: the preferred one while it is on, else
+ * the first hymnal still on in list order, else null when every hymnal is off.
+ * Detection makes the same choice in Rust (`number_hymnal_on`).
+ */
+export function numberHymnalOn(
+  hymnals: HymnalInfo[],
+  preferred: string,
+  off: readonly string[],
+): string | null {
+  if (!off.includes(preferred)) return preferred
+  return hymnals.find((h) => !off.includes(h.slug))?.slug ?? null
 }

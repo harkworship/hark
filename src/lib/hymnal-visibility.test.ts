@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { primaryOfFamily, visibleHymnals } from "@/lib/hymnal-visibility"
+import { numberHymnalOn, primaryOfFamily, visibleHymnals } from "@/lib/hymnal-visibility"
 import type { HymnalInfo } from "@/types"
 
 const h = (slug: string, family: string | null, sortOrder: number, builtin = true): HymnalInfo => ({
@@ -46,5 +46,43 @@ describe("primaryOfFamily", () => {
     expect(primaryOfFamily(HYMNALS, "sda")).toBe("sda")
     expect(primaryOfFamily(HYMNALS, "popular")).toBe("popular")
     expect(primaryOfFamily(HYMNALS, "ghost")).toBe("ghost")
+  })
+})
+
+describe("hymnals turned off", () => {
+  it("leaves off hymnals out of the picker", () => {
+    expect(visibleHymnals(HYMNALS, ["popular", "user-x"]).map((x) => x.slug)).toEqual([
+      "sda",
+      "nkekaho",
+    ])
+  })
+
+  it("with the family primary off, the next member still on takes its place", () => {
+    expect(visibleHymnals(HYMNALS, ["sda"]).map((x) => x.slug)).toEqual([
+      "popular",
+      "sda-twi",
+      "nkekaho",
+      "user-x",
+    ])
+    expect(primaryOfFamily(HYMNALS, "sda", ["sda"])).toBe("sda-twi")
+  })
+
+  it("numbers stay with the preferred hymnal while it is on", () => {
+    expect(numberHymnalOn(HYMNALS, "sda", ["popular"])).toBe("sda")
+  })
+
+  it("numbers go to the first hymnal still on when the preferred one is off", () => {
+    expect(numberHymnalOn(HYMNALS, "sda", ["sda"])).toBe("popular")
+    expect(numberHymnalOn(HYMNALS, "sda", ["sda", "popular"])).toBe("sda-twi")
+  })
+
+  it("with every hymnal off, numbers go nowhere", () => {
+    expect(
+      numberHymnalOn(
+        HYMNALS,
+        "sda",
+        HYMNALS.map((x) => x.slug),
+      ),
+    ).toBeNull()
   })
 })
