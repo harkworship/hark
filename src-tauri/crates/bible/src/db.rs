@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 
 use rusqlite::Connection;
 
@@ -229,6 +229,8 @@ pub struct BibleDb {
     /// The paths to open a replacement connection from. `None` for
     /// [`Self::open`], whose in-memory user database exists on one connection only.
     reopen: Option<(PathBuf, String)>,
+    /// The hymnals the operator turned off. Song lists, searches and lookups leave them out.
+    pub(crate) off: RwLock<Arc<crate::hymnals::OffHymnals>>,
     /// Pool size, only read by tests and the `testing` helpers.
     #[cfg(any(test, feature = "testing"))]
     size: usize,
@@ -326,6 +328,7 @@ impl BibleDb {
             freed: Condvar::new(),
             write: Mutex::new(()),
             reopen,
+            off: RwLock::default(),
         }
     }
 

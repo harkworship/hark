@@ -1268,6 +1268,31 @@ describe("detection events", () => {
     stop()
   })
 
+  it("says where to turn a hymnal on when it is installed but turned off", async () => {
+    const stop = startDetectionEvents()
+    await transcription.start()
+    const said = (data: object) =>
+      handlers.get("song_hymnal_missing")!({ payload: { session: transcription.session(), data } })
+    said({ hymnal: "Popular Hymns", number: 12, code: null, off: true })
+    expect(island.get().notice).toMatchObject({
+      tone: "info",
+      title: "Heard Popular Hymns 12",
+      detail: "Popular Hymns is turned off. Turn it on in Manage hymnals in Library > Songs.",
+    })
+    island.reset()
+    said({ hymnal: "SDA Hymnal (Twi)", number: null, code: "N31", off: true })
+    expect(island.get().notice).toMatchObject({
+      title: "Heard N31 from the SDA Hymnal (Twi)",
+      detail: "SDA Hymnal (Twi) is turned off. Turn it on in Manage hymnals in Library > Songs.",
+    })
+    // Told as missing earlier, a hymnal added but left off is told again.
+    island.reset()
+    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, off: false })
+    said({ hymnal: "Methodist Hymn Book", number: 5, code: null, off: true })
+    expect(island.get().notice?.detail).toContain("is turned off")
+    stop()
+  })
+
   it("keeps a missing hymnal off the island during setup's Try it", async () => {
     useSettingsStore.setState({ setupDone: false })
     const stop = startDetectionEvents()

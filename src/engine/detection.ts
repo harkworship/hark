@@ -425,24 +425,27 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
 let toldMissing = { session: 0, keys: new Set<string>() }
 
 /**
- * A hymn number was said with a hymnal Hark doesn't have. Nothing is shown,
- * since that number is another hymn in the hymnals Hark has, so say so once.
- * A code like "N31" is only in one hymnal, so adding it is the fix.
+ * A hymn number was said with a hymnal Hark doesn't have, or has turned off.
+ * Nothing is shown, since that number is another hymn in the hymnals Hark
+ * has, so say so once. A code like "N31" is only in one hymnal, so adding it
+ * is the fix. A hymnal that is off only needs turning on.
  */
-export function handleHymnalMissing({ hymnal, number, code }: HymnalMissing): void {
+export function handleHymnalMissing({ hymnal, number, code, off }: HymnalMissing): void {
   if (practicing()) return
   const session = transcription.session()
   if (toldMissing.session !== session) toldMissing = { session, keys: new Set() }
-  const key = `${hymnal}:${code ?? number}`
+  const key = `${hymnal}:${code ?? number}${off ? ":off" : ""}`
   if (toldMissing.keys.has(key)) return
   toldMissing.keys.add(key)
   island.notify({
     id: `hymnal-missing:${key}`,
     tone: "info",
     title: code ? `Heard ${code} from the ${hymnal}` : `Heard ${hymnal} ${number}`,
-    detail: code
-      ? `Add the ${hymnal} with Manage hymnals in Library > Songs.`
-      : "That hymnal isn't in Hark. Search Songs by its title.",
+    detail: off
+      ? `${hymnal} is turned off. Turn it on in Manage hymnals in Library > Songs.`
+      : code
+        ? `Add the ${hymnal} with Manage hymnals in Library > Songs.`
+        : "That hymnal isn't in Hark. Search Songs by its title.",
   })
 }
 

@@ -4,7 +4,8 @@ import { notify } from "@/engine/notify"
 import { useSongStore } from "@/stores/song-store"
 import { scheduleActions, songSlides } from "@/stores/schedule-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
-import { primaryOfFamily } from "@/lib/hymnal-visibility"
+import { useSettingsStore } from "@/stores/settings-store"
+import { primaryOfFamily, visibleHymnals } from "@/lib/hymnal-visibility"
 
 const SEARCH_LIMIT = 50
 // "All" mode merges every hymnal, about 900 songs plus imports. Load them all
@@ -15,8 +16,9 @@ const HYMNALS_FAILED = "hymnals-failed"
 
 /**
  * Load the available hymnals and fix up the current selection. If the
- * selected slug no longer exists and isn't "All", fall back to "sda" when
- * present, else the first hymnal, else null (All). Says whether they loaded.
+ * selected slug no longer exists or is turned off, and isn't "All", fall back
+ * to "sda" when it's on, else the first hymnal still on, else null (All). Says
+ * whether they loaded.
  */
 async function loadHymnals(): Promise<boolean> {
   try {
@@ -26,12 +28,14 @@ async function loadHymnals(): Promise<boolean> {
     notify.clear(HYMNALS_FAILED)
     if (selectedHymnal !== null) {
       // Hidden language versions fold into their family primary. A slug that
-      // vanished falls back to sda, then the first hymnal, then All.
-      const resolved = primaryOfFamily(hymnals, selectedHymnal)
+      // vanished or is off falls back to sda, then the first on, then All.
+      const off = useSettingsStore.getState().hymnalsOff
+      const shown = visibleHymnals(hymnals, off)
+      const resolved = primaryOfFamily(hymnals, selectedHymnal, off)
       if (resolved !== selectedHymnal) {
         setSelectedHymnal(resolved)
-      } else if (!hymnals.some((h) => h.slug === selectedHymnal)) {
-        const fallback = hymnals.some((h) => h.slug === "sda") ? "sda" : (hymnals[0]?.slug ?? null)
+      } else if (!shown.some((h) => h.slug === selectedHymnal)) {
+        const fallback = shown.some((h) => h.slug === "sda") ? "sda" : (shown[0]?.slug ?? null)
         setSelectedHymnal(fallback)
       }
     }
@@ -56,6 +60,9 @@ async function loadHymnals(): Promise<boolean> {
  */
 let typed: ReturnType<typeof setTimeout> | undefined
 
+/** The last query searched, so a hymnal switch can run it again. */
+let lastQuery = ""
+
 /**
  * Search by number, title or lyrics. An empty query browses the full list.
  * Both cases stay within the selected hymnal (null = all hymnals). It replaces
@@ -64,6 +71,7 @@ let typed: ReturnType<typeof setTimeout> | undefined
 async function search(query: string) {
   clearTimeout(typed)
   typed = undefined
+  lastQuery = query
   const q = query.trim()
   const hymnal = useSongStore.getState().selectedHymnal
   try {
@@ -86,8 +94,13 @@ function searchTyped(query: string) {
   typed = setTimeout(() => void search(query), 200)
 }
 
+/** Run the last search again, after the hymnals that are on change. */
+function refresh() {
+  return search(lastQuery)
+}
+
 /** Plain functions over getState(), so the engine and components share them. */
-export const songActions = { loadHymnals, search, searchTyped }
+export const songActions = { loadHymnals, search, searchTyped, refresh }
 
 /**
  * Open a song with its sections for presentation. `setSelectedSong` clears

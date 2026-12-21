@@ -136,7 +136,9 @@ Hark listens for hymns as well as verses. There are two ways it catches one.
 
 A number only means something in one hymnal, so Hark looks numbers up in the church's chosen hymnal. That's the SDA Hymnal unless the operator picks another one in Settings.
 
-**Song titles.** Someone says "let's sing How Great Thou Art". Hark only looks for a title right after a singing cue like that, and checks it against song titles and first lines across every hymnal in the library. Title-like words on their own are never treated as a song.
+Every hymnal has an on/off switch in Manage hymnals (Library > Songs). A hymnal that's off is left out of song lists, searches, the phone's Search and what Hark hears, but songs already in the schedule, Preview or on screen keep working. If the chosen hymnal is off, numbers go to the first hymnal still on, the island says so, and that hymnal's row reads "Hymn numbers go here". A number or code said with a hymnal that's off gets a note saying where to turn it on.
+
+**Song titles.** Someone says "let's sing How Great Thou Art". Hark only looks for a title right after a singing cue like that, and checks it against song titles and first lines across every hymnal that's turned on. Title-like words on their own are never treated as a song.
 
 How sure Hark is decides what it's allowed to do:
 

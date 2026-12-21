@@ -15,6 +15,8 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve("/hymn
 
 import { island } from "@/engine/island"
 import { ManageHymnalsDialog } from "./manage-hymnals-dialog"
+import { useSettingsStore } from "@/stores/settings-store"
+import { useSongStore } from "@/stores/song-store"
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 
@@ -78,5 +80,118 @@ describe("hymnal import notice", () => {
     await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={() => {}} />))
     await settle()
     expect(lists()).toBe(2)
+  })
+})
+
+describe("turning hymnals off and on", () => {
+  let root: Root
+  const hymnal = (slug: string, name: string, builtin = true) => ({
+    slug,
+    name,
+    language: "en",
+    family: null,
+    builtin,
+    sortOrder: 0,
+    songCount: 3,
+  })
+  const HYMNALS = [
+    hymnal("sda", "SDA Hymnal"),
+    hymnal("popular", "Popular Hymns"),
+    hymnal("mine", "My Songs", false),
+  ]
+
+  beforeEach(async () => {
+    invoke.mockReset()
+    invoke.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "list_hymnals" ? HYMNALS : cmd.endsWith("_songs") ? [] : null),
+    )
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    island.reset()
+    useSettingsStore.setState({ hymnalsOff: [], numberHymnal: "sda" })
+    useSongStore.setState({ hymnals: [], selectedHymnal: null })
+    document.body.innerHTML = ""
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={() => {}} />))
+    await settle()
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+  })
+
+  const toggle = (name: string) =>
+    document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="Use ${name}"]`)!
+  const row = (name: string) => toggle(name).closest("[data-hymnal]")!
+  async function flip(name: string) {
+    await act(async () => toggle(name).click())
+    await settle()
+  }
+
+  it("gives every hymnal a switch, built-in and added alike, on to start with", () => {
+    for (const name of ["SDA Hymnal", "Popular Hymns", "My Songs"]) {
+      expect(toggle(name).getAttribute("aria-checked")).toBe("true")
+    }
+  })
+
+  it("turning a hymnal off keeps it in the list, dimmed, and tells Rust", async () => {
+    await flip("Popular Hymns")
+
+    expect(toggle("Popular Hymns").getAttribute("aria-checked")).toBe("false")
+    expect(row("Popular Hymns").textContent).toContain("Off")
+    expect(useSettingsStore.getState().hymnalsOff).toEqual(["popular"])
+    expect(invoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: ["popular"] })
+  })
+
+  it("turning one back on brings it back", async () => {
+    await flip("Popular Hymns")
+    await flip("Popular Hymns")
+
+    expect(toggle("Popular Hymns").getAttribute("aria-checked")).toBe("true")
+    expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+  })
+
+  it("shows which hymnal hymn numbers go to", () => {
+    expect(row("SDA Hymnal").textContent).toContain("Hymn numbers")
+    expect(row("Popular Hymns").textContent).not.toContain("Hymn numbers")
+  })
+
+  it("with the number hymnal off, says where numbers go now, and back again", async () => {
+    await flip("SDA Hymnal")
+    expect(island.get().notice).toMatchObject({ title: "Hymn numbers now go to Popular Hymns" })
+    expect(row("Popular Hymns").textContent).toContain("Hymn numbers")
+    expect(row("SDA Hymnal").textContent).not.toContain("Hymn numbers")
+
+    await flip("SDA Hymnal")
+    expect(island.get().notice).toMatchObject({ title: "Hymn numbers go to SDA Hymnal again" })
+  })
+
+  it("with every hymnal off, says Hark won't hear any", async () => {
+    await flip("SDA Hymnal")
+    await flip("Popular Hymns")
+    await flip("My Songs")
+    expect(island.get().notice).toMatchObject({ title: "Every hymnal is off" })
+  })
+
+  it("moves the song list off a hymnal that is turned off and searches again", async () => {
+    useSongStore.setState({ selectedHymnal: "popular" })
+    invoke.mockClear()
+    await flip("Popular Hymns")
+
+    expect(useSongStore.getState().selectedHymnal).toBe("sda")
+    expect(invoke).toHaveBeenCalledWith("list_songs", expect.objectContaining({ hymnal: "sda" }))
+  })
+
+  it("deleting a hymnal that is off forgets it was off", async () => {
+    await flip("My Songs")
+    const bin = row("My Songs").querySelector<HTMLButtonElement>('[title="Delete hymnal"]')!
+    await act(async () => bin.click())
+    const confirm = [...row("My Songs").querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("Confirm"),
+    )!
+    await act(async () => confirm.click())
+    await settle()
+
+    expect(invoke).toHaveBeenCalledWith("delete_hymnal", { slug: "mine" })
+    expect(useSettingsStore.getState().hymnalsOff).toEqual([])
   })
 })

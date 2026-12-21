@@ -54,9 +54,16 @@ pub struct HymnalMissing {
     pub number: Option<i64>,
     /// The code, as in "N31", when a code was said instead.
     pub code: Option<String>,
+    /// The hymnal is installed but turned off in Manage hymnals.
+    pub off: bool,
 }
 
 impl HymnalMissing {
+    /// Hymn `number` said in `hymnal`, which is missing or, with `off`, turned off.
+    fn said_in(hymnal: &str, number: i32, off: bool) -> Self {
+        Self { hymnal: hymnal.to_string(), number: Some(i64::from(number)), code: None, off }
+    }
+
     /// What was said in that hymnal: "46" or "N31".
     pub fn said(&self) -> String {
         self.code.clone().or_else(|| self.number.map(|n| n.to_string())).unwrap_or_default()
@@ -256,8 +263,12 @@ impl Default for SongCooldown {
 pub struct SessionSpotter {
     session: u64,
     spotter: hark_detection::SongSpotter,
-    /// The installed titles read for a session, kept across the reset that starts it.
-    titles: Option<(u64, std::sync::Arc<hark_detection::songs::TitleIndex>)>,
+    /// The installed titles read for a session, with the [`Self::switches`] they were read
+    /// under, kept across the reset that starts it.
+    titles: Option<(u64, u64, std::sync::Arc<hark_detection::songs::TitleIndex>)>,
+    /// How many times a hymnal was turned on or off. Titles read before the last one are
+    /// read again, so a running session stops hearing a hymnal turned off.
+    switches: u64,
 }
 
 impl SessionSpotter {
@@ -266,25 +277,50 @@ impl SessionSpotter {
             session: 0,
             spotter: hark_detection::SongSpotter::new(),
             titles: None,
+            switches: 0,
         }
     }
 
     /// Whether `session` still needs the installed titles read. They are read once a session,
-    /// so a hymnal added between services is heard in the next one.
+    /// so a hymnal added between services is heard in the next one, and again after a hymnal
+    /// is turned on or off.
     pub fn wants_titles(&self, session: u64) -> bool {
-        session >= self.session && self.titles.as_ref().map_or(true, |(read, _)| *read != session)
+        session >= self.session
+            && self
+                .titles
+                .as_ref()
+                .map_or(true, |(read, switches, _)| *read != session || *switches != self.switches)
     }
 
-    /// The installed titles for `session`, read by the caller with no lock held.
-    pub fn set_titles(&mut self, session: u64, titles: std::sync::Arc<hark_detection::songs::TitleIndex>) {
-        // A read for a session already over finished late, so it must not replace the new one.
-        if session < self.session {
+    /// The count to pass to [`Self::set_titles`], taken before the titles are read.
+    pub fn switches(&self) -> u64 {
+        self.switches
+    }
+
+    /// A hymnal was turned on or off, so the titles must be read again. The old ones are
+    /// heard until the new ones arrive. A title from an off hymnal still finds nothing,
+    /// since the search behind it leaves that hymnal out.
+    pub fn forget_titles(&mut self) {
+        self.switches += 1;
+    }
+
+    /// The installed titles for `session`, read by the caller with no lock held, after
+    /// [`Self::switches`] gave `switches`.
+    pub fn set_titles(
+        &mut self,
+        session: u64,
+        switches: u64,
+        titles: std::sync::Arc<hark_detection::songs::TitleIndex>,
+    ) {
+        // A read for a session already over finished late, so it must not replace the new
+        // one. Nor may a read from before a hymnal was turned on or off.
+        if session < self.session || switches != self.switches {
             return;
         }
         if session == self.session {
             self.spotter.set_titles(titles.clone());
         }
-        self.titles = Some((session, titles));
+        self.titles = Some((session, switches, titles));
     }
 
     /// Spot songs in a fragment heard in `session`.
@@ -301,10 +337,12 @@ impl SessionSpotter {
     ) -> Vec<hark_detection::SongQuery> {
         if session > self.session {
             let titles = self.titles.take();
+            let switches = self.switches;
             *self = Self::new();
             self.session = session;
-            if let Some((read, titles)) = titles.filter(|(read, _)| *read == session) {
-                self.set_titles(read, titles);
+            self.switches = switches;
+            if let Some((read, read_under, titles)) = titles.filter(|(read, _, _)| *read == session) {
+                self.set_titles(read, read_under, titles);
             }
         }
         if session != self.session {
@@ -353,6 +391,8 @@ enum NumberBook {
     Installed(String),
     /// A hymnal was named that Hark doesn't have. Its numbers mean nothing here.
     Missing(String),
+    /// A hymnal was named that is installed but turned off, by its name in Manage hymnals.
+    Off(String),
     /// The hymnals couldn't be listed, so no number can be placed safely.
     Unknown,
 }
@@ -374,10 +414,53 @@ fn number_book(
             return NumberBook::Unknown;
         }
     };
-    match hark_detection::book_for(named, number_hymnal, &installed) {
-        hark_detection::NamedBook::Installed(slug) => NumberBook::Installed(slug),
-        hark_detection::NamedBook::Missing(hymnal) => NumberBook::Missing(hymnal.name.into_owned()),
+    match book_on(db, named, number_hymnal, &installed) {
+        Ok(slug) => NumberBook::Installed(slug),
+        Err(lacking) if lacking.off => NumberBook::Off(lacking.hymnal),
+        Err(lacking) => NumberBook::Missing(lacking.hymnal),
     }
+}
+
+/// [`hark_detection::book_for`] among the hymnals that are on. `Err` names the hymnal
+/// that is missing, or the one that is installed but off, with `number` and `code` unset.
+fn book_on(
+    db: &hark_bible::BibleDb,
+    named: &hark_detection::HymnalName,
+    number_hymnal: &str,
+    installed: &[hark_bible::HymnalInfo],
+) -> Result<String, HymnalMissing> {
+    let on: Vec<hark_bible::HymnalInfo> =
+        installed.iter().filter(|h| !db.hymnal_is_off(&h.slug)).cloned().collect();
+    let hymnal = match hark_detection::book_for(named, number_hymnal, &on) {
+        hark_detection::NamedBook::Installed(slug) => return Ok(slug),
+        hark_detection::NamedBook::Missing(hymnal) => hymnal,
+    };
+    let lacking = |hymnal: String, off: bool| HymnalMissing { hymnal, number: None, code: None, off };
+    if on.len() == installed.len() {
+        return Err(lacking(hymnal.name.into_owned(), false));
+    }
+    // Asked again with every hymnal, the name may be one that is only turned off.
+    match hark_detection::book_for(named, number_hymnal, installed) {
+        hark_detection::NamedBook::Installed(slug) => {
+            let name = installed.iter().find(|h| h.slug == slug).map_or(slug.clone(), |h| h.name.clone());
+            Err(lacking(name, true))
+        }
+        hark_detection::NamedBook::Missing(_) => Err(lacking(hymnal.name.into_owned(), false)),
+    }
+}
+
+/// The hymnal plain numbers go to: the operator's if it is on, else the first one still on
+/// in its family (numbers match across a family), else the first one still on in the order
+/// Manage hymnals lists them. `None` when every hymnal is off.
+fn number_hymnal_on(db: &hark_bible::BibleDb, preferred: &str) -> Option<String> {
+    if !db.hymnal_is_off(preferred) {
+        return Some(preferred.to_string());
+    }
+    let installed = db.list_hymnals().ok()?;
+    let family = installed.iter().find(|h| h.slug == preferred).and_then(|h| h.family.clone());
+    let on: Vec<_> = installed.into_iter().filter(|h| !db.hymnal_is_off(&h.slug)).collect();
+    let sibling = family.and_then(|f| on.iter().find(|h| h.family.as_deref() == Some(f.as_str())));
+    sibling.or(on.first()).map(|h| h.slug.clone())
 }
 
 /// The song a code like "N31" names: the one in the Twi hymnal of the operator's family
@@ -398,14 +481,9 @@ fn code_song(
         return Ok(hits.into_iter().next());
     };
     if hits.is_empty() {
-        let book = hark_detection::code_hymnal();
-        return match hark_detection::book_for(book, number_hymnal, &installed) {
-            hark_detection::NamedBook::Installed(_) => Ok(None),
-            hark_detection::NamedBook::Missing(_) => Err(HymnalMissing {
-                hymnal: book.name.to_string(),
-                number: None,
-                code: Some(code.to_string()),
-            }),
+        return match book_on(db, hark_detection::code_hymnal(), number_hymnal, &installed) {
+            Ok(_) => Ok(None),
+            Err(lacking) => Err(HymnalMissing { code: Some(code.to_string()), ..lacking }),
         };
     }
     // The codes may sit in a hymnal of their own that came in the same pack.
@@ -477,6 +555,11 @@ pub fn resolve_queries(
     queries: &[hark_detection::SongQuery],
     cooldown: &mut SongCooldown,
 ) -> (Vec<SongDetectionResult>, Option<HymnalMissing>) {
+    // With every hymnal off, song detection finds nothing and says nothing.
+    let Some(number_hymnal) = number_hymnal_on(db, number_hymnal) else {
+        return (Vec::new(), None);
+    };
+    let number_hymnal = number_hymnal.as_str();
     let mut raw: Vec<SongDetectionResult> = Vec::new();
     let mut missing = None;
     let mut book = None;
@@ -488,11 +571,11 @@ pub fn resolve_queries(
                 let slug = match book.get_or_insert_with(|| number_book(db, number_hymnal, named)) {
                     NumberBook::Installed(slug) => slug.as_str(),
                     NumberBook::Missing(hymnal) => {
-                        missing = Some(HymnalMissing {
-                            hymnal: hymnal.clone(),
-                            number: Some(i64::from(*number)),
-                            code: None,
-                        });
+                        missing = Some(HymnalMissing::said_in(hymnal, *number, false));
+                        continue;
+                    }
+                    NumberBook::Off(hymnal) => {
+                        missing = Some(HymnalMissing::said_in(hymnal, *number, true));
                         continue;
                     }
                     NumberBook::Unknown => continue,
@@ -634,6 +717,26 @@ pub fn set_number_hymnal(
 ) -> Result<(), String> {
     let mut app_state = crate::state::lock_or_recover(&state);
     app_state.number_hymnal = slug;
+    Ok(())
+}
+
+/// Turn these hymnals off and every other one on. Song lists, searches and detection leave
+/// them out from now on, a running transcription included.
+#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
+#[tauri::command]
+pub fn set_hymnals_off(
+    state: tauri::State<'_, std::sync::Mutex<crate::state::AppState>>,
+    spotter: tauri::State<'_, std::sync::Mutex<SessionSpotter>>,
+    slugs: Vec<String>,
+) -> Result<(), String> {
+    let mut app_state = crate::state::lock_or_recover(&state);
+    // Under the state lock, so a database opening now gets the same set.
+    if let Some(db) = &app_state.bible_db {
+        db.set_hymnals_off(&slugs);
+    }
+    app_state.hymnals_off = slugs;
+    drop(app_state);
+    crate::state::lock_or_recover(&spotter).forget_titles();
     Ok(())
 }
 
@@ -1134,6 +1237,7 @@ mod tests {
                 hymnal: "SDA Hymnal (Twi)".to_string(),
                 number: None,
                 code: Some("N31".to_string()),
+                off: false,
             });
             let mut said = |sure| {
                 let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", sure), &mut cd);
@@ -1159,7 +1263,7 @@ mod tests {
             assert!(results.is_empty());
             assert_eq!(
                 missing,
-                Some(HymnalMissing { hymnal: "SDA Hymnal (Twi)".to_string(), number: Some(41), code: None })
+                Some(HymnalMissing::said_in("SDA Hymnal (Twi)", 41, false))
             );
             install_twi(&db, "pcg-twi", "Presbyterian Hymnal (Twi)", "pcg", &[song(41, "Pcg Twi", "pcg twi")]);
             // The only Twi hymnal there is.
@@ -1213,7 +1317,7 @@ mod tests {
             let index = std::sync::Arc::new(hark_detection::songs::TitleIndex::new(&titles));
             let mut spotter = SessionSpotter::new();
             assert!(spotter.wants_titles(3));
-            spotter.set_titles(3, index.clone());
+            spotter.set_titles(3, 0, index.clone());
             assert!(!spotter.wants_titles(3));
             let found = spotter.spot(3, "Lift your voices with Bringing in the Sheaves.");
             assert!(matches!(&found[..], [hark_detection::SongQuery::Title(t)] if t.cued && t.whole));
@@ -1227,11 +1331,168 @@ mod tests {
             let index = |title: &str| std::sync::Arc::new(hark_detection::songs::TitleIndex::new([title]));
             let mut spotter = SessionSpotter::new();
             spotter.spot(4, "Good morning.");
-            spotter.set_titles(4, index("Bringing in the Sheaves"));
-            spotter.set_titles(3, index("Rock of Ages"));
+            spotter.set_titles(4, 0, index("Bringing in the Sheaves"));
+            spotter.set_titles(3, 0, index("Rock of Ages"));
             assert!(!spotter.wants_titles(4));
             let found = spotter.spot(4, "Lift your voices with Bringing in the Sheaves.");
             assert!(matches!(&found[..], [hark_detection::SongQuery::Title(_)]), "{found:?}");
+        }
+
+        // ── hymnals turned off ──────────────────────────────────────────────
+
+        fn off(db: &BibleDb, slugs: &[&str]) {
+            db.set_hymnals_off(&slugs.iter().map(ToString::to_string).collect::<Vec<_>>());
+        }
+
+        const NOTHING: [&str; 0] = [];
+
+        fn slugs(results: &[SongDetectionResult]) -> Vec<&str> {
+            results.iter().map(|r| r.hymnal_slug.as_str()).collect()
+        }
+
+        fn title(text: &str) -> Vec<hark_detection::SongQuery> {
+            vec![hark_detection::SongQuery::Title(hark_detection::TitleCandidate {
+                text: text.into(),
+                cued: true,
+                snippet: String::new(),
+                whole: true,
+            })]
+        }
+
+        #[test]
+        fn with_the_number_hymnal_off_numbers_go_to_the_first_hymnal_still_on() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(1, "First One", "first one")]);
+            install(&db, "user-b", "Second Hymnal", &[song(1, "Second One", "second one")]);
+            off(&db, &["sda", "user-a"]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &number(1), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(slugs(&results), ["user-b"]);
+            // Turned back on, numbers go to it again.
+            off(&db, &[]);
+            let (results, _) = resolve_queries(&db, "sda", None, &number(2), &mut cd);
+            assert_eq!(results[0].hymnal_slug, "sda");
+            drop(db);
+        }
+
+        #[test]
+        fn with_the_number_hymnal_off_numbers_go_to_its_family_first() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(15, "First Fifteen", "first fifteen")]);
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(15, "Twi Fifteen", "twi fifteen")]);
+            off(&db, &["sda"]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &number(15), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(slugs(&results), ["sda-twi"]);
+            drop(db);
+        }
+
+        #[test]
+        fn with_every_hymnal_off_detection_finds_nothing_and_says_nothing() {
+            let (db, _b, _u) = make_db();
+            off(&db, &["sda"]);
+            let mut cd = SongCooldown::new();
+            for queries in [number(1), code("N31", true), title("Amazing Grace")] {
+                let (results, missing) = resolve_queries(&db, "sda", named("mhb"), &queries, &mut cd);
+                assert_eq!(slugs(&results), NOTHING);
+                assert_eq!(missing, None);
+            }
+            drop(db);
+        }
+
+        #[test]
+        fn a_number_said_with_a_hymnal_that_is_off_says_it_is_off() {
+            let (db, _b, _u) = make_db();
+            install(&db, "pcg", "Presbyterian Hymnal", &[song(1, "Nyame Ye", "Nyame ye ohene")]);
+            off(&db, &["pcg"]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", named("pcg"), &number(1), &mut cd);
+            assert_eq!(slugs(&results), NOTHING);
+            assert_eq!(missing, Some(HymnalMissing::said_in("Presbyterian Hymnal", 1, true)));
+            // A hymnal that isn't there at all is still missing, not off.
+            let (_, missing) = resolve_queries(&db, "sda", named("mhb"), &number(1), &mut cd);
+            assert_eq!(missing, Some(HymnalMissing::said_in("Methodist Hymn Book", 1, false)));
+            drop(db);
+        }
+
+        #[test]
+        fn a_twi_number_with_the_familys_twi_hymnal_off_says_it_is_off() {
+            let (db, _b, _u) = make_db();
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(41, "Sda Twi", "sda twi")]);
+            install_twi(&db, "pcg-twi", "Presbyterian Hymnal (Twi)", "pcg", &[song(41, "Pcg Twi", "pcg twi")]);
+            off(&db, &["sda-twi"]);
+            let mut cd = SongCooldown::new();
+            let twi = named("twi");
+            // The only Twi hymnal on is the one numbers go to.
+            let (results, missing) = resolve_queries(&db, "sda", twi, &number(41), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(results[0].hymnal_slug, "pcg-twi");
+            off(&db, &["sda-twi", "pcg-twi"]);
+            let (results, missing) = resolve_queries(&db, "sda", twi, &number(41), &mut cd);
+            assert_eq!(slugs(&results), NOTHING);
+            assert_eq!(missing, Some(HymnalMissing::said_in("SDA Hymnal (Twi)", 41, true)));
+            drop(db);
+        }
+
+        #[test]
+        fn a_code_from_a_hymnal_that_is_off_says_it_is_off() {
+            let (db, _b, _u) = make_db();
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[coded("N31 \u{b7} Thirty One")]);
+            off(&db, &["sda-twi"]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &code("N31", true), &mut cd);
+            assert_eq!(slugs(&results), NOTHING);
+            assert_eq!(
+                missing,
+                Some(HymnalMissing {
+                    hymnal: "SDA Hymnal (Twi)".to_string(),
+                    number: None,
+                    code: Some("N31".to_string()),
+                    off: true,
+                })
+            );
+            drop(db);
+        }
+
+        #[test]
+        fn a_title_from_a_hymnal_that_is_off_is_not_heard() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(1, "Bringing in the Sheaves", "Sowing in the morning")]);
+            let mut cd = SongCooldown::new();
+            let (results, _) = resolve_queries(&db, "sda", None, &title("Bringing in the Sheaves"), &mut cd);
+            assert_eq!(results.len(), 1);
+            off(&db, &["user-a"]);
+            let (results, _) = resolve_queries(&db, "sda", None, &title("Bringing in the Sheaves"), &mut cd);
+            assert_eq!(slugs(&results), NOTHING);
+            assert!(!db.song_titles().unwrap().iter().any(|t| t == "Bringing in the Sheaves"));
+            drop(db);
+        }
+
+        /// A hymnal turned on or off mid-session has the titles read again, and a read that
+        /// started before the switch is dropped.
+        #[test]
+        fn a_running_session_reads_the_titles_again_after_a_switch() {
+            let index = |title: &str| std::sync::Arc::new(hark_detection::songs::TitleIndex::new([title]));
+            let mut spotter = SessionSpotter::new();
+            spotter.spot(4, "Good morning.");
+            spotter.set_titles(4, spotter.switches(), index("Bringing in the Sheaves"));
+            assert!(!spotter.wants_titles(4));
+            let before = spotter.switches();
+            spotter.forget_titles();
+            assert!(spotter.wants_titles(4));
+            // Read before the switch: dropped, still wanted.
+            spotter.set_titles(4, before, index("Rock of Ages"));
+            assert!(spotter.wants_titles(4));
+            spotter.set_titles(4, spotter.switches(), index("Rock of Ages"));
+            assert!(!spotter.wants_titles(4));
+            let found = spotter.spot(4, "Lift your voices with Rock of Ages.");
+            assert!(matches!(&found[..], [hark_detection::SongQuery::Title(_)]), "{found:?}");
+            // A switch survives the reset that starts the next session.
+            spotter.forget_titles();
+            spotter.spot(5, "Good morning.");
+            assert_eq!(spotter.switches(), before + 2);
         }
 
         /// A hymnal the operator added themselves has a `user-` slug, so it is found by its name.
@@ -1256,7 +1517,7 @@ mod tests {
             assert!(results.is_empty(), "no hymn from another hymnal");
             assert_eq!(
                 missing,
-                Some(HymnalMissing { hymnal: "Methodist Hymn Book".to_string(), number: Some(1), code: None })
+                Some(HymnalMissing::said_in("Methodist Hymn Book", 1, false))
             );
         }
 
@@ -1268,7 +1529,7 @@ mod tests {
             let mut cd = SongCooldown::new();
             let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
             assert!(results.is_empty(), "never SDA hymn 1");
-            assert_eq!(missing, Some(HymnalMissing { hymnal: "Ga hymn book".to_string(), number: Some(1), code: None }));
+            assert_eq!(missing, Some(HymnalMissing::said_in("Ga hymn book", 1, false)));
             install(&db, "user-55", "Ga Hymnal", &[song(1, "Ga One", "ga one")]);
             let (results, missing) = resolve_queries(&db, "sda", ga.as_ref(), &number(1), &mut cd);
             assert_eq!(missing, None);
