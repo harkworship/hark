@@ -196,7 +196,7 @@ impl SentQuotes {
     pub fn drop_repeats(&self, merged: &mut Vec<MergedDetection>, now: Instant) {
         merged.retain(|m| {
             m.auto_queued
-                || self.surest(key(&m.detection.verse_ref), now).is_none_or(|sent| m.detection.confidence > sent)
+                || self.surest(verse_key(&m.detection.verse_ref), now).is_none_or(|sent| m.detection.confidence > sent)
         });
     }
 
@@ -215,7 +215,8 @@ impl SentQuotes {
     }
 }
 
-fn key(r: &VerseRef) -> VerseKey {
+/// The verse a reference starts at.
+pub fn verse_key(r: &VerseRef) -> VerseKey {
     (r.book_number, r.chapter, r.verse_start)
 }
 
