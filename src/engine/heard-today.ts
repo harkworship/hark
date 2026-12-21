@@ -3,7 +3,9 @@ import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { screenTicket } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { scheduleActions } from "@/stores/schedule-store"
+import { fetchChapter } from "@/lib/chapters"
+import { formatPassageReference } from "@/lib/reference-parser"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { keyOf as songKey, useSongDetectionStore } from "@/stores/song-detection-store"
 import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 import { SETTLE_MS } from "./island"
@@ -40,6 +42,40 @@ export function heardEntries(
   return entries.sort((a, b) => b.at - a.at)
 }
 
+/** Every verse a hit names: its range, or the one verse. */
+export function spanOf(d: Pick<DetectionResult, "verse" | "verse_end">): number[] {
+  const end = Math.max(d.verse, d.verse_end ?? d.verse)
+  return Array.from({ length: end - d.verse + 1 }, (_, i) => d.verse + i)
+}
+
+/**
+ * The verses hits of one chapter name, in the Bible picked now, from one
+ * chapter load. A range past the end of the chapter stops at its last verse.
+ * Empty when the chapter cannot be loaded or holds none of them.
+ */
+export async function heardVerses(hits: DetectionResult[]): Promise<Verse[]> {
+  const [first] = hits
+  if (!first) return []
+  const wanted = new Set(hits.flatMap(spanOf))
+  try {
+    const chapter = await fetchChapter(
+      useBibleStore.getState().activeTranslationId,
+      first.book_number,
+      first.chapter,
+    )
+    return chapter.filter((v) => wanted.has(v.verse) && v.text.trim())
+  } catch {
+    return []
+  }
+}
+
+/** A heard chapter reads as the chapter, verses as their passage. */
+export function heardTitle(verses: Verse[], chapterOnly: boolean): string {
+  const [first] = verses
+  if (!first) return ""
+  return chapterOnly ? `${first.book_name} ${first.chapter}` : formatPassageReference(verses)
+}
+
 /** When Try it last heard something. Rows heard by then are practice. */
 let practiceUntil = 0
 
@@ -60,32 +96,80 @@ export function currentHeardEntries(): HeardEntry[] {
 }
 
 /**
- * Put a heard verse on screen, leaving Preview as it is. A detection's
- * `verse_text` can be empty or partial, often on direct hits, so the full
- * verse is loaded first. When it cannot be, nothing goes on screen and the
- * island says so: a verse number with missing words is worse than no change.
+ * Put a heard verse, passage or chapter on screen, leaving Preview as it is.
+ * A chapter shows its first verse. A detection's `verse_text` can be empty or
+ * partial, often on direct hits, so the full words are loaded first. When
+ * they cannot be, nothing goes on screen and the island says so: a verse
+ * number with missing words is worse than no change.
  */
 export async function showHeardVerse(detection: DetectionResult): Promise<void> {
   const still = screenTicket()
-  const translationId = useBibleStore.getState().activeTranslationId
-  let verse: Verse | null = null
-  try {
-    verse = await invoke<Verse | null>("get_verse", {
-      translationId,
-      bookNumber: detection.book_number,
-      chapter: detection.chapter,
-      verse: detection.verse,
-    })
-  } catch {
-    verse = null
-  }
+  const verses = await loadHeard(detection)
   if (!still()) return
-  if (verse?.text) bibleActions.showVerse(verse)
+  if (verses.length > 0)
+    bibleActions.showVerses(verses, heardTitle(verses, detection.is_chapter_only))
   else
     notify.warn(`Couldn't load ${detection.verse_ref}`, {
       id: "heard-load",
       detail: "Nothing changed on screen. Find it in the Bible search instead.",
     })
+}
+
+/** The words a heard row names in the Bible picked now: its range, or its one verse. */
+export async function loadHeard(detection: DetectionResult): Promise<Verse[]> {
+  if (spanOf(detection).length > 1 && !detection.is_chapter_only) {
+    const verses = await heardVerses([detection])
+    if (verses.length > 0) return verses
+  }
+  try {
+    const verse = await invoke<Verse | null>("get_verse", {
+      translationId: useBibleStore.getState().activeTranslationId,
+      bookNumber: detection.book_number,
+      chapter: detection.chapter,
+      verse: detection.verse,
+    })
+    return verse?.text ? [verse] : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Add a heard verse, passage or chapter to the schedule as one item, with its
+ * words loaded. A chapter adds its first verse, ready to be refined by the
+ * verse heard next. When the words cannot be loaded the island says so.
+ */
+export async function addHeardVerse(detection: DetectionResult): Promise<void> {
+  const verses = await loadHeard(detection)
+  if (verses.length === 0) {
+    notify.warn(`Couldn't load ${detection.verse_ref}`, {
+      id: "heard-load",
+      detail: "Nothing was added. Find it in the Bible search instead.",
+    })
+    return
+  }
+  useScheduleStore.getState().addScripture(verses, heardTitle(verses, detection.is_chapter_only), {
+    source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
+    confidence: detection.confidence,
+    isChapterOnly: detection.is_chapter_only,
+  })
+}
+
+/**
+ * Whether the frame on Program shows what a heard row names: the verse, a
+ * page of the passage, or a verse of the chapter. `reference` is the frame's,
+ * without its translation.
+ */
+export function heardShows(
+  d: DetectionResult,
+  reference: string,
+  verses: readonly number[],
+): boolean {
+  if (reference === d.verse_ref) return true
+  if (!reference.startsWith(`${d.book_name} ${d.chapter}:`)) return false
+  if (d.is_chapter_only) return true
+  const end = d.verse_end ?? d.verse
+  return end > d.verse && verses.length > 0 && verses.every((v) => v >= d.verse && v <= end)
 }
 
 /**

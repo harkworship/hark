@@ -3,12 +3,17 @@ import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
-import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import {
+  followLivePassage,
+  programShows,
+  scheduleActions,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
-import { markPracticeHeard } from "./heard-today"
+import { heardTitle, heardVerses, markPracticeHeard, spanOf } from "./heard-today"
 import { island } from "./island"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
@@ -60,9 +65,12 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> 
   }
 }
 
-/** A direct hit on a real verse: the only kind of detection that is offered to show. */
+/**
+ * A direct hit on a real verse, passage or chapter: the only kind of
+ * detection that is offered to show.
+ */
 function isStageable(d: DetectionResult): boolean {
-  return d.source === "direct" && !d.is_chapter_only && d.book_number > 0
+  return d.source === "direct" && d.book_number > 0
 }
 
 /**
@@ -117,25 +125,25 @@ function onAir() {
 }
 
 /**
- * The slide on Program already shows this verse in this translation, so
- * offering it again would be noise. A passage spans several slides, so a verse
- * on a later slide of the live passage is still offered, and so is the same
- * verse in another translation.
+ * The room can already see what a card would offer, so offering it would be
+ * noise. One verse counts only on the slide on Program: a passage spans
+ * several slides, so a verse on a later slide of it is still offered. Verses
+ * of a passage count anywhere in the passage on air, and a chapter counts
+ * when a passage from it is on air. Another translation is always offered.
  */
-function verseOnAir(d: Verse): boolean {
+function onAirAlready(verses: Verse[], chapterOnly: boolean): boolean {
   const live = onAir()
+  if (live?.kind !== "scripture") return false
+  const same = (a: Verse, b: Verse) =>
+    a.translation_id === b.translation_id &&
+    a.book_number === b.book_number &&
+    a.chapter === b.chapter &&
+    (chapterOnly || a.verse === b.verse)
+  if (chapterOnly) return live.verses.some((v) => verses.some((d) => same(v, d)))
+  if (!verses.every((d) => live.verses.some((v) => same(v, d)))) return false
+  if (verses.length > 1) return true
   const slide = useBroadcastStore.getState().program
-  return (
-    live?.kind === "scripture" &&
-    live.verses.some(
-      (v) =>
-        v.translation_id === d.translation_id &&
-        v.book_number === d.book_number &&
-        v.chapter === d.chapter &&
-        v.verse === d.verse,
-    ) &&
-    !!slide?.segments.some((s) => s.verseNumber === d.verse)
-  )
+  return !!slide?.segments.some((s) => s.verseNumber === verses[0]?.verse)
 }
 
 function songOnAir(d: SongDetectionResult): boolean {
@@ -149,86 +157,166 @@ function translationTag(translationId: number): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === translationId)?.abbreviation
 }
 
-/** Offer a verse on the heard card, unless Program already shows it. */
-function offerVerse(verse: Verse, title: string, seq: number, maybe: boolean): void {
-  if (verseOnAir(verse)) return
+/** What a batch heard in one chapter, offered on one card. */
+interface Heard {
+  verses: Verse[]
+  title: string
+  chapterOnly: boolean
+  confidence: number
+  /** The backend marked a hit of it auto-queueable. */
+  autoQueued: boolean
+}
+
+/** The heard card's key: the verses it offers, or the chapter. */
+function heardKey({ verses, chapterOnly }: Heard): string {
+  const [first] = verses
+  const where = `${first?.book_number}:${first?.chapter}`
+  return chapterOnly ? `chapter:${where}` : `verse:${where}:${verses.map((v) => v.verse).join(",")}`
+}
+
+/** Offer what was heard on the heard card, unless the room already sees it. */
+function offerHeard(heard: Heard, seq: number, maybe: boolean): void {
+  const { verses, title, chapterOnly } = heard
+  if (!verses[0] || onAirAlready(verses, chapterOnly)) return
   island.hear({
-    key: `verse:${verse.book_number}:${verse.chapter}:${verse.verse}`,
+    key: heardKey(heard),
     seq,
     kind: "verse",
     title,
-    tag: translationTag(verse.translation_id),
-    text: verse.text,
+    tag: translationTag(verses[0].translation_id),
+    text: verses[0].text,
     maybe,
-    preview: () => bibleActions.selectVerse(verse, "ai-direct"),
-    show: () => bibleActions.showVerse(verse),
+    preview: () => bibleActions.selectVerses(verses, title, "ai-direct"),
+    show: () => bibleActions.showVerses(verses, title),
   })
 }
 
 /**
- * Handle a detection batch. The top direct hit goes to the island's heard
- * card, where the operator previews or shows it, unless hands-off mode takes
- * it live. Sure hits are added to the schedule when Settings allows it.
+ * Direct hits grouped by chapter, in the order said, so verses of one chapter
+ * heard together make one passage. A chapter named beside a verse of it adds
+ * nothing, so it is dropped.
+ */
+function byChapter(hits: DetectionResult[]): DetectionResult[][] {
+  const groups = new Map<string, DetectionResult[]>()
+  for (const d of hits) {
+    const key = `${d.book_number}:${d.chapter}`
+    groups.set(key, [...(groups.get(key) ?? []), d])
+  }
+  return [...groups.values()].map((group) => {
+    const verses = group.filter((d) => !d.is_chapter_only)
+    return verses.length > 0 ? verses : group.slice(0, 1)
+  })
+}
+
+/**
+ * Load the words of hits in one chapter. A passage loads its chapter once.
+ * One verse, a chapter's first verse, or a passage whose chapter would not
+ * load, falls back to the verse lookup, so a hit is never lost to it.
+ */
+async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
+  const [first] = group
+  if (!first) return null
+  const chapterOnly = first.is_chapter_only
+  let verses: Verse[] = []
+  if (!chapterOnly && (group.length > 1 || spanOf(first).length > 1)) {
+    verses = await heardVerses(group)
+  }
+  if (verses.length === 0) {
+    const looked = await Promise.all(group.map(resolveDetectionVerse))
+    verses = looked.filter((v): v is Verse => v !== null)
+  }
+  if (verses.length === 0) return null
+  const one = group.length === 1 && verses.length === 1 && !first.verse_end
+  return {
+    verses,
+    title: one && !chapterOnly ? first.verse_ref : heardTitle(verses, chapterOnly),
+    chapterOnly,
+    confidence: Math.min(...group.map((d) => d.confidence)),
+    autoQueued: group.some((d) => d.auto_queued),
+  }
+}
+
+/**
+ * Handle a detection batch. Direct hits go to the island's heard card, one
+ * card for each chapter heard, where the operator previews or shows them,
+ * unless hands-off mode takes a sure verse or passage live. A chapter alone
+ * only says where to look, so it always waits on its card. Sure hits are
+ * added to the schedule when Settings allows it.
  */
 export async function handleDetections(detections: DetectionResult[]): Promise<void> {
   // Practice stays in setup and Heard today. It never opens a heard card, which
   // could outlive setup with a Show that reaches the room, nor changes the
   // saved Schedule, even when Skip or Open Hark comes before it lands.
   if (practicing()) return
-  const batch = detections.some(isStageable) ? ++heard : heard
+  const direct = detections.filter(isStageable)
+  const batch = direct.length > 0 ? ++heard : heard
   const session = transcription.session()
-  const looked = await Promise.all(
-    detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
-  )
-  const resolved = looked.flatMap(({ d, verse }) => (verse ? [{ d, verse }] : []))
+  const [passages, others] = await Promise.all([
+    Promise.all(byChapter(direct).map(loadHeard)),
+    Promise.all(
+      detections
+        .filter((d) => !isStageable(d))
+        .map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
+    ),
+  ])
+  const heardNow = passages.filter((p): p is Heard => p !== null)
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard
 
-  const direct = resolved.find(({ d }) => isStageable(d))
-  if (direct) {
-    const { d, verse } = direct
-    const sure = isSure(d.auto_queued, d.confidence)
-    if (newest && autoTakes(sure)) {
-      bibleActions.showVerse(verse)
+  for (const passage of heardNow) {
+    const sure = isSure(passage.autoQueued, passage.confidence)
+    if (newest && !passage.chapterOnly && autoTakes(sure)) {
+      bibleActions.showVerses(passage.verses, passage.title)
     } else {
-      offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
+      offerHeard(passage, batch, isMaybe(passage.confidence))
     }
   }
 
   // Add sure detections to the schedule, with their resolved text.
   if (!addsToSchedule()) return
-  for (const { d, verse } of resolved) {
+  for (const passage of heardNow) {
+    const { verses, title, chapterOnly, confidence } = passage
     const schedule = useScheduleStore.getState()
-    if (
-      !d.is_chapter_only &&
-      d.source === "direct" &&
-      schedule.updateEarlyRef(d.book_number, d.chapter, d.verse, d.verse_ref, verse)
-    ) {
-      continue
-    }
-    if (!isSure(d.auto_queued, d.confidence)) continue
-
-    // Chapter-only: match by book+chapter (any verse) to avoid re-adding
-    // "Mark 1:1" when "Mark 1:2" already exists from a refinement cycle.
-    const dupIdx = d.is_chapter_only
+    // A chapter added earlier takes the verses heard next in its place.
+    if (!chapterOnly && schedule.updateEarlyRef(verses, title)) continue
+    if (!isSure(passage.autoQueued, confidence)) continue
+    const { book_number: book, chapter } = verses[0]!
+    // A chapter matches any item from it, so "Mark 1" is not added again
+    // when "Mark 1:2" is already there from a refinement cycle.
+    const dupIdx = chapterOnly
       ? schedule.items.findIndex(
           (i) =>
             i.kind === "scripture" &&
-            i.verses[0]?.book_number === d.book_number &&
-            i.verses[0]?.chapter === d.chapter,
+            i.verses[0]?.book_number === book &&
+            i.verses[0]?.chapter === chapter,
         )
-      : schedule.findDuplicateScripture(d.book_number, d.chapter, d.verse)
+      : schedule.findDuplicateScripture(book, chapter, ...verses.map((v) => v.verse))
     if (dupIdx !== -1) {
       const existing = schedule.items[dupIdx]
       schedule.flashItem(existing.id)
-      if (newest && !d.is_chapter_only) schedule.setActiveItem(existing.id)
+      if (newest && !chapterOnly) schedule.setActiveItem(existing.id)
+      continue
+    }
+    schedule.addScripture(verses, title, {
+      source: "ai-direct",
+      confidence,
+      isChapterOnly: chapterOnly,
+    })
+  }
+  for (const { d, verse } of others) {
+    if (!verse || !isSure(d.auto_queued, d.confidence)) continue
+    const schedule = useScheduleStore.getState()
+    const dupIdx = schedule.findDuplicateScripture(d.book_number, d.chapter, d.verse)
+    if (dupIdx !== -1) {
+      const existing = schedule.items[dupIdx]
+      schedule.flashItem(existing.id)
+      if (newest) schedule.setActiveItem(existing.id)
       continue
     }
     schedule.addScripture([verse], d.verse_ref, {
       source: d.source === "direct" ? "ai-direct" : "ai-semantic",
       confidence: d.confidence,
-      isChapterOnly: d.is_chapter_only,
     })
   }
 }
@@ -389,8 +477,16 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
+  // Inside the passage on screen: the operator can page to it, so no card.
+  // Hands-off mode steps the passage to it instead of replacing it.
+  if (followLivePassage(verse, handsOff())) return
   if (!handsOff()) {
-    offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
+    const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
+    offerHeard(
+      { verses: [verse], title, chapterOnly: false, confidence: 1, autoQueued: true },
+      seq,
+      false,
+    )
     return
   }
   if (autoTakes(true)) {

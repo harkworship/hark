@@ -9,7 +9,16 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { heardEntries, markPracticeHeard, showTopHeard } from "./heard-today"
+import { forgetChapters } from "@/lib/chapters"
+import { useScheduleStore } from "@/stores/schedule-store"
+import {
+  addHeardVerse,
+  heardEntries,
+  heardShows,
+  markPracticeHeard,
+  showHeardVerse,
+  showTopHeard,
+} from "./heard-today"
 import { SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
@@ -288,5 +297,89 @@ describe("showTopHeard after Try it", () => {
     expect(showTopHeard()).toBe(true)
     await flush()
     expect(showVerse).toHaveBeenCalledWith(FULL)
+  })
+})
+
+describe("heard passages and chapters in Heard today", () => {
+  const romans = (n: number): Verse => ({
+    ...FULL,
+    id: n,
+    book_number: 45,
+    book_name: "Romans",
+    chapter: 8,
+    verse: n,
+    text: `Romans 8:${n} words`,
+  })
+  const ROMANS_8 = Array.from({ length: 39 }, (_, i) => romans(i + 1))
+  const heard = (extra: Partial<DetectionResult>): DetectionResult => ({
+    ...verse("Romans 8:1–11"),
+    book_name: "Romans",
+    book_number: 45,
+    chapter: 8,
+    verse: 1,
+    verse_end: 11,
+    ...extra,
+  })
+
+  beforeEach(() => {
+    forgetChapters()
+    invoke.mockReset()
+    invoke.mockImplementation((cmd, args) => {
+      if (cmd === "get_chapter") return Promise.resolve(ROMANS_8)
+      if (cmd === "get_verse") return Promise.resolve(romans((args as { verse: number }).verse))
+      return Promise.resolve(undefined)
+    })
+    useScheduleStore.setState({ items: [] })
+  })
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it("shows a heard passage whole, loaded in one call", async () => {
+    const show = vi.spyOn(scheduleActions, "showPassage").mockImplementation(() => {})
+    await showHeardVerse(heard({}))
+    expect(show).toHaveBeenCalledWith(ROMANS_8.slice(0, 11), "Romans 8:1–11")
+    expect(invoke.mock.calls.map(([cmd]) => cmd)).toEqual(["get_chapter"])
+  })
+
+  it("shows a heard chapter from its first verse", async () => {
+    const show = vi.spyOn(bibleActions, "showVerse").mockImplementation(() => {})
+    await showHeardVerse(
+      heard({ verse_ref: "Romans 8", verse_end: undefined, is_chapter_only: true }),
+    )
+    expect(show).toHaveBeenCalledWith(romans(1))
+  })
+
+  it("adds a heard passage to the schedule as one item, and a chapter as the chapter", async () => {
+    await addHeardVerse(heard({}))
+    await addHeardVerse(
+      heard({ verse_ref: "Romans 8", verse_end: undefined, is_chapter_only: true }),
+    )
+    const items = useScheduleStore.getState().items
+    expect(
+      items.map((i) => i.kind === "scripture" && [i.reference, i.verses.length, !!i.isChapterOnly]),
+    ).toEqual([
+      ["Romans 8:1–11", 11, false],
+      ["Romans 8", 1, true],
+    ])
+  })
+
+  it("says so and adds nothing when the words can't be loaded", async () => {
+    invoke.mockImplementation(() => Promise.reject(new Error("db closed")))
+    const warn = vi.spyOn(notify, "warn").mockImplementation(() => {})
+    await addHeardVerse(heard({}))
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(warn).toHaveBeenCalledWith("Couldn't load Romans 8:1–11", expect.anything())
+  })
+
+  it("knows a page of a heard passage, or a verse of a heard chapter, is on screen", () => {
+    const passage = heard({})
+    expect(heardShows(passage, "Romans 8:1–4", [1, 2, 3, 4])).toBe(true)
+    expect(heardShows(passage, "Romans 8:9–12", [9, 10, 11, 12])).toBe(false)
+    expect(heardShows(passage, "Romans 9:1–4", [1, 2, 3, 4])).toBe(false)
+    const chapter = heard({ verse_ref: "Romans 8", verse_end: undefined, is_chapter_only: true })
+    expect(heardShows(chapter, "Romans 8:28", [28])).toBe(true)
+    const one = heard({ verse_ref: "Romans 8:1", verse_end: undefined })
+    expect(heardShows(one, "Romans 8:1", [1])).toBe(true)
+    expect(heardShows(one, "Romans 8:1–4", [1, 2, 3, 4])).toBe(false)
   })
 })

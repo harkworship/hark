@@ -17,7 +17,9 @@ import {
 } from "@/stores"
 import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
+  addHeardVerse,
   heardEntries,
+  heardShows,
   resolveHeardSong,
   showHeardSong,
   showHeardVerse,
@@ -51,6 +53,13 @@ function programKey(program: VerseRenderData | null): string | null {
   return `v:${bareRef(program.reference)}`
 }
 
+/** Whether Program shows a heard verse row: the verse, a page of its passage or its chapter. */
+function verseOnAir(d: DetectionResult, program: VerseRenderData | null): boolean {
+  if (!program || program.song) return false
+  const verses = program.segments.map((s) => s.verseNumber).filter((n) => n != null)
+  return heardShows(d, bareRef(program.reference), verses)
+}
+
 function songMatches(d: SongDetectionResult, key: string | null): boolean {
   if (!key?.startsWith("s:")) return false
   const [title, number] = key.slice(2).split("|")
@@ -65,9 +74,8 @@ useBroadcastStore.subscribe((s, prev) => {
   const key = programKey(s.program)
   if (!key) return
   if (key.startsWith("v:")) {
-    const ref = key.slice(2)
     const verses = useDetectionStore.getState()
-    if (verses.detections.some((d) => d.verse_ref === ref)) verses.markShown(ref)
+    for (const d of verses.detections) if (verseOnAir(d, s.program)) verses.markShown(d.verse_ref)
     return
   }
   const songs = useSongDetectionStore.getState()
@@ -202,30 +210,8 @@ function useTranslationAbbr(translationId: number): string {
 function DetectionRow({ detection, newest }: { detection: DetectionResult; newest: boolean }) {
   const heardAt = useDetectionStore((s) => s.heardAt[detection.verse_ref])
   const shown = useDetectionStore((s) => s.shownAt[detection.verse_ref] !== undefined)
-  const onAir = useBroadcastStore((s) => programKey(s.program) === `v:${detection.verse_ref}`)
+  const onAir = useBroadcastStore((s) => verseOnAir(detection, s.program))
   const translation = useTranslationAbbr(detection.translation_id)
-
-  const handleSchedule = () => {
-    useScheduleStore.getState().addScripture(
-      [
-        {
-          id: 0,
-          translation_id: detection.translation_id,
-          book_number: detection.book_number,
-          book_name: detection.book_name,
-          book_abbreviation: "",
-          chapter: detection.chapter,
-          verse: detection.verse,
-          text: detection.verse_text,
-        },
-      ],
-      detection.verse_ref,
-      {
-        source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
-        confidence: detection.confidence,
-      },
-    )
-  }
 
   return (
     <HeardRow
@@ -237,7 +223,7 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       state={onAir ? "on-air" : shown ? "shown" : "show"}
       how={howHeard(detection.source, detection.confidence)}
       onShow={() => void showHeardVerse(detection)}
-      onSchedule={handleSchedule}
+      onSchedule={() => void addHeardVerse(detection)}
       onRemove={() => detectionActions.removeDetection(detection.verse_ref)}
     />
   )
