@@ -100,7 +100,7 @@
       "name": "chapter number does not arm an ordinal",
       "category": "negative/ordinal-trap",
       "fragments": ["Genesis 2", "Timothy 4 12"],
-      "expect": []
+      "expect": [{ "after_fragment": 1, "ref": "Genesis 2", "auto": true }]
     },
     {
       "name": "counting does not arm an ordinal",
