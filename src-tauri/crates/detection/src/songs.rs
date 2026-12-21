@@ -394,6 +394,9 @@ pub struct SongSpotter {
     releasable: bool,
     /// The hymnal named with the numbers the last call gave, as in "MHB 432".
     named: Option<HymnalName>,
+    /// When the last fragment called the room to worship ("Let's all stand."), so a title
+    /// said alone in the next one may be in sentence case.
+    led_in: Option<Instant>,
 }
 
 impl SongSpotter {
@@ -406,6 +409,7 @@ impl SongSpotter {
             correcting_at: None,
             releasable: false,
             named: None,
+            led_in: None,
         }
     }
 
@@ -445,6 +449,13 @@ impl SongSpotter {
         self.carry.advance(&text, now);
         let found = self.spot_again(&text, now);
         self.named = self.hymnal_for(&found, &text);
+        // A lead-in lasts one fragment. A pause word between keeps it.
+        let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
+        if leads_in(&text) {
+            self.led_in = Some(now);
+        } else if !filler {
+            self.led_in = None;
+        }
         found
     }
 
@@ -968,7 +979,10 @@ impl SongSpotter {
                 number.map_or(Vec::new(), |number| vec![card(number, text)])
             }
             None if holding => Vec::new(),
-            None => cueless_title(text).into_iter().collect(),
+            None => {
+                let led = self.led_in.is_some_and(|at| now.duration_since(at) < HOLD_LATE);
+                cueless_title(text, led).into_iter().collect()
+            }
         };
         found.into_iter().map(|query| if late { into_card(query) } else { query }).collect()
     }
@@ -1880,8 +1894,7 @@ fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     // Ends its clause, or only says when or who: "357, please" or "108 this morning".
     let rest = &tokens[end..];
     let ends = match rest.first().map(|token| token.kind) {
-        None | Some(Kind::Stop) => true,
-        Some(Kind::Comma) => true,
+        None | Some(Kind::Stop | Kind::Comma) => true,
         _ => {
             let words: Vec<_> = rest
                 .iter()
@@ -2705,6 +2718,17 @@ fn read_title(text: &str, pending: bool, capital: bool) -> Option<String> {
             words.truncate(words.len() - 2);
         }
     }
+    // "Amazing Grace with me" asks the room to join, where "Abide with me" and "Jesus Walk
+    // With Me" keep theirs: only a lowercase "with" after a title in title case goes.
+    if let [ref head @ .., "with", whom] = words[..] {
+        let capitals = head.iter().filter(|word| word.starts_with(char::is_uppercase)).count();
+        if capitals >= 2
+            && head.iter().all(|word| capital_or_short(word))
+            && matches!(whom, "me" | "us" | "everyone" | "everybody")
+        {
+            words.truncate(words.len() - 2);
+        }
+    }
     // "the second and third stanzas" is talk about the song, not a title.
     if words.iter().any(|word| song_part(word)) {
         return None;
@@ -2962,8 +2986,8 @@ const SERVICE_SLOTS: &[&str] = &["before", "after", "for", "during"];
 /// Well is our next song") or a singer or a place in the service before it ("Children's choir,
 /// Jesus Loves Me") makes it a call. A fragment that is all one title ("Be Thou My Vision.") is
 /// only a guess: the app takes it when it is a title or first line word for word.
-fn cueless_title(text: &str) -> Option<SongQuery> {
-    let title = title_shape(text)?;
+fn cueless_title(text: &str, led: bool) -> Option<SongQuery> {
+    let title = title_shape(text, led)?;
     // "Wait upon the Lord." and "Instead, Hosanna." put a call off or swap it, read elsewhere.
     // "Will Your Anchor Hold." only ends on a wait word. Checked last: most talk never gets here.
     let tokens = tokenize(text);
@@ -2976,7 +3000,58 @@ fn cueless_title(text: &str) -> Option<SongQuery> {
     }
 }
 
-fn title_shape(text: &str) -> Option<SongQuery> {
+/// Whether `text` calls the room to worship and nothing else, as in "Let's all stand.",
+/// "Clap your hands, church." or "Everybody.", so a title may come next on its own.
+fn leads_in(text: &str) -> bool {
+    const TOGETHER: &[&str] = &["all", "together", "now", "come", "on", "let's", "let’s", "let", "us", "please", "again", "and"];
+    const POSTURE: &[&str] = &[
+        "stand", "rise", "clap", "lift", "raise", "kneel", "bow", "sing", "join", "dance", "wave",
+    ];
+    // "Let us stand for the reading of God's word" leads to scripture, "bow for prayer" to a prayer.
+    const NOT_SONG: &[&str] =
+        &["read", "reading", "word", "scripture", "bible", "gospel", "pray", "prayer", "praying"];
+    if text.contains(['?', ':']) || text.contains(|ch: char| ch.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = text
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() || words.len() > 8 || words.iter().any(|word| is_any(word, NOT_SONG)) {
+        return false;
+    }
+    let spoken_to = |word: &&str| is_any(word, ADDRESS_WORDS) && !word.eq_ignore_ascii_case("o");
+    let rest: Vec<&str> =
+        words.iter().copied().skip_while(|word| is_any(word, TOGETHER) || spoken_to(word)).collect();
+    let Some(&verb) = rest.first() else {
+        // "Everybody." or "All together now." A preacher cries "Together, church!" mid-sermon.
+        return !text.trim_end().ends_with('!');
+    };
+    let after = |set: &[&str]| rest[1..].iter().any(|word| is_any(word, set));
+    // "Everyone, on your feet."
+    let posture = words.windows(3).any(|run| {
+        run[0].eq_ignore_ascii_case("on") && is_any(run[1], &["your", "our"]) && is_any(run[2], &["feet", "knees"])
+    });
+    posture
+        || is_any(verb, POSTURE)
+        || verb.eq_ignore_ascii_case("go") && after(&["down", "knees"])
+        || verb.eq_ignore_ascii_case("get") && after(&["up"])
+}
+
+/// A sentence said alone that may be a title in sentence case, as Whisper writes one: "'Tis so
+/// sweet to trust in Jesus." The words before it called the room to worship.
+fn plain_title_words(sentence: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = sentence
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', ';']))
+        .collect();
+    let word_like = |word: &&str| !word.is_empty() && word.chars().all(|ch| ch.is_alphabetic() || ch == '\'' || ch == '’');
+    let first = words.first()?.trim_start_matches(['\'', '’']);
+    ((2..=8).contains(&words.len()) && first.starts_with(char::is_uppercase) && words.iter().all(word_like))
+        .then_some(words)
+}
+
+fn title_shape(text: &str, led: bool) -> Option<SongQuery> {
     let sentence = one_sentence(text)?;
     let snippet = || snippet_window(text);
     let lower = sentence.to_lowercase();
@@ -3010,13 +3085,22 @@ fn title_shape(text: &str) -> Option<SongQuery> {
     if !text.trim_end().ends_with(['.', '!']) {
         return None;
     }
-    let words = title_words(sentence)?;
     // A title said alone reads in title case: after the first word, every word but the small
     // ones has a capital. "Cry out to the Son of David", "We'll end with the
-    // Benediction" and "The Word was with God, and the Word was God" are talk.
-    let main: Vec<&&str> =
-        words[1..].iter().filter(|word| !is_any(word, LOWER_IN_TITLES) && !is_any(word, TITLE_SMALL_WORDS)).collect();
-    let lower = main.iter().filter(|word| !word.starts_with(char::is_uppercase)).count();
+    // Benediction" and "The Word was with God, and the Word was God" are talk. Right after a
+    // call to worship ("Let's all stand."), sentence case is how Whisper writes a title.
+    let (words, lower) = match title_words(sentence) {
+        Some(words) => {
+            let main: Vec<&&str> = words[1..]
+                .iter()
+                .filter(|word| !is_any(word, LOWER_IN_TITLES) && !is_any(word, TITLE_SMALL_WORDS))
+                .collect();
+            let lower = main.iter().filter(|word| !word.starts_with(char::is_uppercase)).count();
+            (words, lower)
+        }
+        None => (if led { plain_title_words(sentence)? } else { return None }, 0),
+    };
+    let lower = if led { 0 } else { lower };
     let talk = lower > 0
         || is_any(words[0], GREETINGS)
         || is_any(words[0], SINGER_TITLES)
@@ -3208,13 +3292,11 @@ fn announced_title(text: &str) -> Option<(String, bool)> {
             continue;
         }
         let mut at = verb + 1;
-        let fits = needs.iter().all(|need| match need {
-            Some(need) => {
-                let ok = words.get(at).is_some_and(|word| word.eq_ignore_ascii_case(need));
+        let fits = needs.iter().all(|need| {
+            if let Some(need) = need {
                 at += 1;
-                ok
-            }
-            None => {
+                words.get(at - 1).is_some_and(|word| word.eq_ignore_ascii_case(need))
+            } else {
                 let god = names_god_at(&words, at);
                 at += god;
                 god > 0
@@ -7687,6 +7769,8 @@ mod tests {
             ("Children, sing This Little Light of Mine.", "This Little Light of Mine"),
             ("Youth, give us Stand Up, Stand Up for Jesus.", "Stand Up Stand Up for Jesus"),
             ("Everybody, sing Amazing Grace.", "Amazing Grace"),
+            ("Everybody, sing Amazing Grace with me.", "Amazing Grace"),
+            ("Let's sing Blessed Assurance with us.", "Blessed Assurance"),
             ("Mummies, lead us in What a Friend We Have in Jesus.", "What a Friend We Have in Jesus"),
             ("Church, sing It Is Well With My Soul.", "It Is Well With My Soul"),
         ] {
@@ -7701,6 +7785,10 @@ mod tests {
         ] {
             assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
         }
+        for (said, title) in [("Let's sing Abide with me.", "Abide with me"), ("Let's sing Jesus Walk With Me.", "Jesus Walk With Me")] {
+            assert_eq!(titles(&[said]), [title], "{said}");
+        }
+        assert_eq!(titles(&["Church, sing it with me."]), Vec::<String>::new());
     }
 
     #[test]
@@ -7722,6 +7810,48 @@ mod tests {
             "Let's sing that song, Pastor Mensah, before you preach.",
         ] {
             assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+    }
+
+    fn whole_titles(fragments: &[&str]) -> Vec<(String, bool, bool)> {
+        let mut spotter = SongSpotter::new();
+        fragments
+            .iter()
+            .flat_map(|text| spotter.spot(text))
+            .filter_map(|query| match query {
+                SongQuery::Title(title) => Some((title.text, title.cued, title.whole)),
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_title_said_alone_after_a_call_to_worship_is_a_guess() {
+        for (lead, said, title) in [
+            ("Everybody.", "'Tis so sweet to trust in Jesus.", "'Tis so sweet to trust in Jesus"),
+            ("Clap your hands, church.", "Power in the blood.", "Power in the blood"),
+            ("Let's go down on our knees.", "Fill my cup, Lord.", "Fill my cup, Lord"),
+            ("Let's all stand.", "Great is thy faithfulness.", "Great is thy faithfulness"),
+            ("Lift your voices, church.", "What a friend we have in Jesus.", "What a friend we have in Jesus"),
+            ("All together now.", "Rock of ages.", "Rock of ages"),
+            ("Everyone, on your feet.", "Standing on the promises.", "Standing on the promises"),
+        ] {
+            assert_eq!(whole_titles(&[lead, said]), [(title.to_string(), false, true)], "{lead} / {said}");
+        }
+        for talk in [
+            &["The prophet wrote in Lamentations,", "Great is thy faithfulness."][..],
+            &["How is your soul today?", "It is well."],
+            &["When I was little my mother told me one thing.", "Jesus loves me."],
+            &["Amazing grace!"],
+            &["And the children sang,", "Jesus loves me."],
+            &["Rock of ages."],
+            &["Somebody say amen.", "Great is thy faithfulness."],
+            &["Together, church!", "One thing alone may not look good."],
+            &["Let us stand for the reading of God's word.", "The Lord is my shepherd."],
+            &["Let's bow our heads for prayer.", "Lord, we thank you."],
+            &["Let's all stand.", "We will read from Psalm 23."],
+        ] {
+            assert_eq!(titles(talk), Vec::<String>::new(), "{talk:?}");
         }
     }
 }
