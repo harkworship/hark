@@ -71,9 +71,13 @@ describe("hymnals turned off", () => {
     expect(numberHymnalOn(HYMNALS, "sda", ["popular"])).toBe("sda")
   })
 
-  it("numbers go to the first hymnal still on when the preferred one is off", () => {
-    expect(numberHymnalOn(HYMNALS, "sda", ["sda"])).toBe("popular")
-    expect(numberHymnalOn(HYMNALS, "sda", ["sda", "popular"])).toBe("sda-twi")
+  it("numbers go to the preferred one's family when it is off", () => {
+    expect(numberHymnalOn(HYMNALS, "sda", ["sda"])).toBe("sda-twi")
+  })
+
+  it("numbers go to the first hymnal still on when its family is off too", () => {
+    expect(numberHymnalOn(HYMNALS, "sda", ["sda", "sda-twi"])).toBe("popular")
+    expect(numberHymnalOn(HYMNALS, "popular", ["popular"])).toBe("sda")
   })
 
   it("with every hymnal off, numbers go nowhere", () => {

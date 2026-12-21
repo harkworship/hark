@@ -450,13 +450,17 @@ fn book_on(
 }
 
 /// The hymnal plain numbers go to: the operator's if it is on, else the first one still on
-/// in the order Manage hymnals lists them. `None` when every hymnal is off.
+/// in its family (numbers match across a family), else the first one still on in the order
+/// Manage hymnals lists them. `None` when every hymnal is off.
 fn number_hymnal_on(db: &hark_bible::BibleDb, preferred: &str) -> Option<String> {
     if !db.hymnal_is_off(preferred) {
         return Some(preferred.to_string());
     }
     let installed = db.list_hymnals().ok()?;
-    installed.into_iter().find(|h| !db.hymnal_is_off(&h.slug)).map(|h| h.slug)
+    let family = installed.iter().find(|h| h.slug == preferred).and_then(|h| h.family.clone());
+    let on: Vec<_> = installed.into_iter().filter(|h| !db.hymnal_is_off(&h.slug)).collect();
+    let sibling = family.and_then(|f| on.iter().find(|h| h.family.as_deref() == Some(f.as_str())));
+    sibling.or(on.first()).map(|h| h.slug.clone())
 }
 
 /// The song a code like "N31" names: the one in the Twi hymnal of the operator's family
@@ -1369,6 +1373,19 @@ mod tests {
             off(&db, &[]);
             let (results, _) = resolve_queries(&db, "sda", None, &number(2), &mut cd);
             assert_eq!(results[0].hymnal_slug, "sda");
+            drop(db);
+        }
+
+        #[test]
+        fn with_the_number_hymnal_off_numbers_go_to_its_family_first() {
+            let (db, _b, _u) = make_db();
+            install(&db, "user-a", "First Hymnal", &[song(15, "First Fifteen", "first fifteen")]);
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(15, "Twi Fifteen", "twi fifteen")]);
+            off(&db, &["sda"]);
+            let mut cd = SongCooldown::new();
+            let (results, missing) = resolve_queries(&db, "sda", None, &number(15), &mut cd);
+            assert_eq!(missing, None);
+            assert_eq!(slugs(&results), ["sda-twi"]);
             drop(db);
         }
 

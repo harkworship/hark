@@ -37,6 +37,7 @@ export function primaryOfFamily(
 
 /**
  * The hymnal plain hymn numbers go to: the preferred one while it is on, else
+ * the first one still on in its family (numbers match across a family), else
  * the first hymnal still on in list order, else null when every hymnal is off.
  * Detection makes the same choice in Rust (`number_hymnal_on`).
  */
@@ -46,5 +47,8 @@ export function numberHymnalOn(
   off: readonly string[],
 ): string | null {
   if (!off.includes(preferred)) return preferred
-  return hymnals.find((h) => !off.includes(h.slug))?.slug ?? null
+  const on = hymnals.filter((h) => !off.includes(h.slug))
+  const family = hymnals.find((h) => h.slug === preferred)?.family
+  const sibling = family == null ? undefined : on.find((h) => h.family === family)
+  return (sibling ?? on[0])?.slug ?? null
 }
