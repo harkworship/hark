@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 
+use hark_bible::HymnalInfo;
+
 /// A hymnal people call by name before a number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HymnalName {
@@ -24,17 +26,20 @@ const fn known(
     HymnalName { key: Cow::Borrowed(key), name: Cow::Borrowed(name), aliases }
 }
 
+/// The key of a Twi hymnal named without its church.
+const TWI: &str = "twi";
+
 /// The hymnals people name in a service. The first six are the ones Hark can install, the
 /// rest are well-known books it doesn't have, so a number said with them is never read in
 /// another book. Any other book is read from the words said, by [`other_hymnal`].
 pub static HYMNAL_NAMES: &[HymnalName] = &[
     known("sda", "SDA Hymnal", &["sda hymnal", "sda hymn book", "sda hymn", "sda", "adventist hymnal"]),
     known("popular", "Popular Hymns", &["popular hymns", "popular hymnal"]),
-    known(
-        "pcg-twi",
-        "Presbyterian Hymnal (Twi)",
-        &["pcg twi", "presbyterian twi", "twi hymnal", "twi hymn book", "twi hymn"],
-    ),
+    known("pcg-twi", "Presbyterian Hymnal (Twi)", &["pcg twi", "presbyterian twi"]),
+    known("sda-twi", "SDA Hymnal (Twi)", &["sda twi", "adventist twi"]),
+    // Twi without the church: which Twi hymnal it is depends on what is installed, see
+    // [`book_for`].
+    known(TWI, "Twi Hymnal", &["twi hymnal", "twi hymn book", "twi hymn", "in twi"]),
     known(
         "pcg",
         "Presbyterian Hymnal",
@@ -93,32 +98,57 @@ pub fn hymnal_named(line: &str) -> Option<HymnalName> {
 fn known_named(line: &str) -> Option<&'static HymnalName> {
     let line = plain(line);
     let mut best: Option<(usize, usize, &'static HymnalName)> = None;
+    let mut church_twi: Option<(usize, &'static HymnalName)> = None;
     for hymnal in HYMNAL_NAMES {
         for alias in hymnal.aliases {
             for (at, _) in line.match_indices(alias) {
                 let end = at + alias.len();
                 let whole = (at == 0 || line.as_bytes()[at - 1] == b' ')
                     && line.as_bytes().get(end).is_none_or(|&ch| ch == b' ');
-                if !whole || !names_a_book(alias, &line[end..]) {
+                if !whole || !names_a_book(alias, &line[..at], &line[end..]) {
                     continue;
                 }
                 // The last name said wins, and the longest one at that place ("pcg twi" over "pcg").
                 if best.is_none_or(|(e, len, _)| (end, alias.len()) > (e, len)) {
                     best = Some((end, alias.len(), hymnal));
                 }
+                if hymnal.key != TWI && hymnal.key.ends_with("-twi") {
+                    church_twi = Some((end, hymnal));
+                }
             }
         }
     }
-    best.map(|(.., hymnal)| hymnal)
+    let (end, len, hymnal) = best?;
+    // "SDA Twi hymnal" is the SDA one, though "twi hymnal" ends later.
+    match church_twi {
+        Some((church_end, church)) if hymnal.key == TWI && church_end > end - len => Some(church),
+        _ => Some(hymnal),
+    }
 }
 
-/// Whether `alias` names a book where it was said, with `rest` the words after it.
-fn names_a_book(alias: &str, rest: &str) -> bool {
+/// Whether `before` ends on a number, as "hymn 120" does before "in Twi".
+fn after_a_number(before: &str) -> bool {
+    before.split_whitespace().next_back().is_some_and(|word| {
+        word.starts_with(|ch: char| ch.is_ascii_digit())
+            || crate::direct::parser::parse_spoken_number(word).is_some()
+    })
+}
+
+/// Whether `alias` names a book where it was said, with `before` and `rest` the words
+/// around it. "In Twi" names one only after a number ("hymn 120 in Twi"), and a church's
+/// Twi book may end the line ("hymn 33 from the SDA Twi").
+fn names_a_book(alias: &str, before: &str, rest: &str) -> bool {
+    if alias == "in twi" {
+        return after_a_number(before);
+    }
     let hymn_word = ["hymn", "book", "songs", "praise", "bells", "modern"]
         .iter()
         .any(|word| alias.contains(word));
     let next = rest.split_whitespace().next().unwrap_or("");
-    hymn_word || AFTER_BARE.contains(&next) || next.starts_with(|ch: char| ch.is_ascii_digit())
+    hymn_word
+        || AFTER_BARE.contains(&next)
+        || next.starts_with(|ch: char| ch.is_ascii_digit())
+        || next.is_empty() && alias.ends_with(" twi")
 }
 
 /// Language and church words that name a hymn book before any hymn word, even a bare
@@ -238,6 +268,69 @@ fn other_hymnal(line: &str) -> Option<HymnalName> {
     found
 }
 
+/// Where a number said with a named hymnal is read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NamedBook {
+    /// An installed hymnal, by slug.
+    Installed(String),
+    /// A hymnal Hark doesn't have, by the name to show the operator.
+    Missing(String),
+}
+
+/// The Twi hymnal of each family that has one, with the name to show when it is missing.
+const FAMILY_TWI: &[(&str, &str)] = &[("sda", "SDA Hymnal (Twi)"), ("pcg", "Presbyterian Hymnal (Twi)")];
+
+/// The hymnal the Twi SDA hymnal's supplement codes ("N31") belong to.
+pub const CODE_HYMNAL: &str = "SDA Hymnal (Twi)";
+
+/// The hymnal a number said with `named` is read in. A Twi hymnal named without its church
+/// is the Twi one of the number hymnal's family, else the only Twi one installed, else the
+/// family's Twi hymnal reported missing. Any other name is the installed hymnal it names.
+pub fn book_for(named: &HymnalName, number_hymnal: &str, installed: &[HymnalInfo]) -> NamedBook {
+    let named = if named.key == TWI {
+        if let Some(own) = family_twi(number_hymnal, installed) {
+            return NamedBook::Installed(own.slug.clone());
+        }
+        if let [only] = installed.iter().filter(|h| is_twi(h)).collect::<Vec<_>>().as_slice() {
+            return NamedBook::Installed(only.slug.clone());
+        }
+        let family = family_of(number_hymnal, installed);
+        if let Some((_, name)) = FAMILY_TWI.iter().find(|(key, _)| *key == family) {
+            return NamedBook::Missing((*name).to_owned());
+        }
+        HYMNAL_NAMES.iter().find(|hymnal| hymnal.key == "pcg-twi").unwrap_or(named)
+    } else {
+        named
+    };
+    installed
+        .iter()
+        .find(|h| h.slug == named.key)
+        .or_else(|| installed.iter().find(|h| named.is(&h.slug, &h.name)))
+        .map_or_else(|| NamedBook::Missing(named.name.to_string()), |h| NamedBook::Installed(h.slug.clone()))
+}
+
+/// The installed Twi hymnal in the same family as `number_hymnal`: `sda-twi` for `sda`.
+pub fn family_twi<'a>(number_hymnal: &str, installed: &'a [HymnalInfo]) -> Option<&'a HymnalInfo> {
+    let own = installed.iter().find(|h| h.slug == number_hymnal)?;
+    if is_twi(own) {
+        return Some(own);
+    }
+    let family = own.family.as_deref()?;
+    installed.iter().find(|h| is_twi(h) && h.family.as_deref() == Some(family))
+}
+
+fn family_of<'a>(slug: &'a str, installed: &'a [HymnalInfo]) -> &'a str {
+    installed
+        .iter()
+        .find(|h| h.slug == slug)
+        .and_then(|h| h.family.as_deref())
+        .unwrap_or(slug)
+}
+
+fn is_twi(hymnal: &HymnalInfo) -> bool {
+    matches!(hymnal.language.as_str(), "tw" | "twi" | "ak") || hymnal.slug.ends_with("-twi")
+}
+
 /// Lowercase words split by single spaces, with marks dropped: "Hymns, Ancient & Modern!"
 /// reads "hymns ancient and modern".
 fn plain(text: &str) -> String {
@@ -272,6 +365,56 @@ mod tests {
         assert_eq!(key("Let us sing Sankey 300."), "sankey");
         assert_eq!(key("Turn to the SDA Hymnal, 100"), "sda");
         assert_eq!(key("Golden Bells number 12"), "golden-bells");
+        assert_eq!(key("Presbyterian Twi hymn 41"), "pcg-twi");
+        assert_eq!(key("SDA Twi hymn 15"), "sda-twi");
+        assert_eq!(key("Let's sing hymn 33 from the SDA Twi."), "sda-twi");
+        assert_eq!(key("Twi hymn 41"), "twi");
+        assert_eq!(key("Number 41 from the Twi hymnal."), "twi");
+        assert_eq!(key("Let us sing hymn 120 in Twi."), "twi");
+        assert_eq!(key("Hymn nine in Twi, please"), "twi");
+    }
+
+    fn hymnal(slug: &str, language: &str, family: Option<&str>) -> HymnalInfo {
+        HymnalInfo {
+            slug: slug.into(),
+            name: slug.into(),
+            language: language.into(),
+            family: family.map(Into::into),
+            builtin: slug == "sda",
+            sort_order: 0,
+            song_count: 1,
+        }
+    }
+
+    #[test]
+    fn twi_said_alone_is_read_in_the_twi_hymnal_the_church_has() {
+        use NamedBook::{Installed, Missing};
+        let twi = hymnal_named("Twi hymn 41").unwrap();
+        let book = |number_hymnal: &str, installed: &[HymnalInfo]| book_for(&twi, number_hymnal, installed);
+        let sda = hymnal("sda", "en", Some("sda"));
+        let sda_twi = hymnal("sda-twi", "tw", Some("sda"));
+        let pcg = hymnal("pcg", "en", Some("pcg"));
+        let pcg_twi = hymnal("pcg-twi", "tw", Some("pcg"));
+        let both = [sda.clone(), sda_twi.clone(), pcg.clone(), pcg_twi.clone()];
+        // The Twi book of the number hymnal's family first, whichever the number hymnal is.
+        assert_eq!(book("sda", &both), Installed("sda-twi".into()));
+        assert_eq!(book("sda-twi", &both), Installed("sda-twi".into()));
+        assert_eq!(book("pcg", &both), Installed("pcg-twi".into()));
+        // Else the only Twi book there is.
+        assert_eq!(book("sda", &[sda.clone(), pcg_twi.clone()]), Installed("pcg-twi".into()));
+        // Else the family's Twi book is missing.
+        assert_eq!(book("sda", &[sda.clone()]), Missing("SDA Hymnal (Twi)".into()));
+        // A family with no Twi book reads it as before.
+        let popular = hymnal("popular", "en", None);
+        assert_eq!(book("popular", &[sda.clone(), popular.clone()]), Missing("Presbyterian Hymnal (Twi)".into()));
+        assert_eq!(book("popular", &[popular, sda_twi.clone(), pcg_twi.clone()]), Installed("pcg-twi".into()));
+        // Naming the church keeps to its book.
+        let pcg_named = hymnal_named("PCG Twi hymn 41").unwrap();
+        assert_eq!(book_for(&pcg_named, "sda", &both), Installed("pcg-twi".into()));
+        assert_eq!(book_for(&pcg_named, "sda", &[sda.clone(), sda_twi]), Missing("Presbyterian Hymnal (Twi)".into()));
+        let sda_named = hymnal_named("SDA Twi hymn 41").unwrap();
+        assert_eq!(book_for(&sda_named, "pcg", &both), Installed("sda-twi".into()));
+        assert_eq!(book_for(&sda_named, "sda", &[sda]), Missing("SDA Hymnal (Twi)".into()));
     }
 
     #[test]
@@ -316,6 +459,8 @@ mod tests {
         assert_eq!(key("The closing Hymn is 12."), "");
         assert_eq!(key("Open Hymnal 45."), "");
         assert_eq!(key("We need 40 Twi people here."), "");
+        assert_eq!(key("He preaches in Twi for 20 minutes, hymn 5."), "");
+        assert_eq!(key("The SDA Twi church sings hymn 5."), "");
         assert_eq!(key("The Fante service starts at 10."), "");
     }
 
