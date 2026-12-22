@@ -48,6 +48,7 @@ const LOOK_AGAIN = "__look-again"
 export function DisplayPicker({
   screen,
   monitors,
+  unread,
   value,
   missing,
   onPick,
@@ -55,6 +56,8 @@ export function DisplayPicker({
 }: {
   screen: string
   monitors: DisplayInfo[]
+  /** The list couldn't be read, so it says nothing about what is plugged in. */
+  unread: boolean
   value: string
   missing: string | null
   onPick: (key: string) => void
@@ -64,7 +67,9 @@ export function DisplayPicker({
   const index = monitors.findIndex((m) => displayKey(m) === value)
   const label =
     monitors.length === 0
-      ? "No monitors detected"
+      ? unread
+        ? "Couldn't read the displays"
+        : "No monitors detected"
       : missing
         ? `${missing} not found`
         : index >= 0

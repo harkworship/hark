@@ -13,6 +13,8 @@ import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
  */
 export function useDisplays() {
   const [monitors, setMonitors] = useState<Monitor[]>([])
+  // The last look failed, which is not the same as no display being there.
+  const [unread, setUnread] = useState(false)
   // The Program panel shares this, so both agree on the monitor and open state.
   const monitorIndex = useOutputStore((s) => s.monitorIndex)
   const stageMonitorIndex = useOutputStore((s) => s.stageMonitorIndex)
@@ -27,12 +29,15 @@ export function useDisplays() {
   const scan = useRef(0)
   const fetchMonitors = useCallback(async () => {
     const request = ++scan.current
+    let list: Monitor[] | null = null
     try {
-      const [list] = await Promise.all([availableMonitors(), loadDisplayLabels()])
-      if (request === scan.current) setMonitors(list)
-    } catch {
-      if (request === scan.current) setMonitors([])
+      list = (await Promise.all([availableMonitors(), loadDisplayLabels()]))[0]
+    } catch (e) {
+      console.error("[screens] the displays were not read", e)
     }
+    if (request !== scan.current) return
+    setMonitors(list ?? [])
+    setUnread(list === null)
   }, [])
   const lookAgain = useCallback(() => {
     void fetchMonitors()
@@ -99,6 +104,7 @@ export function useDisplays() {
 
   const displays = {
     monitors,
+    unread,
     lookAgain,
     pick,
     main: {

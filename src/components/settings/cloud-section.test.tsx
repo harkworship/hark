@@ -43,8 +43,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }))
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
+const pickFolder = vi.hoisted(() => vi.fn())
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: pickFolder }))
 
+import { island } from "@/engine/island"
 import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { accountOf, freeAccount, GRACE, noonOn } from "@/test/cloud-account"
@@ -549,6 +551,18 @@ describe("the summary switches", () => {
     expect(text()).toContain("mnt › church › Sermons")
     expect(sw("summaries-autosave").getAttribute("aria-checked")).toBe("false")
     expect(useSettingsStore.getState().autoSaveSummaries).toBe(true)
+  })
+
+  it("says so when the folder picker doesn't open, and keeps the folder", async () => {
+    island.reset()
+    useSettingsStore.setState({ autoSaveSummaries: true, summaryFolder: "/mnt/church/Sermons" })
+    pickFolder.mockRejectedValueOnce("no portal")
+    await signedIn(freeAccount())
+    await act(async () => button("Choose folder")!.click())
+    expect(island.get().errors).toMatchObject([
+      { title: "Hark couldn't open the folder picker", detail: "no portal" },
+    ])
+    expect(useSettingsStore.getState().summaryFolder).toBe("/mnt/church/Sermons")
   })
 })
 
