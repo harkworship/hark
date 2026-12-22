@@ -4,7 +4,7 @@ Part of the agent guide. Start at [AGENTS.md](../../AGENTS.md).
 
 - `bun run typecheck` runs the TS 7 native compiler (`tsc -b`). Vite builds don't typecheck, so a green build proves nothing about types.
 - `npx eslint <files>` and `npx vitest run <files>` while you iterate. Run the whole suite once, from your worktree, before you hand back.
-- `cargo clippy -p <crate>` and `cargo test -p <crate>`. Clippy pedantic is on as warnings. Don't fix warnings your change didn't cause.
+- `cargo clippy -p <crate> --all-targets` and `cargo test -p <crate>`. Clippy pedantic is on and the workspace has no warnings, so any you see is yours. The pull request checks refuse one. Fix the code, or use `#[expect(clippy::..., reason = "...")]` where the rule is wrong for that spot.
 - Test behaviour that can break: detection and reference parsing, take and blank logic, start and stop races, saved file shapes and migrations, remote command parsing, and whatever logic a bug fix changed. Skip tests for what types guarantee, copy text, and props rendered to static markup.
 - Extend before you add. If a test or table already covers the behaviour, add a row or an assertion there.
 - Test at the lowest layer that fails on `main`. Don't repeat the case in a wrapper test or at each call site.

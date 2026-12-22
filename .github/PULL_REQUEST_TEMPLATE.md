@@ -7,7 +7,7 @@
 <!-- What you ran and what you checked by hand. For audio or detection, say what you spoke into the mic. -->
 
 - [ ] `bun run typecheck`, `bun run lint` and `bun run test` pass
-- [ ] `cargo clippy --all-targets -- -D warnings` and `cargo test` pass (if Rust changed)
+- [ ] `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass (if Rust changed)
 - [ ] I used the change in the running app
 - [ ] Checked in Light and Booth (if UI changed)
 

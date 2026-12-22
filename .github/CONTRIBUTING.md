@@ -24,13 +24,14 @@ Detection and transcription stream asynchronously. Filtering logs by crate is us
 
 ## Before you open a pull request
 
-Run the checks. Nothing runs them for you on commit.
+Run the checks. GitHub runs them again on your pull request, with the Rust tests on Linux, Windows and macOS.
 
 ```sh
 bun run typecheck
 bun run lint
+bun run format:check
 bun run test
-cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo fmt --check && cargo test
+cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
 Then use the app. Type checks don't catch a slide that renders wrong on the projector.
@@ -55,24 +56,24 @@ Then use the app. Type checks don't catch a slide that renders wrong on the proj
 - TypeScript is formatted by Prettier and linted by ESLint. State lives in zustand stores under `src/stores/`, and imports use the `@/` alias.
 - Keep work out of React effects when it doesn't belong to a component. Listening to Tauri events, timers and keyboard handling belong in plain modules or stores.
 - Read hot values such as the mic level with `store.subscribe` and write them to the DOM. Don't put them in React state.
-- Rust is formatted by rustfmt and must pass clippy with warnings as errors. Follow the error handling and async patterns already in the workspace. Ask before adding a new runtime, error crate or serialisation library.
-- Every new dependency, JS or Rust, needs a reason in the pull request. A few lines of our own code usually beat a package.
+- Rust must pass clippy with warnings as errors. Match the formatting around your change and don't run `cargo fmt` on whole files: the code isn't rustfmt-clean yet, so it would bury your change. Follow the error handling and async patterns already in the workspace. Ask before adding a new runtime, error crate or serialisation library.
+- Every new dependency, JS or Rust, needs a reason in the pull request. A few lines of our own code usually beat a package. GitHub checks each one for known security holes, and the Rust ones for a licence we can ship ([deny.toml](../src-tauri/deny.toml)).
 - Write comments only when the reason for the code isn't obvious from reading it.
 - `src-tauri/tauri.conf.json` and the Tauri command list are security boundaries. Read [SECURITY.md](SECURITY.md) before changing either.
 
 ## Commits and pull requests
 
-Commit messages and pull request titles use [Conventional Commits](https://www.conventionalcommits.org/):
+Commit messages and pull request titles are plain sentences that say what changed for the operator:
 
 ```
-feat: show hymn number matches in the island
-fix: stop the video restarting when a slide changes
-perf: load the slide designer only when it opens
+Show hymn number matches in the island
+Stop the video restarting when a slide changes
+Load the slide designer only when it opens
 ```
 
-The types are `feat`, `fix`, `perf`, `refactor`, `docs`, `test` and `chore`. Use the imperative, keep the first line under 72 characters, and say what changed and why rather than which files moved.
+Use the imperative and leave out prefixes such as `feat:`. The body says why, rather than which files moved.
 
-Keep each pull request to one change. Branch from `main`, fill in the template, and link the issue if there is one. Small commits during review are fine, because pull requests are squashed when merged.
+Keep each pull request to one change. Branch from `main`, fill in the template, and link the issue if there is one. Small commits during review are fine. Pull requests go in with a merge commit, so give each commit a title that still makes sense a year from now.
 
 For a new feature, open an issue first so we can agree it's wanted and roughly how it should work. Pull requests that rearrange code with no change in behaviour are usually declined. A refactor that fixes a bug or makes something measurably faster is welcome on its own.
 
