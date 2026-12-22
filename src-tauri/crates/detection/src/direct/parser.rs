@@ -2851,7 +2851,11 @@ fn recalls_after(words: &[&str]) -> bool {
         }
         ["is" | "was", rest @ ..] => {
             let near = &rest[..rest.len().min(4)];
-            near.iter().any(|word| matches!(*word, "favourite" | "favorite"))
+            // "John 3:16 is probably the most famous verse in America" is a remark too.
+            let most = near.iter().position(|word| *word == "most").is_some_and(|at| {
+                matches!(rest.get(at + 2), Some(&("verse" | "scripture" | "passage" | "text")))
+            });
+            most || near.iter().any(|word| matches!(*word, "favourite" | "favorite"))
         }
         _ => false,
     }
@@ -3274,6 +3278,19 @@ fn after_fix(rest: &str) -> Option<&str> {
         .then(|| right.strip_prefix("rather ").unwrap_or(right))
 }
 
+/// Where the date starts in "and hymn 301 next Sunday": the other items of a list, with nothing
+/// said about them, then a date that puts them off.
+fn dated_list(words: &[&str]) -> Option<usize> {
+    if words.first() != Some(&"and") {
+        return None;
+    }
+    let end = words.iter().rposition(|word| reference_part(word))? + 1;
+    let said = |word: &&str| speaker(word) || modal(word) || CALL_VERBS.contains(word);
+    let dated = matches!(words.get(end), Some(&("next" | "tomorrow" | "on")))
+        && defers(&words[end..]) == Some(0);
+    (dated && end <= 8 && !words[..end].iter().any(said)).then_some(end)
+}
+
 /// Runs `read` on the words that follow an item, past the rest of its reference and a comma,
 /// with whether that comma was there and whether the next clause goes on with a verse's own words
 /// ([`quotes_on`]). A link word before the subject ("which we are not going to") is cut.
@@ -3311,6 +3328,11 @@ fn read_after<R>(after: &str, read: impl FnOnce(&[&str], bool, bool) -> R) -> R 
     // "Hymn 72, and not today" refuses as "Hymn 72, not today" does, and so does "abeg no be".
     if let ["and" | "but", "not", ..] | ["abeg", "no", ..] = words {
         words = &words[1..];
+    }
+    // "Hymn 300 and hymn 301 next Sunday", "John 3:16 and Romans 8:28 tomorrow": the date after
+    // the last item is for all of them. A plain "later" may be for that one alone.
+    if let Some(end) = dated_list(words) {
+        words = &words[end..];
     }
     // "John 3:16, and verse 17 we will read later": the next verse belongs to the item too.
     if words.first() == Some(&"and") && words.get(1).is_some_and(|word| reference_part(word)) {
