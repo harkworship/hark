@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { PresentationScheduleItem, Slide, Song, Verse } from "@/types"
+import type { MediaItem, PresentationScheduleItem, Slide, Song, Verse } from "@/types"
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
@@ -228,6 +228,28 @@ describe("which theme draws an item", () => {
     scheduleActions.cueVerse(verse(4), "John 3:4")
     scheduleActions.commitLive()
     expect(drawn()).toBe(scripture.id)
+  })
+})
+
+describe("clearing the schedule", () => {
+  it("leaves nothing for Next to put in Preview when a row was cued", () => {
+    schedule().addSong(hymn(1))
+    scheduleActions.selectItem(schedule().items[0].id)
+    expect(words("preview")).toBe("hymn 1 verse 1")
+    schedule().clearSchedule()
+    scheduleActions.previewAdvance(1)
+    expect(words("preview")).toBeUndefined()
+  })
+})
+
+describe("adding a picture that is in the schedule already", () => {
+  it("keeps the one row", () => {
+    const picture = { id: "m1", name: "Welcome", kind: "image" } as unknown as MediaItem
+    schedule().addMedia(picture)
+    schedule().addMedia(picture)
+    expect(schedule().items).toHaveLength(1)
+    schedule().addMedia({ ...picture, id: "m2" })
+    expect(schedule().items).toHaveLength(2)
   })
 })
 
