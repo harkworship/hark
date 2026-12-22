@@ -44,7 +44,7 @@ pub struct ChapterChange {
     pub book_name: String,
     pub new_chapter: i32,
     /// Verse to start at, such as 5 for "chapter 3 verse 5". `None` means
-    /// verse 1.
+    /// the first verse the chapter has.
     pub start_verse: Option<i32>,
 }
 
@@ -81,6 +81,9 @@ pub struct ReadingMode {
     /// several fragments.
     accumulated_text: String,
     bare_number_context: BareNumberContext,
+    /// The speaker went to a chapter that couldn't be opened, so verse numbers
+    /// and "next" don't mean the loaded chapter. Reading its words finds the place again.
+    lost: bool,
 }
 
 impl ReadingMode {
@@ -97,14 +100,16 @@ impl ReadingMode {
             last_match_time: Instant::now(),
             accumulated_text: String::new(),
             bare_number_context: BareNumberContext::None,
+            lost: false,
         }
     }
 
     /// Activates reading mode at `start_verse`.
     ///
     /// `verses` holds `(verse_number, verse_text)` pairs for the whole
-    /// chapter, in `translation_id`. If `start_verse` is missing, the cursor
-    /// starts at the first verse.
+    /// chapter, in `translation_id`. Verses without words are dropped. Returns
+    /// `false`, with the cursor where it was, when that leaves no `start_verse`.
+    #[must_use = "a refused start leaves the old chapter loaded"]
     pub fn start(
         &mut self,
         translation_id: i64,
@@ -113,10 +118,11 @@ impl ReadingMode {
         chapter: i32,
         start_verse: i32,
         verses: Vec<(i32, String)>,
-    ) {
+    ) -> bool {
         // Keep the whole chapter so "verse N" can also go backward.
         let loaded: Vec<LoadedVerse> = verses
             .into_iter()
+            .filter(|(_, text)| !text.trim().is_empty())
             .map(|(v, text)| {
                 let words = text_to_word_set(&text);
                 let word_count = words.len();
@@ -129,15 +135,13 @@ impl ReadingMode {
             })
             .collect();
 
-        if loaded.is_empty() {
-            log::warn!("[READING] No verses loaded for {book_name} {chapter}:{start_verse}");
-            return;
-        }
-
-        let start_index = loaded
-            .iter()
-            .position(|v| v.verse_number == start_verse)
-            .unwrap_or(0);
+        let Some(start_index) = loaded.iter().position(|v| v.verse_number == start_verse) else {
+            log::warn!("[READING] {book_name} {chapter}:{start_verse} isn't in this translation");
+            self.lost |= (book_number, chapter) != (self.book_number, self.chapter);
+            self.bare_number_context = BareNumberContext::None;
+            self.accumulated_text.clear();
+            return false;
+        };
 
         log::info!(
             "[READING] Started: {book_name} {chapter}:{start_verse} ({} verses loaded)",
@@ -153,10 +157,17 @@ impl ReadingMode {
         self.verses = loaded;
         self.last_match_time = Instant::now();
         self.accumulated_text.clear();
+        self.lost = false;
+        true
     }
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// True after the speaker went to a chapter that couldn't be opened.
+    pub fn is_lost(&self) -> bool {
+        self.lost
     }
 
     /// True while verses are loaded, including when paused.
@@ -262,7 +273,7 @@ impl ReadingMode {
                                 book_number: self.book_number,
                                 book_name: self.book_name.clone(),
                                 new_chapter: first_num,
-                                start_verse: Some(1),
+                                start_verse: None,
                             });
                         }
                     }
@@ -277,6 +288,11 @@ impl ReadingMode {
                     BareNumberContext::None => {}
                 }
             }
+        }
+
+        let relative = ["next chapter", "previous chapter"].contains(&trimmed.trim_end_matches('.'));
+        if self.lost && relative {
+            return None;
         }
 
         if trimmed == "next chapter" || trimmed == "next chapter." {
@@ -311,6 +327,7 @@ impl ReadingMode {
 
         if chapter_num == self.chapter && verse_num.is_none() {
             log::debug!("[READING] Ignoring same chapter {} without specific verse", chapter_num);
+            self.lost = false;
             return None;
         }
 
@@ -392,6 +409,7 @@ impl ReadingMode {
                 }
 
                 self.last_match_time = Instant::now();
+                self.lost = false;
                 return None;
             }
         }
@@ -425,6 +443,10 @@ impl ReadingMode {
     /// - "previous verse" or "go back" moves back one.
     /// - A bare number after a chapter change jumps to that verse.
     fn check_verse_number_reference(&mut self, text: &str) -> Option<ReadingAdvance> {
+        if self.lost {
+            return None;
+        }
+
         let lower = text.to_lowercase();
         let trimmed = lower.trim();
 
@@ -483,25 +505,28 @@ impl ReadingMode {
 
     /// Moves to the verse at `index` and returns the advance event.
     fn advance_to(&mut self, index: usize) -> Option<ReadingAdvance> {
-        let verse = self.verses.get(index)?;
-        let verse_number = verse.verse_number;
-        let verse_text = verse.text.clone();
-
+        self.verses.get(index)?;
         self.current_index = index;
         self.last_match_time = Instant::now();
         self.accumulated_text.clear();
+        self.lost = false;
 
-        let reference = format!("{} {}:{verse_number}", self.book_name, self.chapter);
-        log::info!("[READING] Advanced to: {reference}");
+        let advance = self.current()?;
+        log::info!("[READING] Advanced to: {}", advance.reference);
+        Some(advance)
+    }
 
+    /// The verse at the cursor, as the event that shows it.
+    pub fn current(&self) -> Option<ReadingAdvance> {
+        let verse = self.verses.get(self.current_index)?;
         Some(ReadingAdvance {
             translation_id: self.translation_id,
             book_number: self.book_number,
             book_name: self.book_name.clone(),
             chapter: self.chapter,
-            verse: verse_number,
-            verse_text,
-            reference,
+            verse: verse.verse_number,
+            verse_text: verse.text.clone(),
+            reference: format!("{} {}:{}", self.book_name, self.chapter, verse.verse_number),
             confidence: 1.0,
         })
     }
@@ -646,7 +671,7 @@ mod tests {
     fn test_start_activates() {
         let mut rm = ReadingMode::new();
 
-        rm.start(1, 44, "Acts", 15, 28, sample_verses());
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
         assert!(rm.is_active());
         assert_eq!(rm.current_verse(), Some(28));
     }
@@ -655,7 +680,7 @@ mod tests {
     fn test_advance_on_next_verse_match() {
         let mut rm = ReadingMode::new();
 
-        rm.start(1, 44, "Acts", 15, 28, sample_verses());
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
 
         let r = rm.check_transcript("it seemed good to the Holy Ghost and to us to lay upon you no greater burden than these necessary things");
         assert!(r.is_none());
@@ -672,7 +697,7 @@ mod tests {
         let mut rm = ReadingMode::new();
 
         // Loaded in translation 3. A later switch elsewhere doesn't change these words.
-        rm.start(3, 44, "Acts", 15, 28, sample_verses());
+        assert!(rm.start(3, 44, "Acts", 15, 28, sample_verses()));
         let advance = rm
             .check_transcript("that ye abstain from meats offered to idols and from blood and from things strangled and from fornication")
             .unwrap();
@@ -683,7 +708,7 @@ mod tests {
     fn test_deactivate() {
         let mut rm = ReadingMode::new();
 
-        rm.start(1, 44, "Acts", 15, 28, sample_verses());
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
         assert!(rm.is_active());
         rm.deactivate();
         assert!(!rm.is_active());
@@ -693,7 +718,7 @@ mod tests {
     fn test_no_match_returns_none() {
         let mut rm = ReadingMode::new();
 
-        rm.start(1, 44, "Acts", 15, 28, sample_verses());
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
 
         let r = rm.check_transcript("the weather is nice today and I like coffee");
         assert!(r.is_none());
@@ -748,7 +773,7 @@ mod tests {
             .map(|i| (i, format!("Verse {i} text content here.")))
             .collect();
 
-        rm.start(1, 1, "Genesis", 5, 6, verses);
+        assert!(rm.start(1, 1, "Genesis", 5, 6, verses));
         assert_eq!(rm.current_verse(), Some(6));
 
         let r = rm.check_transcript("verse three");
@@ -763,14 +788,67 @@ mod tests {
             .map(|i| (i, format!("Verse {i} text.")))
             .collect();
 
-        rm.start(1, 44, "Acts", 15, 28, verses);
+        assert!(rm.start(1, 44, "Acts", 15, 28, verses));
         assert_eq!(rm.current_verse(), Some(28));
+    }
+
+    #[test]
+    fn a_missing_start_verse_leaves_the_cursor_alone() {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 44, "Acts", 15, 29, sample_verses()));
+
+        assert!(!rm.start(1, 40, "Matthew", 17, 21, vec![(20, "Faith.".into()), (22, "Galilee.".into())]));
+
+        assert_eq!((rm.current_book(), rm.current_verse()), (44, Some(29)));
+    }
+
+    #[test]
+    fn verse_numbers_wait_until_the_reader_is_found_again() {
+        let verse_29 = "that ye abstain from meats offered to idols and from blood and from things strangled and from fornication";
+        let lost = || {
+            let mut rm = ReadingMode::new();
+            assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+            assert_eq!(rm.check_chapter_command("chapter 40").map(|c| c.new_chapter), Some(40));
+            assert!(!rm.start(1, 44, "Acts", 40, 1, vec![]));
+            for text in ["30", "verse 30", "next verse", "go back"] {
+                assert_eq!(rm.check_transcript(text), None, "{text}");
+            }
+            assert_eq!(rm.check_chapter_command("next chapter"), None);
+            rm
+        };
+
+        let mut read_on = lost();
+        assert_eq!(read_on.check_transcript(verse_29).map(|a| a.verse), Some(29));
+        assert_eq!(read_on.check_transcript("verse 31").map(|a| a.verse), Some(31));
+
+        let mut named = lost();
+        assert_eq!(named.check_chapter_command("back in chapter 15"), None);
+        assert_eq!(named.check_transcript("verse 31").map(|a| a.verse), Some(31));
+    }
+
+    #[test]
+    fn a_missing_verse_in_the_open_chapter_keeps_verse_numbers_working() {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
+        assert!(!rm.start(1, 44, "Acts", 15, 90, sample_verses()));
+        assert_eq!(rm.check_transcript("verse 30").map(|a| a.verse), Some(30));
+    }
+
+    #[test]
+    fn blank_verses_are_never_shown() {
+        let mut rm = ReadingMode::new();
+        let verses = vec![(1, "One.".into()), (2, " ".into()), (3, "Three.".into())];
+        assert!(rm.start(1, 40, "Matthew", 17, 1, verses));
+
+        assert_eq!(rm.check_transcript("verse 2"), None);
+        assert_eq!(rm.current_verse(), Some(1));
+        assert_eq!(rm.check_transcript("next verse").map(|a| a.reference), Some("Matthew 17:3".into()));
     }
 
     #[test]
     fn test_chapter_command_detected() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 5, 1, vec![(1, "In the beginning.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 5, 1, vec![(1, "In the beginning.".to_string())]));
 
         let result = rm.check_chapter_command("let's go to chapter seven");
         assert_eq!(
@@ -787,7 +865,7 @@ mod tests {
     #[test]
     fn test_chapter_command_with_digit() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]));
 
         let result = rm.check_chapter_command("let's go to chapter 8");
         assert!(result.is_some());
@@ -797,7 +875,7 @@ mod tests {
     #[test]
     fn test_chapter_command_same_chapter_ignored() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]));
 
         let result = rm.check_chapter_command("chapter five");
         assert_eq!(result, None);
@@ -813,7 +891,7 @@ mod tests {
     #[test]
     fn test_next_chapter_command() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]));
 
         let result = rm.check_chapter_command("next chapter");
         assert!(result.is_some());
@@ -823,7 +901,7 @@ mod tests {
     #[test]
     fn test_previous_chapter_command() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]));
 
         let result = rm.check_chapter_command("previous chapter");
         assert!(result.is_some());
@@ -833,7 +911,7 @@ mod tests {
     #[test]
     fn test_previous_chapter_at_chapter_1() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 1, 1, vec![(1, "Text.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, vec![(1, "Text.".to_string())]));
 
         let result = rm.check_chapter_command("previous chapter");
         assert_eq!(result, None);
@@ -842,7 +920,7 @@ mod tests {
     #[test]
     fn test_chapter_verse_command() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]));
 
         let result = rm.check_chapter_command("chapter 3 verse 5");
         assert!(result.is_some());
@@ -854,7 +932,7 @@ mod tests {
     #[test]
     fn test_number_verse_command() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]));
 
         let result = rm.check_chapter_command("3 verse 5");
         assert!(result.is_some());
@@ -866,7 +944,7 @@ mod tests {
     #[test]
     fn test_spoken_chapter_verse_command() {
         let mut rm = ReadingMode::new();
-        rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, vec![(1, "In the beginning.".to_string())]));
 
         let result = rm.check_chapter_command("chapter three verse five");
         assert!(result.is_some());
@@ -906,7 +984,7 @@ mod tests {
         let verses: Vec<(i32, String)> = (1..=10)
             .map(|i| (i, format!("Verse {i} text.")))
             .collect();
-        rm.start(1, 1, "Genesis", 1, 1, verses);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, verses));
 
         let result = rm.check_chapter_command("chapter");
         assert_eq!(result, None); // No navigation yet, just context set
@@ -915,7 +993,7 @@ mod tests {
         assert!(result.is_some());
         let change = result.unwrap();
         assert_eq!(change.new_chapter, 5);
-        assert_eq!(change.start_verse, Some(1));
+        assert_eq!(change.start_verse, None);
     }
 
     #[test]
@@ -924,7 +1002,7 @@ mod tests {
         let verses: Vec<(i32, String)> = (1..=10)
             .map(|i| (i, format!("Verse {i} text.")))
             .collect();
-        rm.start(1, 1, "Genesis", 1, 1, verses);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, verses));
 
         let _ = rm.check_chapter_command("chapter");
 
@@ -941,7 +1019,7 @@ mod tests {
         let verses: Vec<(i32, String)> = (1..=10)
             .map(|i| (i, format!("Verse {i} text.")))
             .collect();
-        rm.start(1, 1, "Genesis", 1, 1, verses);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, verses));
 
         let _ = rm.check_chapter_command("chapter");
 
@@ -957,7 +1035,7 @@ mod tests {
         let verses: Vec<(i32, String)> = (1..=10)
             .map(|i| (i, format!("Verse {i} text.")))
             .collect();
-        rm.start(1, 1, "Genesis", 1, 1, verses);
+        assert!(rm.start(1, 1, "Genesis", 1, 1, verses));
 
         let _ = rm.check_chapter_command("chapter");
 
