@@ -183,6 +183,26 @@ describe("Bible picker", () => {
     )
   })
 
+  it("stretches the pick backwards with Shift, and keeps moving that end", async () => {
+    await open("John 3:16")
+    await press("ArrowLeft", { shiftKey: true })
+    await press("ArrowLeft", { shiftKey: true })
+    expect(field().value).toBe("John 3:14-16")
+    await press("ArrowRight", { shiftKey: true })
+    expect(field().value).toBe("John 3:15-16")
+  })
+
+  it("moves to the verse below on Down and the one above on Up", async () => {
+    await open("John 3:16")
+    const columns = Number(
+      /grid-cols-(\d+)/.exec(document.getElementById("picker-grid")!.className)![1],
+    )
+    await press("ArrowDown")
+    expect(field().value).toBe(`John 3:${16 + columns}`)
+    await press("ArrowUp")
+    expect(field().value).toBe("John 3:16")
+  })
+
   it("adds the pick to the schedule and stays open", async () => {
     await open("Genesis 1:1-2")
     await act(async () => button("Add to schedule").click())
@@ -227,6 +247,10 @@ describe("Bible picker", () => {
     await type("John 8:37")
     await press("ArrowRight")
     expect(field().value).toBe("John 8:38")
+    // A chapter that leaves its last verse out has no tile after the gap.
+    await type("John 8:41")
+    await press("ArrowRight")
+    expect(field().value).toBe("John 8:40")
   })
 
   it("points at the verse typed, not one picked before", async () => {
