@@ -24,8 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use base64::Engine;
+use quick_xml::escape::unescape;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -152,12 +153,8 @@ impl XmlNode {
 }
 
 /// Strip a `prefix:` from a qualified XML name, keeping the local part.
-fn local_name(qname: &[u8]) -> String {
-    let s = String::from_utf8_lossy(qname);
-    match s.rsplit_once(':') {
-        Some((_, local)) => local.to_string(),
-        None => s.into_owned(),
-    }
+fn local_name(qname: &str) -> String {
+    qname.rsplit_once(':').map_or(qname, |(_, local)| local).to_string()
 }
 
 /// Build an [`XmlNode`] from a start or empty tag. Attribute keys are reduced to
@@ -169,7 +166,7 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
         let a = a.map_err(|err| err.to_string())?;
         let key = local_name(a.key.as_ref());
         let val = a
-            .unescape_value()
+            .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|err| err.to_string())?
             .into_owned();
         attrs.push((key, val));
@@ -201,16 +198,24 @@ fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
                 }
             }
             Event::Text(e) => {
-                let t = e.unescape().map_err(|err| err.to_string())?;
+                let t = e.xml10_content();
                 if !t.is_empty() {
                     if let Some(top) = stack.last_mut() {
                         top.children.push(XmlNode::text_node(t.into_owned()));
                     }
                 }
             }
+            Event::GeneralRef(e) => {
+                // `&amp;`, `&#8217;` and the like arrive on their own, between two texts.
+                let entity = format!("&{};", &*e);
+                let t = unescape(&entity).map_err(|err| err.to_string())?;
+                if let Some(top) = stack.last_mut() {
+                    top.children.push(XmlNode::text_node(t.into_owned()));
+                }
+            }
             Event::CData(e) => {
                 // OpenLyrics rarely uses CDATA, but treat it as plain text.
-                let t = String::from_utf8_lossy(e.as_ref()).into_owned();
+                let t = e.into_inner().into_owned();
                 if !t.is_empty() {
                     if let Some(top) = stack.last_mut() {
                         top.children.push(XmlNode::text_node(t));
@@ -536,7 +541,7 @@ fn parse_openlyrics_zip(
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry.name().map_err(|e| e.to_string())?.into_owned();
         if name.starts_with("__MACOSX") || !name.to_lowercase().ends_with(".xml") {
             continue;
         }
@@ -1766,6 +1771,21 @@ mod tests {
             text,
             "Amazing grace how sweet the sound\nThat saved a wretch like me"
         );
+    }
+
+    /// `&amp;` and `&#8217;` inside a line keep their place and the spaces
+    /// around them.
+    #[test]
+    fn openlyrics_entities_keep_the_line_whole() {
+        let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>Bread &amp; Wine</title></titles></properties>
+  <lyrics>
+    <verse name="v1"><lines>Bread &amp; wine<br/>Jesus&#8217; blood &lt;x2&gt;</lines></verse>
+  </lyrics>
+</song>"#;
+        let song = parse_openlyrics(xml).unwrap();
+        assert_eq!(song.title, "Bread & Wine");
+        assert_eq!(song.sections[0].text, "Bread & wine\nJesus\u{2019} blood <x2>");
     }
 
     /// A <comment> inside <lines> is dropped. Text around and after it is kept.

@@ -44,7 +44,7 @@ authors = ["hijackermills"]
 license = "MIT"
 repository = "https://github.com/harkworship/hark"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.89"
 
 [lib]
 name = "hark_lib"
@@ -85,8 +85,8 @@ open = "5"
 reqwest = { version = "0.12", features = ["json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 fontdb = "0.16"
-zip = { version = "2", default-features = false, features = ["deflate"] }
-quick-xml = "0.36"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.43"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 thiserror.workspace = true

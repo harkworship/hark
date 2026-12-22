@@ -41,7 +41,7 @@ The installer comes with the King James Version, the SDA Hymnal and 173 public d
 You need:
 
 - [Bun](https://bun.sh/) for packages and the setup scripts
-- [Rust](https://rustup.rs/) 1.77.2 or newer
+- [Rust](https://rustup.rs/) 1.89 or newer
 - the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform
 - CMake and libclang, because the Whisper build compiles whisper.cpp
 

@@ -988,28 +988,31 @@ fn master_placeholders_match_by_type_not_index() {
 }
 
 #[test]
-fn font_reads_count_against_the_budget_even_when_too_big() {
-    let data = vec![7u8; 4096];
+fn a_font_bigger_than_it_claims_is_refused_at_what_it_claimed() {
     let mut buf = Vec::new();
     {
         let mut zip = ZipWriter::new(Cursor::new(&mut buf));
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file("f.fntdata", opts).unwrap();
-        zip.write_all(&data).unwrap();
+        zip.start_file("lying.fntdata", opts).unwrap();
+        zip.write_all(&[7u8; 4096]).unwrap();
+        zip.start_file("honest.fntdata", opts).unwrap();
+        zip.write_all(&[8u8; 800]).unwrap();
         zip.finish().unwrap();
     }
-    // Make the headers claim the part is empty, as a hostile file could.
+    // Make the first part's headers claim 100 bytes, as a hostile file could.
     for sig in [&b"PK\x03\x04"[..], &b"PK\x01\x02"[..]] {
         let at = buf.windows(4).position(|w| w == sig).unwrap();
         let size_at = at + if sig[2] == 3 { 22 } else { 24 };
-        buf[size_at..size_at + 4].copy_from_slice(&0u32.to_le_bytes());
+        buf[size_at..size_at + 4].copy_from_slice(&100u32.to_le_bytes());
     }
-    assert!(ZipArchive::new(Cursor::new(buf.as_slice())).is_ok());
     let pkg = crate::pkg::Package::open(&buf).unwrap();
     let mut budget = 1000;
-    assert!(pkg.read_capped("f.fntdata", budget, &mut budget).is_none());
-    assert_eq!(budget, 0, "the bytes unpacked before giving up are spent");
-    assert!(pkg.read_capped("f.fntdata", budget, &mut budget).is_none());
+    assert!(pkg.read_capped("lying.fntdata", budget, &mut budget).is_none());
+    assert!(budget >= 900, "it can't spend more than it claimed: {budget} left");
+    let honest = pkg.read_capped("honest.fntdata", budget, &mut budget).unwrap();
+    assert_eq!(honest, [8u8; 800]);
+    assert!(budget <= 200, "what was read is spent: {budget} left");
+    assert!(pkg.read_capped("honest.fntdata", budget, &mut budget).is_none());
 }
 
 /// An EOT wrapper around `font`, the way PowerPoint stores `.fntdata`.

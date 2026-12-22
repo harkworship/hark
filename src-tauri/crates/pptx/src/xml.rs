@@ -1,7 +1,8 @@
 //! A minimal XML DOM on top of quick-xml.
 
+use quick_xml::escape::unescape;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::Reader;
+use quick_xml::{Reader, XmlVersion};
 
 /// A parsed XML element. Names keep their namespace prefix as written, such as
 /// `"p:sp"` or `"a:off"`. PowerPoint always uses the standard `p:`, `a:` and
@@ -72,13 +73,13 @@ impl XmlNode {
 }
 
 fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
-    let name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
+    let name = e.name().as_ref().to_string();
     let mut attrs = Vec::new();
     for a in e.attributes() {
         let a = a.map_err(|err| err.to_string())?;
-        let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+        let key = a.key.as_ref().to_string();
         let val = a
-            .unescape_value()
+            .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|err| err.to_string())?
             .into_owned();
         attrs.push((key, val));
@@ -191,14 +192,21 @@ pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
                 }
             }
             Event::Text(e) => {
-                let t = e.unescape().map_err(|err| err.to_string())?;
+                if let Some(top) = stack.last_mut() {
+                    top.text.push_str(&e.xml10_content());
+                }
+            }
+            // `&amp;`, `&#8217;` and the like arrive on their own, between two texts.
+            Event::GeneralRef(e) => {
+                let entity = format!("&{};", &*e);
+                let t = unescape(&entity).map_err(|err| err.to_string())?;
                 if let Some(top) = stack.last_mut() {
                     top.text.push_str(&t);
                 }
             }
             Event::CData(e) => {
                 if let Some(top) = stack.last_mut() {
-                    top.text.push_str(&String::from_utf8_lossy(&e));
+                    top.text.push_str(&e);
                 }
             }
             Event::End(_) => {
@@ -235,6 +243,29 @@ mod tests {
         assert_eq!(x.name, "p:sld");
         assert_eq!(x.child("a:blip").unwrap().attr("r:embed"), Some("rId2"));
         assert!(x.child("x:other").is_some());
+    }
+
+    #[test]
+    fn entities_stay_in_place_inside_the_words() {
+        let x = parse_xml(
+            "<a:t note=\"Bread &amp; wine&#10;&#x2014; Luke 22\">Jesus&#8217; words &lt;b&gt; &amp; <![CDATA[deeds & more]]>, Ɔkristoni</a:t>"
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(x.text, "Jesus\u{2019} words <b> & deeds & more, Ɔkristoni");
+        assert_eq!(x.attr("note"), Some("Bread & wine\n\u{2014} Luke 22"));
+    }
+
+    #[test]
+    fn damaged_text_is_an_error_not_missing_words() {
+        for bad in [
+            &b"<a>one &made-up; two</a>"[..],
+            b"<a>one & two</a>",
+            b"<a>one \xff two</a>",
+            b"<a>one</b>",
+        ] {
+            assert!(parse_xml(bad).is_err(), "{}", String::from_utf8_lossy(bad));
+        }
     }
 
     #[test]

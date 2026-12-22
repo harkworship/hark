@@ -57,10 +57,10 @@ impl<'b> Package<'b> {
             let f = archive
                 .by_index_raw(i)
                 .map_err(|_| ConvertError::NotPowerPoint)?;
-            let name = f.name().to_string();
             if f.is_dir() {
                 continue;
             }
+            let name = f.name().map_err(|_| ConvertError::NotPowerPoint)?.into_owned();
             if !name_ok(&name) {
                 return Err(ConvertError::UnsafeNames);
             }
@@ -96,8 +96,8 @@ impl<'b> Package<'b> {
         Some(buf)
     }
 
-    /// Up to `max` bytes of a part. Every byte unpacked is taken off `budget`,
-    /// even from a part that turns out too big, whatever its header says.
+    /// Up to `max` bytes of a part, taken off `budget`. A part bigger than its
+    /// header says is refused as soon as it passes that size.
     pub(crate) fn read_capped(&self, name: &str, max: u64, budget: &mut u64) -> Option<Vec<u8>> {
         let size = *self.sizes.get(name)?;
         if size > max {

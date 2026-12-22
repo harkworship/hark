@@ -70,7 +70,7 @@ fn files_under(dir: &Path) -> BTreeSet<String> {
 
 fn entry_names(zip_path: &Path) -> Vec<String> {
     let z = ZipArchive::new(fs::File::open(zip_path).unwrap()).unwrap();
-    z.file_names().map(str::to_owned).collect()
+    z.file_names().map(|n| n.unwrap().into_owned()).collect()
 }
 
 fn percent_encode(path: &str) -> String {
@@ -151,7 +151,7 @@ fn a_deck_keeps_its_pictures_video_and_font_through_a_round_trip() {
     let mut z = ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
     {
         let first = z.by_index(0).unwrap();
-        assert_eq!(first.name(), "mimetype");
+        assert_eq!(first.name().unwrap(), "mimetype");
         assert_eq!(first.compression(), CompressionMethod::Stored);
     }
     let mut manifest = String::new();

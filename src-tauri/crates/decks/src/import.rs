@@ -209,7 +209,7 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_owned();
+        let name = entry.name().map_err(damaged)?.into_owned();
         let Some((kind, ext)) = classify(&name) else { continue };
         let ext = ext.to_owned();
         let declared = entry.size();
