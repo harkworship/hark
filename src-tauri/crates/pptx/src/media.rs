@@ -1,7 +1,8 @@
 //! Media: collect what slides use, re-encode it once, write it by content hash.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -13,8 +14,9 @@ use image::{AnimationDecoder, DynamicImage, ExtendedColorType, ImageEncoder, Ima
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use crate::geom_glue;
+use crate::emf::{emf_to_svg, wmf_to_svg};
 use crate::pkg::{Package, MAX_PIXELS};
+use crate::svg_clean::clean_svg;
 
 pub(crate) const PLACEHOLDER: &str = "@m:";
 
@@ -61,32 +63,36 @@ impl MediaTable {
                 key += &format!("{v:02x}");
             }
         }
-        if let Ok(mut m) = self.reqs.lock() {
-            let e = m.entry(key.clone()).or_insert(Req {
-                path: path.to_string(),
-                crop,
-                duotone,
-                raw: false,
-                max_w: 0.0,
-                max_h: 0.0,
-            });
-            e.max_w = e.max_w.max(w);
-            e.max_h = e.max_h.max(h);
-        }
-        key
+        let req = Req {
+            path: path.to_string(),
+            crop,
+            duotone,
+            raw: false,
+            max_w: w,
+            max_h: h,
+        };
+        self.want(key, req)
     }
 
     pub(crate) fn raw(&self, path: &str) -> String {
-        let key = format!("{PLACEHOLDER}raw:{path}");
+        let req = Req {
+            path: path.to_string(),
+            crop: None,
+            duotone: None,
+            raw: true,
+            max_w: 0.0,
+            max_h: 0.0,
+        };
+        self.want(format!("{PLACEHOLDER}raw:{path}"), req)
+    }
+
+    /// Notes one use of a file, and keeps the largest size it's used at.
+    fn want(&self, key: String, req: Req) -> String {
         if let Ok(mut m) = self.reqs.lock() {
-            m.entry(key.clone()).or_insert(Req {
-                path: path.to_string(),
-                crop: None,
-                duotone: None,
-                raw: true,
-                max_w: 0.0,
-                max_h: 0.0,
-            });
+            let (w, h) = (req.max_w, req.max_h);
+            let e = m.entry(key.clone()).or_insert(req);
+            e.max_w = e.max_w.max(w);
+            e.max_h = e.max_h.max(h);
         }
         key
     }
@@ -166,70 +172,65 @@ pub(crate) fn ext_of(path: &str) -> String {
         .map_or(String::new(), |(_, e)| e.to_ascii_lowercase())
 }
 
+/// Where each request ended up, or why it didn't.
+pub(crate) type Stored = HashMap<String, Result<Resolved, String>>;
+
+/// Gets every requested file ready and writes it to `media_dir`.
 pub(crate) fn process(
     pkg: &Package,
     reqs: HashMap<String, Req>,
     media_dir: &Path,
     prefix: &str,
-) -> (HashMap<String, Result<Resolved, String>>, MediaStats) {
-    let results: Vec<(String, Result<(Resolved, u64), Fail>)> = reqs
-        .par_iter()
-        .map(|(key, req)| {
-            let out = pkg
-                .read(&req.path)
-                .ok_or_else(|| Fail::Bad("missing from the file".to_string()))
-                .and_then(|bytes| {
-                    let prepared = if req.raw {
-                        Prepared {
-                            bytes,
-                            ext: store_ext(&req.path),
-                            natural: None,
-                        }
-                    } else {
-                        // A decoder bug on one odd picture loses that picture, not the deck.
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            prepare_image(&bytes, &req.path, req)
-                        }))
-                        .unwrap_or_else(|_| Err("couldn't be decoded".to_string()))
-                        .map_err(Fail::Bad)?
-                    };
-                    let size = prepared.bytes.len() as u64;
-                    let name = write_hashed(media_dir, &prepared.bytes, &prepared.ext)
-                        .map_err(Fail::Storage)?;
-                    Ok((
-                        Resolved {
-                            rel: format!("{prefix}/{name}"),
-                            natural: prepared.natural,
-                        },
-                        size,
-                    ))
-                });
-            (key.clone(), out)
-        })
+) -> (Stored, MediaStats) {
+    let store = |req: &Req| -> Result<(Resolved, u64), Fail> {
+        let ready = prepare(pkg, req).map_err(Fail::Bad)?;
+        let name = write_hashed(media_dir, &ready.bytes, &ready.ext).map_err(Fail::Storage)?;
+        let file = Resolved {
+            rel: format!("{prefix}/{name}"),
+            natural: ready.natural,
+        };
+        Ok((file, ready.bytes.len() as u64))
+    };
+    let results: Vec<_> = reqs
+        .into_par_iter()
+        .map(|(key, req)| (key, store(&req)))
         .collect();
 
-    let mut map = HashMap::new();
-    let mut output_bytes = 0;
-    let mut storage = None;
-    let mut counted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut stored = HashMap::new();
+    let mut stats = MediaStats::default();
+    let mut counted = HashSet::new();
     for (key, res) in results {
-        match res {
-            Ok((r, size)) => {
-                if counted.insert(r.rel.clone()) {
-                    output_bytes += size;
+        let res = match res {
+            Ok((file, size)) => {
+                if counted.insert(file.rel.clone()) {
+                    stats.output_bytes += size;
                 }
-                map.insert(key, Ok(r));
+                Ok(file)
             }
-            Err(Fail::Bad(e)) => {
-                map.insert(key, Err(e));
-            }
+            Err(Fail::Bad(e)) => Err(e),
             Err(Fail::Storage(e)) => {
-                storage.get_or_insert(e.clone());
-                map.insert(key, Err(e));
+                stats.storage.get_or_insert_with(|| e.clone());
+                Err(e)
             }
-        }
+        };
+        stored.insert(key, res);
     }
-    (map, MediaStats { output_bytes, storage })
+    (stored, stats)
+}
+
+/// One file as it will be stored.
+fn prepare(pkg: &Package, req: &Req) -> Result<Prepared, String> {
+    let bytes = pkg.read(&req.path).ok_or("missing from the file")?;
+    if req.raw {
+        return Ok(Prepared {
+            bytes,
+            ext: store_ext(&req.path),
+            natural: None,
+        });
+    }
+    // A decoder bug on one odd picture loses that picture, not the deck.
+    catch_unwind(AssertUnwindSafe(|| prepare_image(&bytes, &req.path, req)))
+        .unwrap_or_else(|_| Err("couldn't be decoded".to_string()))
 }
 
 /// Why a picture or sound didn't make it. A bad or missing part only loses
@@ -259,106 +260,116 @@ fn is_animated_gif(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-fn prepare_image(bytes: &[u8], path: &str, req: &Req) -> Result<Prepared, String> {
-    let ext = ext_of(path);
-    match ext.as_str() {
-        // A compressed SVG can't be checked, and is rare enough to skip.
-        "svgz" => return Err("compressed SVG isn't supported".into()),
-        "svg" => {
-            return Ok(Prepared {
-                bytes: crate::svg_clean::clean_svg(bytes)?,
-                ext: "svg".into(),
-                natural: None,
-            })
-        }
-        "emf" | "wmf" => {
-            let svg = geom_glue::emf_to_svg(bytes, ext == "wmf")
-                .ok_or_else(|| "metafile can't be drawn".to_string())?;
-            return Ok(Prepared {
-                bytes: svg,
-                ext: "svg".into(),
-                natural: None,
-            });
-        }
-        _ => {}
-    }
-    let (iw, ih) = dims(bytes).ok_or_else(|| "unreadable picture".to_string())?;
-    if u64::from(iw) * u64::from(ih) > MAX_PIXELS {
-        return Err("picture is over 64 megapixels".into());
-    }
-    if ext == "gif" && is_animated_gif(bytes) {
-        return Ok(Prepared {
-            bytes: bytes.to_vec(),
-            ext: "gif".into(),
-            natural: Some((iw, ih)),
-        });
-    }
-
-    // What the largest use of this picture needs.
-    let (disp_w, disp_h) = (req.max_w.max(1.0), req.max_h.max(1.0));
-    let (full_w, full_h) = (f64::from(iw), f64::from(ih));
-    let (vis_w, vis_h) = req
-        .crop
-        .map_or((full_w, full_h), |c| (full_w * c[2], full_h * c[3]));
-    let want = (2.0 * disp_w / vis_w).max(2.0 * disp_h / vis_h);
-    let long_cap = 3840.0 / vis_w.max(vis_h);
-    let scale = want.min(long_cap).min(1.0);
-    let resize = scale < 0.95;
-    let bake = req.crop.is_some() || req.duotone.is_some();
-
-    let kept_ext = match ext.as_str() {
+/// The name a picture keeps when its own bytes are stored. `None` for a kind Hark always converts.
+fn kept_ext(ext: &str) -> Option<&'static str> {
+    match ext {
         "jpg" | "jpeg" => Some("jpg"),
         "png" => Some("png"),
         "webp" => Some("webp"),
         "gif" => Some("gif"),
         _ => None,
+    }
+}
+
+/// A picture ready to store: a drawing as clean SVG, anything else no bigger than its
+/// largest use needs.
+fn prepare_image(bytes: &[u8], path: &str, req: &Req) -> Result<Prepared, String> {
+    let ext = ext_of(path);
+    let svg = match ext.as_str() {
+        // A compressed SVG can't be checked, and is rare enough to skip.
+        "svgz" => return Err("compressed SVG isn't supported".into()),
+        "svg" => clean_svg(bytes)?,
+        "emf" | "wmf" => metafile_svg(bytes, ext == "wmf").ok_or("metafile can't be drawn")?,
+        _ => return prepare_bitmap(bytes, &ext, req),
     };
-    if !resize && !bake {
-        if let Some(k) = kept_ext {
-            if bytes.len() < 16 * 1024 || (k == "jpg" && bytes.len() < 64 * 1024) {
-                return Ok(Prepared {
-                    bytes: bytes.to_vec(),
-                    ext: k.into(),
-                    natural: Some((iw, ih)),
-                });
-            }
+    Ok(Prepared {
+        bytes: svg,
+        ext: "svg".into(),
+        natural: None,
+    })
+}
+
+/// An SVG drawn from an EMF or WMF file. Records the drawer skips are left out of it.
+fn metafile_svg(bytes: &[u8], is_wmf: bool) -> Option<Vec<u8>> {
+    let drawn = if is_wmf {
+        wmf_to_svg(bytes)
+    } else {
+        emf_to_svg(bytes)
+    }?;
+    Some(drawn.svg.into_bytes())
+}
+
+fn prepare_bitmap(bytes: &[u8], ext: &str, req: &Req) -> Result<Prepared, String> {
+    let (w, h) = dims(bytes).ok_or("unreadable picture")?;
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err("picture is over 64 megapixels".into());
+    }
+    let as_it_is = |ext: &str| {
+        Ok(Prepared {
+            bytes: bytes.to_vec(),
+            ext: ext.into(),
+            natural: Some((w, h)),
+        })
+    };
+    if ext == "gif" && is_animated_gif(bytes) {
+        return as_it_is("gif");
+    }
+    let scale = scale_for(req, w, h);
+    let resize = scale < 0.95;
+    // The file's own bytes will do when nothing about the picture changes.
+    let changed = resize || req.crop.is_some() || req.duotone.is_some();
+    let own = kept_ext(ext).filter(|_| !changed);
+    if let Some(ext) = own {
+        let small = if ext == "jpg" { 64 * 1024 } else { 16 * 1024 };
+        if bytes.len() < small {
+            return as_it_is(ext);
         }
     }
 
     let mut img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    if let Some(c) = req.crop {
-        let x = (c[0] * full_w).round() as u32;
-        let y = (c[1] * full_h).round() as u32;
-        let w = ((c[2] * full_w).round() as u32).clamp(1, iw.saturating_sub(x).max(1));
-        let h = ((c[3] * full_h).round() as u32).clamp(1, ih.saturating_sub(y).max(1));
-        img = img.crop_imm(x.min(iw - 1), y.min(ih - 1), w, h);
+    if let Some(part) = req.crop {
+        img = cropped(&img, part);
     }
     if resize {
-        let nw = ((f64::from(img.width()) * scale).round() as u32).max(1);
-        let nh = ((f64::from(img.height()) * scale).round() as u32).max(1);
-        img = img.resize_exact(nw, nh, FilterType::CatmullRom);
+        let side = |px: u32| ((f64::from(px) * scale).round() as u32).max(1);
+        img = img.resize_exact(
+            side(img.width()),
+            side(img.height()),
+            FilterType::CatmullRom,
+        );
     }
-    if let Some(d) = req.duotone {
-        img = DynamicImage::ImageRgba8(duotone(img.to_rgba8(), d));
+    if let Some(colours) = req.duotone {
+        img = DynamicImage::ImageRgba8(duotone(img.to_rgba8(), colours));
     }
-    let natural = Some((img.width(), img.height()));
-    let (encoded, out_ext) = encode(&img, kept_ext == Some("jpg"))?;
-    if !resize && !bake {
-        if let Some(k) = kept_ext {
-            if encoded.len() >= bytes.len() {
-                return Ok(Prepared {
-                    bytes: bytes.to_vec(),
-                    ext: k.into(),
-                    natural,
-                });
-            }
-        }
+    let (encoded, new_ext) = encode(&img, kept_ext(ext) == Some("jpg"))?;
+    match own {
+        Some(ext) if encoded.len() >= bytes.len() => as_it_is(ext),
+        _ => Ok(Prepared {
+            bytes: encoded,
+            ext: new_ext.into(),
+            natural: Some((img.width(), img.height())),
+        }),
     }
-    Ok(Prepared {
-        bytes: encoded,
-        ext: out_ext.into(),
-        natural,
-    })
+}
+
+/// How much to shrink a `w` by `h` picture: enough pixels for twice its largest size on the
+/// slide, and at most 3840 along its longer visible side. Never above 1.
+fn scale_for(req: &Req, w: u32, h: u32) -> f64 {
+    let (w, h) = (f64::from(w), f64::from(h));
+    let (vis_w, vis_h) = req.crop.map_or((w, h), |c| (w * c[2], h * c[3]));
+    let want = (2.0 * req.max_w.max(1.0) / vis_w).max(2.0 * req.max_h.max(1.0) / vis_h);
+    let long_cap = 3840.0 / vis_w.max(vis_h);
+    want.min(long_cap).min(1.0)
+}
+
+/// The part of a picture that shows, given as shares of it: x, y, width and height.
+fn cropped(img: &DynamicImage, part: [f64; 4]) -> DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    let px = |share: f64, side: u32| (share * f64::from(side)).round() as u32;
+    let (x, y) = (px(part[0], w), px(part[1], h));
+    let cut_w = px(part[2], w).clamp(1, w.saturating_sub(x).max(1));
+    let cut_h = px(part[3], h).clamp(1, h.saturating_sub(y).max(1));
+    img.crop_imm(x.min(w - 1), y.min(h - 1), cut_w, cut_h)
 }
 
 /// Recolours a picture by its brightness: black becomes `lo`, white `hi`, alpha stays.
@@ -380,7 +391,7 @@ fn duotone(mut img: image::RgbaImage, [lo, hi]: [[u8; 3]; 2]) -> image::RgbaImag
 fn encode(img: &DynamicImage, photo: bool) -> Result<(Vec<u8>, &'static str), String> {
     let rgba = img.to_rgba8();
     let mut transparent = false;
-    let mut colours = std::collections::HashSet::new();
+    let mut colours = HashSet::new();
     let mut many = false;
     for p in rgba.pixels() {
         if p.0[3] < 255 {
