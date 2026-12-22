@@ -4,7 +4,7 @@
 
 use super::cueless::names_order;
 use super::cues::{SINGERS, SINGER_TITLES};
-use super::titles::TITLE_TRAILING_FILLER;
+use super::read_title::TITLE_TRAILING_FILLER;
 use crate::direct::parser::{among, lowered, parse_spoken_number};
 
 /// The words of `text` in lower case, with straight apostrophes.

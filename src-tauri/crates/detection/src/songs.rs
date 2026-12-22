@@ -25,6 +25,7 @@ mod known_titles;
 mod number_fixes;
 mod numbers;
 mod pending;
+mod read_title;
 mod take_backs;
 mod title_ends;
 mod titles;

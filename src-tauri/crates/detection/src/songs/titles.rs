@@ -2,32 +2,23 @@
 
 use super::cue_scan::Named;
 use super::cues::{names_no_song_part, SINGERS, SINGER_TITLES};
-use super::numbers::is_grouped_number;
 use super::pending::PendingKind;
 use super::take_backs::ends_on_switch;
 use super::title_ends::{
-    aside_after, crosses_aside, doubts_title, without_trailing_marker, AFTER_TITLE_COMMA, AS_THE,
-    NOT_GOING_ON, PENDING_FILLER,
+    aside_after, crosses_aside, doubts_title, without_trailing_marker,
 };
-use super::words::{addresses, snippet_window, word_char, FILLER};
+use super::words::{snippet_window, word_char};
 use super::{SongQuery, TitleCandidate};
 use crate::direct::past_talk::points_back;
 use crate::direct::sentences::last_sentence;
 use crate::direct::parser::{
-    among as is_any, defers, ends_on_correction, is_refusal_words, parse_spoken_number, puts_off,
+    among as is_any, defers, ends_on_correction, parse_spoken_number, puts_off,
     tokenize, unfinished, Kind, PutOff, Token, ADDRESS_WORDS,
 };
 
 pub(super) const TITLE_MAX_WORDS: usize = 8;
 
 pub(super) const PENDING_TITLE_MAX_WORDS: usize = 8;
-
-pub(super) const TITLE_LEADING_FILLER: &[&str] = &["is"];
-
-pub(super) const TITLE_TRAILING_FILLER: &[&str] = &[
-    "together", "now", "today", "again", "please", "everyone", "this", "morning", "evening",
-    "tonight", "church", "my", "brethren", "twice", "loud", "louder",
-];
 
 /// Parts of a song, as in "sing the first verse" or "the chorus again".
 const SONG_PARTS: &[&str] = &["verse", "verses", "chorus", "stanza", "refrain", "bridge"];
@@ -72,66 +63,6 @@ const JOINING_WORDS: &[&str] = &[
 pub(super) const NOT_TITLE_START: &[&str] = &[
     "hymn", "hymns", "hymnal", "hymnals", "mhb", "number", "no", "page", "and", "then", "so",
     "but", "about", "please", "can", "could", "would", "not", "pray", "kneel",
-];
-
-/// Lowercase function words that open talk, as in "after the announcements".
-/// A capital straight after one can still start a title: "to God be the glory".
-const LOWERCASE_TALK_OPENERS: &[&str] = &["to", "by", "after", "before", "in", "sung"];
-
-/// Lowercase words that start talk rather than a title, as in "sing with all
-/// your heart". In capitals they can start one.
-const LOWERCASE_NOT_TITLE_START: &[&str] = &[
-    "with",
-    "something",
-    "praises",
-    "of",
-    "for",
-    "that",
-    "again",
-    "along",
-    "unto",
-    "as",
-    "while",
-    "first",
-    "next",
-    "later",
-    "now",
-    "together",
-];
-
-/// What can follow "it" in "let's sing it again", which is not a title.
-const AFTER_IT: &[&str] = &["again", "one", "once", "more", "yet"];
-
-/// Things a service leads into that aren't songs.
-const NOT_TITLES: &[&str] = &[
-    "a song",
-    "a hymn",
-    "a psalm",
-    "to the Lord",
-    "unto the Lord",
-    "to God",
-    "to him",
-    "for us",
-    "for you",
-    "prayer",
-    "a prayer",
-    "worship",
-    "it",
-    "out loud",
-    "along",
-    "loud",
-    "louder",
-    "the hymn",
-    "that hymn",
-    "this hymn",
-    "our hymn",
-    "the song",
-    "that song",
-    "this song",
-    "our song",
-    "it with me",
-    "it with us",
-    "that",
 ];
 
 /// "Let's sing way maker instead" carries its own cue, so the title it names is cued.
@@ -258,186 +189,6 @@ pub(super) fn title_query(text: String, cued: bool, snippet: String) -> SongQuer
     })
 }
 
-#[allow(clippy::too_many_lines)] // one scan of the words decides where the title ends
-pub(super) fn read_title(text: &str, pending: bool, capital: bool) -> Option<String> {
-    let text = after_cue(text)?;
-    if let Some((opening, closing)) = [('‘', '’'), ('“', '”'), ('«', '»'), ('"', '"'), ('\'', '\'')]
-        .into_iter()
-        .find(|(opening, _)| text.starts_with(*opening))
-    {
-        // "'Tis So Sweet" opens with an apostrophe, not a quote.
-        if let Some((quoted, _)) = text[opening.len_utf8()..].split_once(closing) {
-            let mut words: Vec<&str> = quoted
-                .split_whitespace()
-                .take(PENDING_TITLE_MAX_WORDS + 1)
-                .collect();
-            if let Some(last) = words.last_mut() {
-                *last = last.trim_end_matches(['.', ',', '!', '?', ';']);
-            }
-            return (words.len() <= PENDING_TITLE_MAX_WORDS)
-                .then(|| checked_title(&words))
-                .flatten();
-        }
-    }
-    let mut words = Vec::new();
-    let cap = if pending {
-        PENDING_TITLE_MAX_WORDS + 1
-    } else {
-        TITLE_MAX_WORDS
-    };
-    let leading = if pending {
-        PENDING_FILLER
-    } else {
-        TITLE_LEADING_FILLER
-    };
-    let mut raws = text.split_whitespace().peekable();
-    let mut previous = "";
-    let mut single_quoted = false;
-    while let Some(raw) = raws.next() {
-        // A quote with no partner: "let's sing “Amazing Grace" or «Amazing Grace».
-        let raw = if words.is_empty() {
-            let bare = raw.trim_start_matches(['“', '‘', '«', '"']);
-            single_quoted = raw.starts_with('‘');
-            if bare.is_empty() {
-                continue;
-            }
-            bare
-        } else {
-            raw
-        };
-        // "Let us sing this, Blessed Assurance": "this," points at the title.
-        if words.is_empty() && matches!(raw, "this," | "that," | "it," | "one,") {
-            continue;
-        }
-        let word = raw.trim_end_matches(['.', ',', '!', '?', ';', '”', '»', '"']);
-        let word = if single_quoted {
-            word.trim_end_matches('’')
-        } else {
-            word
-        };
-        // "Let's sing it, Blessed Assurance" has no "it" in the title.
-        if words.is_empty() && (is_any(word, FILLER) || word == "it" && raw.ends_with(',')) {
-            continue;
-        }
-        // "Our closing hymn will be Amazing Grace", where "Be Thou My
-        // Vision" keeps its "Be".
-        if words.is_empty()
-            && (is_any(word, &["will", "shall", "would"])
-                || word.eq_ignore_ascii_case("be") && is_any(previous, &["will", "shall", "would"]))
-        {
-            previous = word;
-            continue;
-        }
-        previous = word;
-        let next = raws
-            .peek()
-            .map(|next| next.trim_end_matches(['.', ',', '!', '?', ';']));
-        if !words.is_empty()
-            && is_any(word, &["as"])
-            && next.is_some_and(|next| is_any(next, AS_THE))
-        {
-            break;
-        }
-        // "Amazing Grace by John Newton" names the author, not more title.
-        if words.len() > 1
-            && is_any(word, &["by"])
-            && next.is_some_and(|next| next.starts_with(char::is_uppercase))
-        {
-            break;
-        }
-        // "Amazing Grace — um" and "Amazing Grace and then Blessed Assurance"
-        // end the title at the dash or the "and then".
-        if !words.is_empty()
-            && (word.chars().all(|ch| matches!(ch, '-' | '–' | '—'))
-                || word == "then"
-                || is_any(word, &["and"]) && next.is_some_and(|next| next == "then"))
-        {
-            break;
-        }
-        // "Great Is Thy Faithfulness O God my Father": a capital O after the
-        // first words of a title opens the lyric line.
-        if word == "O" && words.len() >= 3 {
-            break;
-        }
-        if !(word.is_empty() || words.is_empty() && is_any(word, leading)) {
-            words.push(word);
-        }
-        // "To God Be the Glory, great things He hath done" stops at the comma.
-        let title_case = words.len() > 1 && words.iter().all(|word| capital_or_short(word));
-        let comma_ends = raw.ends_with(',')
-            && next.is_some_and(|next| {
-                is_any(next, AFTER_TITLE_COMMA)
-                    || title_case
-                        && (words.len() >= 3
-                            || !next.starts_with(char::is_uppercase)
-                            || lyric_run(raws.clone()))
-            });
-        if words.len() == cap || (raw != word && !raw.ends_with(',')) || comma_ends {
-            break;
-        }
-    }
-    if words.is_empty() || cannot_start_title(&words, capital, capital_no_opens_title(text)) {
-        return None;
-    }
-    if pending && words.len() > PENDING_TITLE_MAX_WORDS {
-        return None;
-    }
-    // A capital keeps "Morning" in "Some Glad Morning", where "together" after a title is said
-    // in lowercase.
-    while words.last().is_some_and(|word| {
-        is_any(word, TITLE_TRAILING_FILLER)
-            && (!word.starts_with(char::is_uppercase) || addresses(word))
-    }) {
-        words.pop();
-    }
-    // "As Saints of Old for us": who it is sung for is no part of the title. "Abide with Me"
-    // and "God Himself Is With Us" keep their "with".
-    if let [_, _, .., to, whom] = words[..] {
-        let lower = |word: &str| word.starts_with(char::is_lowercase);
-        if lower(to)
-            && lower(whom)
-            && to == "for"
-            && is_any(whom, &["us", "you", "me", "them", "all"])
-        {
-            words.truncate(words.len() - 2);
-        }
-    }
-    // "Amazing Grace with me" asks the room to join, where "Abide with me" and "Jesus Walk
-    // With Me" keep theirs: only a lowercase "with" after a title in title case goes.
-    if let [ref head @ .., "with", whom] = words[..] {
-        let capitals = head
-            .iter()
-            .filter(|word| word.starts_with(char::is_uppercase))
-            .count();
-        if capitals >= 2
-            && head.iter().all(|word| capital_or_short(word))
-            && matches!(whom, "me" | "us" | "everyone" | "everybody")
-        {
-            words.truncate(words.len() - 2);
-        }
-    }
-    // "the second and third stanzas" is talk about the song, not a title.
-    if words.iter().any(|word| song_part(word)) {
-        return None;
-    }
-    // "Amazing Grace next week" names the song, and the time is not part of it.
-    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
-    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
-    // "Holds Tomorrow" is the end of a title, where "grace tomorrow" is a time said after one.
-    let time = |at: &usize| !words[*at].starts_with(char::is_uppercase);
-    if let Some(at) = defers(&lower).filter(|&at| at > 0).filter(time) {
-        words.truncate(at);
-        while words
-            .last()
-            .is_some_and(|word| is_any(word, &["at", "in", "on", "for", "the"]))
-        {
-            words.pop();
-        }
-    }
-    let title = checked_title(&words)?;
-    (!is_any(&title, NOT_TITLES) && !is_singing_talk(&title)).then_some(title)
-}
-
 pub(super) fn title_queries(titles: Vec<(String, bool)>, text: &str) -> Vec<SongQuery> {
     let snippet = snippet_window(text);
     titles
@@ -480,85 +231,6 @@ pub(super) fn title_refused(after: &str) -> bool {
             .unwrap_or("")
             .split(|ch: char| !word_char(ch))
             .any(song_part)
-}
-
-/// What follows a cue, with leading space and punctuation cut. A comma
-/// straight after the cue, then a new sentence, as in "as we sing, let us
-/// give our offering", leaves no title.
-fn after_cue(text: &str) -> Option<&str> {
-    let trimmed = text.trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, ':' | ','));
-    let new_sentence = text[..text.len() - trimmed.len()].contains(',')
-        && trimmed
-            .split(|ch: char| !word_char(ch))
-            .find(|word| !word.is_empty())
-            .is_some_and(|word| is_any(word, NOT_GOING_ON));
-    (!new_sentence).then_some(trimmed)
-}
-
-/// "sing to God a new song" and "sing in the spirit" are talk. Capitals can
-/// still name a hymn, as in "To God Be the Glory".
-fn is_singing_talk(title: &str) -> bool {
-    let lower = title.to_ascii_lowercase();
-    !title.starts_with(char::is_uppercase)
-        && (lower.ends_with("a new song") || matches!(&*lower, "in the spirit" | "in tongues"))
-}
-
-/// The words up to the next punctuation read like lyrics, not a title: "Jesus
-/// is mine" after "Blessed Assurance,", where "Thou Fount of Every Blessing"
-/// after "Come," is still the title.
-fn lyric_run<'a>(raws: impl Iterator<Item = &'a str>) -> bool {
-    for raw in raws.take(PENDING_TITLE_MAX_WORDS) {
-        let word = raw.trim_end_matches(['.', ',', '!', '?', ';']);
-        if !capital_or_short(word) {
-            return true;
-        }
-        if word != raw {
-            return false;
-        }
-    }
-    false
-}
-
-/// "No Longer Slaves" and "Not What My Hands Have Done": a capital "No" or "Not"
-/// with a space after it and two more capitals opens a title. "No, How Great" and
-/// "no sorry, X" are corrections.
-fn capital_no_opens_title(text: &str) -> bool {
-    let mut words = text.split_whitespace();
-    words
-        .next()
-        .is_some_and(|first| first == "No" || first == "Not")
-        && words
-            .take(2)
-            .filter(|word| word.starts_with(char::is_uppercase))
-            .count()
-            == 2
-}
-
-fn cannot_start_title(words: &[&str], capital: bool, no_title: bool) -> bool {
-    // "10,000 Reasons" counts as capitalised by its second word.
-    let lead = match words {
-        [first, second, ..] if is_grouped_number(first) => second,
-        [first, ..] => first,
-        [] => return true,
-    }
-    .trim_start_matches(['\'', '’']);
-    let lowercase = !lead.starts_with(char::is_uppercase);
-    is_any(words[0], NOT_TITLE_START) && !no_title
-        || (capital && lowercase)
-        || (lowercase
-            && (is_any(lead, LOWERCASE_NOT_TITLE_START)
-                // "joyfully unto the Lord" is an adverb, where "holy" is a title.
-                || lead.len() > 4 && lead.to_ascii_lowercase().ends_with("ly")
-                || is_any(lead, LOWERCASE_TALK_OPENERS)
-                    && !words.get(1).is_some_and(|word| word.starts_with(char::is_uppercase))
-                || is_any(lead, &["from"]) && words.get(1).is_some_and(|w| is_any(w, &["our"]))
-                || is_any(lead, &["like"]) && words.get(1).is_some_and(|w| is_any(w, &["we"]))
-                || is_any(lead, &["it"])
-                    && words.get(1).is_some_and(|word| is_any(word, AFTER_IT))))
-        || words
-            .iter()
-            .take(3)
-            .any(|word| is_any(word, &["page", "pages"]))
 }
 
 /// What follows a few words about the song, as in "that old song, Softly and Tenderly" or
@@ -739,20 +411,4 @@ pub(super) fn title_window(after: &str) -> &str {
         .rfind(char::is_whitespace)
         .map_or(end, |at| lead + at);
     &after[..cut]
-}
-
-fn checked_title(words: &[&str]) -> Option<String> {
-    let lead = usize::from(words.len() > 1 && is_grouped_number(words[0]));
-    if words[lead..]
-        .iter()
-        .any(|word| word.bytes().any(|byte| byte.is_ascii_digit()))
-        || words.iter().all(|word| parse_spoken_number(word).is_some())
-    {
-        return None;
-    }
-    if is_refusal_words(words) {
-        return None;
-    }
-    let title = words.join(" ");
-    (title.chars().take(4).count() == 4).then_some(title)
 }

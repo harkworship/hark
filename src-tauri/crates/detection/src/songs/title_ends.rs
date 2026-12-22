@@ -5,8 +5,9 @@ use super::take_backs::{
 };
 use super::titles::{
     capital_or_short, ends_on_joining_word, NOT_TITLE_START, PENDING_TITLE_MAX_WORDS,
-    SENTENCE_STARTS, TITLE_MAX_WORDS, TITLE_TRAILING_FILLER,
+    SENTENCE_STARTS, TITLE_MAX_WORDS,
 };
+use super::read_title::TITLE_TRAILING_FILLER;
 use super::words::{addresses, word_char, FILLER};
 use crate::direct::parser::{
     among as is_any, correction_phrase_len, explained_gap, marker_run, marker_run_with, tokenize,

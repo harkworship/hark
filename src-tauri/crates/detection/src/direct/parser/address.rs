@@ -1,6 +1,6 @@
 //! Reads the chapter and verse that follow a book: "chapter 3 verse 16", "3:16", "3 16".
 
-use super::corrections::corrected;
+use super::fixes::corrected;
 use super::not_verses::{quantity_word, time_talk, NOT_PLURALS};
 use super::numbers::{consume_number_at, grouped_hundreds};
 use super::ranges::{explicit_verse_number, soft_run, soft_word, verse_range};

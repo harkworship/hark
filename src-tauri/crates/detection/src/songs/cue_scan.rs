@@ -15,7 +15,8 @@ use super::hymn_word::{hymn_word, number_after_singing, song_number};
 use super::pending::PendingKind;
 use super::take_backs::states_after_refusal;
 use super::title_ends::after_title_correction;
-use super::titles::{described_title, read_title, title_after_cue, title_window};
+use super::read_title::read_title;
+use super::titles::{described_title, title_after_cue, title_window};
 use super::words::{last_words, sentence_tail_keep_comma, word_char};
 use super::{calls, SongSpotter};
 use crate::direct::parser::{

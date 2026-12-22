@@ -10,6 +10,7 @@ mod before_item;
 mod carry;
 mod clauses;
 mod corrections;
+mod fixes;
 mod gaps;
 mod holds;
 mod later;

@@ -1,5 +1,6 @@
 //! A call half heard: what it waits for, and when a quiet room lets it go.
 
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use super::words::snippet_window;
@@ -134,6 +135,15 @@ pub(super) fn open_and(state: &PendingHymn) -> bool {
 }
 
 impl PendingHymn {
+    /// `text` with the words the last fragment left open in front.
+    pub(super) fn joined<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        if self.carry.is_empty() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(format!("{} {text}", self.carry))
+        }
+    }
+
     /// How long the call waits for the next fragment. A cue still waiting for its number or
     /// title may outlast [`HOLD_WINDOW`], but what it completes then is a card.
     pub(super) fn lasts(&self) -> Duration {

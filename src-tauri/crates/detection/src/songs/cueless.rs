@@ -4,7 +4,8 @@
 use super::cues::{
     gives_time, names_no_song_part, names_singer, NOT_NAMES, SINGERS, SINGER_TITLES,
 };
-use super::titles::{capital_or_short, read_title, title_query, NOT_TITLE_START, TITLE_MAX_WORDS};
+use super::read_title::read_title;
+use super::titles::{capital_or_short, title_query, NOT_TITLE_START, TITLE_MAX_WORDS};
 use super::words::{names_a_book, points_to_a_book, sentence_tail_keep_comma, snippet_window};
 use super::{SongQuery, TitleCandidate};
 use crate::direct::parser::{
