@@ -186,6 +186,34 @@ const TWI: Song = {
   ],
 }
 
+describe("a hymn search that fails", () => {
+  let root: Root
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    document.body.innerHTML = ""
+    useSongStore.setState({ selectedSong: null, results: [], listed: true, failed: true })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SongsTab />))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("says it couldn't search, not that there are no songs, and tries again when asked", async () => {
+    const text = () => document.body.textContent
+    expect(text()).toContain("Hark couldn't search the songs")
+    expect(text()).not.toContain("No songs yet")
+
+    const again = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Try again",
+    )!
+    await press(again)
+    await settle()
+    expect(useSongStore.getState().failed).toBe(false)
+    expect(text()).not.toContain("Hark couldn't search the songs")
+  })
+})
+
 describe("songs tab", () => {
   let root: Root
 

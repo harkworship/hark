@@ -72,6 +72,11 @@ export function SongsTab() {
               void songActions.search("")
             }}
             onImport={() => setManageOpen(true)}
+            onRetry={() => {
+              // This button goes too, once the songs are back.
+              if (searchField.current) keepFocus(searchField.current)
+              void songActions.refresh()
+            }}
           />
         )}
       </div>
@@ -378,16 +383,33 @@ function SongList({
   query,
   onClear,
   onImport,
+  onRetry,
 }: {
   query: string
   onClear: () => void
   onImport: () => void
+  onRetry: () => void
 }) {
   const results = useSongStore((s) => s.results)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   // The list is empty until the first browse answers, which says nothing
   // about the library yet.
   const browsed = useSongStore((s) => s.listed)
+  const failed = useSongStore((s) => s.failed)
+  if (failed) {
+    return (
+      <EmptyState
+        object="song"
+        title="Hark couldn't search the songs"
+        detail="Your songs are still there. Try the search again."
+        className="h-full"
+      >
+        <Button variant="secondary" onClick={onRetry}>
+          Try again
+        </Button>
+      </EmptyState>
+    )
+  }
   if (results.length === 0) {
     return browsed ? <NoSongs typed={query.trim()} onClear={onClear} onImport={onImport} /> : null
   }
