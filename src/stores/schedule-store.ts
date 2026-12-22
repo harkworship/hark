@@ -119,20 +119,14 @@ interface ScheduleState {
   setCued: (item: ScheduleItem | null, index: number) => void
   setLive: (item: ScheduleItem | null, slideIndex: number) => void
 
-  /** Find a scripture item by book+chapter+verse. Returns index or -1. */
-  findDuplicateScripture: (bookNumber: number, chapter: number, verse: number) => number
+  /** Find a scripture item holding every one of these verses of a chapter. Returns index or -1. */
+  findDuplicateScripture: (bookNumber: number, chapter: number, ...verses: number[]) => number
   /**
-   * Refine a chapter-only scripture item in place when the verse is resolved.
-   * `resolved` is the loaded verse. Its translation is stored with its text, so
-   * the label always names the translation the words are in.
+   * Refine a chapter-only scripture item in place with the verses heard next,
+   * one or a passage. Their translation is stored with their text, so the label
+   * always names the translation the words are in.
    */
-  updateEarlyRef: (
-    bookNumber: number,
-    chapter: number,
-    verse: number,
-    reference: string,
-    resolved: Pick<Verse, "text" | "translation_id">,
-  ) => boolean
+  updateEarlyRef: (verses: Verse[], reference: string) => boolean
   /**
    * Replace a presentation item's slides and title in place (summary
    * re-present). The live item keeps its slides until the next Take, unless
@@ -318,17 +312,22 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       liveGap: null,
     }),
 
-  findDuplicateScripture: (bookNumber, chapter, verse) =>
+  findDuplicateScripture: (bookNumber, chapter, ...verses) =>
     get().items.findIndex(
       (i) =>
         i.kind === "scripture" &&
-        i.verses.some(
-          (v) => v.book_number === bookNumber && v.chapter === chapter && v.verse === verse,
+        verses.every((verse) =>
+          i.verses.some(
+            (v) => v.book_number === bookNumber && v.chapter === chapter && v.verse === verse,
+          ),
         ),
     ),
 
-  updateEarlyRef: (bookNumber, chapter, verse, reference, resolved) => {
+  updateEarlyRef: (verses, reference) => {
     let found = false
+    const first = verses[0]
+    if (!first) return false
+    const { book_number: bookNumber, chapter } = first
     set((state) => {
       const matches = (i: ScheduleItem, sameChapter: boolean) =>
         i.kind === "scripture" &&
@@ -345,20 +344,12 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
 
       found = true
       const items = [...state.items]
+      // The book-only match may be another chapter: "Romans 8", then "Romans 12:1".
       items[idx] = {
         ...item,
-        verses: [
-          {
-            ...item.verses[0],
-            // The book-only match may be another chapter: "Romans 8", then "Romans 12:1".
-            chapter,
-            verse,
-            text: resolved.text,
-            translation_id: resolved.translation_id,
-          },
-        ],
+        verses,
         reference,
-        translation: knownTranslationAbbrev(resolved.translation_id),
+        translation: knownTranslationAbbrev(first.translation_id),
         isChapterOnly: false,
       }
       return { items }
@@ -409,14 +400,18 @@ function verseItem(
   }
 }
 
-function passageItem(verses: Verse[], reference: string): ScriptureScheduleItem {
+function passageItem(
+  verses: Verse[],
+  reference: string,
+  source: ScheduleSource = "manual",
+): ScriptureScheduleItem {
   const first = verses[0]
   return {
     kind: "scripture",
     id: `vp-${first?.book_number}-${first?.chapter}-${first?.verse}-${verses.length}`,
     verses,
     reference,
-    source: "manual",
+    source,
     confidence: 1,
     addedAt: 0,
   }
@@ -1303,6 +1298,31 @@ export function useLiveOnAir(): boolean {
 }
 
 /**
+ * Whether the passage on screen, or held behind Blank, holds this verse in any
+ * translation, so the operator can page to it. With `step`, a passage the room
+ * sees moves to the slide holding the verse. One held behind Blank stays held.
+ */
+export function followLivePassage(
+  verse: Pick<Verse, "book_number" | "chapter" | "verse">,
+  step: boolean,
+): boolean {
+  const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+  if (liveItem?.kind !== "scripture" || liveItem.verses.length < 2) return false
+  if (!liveSteps()) return false
+  const holds = liveItem.verses.some(
+    (v) =>
+      v.book_number === verse.book_number && v.chapter === verse.chapter && v.verse === verse.verse,
+  )
+  if (!holds) return false
+  if (!step || !programShowsItem(useBroadcastStore.getState(), liveItem)) return true
+  const index = liveSlidesOf(liveItem).findIndex((s) =>
+    s.render?.segments.some((seg) => seg.verseNumber === verse.verse),
+  )
+  if (index >= 0 && index !== liveSlideIndex) liveGoto(liveItem, index)
+  return true
+}
+
+/**
  * The verse of an item that is one verse alone, or null. The Slides piece
  * opens such an item into its chapter, and stepping reads on through it.
  */
@@ -1690,8 +1710,8 @@ export const scheduleActions = {
     cueItem(verseItem(verse, reference, source), 0)
   },
   /** Cue a multi-verse passage into Preview (slide 0 of its reflow). */
-  cuePassage: (verses: Verse[], reference: string) => {
-    cueItem(passageItem(verses, reference), 0)
+  cuePassage: (verses: Verse[], reference: string, source?: ScheduleSource) => {
+    cueItem(passageItem(verses, reference, source), 0)
   },
   /**
    * Cue a song's stanza into Preview. `opts` carries the bilingual display mode
@@ -1716,6 +1736,10 @@ export const scheduleActions = {
    */
   showVerse: (verse: Verse, reference: string) => {
     liveGoto(verseItem(verse, reference), 0)
+  },
+  /** Put a passage on screen from its first slide now, leaving Preview as it is. */
+  showPassage: (verses: Verse[], reference: string) => {
+    liveGoto(passageItem(verses, reference), 0)
   },
   /** Put a song's stanza on screen now, leaving Preview as it is. */
   showSong: (song: Song, index: number, opts?: CueSongOpts) => {

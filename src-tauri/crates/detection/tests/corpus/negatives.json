@@ -100,7 +100,7 @@
       "name": "chapter number does not arm an ordinal",
       "category": "negative/ordinal-trap",
       "fragments": ["Genesis 2", "Timothy 4 12"],
-      "expect": []
+      "expect": [{ "after_fragment": 1, "ref": "Genesis 2", "auto": true }]
     },
     {
       "name": "counting does not arm an ordinal",
@@ -265,7 +265,11 @@
   {"name": "a hedge after a fix keeps the fix a card", "category": "negative/correction", "fragments": ["John 3 16, sorry, 3 17 maybe"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": false}]},
   {"name": "make that picks the second verse", "category": "negative/correction", "fragments": ["John 3 16, make that 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
   {"name": "sorry church picks the second verse", "category": "negative/correction", "fragments": ["John 3 16, sorry church, 3 17"], "expect": [{"after_fragment": 0, "ref": "John 3:17", "auto": true}]},
-  {"name": "a fix that names a book holds the first back", "category": "negative/correction", "fragments": ["John 3 16, sorry, Romans", "8 28"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}, {"after_fragment": 1, "ref": "Romans 8:28", "auto": true}]}
-
+  {"name": "a fix that names a book holds the first back", "category": "negative/correction", "fragments": ["John 3 16, sorry, Romans", "8 28"], "expect": [{"after_fragment": 0, "ref": "John 3:16", "auto": false}, {"after_fragment": 1, "ref": "Romans 8:28", "auto": true}]},
+  {"name": "a time after a verse is not another verse", "category": "negative/plain", "fragments": ["Acts 2:42, 11:30 we break for tea."], "expect": [{"after_fragment": 0, "ref": "Acts 2:42", "auto": false}]},
+  {"name": "a count after then is not another verse", "category": "negative/plain", "fragments": ["Psalm 1:1 and 2, then 3 elders will pray."], "expect": [{"after_fragment": 0, "ref": "Psalms 1:1-2", "auto": true}]},
+  {"name": "an ordinal and a people word before a count is not a book", "category": "negative/fuzzy-tie", "fragments": ["The second Corinthian 4 elders arrived late."], "expect": []},
+  {"name": "a writer before a count is not a chapter", "category": "negative/numbers-not-book", "fragments": ["Luke wrote Luke 3 times in his notebook."], "expect": []},
+  {"name": "a misheard gospel before a clock time is quiet", "category": "negative/name-then-time", "fragments": ["Mathew 9 30."], "expect": []}
 ]
 }

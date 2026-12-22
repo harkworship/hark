@@ -164,17 +164,18 @@ fn a_bare_verse_number_after_a_correction_word_gives_a_card_in_one_fragment_or_t
 // Smaller readings
 
 #[test]
-fn a_chapter_followed_by_an_address_word_still_gives_the_chapter_card() {
-    for (text, card) in [
+fn a_chapter_followed_by_an_address_word_still_gives_the_chapter() {
+    // A whole chapter waits for a verse, so the quiet tick after it sends it.
+    for (text, chapter) in [
         ("Turn to Psalm 121, brethren", "Psalms 121:1"),
         ("Turn to Psalm 23, church.", "Psalms 23:1"),
         ("Turn to Psalm 23 church", "Psalms 23:1"),
         ("Let us take Psalm one hundred and twenty one.", "Psalms 121:1"),
         ("Make una turn go Psalm 23.", "Psalms 23:1"),
     ] {
-        let got = said(text);
-        assert_eq!(got.cards, [card], "{text}");
-        assert!(got.autos.is_empty(), "{text}: {got:?}");
+        let got = said(&format!("{text} || tick"));
+        assert_eq!(got.autos, [chapter], "{text}: {got:?}");
+        assert!(got.cards.is_empty(), "{text}: {got:?}");
     }
 }
 

@@ -961,6 +961,7 @@ describe("show the top of Heard today", () => {
       vi.mocked(invoke).mockReturnValueOnce(result)
       press(document.body, { code: "Enter", key: "Enter", altKey: true })
       await result
+      await flush()
       const after = useBroadcastStore.getState()
       expect(after.program?.segments).toEqual([{ verseNumber: 16, text: heard.verse_text }])
       expect(after.preview?.reference).toBe("Next item")

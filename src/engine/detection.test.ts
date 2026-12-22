@@ -24,27 +24,32 @@ import {
   handleSongDetections,
   startDetectionEvents,
 } from "./detection"
+import { forgetChapters } from "@/lib/chapters"
 import { island, SETTLE_MS } from "./island"
 import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
+/** Chapters get_chapter answers with, by `book:chapter`. */
+const chapters = new Map<string, Verse[]>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (cmd: string, args: { verse: number }) =>
+  invoke: (cmd: string, args: { verse: number; bookNumber: number; chapter: number }) =>
     cmd === "get_verse"
       ? new Promise((resolve) => pending.set(args.verse, resolve))
-      : cmd === "get_song"
-        ? Promise.resolve({
-            id: 250,
-            title: "Amazing Grace",
-            number: 250,
-            sections: [
-              { position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace\nhow sweet" },
-            ],
-          })
-        : Promise.resolve(null),
+      : cmd === "get_chapter"
+        ? Promise.resolve(chapters.get(`${args.bookNumber}:${args.chapter}`) ?? [])
+        : cmd === "get_song"
+          ? Promise.resolve({
+              id: 250,
+              title: "Amazing Grace",
+              number: 250,
+              sections: [
+                { position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace\nhow sweet" },
+              ],
+            })
+          : Promise.resolve(null),
 }))
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -86,6 +91,8 @@ function verse(n: number): Verse {
 
 beforeEach(() => {
   pending.clear()
+  chapters.clear()
+  forgetChapters()
   island.reset()
   useBibleStore.setState({ selectedVerse: null })
   useScheduleStore.setState({ items: [] })
@@ -136,6 +143,7 @@ function spyShows() {
   const shown = vi.fn()
   vi.spyOn(scheduleActions, "commitLive").mockImplementation(() => shown())
   vi.spyOn(scheduleActions, "showVerse").mockImplementation(() => shown())
+  vi.spyOn(scheduleActions, "showPassage").mockImplementation(() => shown())
   vi.spyOn(scheduleActions, "showSong").mockImplementation(() => shown())
   return shown
 }
@@ -768,6 +776,262 @@ describe("reading mode in hands-off mode", () => {
   })
 })
 
+describe("heard passages and chapters", () => {
+  const words = (book: number, name: string, chapter: number, n: number): Verse => ({
+    id: n,
+    translation_id: 1,
+    book_number: book,
+    book_name: name,
+    book_abbreviation: "",
+    chapter,
+    verse: n,
+    text: `${name} ${chapter}:${n} words`,
+  })
+  /** Put a chapter of `count` verses where get_chapter finds it. */
+  const chapterOf = (book: number, name: string, chapter: number, count: number) =>
+    chapters.set(
+      `${book}:${chapter}`,
+      Array.from({ length: count }, (_, i) => words(book, name, chapter, i + 1)),
+    )
+  const hit = (
+    book: number,
+    name: string,
+    chapter: number,
+    verse: number,
+    extra: Partial<DetectionResult> = {},
+  ): DetectionResult => ({
+    ...detection(verse),
+    verse_ref: `${name} ${chapter}:${verse}`,
+    book_name: name,
+    book_number: book,
+    chapter,
+    ...extra,
+  })
+  const romans = (start: number, end?: number) =>
+    hit(
+      45,
+      "Romans",
+      8,
+      start,
+      end ? { verse_ref: `Romans 8:${start}–${end}`, verse_end: end } : {},
+    )
+  const psalm = (extra: Partial<DetectionResult> = {}) =>
+    hit(19, "Psalms", 23, 1, {
+      verse_ref: "Psalms 23",
+      is_chapter_only: true,
+      auto_queued: false,
+      ...extra,
+    })
+
+  /** Hear a batch, answering every single-verse lookup from the chapters. */
+  async function hear(...batch: DetectionResult[]) {
+    const done = handleDetections(batch)
+    await Promise.resolve()
+    await Promise.resolve()
+    for (const d of batch) {
+      const found = chapters.get(`${d.book_number}:${d.chapter}`)?.find((v) => v.verse === d.verse)
+      pending.get(d.verse)?.(found ?? null)
+    }
+    await done
+  }
+
+  const scripture = () =>
+    useScheduleStore
+      .getState()
+      .items.flatMap((i) => (i.kind === "scripture" ? [i] : []))
+      .map((i) => ({ reference: i.reference, verses: i.verses.map((v) => v.verse) }))
+
+  beforeEach(() => {
+    chapterOf(45, "Romans", 8, 39)
+    chapterOf(19, "Psalms", 23, 6)
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0, liveItem: null })
+    useBroadcastStore.setState({ preview: null, previewMedia: null, previewSlide: null })
+  })
+
+  it("titles a range with the passage and quotes its first verse", async () => {
+    await hear(romans(1, 11))
+    expect(island.get().heard).toMatchObject([
+      { title: "Romans 8:1–11", text: "Romans 8:1 words", maybe: false },
+    ])
+  })
+
+  it("stops a range said past the chapter at its last verse", async () => {
+    await hear(hit(19, "Psalms", 23, 4, { verse_end: 12 }))
+    expect(heardTitles()).toEqual(["Psalms 23:4–6"])
+  })
+
+  it("previews and shows the whole passage from the card", async () => {
+    await hear(romans(1, 11))
+    const [card] = island.get().heard
+    card!.preview()
+    const cued = useScheduleStore.getState().cuedItem
+    expect(cued?.kind === "scripture" && cued.verses.map((v) => v.verse)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    ])
+    expect(cued?.kind === "scripture" && cued.reference).toBe("Romans 8:1–11")
+    expect(useBroadcastStore.getState().program).toBeNull()
+
+    card!.show()
+    const live = useScheduleStore.getState().liveItem
+    expect(live?.kind === "scripture" && live.verses).toHaveLength(11)
+    expect(useBroadcastStore.getState().program?.segments[0]?.verseNumber).toBe(1)
+    // Show leaves what the operator cued in Preview.
+    expect(useScheduleStore.getState().cuedItem).toBe(cued)
+  })
+
+  it("shows a sure passage in hands-off mode", async () => {
+    const take = spyShows()
+    const passage = vi.mocked(scheduleActions.showPassage)
+    useSettingsStore.setState({ autoTake: true })
+    await hear(romans(1, 11))
+    expect(take).toHaveBeenCalledTimes(1)
+    expect(passage.mock.calls[0]?.[0]).toHaveLength(11)
+    expect(passage.mock.calls[0]?.[1]).toBe("Romans 8:1–11")
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("adds a sure passage to the schedule once, and finds it again by any of its verses", async () => {
+    await hear(romans(1, 11))
+    expect(scripture()).toEqual([
+      { reference: "Romans 8:1–11", verses: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
+    ])
+    const flash = vi.spyOn(useScheduleStore.getState(), "flashItem")
+    await hear(romans(1, 11))
+    await hear(romans(4, 6))
+    await hear(romans(9))
+    expect(scripture()).toHaveLength(1)
+    expect(flash).toHaveBeenCalledTimes(3)
+    // A longer passage is new.
+    await hear(romans(1, 15))
+    expect(scripture().map((i) => i.reference)).toEqual(["Romans 8:1–11", "Romans 8:1–15"])
+  })
+
+  it("titles a chapter as the chapter, quotes verse 1, and works on verse 1", async () => {
+    await hear(psalm())
+    const [card] = island.get().heard
+    expect(card).toMatchObject({ title: "Psalms 23", text: "Psalms 23:1 words" })
+    card!.preview()
+    const cued = useScheduleStore.getState().cuedItem
+    expect(cued?.kind === "scripture" && cued.verses.map((v) => v.verse)).toEqual([1])
+    expect(useBibleStore.getState().selectedVerse?.verse).toBe(1)
+    card!.show()
+    expect(useBroadcastStore.getState().program?.reference).toMatch(/^Psalms 23:1\b/)
+  })
+
+  it("calls a chapter below the threshold Maybe, and never shows a chapter on its own", async () => {
+    const take = spyShows()
+    useSettingsStore.setState({ autoTake: true })
+    await hear(psalm({ confidence: 0.6 }))
+    expect(island.get().heard[0]).toMatchObject({ title: "Psalms 23", maybe: true })
+    island.reset()
+    // Even sure, a chapter only says where to look, so it waits on the card.
+    await hear(psalm({ auto_queued: true, confidence: 0.95 }))
+    expect(island.get().heard[0]).toMatchObject({ title: "Psalms 23", maybe: false })
+    expect(take).not.toHaveBeenCalled()
+  })
+
+  it("refines a chapter in the schedule with the verse heard next, not a second item", async () => {
+    await hear(psalm({ auto_queued: true }))
+    expect(scripture()).toEqual([{ reference: "Psalms 23", verses: [1] }])
+    await hear(hit(19, "Psalms", 23, 4))
+    expect(scripture()).toEqual([{ reference: "Psalms 23:4", verses: [4] }])
+  })
+
+  it("refines a chapter in the schedule with a range heard next", async () => {
+    await hear(psalm({ auto_queued: true }))
+    await hear(hit(19, "Psalms", 23, 1, { verse_end: 3 }))
+    expect(scripture()).toEqual([{ reference: "Psalms 23:1–3", verses: [1, 2, 3] }])
+  })
+
+  it("makes verses of one chapter heard together one passage", async () => {
+    chapterOf(40, "Matthew", 5, 48)
+    const matthew = (n: number) => hit(40, "Matthew", 5, n)
+    await hear(matthew(3), matthew(5), matthew(9))
+    expect(island.get().heard).toMatchObject([
+      { title: "Matthew 5:3, 5, 9", text: "Matthew 5:3 words" },
+    ])
+    expect(scripture()).toEqual([{ reference: "Matthew 5:3, 5, 9", verses: [3, 5, 9] }])
+  })
+
+  it("gives verses from different chapters heard together a card each, in the order said", async () => {
+    chapterOf(45, "Romans", 5, 21)
+    chapterOf(45, "Romans", 6, 23)
+    await hear(hit(45, "Romans", 5, 8), hit(45, "Romans", 6, 23))
+    expect(heardTitles()).toEqual(["Romans 5:8", "Romans 6:23"])
+  })
+
+  it("drops a chapter heard with a verse of it", async () => {
+    await hear(psalm(), hit(19, "Psalms", 23, 4))
+    expect(heardTitles()).toEqual(["Psalms 23:4"])
+  })
+
+  it("doesn't offer a passage the room already sees", async () => {
+    putOnAir({
+      ...BASE,
+      id: "p1",
+      kind: "scripture",
+      reference: "Romans 8:1–11",
+      verses: Array.from({ length: 11 }, (_, i) => words(45, "Romans", 8, i + 1)),
+    })
+    await hear(romans(1, 11))
+    await hear(romans(2, 4))
+    expect(island.get().heard).toEqual([])
+    // A chapter whose verses are on screen says nothing new either.
+    await hear(hit(45, "Romans", 8, 1, { verse_ref: "Romans 8", is_chapter_only: true }))
+    expect(island.get().heard).toEqual([])
+  })
+})
+
+describe("reading inside a passage on air", () => {
+  const passage = Array.from({ length: 8 }, (_, i) => ({
+    ...verse(i + 1),
+    text: "word ".repeat(60),
+  }))
+  const read = (n: number): ReadingAdvance => ({
+    book_number: 43,
+    book_name: "John",
+    translation_id: 1,
+    chapter: 3,
+    verse: n,
+    verse_text: `verse ${n}`,
+    reference: `John 3:${n}`,
+    confidence: 0.9,
+  })
+
+  beforeEach(() => {
+    useScheduleStore.setState({ cuedItem: null, cuedIndex: 0, liveItem: null })
+    useBroadcastStore.getState().clearProgram()
+    scheduleActions.showPassage(passage, "John 3:1–8")
+  })
+
+  const slideNow = () => useScheduleStore.getState().liveSlideIndex
+  const shownVerses = () =>
+    useBroadcastStore.getState().program?.segments.map((s) => s.verseNumber) ?? []
+
+  it("steps the passage to the slide with the verse read, in hands-off mode", () => {
+    useSettingsStore.setState({ autoTake: true })
+    // Long verses, so the passage spans several slides.
+    expect(shownVerses()).not.toContain(8)
+    handleReadingAdvance(read(8))
+    expect(slideNow()).toBeGreaterThan(0)
+    expect(shownVerses()).toContain(8)
+    const live = useScheduleStore.getState().liveItem
+    expect(live?.kind === "scripture" && live.verses).toHaveLength(8)
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("leaves the passage alone and opens no card without hands-off mode", () => {
+    handleReadingAdvance(read(8))
+    expect(slideNow()).toBe(0)
+    expect(island.get().heard).toEqual([])
+  })
+
+  it("treats a verse outside the passage as before", () => {
+    handleReadingAdvance(read(12))
+    expect(heardTitles()).toEqual(["John 3:12"])
+  })
+})
+
 describe("handleSongDetections", () => {
   const song = (extra: Partial<SongDetectionResult>): SongDetectionResult => ({
     hymnalSlug: "sda",
@@ -981,9 +1245,17 @@ describe("Blank and automatic showing", () => {
   }
   const hear = (n: number) => lookUp(n)()
 
+  function hearPassage(from: number, to: number) {
+    chapters.set("43:3", [verse(from), verse(from + 1), verse(to)])
+    return handleDetections([
+      { ...detection(from), verse_ref: `John 3:${from}–${to}`, verse_end: to },
+    ])
+  }
+
   /** Each kind of sure hit Hark can show by itself, and its card's title. */
   const HITS = [
     ["verse", "John 3:17", () => hear(17)],
+    ["passage", "John 3:17–19", () => hearPassage(17, 19)],
     ["hymn", "Hymn 250", () => handleSongDetections([hymn])],
     ["reading", "John 3:17", async () => handleReadingAdvance(advance(17))],
   ] as const

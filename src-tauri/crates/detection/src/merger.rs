@@ -70,10 +70,11 @@ impl DetectionMerger {
         let cooling_down = self.last_auto_display.is_some_and(|last| now.duration_since(last) < self.cooldown);
         all.into_iter()
             .map(|detection| {
-                let auto_queued = !detection.is_chapter_only
-                    && detection.confidence >= self.auto_queue_threshold
-                    && !cooling_down;
-                if auto_queued {
+                // A whole chapter is never shown by itself, only put on the schedule, so it
+                // neither waits for nor starts the cooldown.
+                let sure = detection.confidence >= self.auto_queue_threshold;
+                let auto_queued = sure && (detection.is_chapter_only || !cooling_down);
+                if auto_queued && !detection.is_chapter_only {
                     self.last_auto_display = Some(now);
                 }
                 MergedDetection {

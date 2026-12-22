@@ -10,7 +10,8 @@
 //! Each case in the JSON has `name`, a `category` starting with `positive/`
 //! or `negative/`, `fragments` with one string per STT fragment, and
 //! `expect`. `expect` is a list of `{ "after_fragment": N, "ref": "Book C:V" }`
-//! where N is the 0-based index of the fragment that should emit, and a range
+//! where N is the 0-based index of the fragment that should emit (the number of fragments
+//! for what a quiet room sends after the last one), and a range
 //! is written `Book C:V-V`. Negative cases use `"expect": []`. An expectation
 //! may also carry `"auto": true` or `false`. When present, the case only
 //! passes if the merged result's `auto_queued` matches.
@@ -72,6 +73,12 @@ fn run_case(case: &Case, timings: &mut Vec<Duration>) -> Vec<(usize, String, boo
         for merged in merged {
             emissions.push((i, format_ref(&merged.detection), merged.auto_queued));
         }
+    }
+    // A quiet room after the last fragment sends a whole chapter no verse followed. Held
+    // verses wait longer than this, so they stay held.
+    let quiet = detector.release_held(Instant::now() + Duration::from_secs(2));
+    for merged in merger.merge(quiet, vec![]) {
+        emissions.push((case.fragments.len(), format_ref(&merged.detection), merged.auto_queued));
     }
     emissions
 }

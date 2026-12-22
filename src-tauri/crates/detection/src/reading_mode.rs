@@ -38,6 +38,9 @@ const PREACH_MOVE_COVERAGE: f32 = 0.6;
 /// Share of a verse that must be said to move there before anything of the current verse was
 /// read. Until then the reader has only named the passage and may well be talking.
 const UNREAD_MOVE_COVERAGE: f32 = 0.5;
+/// Share of a later verse, said word for word, that shows the reader is on it although the first
+/// verse of the chapter was never heard.
+const WHOLE_VERSE_COVERAGE: f32 = 0.7;
 /// Words of the current verse, or the share of it, that show it is being read.
 const READ_WORDS: usize = 2;
 const READ_SHARE: f32 = 0.3;
@@ -144,6 +147,9 @@ pub struct ReadingMode {
     /// Nothing was read or moved to since the passage was named, so a lone number is more
     /// likely a count than a verse.
     only_named: bool,
+    /// Set while a passage named as a whole chapter waits for its first verse, which nobody
+    /// asked for, to be read: the words of it said in the last fragment.
+    first_verse: Option<Vec<u32>>,
     /// Fragments in a row that added nothing to the current verse.
     stale: u32,
     /// The speaker has stopped reading to preach. Only a clear reading of
@@ -185,6 +191,7 @@ impl ReadingMode {
             last_free: Vec::new(),
             unread: true,
             only_named: true,
+            first_verse: None,
             stale: 0,
             preaching: false,
             read_words: 0,
@@ -271,6 +278,7 @@ impl ReadingMode {
         self.last_free.clear();
         self.unread = true;
         self.only_named = true;
+        self.first_verse = None;
         self.stale = 0;
         self.preaching = false;
         self.read_words = 0;
@@ -292,6 +300,9 @@ impl ReadingMode {
             self.heard.fill(false);
             self.unread = true;
             self.preaching = true;
+            if let Some(said) = &mut self.first_verse {
+                said.clear();
+            }
         }
     }
 
@@ -338,13 +349,6 @@ impl ReadingMode {
         } else {
             None
         }
-    }
-
-    /// Makes the next bare number count as a chapter. Call this when a
-    /// "book chapter" phrase arrives without a number.
-    pub fn set_expecting_chapter(&mut self) {
-        self.bare_number_context = BareNumberContext::ExpectingChapter;
-        log::info!("[READING] Context set to ExpectingChapter");
     }
 
     /// Turns reading mode off and drops the loaded verses. Called when the
@@ -539,9 +543,39 @@ impl ReadingMode {
         self.follow_text(text)
     }
 
+    /// Takes in the fragment that named the passage [`Self::start`] just loaded. Its words never
+    /// move the reading, since they name the verse ("Joshua 14:12, Caleb's request"), but what
+    /// they read of it counts. A `whole_chapter` asked for no verse, so its first one is
+    /// returned once the reading begins: here, or on a later fragment.
+    pub fn named(&mut self, said: &str, whole_chapter: bool) -> Option<ReadingAdvance> {
+        self.bare_number_context = BareNumberContext::None;
+        self.first_verse = whole_chapter.then(Vec::new);
+        self.hear(said);
+        let (ids, words, unknown) = self.word_ids(said);
+        self.first_verse_read(&ids, unknown * 2 > words)
+    }
+
+    /// The first verse of a chapter named with no verse, once `ids` and the fragment before
+    /// them say as much of it as a move to a new verse takes. A fragment that was mostly
+    /// `talk`, words the chapter doesn't have, adds nothing to the next one.
+    fn first_verse_read(&mut self, ids: &[u32], talk: bool) -> Option<ReadingAdvance> {
+        let before = self.first_verse.take()?;
+        let verse = self.verses.get(self.current_index)?;
+        let said = |id: &&u32| ids.contains(*id) || before.contains(*id);
+        let covered: f32 = verse.words.iter().filter(said).map(|&id| self.idf[id as usize]).sum();
+        if verse.words.iter().filter(said).count() >= READ_WORDS.min(verse.words.len()).max(1)
+            && covered >= UNREAD_MOVE_COVERAGE * verse.weight.min(self.average_weight)
+        {
+            return self.current();
+        }
+        let now = verse.words.iter().copied().filter(|id| !talk && ids.contains(id));
+        self.first_verse = Some(now.collect());
+        None
+    }
+
     /// Counts what `text` says of the current verse as read, without moving. For the fragment
     /// that named the verse, which often reads its first words too.
-    pub fn hear(&mut self, text: &str) {
+    fn hear(&mut self, text: &str) {
         if self.verses.is_empty() {
             return;
         }
@@ -621,14 +655,15 @@ impl ReadingMode {
         let beats_stay = score > stay || (self.stale == 0 && score > 0.0 && score >= stay);
         if best > cur && beats_stay && !(self.preaching && (best > cur + 1 || talk)) {
             let target = &self.verses[best];
-            let mut matched = 0;
+            let mut heard = Vec::new();
             let mut covered = 0.0;
             for &id in &target.words {
                 if free.contains(&id) || self.last_free.contains(&id) {
-                    matched += 1;
+                    heard.push(id);
                     covered += self.idf[id as usize];
                 }
             }
+            let matched = heard.len();
             let ready = if self.unread {
                 covered >= UNREAD_MOVE_COVERAGE * target.weight.min(self.average_weight)
             } else if self.preaching {
@@ -653,13 +688,13 @@ impl ReadingMode {
             } else {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
+            if ready && enough && self.first_verse.is_some() {
+                let whole = unknown == 0 && covered >= WHOLE_VERSE_COVERAGE * target.weight;
+                if !whole {
+                    return self.first_instead(if unknown == 0 { free } else { Vec::new() });
+                }
+            }
             if ready && enough {
-                let heard: Vec<u32> = target
-                    .words
-                    .iter()
-                    .copied()
-                    .filter(|id| free.contains(id) || self.last_free.contains(id))
-                    .collect();
                 // Moving while preaching stays careful until the new verse
                 // is read on.
                 let preaching = self.preaching;
@@ -683,7 +718,19 @@ impl ReadingMode {
             talk,
         );
         self.last_free = free;
-        None
+        self.first_verse_read(&ids, unknown * 2 > words)
+    }
+
+    /// The first verse, when a chapter named with no verse is met on some words of a later one,
+    /// which is often still talk about it. A later verse read out whole is followed instead: the
+    /// reader's first line was missed. `read` is what was said word for word, which counts
+    /// towards the later verse on the next line.
+    fn first_instead(&mut self, read: Vec<u32>) -> Option<ReadingAdvance> {
+        self.first_verse = None;
+        self.last_free = read;
+        self.lost = false;
+        self.last_match_time = Instant::now();
+        self.current()
     }
 
     /// Marks what was heard of the current verse when nothing moved, and
@@ -922,6 +969,7 @@ impl ReadingMode {
         self.last_free.clear();
         self.unread = true;
         self.only_named = false;
+        self.first_verse = None;
         self.stale = 0;
         self.preaching = false;
         self.lost = false;
@@ -1195,6 +1243,9 @@ const SAME_WORDS: &[&str] = &[
     "awake awoke wake woke awaken", "man men", "woman women", "child children",
     "foot feet", "tooth teeth", "loaf loaves", "brethren brother", "ever forever",
     "israel israelites",
+    // A word and its noun in "-th", which a modern reading swaps for the other. Closed.
+    "broad breadth", "long length", "deep depth", "high height", "wide width",
+    "strong strength", "true truth", "young youth", "warm warmth", "grow growth",
     // KJV and modern words.
     "ship boat", "pillow cushion", "master teacher rabbi", "perish drown die starve",
     "cease stop drop", "afraid fear fearful terrified frightened scared", "swine pig hog",
@@ -1363,6 +1414,20 @@ mod tests {
             .check_transcript("that ye abstain from meats offered to idols and from blood and from things strangled and from fornication")
             .unwrap();
         assert_eq!(advance.translation_id, 3);
+    }
+
+    #[test]
+    fn a_word_and_its_th_noun_are_the_same_word() {
+        let verses = vec![
+            (1, "Hear my prayer, O LORD, and give ear unto my supplications.".to_string()),
+            (2, "Consider the breadth and length thereof, the depth and height of his strength.".to_string()),
+            (3, "Praise ye the LORD from the earth, ye dragons and all deeps.".to_string()),
+        ];
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 19, "Psalms", 200, 1, verses));
+        assert!(rm.check_transcript("Lord, hear my prayer and listen to my pleas.").is_none());
+        let advance = rm.check_transcript("See how broad and long, how deep and high and strong he is.");
+        assert_eq!(advance.map(|advance| advance.verse), Some(2));
     }
 
     #[test]
@@ -1686,6 +1751,81 @@ mod tests {
         assert!(rm.start(1, 19, "Psalms", 23, 1, psalm_23()));
         assert_eq!(rm.check_transcript("Verse three.").map(|a| a.verse), Some(3));
         assert_eq!(rm.check_transcript("Four.").map(|a| a.verse), Some(4));
+    }
+
+    /// "Let us read Psalm 23." asks for no verse, so verse 1 is given once it is read, and only
+    /// then. Named by its number it was given already.
+    #[test]
+    fn a_whole_chapter_gives_its_first_verse_once_it_is_read() {
+        let start = || {
+            let mut rm = ReadingMode::new();
+            assert!(rm.start(1, 19, "Psalms", 23, 1, psalm_23()));
+            rm
+        };
+        let first = "The Lord is my shepherd; I shall not want.";
+        let second = "He makes me lie down in green pastures.";
+
+        // The chapter waited for a verse, so the fragment that sends it is often verse 1.
+        let mut rm = start();
+        assert_eq!(rm.named(first, true).map(|a| a.verse), Some(1));
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
+
+        // Released by a quiet room, with talk before the reading.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        assert_eq!(rm.check_transcript("I want us to look at this together."), None);
+        assert_eq!(rm.check_transcript("My father was a shepherd."), None);
+        assert_eq!(rm.check_transcript("He kept goats."), None);
+        assert_eq!(rm.check_transcript(first).map(|a| a.reference), Some("Psalms 23:1".into()));
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
+
+        // Read in two pieces.
+        let mut rm = start();
+        assert_eq!(rm.named("The Lord is", true), None);
+        assert_eq!(rm.check_transcript("my shepherd; I shall not want.").map(|a| a.verse), Some(1));
+
+        // The reader's first verse was missed: verse 1 still comes first, then the one read on.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(1));
+        assert_eq!(rm.check_transcript("He leads me beside the still waters.").map(|a| a.verse), Some(2));
+        assert_eq!(rm.check_transcript("He restores my soul.").map(|a| a.verse), Some(3));
+
+        // A later verse read out whole is where the reader is.
+        for verse in 2..=5 {
+            let mut rm = start();
+            assert_eq!(rm.named("", true), None);
+            let read = &psalm_23()[verse - 1].1;
+            assert_eq!(rm.check_transcript(read).map(|a| a.verse), i32::try_from(verse).ok(), "{read}");
+        }
+
+        // Talk about the chapter that says a later verse's words never skips the first.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        for (said, want) in [
+            ("This psalm was written by David when he was a shepherd boy.", None),
+            ("He knew about green pastures and still waters.", Some(1)),
+            ("He was only a boy.", None),
+            (first, None),
+            (second, Some(2)),
+        ] {
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), want, "{said}");
+        }
+
+        let mut rm = start();
+        assert_eq!(rm.named(first, false), None);
+        assert_eq!(rm.check_transcript(first), None);
+    }
+
+    /// "Chapter" said about the last passage says nothing about the number after a new one.
+    #[test]
+    fn a_new_passage_forgets_that_a_chapter_was_expected() {
+        let mut rm = ReadingMode::new();
+        assert!(rm.start(1, 43, "John", 3, 1, john_3()));
+        assert!(rm.check_chapter_command("John chapter").is_none());
+        assert!(rm.start(1, 19, "Psalms", 23, 1, psalm_23()));
+        rm.named("Turn to Psalm chapter 23 verse 1.", false);
+        assert!(rm.check_chapter_command("Three.").is_none());
     }
 
     /// Talk right after a short first verse is read moves nothing, however well a few of its

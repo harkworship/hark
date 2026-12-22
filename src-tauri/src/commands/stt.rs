@@ -1332,8 +1332,14 @@ fn release_held(app: &AppHandle, live: &Live) {
     if found.is_empty() && songs.is_empty() {
         return;
     }
-    emit_direct(app, live, found, "", t0);
+    // A sure whole chapter that waited for its verse starts reading mode as it would have
+    // when said.
+    let reads = found.iter().any(|found| found.is_chapter_only && found.confidence >= 0.90);
+    let sent = emit_direct(app, live, found, "", t0);
     emit_songs(app, live, &songs, "", t0);
+    if sent && reads {
+        check_reading_mode(app, live, "", true);
+    }
 }
 
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
@@ -1404,13 +1410,21 @@ fn emit_direct(
             .iter()
             .map(|m| {
                 let vr = &m.detection.verse_ref;
+                let verse_end = super::detection::range_end(m);
                 super::detection::DetectionResult {
-                    verse_ref: format!("{} {}:{}", vr.book_name, vr.chapter, vr.verse_start),
+                    verse_ref: super::detection::reference_label(
+                        &vr.book_name,
+                        vr.chapter,
+                        vr.verse_start,
+                        verse_end,
+                        m.detection.is_chapter_only,
+                    ),
                     verse_text: String::new(),
                     book_name: vr.book_name.clone(),
                     book_number: vr.book_number,
                     chapter: vr.chapter,
                     verse: vr.verse_start,
+                    verse_end,
                     confidence: m.detection.confidence,
                     source: "direct".to_string(),
                     auto_queued: m.auto_queued,
@@ -1757,10 +1771,10 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
     // different book on a weak match. Bare numbers cause false positives, like
     // "verse 5" read as "Job 3:5", and those would hijack the reading session.
     if direct_found {
-        let verse_info = {
+        let (verse_info, whole_chapter) = {
             let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
             let detector = lock_or_recover(&detector_state);
-            detector.recent_detections().front().cloned()
+            (detector.recent_detections().front().cloned(), detector.named_whole_chapter())
         };
 
         if let Some(recent) = verse_info {
@@ -1816,12 +1830,14 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
                     return true;
                 }
 
-                // If the transcript says "chapter", expect a chapter number next. This
-                // handles "Genesis chapter", a pause, then "5".
-                let lower = transcript.to_lowercase();
-                if lower.contains("chapter") && !lower.contains("next") && !lower.contains("previous") {
-                    rm.set_expecting_chapter();
-                }
+                // A chapter alone puts nothing on screen, so its first verse goes out when
+                // it is read.
+                let first = rm.named(transcript, whole_chapter);
+                drop(rm);
+                let Some(first) = first else { return false };
+                emit_if_live(app, live, "reading_mode_verse", &first);
+                follow_reading(app, &first);
+                return true;
             }
         }
     }
@@ -1844,6 +1860,7 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             let (translation_id, verses) = load_chapter(app, change.book_number, change.new_chapter);
             if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses) {
                 emit_if_live(app, live, "reading_mode_verse", &advance);
+                follow_reading(app, &advance);
             }
             // Handled even when refused. The numbers aren't for the old chapter.
             return true;
@@ -1864,10 +1881,18 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
 
     if let Some(advance) = advance {
         emit_if_live(app, live, "reading_mode_verse", &advance);
+        follow_reading(app, &advance);
         return true;
     }
 
     false
+}
+
+/// "The next verse" steps on from the verse reading mode moved to, not the
+/// last one said aloud.
+fn follow_reading(app: &AppHandle, advance: &ReadingAdvance) {
+    let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
+    lock_or_recover(&detector_state).follow_reading(advance.book_number, advance.chapter, advance.verse);
 }
 
 /// A Bible switch the voice asked for, as the frontend hears it. `revision`

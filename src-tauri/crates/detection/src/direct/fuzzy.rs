@@ -1,6 +1,6 @@
 use super::automaton::BookMatch;
 use super::books::{BOOKS, FAMILY_NAMES};
-use super::parser::{chapter_word, verse_word, Kind, Token};
+use super::parser::{chapter_word, ordinal, verse_word, Kind, Token};
 
 pub(super) fn find_book(
     text: &str,
@@ -31,6 +31,23 @@ pub(super) fn find_book(
             continue;
         }
 
+        // "Second Corinthian 5:17": an ordinal said as a word, read as the book's number.
+        let said = before.checked_sub(2).and_then(|index| match tokens[index].kind {
+            Kind::Word(word) => ordinal(word).map(|number| (index, number)),
+            _ => None,
+        });
+        if let Some((index, number)) = said {
+            let name = format!("{number} {}", &text[tokens[before - 1].start..last.end]);
+            if let Some((book_number, book_name, distance)) = closest(&name, context_book) {
+                return Some(BookMatch {
+                    book_number,
+                    book_name,
+                    start: tokens[index].start,
+                    end: last.end,
+                    distance,
+                });
+            }
+        }
         let starts = [
             before
                 .checked_sub(2)
@@ -141,6 +158,15 @@ mod tests {
     fn a_tie_requires_context() {
         assert!(matched("Jon 3 16", None).is_none());
         assert_eq!(matched("Jon 3 16", Some(43)).unwrap().book_name, "John");
+    }
+
+    #[test]
+    fn an_ordinal_word_numbers_a_misheard_book() {
+        let text = "Second Corinthian 5:17";
+        let found = matched(text, None).unwrap();
+        assert_eq!((found.book_name, &text[found.start..found.end]), ("2 Corinthians", &text[..17]));
+        let found = matched("the first Thessalonian 4 16", None).unwrap();
+        assert_eq!(found.book_name, "1 Thessalonians");
     }
 
     #[test]

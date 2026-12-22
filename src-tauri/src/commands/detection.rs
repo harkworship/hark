@@ -31,6 +31,9 @@ pub struct DetectionResult {
     pub book_number: i32,
     pub chapter: i32,
     pub verse: i32,
+    /// The last verse of a range, clamped to the chapter. Absent for one verse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verse_end: Option<i32>,
     pub confidence: f64,
     pub source: String,
     pub auto_queued: bool,
@@ -77,8 +80,37 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         }
         None
     });
+    // A range said past the end of the chapter stops at its last verse.
+    let end = range_end(merged).map(|end| {
+        let last = resolved.as_ref().zip(state.bible_db.as_ref()).and_then(|(v, db)| {
+            db.get_verse_range(v.translation_id, v.book_number, v.chapter, v.verse, end)
+                .ok()?
+                .last()
+                .map(|last| last.verse)
+        });
+        last.unwrap_or(end)
+    });
 
-    result(merged, resolved, state.active_translation_id)
+    result(merged, resolved, end, state.active_translation_id)
+}
+
+/// The end of a range the detection names, or None for one verse or a chapter.
+pub(crate) fn range_end(merged: &MergedDetection) -> Option<i32> {
+    let vr = &merged.detection.verse_ref;
+    if merged.detection.is_chapter_only {
+        return None;
+    }
+    vr.verse_end.filter(|&end| end > vr.verse_start)
+}
+
+/// "Romans 8:1–11", "John 3:16", or "Psalms 23" for a chapter, as the rest of
+/// the app writes references.
+pub(crate) fn reference_label(book: &str, chapter: i32, verse: i32, end: Option<i32>, chapter_only: bool) -> String {
+    match end {
+        _ if chapter_only => format!("{book} {chapter}"),
+        Some(end) if end > verse => format!("{book} {chapter}:{verse}\u{2013}{end}"),
+        _ => format!("{book} {chapter}:{verse}"),
+    }
 }
 
 /// Build the result from the verse the database found, if any. Without one
@@ -86,20 +118,19 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
 fn result(
     merged: &MergedDetection,
     resolved: Option<hark_bible::Verse>,
+    end: Option<i32>,
     active_translation_id: i64,
 ) -> DetectionResult {
     let vr = &merged.detection.verse_ref;
-    let (reference, verse_text, book_name, book_number, chapter, verse, translation_id) = match resolved {
-        Some(v) => {
-            let r = format!("{} {}:{}", v.book_name, v.chapter, v.verse);
-            (r, v.text, v.book_name, v.book_number, v.chapter, v.verse, v.translation_id)
-        }
+    let (verse_text, book_name, book_number, chapter, verse, translation_id) = match resolved {
+        Some(v) => (v.text, v.book_name, v.book_number, v.chapter, v.verse, v.translation_id),
         None => {
-            let r = format!("{} {}:{}", vr.book_name, vr.chapter, vr.verse_start);
-            let name = vr.book_name.clone();
-            (r, String::new(), name, vr.book_number, vr.chapter, vr.verse_start, active_translation_id)
+            (String::new(), vr.book_name.clone(), vr.book_number, vr.chapter, vr.verse_start, active_translation_id)
         }
     };
+    let chapter_only = merged.detection.is_chapter_only;
+    let verse_end = end.filter(|&end| end > verse && !chapter_only);
+    let reference = reference_label(&book_name, chapter, verse, verse_end, chapter_only);
 
     DetectionResult {
         verse_ref: reference,
@@ -108,11 +139,12 @@ fn result(
         book_number,
         chapter,
         verse,
+        verse_end,
         confidence: merged.detection.confidence,
         source: source_to_string(&merged.detection.source),
         auto_queued: merged.auto_queued,
         transcript_snippet: merged.detection.transcript_snippet.clone(),
-        is_chapter_only: merged.detection.is_chapter_only,
+        is_chapter_only: chapter_only,
         translation_id,
     }
 }
@@ -444,16 +476,77 @@ mod tests {
             verse: 16,
             text: "For God so loved the world".into(),
         };
-        let found = result(&john_3_16(), Some(kjv), 3);
+        let found = result(&john_3_16(), Some(kjv), None, 3);
         assert_eq!(found.translation_id, 1);
         assert_eq!(found.verse_text, "For God so loved the world");
         let json = serde_json::to_value(&found).unwrap();
         assert_eq!(json["translation_id"], 1);
 
         // Nothing found: no words, and the active translation.
-        let missing = result(&john_3_16(), None, 3);
+        let missing = result(&john_3_16(), None, None, 3);
         assert_eq!(missing.translation_id, 3);
         assert_eq!(missing.verse_text, "");
+    }
+
+    fn heard(book: i32, name: &str, chapter: i32, start: i32, end: Option<i32>, chapter_only: bool) -> MergedDetection {
+        let mut merged = john_3_16();
+        merged.detection.verse_ref = VerseRef {
+            book_number: book,
+            book_name: name.into(),
+            chapter,
+            verse_start: start,
+            verse_end: end,
+        };
+        merged.detection.is_chapter_only = chapter_only;
+        merged
+    }
+
+    #[test]
+    fn a_range_carries_its_end_and_reads_as_a_passage() {
+        let romans = heard(45, "Romans", 8, 1, Some(11), false);
+        let found = result(&romans, None, range_end(&romans), 1);
+        assert_eq!(found.verse_ref, "Romans 8:1\u{2013}11");
+        assert_eq!((found.verse, found.verse_end), (1, Some(11)));
+        let json = serde_json::to_value(&found).unwrap();
+        assert_eq!(json["verse_end"], 11);
+
+        // One verse has no end, and the field is left out.
+        let one = result(&john_3_16(), None, range_end(&john_3_16()), 1);
+        assert_eq!(one.verse_ref, "John 3:16");
+        assert_eq!(one.verse_end, None);
+        assert!(serde_json::to_value(&one).unwrap().get("verse_end").is_none());
+
+        // An end at or before the start is one verse.
+        let same = heard(45, "Romans", 8, 28, Some(28), false);
+        assert_eq!(range_end(&same), None);
+        assert_eq!(result(&same, None, range_end(&same), 1).verse_ref, "Romans 8:28");
+    }
+
+    #[test]
+    fn a_chapter_reads_as_the_chapter_with_no_end() {
+        let psalm = heard(19, "Psalms", 23, 1, Some(6), true);
+        assert_eq!(range_end(&psalm), None);
+        let found = result(&psalm, None, Some(6), 1);
+        assert_eq!(found.verse_ref, "Psalms 23");
+        assert_eq!((found.verse, found.verse_end), (1, None));
+        assert!(found.is_chapter_only);
+    }
+
+    #[test]
+    fn a_range_past_the_chapter_stops_at_its_last_verse() {
+        let (db, file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        hark_bible::testing::add_john_verse(&file, 1, 3, 17, "For God sent not his Son");
+        let mut state = AppState::new();
+        state.bible_db = Some(Arc::new(db));
+        state.active_translation_id = 1;
+        // This John 3 ends at verse 17.
+        let found = to_result(&state, &heard(43, "John", 3, 16, Some(40), false));
+        assert_eq!(found.verse_ref, "John 3:16\u{2013}17");
+        assert_eq!(found.verse_end, Some(17));
+        // Clamped down to the start, it is one verse.
+        let found = to_result(&state, &heard(43, "John", 3, 17, Some(40), false));
+        assert_eq!(found.verse_ref, "John 3:17");
+        assert_eq!(found.verse_end, None);
     }
 
     #[test]

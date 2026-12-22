@@ -5,11 +5,13 @@ export interface DetectionResult {
   book_number: number
   chapter: number
   verse: number
+  /** The last verse of a range, clamped to the chapter. Absent for one verse. */
+  verse_end?: number
   confidence: number
   source: "direct" | "quote" | "vector"
   auto_queued: boolean
   transcript_snippet: string
-  /** True when detected from a chapter-only reference (verse defaults to 1, may be refined). */
+  /** A chapter named without a verse. `verse` is 1 and may be refined later. */
   is_chapter_only: boolean
   /**
    * The translation `verse_text` is in, or 0 when there is no text. The
