@@ -6,7 +6,9 @@ use super::numbers::parse_spoken_number;
 use super::put_offs::{puts_off, PutOff};
 use super::room::addressing;
 use super::tokens::{lowered, tokenize, Kind, Token};
-use crate::direct::detector::{first_sentence, translation_command, TIMES};
+use crate::direct::past_talk::TIMES;
+use crate::direct::sentences::first_sentence;
+use crate::direct::translations::translation_command;
 
 /// [`negates_after`], and the talk that makes a verse somebody else's or a favourite.
 pub(crate) fn negates_verse_after(after: &str) -> bool {

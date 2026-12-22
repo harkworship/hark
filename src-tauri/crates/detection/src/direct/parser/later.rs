@@ -6,7 +6,8 @@ use super::numbers::parse_spoken_number;
 use super::put_offs::later_other_talk;
 use super::room::addressing;
 use super::tokens::{is_filler, lowered, tokenize};
-use crate::direct::detector::{first_sentence, last_sentence, TIMES};
+use crate::direct::past_talk::TIMES;
+use crate::direct::sentences::{first_sentence, last_sentence};
 
 /// Whether the words say "later", "next week", "on Wednesday", "in two weeks", "after the
 /// sermon" or "at the youth service": talk about another time. "Later in life Paul wrote, turn

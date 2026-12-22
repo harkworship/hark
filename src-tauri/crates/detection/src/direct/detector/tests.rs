@@ -1,4 +1,5 @@
 use super::*;
+use super::whole_chapters::{CHAPTER_WAIT, SURE_CHAPTER};
 
 #[test]
 fn test_basic_reference() {

@@ -11,7 +11,8 @@ use super::title_ends::{
 };
 use super::words::{addresses, snippet_window, word_char, FILLER};
 use super::{SongQuery, TitleCandidate};
-use crate::direct::detector::{last_sentence, points_back};
+use crate::direct::past_talk::points_back;
+use crate::direct::sentences::last_sentence;
 use crate::direct::parser::{
     among as is_any, defers, ends_on_correction, is_refusal_words, parse_spoken_number, puts_off,
     tokenize, unfinished, Kind, PutOff, Token, ADDRESS_WORDS,

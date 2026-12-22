@@ -8,7 +8,8 @@ use super::clauses::{
 use super::later::{defers, future_at, next_deferral, opens_after_event, opens_deferred, timed};
 use super::numbers::parse_spoken_number;
 use super::tokens::{is_filler, lowered};
-use crate::direct::detector::{first_sentence, last_sentence, TIMES};
+use crate::direct::past_talk::TIMES;
+use crate::direct::sentences::{first_sentence, last_sentence};
 
 /// Whether the negation in the clause before an item governs the call for it. The call is
 /// the last of `CALL_VERBS` with a few words before the item. A statement call ("we will

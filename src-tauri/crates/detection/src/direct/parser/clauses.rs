@@ -4,7 +4,7 @@ use super::carry::BREAK;
 use super::gaps::names_a_book_word;
 use super::numbers::parse_spoken_number;
 use super::tokens::{among, is_filler};
-use crate::direct::detector::last_sentence;
+use crate::direct::sentences::last_sentence;
 
 /// "won't", or "wont" with the apostrophe left out.
 pub(super) fn says_no(word: &str) -> bool {

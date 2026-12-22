@@ -9,7 +9,7 @@ use super::hymn_word::past_call_words;
 use super::number_fixes::{refusal_lead, refused_fix, HEDGES, MAX_FIXES};
 use super::take_backs::hedge_follows;
 use super::words::{last_words, names_a_book, sentence_tail};
-use crate::direct::detector::last_sentence;
+use crate::direct::sentences::last_sentence;
 use crate::direct::parser::{
     among as is_any, announces_later, cancels, consume_number_at, explained_gap, grouped_hundreds,
     marker_run, negated, opens_with_number, parse_spoken_number, tokenize, Kind, Token,

@@ -2,7 +2,8 @@
 
 use super::numbers::hymn_value;
 use super::words::FILLER;
-use crate::direct::detector::{first_sentence, last_sentence, points_back};
+use crate::direct::past_talk::points_back;
+use crate::direct::sentences::{first_sentence, last_sentence};
 use crate::direct::parser::{
     announces_later, clause, clause_words, later_other_talk, lowered, negated_clause,
     negates_after, opens_after_event, opens_deferred, parse_spoken_number, puts_off,

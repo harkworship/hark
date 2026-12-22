@@ -1,6 +1,6 @@
 //! The sentence earlier fragments left open.
 
-use crate::direct::detector::last_sentence;
+use crate::direct::sentences::last_sentence;
 
 /// How long a pause may be before the open sentence is forgotten. Whisper cuts a
 /// fragment every 5.2 seconds of steady speech, so this is longer than two of them.

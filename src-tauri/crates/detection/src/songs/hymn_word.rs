@@ -11,7 +11,8 @@ use super::numbers::{
 use super::pending::PendingKind;
 use super::take_backs::{call_to_sing, hedge_follows};
 use super::words::{last_words, names_a_book};
-use crate::direct::detector::{last_sentence, points_back};
+use crate::direct::past_talk::points_back;
+use crate::direct::sentences::last_sentence;
 use crate::direct::parser::{
     among as is_any, explained_gap, order_after_comma, parse_spoken_number, puts_off, tokenize,
     Kind, PutOff, Token, GAP_WORDS,

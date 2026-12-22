@@ -20,7 +20,7 @@ use super::pending::{
 use super::take_backs::{opens_with_take_back, refuses};
 use super::words::{opens_with_reference, snippet_window, word_char};
 use super::{SongQuery, SongSpotter};
-use crate::direct::detector::points_back;
+use crate::direct::past_talk::points_back;
 use crate::direct::parser::{
     addressing, after_hold, among as is_any, clause_words, ends_on, ends_on_correction, negated,
     negates_after, opens_with_connector, puts_off, tokenize, trails_off, unfinished, with_carry,
