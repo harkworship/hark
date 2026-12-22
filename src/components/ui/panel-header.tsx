@@ -35,12 +35,19 @@ function PanelHeader({
   return (
     <div
       data-slot="panel-header"
-      className={cn("@container/panel-header flex min-h-8 shrink-0 items-center gap-2", className)}
+      className={cn(
+        // One side column wide, the title gives way to More rather than push
+        // it out of the piece.
+        "@container/panel-header flex min-h-8 shrink-0 items-center gap-2 piece-strip:[container-type:normal] piece-strip:self-center piece-narrow:min-w-0 piece-narrow:shrink",
+        className,
+      )}
       {...props}
     >
-      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text">
+      <span className="flex shrink-0 grow items-center gap-2 font-display text-xl leading-[1.1] font-medium whitespace-nowrap text-text piece-narrow:min-w-0 piece-narrow:shrink">
         {icon}
-        {title}
+        <span data-slot="panel-title" className="piece-narrow:truncate">
+          {title}
+        </span>
       </span>
       {children && <div className="flex min-w-0 items-center justify-end gap-1">{children}</div>}
       {menu && <PieceMore title={title}>{menu}</PieceMore>}
@@ -71,4 +78,13 @@ function PieceMore({ title, children }: { title: string; children: React.ReactNo
   )
 }
 
-export { PanelHeader, PieceMore }
+/**
+ * For a piece header in a short slim strip (under 104px tall, 240 to 384px
+ * wide): the title gives its width to the content beside it and stays for
+ * screen readers. Narrower, a tiny piece keeps only its header, so the title
+ * stays.
+ */
+const TITLE_GIVES_WAY =
+  "[@container_piece_(max-height:104px)_and_(240px<width<=384px)]:[&_[data-slot=panel-title]]:sr-only"
+
+export { PanelHeader, PieceMore, TITLE_GIVES_WAY }

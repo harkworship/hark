@@ -188,4 +188,20 @@ describe("Heard today rows", () => {
     act(() => seeAll.click())
     expect(seen).toEqual([second])
   })
+
+  it("moves the cards sideways with a plain mouse wheel when they run past the edge", () => {
+    const list = rows()[0].closest<HTMLElement>(".overflow-y-auto")!
+    const wheel = (init: WheelEventInit) =>
+      act(() => list.dispatchEvent(new WheelEvent("wheel", { bubbles: true, ...init })))
+    // A tall piece: nothing runs past the side, so the wheel is left alone.
+    wheel({ deltaY: 100 })
+    expect(list.scrollLeft).toBe(0)
+    Object.defineProperty(list, "clientWidth", { value: 300, configurable: true })
+    Object.defineProperty(list, "scrollWidth", { value: 900, configurable: true })
+    wheel({ deltaY: 100 })
+    expect(list.scrollLeft).toBe(100)
+    // A sideways swipe already scrolls the list by itself.
+    wheel({ deltaX: 80, deltaY: 10 })
+    expect(list.scrollLeft).toBe(100)
+  })
 })

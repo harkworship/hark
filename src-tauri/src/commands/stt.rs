@@ -1714,7 +1714,7 @@ fn reading_if_live<'a>(rm: &'a Mutex<ReadingMode>, live: &Live) -> Option<MutexG
 /// Move the reading cursor to the chapter a spoken command asked for and
 /// return the verse to show. `verses` is the whole chapter as
 /// `(verse_number, text)`, in `translation_id`. Returns `None`, with the
-/// cursor unchanged, when the chapter is empty or `live` has stopped.
+/// cursor where it was, when the verse isn't there or `live` has stopped.
 fn enter_chapter(
     rm: &Mutex<ReadingMode>,
     live: &Live,
@@ -1722,16 +1722,11 @@ fn enter_chapter(
     translation_id: i64,
     verses: Vec<(i32, String)>,
 ) -> Option<ReadingAdvance> {
-    let first = verses.first()?;
-    let start_verse = change.start_verse.unwrap_or(1);
-    let verse_text = verses
-        .iter()
-        .find(|(n, _)| *n == start_verse)
-        .unwrap_or(first)
-        .1
-        .clone();
+    let start_verse = change.start_verse.unwrap_or_else(|| {
+        verses.iter().find(|(_, text)| !text.trim().is_empty()).map_or(1, |(verse, _)| *verse)
+    });
     let mut cursor = reading_if_live(rm, live)?;
-    cursor.start(
+    let started = cursor.start(
         translation_id,
         change.book_number,
         &change.book_name,
@@ -1739,16 +1734,28 @@ fn enter_chapter(
         start_verse,
         verses,
     );
-    Some(ReadingAdvance {
-        translation_id,
-        book_number: change.book_number,
-        book_name: change.book_name.clone(),
-        chapter: change.new_chapter,
-        verse: start_verse,
-        verse_text,
-        reference: format!("{} {}:{start_verse}", change.book_name, change.new_chapter),
-        confidence: 1.0,
-    })
+    if started { cursor.current() } else { None }
+}
+
+/// A whole chapter in the active translation, as `(verse_number, text)`. It's
+/// empty when the translation doesn't have the chapter or the lookup failed.
+fn load_chapter(app: &AppHandle, book_number: i32, chapter: i32) -> (i64, Vec<(i32, String)>) {
+    let t_db = std::time::Instant::now();
+    let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
+    // A blocking lock is fine inside spawn_blocking. It drops before the read.
+    let (translation_id, db) = {
+        let app_state = lock_or_recover(&app_managed);
+        (app_state.active_translation_id, app_state.bible_db.clone())
+    };
+    let verses = db
+        .and_then(|db| {
+            db.get_chapter(translation_id, book_number, chapter)
+                .inspect_err(|e| log::warn!("[READING] get_chapter failed: {e}"))
+                .ok()
+        })
+        .unwrap_or_default();
+    log::info!("[READING] get_chapter took {:?}", t_db.elapsed());
+    (translation_id, verses.into_iter().map(|v| (v.verse, v.text)).collect())
 }
 
 /// Handle reading mode. If it's active, test the transcript against the
@@ -1757,6 +1764,8 @@ fn enter_chapter(
 /// transcript, which skips semantic handling.
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
 fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_found: bool) -> bool {
+    let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
+
     // When direct detection finds a verse, maybe start or restart reading mode.
     // If reading mode is already on a book and chapter, don't jump to a
     // different book on a weak match. Bare numbers cause false positives, like
@@ -1778,13 +1787,14 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             };
 
             let should_start = {
-                let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
                 let rm = lock_or_recover(rm_managed);
                 if !rm.is_active() && !rm.has_verses() {
                     true // Not active and nothing loaded, so start fresh
                 } else if !rm.is_active() && rm.has_verses() {
                     // Paused. Restart on any new explicit reference.
                     true
+                } else if rm.is_lost() {
+                    true // An explicit reference finds the place again
                 } else if rm.current_book() == recent.book_number
                     && rm.current_chapter() == recent.chapter {
                     false // Already tracking this book and chapter
@@ -1803,58 +1813,34 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             };
 
             if should_start {
-                let chapter_data = {
-                    let t_db = std::time::Instant::now();
-                    let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // A blocking lock is fine inside spawn_blocking. It drops before the read.
-                    let (translation_id, db) = {
-                        let app_state = lock_or_recover(&app_managed);
-                        (app_state.active_translation_id, app_state.bible_db.clone())
-                    };
-                    let result = match &db {
-                        Some(db) => db
-                            .get_chapter(translation_id, recent.book_number, recent.chapter)
-                            .ok()
-                            .map(|verses| (translation_id, verses)),
-                        None => None,
-                    };
-                    log::info!("[READING] get_chapter took {:?}", t_db.elapsed());
-                    result
+                let (translation_id, verses) = load_chapter(app, recent.book_number, recent.chapter);
+                let Some(mut rm) = reading_if_live(rm_managed, live) else {
+                    return false;
                 };
-
-                if let Some((translation_id, chapter_verses)) = chapter_data {
-                    let verses: Vec<(i32, String)> = chapter_verses
-                        .into_iter()
-                        .map(|v| (v.verse, v.text))
-                        .collect();
-
-                    let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
-                    let Some(mut rm) = reading_if_live(rm_managed, live) else {
-                        return false;
-                    };
-                    rm.start(
-                        translation_id,
-                        recent.book_number,
-                        &recent.book_name,
-                        recent.chapter,
-                        recent.verse_start,
-                        verses,
-                    );
-
-                    // A chapter alone puts nothing on screen, so its first verse goes out when
-                    // it is read.
-                    let first = rm.named(transcript, whole_chapter);
-                    drop(rm);
-                    let Some(first) = first else { return false };
-                    emit_if_live(app, live, "reading_mode_verse", &first);
-                    follow_reading(app, &first);
+                let started = rm.start(
+                    translation_id,
+                    recent.book_number,
+                    &recent.book_name,
+                    recent.chapter,
+                    recent.verse_start,
+                    verses,
+                );
+                // Checking the old chapter would read this reference's numbers as its own.
+                if !started {
                     return true;
                 }
+
+                // A chapter alone puts nothing on screen, so its first verse goes out when
+                // it is read.
+                let first = rm.named(transcript, whole_chapter);
+                drop(rm);
+                let Some(first) = first else { return false };
+                emit_if_live(app, live, "reading_mode_verse", &first);
+                follow_reading(app, &first);
+                return true;
             }
         }
     }
-
-    let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
 
     // Chapter navigation commands, like "let's go to chapter seven".
     {
@@ -1871,34 +1857,13 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
         };
 
         if let Some(change) = chapter_change {
-            let chapter_data = {
-                let t_db = std::time::Instant::now();
-                let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                // A blocking lock is fine inside spawn_blocking. It drops before the read.
-                let (translation_id, db) = {
-                    let app_state = lock_or_recover(&app_managed);
-                    (app_state.active_translation_id, app_state.bible_db.clone())
-                };
-                let result = match &db {
-                    Some(db) => db
-                        .get_chapter(translation_id, change.book_number, change.new_chapter)
-                        .ok()
-                        .map(|verses| (translation_id, verses)),
-                    None => None,
-                };
-                log::info!("[READING] get_chapter (nav) took {:?}", t_db.elapsed());
-                result
-            };
-
-            if let Some((translation_id, chapter_verses)) = chapter_data {
-                let verses = chapter_verses.into_iter().map(|v| (v.verse, v.text)).collect();
-                if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses) {
-                    // Emit the first verse of the new chapter.
-                    emit_if_live(app, live, "reading_mode_verse", &advance);
-                    follow_reading(app, &advance);
-                    return true;
-                }
+            let (translation_id, verses) = load_chapter(app, change.book_number, change.new_chapter);
+            if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses) {
+                emit_if_live(app, live, "reading_mode_verse", &advance);
+                follow_reading(app, &advance);
             }
+            // Handled even when refused. The numbers aren't for the old chapter.
+            return true;
         }
     }
 
@@ -2624,7 +2589,7 @@ mod tests {
 
     fn reading_john_3() -> Mutex<ReadingMode> {
         let mut rm = ReadingMode::new();
-        rm.start(1, 43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]);
+        assert!(rm.start(1, 43, "John", 3, 1, vec![(1, "a".into()), (2, "b".into())]));
         Mutex::new(rm)
     }
 
@@ -2652,6 +2617,41 @@ mod tests {
         assert_eq!(advance.verse_text, "second");
         assert_eq!(advance.translation_id, 3);
         assert_eq!(lock_or_recover(&rm).current_chapter(), 4);
+    }
+
+    #[test]
+    fn a_chapter_command_for_a_missing_or_blank_verse_shows_nothing() {
+        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+        let chapters = [
+            vec![(1, "first".to_string())],
+            vec![(1, "first".into()), (3, "third".into())],
+            vec![(1, "first".into()), (2, "  ".into()), (3, "third".into())],
+            vec![],
+        ];
+        for verses in chapters {
+            let rm = reading_john_3();
+
+            assert_eq!(enter_chapter(&rm, &live, &to_john_4(), 3, verses.clone()), None, "{verses:?}");
+
+            let mut cursor = lock_or_recover(&rm);
+            assert_eq!((cursor.current_chapter(), cursor.current_verse()), (3, Some(1)));
+            // The speaker is in John 4, so a verse number isn't one in John 3.
+            assert_eq!(cursor.check_transcript("verse 2"), None, "{verses:?}");
+        }
+    }
+
+    #[test]
+    fn a_chapter_without_a_verse_opens_at_the_first_one_it_has() {
+        let live = Live { active: Arc::new(AtomicBool::new(true)), session: 1 };
+        let rm = reading_john_3();
+        let change = ChapterChange { start_verse: None, ..to_john_4() };
+        let verses = vec![(1, String::new()), (2, "second".into()), (3, "third".into())];
+
+        let advance = enter_chapter(&rm, &live, &change, 3, verses).unwrap();
+
+        assert_eq!(advance.reference, "John 4:2");
+        assert_eq!((advance.verse, advance.verse_text.as_str()), (2, "second"));
+        assert_eq!(lock_or_recover(&rm).current_verse(), Some(2));
     }
 
     #[test]

@@ -412,7 +412,7 @@ function SampleChips() {
       role="group"
       aria-label="Try it with"
     >
-      <span aria-hidden className="shrink-0 text-compact text-text-2 @max-[56rem]/stage:hidden">
+      <span aria-hidden className="shrink-0 text-compact text-text-2 @max-[896px]/stage:hidden">
         Try it with
       </span>
       {SAMPLES.map((s, i) => {
@@ -427,8 +427,8 @@ function SampleChips() {
           >
             <span className="flex items-center gap-1.5 whitespace-nowrap">
               {bad && <span aria-hidden className="size-2 rounded-full bg-warning" />}
-              <span className="@max-[56rem]/stage:hidden">{s.chip}</span>
-              <span className="hidden @max-[56rem]/stage:inline">{s.name}</span>
+              <span className="@max-[896px]/stage:hidden">{s.chip}</span>
+              <span className="hidden @max-[896px]/stage:inline">{s.name}</span>
             </span>
           </Chip>
         )
@@ -623,7 +623,7 @@ function PlayButton() {
   return (
     <Button variant="outline" size="sm" className="shrink-0" onClick={playTransition}>
       <PlayIcon />
-      <span className="@max-[40rem]/stage:sr-only">Play transition</span>
+      <span className="@max-[640px]/stage:sr-only">Play transition</span>
     </Button>
   )
 }
@@ -764,7 +764,7 @@ function Stage({ kind }: { kind: ThemeMode }) {
       <div
         data-testid="stage-bottom-bar"
         className={cn(
-          "flex shrink-0 items-center gap-3 border-t border-hairline px-6 @max-[40rem]/stage:px-3",
+          "flex shrink-0 items-center gap-3 border-t border-hairline px-6 @max-[640px]/stage:px-3",
           song ? "py-2" : "h-14",
         )}
       >

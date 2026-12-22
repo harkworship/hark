@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { currentProgramRevision, isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import {
   followLivePassage,
@@ -15,7 +15,6 @@ import { practicing } from "@/lib/first-launch"
 import type { DetectionResult, ReadingAdvance, Song, SongDetectionResult, Verse } from "@/types"
 import { heardTitle, heardVerses, markPracticeHeard, spanOf } from "./heard-today"
 import { island } from "./island"
-import { isBlanked } from "./remote-snapshot"
 import { all } from "./tauri"
 import { onSession, transcription } from "./transcription"
 
@@ -109,15 +108,18 @@ const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
  * Hands-off mode may put something on screen now. While Blank is on it may
  * not: the operator made the room dark, so only the operator brings it back.
  */
-const mayTake = () => handsOff() && !isBlanked(useBroadcastStore.getState())
+const mayTake = () => handsOff() && !isHeld(useBroadcastStore.getState())
 
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
- * the cooldown, or while Blank is on, waits on the heard card instead.
+ * the cooldown waits on the heard card instead. So does one heard while Blank
+ * holds the screen, or whose lookup began at a screen revision (`rev`) that has
+ * since moved: the operator's last word on the screen stands.
  */
-function autoTakes(sure: boolean): boolean {
+function autoTakes(sure: boolean, rev: number): boolean {
   if (!mayTake() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+  if (rev !== currentProgramRevision()) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -258,6 +260,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   const direct = detections.filter(isStageable)
   const batch = direct.length > 0 ? ++heard : heard
   const session = transcription.session()
+  const rev = currentProgramRevision()
   const [passages, others] = await Promise.all([
     Promise.all(byChapter(direct).map(loadHeard)),
     Promise.all(
@@ -273,7 +276,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
 
   for (const passage of heardNow) {
     const sure = isSure(passage.autoQueued, passage.confidence)
-    if (newest && !passage.chapterOnly && autoTakes(sure)) {
+    if (newest && !passage.chapterOnly && autoTakes(sure, rev)) {
       bibleActions.showVerses(passage.verses, passage.title)
     } else {
       offerHeard(passage, batch, isMaybe(passage.confidence))
@@ -361,6 +364,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (detections.length === 0 || practicing()) return
   const batch = ++heard
   const session = transcription.session()
+  const rev = currentProgramRevision()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -384,7 +388,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
-    if (newest && autoTakes(sure)) {
+    if (newest && autoTakes(sure, rev)) {
       scheduleActions.showSong(topSong, 0)
     } else if (!songOnAir(top)) {
       island.hear({
@@ -436,6 +440,7 @@ function holdTake(ms: number, take: () => void): void {
   }, ms)
   const offBroadcast = useBroadcastStore.subscribe((s, p) => {
     if (
+      s.programRev !== p.programRev ||
       s.program !== p.program ||
       s.programMedia !== p.programMedia ||
       s.programSlide !== p.programSlide ||
@@ -461,14 +466,14 @@ function holdTake(ms: number, take: () => void): void {
 
 /**
  * Reading mode moved to the next verse. Without hands-off mode, or while Blank
- * is on, it goes to the heard card like any other hit, so it never replaces
- * what the operator cued in Preview. Hands-off mode follows it in the Bible panel and takes it live
- * under the same cooldown as any other hit, so a quick run of verses does not
- * flicker the screen. A verse read inside the cooldown goes live when it ends,
- * unless something newer was heard, anything was cued into Preview or Live was
- * touched by hand in the meantime, or listening stopped. The text is from the
- * chapter reading mode loaded, so it keeps that chapter's translation even
- * after the picker moves on.
+ * holds the screen, it goes to the heard card like any other hit, so it never
+ * replaces what the operator cued in Preview. Hands-off mode follows it in the
+ * Bible panel and takes it live under the same cooldown as any other hit, so a
+ * quick run of verses does not flicker the screen. A verse read inside the
+ * cooldown goes live when it ends, unless something newer was heard, anything
+ * was cued into Preview or Live was touched by hand in the meantime, or
+ * listening stopped. The text is from the chapter reading mode loaded, so it
+ * keeps that chapter's translation even after the picker moves on.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly() || practicing()) return
@@ -486,7 +491,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
   }
   // Inside the passage on screen: the operator can page to it, so no card.
   // Hands-off mode steps the passage to it instead of replacing it.
-  if (followLivePassage(verse, handsOff())) return
+  if (followLivePassage(verse, mayTake())) return
   if (!mayTake()) {
     const title = `${advance.book_name} ${advance.chapter}:${advance.verse}`
     offerHeard(
@@ -496,7 +501,7 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     )
     return
   }
-  if (autoTakes(true)) {
+  if (autoTakes(true, currentProgramRevision())) {
     bibleActions.showVerse(verse)
     return
   }

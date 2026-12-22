@@ -1,0 +1,345 @@
+# Builds the Hark installers when a version tag is pushed and puts them on a
+# draft release in the public harkworship/hark-releases repo. Nothing is
+# public until someone opens the draft, writes what changed and publishes it.
+#
+#   git tag v0.2.0 && git push origin v0.2.0       # the version in tauri.conf.json
+#   git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1   # a test build, marked pre-release
+#
+# Set the repository variable NDI_ACCEPT_LICENSE to yes after accepting the
+# NDI SDK licence. Never accept it on behalf of a maintainer.
+# Secrets on harkworship/hark:
+#   RELEASES_TOKEN  fine-grained token with Contents read and write on
+#                   harkworship/hark-releases only. Required.
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#   APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_P8
+#                   Developer ID signing and notarization for the Mac build.
+#                   All are required for a release.
+#
+# HARK_CLAUDE_KEY is never passed here. A key inside a public download can be
+# pulled out, so release builds ship without one.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: harkworship/hark-releases
+  # ort has no Intel Mac download, so the Intel build links a static
+  # ONNX Runtime we built with pyke's script (the onnxruntime-intel-mac branch
+  # of hark-releases). It lives on a release in this repo.
+  ORT_INTEL_RELEASE: onnxruntime-1.24.2-x86_64-apple-darwin
+  ORT_INTEL_SHA256: af3588c0eda4d392fea17e635efe47f77348801ed667687e1007afe8a16d1186
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+
+  preflight:
+    name: Check release inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the tag matches the app version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          base="${version%%-*}"
+          tauri="$(jq -r .version src-tauri/tauri.conf.json)"
+          npm="$(jq -r .version package.json)"
+          cargo="$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          for found in "tauri.conf.json $tauri" "package.json $npm" "src-tauri/Cargo.toml $cargo"; do
+            if [ "${found#* }" != "$base" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} wants version ${base}, but ${found% *} says ${found#* }. Bump all three, then tag again."
+              exit 1
+            fi
+          done
+
+      - name: Check NDI licence acceptance
+        if: vars.NDI_ACCEPT_LICENSE != 'yes'
+        run: |
+          echo "::error::After accepting the NDI SDK agreement, set NDI_ACCEPT_LICENSE=yes in repository variables."
+          exit 1
+
+      - name: Check the releases token is set
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::error::RELEASES_TOKEN isn't set on harkworship/hark, so nothing can be uploaded to ${RELEASES_REPO}."
+            exit 1
+          fi
+
+  build:
+    name: ${{ matrix.name }}
+    needs: [preflight, checks]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            bundles: appimage,deb
+          - name: Windows
+            os: windows-2022
+            bundles: nsis
+          - name: macOS Apple silicon
+            os: macos-15
+            bundles: app,dmg
+          - name: macOS Intel
+            os: macos-15-intel
+            bundles: app,dmg
+            ort_intel: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.os }}
+
+      # Ubuntu 24.04 because the onnxruntime library ort downloads calls glibc
+      # 2.38 functions, so Hark needs glibc 2.38 or newer whatever we build on.
+      # The GStreamer plugins are what bundleMediaFramework copies in for video.
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 \
+            libasound2-dev libssl-dev cmake clang libclang-dev file \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+      # whisper-rs-sys runs bindgen, which needs libclang. The runner has LLVM
+      # but doesn't put it on LIBCLANG_PATH.
+      - name: Point bindgen at LLVM
+        if: runner.os == 'Windows'
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+
+      # ort-sys copies onnxruntime next to the build output and panics on a
+      # fresh target folder where these don't exist yet.
+      - name: Make the folders ort-sys copies into
+        if: runner.os == 'Windows'
+        run: mkdir -p src-tauri/target/release/{examples,deps,build/examples,build/deps}
+
+      - name: Install packages
+        run: bun install --frozen-lockfile
+
+      - name: Fetch the NDI SDK for the target
+        env:
+          NDI_ACCEPT_LICENSE: ${{ vars.NDI_ACCEPT_LICENSE }}
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              tools="$(mktemp -d)"
+              curl --retry 3 -fsSL https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip -o "$tools/inno.zip"
+              echo "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065  $tools/inno.zip" | sha256sum -c
+              unzip -q "$tools/inno.zip" innoextract.exe -d "$tools"
+              export PATH="$tools:$PATH"
+              ;;
+            macOS)
+              command -v 7zz || command -v 7z || brew install sevenzip
+              ;;
+          esac
+          sh scripts/fetch-ndi-sdk.sh "$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')"
+
+      - name: Fetch the Bible database, verse model and vectors
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-bundle-inputs.sh
+
+      - name: Fetch ONNX Runtime for Intel Macs
+        if: matrix.ort_intel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/ort"
+          mkdir -p "$dir"
+          gh release download "$ORT_INTEL_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "${ORT_INTEL_RELEASE}.tar.xz" --dir "$dir"
+          echo "${ORT_INTEL_SHA256}  ${dir}/${ORT_INTEL_RELEASE}.tar.xz" | shasum -a 256 -c
+          tar -C "$dir" -xJf "${dir}/${ORT_INTEL_RELEASE}.tar.xz"
+          test -f "${dir}/${ORT_INTEL_RELEASE}/libonnxruntime.a"
+          echo "ORT_LIB_LOCATION=${dir}/${ORT_INTEL_RELEASE}" >> "$GITHUB_ENV"
+
+      # sdk/ndi/macos/libndi.dylib is universal (~27 MB x86_64 + ~4 MB arm64).
+      # Keep only the slice this single-arch Mac installer runs on.
+      - name: Thin libndi.dylib to this Mac architecture
+        if: runner.os == 'macOS'
+        run: |
+          arch="$( [ "${{ matrix.ort_intel }}" = "true" ] && echo x86_64 || echo arm64 )"
+          lipo -thin "$arch" sdk/ndi/macos/libndi.dylib -output sdk/ndi/macos/libndi.dylib.thin
+          mv -f sdk/ndi/macos/libndi.dylib.thin sdk/ndi/macos/libndi.dylib
+          lipo -info sdk/ndi/macos/libndi.dylib
+
+      - name: Build
+        env:
+          CERT: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          CERT_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+          API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          API_KEY_P8: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_P8 || '' }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ] && [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ] && [ -n "$API_KEY_P8" ]; then
+              key_path="$RUNNER_TEMP/AuthKey_${API_KEY}.p8"
+              printf '%s' "$API_KEY_P8" > "$key_path"
+              export APPLE_CERTIFICATE="$CERT" APPLE_CERTIFICATE_PASSWORD="$CERT_PASSWORD"
+              export APPLE_SIGNING_IDENTITY="$IDENTITY" APPLE_API_KEY="$API_KEY"
+              export APPLE_API_ISSUER="$API_ISSUER" APPLE_API_KEY_PATH="$key_path"
+              echo "Signing and notarizing as ${IDENTITY}."
+            else
+              echo "::error::Missing Apple signing or notarization credentials."
+              exit 1
+            fi
+          fi
+          args=(--bundles "${{ matrix.bundles }}" --config src-tauri/tauri.bundle.conf.json)
+          if ! bun run tauri build "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            # Retry a lost connection to Apple once. A rejection still stops the release.
+            if [ "$RUNNER_OS" != macOS ] || ! grep -qi 'notariz' "$RUNNER_TEMP/build.log" ||
+              ! grep -Eq 'NSURLErrorDomain Code=-(1001|1005|1009)|The network connection was lost' "$RUNNER_TEMP/build.log"; then
+              exit 1
+            fi
+            echo "::warning::Lost contact with Apple. Retrying the signed bundle once."
+            bun run tauri bundle "${args[@]}"
+          fi
+
+      - name: Verify signed and notarized Mac application
+        if: runner.os == 'macOS'
+        run: |
+          app=src-tauri/target/release/bundle/macos/Hark.app
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+
+      - name: Strip host-bound libraries from the AppImage
+        if: runner.os == 'Linux'
+        run: bash scripts/repack-appimage.sh
+
+      # Tauri writes data.tar.gz inside .deb packages. Recompressing the data
+      # member directly with xz preserves every tar entry, owner and permission
+      # while shrinking the download by ~15-20 MB.
+      - name: Recompress .deb with xz
+        if: runner.os == 'Linux'
+        run: |
+          shopt -s nullglob
+          for deb in src-tauri/target/release/bundle/deb/*.deb; do
+            deb_abs="$(readlink -f "$deb")"
+            work="$(mktemp -d)"
+            (
+              cd "$work"
+              ar x "$deb_abs"
+              if [ -f data.tar.gz ]; then
+                gzip -dc data.tar.gz | xz -T0 -6 > data.tar.xz
+                rm data.tar.gz
+                ar rcs repacked.deb debian-binary control.tar.* data.tar.xz
+                mv -f repacked.deb "$deb_abs"
+              fi
+            )
+            rm -rf "$work"
+          done
+
+      - name: Verify the contents of the Debian installer
+        if: runner.os == 'Linux'
+        run: |
+          work="$(mktemp -d)"
+          dpkg-deb --extract src-tauri/target/release/bundle/deb/*.deb "$work"
+          resources="$work/usr/lib/Hark"
+          test -x "$work/usr/bin/Hark"
+          cmp data/hark-starter.db "$resources/hark.db"
+          for file in LICENSE NOTICE THIRD-PARTY-NOTICES.md licenses/{dependencies,gemma-terms-of-use}.txt \
+            models/embedding/{model_q4.onnx,model_q4.onnx_data,tokenizer.json,hark-embedding.json} \
+            embeddings/{verses.bin,verses-ids.bin,verses.bin.json}; do
+            cmp "$file" "$resources/$file"
+          done
+          diff -qr sdk/ndi/bundle "$resources/ndi"
+          test -s "$resources/ndi/libndi.so.6"
+
+      - name: Save this platform's installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/dmg/*.dmg
+
+  draft:
+    name: Draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - name: Require all five installers from this run
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir files
+          for suffix in amd64.AppImage amd64.deb x64-setup.exe aarch64.dmg x64.dmg; do
+            name="Hark_${version%%-*}_$suffix"
+            file="$(find installers -type f -name "$name" -size +0c)"
+            test -f "$file" || { echo "::error::Missing or duplicate installer $name"; exit 1; }
+            mv "$file" files/
+          done
+          (cd files && sha256sum Hark_* > SHA256SUMS)
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          base="${version%%-*}"
+          if prior=$(gh release view "$tag" --repo "$RELEASES_REPO" --json isDraft,body); then
+            jq -e --arg sha "$GITHUB_SHA" '.isDraft and (.body | contains($sha))' <<< "$prior" > /dev/null || {
+              echo "::error::Refusing to change a published release or a draft from a different commit."
+              exit 1
+            }
+            echo "Release ${tag} already exists on ${RELEASES_REPO}. New files will replace old ones."
+            exit 0
+          fi
+          flags=(--draft --title "Hark ${version}")
+          case "$tag" in *-*) flags+=(--prerelease) ;; esac
+          cat > notes.md <<EOF
+          <!-- Write what changed for operators here, then publish. -->
+
+          Built from harkworship/hark at $GITHUB_SHA.
+
+          | Computer | File |
+          |---|---|
+          | Windows 10 or 11 | \`Hark_${base}_x64-setup.exe\` |
+          | Mac with Apple silicon | \`Hark_${base}_aarch64.dmg\` |
+          | Mac with an Intel chip | \`Hark_${base}_x64.dmg\` |
+          | Linux | \`Hark_${base}_amd64.AppImage\`, or the \`.deb\` for Debian and Ubuntu |
+          EOF
+          gh release create "$tag" --repo "$RELEASES_REPO" "${flags[@]}" --notes-file notes.md
+
+      - name: Attach verified installers and checksums
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" files/* --repo "$RELEASES_REPO" --clobber

@@ -1,0 +1,8 @@
+Hark
+Copyright (c) 2026 Hark contributors
+
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+Hark ships EmbeddingGemma-300M, unmodified, for verse search. Its terms are in
+licenses/gemma-terms-of-use.txt. Everything else Hark includes from other
+people is listed in THIRD-PARTY-NOTICES.md.

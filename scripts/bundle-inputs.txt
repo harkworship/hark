@@ -1,0 +1,14 @@
+# Pinned build inputs. fetch-bundle-inputs.sh verifies each download.
+#
+# To change one, make a new release (bundle-inputs-3, ...) with every file,
+# then update the release name and the sums here. Never edit a release that
+# a past version was built from.
+release bundle-inputs-2
+5d1d643d9377da4e3e219b557d2ba130bff8a60ddc18d41fbeb87095edde7064  hark-starter.db      data/hark-starter.db
+d216a73da39e9aae554793bca3625058c7ba9483dc6e17f8751781b3ccfea8dc  hark-embedding.json  models/embedding/hark-embedding.json
+ad1dfee81a70f7944b9b9d1cc6e48075b832881cf33fab2f2b248be78f3f0043  model_q4.onnx        models/embedding/model_q4.onnx
+599962c3143b040de2dd05e5975be3e9091dd067cacc6a8f7186e3203bab9e02  model_q4.onnx_data   models/embedding/model_q4.onnx_data
+4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47  tokenizer.json       models/embedding/tokenizer.json
+2a27ca8f6fcad111bb1e8cd29d83671b75ad7c3ee0f89b0b80f819d7f59af2c6  verses.bin           embeddings/verses.bin
+97c12518f7d28b95d19eaa2de083af40eb3ae9beec0af5af3879d6524f566f82  verses-ids.bin       embeddings/verses-ids.bin
+e1573c825929895bf1adb3b654b976038fa8e9003bd50328faca95973ffa2f44  verses.bin.json      embeddings/verses.bin.json

@@ -77,5 +77,5 @@ body:
     attributes:
       label: Before you send it
       options:
-        - label: I searched the [existing issues](https://github.com/hijacker-mills/hark/issues) and this isn't one of them.
+        - label: I searched the [existing issues](https://github.com/harkworship/hark/issues) and this isn't one of them.
           required: true

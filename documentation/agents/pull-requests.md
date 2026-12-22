@@ -44,7 +44,7 @@ How to attach (the repo is private, so links only render for people with access)
    git -C ../hark-pr-assets push origin pr-assets
    git worktree remove ../hark-pr-assets
    ```
-2. Link images inline so they render: `![Booth, after](https://github.com/hijacker-mills/hark/blob/pr-assets/<branch>/booth-after.png?raw=true)`. Link videos the same way. GitHub shows them as a link, so add a still frame next to each one.
+2. Link images inline so they render: `![Booth, after](https://github.com/harkworship/hark/blob/pr-assets/<branch>/booth-after.png?raw=true)`. Link videos the same way. GitHub shows them as a link, so add a still frame next to each one.
 3. Put before and after side by side in a table so the reviewer can compare at a glance.
 
 ## Opening it

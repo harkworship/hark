@@ -116,6 +116,22 @@ describe("On screen after the control window reloads", () => {
     expect(black().disabled).toBe(true)
   })
 
+  it("marks the old frame in amber, never red, and says it in the row a strip keeps", async () => {
+    await reload()
+    const place = host.querySelector('[data-slot="program-place"]')!
+    expect(place.textContent).toBe("Still on the room screen")
+    expect(place.className).toContain("text-warning")
+    const ring = host.querySelector('[data-slot="monitor-ring"]')!
+    expect(ring.className).toContain("inset-ring-warning")
+    expect(ring.className).not.toContain("inset-ring-live")
+    expect(host.querySelector('[data-slot="program-dot"]')!.className).toContain("bg-warning")
+
+    await act(async () => black().click())
+    expect(place.textContent).toBe("")
+    expect(ring.className).not.toContain("inset-ring-warning")
+    expect(host.querySelector('[data-slot="program-dot"]')).toBeNull()
+  })
+
   it("is back to normal once something new is taken", async () => {
     await reload()
     expect(title()).toBe("Still on the room screen")
@@ -303,7 +319,7 @@ describe("On screen piece", () => {
   it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
     // jsdom has no container queries, so this checks the classes.
     await act(async () => root.render(<ProgramPanel />))
-    const NARROW = "@max-[19rem]/controls:"
+    const NARROW = "@max-[304px]/controls:"
     expect(controls().className).toContain("@container/controls")
     const clear = button("Clear slide")!
     expect(clear.className).toContain(`${NARROW}size-10`)

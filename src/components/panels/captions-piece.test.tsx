@@ -69,10 +69,19 @@ describe("Live captions", () => {
   it("cuts the start of a long line so the newest words stay in view", () => {
     // The paragraph runs right to left for its overflow only; the words inside
     // stay left to right.
+    act(() => useTranscriptStore.setState({ isTranscribing: true }))
+    act(() => useTranscriptStore.getState().addSegment(segment("Open your Bibles.")))
     expect(caption().getAttribute("dir")).toBe("rtl")
     expect(caption().className).toContain("text-ellipsis")
     expect(caption().className).toContain("whitespace-nowrap")
     expect(caption().firstElementChild!.getAttribute("dir")).toBe("ltr")
+  })
+
+  it("reads a quiet note from its start and lets it wrap", () => {
+    expect(caption().textContent).toBe("Turn the mic on to see what Hark hears.")
+    expect(caption().getAttribute("dir")).toBe("ltr")
+    expect(caption().className).toContain("line-clamp-2")
+    expect(caption().className).not.toContain("whitespace-nowrap")
   })
 
   it("says when it last heard words after a quiet spell, and recovers", () => {

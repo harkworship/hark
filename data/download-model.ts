@@ -17,7 +17,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
-import { PROJECT_ROOT } from "./lib/python-env"
+import { PROJECT_ROOT } from "./lib/project-root"
 
 export const EMBEDDING_DIR = join(PROJECT_ROOT, "models", "embedding")
 

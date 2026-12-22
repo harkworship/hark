@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useRemoteStore } from "@/stores/remote-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import { useUiStore } from "@/stores/ui-store"
 import markUrl from "@/assets/brand/hark-mark.svg"
 import { ARIA_OFF, Island } from "./island"
@@ -271,7 +272,8 @@ function BlankButton() {
   const retained = useOutputStore(roomShowsRetained)
   // Not disabled: it can empty while it has focus, and a disabled button that
   // has focus would eat the keys the keymap needs.
-  const off = !onAir && !held && !retained
+  const automatic = useSettingsStore((s) => s.autoTake)
+  const off = !onAir && !held && !retained && !automatic
   const keys = useAriaKeys("blank")
   const label = useKeyLabel("blank")
 
