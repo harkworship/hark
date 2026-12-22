@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { flushSync } from "react-dom"
-import { emit, listen } from "@tauri-apps/api/event"
+import { emit } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
 import { ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
@@ -33,8 +33,8 @@ import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
 import { verseFrames } from "@/components/broadcast/verse-frames"
-import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { useNdiCapture } from "@/hooks/use-ndi-capture"
+import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import { playable } from "@/lib/playable"
 
 interface LivePayload {
@@ -140,6 +140,8 @@ export function LiveOutputView() {
     if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
 
+  const redrawNdi = useCallback(() => drawNdi(payloadRef.current), [drawNdi])
+
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
@@ -158,26 +160,31 @@ export function LiveOutputView() {
         setPayload(p)
       }
       if (p?.theme) {
-        const redraw = () => drawNdi(payloadRef.current)
-        ensureThemeImages(p.theme, imageCacheRef.current, redraw)
-        ensureThemeFonts(p.theme, redraw)
+        ensureThemeImages(p.theme, imageCacheRef.current, redrawNdi)
+        ensureThemeFonts(p.theme, redrawNdi)
       }
       drawNdi(p)
     },
-    [drawNdi],
+    [drawNdi, redrawNdi],
   )
 
-  useEffect(() => {
-    const unfollow = followState<LivePayload>("live-output-changed", "get_live_output", apply)
+  useEffect(
+    () => followState<LivePayload>("live-output-changed", "get_live_output", apply),
+    [apply],
+  )
 
-    // Esc hides the output, for when it covers the operator's only screen.
+  // Esc hides the output, for when it covers the operator's only screen.
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") hideSelf("live")
     }
     window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
 
-    // Follow the projector window's real shape so verses and songs fill square
-    // or 4:3 displays without letterboxing.
+  // Follow the projector window's real shape so verses and songs fill square
+  // or 4:3 displays without letterboxing.
+  useEffect(() => {
     const node = rootRef.current
     const updateSize = (width: number, height: number) => {
       if (width <= 0 || height <= 0) return
@@ -195,48 +202,15 @@ export function LiveOutputView() {
           })
         : null
     if (node) ro?.observe(node)
+    return () => ro?.disconnect()
+  }, [])
 
-    return () => {
-      unfollow()
-      window.removeEventListener("keydown", onKey)
-      ro?.disconnect()
-    }
-  }, [apply])
-
-  // Stream the verse canvas to the audience NDI output while its session is
-  // live. The Rust NdiRuntime decides that, so check on mount and on every
-  // ndi-config-changed. Frames keep going when nothing is live, so receivers
-  // see the clear canvas instead of holding the last verse.
-  useEffect(() => {
-    const capturer = new NdiCanvasCapturer()
-    let cancelled = false
-    const reconcile = async () => {
-      const status = await getNdiStatus(NDI_OUTPUT_IDS.audience)
-      if (cancelled) return
-      if (status?.active) {
-        if (seeThroughRef.current !== status.seeThrough) {
-          seeThroughRef.current = status.seeThrough
-          drawNdi(payloadRef.current)
-        }
-        capturer.start(() => ndiCanvasRef.current, {
-          outputId: NDI_OUTPUT_IDS.audience,
-          width: status.width,
-          height: status.height,
-          fps: status.fps,
-          version: () => ndiVersionRef.current,
-        })
-      } else {
-        capturer.stop()
-      }
-    }
-    void reconcile()
-    const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
-    return () => {
-      cancelled = true
-      capturer.stop()
-      void unlisten.then((fn) => fn())
-    }
-  }, [drawNdi])
+  useNdiCapture(NDI_OUTPUT_IDS.audience, {
+    canvas: ndiCanvasRef,
+    version: ndiVersionRef,
+    seeThrough: seeThroughRef,
+    redraw: redrawNdi,
+  })
 
   const frame = renderFrame(payload, viewport)
   return (

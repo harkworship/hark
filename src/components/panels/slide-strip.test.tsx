@@ -604,6 +604,24 @@ describe("slide strip", () => {
       expect(new Set(widths)).toEqual(new Set(["2ch"]))
     })
 
+    it("says so when the rest of the chapter can't be read, until it can", async () => {
+      vi.mocked(invoke).mockImplementation(((cmd: string) =>
+        cmd === "get_chapter" ? Promise.reject("locked") : Promise.resolve()) as typeof invoke)
+      scheduleActions.cueVerse(CHAPTER[2], "John 3:3")
+      await act(async () => root.render(<SlideStrip />))
+      await flush()
+      expect(rows("preview")).toHaveLength(1)
+      expect(ending()).toBe("Couldn't load the rest of John 3. Step on to try again.")
+
+      vi.mocked(invoke).mockImplementation(((cmd: string) =>
+        Promise.resolve(cmd === "get_chapter" ? CHAPTER : undefined)) as typeof invoke)
+      await act(async () => scheduleActions.previewAdvance(1))
+      await flush()
+      expect(rows("preview")).toHaveLength(5)
+      expect(states("preview")[3]).toBe("in-preview")
+      expect(ending()).toBeUndefined()
+    })
+
     it("opens a cued verse into its chapter and steps through it, on both sides", async () => {
       const stop = startKeymap()
       try {

@@ -6,6 +6,7 @@ const order: string[] = []
 let fire: (payload: string) => void = () => {}
 let listenFails = false
 let answer: (value: string | null) => void = () => {}
+let refuse: (error: unknown) => void = () => {}
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: (_event: string, handler: (e: { payload: string }) => void) => {
@@ -19,7 +20,10 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: () => {
     order.push("fetch")
-    return new Promise((resolve) => (answer = resolve))
+    return new Promise((resolve, reject) => {
+      answer = resolve
+      refuse = reject
+    })
   },
 }))
 
@@ -38,6 +42,18 @@ describe("followState", () => {
     await settle()
 
     expect(failed).toHaveBeenCalledWith(new Error("Could not listen for changed: no event bus"))
+  })
+
+  it("reports a first read that fails, so an empty screen has a reason", async () => {
+    const failed = vi.fn()
+    const apply = vi.fn()
+    reportListenFailures(failed, () => followState<string>("changed", "get", apply))
+    await settle()
+    refuse("no answer")
+    await settle()
+
+    expect(failed).toHaveBeenCalledWith(new Error("Could not read get: no answer"))
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it("listens before it fetches and applies the snapshot when nothing changed", async () => {

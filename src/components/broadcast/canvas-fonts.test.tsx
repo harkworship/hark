@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { BroadcastTheme } from "@/types"
 
 const drawn = vi.hoisted(() => ({ themes: [] as string[], ndi: 0 }))
 vi.mock("@/lib/verse-renderer", () => ({
@@ -122,5 +123,39 @@ describe("output canvases and web fonts", () => {
     expect(before).toBeGreaterThan(0)
     await fontsArrive()
     expect(drawn.themes.length).toBe(before + 1)
+  })
+
+  it("does not paint an old theme over a new one when its picture arrives late", async () => {
+    const pictures = new Map<string, HTMLImageElement>()
+    vi.stubGlobal(
+      "Image",
+      class {
+        constructor() {
+          const img = document.createElement("img")
+          Object.defineProperties(img, {
+            src: { set: (url: string) => void pictures.set(url, img) },
+            complete: { value: false },
+          })
+          return img
+        }
+      },
+    )
+    const withPicture = (id: string): BroadcastTheme => ({
+      ...night,
+      id,
+      background: {
+        ...night.background,
+        type: "image",
+        image: { url: `${id}.jpg`, fit: "cover", blur: 0, brightness: 100, tint: "#00000000" },
+      },
+    })
+    const arrive = (id: string) =>
+      act(() => void pictures.get(`${id}.jpg`)!.dispatchEvent(new Event("load")))
+    act(() => root.render(<CanvasVerse theme={withPicture("old")} verse={null} />))
+    act(() => root.render(<CanvasVerse theme={withPicture("new")} verse={null} />))
+    arrive("new")
+    arrive("old")
+    expect(drawn.themes.at(-1)).toBe("new")
+    vi.unstubAllGlobals()
   })
 })
