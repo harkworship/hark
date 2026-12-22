@@ -81,6 +81,16 @@ fn polygon16_and_polyline32() {
 }
 
 #[test]
+fn a_line_with_too_many_points_is_left_out() {
+    let n = 500_001;
+    let mut body = ints(&[0, 0, 100, 100, n]);
+    body.resize(body.len() + n as usize * 4, 0);
+    let r = convert(&[rec(87, &body)]);
+    assert!(!r.complete);
+    assert!(!r.svg.contains("<path"));
+}
+
+#[test]
 fn paths_fill_when_the_path_ends() {
     let r = convert(&[
         brush(1, 0x0000_ff00),
@@ -231,13 +241,8 @@ fn dibs_become_png_data_uris() {
     );
 }
 
-#[test]
-fn bottom_up_dib_decodes_to_the_right_pixels() {
-    let bmi = dib_2x2();
-    // bottom row first: blue then green; top row: red then white
-    let bits = [255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
-    let img = decode_dib(&bmi, &bits).unwrap();
-    assert_eq!((img.w, img.h), (2, 2));
+/// The picture's pixels, a row at a time from the top.
+fn pixels(img: &super::bitmap::Image) -> Vec<[u8; 3]> {
     let b64 = img.uri.strip_prefix("data:image/png;base64,").unwrap();
     let png_bytes = base64::engine::general_purpose::STANDARD
         .decode(b64)
@@ -245,8 +250,114 @@ fn bottom_up_dib_decodes_to_the_right_pixels() {
     let mut reader = png::Decoder::new(png_bytes.as_slice()).read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size()];
     reader.next_frame(&mut buf).unwrap();
-    assert_eq!(&buf[..6], &[255, 0, 0, 255, 255, 255]);
-    assert_eq!(&buf[6..12], &[0, 0, 255, 0, 255, 0]);
+    buf.as_chunks::<3>().0.to_vec()
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255, 255, 255];
+const BLACK: [u8; 3] = [0, 0, 0];
+
+#[test]
+fn bottom_up_dib_decodes_to_the_right_pixels() {
+    let bmi = dib_2x2();
+    // bottom row first: blue then green; top row: red then white
+    let bits = [255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
+    let img = decode_dib(&bmi, &bits).unwrap();
+    assert_eq!((img.w, img.h), (2, 2));
+    assert_eq!(pixels(&img), [RED, WHITE, BLUE, GREEN]);
+}
+
+/// The header of a row of `w` pixels that runs from the top, and what
+/// follows it: colour masks or palette entries.
+fn dib_row(w: i32, bpp: u16, packing: i32, used: i32, after: &[u32]) -> Vec<u8> {
+    let mut bmi = ints(&[40, w, -1]);
+    bmi.extend(1u16.to_le_bytes());
+    bmi.extend(bpp.to_le_bytes());
+    bmi.extend(ints(&[packing, 0, 0, 0, used, 0]));
+    bmi.extend(after.iter().flat_map(|v| v.to_le_bytes()));
+    bmi
+}
+
+/// What the row is, its header, its bits and the colours it should show.
+type DibRow<'a> = (&'a str, Vec<u8>, &'a [u8], &'a [[u8; 3]]);
+
+#[test]
+fn dibs_of_every_depth_decode_to_the_right_pixels() {
+    let palette = [0, 0x00ff_0000, 0xff00, 0xff];
+    let (plain, masked) = (0, 3);
+    let rows: [DibRow; 9] = [
+        (
+            "1 bit",
+            dib_row(3, 1, plain, 0, &palette[..2]),
+            &[0b1010_0000, 0, 0, 0],
+            &[RED, BLACK, RED],
+        ),
+        (
+            "4 bits, with a colour the palette doesn't have",
+            dib_row(4, 4, plain, 4, &palette),
+            &[0x12, 0x3f, 0, 0],
+            &[RED, GREEN, BLUE, BLACK],
+        ),
+        (
+            "8 bits",
+            dib_row(3, 8, plain, 4, &palette),
+            &[3, 1, 2, 0],
+            &[BLUE, RED, GREEN],
+        ),
+        (
+            "16 bits, five for each colour",
+            dib_row(2, 16, plain, 0, &[]),
+            &[0x00, 0x7c, 0xe0, 0x03],
+            &[RED, GREEN],
+        ),
+        (
+            "16 bits, six for green",
+            dib_row(2, 16, masked, 0, &[0xf800, 0x07e0, 0x001f]),
+            &[0xe0, 0x07, 0x1f, 0x00],
+            &[GREEN, BLUE],
+        ),
+        (
+            "24 bits",
+            dib_row(1, 24, plain, 0, &[]),
+            &[0, 255, 0, 0],
+            &[GREEN],
+        ),
+        (
+            "32 bits",
+            dib_row(2, 32, plain, 0, &[]),
+            &[0, 0, 255, 0, 255, 0, 0, 0],
+            &[RED, BLUE],
+        ),
+        (
+            "32 bits, red and blue swapped by the masks",
+            dib_row(2, 32, masked, 0, &[0xff, 0xff00, 0x00ff_0000]),
+            &[255, 0, 0, 0, 0, 0, 255, 0],
+            &[RED, BLUE],
+        ),
+        (
+            "8 bits after masks it doesn't use",
+            dib_row(1, 8, masked, 2, &[1, 2, 3, 0xff00, 0x00ff_0000]),
+            &[1, 0, 0, 0],
+            &[RED],
+        ),
+    ];
+    for (what, bmi, bits, want) in rows {
+        let img = decode_dib(&bmi, bits).unwrap_or_else(|| panic!("{what}"));
+        assert_eq!(pixels(&img), want, "{what}");
+    }
+    let short = dib_row(3, 8, plain, 4, &palette);
+    assert!(decode_dib(&short, &[3, 1, 2]).is_none(), "a row cut short");
+}
+
+#[test]
+fn a_whole_picture_inside_a_dib_is_passed_on_as_it_is() {
+    for (packing, mime) in [(4, "image/jpeg"), (5, "image/png")] {
+        let img = decode_dib(&dib_row(7, 0, packing, 0, &[]), b"abc").unwrap();
+        assert_eq!((img.w, img.h), (7, 1));
+        assert_eq!(img.uri, format!("data:{mime};base64,YWJj"));
+    }
 }
 
 #[test]
@@ -370,6 +481,41 @@ fn wmf_text_and_placeable_fallback() {
     assert!(r.svg.contains("viewBox=\"0 0 400 200\""), "{}", r.svg);
     assert!(r.svg.contains(">OK</text>"), "{}", r.svg);
     assert!(r.svg.contains("x=\"20\" y=\"30\""), "{}", r.svg);
+}
+
+#[test]
+fn wmf_font_brings_its_strike_through() {
+    // height, width, two angles, weight, then a byte each: italic,
+    // underline, strike-through, character set
+    let font = [-12, 0, 0, 0, 400, 0, 1, 0, 0];
+    let r = wmf_to_svg(&wmf(
+        true,
+        &[
+            wrec(0x02fb, &font),
+            wrec(0x012d, &[0]),
+            wrec(0x0521, &[2, i16::from_le_bytes(*b"OK"), 30, 20]),
+        ],
+    ))
+    .unwrap();
+    assert!(
+        r.svg.contains("text-decoration=\"line-through\""),
+        "{}",
+        r.svg
+    );
+}
+
+#[test]
+fn wmf_polygons_in_one_record_each_close() {
+    let corners = [0, 0, 10, 0, 5, 8, 20, 20, 40, 20, 40, 40, 20, 40];
+    let mut params = vec![2, 3, 4];
+    params.extend(corners);
+    let r = wmf_to_svg(&wmf(true, &[wrec(0x0538, &params)])).unwrap();
+    assert!(r.complete, "{}", r.svg);
+    assert!(
+        r.svg.contains("M0 0L10 0L5 8ZM20 20L40 20L40 40L20 40Z"),
+        "{}",
+        r.svg
+    );
 }
 
 #[test]
