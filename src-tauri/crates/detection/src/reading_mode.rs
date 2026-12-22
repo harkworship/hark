@@ -988,7 +988,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     const ORDERS: &[&str] = &[
         "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
         "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
-        "take", "come", "coming", "back", "over",
+        "take", "come", "coming", "back", "over", "follow", "join", "see",
     ];
     /// Words that join an order to its chapter.
     const JOINS: &[&str] = &["to", "at", "from", "into", "with", "please", "now", "whole", "of"];
@@ -1007,7 +1007,8 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     ];
     /// What says where the reading is, once the sentence ends on the chapter.
     const PLACES: &[&str] = &[
-        "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "reading", "text",
+        "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "your", "reading", "text",
+        "bible", "bibles",
     ];
     const TALK_AFTER: &[&str] = &[
         "is", "was", "has", "had", "says", "said", "tells", "told", "talks", "speaks", "shows",
@@ -1051,13 +1052,15 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
         || is(nth(1), &["you"])
             && !is(nth(2), &["can", "could", "will", "would", "may", "please"])
             && !is(before.get(order + 2), &["me"])
+        || is(before.get(order), &["see"]) && !is(nth(1), &["let's", "lets", "us"])
+        || is(nth(1), &["to"]) && before[..order].iter().any(|w| ["took", "takes", "used"].contains(&w.as_str()))
     {
         return false;
     }
     let last = before.len() - 1;
     // "Let's continue in chapter 5", where "the story we read in chapter 5" is talk.
     if is(before.get(last), &["in"]) {
-        return before.iter().any(|word| ["let's", "lets", "let"].contains(&word.as_str()))
+        return before.iter().any(|word| ["let's", "lets", "let", "join"].contains(&word.as_str()))
             || is(nth(1), &["we", "we'll", "will", "shall"])
                 && is(before.get(order), &["continue", "start", "begin"]);
     }
@@ -1855,6 +1858,9 @@ mod tests {
             "From chapter 4 we learn that God is spirit.",
             "Go home and read chapter 4 this week.",
             "That is the story of chapter 4.",
+            "It took me a week to read chapter 4.",
+            "We see chapter 4 as the story of a thirsty woman.",
+            "They follow chapter 4 closely.",
         ] {
             assert_eq!(next(said), None, "{said}");
         }
@@ -1884,6 +1890,10 @@ mod tests {
             "Amen. Moving on to chapter 4.",
             "Let's take chapter 4.",
             "Let's read the whole of chapter 4.",
+            "Your Bibles, chapter 4.",
+            "Follow me to chapter 4.",
+            "Join me in chapter 4.",
+            "Quickly, let's see chapter 4.",
         ] {
             assert_eq!(next(said), Some(4), "{said}");
         }
