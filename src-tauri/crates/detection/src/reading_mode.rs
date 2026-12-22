@@ -449,6 +449,10 @@ impl ReadingMode {
             log::debug!("[READING] Ignoring same chapter {} without specific verse", chapter_num);
             return None;
         }
+        if verse_num.is_none() && !asks_for_chapter(trimmed, &self.book_name) {
+            log::debug!("[READING] Chapter {chapter_num} is only talked of");
+            return None;
+        }
 
         if let Some(verse) = verse_num {
             log::info!("[READING] Chapter change command detected: chapter {chapter_num} verse {verse}");
@@ -508,7 +512,7 @@ impl ReadingMode {
     /// Takes in the fragment that named the passage [`Self::start`] just loaded. Its words never
     /// move the reading, since they name the verse ("Joshua 14:12, Caleb's request"), but what
     /// they read of it counts. A `whole_chapter` asked for no verse, so its first one is
-    /// returned once it is read: here, when the reading has begun, or on a later fragment.
+    /// returned once the reading begins: here, or on a later fragment.
     pub fn named(&mut self, said: &str, whole_chapter: bool) -> Option<ReadingAdvance> {
         self.bare_number_context = BareNumberContext::None;
         self.first_verse = whole_chapter.then(Vec::new);
@@ -649,6 +653,14 @@ impl ReadingMode {
             } else {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
+            // A chapter named with no verse starts at its first, even on words of a later one:
+            // the reader's first line may have been missed, or this is still talk about it. Said
+            // word for word it counts towards the later verse, which the next line can reach.
+            if ready && enough && self.first_verse.take().is_some() {
+                self.last_free = if unknown == 0 { free } else { Vec::new() };
+                self.last_match_time = Instant::now();
+                return self.advance(cur);
+            }
             if ready && enough {
                 let heard: Vec<u32> = target
                     .words
@@ -1008,6 +1020,89 @@ fn chapter_step(text: &str) -> Option<i32> {
         ["previous", "chapter"] => Some(-1),
         _ => None,
     }
+}
+
+/// Whether the first "chapter N" of `text` asks to go there, as "let's go to chapter 4" and
+/// "Chapter 4." do. "In chapter 4 Jesus meets a woman", "remember chapter 2" and "we'll look at
+/// chapter 5 next week" only talk of it. `text` is lowercase and `book` is the one being read.
+fn asks_for_chapter(text: &str, book: &str) -> bool {
+    const ORDERS: &[&str] = &[
+        "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
+        "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
+        "take", "come", "coming", "back", "over",
+    ];
+    /// Words that join an order to its chapter.
+    const JOINS: &[&str] = &["to", "at", "from", "into", "with", "please", "now", "whole", "of"];
+    /// Words before "we go" and "you go" that make it no order.
+    const SUPPOSES: &[&str] = &[
+        "if", "when", "whenever", "what", "where", "that", "which", "until", "before", "after",
+        "once", "since", "while", "because",
+    ];
+    const OTHERS: &[&str] = &[
+        "he", "she", "they", "it", "i", "who", "have", "had", "has", "already", "just", "never",
+        "not", "don't", "didn't", "i've", "we've", "you've",
+    ];
+    const FILLERS: &[&str] = &[
+        "okay", "ok", "now", "so", "and", "alright", "then", "right", "the", "sorry", "please",
+        "next", "book", "of",
+    ];
+    /// What says where the reading is, once the sentence ends on the chapter.
+    const PLACES: &[&str] = &[
+        "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "reading", "text",
+    ];
+    const TALK_AFTER: &[&str] = &[
+        "is", "was", "has", "had", "says", "said", "tells", "told", "talks", "speaks", "shows",
+        "gives", "begins", "starts", "opens", "ends", "of", "and", "to",
+    ];
+    const DAYS: &[&str] = &["week", "sunday", "sabbath", "time", "tomorrow", "yesterday", "later", "home"];
+
+    let text = text.replace('\u{2019}', "'");
+    let Some(at) = text.find("chapter ") else { return false };
+    let words = |said: &str| -> Vec<String> {
+        said.split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let is = |word: Option<&String>, list: &[&str]| word.is_some_and(|w| list.contains(&w.as_str()));
+    let start = text[..at].rfind(['.', '?', '!']).map_or(0, |stop| stop + 1);
+    let before = words(&text[start..at]);
+    let Some((_, rest)) = parse_number_and_rest(&text[at + "chapter ".len()..]) else {
+        return false;
+    };
+    let clause = rest.find(['.', '?', '!', ',', ';', ':']).unwrap_or(rest.len());
+    let after = words(&rest[..clause]);
+    if after.iter().take(3).any(|word| DAYS.contains(&word.as_str())) {
+        return false;
+    }
+
+    let book = words(&book.to_lowercase());
+    let plain = |word: &String| FILLERS.contains(&word.as_str()) || book.contains(word);
+    let ends = after.is_empty() && !rest[clause..].starts_with([',', ';', ':']);
+    if before.iter().all(|word| plain(word) || ends && PLACES.contains(&word.as_str())) {
+        return !is(after.first(), TALK_AFTER);
+    }
+
+    let Some(order) = before.iter().rposition(|word| ORDERS.contains(&word.as_str())) else {
+        return false;
+    };
+    let nth = |back: usize| order.checked_sub(back).and_then(|i| before.get(i));
+    if is(nth(1), OTHERS)
+        || is(nth(1), &["we"]) && is(nth(2), SUPPOSES)
+        || is(nth(1), &["you"])
+            && !is(nth(2), &["can", "could", "will", "would", "may", "please"])
+            && !is(before.get(order + 2), &["me"])
+    {
+        return false;
+    }
+    let last = before.len() - 1;
+    // "Let's continue in chapter 5", where "the story we read in chapter 5" is talk.
+    if is(before.get(last), &["in"]) {
+        return before.iter().any(|word| ["let's", "lets", "let"].contains(&word.as_str()))
+            || is(nth(1), &["we", "we'll", "will", "shall"])
+                && is(before.get(order), &["continue", "start", "begin"]);
+    }
+    order == last || is(before.get(last), JOINS) || before[order + 1..].iter().all(plain)
 }
 
 /// Parses a digit or spoken number at the start of `text`. Accepts 1 to 176,
@@ -1632,11 +1727,25 @@ mod tests {
         assert_eq!(rm.named("The Lord is", true), None);
         assert_eq!(rm.check_transcript("my shepherd; I shall not want.").map(|a| a.verse), Some(1));
 
-        // The reader's first verse was missed: verse 2 comes next, and never verse 1.
+        // The reader's first verse was missed: verse 1 still comes first, then the one read on.
         let mut rm = start();
         assert_eq!(rm.named("", true), None);
-        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
-        assert_eq!(rm.check_transcript("He leads me beside the still waters."), None);
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(1));
+        assert_eq!(rm.check_transcript("He leads me beside the still waters.").map(|a| a.verse), Some(2));
+        assert_eq!(rm.check_transcript("He restores my soul.").map(|a| a.verse), Some(3));
+
+        // Talk about the chapter that says a later verse's words never skips the first.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        for (said, want) in [
+            ("This psalm was written by David when he was a shepherd boy.", None),
+            ("He knew about green pastures and still waters.", Some(1)),
+            ("He was only a boy.", None),
+            (first, None),
+            (second, Some(2)),
+        ] {
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), want, "{said}");
+        }
 
         let mut rm = start();
         assert_eq!(rm.named(first, false), None);
@@ -1840,6 +1949,68 @@ mod tests {
                 .check_chapter_command(then)
                 .map(|c| (c.new_chapter, c.start_verse));
             assert_eq!(got, want, "{said} then {then}");
+        }
+    }
+
+    #[test]
+    fn a_chapter_only_talked_of_stays_put() {
+        let verses: Vec<(i32, String)> =
+            (1..=12).map(|i| (i, format!("Verse {i} text."))).collect();
+        let next = |said: &str| {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 43, "John", 3, 1, verses.clone());
+            assert_eq!(rm.check_chapter_command(said), None, "{said}");
+            rm.check_chapter_command("And it came to pass.").map(|change| change.new_chapter)
+        };
+        for said in [
+            "In chapter 4 Jesus meets a woman at the well.",
+            "In chapter 4, Jesus meets a woman at the well.",
+            "Remember what we read in chapter 2 about the wedding at Cana?",
+            "Remember chapter 2.",
+            "We read chapter 2 last week.",
+            "We will look at chapter 5 next week.",
+            "If you go to chapter 4 you will see her again.",
+            "When we get to chapter 11 we will meet Lazarus.",
+            "When we come to chapter 11 we will meet Lazarus.",
+            "Have you read chapter 4?",
+            "You have read chapter 4.",
+            "He goes on in chapter 4 to say it again.",
+            "Chapter 4 tells us about the woman at the well.",
+            "And chapter 4 is about living water.",
+            "From chapter 4 we learn that God is spirit.",
+            "Go home and read chapter 4 this week.",
+            "That is the story of chapter 4.",
+        ] {
+            assert_eq!(next(said), None, "{said}");
+        }
+        for said in [
+            "Chapter 4.",
+            "Chapter 4. When therefore the Lord knew.",
+            "Chapter 4, when therefore the Lord knew.",
+            "Chapter 4 when therefore the Lord knew.",
+            "And now chapter 4.",
+            "John chapter 4.",
+            "Sorry, chapter 4.",
+            "We are in chapter 4.",
+            "Let's go to chapter 4.",
+            "Let\u{2019}s go to chapter 4.",
+            "Let us go to chapter 4 where Jesus meets a woman.",
+            "Let us continue in chapter 4.",
+            "We continue in chapter 4.",
+            "Now we turn to chapter 4.",
+            "So let us all turn our Bibles to chapter 4 please.",
+            "If you have your Bibles turn to chapter 4.",
+            "If you turn with me to chapter 4.",
+            "Would you turn to chapter 4?",
+            "I want us to read chapter 4.",
+            "We are reading from chapter 4.",
+            "Please open to chapter 4.",
+            "Now we come to chapter 4.",
+            "Amen. Moving on to chapter 4.",
+            "Let's take chapter 4.",
+            "Let's read the whole of chapter 4.",
+        ] {
+            assert_eq!(next(said), Some(4), "{said}");
         }
     }
 
