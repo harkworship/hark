@@ -69,6 +69,10 @@ jobs:
       - name: Clippy, with warnings as errors
         working-directory: src-tauri
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Whisper is a switch in Cargo.toml, so Hark has to build with it off too.
+      - name: Clippy without Whisper
+        working-directory: src-tauri
+        run: cargo clippy --locked -p hark --all-targets --no-default-features -- -D warnings
 
   rust-test:
     name: Rust tests (${{ matrix.name }})

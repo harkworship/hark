@@ -225,7 +225,7 @@ describe("transcription.stop", () => {
       "start_transcription",
       "stop_transcription",
     ])
-    // The backend refuses a start at or below the stopped id (stt.rs).
+    // The backend refuses a start at or below the stopped id (stt/session.rs).
     expect(stop.session).toBeGreaterThanOrEqual(start.session)
     expect(transcript.getState().isTranscribing).toBe(false)
   })

@@ -52,6 +52,7 @@ pub struct ModelJobs {
 }
 
 /// The threads Whisper uses: half the computer's, so the screens keep the rest.
+#[cfg(feature = "whisper")]
 pub fn whisper_threads() -> i32 {
     let parallelism = std::thread::available_parallelism().map_or(4, usize::from);
     i32::try_from(parallelism / 2).unwrap_or(2).max(1)
@@ -72,8 +73,10 @@ pub fn processor_supported() -> bool {
     }
 }
 
+#[cfg(feature = "whisper")]
 pub const OLD_PROCESSOR: &str =
     "This computer's processor is too old for speech on this computer. Use Deepgram instead.";
+#[cfg(feature = "whisper")]
 pub const NO_MODEL: &str =
     "Speech on this computer isn't downloaded yet. Download it in Settings > Speech, or use Deepgram.";
 
@@ -490,9 +493,10 @@ async fn measure() -> Result<f64, String> {
     Ok(seconds)
 }
 
+/// Never reached: without Whisper the speed check returns before it measures.
 #[cfg(not(feature = "whisper"))]
-async fn measure() -> Result<f64, String> {
-    unreachable!("the speed check returns before measuring without Whisper")
+fn measure() -> std::future::Ready<Result<f64, String>> {
+    std::future::ready(Err("This copy of Hark has no speech to measure.".into()))
 }
 
 #[cfg(test)]
@@ -548,6 +552,7 @@ mod tests {
         assert_eq!(unless_cancelled(&cancel, async { 7 }).await, Ok(7));
     }
 
+    #[cfg(feature = "whisper")]
     #[test]
     fn whisper_gets_at_least_one_thread() {
         assert!(whisper_threads() >= 1);
