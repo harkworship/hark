@@ -1020,7 +1020,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     ];
     /// "Let's" and one of these is no order.
     const RECALLS: &[&str] = &["remember", "recall", "forget", "leave", "not", "say", "imagine"];
-    const DAYS: &[&str] = &["week", "sunday", "sabbath", "time", "tomorrow", "yesterday", "later", "home"];
+    const DAYS: &[&str] = &["week", "sunday", "sabbath", "time", "tomorrow", "yesterday", "later", "home", "tonight"];
 
     let text = text.replace('\u{2019}', "'");
     let Some(at) = text.find("chapter ") else { return false };
@@ -1038,7 +1038,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     };
     let clause = rest.find(['.', '?', '!', ',', ';', ':']).unwrap_or(rest.len());
     let after = words(&rest[..clause]);
-    if after.iter().take(3).any(|word| DAYS.contains(&word.as_str())) {
+    if before.iter().any(|word| word == "home") || after.iter().take(3).any(|word| DAYS.contains(&word.as_str())) {
         return false;
     }
 
@@ -1064,7 +1064,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
         || is(nth(1), &["you"])
             && !is(nth(2), &["can", "could", "will", "would", "may", "please"])
             && !is(before.get(order + 2), &["me"])
-        || is(nth(1), &["to"]) && before[..order].iter().any(|w| ["took", "takes", "used"].contains(&w.as_str()))
+        || before[..order].iter().any(|word| ["took", "takes", "used"].contains(&word.as_str()))
     {
         return false;
     }
@@ -1875,6 +1875,9 @@ mod tests {
             "Chapter 4 worries a lot of people.",
             "Chapter 4 left us at the well.",
             "I was reading chapter 4 this morning.",
+            "When you go home open chapter 4 and read it.",
+            "If you have time, read chapter 4 tonight.",
+            "That takes us back to chapter 4 and the wilderness.",
             "Let's remember chapter 4.",
             "Let us not forget chapter 4.",
         ] {
