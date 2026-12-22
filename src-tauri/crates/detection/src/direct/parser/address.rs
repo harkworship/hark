@@ -28,6 +28,18 @@ pub(crate) enum Address {
     },
 }
 
+impl Address {
+    /// One verse of a chapter, with no range and no list after it.
+    pub(crate) fn one_verse(chapter: i32, first: i32) -> Self {
+        Self::Verse {
+            chapter: Some(chapter),
+            first,
+            end: None,
+            also: Also::NONE,
+        }
+    }
+}
+
 /// How plainly the words after a chapter number talk about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Talk {

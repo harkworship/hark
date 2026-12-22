@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod between_names;
@@ -6,6 +7,7 @@ mod continued;
 mod cues;
 mod epistles;
 mod held_verse;
+mod mention;
 mod named;
 mod person_names;
 mod said_numbers;
@@ -14,15 +16,15 @@ mod whole_chapters;
 use crate::types::{Detection, DetectionSource, VerseRef};
 
 use super::automaton::{BookMatch, BookMatcher};
-use super::parser::{self, Address, Also, Carry, Talk, Token, HOLD_LATE};
-use super::sentences::{find_ascii_ci_word, prefix_before};
+use super::books::is_ambiguous_book;
+use super::parser::{self, Address, Also, Carry, Talk, Token};
+use super::sentences::prefix_before;
 use super::translations::translation_command;
 use super::verse_limits::verse_limit;
 use between_names::{inside_a_match, pidgin_na};
-use continued::{NEXT_VERSE_PHRASES, PREVIOUS_VERSE_PHRASES};
-use cues::{ends_on_cue, scripture_cue, song_talk, STAND_TALK};
-use epistles::{family_match, family_mention, held_ordinal_john, is_hesitation, spoken_epistles};
-use held_verse::HeldVerse;
+use cues::{ends_on_cue, song_talk, STAND_TALK};
+use epistles::{family_mention, held_ordinal_john, is_hesitation, spoken_epistles};
+use held_verse::{HeldVerse, Hold};
 use named::CONFIDENCE_FUZZY_D1;
 use person_names::NAME_BOOKS;
 
@@ -36,6 +38,12 @@ struct Book {
     edits: usize,
 }
 
+impl Book {
+    fn has_one_chapter(self) -> bool {
+        verse_limit(self.number, 2).is_none()
+    }
+}
+
 impl From<&BookMatch> for Book {
     fn from(found: &BookMatch) -> Self {
         Self {
@@ -44,6 +52,31 @@ impl From<&BookMatch> for Book {
             edits: found.distance,
         }
     }
+}
+
+/// The words being read: a fragment, with what was held before it in front.
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    text: &'a str,
+    tokens: &'a [Token<'a>],
+    now: Instant,
+}
+
+impl<'a> Line<'a> {
+    /// The whole line, for a reference that goes on from the last one.
+    fn heard(self) -> Heard<'a> {
+        Heard {
+            snippet: self.text,
+            at: self.now,
+        }
+    }
+}
+
+/// The words a reference was read from, as its card shows them, and when they were said.
+#[derive(Clone, Copy)]
+struct Heard<'a> {
+    snippet: &'a str,
+    at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +123,17 @@ struct Anchor {
     strict: bool,
 }
 
+impl Anchor {
+    fn is_stale(&self, now: Instant) -> bool {
+        let timeout = if matches!(self.phase, Phase::Confirmed(_)) {
+            CONFIRMED_TIMEOUT
+        } else {
+            PENDING_TIMEOUT
+        };
+        now.duration_since(self.at) >= timeout
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
     Clear,
@@ -98,6 +142,11 @@ enum Gap {
     /// One of those was about standing, so the service moved on.
     Stood,
 }
+
+/// An ordinal said last in a fragment, when, and whether it came with "epistle" or "letter" (or
+/// as 1ˢᵗ), so the book after it can only be an epistle. `None` for the last number of a verse
+/// list, which only joins a book that has no unnumbered form.
+type HeldOrdinal = (i32, Instant, Option<bool>);
 
 const PENDING_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -116,11 +165,7 @@ pub struct DirectDetector {
     matcher: &'static BookMatcher,
     anchor: Option<Anchor>,
     recent_detections: VecDeque<VerseRef>,
-    /// An ordinal said last in a fragment, and whether it came with "epistle"
-    /// or "letter" (or as 1ˢᵗ), so the book after it can only be an epistle.
-    /// `None` for the last number of a verse list, which only joins a book
-    /// that has no unnumbered form.
-    pending_ordinal: Option<(i32, Instant, Option<bool>)>,
+    pending_ordinal: Option<HeldOrdinal>,
     /// When the last fragment with song talk arrived.
     song_talk_at: Option<Instant>,
     /// Token index of the first song-talk word in the fragment being read.
@@ -180,8 +225,8 @@ impl DirectDetector {
 
     /// "Corinthians chapter 13" after Romans is another book, even though we
     /// can't tell which Corinthians, so Romans stops being the anchor.
-    fn forget_other_family(&mut self, tokens: &[Token<'_>], text: &str) {
-        if let Some(members) = family_mention(tokens, text) {
+    fn forget_other_family(&mut self, line: Line<'_>) {
+        if let Some(members) = family_mention(line.tokens, line.text) {
             if !self
                 .anchor
                 .is_some_and(|anchor| members.contains(&anchor.book.number))
@@ -202,13 +247,19 @@ impl DirectDetector {
                 .split_whitespace()
                 .next_back()
                 .is_some_and(|word| {
-                    ["in", "of", "to", "from"].iter().any(|prep| word.eq_ignore_ascii_case(prep))
+                    ["in", "of", "to", "from"]
+                        .iter()
+                        .any(|prep| word.eq_ignore_ascii_case(prep))
                 });
         let named = found.distance == 0
             && book_like
-            && (!super::books::is_ambiguous_book(found.book_number)
+            && (!is_ambiguous_book(found.book_number)
                 || text[found.start..].starts_with(char::is_uppercase));
-        if named && self.anchor.is_some_and(|anchor| anchor.book.number != found.book_number) {
+        if named
+            && self
+                .anchor
+                .is_some_and(|anchor| anchor.book.number != found.book_number)
+        {
             self.anchor = None;
         }
     }
@@ -232,44 +283,21 @@ impl DirectDetector {
         results
     }
 
-    #[allow(clippy::too_many_lines)] // one pass over the fragment keeps the cost flat
-    fn read_fragment(&mut self, text: &str, now: Instant) -> Vec<Detection> {
-        let fragment = text;
-        // "Turn to John 3:16 and" held, then a verse number said after a pause: the end of the
-        // range, so the joined line is read, but only ever as a card.
-        let late_end = self.held.as_ref().is_some_and(|held| {
-            let age = now.duration_since(held.at);
-            (held.window()..HOLD_LATE).contains(&age)
-                && text.trim_start().starts_with(|ch: char| ch.is_ascii_digit())
-                && parser::ends_on(&held.tail, "and")
-        });
-        let earlier = self
-            .held
-            .take()
-            .filter(|held| late_end || now.duration_since(held.at) < held.window());
-        let joined = earlier
-            .as_ref()
-            .filter(|held| !self.opens_next_book(held, text))
-            .map(|held| Self::joined_with(held, text));
-        if let Some(joined) = &joined {
-            // Read again with the fix, so the held verse is no repeat of itself.
-            self.recent_detections.retain(|recent| *recent != joined.verse);
-        }
-        self.carry.advance(text, now);
-        if joined.is_some() {
+    fn read_fragment(&mut self, fragment: &str, now: Instant) -> Vec<Detection> {
+        let (text, hold) = self.take_hold(fragment, now);
+        self.carry.advance(fragment, now);
+        if hold.as_ref().is_some_and(Hold::is_joined) {
             // The joined line already starts with the held fragment and the sentence before it.
             self.carry.forget_before();
         }
-        let text = joined.as_ref().map_or(text, |joined| joined.text.as_str());
-        self.anchor = self.anchor.filter(|anchor| {
-            let timeout = if matches!(anchor.phase, Phase::Confirmed(_)) {
-                CONFIRMED_TIMEOUT
-            } else {
-                PENDING_TIMEOUT
-            };
-            now.duration_since(anchor.at) < timeout
-        });
-        let previous_ordinal = self
+        let tokens = parser::tokenize(&text);
+        let line = Line {
+            text: &text,
+            tokens: &tokens,
+            now,
+        };
+        self.anchor = self.anchor.filter(|anchor| !anchor.is_stale(now));
+        let ordinal = self
             .pending_ordinal
             .take()
             .filter(|&(_, at, _)| now.duration_since(at) < ORDINAL_TIMEOUT);
@@ -277,168 +305,93 @@ impl DirectDetector {
             .cue_at
             .take()
             .is_some_and(|at| now.duration_since(at) < ORDINAL_TIMEOUT);
-        let mut matches = self.matcher.find_books(text);
-        let tokens = parser::tokenize(text);
-        // "the first epistle of", "um", "John 4 8": a hesitation holds it.
-        if !tokens.is_empty() && tokens.iter().all(is_hesitation) {
-            self.pending_ordinal = previous_ordinal;
-        }
-        if let Some((ordinal, _, Some(letter))) = previous_ordinal {
-            held_ordinal_john(&mut matches, &tokens, ordinal, letter);
-        }
-        spoken_epistles(&mut matches, &tokens, text);
-        if matches.is_empty() {
-            self.letter_continues_john(&tokens);
-        }
+        let names = self.find_names(line, ordinal);
         // "Romans 8:28", then "let us sing Amazing Grace", then "verse 3" is
         // the hymn's verse, so song talk ends the reference.
-        self.first_song_talk = (0..tokens.len()).position(|index| song_talk(&tokens, index));
-        let song_talk_start = (0..tokens.len())
-            .rposition(|index| song_talk(&tokens, index))
+        let is_song_talk = |&index: &usize| song_talk(&tokens, index);
+        self.first_song_talk = (0..tokens.len()).find(is_song_talk);
+        let last_song_talk = (0..tokens.len())
+            .rfind(is_song_talk)
             .map(|index| tokens[index].start);
-        let confirmed = self
-            .anchor
-            .is_some_and(|anchor| matches!(anchor.phase, Phase::Confirmed(_)));
-        if let Some(reference) = self.recent_detections.front().filter(|_| confirmed) {
-            if matches.is_empty()
-                && song_talk_start.is_none()
-                && PREVIOUS_VERSE_PHRASES
-                    .iter()
-                    .any(|phrase| find_ascii_ci_word(text, phrase).is_some())
-            {
-                return vec![detection(reference.clone(), GUESS, text.to_owned(), false)];
-            }
-            // "Romans 12:1", then "now the next verse": the one after it, as a card.
-            let next = reference.verse_end.unwrap_or(reference.verse_start) + 1;
-            let stepped = matches.is_empty()
-                && song_talk_start.is_none()
-                && !tokens.iter().any(Token::is_number)
-                && NEXT_VERSE_PHRASES.iter().any(|phrase| find_ascii_ci_word(text, phrase).is_some())
-                && verse_limit(reference.book_number, reference.chapter).is_some_and(|top| next <= top);
-            if stepped {
-                let verse = VerseRef { verse_start: next, verse_end: None, ..reference.clone() };
-                self.recent_detections.push_front(verse.clone());
-                self.recent_detections.truncate(5);
-                return vec![detection(verse, GUESS, text.to_owned(), false)];
-            }
-        }
-
-        if song_talk_start.is_some() {
+        if last_song_talk.is_some() {
             self.anchor = None;
+        } else if names.is_empty() {
+            if let Some(card) = self.repeat_or_step(line) {
+                return vec![card];
+            }
         }
-        // Pidgin "na" is no book, so what it leads into is still the item before it.
-        let before_books =
-            prefix_before(&tokens, matches.iter().find(|found| !pidgin_na(text, found)));
-        self.forget_other_family(before_books, text);
         let mut results = Vec::new();
-        let mut accepted = self.continue_reference(before_books, text, now, &mut results);
-        accepted |= self.named_references(&matches, &tokens, (text, carried), now, &mut results);
-
+        let accepted = self.read_references(line, &names, (ordinal, carried), &mut results);
         if !accepted {
-            let book = self.anchor.map(|anchor| anchor.book.number);
-            if let Some(found) =
-                family_match(&tokens, previous_ordinal.map(|(number, ..)| number), book)
-                    .or_else(|| super::fuzzy::find_book(text, &tokens, book))
-            {
-                let cue = scripture_cue(&text[..found.start]);
-                accepted = self.named_reference(
-                    &found,
-                    &tokens,
-                    text.len(),
-                    text,
-                    cue,
-                    now,
-                    &mut results,
-                );
-            }
+            self.hold_ordinal(line, ordinal.is_some());
+            self.note_talk(&tokens);
         }
-        if !accepted {
-            self.hold_ordinal(&tokens, text, previous_ordinal.is_some(), now);
-            if let Some(anchor) = self.anchor.as_mut().filter(|_| !tokens.is_empty()) {
-                let stood = tokens.iter().any(|token| token.is_any(STAND_TALK));
-                anchor.gap = if stood { Gap::Stood } else { anchor.gap.max(Gap::Talk) };
-            }
-        }
-        if song_talk_start > matches.last().map(|found| found.start) {
+        if last_song_talk > names.last().map(|found| found.start) {
             self.anchor = None;
         }
         if (0..tokens.len())
-            .any(|index| song_talk(&tokens, index) && !inside_a_match(&matches, &tokens[index]))
+            .filter(is_song_talk)
+            .any(|index| !inside_a_match(&names, &tokens[index]))
         {
             self.song_talk_at = Some(now);
         }
-        self.cue_at = ends_on_cue(text, &tokens).then_some(now);
-        // What holds the next fragment is what this one said, not the joined line: its tokens
-        // are the last ones of the joined line, which ends with the fragment.
-        let shift = text.len() - fragment.len();
-        let own = tokens.partition_point(|token| token.start < shift);
-        let said = (&tokens[own..], fragment);
-        let after_fix = parser::fix_number(said.0).is_some()
-            && earlier.as_ref().is_some_and(|held| parser::ends_on_correction(&held.tail));
-        let held = earlier.as_ref().map(|held| &held.verse.verse_ref);
-        let grabbed = self.hold_trailing(said, &mut results, (now, after_fix, held, shift));
-        // The card for the held verse is already up. What the held fragment said before it went
-        // out with that fragment, and the joined line alone decides whether the verse goes out
-        // again at full strength.
-        // "Romans 8:28, and" / "1" / "Corinthians 13:4": a lone 1, 2 or 3 after "and" may open
-        // the next book, which the joined line cannot say.
-        if earlier.as_ref().is_some_and(|held| parser::ends_on(&held.tail, "and")) {
-            let word = fragment.trim_matches(|c: char| !c.is_alphanumeric());
-            let spoken = parser::ordinal(word).filter(|n| (1..=3).contains(n));
-            if let Some(number) = parser::only_number(said.0).filter(|n| (1..=3).contains(n)) {
-                self.pending_ordinal = Some((number, now, None));
-            } else if let Some(number) = spoken {
-                self.pending_ordinal = Some((number, now, Some(false)));
-            }
-        }
-        let linked = earlier.as_ref().is_some_and(|held| {
-            parser::ends_on(&held.tail, "and") || parser::opens_with_connector(said.0)
-        });
-        let kept = earlier.and_then(|held| Self::still_open(held, said.0, fragment));
-        // A refusal that closes the hold is no reason to send the verse it refused.
-        let refused = joined.is_some()
-            && (parser::ends_on_refusal(said.0) || parser::puts_off(said.0).is_some());
-        if let Some(joined) = joined {
-            // Results come in text order, so each one is looked for after the one before it.
-            // A reference said again after the hold is then judged where it was said, not by
-            // its first twin among the words that already went out.
-            let mut from = 0;
-            let mut sent = |found: &Detection| {
-                let snippet = &found.transcript_snippet;
-                let at = joined.text[from..].find(snippet).map(|at| at + from);
-                let at = at.or_else(|| joined.text.find(snippet));
-                if let Some(at) = at {
-                    from = at + joined.text[at..].chars().next().map_or(0, char::len_utf8);
-                }
-                at.is_some_and(|at| at + snippet.len() <= joined.held_at)
-            };
-            // The newest sure verse wins: a held one is dropped when this fragment names another,
-            // unless an "and" joined them.
-            let newer = !linked
-                && results.iter().any(|found| {
-                    let (new, held) = (&found.verse_ref, &joined.verse);
-                    let other = (new.book_number, new.chapter) != (held.book_number, held.chapter);
-                    !sent(found) && other && found.confidence > GUESS
-                });
-            let waits = kept.is_some() || refused || newer;
-            // A verse put off is no repeat when it is said again.
-            if refused {
-                self.recent_detections.retain(|recent| *recent != joined.verse);
-                self.anchor = None;
-                self.carry.forget_open();
-            }
-            results.retain(|found| {
-                !sent(found)
-                    && (found.verse_ref != joined.verse || !waits && found.confidence > GUESS)
-            });
-        }
-        if late_end {
-            for found in &mut results {
-                found.confidence = found.confidence.min(GUESS);
-            }
-        }
-        self.held = grabbed.or(kept);
+        self.cue_at = ends_on_cue(&text, &tokens).then_some(now);
+        self.held = self.settle_hold(line, fragment, hold, &mut results);
         results
+    }
+
+    /// The books named in the line, with "first" from the fragment before it joined on.
+    fn find_names(&mut self, line: Line<'_>, ordinal: Option<HeldOrdinal>) -> Vec<BookMatch> {
+        let Line { text, tokens, .. } = line;
+        let mut names = self.matcher.find_books(text);
+        // "the first epistle of", "um", "John 4 8": a hesitation holds it.
+        if !tokens.is_empty() && tokens.iter().all(is_hesitation) {
+            self.pending_ordinal = ordinal;
+        }
+        if let Some((number, _, Some(letter))) = ordinal {
+            held_ordinal_john(&mut names, tokens, number, letter);
+        }
+        spoken_epistles(&mut names, tokens, text);
+        if names.is_empty() {
+            self.letter_continues_john(tokens);
+        }
+        names
+    }
+
+    /// Reads what goes on from the last reference, then each book named, then a book said in a
+    /// way only the words round it give away.
+    fn read_references(
+        &mut self,
+        line: Line<'_>,
+        names: &[BookMatch],
+        (ordinal, carried): (Option<HeldOrdinal>, bool),
+        results: &mut Vec<Detection>,
+    ) -> bool {
+        // Pidgin "na" is no book, so what it leads into is still the item before it.
+        let first = names.iter().find(|found| !pidgin_na(line.text, found));
+        let before_names = Line {
+            tokens: prefix_before(line.tokens, first),
+            ..line
+        };
+        self.forget_other_family(before_names);
+        let continued = self.continue_reference(before_names, results);
+        let by_name = self.named_references(line, names, carried, results);
+        continued
+            || by_name
+            || self.loosely_named(line, ordinal.map(|(number, ..)| number), results)
+    }
+
+    /// Notes a fragment that read as no reference, so a bare "verse 5" after it is less sure.
+    fn note_talk(&mut self, tokens: &[Token<'_>]) {
+        let Some(anchor) = self.anchor.as_mut().filter(|_| !tokens.is_empty()) else {
+            return;
+        };
+        let stood = tokens.iter().any(|token| token.is_any(STAND_TALK));
+        anchor.gap = if stood {
+            Gap::Stood
+        } else {
+            anchor.gap.max(Gap::Talk)
+        };
     }
 
     /// Forgets what a sermon left behind, so a hold never crosses sessions.
@@ -449,9 +402,10 @@ impl DirectDetector {
     /// Keeps a book said with no numbers for "Chapter 4, verse 6." said next. A chapter
     /// already open, or the same book asked for, is kept instead.
     fn remember_name(&mut self, book: Book, now: Instant) {
-        if self.anchor.is_some_and(|anchor| {
-            anchor.phase != Phase::Book || anchor.book.number == book.number
-        }) {
+        if self
+            .anchor
+            .is_some_and(|anchor| anchor.phase != Phase::Book || anchor.book.number == book.number)
+        {
             return;
         }
         self.remember(book, Phase::Book, now);
@@ -480,17 +434,21 @@ impl DirectDetector {
         });
     }
 
+    /// Takes a reference in `book`: remembers where it leads and adds what it found to
+    /// `results`. Returns false when the book has no such chapter or verse.
     fn accept(
         &mut self,
         book: Book,
         address: Address,
-        text: &str,
-        now: Instant,
+        heard: Heard<'_>,
         offer_chapter: Option<f64>,
         results: &mut Vec<Detection>,
     ) -> bool {
         match address {
-            Address::Book => self.remember(book, Phase::Book, now),
+            Address::Book => {
+                self.remember(book, Phase::Book, heard.at);
+                true
+            }
             Address::Chapter {
                 number,
                 awaiting_verse,
@@ -500,46 +458,19 @@ impl DirectDetector {
             } => {
                 if verse_limit(book.number, number).is_none() {
                     // "Jude 24" names a verse, since Jude has one chapter.
-                    let single = verse_limit(book.number, 2).is_none();
-                    return single
+                    let verse = Address::one_verse(1, number);
+                    return book.has_one_chapter()
                         && !awaiting_verse
-                        && self.accept(
-                            book,
-                            Address::Verse {
-                                chapter: Some(1),
-                                first: number,
-                                end: None,
-                                also: Also::NONE,
-                            },
-                            text,
-                            now,
-                            None,
-                            results,
-                        );
+                        && self.accept(book, verse, heard, None, results);
                 }
-                if !awaiting_verse
-                    && self.anchor.is_some_and(|anchor| {
-                        anchor.book.number == book.number
-                            && anchor.phase == Phase::Confirmed(number)
-                    })
-                {
-                    return true;
+                if awaiting_verse {
+                    self.remember(book, Phase::VerseValue(number), heard.at);
+                } else {
+                    let placed = at_end || paused || talk != Talk::No;
+                    let offer = offer_chapter.filter(|_| placed);
+                    self.accept_chapter(book, number, heard, offer);
                 }
-                self.remember(
-                    book,
-                    if awaiting_verse {
-                        Phase::VerseValue(number)
-                    } else {
-                        Phase::Chapter(number)
-                    },
-                    now,
-                );
-                let placed = (at_end || paused || talk != Talk::No) && !awaiting_verse;
-                if let Some(confidence) = offer_chapter.filter(|_| placed) {
-                    let chapter = reference(book, number, 1, None);
-                    let found = detection(chapter, confidence, text.to_owned(), true);
-                    self.pending_chapter = Some((found, now));
-                }
+                true
             }
             Address::Verse {
                 chapter,
@@ -549,56 +480,96 @@ impl DirectDetector {
             } => {
                 // A verse said with no chapter is only safe to place in a
                 // book that has one chapter. Elsewhere, wait for the chapter.
-                let single = verse_limit(book.number, 2).is_none();
-                let Some(chapter) = chapter
+                let chapter = chapter
                     .or_else(|| self.chapter_of(book))
-                    .or(single.then_some(1))
-                else {
-                    self.remember(book, Phase::Book, now);
-                    return true;
-                };
-                let Some(limit) = verse_limit(book.number, chapter) else {
-                    return false;
-                };
-                if !(1..=limit).contains(&first) {
-                    return false;
+                    .or(book.has_one_chapter().then_some(1));
+                if let Some(chapter) = chapter {
+                    self.accept_verse(book, (chapter, first, end), also, heard, results)
+                } else {
+                    self.remember(book, Phase::Book, heard.at);
+                    true
                 }
-                // "Psalm 23 verses 1 to 10" asks for the rest of the psalm.
-                let end = end
-                    .filter(|&end| end <= LONGEST_CHAPTER)
-                    .map(|end| end.min(limit))
-                    .filter(|&end| end >= first);
-                let verse = reference(book, chapter, first, end);
-                let repeated = self.anchor.is_some_and(|anchor| {
-                    anchor.phase == Phase::Confirmed(chapter)
-                        && now.duration_since(anchor.at) < REPEAT_WINDOW
-                        && self.recent_detections.front() == Some(&verse)
-                });
-                if !repeated {
-                    self.emit(verse, book.edits, text, results);
-                }
-                // "and 6:23" moves on to that chapter, so a verse said next is read there.
-                let mut last = chapter;
-                for (said, verse) in also.iter() {
-                    let other = said.unwrap_or(chapter);
-                    let fits = verse_limit(book.number, other).is_some_and(|top| verse <= top);
-                    if verse >= 1 && fits && (other, verse) != (chapter, first) {
-                        self.emit(reference(book, other, verse, None), book.edits, text, results);
-                        last = other;
-                    }
-                }
-                self.remember(book, Phase::Confirmed(last), now);
             }
         }
+    }
+
+    /// Remembers a chapter said with no verse, and keeps it waiting at `offer` in case none
+    /// comes. A chapter a verse was just read from is still open, so it stays as it is.
+    fn accept_chapter(&mut self, book: Book, number: i32, heard: Heard<'_>, offer: Option<f64>) {
+        if self.anchor.is_some_and(|anchor| {
+            anchor.book.number == book.number && anchor.phase == Phase::Confirmed(number)
+        }) {
+            return;
+        }
+        self.remember(book, Phase::Chapter(number), heard.at);
+        if let Some(confidence) = offer {
+            let chapter = reference(book, number, 1, None);
+            let found = detection(chapter, confidence, heard.snippet.to_owned(), true);
+            self.pending_chapter = Some((found, heard.at));
+        }
+    }
+
+    /// Sends a verse, and those listed after it in `also`.
+    fn accept_verse(
+        &mut self,
+        book: Book,
+        (chapter, first, end): (i32, i32, Option<i32>),
+        also: Also,
+        heard: Heard<'_>,
+        results: &mut Vec<Detection>,
+    ) -> bool {
+        let Some(limit) = verse_limit(book.number, chapter) else {
+            return false;
+        };
+        if !(1..=limit).contains(&first) {
+            return false;
+        }
+        // "Psalm 23 verses 1 to 10" asks for the rest of the psalm.
+        let end = end
+            .filter(|&end| end <= LONGEST_CHAPTER)
+            .map(|end| end.min(limit))
+            .filter(|&end| end >= first);
+        let verse = reference(book, chapter, first, end);
+        let repeated = self.anchor.is_some_and(|anchor| {
+            anchor.phase == Phase::Confirmed(chapter)
+                && heard.at.duration_since(anchor.at) < REPEAT_WINDOW
+                && self.recent_detections.front() == Some(&verse)
+        });
+        if !repeated {
+            self.emit(verse, book.edits, heard.snippet, results);
+        }
+        // "and 6:23" moves on to that chapter, so a verse said next is read there.
+        let mut last = chapter;
+        for (said, verse) in also.iter() {
+            let other = said.unwrap_or(chapter);
+            let fits = verse_limit(book.number, other).is_some_and(|top| verse <= top);
+            if verse >= 1 && fits && (other, verse) != (chapter, first) {
+                let verse = reference(book, other, verse, None);
+                self.emit(verse, book.edits, heard.snippet, results);
+                last = other;
+            }
+        }
+        self.remember(book, Phase::Confirmed(last), heard.at);
         true
+    }
+
+    /// Puts a verse in front of the recent ones, which stay at five.
+    fn remember_verse(&mut self, verse: VerseRef) {
+        self.recent_detections.push_front(verse);
+        self.recent_detections.truncate(5);
+    }
+
+    /// Takes back what `range` of the results read, so the same verse said again is no repeat.
+    fn take_back(&mut self, results: &mut Vec<Detection>, range: Range<usize>) {
+        for dropped in results.drain(range) {
+            self.recent_detections
+                .retain(|verse| *verse != dropped.verse_ref);
+        }
     }
 
     fn emit(&mut self, verse: VerseRef, edits: usize, text: &str, results: &mut Vec<Detection>) {
         if self.recent_detections.front() != Some(&verse) {
-            if self.recent_detections.len() == 5 {
-                self.recent_detections.pop_back();
-            }
-            self.recent_detections.push_front(verse.clone());
+            self.remember_verse(verse.clone());
         }
         let confidence = match edits {
             0 => 1.0,
@@ -607,6 +578,13 @@ impl DirectDetector {
             _ => 0.70,
         };
         results.push(detection(verse, confidence, text.to_owned(), false));
+    }
+}
+
+/// Leaves `found` for the operator to choose: none of it goes on the schedule by itself.
+fn only_cards(found: &mut [Detection]) {
+    for card in found {
+        card.confidence = card.confidence.min(GUESS);
     }
 }
 

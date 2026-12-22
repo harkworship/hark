@@ -94,10 +94,7 @@ impl DirectDetector {
     /// starts from its first verse.
     pub(super) fn send_chapter(&mut self, chapter: Detection, newest: bool) -> Detection {
         if newest && chapter.confidence > GUESS {
-            if self.recent_detections.len() == 5 {
-                self.recent_detections.pop_back();
-            }
-            self.recent_detections.push_front(chapter.verse_ref.clone());
+            self.remember_verse(chapter.verse_ref.clone());
             self.whole_chapter = true;
         }
         chapter
