@@ -5,16 +5,53 @@
 import type {
   ShapeElement,
   Slide,
+  SlideBackground,
   SlideElement,
   SlideMaster,
   TextElement,
 } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
+import { colourLuminance, contrastRatio } from "@/lib/readability"
 import { reflowSlideElements } from "@/lib/screen-geometry"
 
 const id = () => crypto.randomUUID()
 
+const WHITE = "#ffffff"
 const SOFT = "#c9c9c9"
+
+/** What the starting colours turn into on a light slide, where they would vanish. */
+const ON_LIGHT: Record<string, string> = { [WHITE]: "#111111", [SOFT]: "#4a4a4a" }
+
+/** The WCAG floor for large text. White stays on any slide where it reads this well. */
+const LARGE_TEXT_RATIO = 3
+
+/**
+ * Whether white words would vanish in the middle of a slide. A photo or video
+ * can't be judged from its settings, and neither can a picture or shape
+ * sitting behind the words, so those keep white.
+ */
+function isLight(
+  bg: SlideBackground,
+  behind: SlideElement[],
+  size: { w: number; h: number },
+): boolean {
+  const covered = behind.some(
+    (e) =>
+      e.type !== "text" &&
+      e.x <= size.w / 2 &&
+      e.x + e.w >= size.w / 2 &&
+      e.y <= size.h / 2 &&
+      e.y + e.h >= size.h / 2,
+  )
+  if (covered || (bg.type !== "solid" && bg.type !== "gradient")) return false
+  const stops = bg.type === "gradient" ? (bg.gradient?.stops ?? []) : []
+  // A colour from PowerPoint can carry its opacity as two extra digits.
+  const colours = (stops.length > 0 ? stops.map((s) => s.color) : [bg.color]).map((c) =>
+    c.replace(/^(#[0-9a-f]{6})[0-9a-f]{2}$/i, "$1"),
+  )
+  const mean = colours.reduce((sum, c) => sum + colourLuminance(c), 0) / colours.length
+  return contrastRatio(1, mean) < LARGE_TEXT_RATIO
+}
 
 export function textEl(
   p: Partial<TextElement> & Pick<TextElement, "text" | "x" | "y" | "w" | "h">,
@@ -71,6 +108,8 @@ export interface SlideTemplate {
   id: string
   name: string
   elements: (font: string) => SlideElement[]
+  /** The words sit on the template's own dark bar, so they stay white on any slide. */
+  ownBar?: boolean
 }
 
 export const TEMPLATES: SlideTemplate[] = [
@@ -354,6 +393,7 @@ export const TEMPLATES: SlideTemplate[] = [
   {
     id: "lower-third",
     name: "Lower third",
+    ownBar: true,
     elements: (f) => [
       shapeEl(
         {
@@ -408,14 +448,25 @@ function fontOf(master: SlideMaster): string {
 
 const BASE_SIZE = { w: SLIDE_W, h: SLIDE_H }
 
-/** A template laid out with the deck's font, background and slide shape. */
+/** The starting whites as dark twins. Any other colour is left alone. */
+function darkened(e: SlideElement): SlideElement {
+  if (e.type === "text") return { ...e, color: ON_LIGHT[e.color] ?? e.color }
+  if (e.type === "shape") return { ...e, fill: ON_LIGHT[e.fill] ?? e.fill }
+  return e
+}
+
+/** A template laid out with the deck's font, background and slide shape, in colours that show on it. */
 export function buildTemplate(
   t: SlideTemplate,
   master: SlideMaster,
   size: { w: number; h: number } = BASE_SIZE,
 ): Pick<Slide, "background" | "elements"> {
   const elements = reflowSlideElements(t.elements(fontOf(master)), BASE_SIZE, size)
-  return { background: structuredClone(master.background), elements }
+  const dark = !t.ownBar && isLight(master.background, master.elements, size)
+  return {
+    background: structuredClone(master.background),
+    elements: dark ? elements.map(darkened) : elements,
+  }
 }
 
 /** A whole new slide from a template. */
@@ -540,12 +591,18 @@ export const TEXT_STYLES: TextStyle[] = [
   },
 ]
 
+/** A text style for `slide`, or for the master itself. The theme's own text colour always wins. */
 export function textStyleEl(
   s: TextStyle,
   master: SlideMaster,
   size: { w: number; h: number } = BASE_SIZE,
+  slide?: Pick<Slide, "background" | "elements">,
 ): TextElement {
-  return reflowSlideElements([s.make(master.textDefaults)], BASE_SIZE, size)[0] as TextElement
+  const el = reflowSlideElements([s.make(master.textDefaults)], BASE_SIZE, size)[0] as TextElement
+  const behind = slide ? [...master.elements, ...slide.elements] : master.elements
+  const dark =
+    master.textDefaults.color === undefined && isLight((slide ?? master).background, behind, size)
+  return dark ? (darkened(el) as TextElement) : el
 }
 
 /** What a new body text box gets with no theme defaults set. */
