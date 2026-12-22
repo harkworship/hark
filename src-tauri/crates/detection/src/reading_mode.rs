@@ -512,7 +512,7 @@ impl ReadingMode {
     /// Takes in the fragment that named the passage [`Self::start`] just loaded. Its words never
     /// move the reading, since they name the verse ("Joshua 14:12, Caleb's request"), but what
     /// they read of it counts. A `whole_chapter` asked for no verse, so its first one is
-    /// returned once it is read: here, when the reading has begun, or on a later fragment.
+    /// returned once the reading begins: here, or on a later fragment.
     pub fn named(&mut self, said: &str, whole_chapter: bool) -> Option<ReadingAdvance> {
         self.bare_number_context = BareNumberContext::None;
         self.first_verse = whole_chapter.then(Vec::new);
@@ -653,6 +653,14 @@ impl ReadingMode {
             } else {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
+            // A chapter named with no verse starts at its first, even on words of a later one:
+            // the reader's first line may have been missed, or this is still talk about it. Said
+            // word for word it counts towards the later verse, which the next line can reach.
+            if ready && enough && self.first_verse.take().is_some() {
+                self.last_free = if unknown == 0 { free } else { Vec::new() };
+                self.last_match_time = Instant::now();
+                return self.advance(cur);
+            }
             if ready && enough {
                 let heard: Vec<u32> = target
                     .words
@@ -1719,11 +1727,25 @@ mod tests {
         assert_eq!(rm.named("The Lord is", true), None);
         assert_eq!(rm.check_transcript("my shepherd; I shall not want.").map(|a| a.verse), Some(1));
 
-        // The reader's first verse was missed: verse 2 comes next, and never verse 1.
+        // The reader's first verse was missed: verse 1 still comes first, then the one read on.
         let mut rm = start();
         assert_eq!(rm.named("", true), None);
-        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(2));
-        assert_eq!(rm.check_transcript("He leads me beside the still waters."), None);
+        assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(1));
+        assert_eq!(rm.check_transcript("He leads me beside the still waters.").map(|a| a.verse), Some(2));
+        assert_eq!(rm.check_transcript("He restores my soul.").map(|a| a.verse), Some(3));
+
+        // Talk about the chapter that says a later verse's words never skips the first.
+        let mut rm = start();
+        assert_eq!(rm.named("", true), None);
+        for (said, want) in [
+            ("This psalm was written by David when he was a shepherd boy.", None),
+            ("He knew about green pastures and still waters.", Some(1)),
+            ("He was only a boy.", None),
+            (first, None),
+            (second, Some(2)),
+        ] {
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), want, "{said}");
+        }
 
         let mut rm = start();
         assert_eq!(rm.named(first, false), None);
