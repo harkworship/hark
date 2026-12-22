@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Presentation, ShapeElement, SlideElement, SlideMaster } from "@/types/presentation"
+import type {
+  Presentation,
+  ShapeElement,
+  SlideBackground,
+  SlideElement,
+  SlideMaster,
+} from "@/types/presentation"
 import { PRESENTATION_VERSION } from "@/types/presentation"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import { ELEMENTS } from "@/components/studio/slides/templates"
@@ -382,6 +388,88 @@ describe("studio helpers", () => {
         expect(e.y + e.h).toBeLessThanOrEqual(SLIDE_H)
       }
     }
+  })
+
+  describe("words on a light deck", () => {
+    const white = { type: "solid", color: "#ffffff" } as const
+    const deck = (m: Partial<SlideMaster>): SlideMaster => ({
+      background: white,
+      elements: [],
+      textDefaults: {},
+      shapeDefaults: {},
+      ...m,
+    })
+    const photo = { type: "image", x: 0, y: 0, w: 1920, h: 1080 } as SlideElement
+    const load = async () => ({
+      ...(await import("@/components/studio/slides/templates")),
+      ...(await import("@/lib/readability")),
+    })
+
+    it("every template and text style reads on the white deck an imported PowerPoint gets", async () => {
+      const { TEMPLATES, TEXT_STYLES, buildTemplate, textStyleEl, colourLuminance, contrastRatio } =
+        await load()
+      const onWhite = (c: string) => contrastRatio(colourLuminance(c), 1)
+      for (const t of TEMPLATES) {
+        for (const e of buildTemplate(t, deck({})).elements) {
+          if (t.id === "lower-third") continue
+          if (e.type === "text") expect(onWhite(e.color), t.name).toBeGreaterThan(4.5)
+          if (e.type === "shape") expect(onWhite(e.fill), t.name).toBeGreaterThan(4.5)
+        }
+      }
+      for (const s of TEXT_STYLES) {
+        expect(onWhite(textStyleEl(s, deck({})).color), s.label).toBeGreaterThan(4.5)
+      }
+    })
+
+    it("the lower third keeps white words on its own dark bar", async () => {
+      const { TEMPLATES, buildTemplate } = await load()
+      const t = TEMPLATES.find((x) => x.id === "lower-third")!
+      const colours = (m: SlideMaster) =>
+        buildTemplate(t, m).elements.map((e) => (e.type === "text" ? e.color : ""))
+      expect(colours(deck({}))).toEqual(["", "#ffffff", "#c9c9c9"])
+    })
+
+    it("dark, coloured, photo and video decks keep white words", async () => {
+      const { TEMPLATES, buildTemplate } = await load()
+      const title = (m: Partial<SlideMaster>) => {
+        const e = buildTemplate(TEMPLATES[0], deck(m)).elements[0]
+        return e.type === "text" && e.color
+      }
+      const stops = (a: string, b: string) => ({
+        background: {
+          type: "gradient" as const,
+          color: "#000000",
+          gradient: {
+            type: "linear" as const,
+            angle: 0,
+            stops: [
+              { color: a, position: 0 },
+              { color: b, position: 100 },
+            ],
+          },
+        },
+      })
+      expect(title({ background: { type: "solid", color: "#1e3a5f" } })).toBe("#ffffff")
+      expect(title({ background: { type: "solid", color: "#3b82f6" } })).toBe("#ffffff")
+      expect(title({ background: { type: "image", color: "#ffffff" } })).toBe("#ffffff")
+      expect(title({ background: { type: "video", color: "#ffffff" } })).toBe("#ffffff")
+      expect(title({ elements: [photo] })).toBe("#ffffff")
+      expect(title(stops("#1c1917", "#7c2d12"))).toBe("#ffffff")
+      expect(title(stops("#fff7e0", "#ffd7a8"))).toBe("#111111")
+    })
+
+    it("a text style goes by the slide it lands on, and the theme's colour wins", async () => {
+      const { TEXT_STYLES, textStyleEl } = await load()
+      const heading = TEXT_STYLES[0]
+      const size = { w: 1920, h: 1080 }
+      const on = (background: SlideBackground, elements: SlideElement[] = [], m = deck({})) =>
+        textStyleEl(heading, m, size, { background, elements }).color
+      expect(on(white)).toBe("#111111")
+      expect(on({ type: "solid", color: "#000000" })).toBe("#ffffff")
+      expect(on({ type: "solid", color: "#101010ff" })).toBe("#ffffff")
+      expect(on(white, [photo])).toBe("#ffffff")
+      expect(on(white, [], deck({ textDefaults: { color: "#7c2d12" } }))).toBe("#7c2d12")
+    })
   })
 })
 

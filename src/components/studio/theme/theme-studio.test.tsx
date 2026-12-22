@@ -1139,12 +1139,12 @@ describe("Theme Studio", () => {
       const chip = get("button", "Psalm 23 (long)")
       const [full, short] = chip.querySelectorAll<HTMLElement>("span > span")
       expect(full.textContent).toBe("Psalm 23 (long)")
-      expect(full.className).toContain("@max-[56rem]/stage:hidden")
+      expect(full.className).toContain("@max-[896px]/stage:hidden")
       expect(short.textContent).toBe("Psalm 23")
-      expect(short.className).toContain("@max-[56rem]/stage:inline")
-      expect(chips.firstElementChild!.className).toContain("@max-[56rem]/stage:hidden")
+      expect(short.className).toContain("@max-[896px]/stage:inline")
+      expect(chips.firstElementChild!.className).toContain("@max-[896px]/stage:hidden")
       // Narrower still, the play button keeps only its icon and its name.
-      expect(play.querySelector("span")!.className).toContain("@max-[40rem]/stage:sr-only")
+      expect(play.querySelector("span")!.className).toContain("@max-[640px]/stage:sr-only")
     })
   })
 

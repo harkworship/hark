@@ -106,9 +106,9 @@ The normal path is the same for everything:
 
 Heard verses have a shortcut. When the Heard island opens, Show (Shift+Enter) puts the verse straight in the room, Preview queues it, and Not now dismisses it. While the Heard card is open, Preview's own Show reads "Show Next ↵" so the two never get mixed up.
 
-If automatic showing is on (Settings, Verse detection), heard verses go to the room without approval after 2.5 seconds. It's off by default, and the settings page warns in amber when it's on.
+If automatic showing is on (Settings, Verse detection), a sure verse or hymn can go straight to the room. Hark waits at least 2.5 seconds between automatic changes. During the wait, the next verse in a reading can queue up. Other matches wait on the heard card. It's off by default, and the settings page warns in amber when it's on.
 
-Blank screen (B by default) hides the room screen without losing what was on air. Press it again to bring the held item back. Show instead replaces what's held, whether you show from Preview, a Heard card or Heard today.
+Blank screen (B by default) hides the room screen without losing what was on air. Blank also pauses automatic showing, even if the screen was already empty. Hark still offers heard items on the card. Press B again to resume and bring back any held item. Show instead replaces what's held, whether you show from Preview, a Heard card or Heard today.
 
 Keyboard, from the Help page:
 

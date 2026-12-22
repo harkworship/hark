@@ -85,7 +85,10 @@ export function SlideStrip() {
       {preview.kind === "none" && screen.kind === "none" ? (
         <Alone {...aloneLine(screen)} />
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        // Two side columns wide or less, or a slim band, the halves stack. A
+        // short slim strip has no room for two rows, so the screen side stays
+        // and Preview gives way.
+        <div className="flex min-h-0 flex-1 overflow-hidden piece-narrow:flex-col piece-band:piece-slim:flex-col">
           {preview.kind !== "none" ? (
             <Half
               side="preview"
@@ -97,7 +100,12 @@ export function SlideStrip() {
           ) : (
             leaving === "preview" && <Leaving />
           )}
-          {(both || leaving) && <div aria-hidden className="mx-4 w-px shrink-0 bg-hairline" />}
+          {(both || leaving) && (
+            <div
+              aria-hidden
+              className="mx-4 w-px shrink-0 bg-hairline piece-narrow:mx-0 piece-narrow:my-2 piece-narrow:h-px piece-narrow:w-auto piece-band:piece-slim:mx-0 piece-band:piece-slim:my-2 piece-band:piece-slim:h-px piece-band:piece-slim:w-auto piece-mini:hidden"
+            />
+          )}
           {screen.kind !== "none" ? (
             <Half
               side="screen"
@@ -623,13 +631,17 @@ function Half({
       data-side={side}
       aria-label={name}
       className={cn(
-        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+        // With room for one row only, the list sits beside the name.
+        "@container/half flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-row:flex-row piece-row:items-center piece-row:gap-4",
         enter && "split-animate-in motion-reduce:animate-none",
+        side === "preview" && !alone && "piece-mini:hidden",
       )}
     >
+      {/* In one row the name comes first. A strip two side columns wide or
+          less, or a half under 256px, gives it all the room the list leaves. */}
       <div
         data-slot="slide-half-header"
-        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap"
+        className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap piece-row:max-w-[60%] piece-row:@max-[256px]/half:max-w-none piece-row:@max-[256px]/half:min-w-0 piece-row:@max-[256px]/half:flex-1 [@container_piece_(max-height:176px)_and_(max-width:240px)]:max-w-none [@container_piece_(max-height:176px)_and_(max-width:240px)]:min-w-0 [@container_piece_(max-height:176px)_and_(max-width:240px)]:flex-1"
       >
         <span
           aria-hidden
@@ -646,7 +658,7 @@ function Half({
         </h3>
         <span
           data-slot="slide-place"
-          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[22rem]/half:hidden"
+          className="min-w-0 truncate text-sm leading-[1.3] text-text-3 tabular-nums @max-[352px]/half:hidden piece-row:@max-[640px]/half:hidden"
         >
           {place}
         </span>
@@ -654,7 +666,7 @@ function Half({
         {status && (
           <span
             data-slot="slide-status"
-            className="min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[34rem]/half:hidden"
+            className="min-w-0 truncate text-sm leading-[1.3] text-text-3 @max-[544px]/half:hidden"
           >
             {status}
           </span>
@@ -662,7 +674,7 @@ function Half({
         {view.kind === "list" && (
           <span
             data-slot="slide-keys"
-            className="flex shrink-0 items-center gap-1 @max-[16rem]/half:hidden"
+            className="flex shrink-0 items-center gap-1 @max-[256px]/half:hidden piece-row:@max-[448px]/half:hidden"
           >
             <KeyChip side={side} label={formatBinding(bindings[steps.back])} back />
             <KeyChip side={side} label={formatBinding(bindings[steps.on])} />
@@ -727,7 +739,8 @@ function SlidesMore() {
 function PartList({ side, view }: { side: Side; view: SideView }) {
   const listRef = useRef<HTMLUListElement>(null)
   const { at, parts } = view
-  // Keep the outlined row in view, with one row above it to read from. When a
+  // Keep the outlined row in view, with one row above it to read from when
+  // there is room for two (a short strip has room for one). When a
   // row of this list has focus, focus follows the outline, so Enter shows the
   // part the arrows stepped to. A row reached with Tab passes its hold on
   // Space and Enter along, so Enter presses the new row and never Takes.
@@ -742,7 +755,7 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
     const top = row.offsetTop - list.offsetTop
     const above = top - row.offsetHeight
     if (above < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) {
-      list.scrollTop = Math.max(0, above)
+      list.scrollTop = Math.max(0, list.clientHeight < row.offsetHeight * 2 ? top : above)
     }
   }, [at, parts])
   const where = side === "preview" ? "in Preview" : "on screen"
@@ -750,14 +763,16 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // A strip two side columns wide or less, or a half under 256px in a
+    // one-row strip, keeps the name and drops the list.
+    <div className="flex min-h-0 flex-1 flex-col piece-row:min-w-0 piece-row:justify-center piece-row:self-stretch piece-row:@max-[256px]/half:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
       <ul
         ref={listRef}
         role="list"
         data-slot="slide-list"
         data-side={side}
         aria-label={side === "preview" ? "Parts in Preview" : "Parts on screen"}
-        className="flex min-h-0 shrink flex-col overflow-y-auto"
+        className="flex min-h-0 shrink flex-col overflow-y-auto piece-row:max-h-7.5"
       >
         {parts.map((part, i) => (
           <PartRow
@@ -776,7 +791,10 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
         ))}
       </ul>
       {view.ending && (
-        <p data-slot="slide-ending" className="px-3 pt-1 text-sm leading-[1.3] text-text-3">
+        <p
+          data-slot="slide-ending"
+          className="px-3 pt-1 text-sm leading-[1.3] text-text-3 piece-row:hidden"
+        >
           {view.ending}
         </p>
       )}
@@ -881,17 +899,30 @@ const PartRow = memo(function PartRow({
 /** The bar with nothing to list: a title and a line under it. */
 function Alone({ title, detail }: { title: string; detail: string }) {
   return (
-    <div data-slot="slides-alone" className="flex min-h-0 flex-1 items-start gap-4">
-      <EmptyObject name="slides" className="size-16" />
+    // A narrow piece drops the picture and lets the title wrap, so the words
+    // keep the room. A strip 384px wide or less drops the picture too. Narrow
+    // and strip height, the title alone is left. One side column wide, it
+    // loses the dot and steps down a size. The detail needs a band's height,
+    // and there it keeps to two lines.
+    <div data-slot="slides-alone" className="flex min-h-0 min-w-0 flex-1 items-start gap-4">
+      <EmptyObject
+        name="slides"
+        className="size-16 piece-strip:size-12 piece-narrow:hidden piece-slim:hidden"
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex h-8 shrink-0 items-center gap-2">
-          <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-dim" />
-          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text">
+        <div className="flex min-h-8 shrink-0 items-center gap-2 piece-narrow:items-start">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full bg-text-dim piece-narrow:mt-[7px] [@container_piece_(max-width:160px)]:hidden"
+          />
+          <h3 className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text piece-narrow:whitespace-normal piece-tiny:line-clamp-2 [@container_piece_(max-width:160px)]:text-base">
             {title}
           </h3>
           <SlidesMore />
         </div>
-        <p className="text-sm leading-[1.4] text-text-3">{detail}</p>
+        <p className="text-sm leading-[1.4] text-text-3 piece-band:line-clamp-2 piece-tiny:hidden [@container_piece_(max-height:104px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:240px)]:hidden">
+          {detail}
+        </p>
       </div>
     </div>
   )
