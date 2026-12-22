@@ -10,8 +10,8 @@ use super::hymn_word::HYMN_WORDS;
 use super::numbers::hymn_value;
 use super::read_title::TITLE_LEADING_FILLER;
 use super::words::{last_words, names_a_book, sentence_tail, sentence_tail_keep_comma};
-use crate::direct::sentences::last_sentence;
 use crate::direct::parser::{among as is_any, parse_spoken_number, tokenize, Kind, Token};
+use crate::direct::sentences::last_sentence;
 
 #[derive(Clone, Copy)]
 pub(super) enum Cue {

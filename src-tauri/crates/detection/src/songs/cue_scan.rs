@@ -13,9 +13,9 @@ use super::cues::{
 };
 use super::hymn_word::{hymn_word, number_after_singing, song_number};
 use super::pending::PendingKind;
+use super::read_title::read_title;
 use super::take_backs::states_after_refusal;
 use super::title_ends::after_title_correction;
-use super::read_title::read_title;
 use super::titles::{described_title, title_after_cue, title_window};
 use super::words::{last_words, sentence_tail_keep_comma, word_char};
 use super::{calls, SongSpotter};
@@ -194,10 +194,11 @@ impl<'a> Line<'a> {
         }) {
             self.take_title(cue, title, after, (capital, cued), named);
         } else if !back && cue_is_incomplete(after) {
-            let weaker = matches!(named.hold, Some(PendingKind::Title { capital: true, .. }));
-            if named.hold.is_none() || !capital && weaker {
-                named.hold = Some(PendingKind::Title { capital, cued });
-            }
+            // "Choir will sing" is matched before the "will sing" in it, so the first hold is the
+            // one that says more.
+            named
+                .hold
+                .get_or_insert(PendingKind::Title { capital, cued });
         }
     }
 

@@ -4876,3 +4876,40 @@ fn a_title_said_alone_after_a_call_to_worship_is_a_guess() {
         assert_eq!(titles(talk), Vec::<String>::new(), "{talk:?}");
     }
 }
+
+#[test]
+fn a_low_number_after_a_call_is_a_card() {
+    // "Sing 9" may count verses, where nobody sings ten.
+    assert_eq!(kinds(&spot("let us sing 9")), [(9, false)]);
+    assert_eq!(kinds(&spot("let us sing 10")), [(10, true)]);
+}
+
+#[test]
+fn a_time_said_long_before_the_song_still_announces_it() {
+    let title = |cued| Some(("Amazing Grace".to_string(), cued));
+    assert_eq!(
+        cued_title("We will all come together as one body and sing Amazing Grace."),
+        title(true)
+    );
+    assert_eq!(
+        cued_title("Tonight at 7, we will all come together as one body and sing Amazing Grace."),
+        title(false)
+    );
+}
+
+#[test]
+fn the_choir_will_sing_waits_for_a_title_in_any_case() {
+    // "Will sing" alone waits for a capital, and "choir will sing" says more.
+    assert_eq!(
+        titles(&["The choir will sing", "amazing grace"]),
+        ["amazing grace"]
+    );
+    assert_eq!(
+        titles(&["Kofi will sing", "Amazing Grace"]),
+        ["Amazing Grace"]
+    );
+    assert_eq!(
+        titles(&["Kofi will sing", "amazing grace"]),
+        Vec::<String>::new()
+    );
+}

@@ -1,8 +1,10 @@
 use super::address::{parse_address, Address};
 use super::after_item::{negates_after, says_no_after};
+use super::before_item::told_to_others;
 use super::clauses::clause_words;
 use super::holds::{ends_on, trails_off};
 use super::later::{defers, defers_item, opens_deferred};
+use super::put_offs::{puts_off, PutOff};
 use super::tokens::tokenize;
 
 #[test]
@@ -364,4 +366,109 @@ fn a_list_may_name_its_next_chapter_in_words() {
         panic!("{said}");
     };
     assert!(also.is_empty());
+}
+
+#[test]
+fn asking_the_room_to_wait_holds_the_item() {
+    for said in [
+        "We will sing that later",
+        "The pastor said wait for me",
+        "we must wait for the choir",
+        "Please make una chill",
+        "First let us pray",
+        "come back to it",
+        "small time",
+    ] {
+        assert_eq!(puts_off(&tokenize(said)), Some(PutOff::Wait), "{said}");
+    }
+}
+
+#[test]
+fn a_sermon_that_says_wait_stop_or_first_holds_nothing() {
+    for said in [
+        "Jesus said wait for me",
+        "you must wait for your season",
+        "Don't wait for tomorrow",
+        "Stop! God so loved the world",
+        "Stop and think about it",
+        "Second Timothy",
+        "First, let us pray",
+        "come back to Jesus",
+        "more time with God",
+    ] {
+        assert_eq!(puts_off(&tokenize(said)), None, "{said}");
+    }
+}
+
+#[test]
+fn instead_names_an_item_in_a_few_words_and_never_in_a_story() {
+    for said in ["we'll do hosanna instead", "we sing for rain instead"] {
+        assert_eq!(puts_off(&tokenize(said)), Some(PutOff::Instead), "{said}");
+    }
+    for said in [
+        "we will sing that beautiful old hosanna instead",
+        "we prayed for rain instead",
+    ] {
+        assert_eq!(puts_off(&tokenize(said)), None, "{said}");
+    }
+}
+
+/// How many verses `said` names after the first one or the first range.
+fn listed(said: &str) -> usize {
+    match parse_address(&tokenize(said), false) {
+        Some(Address::Verse { also, .. }) => also.len(),
+        _ => panic!("no verse in {said}"),
+    }
+}
+
+#[test]
+fn a_number_after_and_is_a_verse_only_when_nothing_counts_with_it() {
+    for said in ["3:16 and 18", "3:16 and 40", "3:16 and 40."] {
+        assert_eq!(listed(said), 1, "{said}");
+    }
+    for said in [
+        "3:16 and 40 were saved",
+        "3:16 and 18 of the men",
+        "3:16 and 20 people",
+        // The number after the "um" may not have come yet.
+        "3:16 and um 18",
+    ] {
+        assert_eq!(listed(said), 0, "{said}");
+    }
+}
+
+#[test]
+fn a_filler_between_two_verses_keeps_the_comma_after_it() {
+    assert_eq!(range_of("8:28, um, 29"), Some((Some(8), 28, Some(29))));
+    assert_eq!(listed("8:28, um, 30 and 32"), 2);
+}
+
+#[test]
+fn a_dash_after_a_list_is_not_the_end_of_its_first_verse() {
+    assert_eq!(range_of("1:1, 1:14 - 18"), Some((Some(1), 1, None)));
+    assert_eq!(listed("1:1, 1:14 - 18"), 1);
+}
+
+#[test]
+fn a_reading_given_to_somebody_else_or_done_every_day_is_no_call() {
+    for before in [
+        "I like to read",
+        "every morning we read",
+        "My pastor asked us to turn to",
+        "I told him, read",
+        "He made me read",
+        "I told him to turn to",
+    ] {
+        assert!(told_to_others(before), "{before}");
+    }
+    for before in [
+        "We would like to read",
+        "I've asked Sister Ama to read",
+        "The pastor asked us to turn to",
+        "I told him read",
+        "I made a mistake, read",
+        "I told him to wait, turn to",
+    ] {
+        assert!(!told_to_others(before), "{before}");
+    }
 }

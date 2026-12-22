@@ -2,13 +2,13 @@
 
 use super::numbers::hymn_value;
 use super::words::FILLER;
-use crate::direct::past_talk::points_back;
-use crate::direct::sentences::{first_sentence, last_sentence};
 use crate::direct::parser::{
     announces_later, clause, clause_words, later_other_talk, lowered, negated_clause,
     negates_after, opens_after_event, opens_deferred, parse_spoken_number, puts_off,
     take_back_phrase_len, timed, tokenize, Kind, PutOff, Token, ADDRESS_WORDS,
 };
+use crate::direct::past_talk::points_back;
+use crate::direct::sentences::{first_sentence, last_sentence};
 
 /// Whether the words round a hymn number are no call to sing it: a negation that governs it,
 /// or talk about another service. A plain call is still one after past talk. Every hold reads

@@ -2,9 +2,7 @@
 
 use super::address::{chapter_word, ignore_intro, verse_word};
 use super::numbers::consume_number_at;
-use super::refusals::{
-    phrase_at, refusal_closes, refusal_phrase_len, REFUSALS_ANY,
-};
+use super::refusals::{phrase_at, refusal_closes, refusal_phrase_len, REFUSALS_ANY};
 use super::room::address_step;
 use super::tokens::TokenSlice;
 use super::tokens::{pause, said, tokenize, Kind, Token};
