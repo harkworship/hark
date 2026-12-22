@@ -41,5 +41,12 @@ export default defineConfig({
     // Agent worktrees carry their own copies of the test suite — never run
     // them from the main checkout (stale tests against evolved stores).
     exclude: [...configDefaults.exclude, "**/.worktrees/**"],
+    // No test waits on the real clock, so only a hang gets this far. The
+    // 5 second default fails good tests when several agents share the machine.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    // Node 25 and newer have a `localStorage` of their own, always empty here,
+    // which hides the one jsdom gives each test.
+    execArgv: ["--no-experimental-webstorage"],
   },
 })

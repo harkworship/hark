@@ -2,11 +2,12 @@
 import * as React from "react"
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { openSettings } = vi.hoisted(() => ({ openSettings: vi.fn() }))
 vi.mock("@/lib/settings-dialog", () => ({ openSettings }))
 
+import { pass } from "@/test/clock"
 import { ApiKeyPrompt } from "./api-key-prompt"
 import { ConfidenceDot } from "./confidence-dot"
 import { Slider } from "./slider"
@@ -67,6 +68,9 @@ describe("Slider thumbs", () => {
 })
 
 describe("ApiKeyPrompt", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
   function Prompt({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
     return <ApiKeyPrompt open onOpenChange={onOpenChange} service="Deepgram" />
   }
@@ -90,23 +94,16 @@ describe("ApiKeyPrompt", () => {
   })
 
   it("opens settings after the dialog has closed, with no timer", async () => {
-    vi.useFakeTimers()
-    try {
-      function Host() {
-        const [open, setOpen] = React.useState(true)
-        return <ApiKeyPrompt open={open} onOpenChange={setOpen} service="Deepgram" />
-      }
-      render(<Host />)
-      await act(async () => button("Open settings").click())
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0)
-      })
-      expect(document.querySelector('[role="dialog"]')).toBeNull()
-      expect(openSettings).toHaveBeenCalledTimes(1)
-      expect(openSettings).toHaveBeenCalledWith("api-keys")
-    } finally {
-      vi.useRealTimers()
+    function Host() {
+      const [open, setOpen] = React.useState(true)
+      return <ApiKeyPrompt open={open} onOpenChange={setOpen} service="Deepgram" />
     }
+    render(<Host />)
+    await act(async () => button("Open settings").click())
+    await pass(0)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(openSettings).toHaveBeenCalledTimes(1)
+    expect(openSettings).toHaveBeenCalledWith("api-keys")
   })
 
   it("does not open settings when it is dismissed with Not now", async () => {
@@ -116,9 +113,7 @@ describe("ApiKeyPrompt", () => {
     }
     render(<Host />)
     await act(async () => button("Not now").click())
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 50))
-    })
+    await pass(1_000)
     expect(openSettings).not.toHaveBeenCalled()
   })
 })

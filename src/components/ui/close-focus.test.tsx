@@ -11,6 +11,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { startKeymap } from "@/engine/keymap"
 import { scheduleActions } from "@/stores/schedule-store"
+import { pass } from "@/test/clock"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select"
 import {
   DropdownMenu,
@@ -37,7 +38,7 @@ function key(target: Element, k: string) {
 }
 
 /** Radix moves focus on close from a zero timeout. */
-const settle = () => act(() => new Promise((r) => setTimeout(r, 10)))
+const settle = () => pass(0)
 
 const option = (name: string) =>
   [...document.querySelectorAll('[role="option"],[role="menuitem"]')].find(
@@ -50,6 +51,7 @@ describe("focus after a select or menu closes", () => {
   let take: ReturnType<typeof vi.spyOn>
 
   beforeEach(async () => {
+    vi.useFakeTimers()
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     Element.prototype.hasPointerCapture = () => false
@@ -85,6 +87,7 @@ describe("focus after a select or menu closes", () => {
     act(() => root.unmount())
     stopKeys()
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   const selectTrigger = () => document.querySelector('[aria-label="Translation"]') as HTMLElement

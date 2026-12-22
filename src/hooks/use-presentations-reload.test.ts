@@ -273,8 +273,7 @@ describe("a re-render after the window reloads", () => {
   })
 })
 
-// Each start imports every store fresh, which is slow on a busy machine.
-describe("a re-render in a new session", { timeout: 30_000 }, () => {
+describe("a re-render in a new session", () => {
   it("drops a render the files no longer name after a clean restart", async () => {
     const first = await start(true)
     renderTo("r2")

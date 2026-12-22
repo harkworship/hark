@@ -79,7 +79,7 @@ describe("Hark Builder over random replies", () => {
         `seed ${seed}`,
       ).toBe(true)
     }
-  }, 20_000)
+  })
 })
 
 function counter() {

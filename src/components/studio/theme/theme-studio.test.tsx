@@ -40,14 +40,11 @@ import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
 import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
+import { pass } from "@/test/clock"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
-
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 
 const bs = () => useBroadcastStore.getState()
 const d = () => bs().draftTheme!
@@ -86,6 +83,7 @@ let root: Root
 let host: HTMLElement
 
 beforeEach(() => {
+  vi.useFakeTimers()
   picked.image = null
   picked.video = null
   useBroadcastStore.setState({
@@ -113,6 +111,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -172,20 +171,14 @@ function click(el: HTMLElement) {
   })
 }
 
-async function frames(n = 2) {
-  for (let i = 0; i < n; i++)
-    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
-}
+/** Let `n` animation frames be drawn. */
+const frames = (n = 2) => pass(n * 16)
 
 /** Let the readability check run; it waits for changes to settle. */
-async function settle() {
-  await act(() => new Promise<void>((r) => setTimeout(r, 200)))
-}
+const settle = () => pass(200)
 
 /** Let a save reach the disk and come back. */
-async function written() {
-  await act(() => new Promise<void>((r) => setTimeout(r, 0)))
-}
+const written = () => pass(0)
 
 const PHOTO =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
@@ -218,10 +211,6 @@ function outputRender(theme: BroadcastTheme, like: HTMLCanvasElement): HTMLCanva
   const ctx = c.getContext("2d")!
   renderVerse(ctx, theme, SAMPLES[0].verse, { scale: themeUi.get().fitScale })
   return c
-}
-
-function wait(ms: number) {
-  return act(() => new Promise<void>((r) => setTimeout(r, ms)))
 }
 
 /** A pointer event. jsdom has no PointerEvent, so it is a MouseEvent with an id. */
@@ -602,7 +591,7 @@ describe("Theme Studio", () => {
       pointer(undoButton, "pointerdown")
       pointer(undoButton, "pointerup")
       click(undoButton)
-      await wait(0)
+      await pass(0)
       act(() => {
         undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
         window.dispatchEvent(new Event("blur"))
@@ -626,7 +615,7 @@ describe("Theme Studio", () => {
       pointer(undoButton, "pointerdown")
       pointer(undoButton, "pointerup")
       click(undoButton)
-      await wait(0)
+      await pass(0)
       act(() => {
         undoButton.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowRight", bubbles: true }))
       })
@@ -654,7 +643,7 @@ describe("Theme Studio", () => {
       expect(d().background.color).not.toBe(before.color)
       act(() => undo())
       pointer(square, "pointerup", { clientX: 30, clientY: 30 })
-      await wait(0)
+      await pass(0)
       expect(d().background).toEqual(before)
       expect(isDirty()).toBe(false)
     })
@@ -715,7 +704,7 @@ describe("Theme Studio", () => {
       const start = themeUi.get().past.length
       pointer(square(), "pointerdown", { clientX: 20, clientY: 20 })
       pointer(square(), "pointerup", { clientX: 30, clientY: 30 })
-      await wait(0)
+      await pass(0)
       expect(themeUi.get().past.length).toBe(start + 1)
       // Hold on the square, Esc closes the picker, and the release lands elsewhere.
       pointer(square(), "pointerdown", { clientX: 60, clientY: 40 })
@@ -731,7 +720,7 @@ describe("Theme Studio", () => {
       document.body.append(under)
       pointer(under, "pointerup", { clientX: 60, clientY: 40 })
       under.remove()
-      await wait(0)
+      await pass(0)
       click(get("button", "Undo"))
       expect(d().background).not.toEqual(held)
       expect(themeUi.get().future).toHaveLength(1)
@@ -746,7 +735,7 @@ describe("Theme Studio", () => {
       pointer(square(), "pointerdown", { clientX: 10, clientY: 90 })
       key(square(), "Escape")
       pointer(window, "pointercancel")
-      await wait(0)
+      await pass(0)
       click(get("button", "More colours"))
       key(square(), "ArrowLeft")
       expect(themeUi.get().past.length).toBe(start + 4)
@@ -1163,7 +1152,7 @@ describe("Theme Studio", () => {
       for (let i = 0; i < 20; i++) pointer(tile, "pointermove", { clientX: 10 + i })
       // Nothing yet: the pointer may only be passing.
       expect(themeUi.get().hover).toBeNull()
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       await frames()
       expect(changes).toBe(1)
       expect(themeUi.get().hover?.id).toBe(STOCK_LOOKS.find((l) => l.name === "Parchment")!.id)
@@ -1184,7 +1173,7 @@ describe("Theme Studio", () => {
     it("previews on keyboard focus, and a click still starts a trial", async () => {
       const tile = lookTile("Night sky")
       act(() => tile.focus())
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).not.toBeNull()
       click(tile)
       expect(themeUi.get().hover).toBeNull()
@@ -1195,14 +1184,14 @@ describe("Theme Studio", () => {
       const tile = lookTile("Bold sans")
       pointer(tile, "pointerover", { relatedTarget: null })
       pointer(tile, "pointerout", { relatedTarget: document.body })
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).toBeNull()
     })
 
     it("ends the preview when the Looks drawer closes under the pointer", async () => {
       const tile = lookTile("Parchment")
       pointer(tile, "pointerover", { relatedTarget: null })
-      await wait(HOVER_DELAY_MS + 50)
+      await pass(HOVER_DELAY_MS + 50)
       expect(themeUi.get().hover).not.toBeNull()
       // The tile unmounts, so no pointerout ever arrives.
       click(get("button", "Text"))
@@ -1298,7 +1287,7 @@ describe("Theme Studio", () => {
       expect(layer()!.hasAttribute("data-on")).toBe(true)
       // A fade waits for black to leave, so nothing of the theme is in yet.
       expect(layer()!.querySelectorAll("canvas")).toHaveLength(0)
-      await wait(1100)
+      await pass(1100)
       // Then the output's own frames: the background, drawn by the output's
       // renderer, and the words, still held back so they come in after it.
       const canvases = layer()!.querySelectorAll("canvas")
@@ -1318,7 +1307,7 @@ describe("Theme Studio", () => {
       // The theme's own fade: black out, the theme in, the late words and a short hold.
       expect(playLength(d(), false)).toBe(Math.round(d().transition!.durationMs * 2.45) + 700)
       expect(layer()).toBeTruthy()
-      await wait(playLength(d(), false) - 1100 + 200)
+      await pass(playLength(d(), false) - 1100 + 200)
       expect(layer()).toBeNull()
     })
 
@@ -1329,7 +1318,7 @@ describe("Theme Studio", () => {
       click(get("button", "Play transition"))
       await frames()
       expect(document.querySelector("[data-testid=play-layer]")).toBeTruthy()
-      await wait(playLength(d(), true) + 100)
+      await pass(playLength(d(), true) + 100)
       expect(document.querySelector("[data-testid=play-layer]")).toBeNull()
     })
 
@@ -1873,26 +1862,21 @@ describe("Theme Studio", () => {
 
     /** Press on `el`, make the first move, then count commits over the rest. */
     function commitsOverDrag(el: Element, count: { n: number }): number {
-      // Frames run by hand, so each move reaches the store and nothing else runs.
-      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+      // Frames run by hand, so each move reaches the store.
       const frame = () => act(() => vi.advanceTimersToNextFrame())
-      try {
-        pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
-        // The first move takes the undo step, which turns Undo on. That one renders.
-        pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      pointer(el, "pointerdown", { clientX: 100, clientY: 100 })
+      // The first move takes the undo step, which turns Undo on. That one renders.
+      pointer(window, "pointermove", { clientX: 104, clientY: 102 })
+      frame()
+      count.n = 0
+      for (let i = 2; i <= 6; i++) {
+        pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
         frame()
-        count.n = 0
-        for (let i = 2; i <= 6; i++) {
-          pointer(window, "pointermove", { clientX: 100 + i * 8, clientY: 100 + i * 2 })
-          frame()
-        }
-        const n = count.n
-        pointer(window, "pointerup", { clientX: 148, clientY: 112 })
-        frame()
-        return n
-      } finally {
-        vi.useRealTimers()
       }
+      const n = count.n
+      pointer(window, "pointerup", { clientX: 148, clientY: 112 })
+      frame()
+      return n
     }
 
     it("renders nothing while the words move with Layers, Effects or Looks open", () => {
@@ -2030,7 +2014,6 @@ describe("Theme Studio", () => {
     it("draws the stage in the frame that moves the words, once, and not again on release", async () => {
       await frames(2)
       const draws = vi.spyOn(stageCanvas(), "getContext")
-      vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
       // Each frame also lets settled promises run, as a browser does, so a font
       // load that is already done can't hide a second draw.
       const frame = async () => {
@@ -2057,7 +2040,6 @@ describe("Theme Studio", () => {
         await frame()
         expect(draws).toHaveBeenCalledTimes(2)
       } finally {
-        vi.useRealTimers()
         draws.mockRestore()
       }
     })

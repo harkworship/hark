@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-// A disk the tests control: each write takes a moment, as a real disk does,
-// and can be made to fail.
+// A disk the tests control: each write lands on a later task, as a real one
+// does, and can be made to fail.
 const disk = vi.hoisted(() => ({
   /** Rows staged per file, written on save. */
   staged: {} as Record<string, unknown>,
@@ -35,7 +35,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "decks_open") return opened(disk.items)
     if (cmd !== "decks_write") return undefined
     disk.libraryWrites++
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await new Promise((resolve) => setTimeout(resolve, 0))
     await disk.hold
     if (disk.fail || disk.failFile === "presentations-library.json") throw new Error("disk full")
     disk.items = written(disk.items, args)
@@ -57,7 +57,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
         const staged = disk.staged[file]
         disk.saved[file] = { ...disk.keys[file] }
         if (file === "schedule.json") disk.scheduleWrites++
-        await new Promise((resolve) => setTimeout(resolve, 20))
+        await new Promise((resolve) => setTimeout(resolve, 0))
         await disk.hold
         if (disk.fail || disk.failFile === file) throw new Error("disk full")
         if (file === "schedule.json") disk.schedule = staged
@@ -425,10 +425,11 @@ describe("saveOnClose", () => {
     const handler = await listen()
     let release!: () => void
     disk.hold = new Promise((resolve) => (release = resolve))
+    const writes = disk.libraryWrites
     const event = { preventDefault: vi.fn() }
     const closing = handler(event)
-    // Both writes are out and held when the row is added.
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    // The deck's write is out and held when the row is added.
+    await vi.waitFor(() => expect(disk.libraryWrites).toBe(writes + 1))
     useScheduleStore.getState().addPresentation(deck)
     const row = useScheduleStore.getState().items.at(-1)!
     release()
@@ -453,11 +454,7 @@ describe("saveOnClose", () => {
     const closing = closeWindow().then((r) => ((closed = true), r))
     release()
     disk.hold = null
-    const raced = await Promise.race([
-      Promise.all([done, closing]),
-      new Promise((resolve) => setTimeout(() => resolve("stuck"), 1000)),
-    ])
-    expect(raced).not.toBe("stuck")
+    await Promise.all([done, closing])
     expect(closed).toBe(true)
     expect((await closing).destroyed).toBe(true)
     expect(await done).toBe(true)
