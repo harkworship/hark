@@ -367,11 +367,12 @@ mod tests {
         ]
     }
 
+    /// For a test that waits for a limit to pass. The stub still has to answer within
+    /// `idle`, so it leaves room for a busy machine. Every other test uses the app's own.
     fn quick() -> Timeouts {
         Timeouts {
-            connect: Duration::from_secs(2),
-            idle: Duration::from_secs(1),
-            total: Duration::from_secs(10),
+            idle: Duration::from_secs(3),
+            ..Timeouts::default()
         }
     }
 
@@ -394,7 +395,7 @@ mod tests {
         })
         .await;
         let events = Mutex::new(Vec::new());
-        let out = run(&url, "k-test", &body(), &quick(), |e| {
+        let out = run(&url, "k-test", &body(), &Timeouts::default(), |e| {
             events.lock().unwrap().push(e);
         })
         .await
@@ -439,7 +440,9 @@ mod tests {
             hang: false,
         })
         .await;
-        let err = run(&url, "k", &body(), &quick(), |_| {}).await.unwrap_err();
+        let err = run(&url, "k", &body(), &Timeouts::default(), |_| {})
+            .await
+            .unwrap_err();
         assert_eq!(
             err,
             DesignError::RateLimited {
@@ -463,7 +466,9 @@ mod tests {
             })
             .await;
             assert_eq!(
-                run(&url, "k", &body(), &quick(), |_| {}).await.unwrap_err(),
+                run(&url, "k", &body(), &Timeouts::default(), |_| {})
+                    .await
+                    .unwrap_err(),
                 want
             );
         }
@@ -486,7 +491,9 @@ mod tests {
             .port();
         let url = format!("http://127.0.0.1:{port}/v1/messages");
         assert_eq!(
-            run(&url, "k", &body(), &quick(), |_| {}).await.unwrap_err(),
+            run(&url, "k", &body(), &Timeouts::default(), |_| {})
+                .await
+                .unwrap_err(),
             DesignError::Offline
         );
     }
@@ -523,7 +530,7 @@ mod tests {
     #[tokio::test]
     async fn a_reply_that_trickles_on_past_the_total_limit_is_timed_out() {
         // Bytes keep coming, so the idle limit never fires, but the job runs long.
-        let chunks: Vec<String> = (0..50).map(|_| delta("x")).collect();
+        let chunks: Vec<String> = (0..200).map(|_| delta("x")).collect();
         let (url, _) = serve(Stub {
             head: SSE_HEAD.into(),
             chunks,
@@ -532,8 +539,8 @@ mod tests {
         })
         .await;
         let t = Timeouts {
-            total: Duration::from_millis(1500),
-            ..quick()
+            total: Duration::from_secs(3),
+            ..Timeouts::default()
         };
         assert_eq!(
             run(&url, "k", &body(), &t, |_| {}).await.unwrap_err(),
@@ -631,7 +638,9 @@ mod tests {
                 hang: false,
             })
             .await;
-            let raw = run(&url, "k", &body(), &quick(), |_| {}).await.unwrap_err();
+            let raw = run(&url, "k", &body(), &Timeouts::default(), |_| {})
+                .await
+                .unwrap_err();
             assert_eq!(raw, DesignError::BadRequest);
             assert_eq!(blame_pdf(raw, pdf), want);
         }

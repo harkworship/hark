@@ -423,14 +423,24 @@ mod tests {
         let (mut reading, mut dropped) = (Reading::new(), Dropped::new("deepgram"));
         let wait = Duration::from_millis(10);
         let mut quiet_for = |ms| {
-            reading.last_frame_at = Instant::now()
+            let last = Instant::now()
                 .checked_sub(Duration::from_millis(ms))
                 .unwrap();
-            pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ())
+            reading.last_frame_at = last;
+            let pumped = pump(&rx, wait, &tx, &mut reading, &mut dropped, |_| (), &|_| ());
+            (pumped, last.elapsed())
         };
-        assert_eq!(quiet_for(0), Pumped::Quiet);
-        assert_eq!(quiet_for(1900), Pumped::Quiet);
-        assert_eq!(quiet_for(2100), Pumped::MicQuiet);
+        // A busy machine can hold this thread up until the two seconds are over. That try
+        // says nothing, so it goes again.
+        let mut in_time = |ms| loop {
+            let (pumped, by_then) = quiet_for(ms);
+            if by_then < MIC_QUIET {
+                return pumped;
+            }
+        };
+        assert_eq!(in_time(0), Pumped::Quiet);
+        assert_eq!(in_time(1900), Pumped::Quiet);
+        assert_eq!(quiet_for(2100).0, Pumped::MicQuiet);
     }
 
     #[test]

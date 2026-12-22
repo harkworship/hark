@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn a_query_waiting_for_a_connection_leaves_the_async_worker_free() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
         let db = std::sync::Arc::new(db);
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -196,14 +196,17 @@ mod tests {
             .build()
             .unwrap();
         std::thread::scope(|s| {
-            // Every connection is out, as during an import and two searches.
+            // Every connection is out, as during an import and two searches, until the
+            // async worker says it ran.
             let (held_tx, held_rx) = std::sync::mpsc::channel();
+            let (ran_tx, ran_rx) = std::sync::mpsc::channel();
             let holder = &db;
-            s.spawn(move || {
+            let let_go = s.spawn(move || {
                 let held = holder.hold_connection();
                 held_tx.send(()).unwrap();
-                std::thread::sleep(Duration::from_millis(600));
+                let ran = ran_rx.recv_timeout(Duration::from_secs(20));
                 drop(held);
+                ran
             });
             held_rx.recv().unwrap();
             let query_db = std::sync::Arc::clone(&db);
@@ -212,12 +215,12 @@ mod tests {
                     query_db.load_translation_verses_for_search(1)
                 }));
                 // The only async worker runs other work while the search waits.
-                let started = Instant::now();
                 tokio::time::sleep(Duration::from_millis(20)).await;
-                assert!(started.elapsed() < Duration::from_millis(300));
                 assert!(!search.is_finished(), "The search can't run until a connection frees");
+                ran_tx.send(()).unwrap();
                 assert_eq!(search.await.unwrap().unwrap().len(), 1);
             });
+            let_go.join().unwrap().expect("the search held up the async worker");
         });
     }
 

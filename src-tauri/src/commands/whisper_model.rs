@@ -531,10 +531,10 @@ mod tests {
         assert!(free_space(&std::env::temp_dir()).is_some_and(|b| b > 0));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn cancel_stops_a_stalled_wait() {
         let cancel = AtomicBool::new(false);
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let (out, ()) = tokio::join!(
             unless_cancelled(&cancel, std::future::pending::<()>()),
             async {
@@ -543,7 +543,7 @@ mod tests {
             }
         );
         assert_eq!(out, Err(CANCELLED.to_string()));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < CANCEL_POLL * 2, "a cancel waits one poll at most");
     }
 
     #[tokio::test]

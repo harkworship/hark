@@ -13,6 +13,9 @@ use crate::error::CommandError;
 /// stop. `stop` wakes it with an empty packet, so this is only a fallback for
 /// a wake that never arrives.
 const WAKE_FALLBACK: Duration = Duration::from_secs(1);
+/// Far longer in tests, so a stop that only the fallback ended can't pass for one a
+/// packet ended, however busy the machine is.
+const READ_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(20) } else { WAKE_FALLBACK };
 /// How deep bundles may nest. Real controllers send one level, so this only
 /// stops a crafted packet from recursing until the stack is gone.
 const MAX_BUNDLE_DEPTH: usize = 8;
@@ -134,7 +137,7 @@ where
     wake.set_ip(wake_ip(local.ip()));
 
     socket
-        .set_read_timeout(Some(WAKE_FALLBACK))
+        .set_read_timeout(Some(READ_TIMEOUT))
         .map_err(|e| CommandError::Server(format!("Failed to set read timeout: {e}")))?;
 
     let active = Arc::new(AtomicBool::new(true));
@@ -297,9 +300,8 @@ mod tests {
         assert_eq!(wake_note(wake, &Ok(0), WAKE_LOST), None);
     }
 
-    /// Under this, a packet ended the wait. The read timeout would take about
-    /// 950 ms here, and a loaded machine can take hundreds of ms to schedule.
-    const WOKEN: Duration = Duration::from_millis(800);
+    /// Under this, a packet ended the wait, not the read timeout.
+    const WOKEN: Duration = Duration::from_secs(10);
 
     #[test]
     fn a_stop_wakes_the_listener_at_once() {
@@ -384,7 +386,7 @@ mod tests {
         // One command that runs shows the listener is up. The pause lets it get
         // back to waiting in `recv`.
         sender.send_to(&encoded, to).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while sink.command_count() == 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
