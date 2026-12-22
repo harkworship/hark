@@ -11,7 +11,10 @@ let worker: Worker | null = null
 let loaded: { translationId: number; ready: Promise<void> } | null = null
 let idle: ReturnType<typeof setTimeout> | undefined
 let nextId = 0
-const waiting = new Map<number, (hits: SemanticSearchResult[]) => void>()
+const waiting = new Map<
+  number,
+  { done: (hits: SemanticSearchResult[]) => void; fail: (why: Error) => void }
+>()
 /** Searches run one at a time. One that is no longer the newest by its turn is skipped. */
 let turn: Promise<unknown> = Promise.resolve()
 let newest = 0
@@ -20,11 +23,13 @@ function start(): Worker {
   if (worker) return worker
   const w = new Worker(new URL("./context-search.worker.ts", import.meta.url), { type: "module" })
   w.addEventListener("message", (e: MessageEvent<FuzzyReply>) => {
-    waiting.get(e.data.id)?.(e.data.hits)
+    waiting.get(e.data.id)?.done(e.data.hits)
     waiting.delete(e.data.id)
   })
   w.addEventListener("error", (e) => {
     console.error(e)
+    for (const { fail } of waiting.values()) fail(new Error("The search stopped"))
+    waiting.clear()
     clearContextSearchCache()
   })
   worker = w
@@ -54,8 +59,8 @@ function load(translationId: number): Promise<void> {
 
 function ask(query: string, limit: number): Promise<SemanticSearchResult[]> {
   const id = ++nextId
-  return new Promise((resolve) => {
-    waiting.set(id, resolve)
+  return new Promise((done, fail) => {
+    waiting.set(id, { done, fail })
     post({ type: "search", id, query, limit })
   })
 }
@@ -66,7 +71,7 @@ export function clearContextSearchCache() {
   worker?.terminate()
   worker = null
   loaded = null
-  for (const done of waiting.values()) done([])
+  for (const { done } of waiting.values()) done([])
   waiting.clear()
 }
 
