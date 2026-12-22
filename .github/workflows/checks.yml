@@ -110,7 +110,7 @@ jobs:
       - run: mkdir -p build
       - name: Test
         working-directory: src-tauri
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
 
   oldest-rust:
     name: Oldest supported Rust

@@ -690,6 +690,10 @@ mod tests {
 
     use super::*;
 
+    /// The longest a test waits for Whisper itself to give up on a model. The first load on
+    /// a Mac builds Whisper's Metal code, which took 13 s on GitHub's virtual Macs.
+    const LOAD_LIMIT: Duration = Duration::from_secs(60);
+
     fn frame(index: u64, sample: f32) -> AudioFrame {
         AudioFrame { timestamp_ms: index * FRAME_MS, samples: [sample; FRAME_SAMPLES] }
     }
@@ -727,8 +731,7 @@ mod tests {
         let provider = WhisperProvider::new(path.clone(), None, 1, false);
         let (audio_tx, audio_rx) = mpsc::channel(1);
         let (tx, mut rx) = mpsc::channel(16);
-        let result =
-            tokio::time::timeout(Duration::from_secs(10), provider.start(audio_rx, tx)).await;
+        let result = tokio::time::timeout(LOAD_LIMIT, provider.start(audio_rx, tx)).await;
         drop(audio_tx);
         std::fs::remove_file(&path).unwrap();
         let result = result.expect("start kept running after the model failed to load");
@@ -1349,7 +1352,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        let freed = tokio::time::timeout(Duration::from_secs(10), freed).await;
+        let freed = tokio::time::timeout(LOAD_LIMIT, freed).await;
         drop(audio_tx);
         std::fs::remove_file(&path).unwrap();
         assert!(kept, "the slot was freed while the worker held the model");
