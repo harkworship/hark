@@ -20,7 +20,7 @@ use wmf_records::WmfState;
 const MAX_RECORDS: usize = 200_000;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SvgResult {
+pub(crate) struct SvgResult {
     pub svg: String,
     pub complete: bool,
 }
@@ -50,7 +50,7 @@ fn emf_view(bytes: &[u8]) -> Option<View> {
 
 /// Convert an EMF file to SVG. `None` when the bytes aren't an EMF with a
 /// usable size.
-pub fn emf_to_svg(bytes: &[u8]) -> Option<SvgResult> {
+pub(crate) fn emf_to_svg(bytes: &[u8]) -> Option<SvgResult> {
     if u32_at(bytes, 0)? != 1 || u32_at(bytes, 40)? != 0x464d_4520 {
         return None;
     }
@@ -89,7 +89,7 @@ fn placeable_view(bytes: &[u8]) -> Option<View> {
 }
 
 /// Convert a WMF file, with or without the placeable header, to SVG.
-pub fn wmf_to_svg(bytes: &[u8]) -> Option<SvgResult> {
+pub(crate) fn wmf_to_svg(bytes: &[u8]) -> Option<SvgResult> {
     let mut off = 0;
     let mut placeable = None;
     if u32_at(bytes, 0)? == 0x9ac6_cdd7 {

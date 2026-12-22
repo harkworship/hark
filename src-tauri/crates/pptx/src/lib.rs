@@ -14,7 +14,7 @@ mod anim;
 mod chart;
 mod color;
 mod ctx;
-pub mod emf;
+mod emf;
 mod fill;
 mod finish;
 mod fonts;
