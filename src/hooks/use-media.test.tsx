@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open }))
 
 import { island } from "@/engine/island"
 import { useMediaStore } from "@/stores/media-store"
+import { pass } from "@/test/clock"
 import { useMedia } from "./use-media"
 
 /** The files that can't be copied, by name. */
@@ -78,6 +79,36 @@ describe("importing media", () => {
     open.mockRejectedValue("no portal")
     await act(() => media.importFiles())
     expect(error()).toMatchObject({ tone: "error", title: "Couldn't open the file picker" })
+  })
+
+  it("names the file being copied once an import is slow, and not before", async () => {
+    vi.useFakeTimers()
+    try {
+      const copied: ((files: unknown[]) => void)[] = []
+      invoke.mockImplementation(() => new Promise((done) => copied.push(done)))
+      const working = () => island.get().notice?.title ?? null
+
+      const importing = media.importPaths(["/usb/baptism.mp4", "/usb/sermon.mp4"])
+      await pass(500)
+      expect(working()).toBeNull()
+      await pass(200)
+      expect(working()).toBe("Importing baptism.mp4…")
+      copied[0]([{ kind: "video", path: "/library/baptism.mp4", name: "baptism" }])
+      await pass(0)
+      expect(working()).toBe("Importing sermon.mp4…")
+      copied[1]([{ kind: "video", path: "/library/sermon.mp4", name: "sermon" }])
+      await act(() => importing)
+      expect(working()).toBeNull()
+      expect(names()).toEqual(["baptism", "sermon"])
+
+      const quick = media.importPaths(["/usb/a.png"])
+      copied[2]([{ kind: "image", path: "/library/a.png", name: "a" }])
+      await act(() => quick)
+      await pass(1000)
+      expect(working()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("does the same for files dropped on the library", async () => {

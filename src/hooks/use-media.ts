@@ -38,6 +38,27 @@ function toMediaItem(file: ImportedMediaFile): MediaItem {
   }
 }
 
+/** An import quicker than this says nothing: a message that flashes past only distracts. */
+const SAY_AFTER_MS = 600
+
+/** Name the file being copied while a slow import, such as a long video, runs. */
+function slowImport() {
+  let title = ""
+  let busy: { done: () => void } | undefined
+  const say = () => (busy = notify.busy(title, { id: "media-copy" }))
+  const timer = setTimeout(say, SAY_AFTER_MS)
+  return {
+    now(name: string) {
+      title = `Importing ${name}…`
+      if (busy) say()
+    },
+    end() {
+      clearTimeout(timer)
+      busy?.done()
+    },
+  }
+}
+
 /**
  * Copy files into the library one at a time, so one that can't be copied
  * doesn't lose the others, and name the ones that didn't make it.
@@ -49,7 +70,9 @@ async function addEach<T>(
 ) {
   const added: MediaItem[] = []
   const failed: { name: string; why: string }[] = []
+  const slow = slowImport()
   for (const file of files) {
+    slow.now(nameOf(file))
     try {
       added.push(...(await copy(file)).map(toMediaItem))
     } catch (err) {
@@ -57,6 +80,7 @@ async function addEach<T>(
       failed.push({ name: nameOf(file), why: errorText(err) })
     }
   }
+  slow.end()
   if (added.length > 0) useMediaStore.getState().addItems(added)
   if (failed.length === 0) return
   const one = failed.length === 1
