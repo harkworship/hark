@@ -1555,13 +1555,15 @@ async fn feed(audio: &mpsc::Sender<AudioFrame>, count: usize, level: f32) {
     }
 }
 
-/// Speech at 25 times real time, until the returned task is aborted. REST only looks
-/// at the held speech when a frame arrives, as it does with a live mic.
+/// Speech at ten times real time, until the returned task is aborted. REST only looks
+/// at the held speech when a frame arrives, as it does with a live mic. Windows wakes a
+/// sleeper only every 15 ms or so, and the interval then sends the frames it missed.
 fn trickle(audio: &mpsc::Sender<AudioFrame>) -> tokio::task::JoinHandle<()> {
     let audio = audio.clone();
     tokio::spawn(async move {
+        let mut beat = time::interval(Duration::from_millis(2));
         while audio.send(frame(0.25)).await.is_ok() {
-            time::sleep(Duration::from_millis(2)).await;
+            beat.tick().await;
         }
     })
 }
@@ -2094,7 +2096,7 @@ async fn a_stop_whose_rest_calls_get_errors_says_so_not_that_it_ran_out_of_time(
     assert!(!message.contains("in time") && !message.contains("never connected"), "{message}");
 }
 
-/// A stop whose REST endpoint refuses connections, after the socket had been up. The notice
+/// A stop whose REST endpoint cannot be connected to, after the socket had been up. The notice
 /// the operator gets for `count` frames at `level`, if any.
 async fn stop_with_rest_refusing(count: usize, level: f32) -> Option<String> {
     stop_refused_holding((0..count).map(|_| frame(level)).collect()).await
@@ -2103,9 +2105,8 @@ async fn stop_with_rest_refusing(count: usize, level: f32) -> Option<String> {
 async fn stop_refused_holding(frames: Vec<AudioFrame>) -> Option<String> {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
-    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let rest = rest_at(http.local_addr().unwrap(), Duration::from_secs(20));
-    drop(http);
+    // Port 0 fails at once everywhere. Windows spends about 2 s on a port that is only closed.
+    let rest = rest_at("127.0.0.1:0".parse().unwrap(), Duration::from_secs(20));
     let (events, mut heard) = mpsc::channel(8);
     let mut session = Session {
         request: &request,

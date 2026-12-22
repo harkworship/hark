@@ -331,6 +331,8 @@ fn files_outside_the_app_data_folder_are_never_read() {
     let outside = tempfile::tempdir().unwrap();
     let secret = outside.path().join("secret.mp4");
     fs::write(&secret, b"top secret").unwrap();
+    // Enough steps up to reach the root from any temp folder. A Mac's is seven deep.
+    let climbed = s.dir.path().join("media").join("../".repeat(32)).join("etc/passwd");
     let mut deck = json!({
         "id": "d", "title": "t",
         "slides": [{ "id": "s", "background": { "type": "video", "video": { "path": secret.to_string_lossy() } },
@@ -338,7 +340,7 @@ fn files_outside_the_app_data_folder_are_never_read() {
                         { "type": "image", "src": format!("asset://localhost/{}", percent_encode(&secret.to_string_lossy())) },
                         { "type": "image", "src": format!("http://asset.localhost/{}", percent_encode(&secret.to_string_lossy())) },
                         { "type": "video", "path": "/etc/passwd" },
-                        { "type": "video", "path": s.dir.path().join("media/../../../etc/passwd").to_string_lossy() },
+                        { "type": "video", "path": climbed.to_string_lossy() },
                       ] }]
     });
     #[cfg(unix)]
