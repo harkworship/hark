@@ -29,7 +29,7 @@ export const SHOWN_AS_ASKED: ShownAs = { chosen: true, unconfirmed: false }
  * index. Show sends the display, so a list that changed since the pick never
  * moves a screen onto whatever display now sits at that index.
  */
-interface OutputState {
+export interface OutputState {
   /** Index into the monitor list to open the fullscreen audience output on. */
   monitorIndex: number
   /**

@@ -30,6 +30,8 @@ import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
+/** What get_song answers with instead of the song, when a test sets it. */
+let songAnswer: (() => Promise<Song | null>) | null = null
 /** Chapters get_chapter answers with, by `book:chapter`. */
 const chapters = new Map<string, Verse[]>()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
@@ -41,14 +43,15 @@ vi.mock("@tauri-apps/api/core", () => ({
       : cmd === "get_chapter"
         ? Promise.resolve(chapters.get(`${args.bookNumber}:${args.chapter}`) ?? [])
         : cmd === "get_song"
-          ? Promise.resolve({
+          ? (songAnswer?.() ??
+            Promise.resolve({
               id: 250,
               title: "Amazing Grace",
               number: 250,
               sections: [
                 { position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace\nhow sweet" },
               ],
-            })
+            }))
           : Promise.resolve(null),
 }))
 
@@ -91,6 +94,7 @@ function verse(n: number): Verse {
 
 beforeEach(() => {
   pending.clear()
+  songAnswer = null
   chapters.clear()
   forgetChapters()
   island.reset()
@@ -1055,6 +1059,22 @@ describe("handleSongDetections", () => {
       text: "Amazing Grace\nAmazing grace",
       maybe: false,
     })
+  })
+
+  it("says a hymn was heard when its words can't be read, or are gone", async () => {
+    for (const answer of [
+      () => Promise.reject(new Error("db locked")),
+      () => Promise.resolve(null),
+    ]) {
+      island.clearNotice("heard-load")
+      songAnswer = answer
+      await handleSongDetections([song({})])
+      expect(island.get().heard).toEqual([])
+      expect(island.get().notice).toMatchObject({
+        tone: "warn",
+        title: "Heard Hymn 250, but couldn't open it",
+      })
+    }
   })
 
   it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {

@@ -27,6 +27,7 @@ import type { MediaItem } from "@/types/media"
 import type { Slide } from "@/types"
 import { emit } from "@tauri-apps/api/event"
 import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
 
 const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
@@ -211,9 +212,8 @@ describe("a cut to the frame a push without a cut just brought", () => {
     try {
       settle({ verse: verse("old"), backgroundKey: "bg", foregroundKey: "old" })
       push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
+      await until(() => expect(canvases()).toHaveLength(3))
       const before = canvases()
-      expect(before).toHaveLength(3)
       push({ verse: verse("new"), backgroundKey: "bg", foregroundKey: "new", cut: 22 })
       expect(canvases().every((c, i) => c === before[i])).toBe(true)
     } finally {
@@ -227,8 +227,7 @@ describe("a cut to the frame a push without a cut just brought", () => {
     try {
       push({ media: image("old"), backgroundKey: "old" })
       push({ media: image("new"), backgroundKey: "new" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
-      expect(images()).toEqual(["new.png"])
+      await until(() => expect(images()).toEqual(["new.png"]))
       const before = document.querySelector("img")
 
       push({ media: image("new"), backgroundKey: "new", cut: 16 })
@@ -280,7 +279,8 @@ describe("a cut while a video is on air", () => {
       const verse = { reference: "John 3:16", segments: [{ verse: 16, text: "For God" }] }
       settle({ verse, backgroundKey: "bg", foregroundKey: "john" })
       push({ media: video("intro"), backgroundKey: "intro" })
-      await act(() => new Promise((r) => setTimeout(r, 50)))
+      // Only the NDI canvas is left, so the verse has gone.
+      await until(() => expect(document.querySelectorAll("canvas")).toHaveLength(1))
       const before = videoEl()
       expect(before).not.toBeNull()
 

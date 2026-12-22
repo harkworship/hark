@@ -55,14 +55,12 @@ import {
 import { BUNDLED_FONTS } from "./fonts"
 import { colourLuminance, contrastRatio } from "@/lib/readability"
 import { HOVER_DELAY_MS, setPhoto } from "./actions"
+import { pass } from "@/test/clock"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
 }
 
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 // Those at 1200 pt get 45 s. The sample hymn splits into many more slides
 // there, each with its own thumbnail and readability check.
 
@@ -118,6 +116,7 @@ function open() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   hymnal.songs = []
   hymnal.gate = null
   useSongStore.setState({ selectedSong: null, selectedHymnal: "sda" })
@@ -137,6 +136,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -196,19 +196,11 @@ function click(el: HTMLElement) {
   })
 }
 
-async function frames(n = 2) {
-  for (let i = 0; i < n; i++)
-    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
-}
-
-function wait(ms: number) {
-  return act(() => new Promise<void>((r) => setTimeout(r, ms)))
-}
+/** Let `n` animation frames be drawn. */
+const frames = (n = 2) => pass(n * 16)
 
 /** Let async loads and the readability check run. */
-async function settle() {
-  await wait(200)
-}
+const settle = () => pass(200)
 
 const studio = () => get("dialog", "Song theme studio")
 const stageCanvas = () =>
@@ -405,7 +397,7 @@ describe("Song theme studio", () => {
       const before = d()
       const tile = lookTile("Paper")
       act(() => tile.focus())
-      await wait(HOVER_DELAY_MS + 20)
+      await pass(HOVER_DELAY_MS + 20)
       click(tile)
       expect(themeUi.get().trial).not.toBeNull()
       key(stageCanvas(), "Escape")
@@ -472,7 +464,7 @@ describe("Song theme studio", () => {
       click(get("button", "Layouts"))
       expect(row.contains(get("group", "Layout"))).toBe(true)
       expect(get("group", "Slide").contains(chip)).toBe(false)
-    }, 45_000)
+    })
   })
 
   describe("a theme with its own text area", () => {
@@ -758,7 +750,7 @@ describe("Song theme studio stage in a small window", () => {
     const fit = Math.min((stage.width - PAD * 2) / 1920, (stage.height - PAD * 2 - 64 - 32) / 1080)
     expect(themeUi.get().fitScale).toBeCloseTo(fit, 6)
     expect(px(get("group", "Slide").style.width)).toBe(Math.round(1920 * fit))
-  }, 45_000)
+  })
 
   it("gives no line to a fit chip that is not showing", async () => {
     // The row is 480 px: room for the 472 px bar, not for the bar and a gap.
@@ -790,7 +782,7 @@ describe("Song theme studio stage in a small window", () => {
     const [left, right] = [...row.querySelectorAll<HTMLElement>("span[style]")]
     expect(left.style.flex).toBe(`0 1 ${side}px`)
     expect(right.style.flex).toBe(`0 1000 ${side}px`)
-  }, 45_000)
+  })
 })
 
 describe("Song theme studio hymns and slides", () => {
@@ -895,7 +887,7 @@ describe("Song theme studio hymns and slides", () => {
     hymnal.gate = null
     type(search, "great")
     release()
-    await wait(10)
+    await pass(10)
     expect(options()).toEqual([])
     await settle()
     expect(options()).toEqual(["100Great Is Thy FaithfulnessSDA Hymnal"])

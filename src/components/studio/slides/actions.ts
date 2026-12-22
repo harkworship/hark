@@ -49,6 +49,12 @@ export function select(ids: string[]) {
   ps().setSelection(withGroups(currentElements(), ids))
 }
 
+/** Put one slide on the canvas, from wherever it was picked. */
+export function openSlide(id: string) {
+  studioUi.set({ view: "canvas", slideSel: [id], templatePreview: null })
+  ps().setActiveSlide(id)
+}
+
 /** The run styles the toolbar sets on the open box. */
 export type RunCss = "color" | "fontFamily" | "fontSize" | "letterSpacing"
 

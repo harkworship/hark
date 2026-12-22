@@ -1,22 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { mockInvoke, mockError, mockClear } = vi.hoisted(() => ({
+const { mockInvoke, mockError, mockWarn, mockClear } = vi.hoisted(() => ({
   mockInvoke: vi.fn(),
   mockError: vi.fn(),
+  mockWarn: vi.fn(),
   mockClear: vi.fn(),
 }))
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }))
-vi.mock("@/engine/notify", () => ({ notify: { error: mockError, clear: mockClear } }))
+vi.mock("@/engine/notify", () => ({
+  notify: { error: mockError, warn: mockWarn, clear: mockClear },
+}))
 
-import { songActions } from "./use-songs"
+import { openSong, songActions } from "./use-songs"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import type { HymnalInfo } from "@/types"
+import type { HymnalInfo, Song, SongSummary } from "@/types"
 
 beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
+  mockWarn.mockReset()
   mockClear.mockReset()
   useSongStore.setState({ hymnals: [], selectedHymnal: null })
   useSettingsStore.setState({ hymnalsOff: [] })
@@ -95,5 +99,108 @@ describe("hymnals turned off", () => {
   it("keeps a selection that is still on, and keeps All", async () => {
     expect(await load("nkekaho", ["popular"])).toBe("nkekaho")
     expect(await load(null, ["popular"])).toBeNull()
+  })
+})
+
+/** An answer from the backend the test gives when it wants to. */
+function later<T>() {
+  let give!: (value: T) => void
+  let fail!: (reason: unknown) => void
+  const answer = new Promise<T>((resolve, reject) => {
+    give = resolve
+    fail = reject
+  })
+  return { answer, give, fail }
+}
+
+describe("searching for a song", () => {
+  const hit = (id: number) => ({ id, title: `Hymn ${id}` }) as SongSummary
+  const found = () => useSongStore.getState().results.map((s) => s.id)
+
+  beforeEach(() => useSongStore.setState({ results: [], listed: false, failed: false }))
+
+  it("tells a search that failed from one that found nothing", async () => {
+    mockInvoke.mockRejectedValueOnce("db locked")
+    await songActions.search("grace")
+    expect(useSongStore.getState()).toMatchObject({ results: [], listed: true, failed: true })
+
+    mockInvoke.mockResolvedValueOnce([])
+    await songActions.refresh()
+    expect(useSongStore.getState()).toMatchObject({ results: [], listed: true, failed: false })
+  })
+
+  it("drops the songs of the search before when a search fails", async () => {
+    mockInvoke.mockResolvedValueOnce([hit(1)])
+    await songActions.search("grace")
+    mockInvoke.mockRejectedValueOnce("db locked")
+    await songActions.search("mercy")
+    expect(found()).toEqual([])
+  })
+
+  it("keeps the newest search when an older one answers or fails after it", async () => {
+    for (const settle of ["give", "fail"] as const) {
+      const slow = later<SongSummary[]>()
+      mockInvoke.mockReturnValueOnce(slow.answer).mockResolvedValueOnce([hit(2)])
+      const older = songActions.search("gra")
+      await songActions.search("grace")
+      slow[settle]([hit(1)])
+      await older
+      expect(found()).toEqual([2])
+      expect(useSongStore.getState().failed).toBe(false)
+    }
+  })
+})
+
+describe("opening a song", () => {
+  const song = (id: number): Song => ({
+    id,
+    number: id,
+    title: `Hymn ${id}`,
+    collection: "SDA Hymnal",
+    hymnalSlug: "sda",
+    sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "line" }],
+  })
+  const opened = () => useSongStore.getState().selectedSong?.id ?? null
+
+  beforeEach(() => useSongStore.setState({ selectedSong: null }))
+
+  it("says when a song can't be read, or is gone", async () => {
+    mockInvoke.mockRejectedValueOnce("db locked")
+    expect(await openSong("sda", 1)).toBeNull()
+    expect(mockError).toHaveBeenLastCalledWith(
+      "Couldn't open that song",
+      expect.objectContaining({ detail: "db locked" }),
+    )
+
+    mockInvoke.mockResolvedValueOnce(null)
+    expect(await openSong("sda", 1)).toBeNull()
+    expect(mockError).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps the last song asked for when an earlier one arrives or fails after it", async () => {
+    for (const settle of ["give", "fail"] as const) {
+      const slow = later<Song | null>()
+      mockInvoke.mockReturnValueOnce(slow.answer).mockResolvedValueOnce(song(2))
+      const earlier = openSong("sda", 1)
+      await openSong("sda", 2)
+      slow[settle](song(1))
+      await earlier
+      expect(opened()).toBe(2)
+    }
+    expect(mockError).not.toHaveBeenCalled()
+  })
+
+  it("says when the hymn's other language can't be read", async () => {
+    useSongStore.setState({
+      hymnals: [{ slug: "sda", name: "SDA Hymnal", family: "sda" } as HymnalInfo],
+    })
+    mockInvoke.mockResolvedValueOnce(song(1)).mockRejectedValueOnce("db locked")
+    await openSong("sda", 1)
+    await vi.waitFor(() =>
+      expect(mockWarn).toHaveBeenCalledWith(
+        "Couldn't open Hymn 1 in its other language",
+        expect.objectContaining({ detail: expect.stringContaining("one language") }),
+      ),
+    )
   })
 })

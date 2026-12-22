@@ -80,9 +80,13 @@ function backend(cmd: string) {
   return Promise.resolve(undefined)
 }
 
+/** Longer than any store waits before it saves a change. */
+const PAST_SAVE_MS = 600
+
 const opened = (file: string) => mockLoad.mock.calls.filter(([name]) => name === file).length
 
 beforeEach(() => {
+  vi.useFakeTimers()
   broken.clear()
   mockInvoke.mockReset().mockImplementation(backend)
   mockLoad.mockReset().mockImplementation((file: string) => {
@@ -99,8 +103,9 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
-// Each test imports every store fresh, which is slow on a busy machine.
-describe("loadSavedData", { timeout: 30_000 }, () => {
+afterEach(() => void vi.useRealTimers())
+
+describe("loadSavedData", () => {
   it("names a schedule that did not load and still loads and starts the rest", async () => {
     broken.add("schedule.json")
 
@@ -166,7 +171,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
     const { failed } = await start()
     const { useScheduleStore } = await import("@/stores/schedule-store")
     useScheduleStore.setState({ items: [] })
-    await new Promise((r) => setTimeout(r, 600))
+    await vi.advanceTimersByTimeAsync(PAST_SAVE_MS)
 
     expect(failed).toEqual(["schedule"])
     // The plugin would open a bad file as an empty store, so it is never asked.
@@ -200,7 +205,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
 
       // An edit this session must not write over the saved file.
       useScheduleStore.setState({ items: [] })
-      await new Promise((r) => setTimeout(r, 600))
+      await vi.advanceTimersByTimeAsync(PAST_SAVE_MS)
       expect(saves).not.toContain("schedule.json")
     } finally {
       saved["schedule.json"] = original
@@ -378,7 +383,7 @@ describe("loadSavedData", { timeout: 30_000 }, () => {
       useMediaStore.setState({ items: [] })
       useBroadcastStore.setState({ themes: [...useBroadcastStore.getState().themes] })
       useScheduleStore.setState({ items: [] })
-      await new Promise((r) => setTimeout(r, 600))
+      await vi.advanceTimersByTimeAsync(PAST_SAVE_MS)
       expect(saves).not.toContain(file)
       // A deck that did not load is never sent to be written or deleted.
       for (const [cmd, args] of mockInvoke.mock.calls) {

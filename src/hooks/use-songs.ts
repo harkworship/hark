@@ -1,4 +1,3 @@
-import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
 import { useSongStore } from "@/stores/song-store"
@@ -62,6 +61,8 @@ let typed: ReturnType<typeof setTimeout> | undefined
 
 /** The last query searched, so a hymnal switch can run it again. */
 let lastQuery = ""
+/** The newest search. An older one that answers late is dropped. */
+let asked = 0
 
 /**
  * Search by number, title or lyrics. An empty query browses the full list.
@@ -72,6 +73,7 @@ async function search(query: string) {
   clearTimeout(typed)
   typed = undefined
   lastQuery = query
+  const ticket = ++asked
   const q = query.trim()
   const hymnal = useSongStore.getState().selectedHymnal
   try {
@@ -82,9 +84,10 @@ async function search(query: string) {
           limit: SEARCH_LIMIT,
         })
       : await invoke<SongSummary[]>("list_songs", { hymnal, limit: BROWSE_LIMIT })
-    useSongStore.getState().setResults(rows)
-  } catch {
-    useSongStore.getState().setResults([])
+    if (ticket === asked) useSongStore.getState().setResults(rows)
+  } catch (e) {
+    console.error("[songs] search failed", e)
+    if (ticket === asked) useSongStore.getState().setSearchFailed()
   }
 }
 
@@ -103,73 +106,79 @@ function refresh() {
 export const songActions = { loadHymnals, search, searchTyped, refresh }
 
 /**
+ * The same-number hymn in the other language of the song's family, null when
+ * it has none, or undefined when it couldn't be read. Then the hymn shows in
+ * one language, and `sayOneLanguage` tells the operator.
+ */
+export async function readSibling(hymnal: string, song: Song): Promise<Song | null | undefined> {
+  const family = useSongStore.getState().hymnals.find((h) => h.slug === hymnal)?.family
+  if (song.number == null || family == null) return null
+  try {
+    return (
+      (await invoke<Song | null>("get_family_sibling", { hymnal, number: song.number })) ?? null
+    )
+  } catch (e) {
+    console.error("[songs] the hymn's other language was not read", e)
+    return undefined
+  }
+}
+
+export function sayOneLanguage(song: Song) {
+  notify.warn(`Couldn't open Hymn ${song.number} in its other language`, {
+    id: "sibling-load",
+    detail: "It shows in one language. Open it again to try once more.",
+  })
+}
+
+/** The newest song asked for. An earlier one that arrives late is dropped. */
+let opening = 0
+
+/**
  * Open a song with its sections for presentation. `setSelectedSong` clears
- * any stale family sibling. If the hymn has a number and a family, we then
- * fetch the same-number hymn from the family's other language. We don't wait
- * for it, so the song opens at once and the secondary block fills in when the
- * sibling arrives.
+ * any stale family sibling. We don't wait for the hymn's other language, so
+ * the song opens at once and the secondary block fills in when it arrives.
  */
 export async function openSong(hymnalSlug: string, id: number): Promise<Song | null> {
+  const ticket = ++opening
   let song: Song | null = null
+  let why = "It isn't in the library any more."
   try {
     song = await invoke<Song | null>("get_song", { hymnal: hymnalSlug, id })
-  } catch {
-    song = null
+  } catch (e) {
+    why = String(e)
   }
+  if (ticket !== opening) return song
   useSongStore.getState().setSelectedSong(song)
-  if (!song || song.number == null) return song
-
-  const family = useSongStore.getState().hymnals.find((h) => h.slug === hymnalSlug)?.family
-  if (family == null) return song
+  if (!song) {
+    notify.error("Couldn't open that song", { id: "song-load", detail: why })
+    return null
+  }
 
   // While this awaits, the operator may open another song, or the same id in
   // another hymnal. Ids collide across hymnals, so compare slug and id, and
   // only apply the result if the selection hasn't changed.
-  void invoke<Song | null>("get_family_sibling", {
-    hymnal: hymnalSlug,
-    number: song.number,
+  void readSibling(hymnalSlug, song).then((found) => {
+    const current = useSongStore.getState().selectedSong
+    if (current?.id !== id || current.hymnalSlug !== hymnalSlug) return
+    useSongStore.getState().setFamilySibling(found ?? null)
+    if (found === undefined) sayOneLanguage(song)
   })
-    .then((found) => {
-      const current = useSongStore.getState().selectedSong
-      if (current?.id === id && current?.hymnalSlug === hymnalSlug) {
-        useSongStore.getState().setFamilySibling(found ?? null)
-      }
-    })
-    .catch(() => {})
   return song
 }
 
-export function useSongs() {
-  const results = useSongStore((s) => s.results)
-  const selectedSong = useSongStore((s) => s.selectedSong)
-  const activeSectionIndex = useSongStore((s) => s.activeSectionIndex)
+/**
+ * Cue the slide at `index` of the open song into Preview (Take to go live).
+ * The index counts the song theme's slides, the same list the Songs panel shows.
+ *
+ * The chosen display mode and family sibling go into `cueSong`, which
+ * snapshots them onto the cued schedule item. That snapshot drives Preview
+ * here and, on Take, the live Program. `slidesForItem` rebuilds the bilingual
+ * render data from it on every path, so the language modes work live too.
+ */
+export function presentSlide(index: number) {
+  const { selectedSong: song, familySibling, displayMode } = useSongStore.getState()
+  if (!song || !songSlides(song, { displayMode, sibling: familySibling })[index]) return
 
-  const loadSong = useCallback((hymnalSlug: string, id: number) => openSong(hymnalSlug, id), [])
-
-  /**
-   * Cue the slide at `index` of the open song into Preview (Take to go live).
-   * The index counts the song theme's slides, the same list the Songs panel shows.
-   *
-   * The chosen display mode and family sibling go into `cueSong`, which
-   * snapshots them onto the cued schedule item. That snapshot drives Preview
-   * here and, on Take, the live Program. `slidesForItem` rebuilds the bilingual
-   * render data from it on every path, so the language modes work live too.
-   */
-  const present = useCallback((index: number) => {
-    const { selectedSong: song, familySibling, displayMode } = useSongStore.getState()
-    if (!song || !songSlides(song, { displayMode, sibling: familySibling })[index]) return
-
-    scheduleActions.cueSong(song, index, { displayMode, sibling: familySibling })
-    useSongStore.getState().setActiveSectionIndex(index)
-  }, [])
-
-  return {
-    results,
-    selectedSong,
-    activeSectionIndex,
-    loadHymnals,
-    search,
-    loadSong,
-    present,
-  }
+  scheduleActions.cueSong(song, index, { displayMode, sibling: familySibling })
+  useSongStore.getState().setActiveSectionIndex(index)
 }

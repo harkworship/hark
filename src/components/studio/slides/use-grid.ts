@@ -1,0 +1,159 @@
+/** The slide grid's picking, keys and dragging. */
+import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
+import { usePresentationStore } from "@/stores/presentation-store"
+import type { Slide } from "@/types/presentation"
+import { gridCommand } from "../keys"
+import { openSlide } from "./actions"
+import { dropIndex, gapAt, rangeIds, shiftIndex } from "./slide-order"
+import { studioUi, useStudioUi } from "./studio-ui"
+
+const ps = () => usePresentationStore.getState()
+
+/** The picked slides, the focused one, and the clicks and keys that act on them. */
+export function useGridPicks(slides: Slide[], cols: number) {
+  const activeSlideId = usePresentationStore((s) => s.activeSlideId)
+  const sel = useStudioUi((s) => s.slideSel)
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const [said, say] = useState("")
+  const anchor = useRef<string | null>(null)
+
+  const current =
+    focusId && slides.some((s) => s.id === focusId)
+      ? focusId
+      : (sel[0] ?? activeSlideId ?? slides[0]?.id)
+  const picked = sel.filter((id) => slides.some((s) => s.id === id))
+
+  const setSel = (ids: string[]) => studioUi.set({ slideSel: ids })
+  const focus = (id: string) => {
+    setFocusId(id)
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>(`[data-grid-button="${id}"]`)?.focus(),
+    )
+  }
+
+  const onPick = (e: MouseEvent, id: string) => {
+    setFocusId(id)
+    if (e.shiftKey) {
+      setSel(rangeIds(slides, anchor.current, id))
+    } else if (e.ctrlKey || e.metaKey) {
+      setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
+      anchor.current = id
+    } else {
+      setSel([id])
+      anchor.current = id
+    }
+  }
+
+  /** Tells a screen reader where the slides went. */
+  const sayMoved = (ids: string[]) => {
+    const after = usePresentationStore.getState().draft?.slides ?? []
+    const at = after.findIndex((s) => s.id === ids[0])
+    say(
+      ids.length > 1
+        ? `Moved ${ids.length} slides to position ${at + 1}`
+        : `Moved to position ${at + 1}`,
+    )
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLUListElement>) => {
+    const id = (e.target as HTMLElement).dataset.gridButton
+    if (!id) return
+    const cmd = gridCommand(e, cols)
+    if (!cmd) return
+    // Esc narrows a selection of several to this slide. Otherwise it goes on
+    // to the studio, which backs out of the grid to the slide being edited.
+    if (cmd.kind === "escape" && picked.length <= 1) return
+    e.preventDefault()
+    e.stopPropagation()
+    const i = slides.findIndex((s) => s.id === id)
+    switch (cmd.kind) {
+      case "focus": {
+        const next = slides[Math.max(0, Math.min(slides.length - 1, i + cmd.delta))]
+        if (!next) return
+        if (cmd.extend) setSel(rangeIds(slides, anchor.current ?? id, next.id))
+        else {
+          setSel([next.id])
+          anchor.current = next.id
+        }
+        focus(next.id)
+        return
+      }
+      case "move": {
+        const ids = picked.includes(id) ? picked : [id]
+        ps().moveSlides(ids, shiftIndex(slides, ids, cmd.delta))
+        sayMoved(ids)
+        focus(id)
+        return
+      }
+      case "open":
+        openSlide(id)
+        return
+      case "toggle":
+        setSel(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id])
+        anchor.current = id
+        return
+      case "delete": {
+        const ids = picked.includes(id) ? picked : [id]
+        if (ids.length >= slides.length) return
+        ps().deleteSlides(ids)
+        setSel([])
+        const left = usePresentationStore.getState().draft?.slides ?? []
+        const next = left[Math.min(i, left.length - 1)]
+        if (next) focus(next.id)
+        say(ids.length > 1 ? `Deleted ${ids.length} slides` : "Slide deleted")
+        return
+      }
+      case "duplicate":
+        ps().duplicateSlides(picked.includes(id) ? picked : [id])
+        return
+      case "selectAll":
+        setSel(slides.map((s) => s.id))
+        return
+      case "escape":
+        setSel([id])
+        return
+    }
+  }
+
+  return { current, picked, said, setSel, sayMoved, onPick, onKeyDown }
+}
+
+/** Dragging slides to a new place. `gap` is where they would land. */
+export function useGridDrag(slides: Slide[], picks: ReturnType<typeof useGridPicks>) {
+  const { picked, setSel, sayMoved } = picks
+  const [drag, setDrag] = useState<string[] | null>(null)
+  const [gap, setGap] = useState<number | null>(null)
+  const end = () => {
+    setDrag(null)
+    setGap(null)
+  }
+
+  const handlers = {
+    onDragStart: (e: DragEvent<HTMLElement>) => {
+      const id = (e.target as HTMLElement).dataset.gridButton
+      if (!id) return
+      if (!picked.includes(id)) setSel([id])
+      setDrag(picked.includes(id) ? picked : [id])
+      e.dataTransfer.effectAllowed = "move"
+    },
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      if (!drag) return
+      const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-grid-slide]")
+      if (!tile) return
+      e.preventDefault()
+      const i = slides.findIndex((s) => s.id === tile.dataset.gridSlide)
+      const r = tile.getBoundingClientRect()
+      setGap(gapAt(i, e.clientX, r.left, r.right))
+    },
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      e.preventDefault()
+      if (drag && gap !== null) {
+        ps().moveSlides(drag, dropIndex(slides, drag, gap))
+        sayMoved(drag)
+      }
+      end()
+    },
+    onDragEnd: end,
+  }
+  return { drag, gap, handlers }
+}

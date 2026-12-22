@@ -47,6 +47,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { pass } from "@/test/clock"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
@@ -67,10 +68,6 @@ import type {
 import { SlidesStudio } from "../slides/slides-studio"
 import { studioUi } from "../slides/studio-ui"
 import { isDirty, openTheme, presThemeUi } from "./actions"
-
-// Each test mounts the whole studio and draws real canvases, which takes a
-// few seconds when the full suite shares the machine.
-vi.setConfig({ testTimeout: 15_000 })
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -134,6 +131,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers()
   Object.assign(disk, { hold: null, fail: false, themeWrites: 0, libWrites: 0, saved: null })
   usePresentationStore.setState({
     themes: [...BUILTIN_PRESENTATION_THEMES],
@@ -163,6 +161,7 @@ afterEach(() => {
   bs().setDesignerOpen(false)
   ps().closeThemeDesigner()
   usePresentationStore.setState({ isEditorOpen: false, draft: null })
+  vi.useRealTimers()
 })
 
 function nameOf(el: Element): string {
@@ -227,9 +226,7 @@ function pointer(target: EventTarget, type: string, init: MouseEventInit = {}) {
 }
 
 /** Let a write reach the disk and come back. */
-async function written(ms = 0) {
-  await act(() => new Promise<void>((r) => setTimeout(r, ms)))
-}
+const written = (ms = 0) => pass(ms)
 
 const studio = () => get("dialog", "Presentation theme studio")
 const doneButton = () => get("button", "Done") as HTMLButtonElement

@@ -372,8 +372,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    // The designer is a lazy chunk, which can take a while to load on a busy machine.
-    15_000,
   )
 
   it.each(["scripture", "presentation"] as const)(
@@ -432,7 +430,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    20_000,
   )
 
   /** A mouse press as the webview sends it, from pointerdown to click. */
@@ -508,7 +505,6 @@ describe("TopBar", () => {
         vi.unstubAllGlobals()
       }
     },
-    15_000,
   )
 
   it("gives Enter back to More after a menu item picked from the keyboard", async () => {

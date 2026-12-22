@@ -27,6 +27,7 @@ import { useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongStore } from "@/stores/song-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { until } from "@/test/clock"
 import type { MediaItem, VerseRenderData } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 import { MediaTab } from "./media-tab"
@@ -323,10 +324,11 @@ describe("empty library", () => {
     usePresentationStore.setState({ items: [] })
     await show(<PresentationsTab />)
     // The composer loads the first time the tab shows it.
-    await act(() => new Promise<void>((r) => setTimeout(r, 20)))
+    await until(() =>
+      expect(host.querySelector("h2")?.textContent).toBe("Make your first presentation"),
+    )
     // The big composer takes the place of a plain empty state.
     expect(empty().el).toBeNull()
-    expect(host.querySelector("h2")?.textContent).toBe("Make your first presentation")
     expect(button("Build")).toBeTruthy()
     const tiles = [...host.querySelectorAll("button")].map((b) => b.textContent ?? "")
     expect(tiles.some((t) => t.startsWith("Start blank"))).toBe(true)

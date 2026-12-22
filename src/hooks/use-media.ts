@@ -6,6 +6,7 @@ import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { ImportedMediaFile, MediaItem } from "@/types"
 import { fileToBase64 } from "@/lib/file-base64"
+import { errorText } from "@/lib/presentation-files"
 
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
@@ -37,36 +38,89 @@ function toMediaItem(file: ImportedMediaFile): MediaItem {
   }
 }
 
+/** An import quicker than this says nothing: a message that flashes past only distracts. */
+const SAY_AFTER_MS = 600
+
+/** Name the file being copied while a slow import, such as a long video, runs. */
+function slowImport() {
+  let title = ""
+  let busy: { done: () => void } | undefined
+  const say = () => (busy = notify.busy(title, { id: "media-copy" }))
+  const timer = setTimeout(say, SAY_AFTER_MS)
+  return {
+    now(name: string) {
+      title = `Importing ${name}…`
+      if (busy) say()
+    },
+    end() {
+      clearTimeout(timer)
+      busy?.done()
+    },
+  }
+}
+
+/**
+ * Copy files into the library one at a time, so one that can't be copied
+ * doesn't lose the others, and name the ones that didn't make it.
+ */
+async function addEach<T>(
+  files: T[],
+  nameOf: (file: T) => string,
+  copy: (file: T) => Promise<ImportedMediaFile[]>,
+) {
+  const added: MediaItem[] = []
+  const failed: { name: string; why: string }[] = []
+  const slow = slowImport()
+  for (const file of files) {
+    slow.now(nameOf(file))
+    try {
+      added.push(...(await copy(file)).map(toMediaItem))
+    } catch (err) {
+      console.error("[media] import failed", err)
+      failed.push({ name: nameOf(file), why: errorText(err) })
+    }
+  }
+  slow.end()
+  if (added.length > 0) useMediaStore.getState().addItems(added)
+  if (failed.length === 0) return
+  const one = failed.length === 1
+  notify.error(`Couldn't import ${one ? failed[0].name : `${failed.length} files`}`, {
+    id: "media-import",
+    detail: one ? failed[0].why : `${failed.map((f) => f.name).join(", ")}. ${failed[0].why}`,
+  })
+}
+
 export function useMedia() {
   const items = useMediaStore((s) => s.items)
 
   /** Copy the given file paths into the library (ignores non-media files). */
   const importPaths = useCallback(async (paths: string[]) => {
     const media = paths.filter(isMediaPath)
-    if (media.length === 0) return
-    try {
-      const files = await invoke<ImportedMediaFile[]>("import_media", {
-        paths: media,
-      })
-      useMediaStore.getState().addItems(files.map(toMediaItem))
-    } catch (err) {
-      console.error("[media] import failed", err)
-    }
+    await addEach(
+      media,
+      (path) => path.split(/[\\/]/).pop() ?? path,
+      (path) => invoke("import_media", { paths: [path] }),
+    )
   }, [])
 
   /** Open a file picker, copy the chosen files into the library, store them. */
   const importFiles = useCallback(async () => {
-    const selected = await open({
-      multiple: true,
-      filters: [
-        { name: "Media", extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
-        { name: "Images", extensions: IMAGE_EXTS },
-        { name: "Videos", extensions: VIDEO_EXTS },
-      ],
-    })
+    let selected: string[] | null
+    try {
+      selected = await open({
+        multiple: true,
+        filters: [
+          { name: "Media", extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
+          { name: "Images", extensions: IMAGE_EXTS },
+          { name: "Videos", extensions: VIDEO_EXTS },
+        ],
+      })
+    } catch (err) {
+      notify.error("Couldn't open the file picker", { id: "media-import", detail: errorText(err) })
+      return
+    }
     if (!selected) return
-    const paths = Array.isArray(selected) ? selected : [selected]
-    await importPaths(paths)
+    await importPaths(selected)
   }, [importPaths])
 
   /** Import files dropped from the OS. They have no path, so send the bytes. */
@@ -84,19 +138,14 @@ export function useMedia() {
         }.`,
       )
     }
-    if (allowed.length === 0) return
-
-    try {
-      const uploads = await Promise.all(
-        allowed.map(async (f) => ({ name: f.name, data: await fileToBase64(f) })),
-      )
-      const imported = await invoke<ImportedMediaFile[]>("import_media_bytes", {
-        files: uploads,
-      })
-      useMediaStore.getState().addItems(imported.map(toMediaItem))
-    } catch (err) {
-      console.error("[media] drop import failed", err)
-    }
+    await addEach(
+      allowed,
+      (file) => file.name,
+      async (file) =>
+        invoke("import_media_bytes", {
+          files: [{ name: file.name, data: await fileToBase64(file) }],
+        }),
+    )
   }, [])
 
   /** Cue an image/video into Preview (Take to go live). */

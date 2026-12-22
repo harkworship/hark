@@ -394,6 +394,13 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   // Auto-queueable songs are numbers and exactly cued titles.
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
+  if (!topSong && newest) {
+    const name = top.number === null ? top.title : `Hymn ${top.number}`
+    notify.warn(`Heard ${name}, but couldn't open it`, {
+      id: "heard-load",
+      detail: "Nothing changed. Find it in the song search instead.",
+    })
+  }
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
     if (newest && autoTakes(sure, rev)) {

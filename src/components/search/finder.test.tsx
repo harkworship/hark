@@ -24,6 +24,7 @@ import { useMediaStore } from "@/stores/media-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
+import { pass } from "@/test/clock"
 import type { MediaItem, Presentation, Song, Verse } from "@/types"
 import { BiblePicker } from "./bible-picker"
 import { Finder } from "./finder"
@@ -41,6 +42,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  vi.useFakeTimers()
   search.reset()
   island.reset()
   invoke.mockReset()
@@ -60,16 +62,15 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 async function settle() {
   for (let i = 0; i < 3; i++) await act(async () => {})
 }
 
-/** Radix moves focus on close from a timer, so wait one task for it. */
-async function afterClose() {
-  await act(() => new Promise((done) => setTimeout(done, 0)))
-}
+/** Radix moves focus on close from a timer. */
+const afterClose = () => pass(0)
 
 async function open(query = "") {
   await act(async () => search.openFinder({ query }))
@@ -87,7 +88,7 @@ async function type(text: string) {
     set.call(input, text)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
-  await act(() => new Promise((r) => setTimeout(r, TYPE_MS + 10)))
+  await pass(TYPE_MS)
   await settle()
 }
 
