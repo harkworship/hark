@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { until } from "@/test/clock"
 import type { Slide } from "@/types/presentation"
+// Loaded up front, where there is no time limit.
+import "./chart-view"
 import { SlideView } from "./slide-view"
 
 declare global {

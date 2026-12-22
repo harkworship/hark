@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { island } from "@/engine/island"
 import type { Presentation } from "@/types/presentation"
+// Loaded up front, where there is no time limit. A job asks for it as it runs.
+import "./build-kit"
 import {
   cancelJob,
   dismissJob,
