@@ -4,13 +4,17 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
+use crate::color::Rgba;
 use crate::ctx::{n1, num, put, Obj, Walker};
-use crate::fill::Paint;
+use crate::fill::{LineSpec, Paint};
 use crate::geom_glue;
 use crate::style::Lvl;
-use crate::text::{build_body, style_child_color, BodySpec, PhKind};
+use crate::text::{build_body, style_child_color, BodyOut, BodySpec, PhKind};
 use crate::xform::{line_ends, place, read_xfrm, Affine, Frame, Xfrm};
 use crate::xml::XmlNode;
+
+/// A see-through fill or line.
+const CLEAR: &str = "#00000000";
 
 /// How an element's parent places it.
 #[derive(Clone)]
@@ -53,6 +57,13 @@ pub(crate) fn cnvpr(sp: &XmlNode) -> Option<&XmlNode> {
     .and_then(|n| n.child("p:cNvPr"))
 }
 
+/// Made with PowerPoint's Text Box button rather than drawn as a shape.
+fn is_text_box(sp: &XmlNode) -> bool {
+    sp.path(&["p:nvSpPr", "p:cNvSpPr"])
+        .and_then(|n| n.attr_bool("txBox"))
+        .unwrap_or(false)
+}
+
 fn fmla_value(s: &str) -> Option<f64> {
     s.strip_prefix("val ")?.trim().parse().ok()
 }
@@ -78,6 +89,143 @@ fn first_geom<'a>(chain: &[&'a XmlNode]) -> Option<&'a XmlNode> {
         let p = sp.child("p:spPr")?;
         p.child("a:prstGeom").or_else(|| p.child("a:custGeom"))
     })
+}
+
+/// A shape's geometry, from the first of the shape, its layout and its master
+/// that names one.
+struct Geo<'a> {
+    node: Option<&'a XmlNode>,
+    /// The preset's name, or "rect" for a drawn outline or none at all.
+    preset: &'a str,
+    adjust: HashMap<String, f64>,
+}
+
+/// A box inside a `w` by `h` frame as shares of it: left, top, width, height.
+/// `left` and `top` are apart from `r` so a mirrored box keeps its size.
+fn shares(left: f64, top: f64, r: [f64; 4], w: f64, h: f64) -> Value {
+    json!([
+        num(left / w, 4),
+        num(top / h, 4),
+        num((r[2] - r[0]) / w, 4),
+        num((r[3] - r[1]) / h, 4)
+    ])
+}
+
+/// Whether a box leaves at least half a pixel of its frame uncovered.
+fn falls_short(r: [f64; 4], w: f64, h: f64) -> bool {
+    r[0] > 0.5 || r[1] > 0.5 || w - r[2] > 0.5 || h - r[3] > 0.5
+}
+
+impl<'a> Geo<'a> {
+    fn of(chain: &[&'a XmlNode]) -> Self {
+        let node = first_geom(chain);
+        Self {
+            node,
+            preset: node
+                .filter(|g| g.name == "a:prstGeom")
+                .and_then(|g| g.attr("prst"))
+                .unwrap_or("rect"),
+            adjust: adjust_of(chain),
+        }
+    }
+
+    fn custom(&self) -> Option<&'a XmlNode> {
+        self.node.filter(|g| g.name == "a:custGeom")
+    }
+
+    /// Writes how the outline is drawn. False when it's a drawn outline with no
+    /// path, which draws nothing but its text.
+    fn put_outline(&self, o: &mut Obj, f: &Frame) -> bool {
+        let mut shape = "rect";
+        let mut radius = 0.0;
+        let mut path = None;
+        let mut drawn = true;
+        if let Some(g) = self.custom() {
+            path = geom_glue::cust_geom_path(g, f.w, f.h);
+            drawn = path.is_some();
+        } else {
+            match self.preset {
+                "rect" | "textBox" | "flowChartProcess" => {}
+                "roundRect" => {
+                    let a = self.adjust.get("adj").copied().unwrap_or(16667.0) / 100_000.0;
+                    radius = a.clamp(0.0, 0.5) * f.w.min(f.h);
+                    put(o, "preset", "roundRect");
+                    put(o, "adjust", json!(self.adjust));
+                }
+                "ellipse" | "flowChartConnector" => shape = "ellipse",
+                other => {
+                    path = geom_glue::preset_path(other, &self.adjust, f.w, f.h);
+                    put(o, "preset", other);
+                    if !self.adjust.is_empty() {
+                        put(o, "adjust", json!(self.adjust));
+                    }
+                }
+            }
+        }
+        // Only a path is mirrored: a plain rect or ellipse looks the same either way.
+        if let Some(p) = path {
+            shape = "path";
+            put(o, "path", flip_path(&p, f.w, f.h, f.flip_x, f.flip_y));
+        }
+        put(o, "shape", shape);
+        put(o, "radius", n1(radius));
+        drawn
+    }
+
+    /// PowerPoint stretches a picture over the box a drawn outline takes up,
+    /// which can be smaller than the shape's own frame.
+    fn picture_box(&self, w: f64, h: f64) -> Option<Value> {
+        let b = geom_glue::cust_geom_bounds(self.custom()?, w, h)?;
+        (w > 0.0 && h > 0.0 && b[2] > b[0] && b[3] > b[1] && falls_short(b, w, h))
+            .then(|| shares(b[0], b[1], b, w, h))
+    }
+
+    /// Words in a star or a cloud sit in the box the preset sets aside for
+    /// them, not across the whole frame.
+    fn words_box(&self, f: &Frame) -> Option<Value> {
+        let (w, h) = (f.w, f.h);
+        let r = geom_glue::text_rect(self.node, self.preset, &self.adjust, w, h)?;
+        if !(w > 0.0 && h > 0.0 && falls_short(r, w, h)) {
+            return None;
+        }
+        // The outline is mirrored, and its text box goes with it.
+        let left = if f.flip_x { w - r[2] } else { r[0] };
+        let top = if f.flip_y { h - r[3] } else { r[1] };
+        Some(shares(left, top, r, w, h))
+    }
+}
+
+/// A line's colour and width, with its dash, ends and shadow when it has them.
+fn put_line(o: &mut Obj, line: LineSpec, stroke: String, width: f64, shadow: Option<Value>) {
+    put(o, "stroke", stroke);
+    put(o, "strokeWidth", n1(width));
+    let extras = [
+        ("shadow", shadow),
+        ("dash", line.dash.map(Value::from)),
+        ("lineCap", line.cap.map(Value::from)),
+        ("head", line.head),
+        ("tail", line.tail),
+    ];
+    for (key, value) in extras {
+        if let Some(v) = value {
+            put(o, key, v);
+        }
+    }
+}
+
+/// A flat frame `t` high from `a` to `b`, turned to follow them.
+fn line_frame(a: (f64, f64), b: (f64, f64), t: f64) -> Frame {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    Frame {
+        x: (a.0 + b.0) / 2.0 - len / 2.0,
+        y: (a.1 + b.1) / 2.0 - t / 2.0,
+        w: len,
+        h: t,
+        rotation: dy.atan2(dx).to_degrees(),
+        flip_x: false,
+        flip_y: false,
+    }
 }
 
 /// Mirror absolute SVG path data about the box. Relative commands flip their offsets.
@@ -237,10 +385,74 @@ impl Walker<'_> {
         })
     }
 
+    /// The shape's words, styled from the master and the layout down.
+    fn words(&mut self, sp: &XmlNode, ph: PhInfo<'_>, style: Option<&XmlNode>) -> BodyOut {
+        let base = Lvl {
+            color: style_child_color(self, style, "a:fontRef"),
+            ..Lvl::default()
+        };
+        let lists = [ph.master, ph.layout]
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.path(&["p:txBody", "a:lstStyle"]))
+            .collect();
+        let body_prs = [ph.master, ph.layout, Some(sp)]
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.path(&["p:txBody", "a:bodyPr"]))
+            .collect();
+        build_body(
+            self,
+            &BodySpec {
+                kind: ph.kind.unwrap_or(PhKind::None),
+                lists,
+                body_prs,
+                base,
+                tx_body: sp.child("p:txBody"),
+            },
+        )
+    }
+
+    /// The shape's fill. A picture that isn't in the file leaves it see-through.
+    fn put_fill(&self, o: &mut Obj, paint: &Paint, geo: &Geo, f: &Frame) {
+        let mut color = CLEAR.to_string();
+        match paint {
+            Paint::Solid(c) => {
+                color = c.hex();
+                put(o, "fillType", "solid");
+            }
+            Paint::Grad { grad, first } => {
+                color = first.hex();
+                put(o, "fillType", "gradient");
+                put(o, "fillGradient", grad.clone());
+            }
+            Paint::Blip { embed, crop, .. } => {
+                if let Some(p) = self.rels.path(embed) {
+                    let src = self.deck.media.image(p, *crop, f.w, f.h);
+                    let mut fill = json!({"src": src, "fit": "stretch"});
+                    if let Some(b) = geo.picture_box(f.w, f.h) {
+                        fill["box"] = b;
+                    }
+                    // The outline is mirrored, so the picture has to be too.
+                    if f.flip_x {
+                        fill["flipX"] = json!(true);
+                    }
+                    if f.flip_y {
+                        fill["flipY"] = json!(true);
+                    }
+                    put(o, "imageFill", fill);
+                }
+            }
+            Paint::None => {}
+        }
+        put(o, "fill", color);
+    }
+
     pub(crate) fn sp_element(&mut self, sp: &XmlNode, cx: &Cx, ph: PhInfo<'_>) -> Option<Obj> {
-        let mut chain: Vec<&XmlNode> = vec![sp];
-        chain.extend(ph.layout);
-        chain.extend(ph.master);
+        let chain: Vec<&XmlNode> = [Some(sp), ph.layout, ph.master]
+            .into_iter()
+            .flatten()
+            .collect();
         let xf = match Self::xfrm_chain(&chain) {
             Some(xf) => xf,
             // Text with no box anywhere still comes through, in a wide box near the top.
@@ -250,207 +462,43 @@ impl Walker<'_> {
         let frame = place(&cx.m, &xf, self.deck.k);
         let sppr: Vec<&XmlNode> = chain.iter().filter_map(|n| n.child("p:spPr")).collect();
         let style = chain.iter().find_map(|n| n.child("p:style"));
-
         let paint = self.find_paint(&sppr, style);
         let line = self.find_line(&sppr, style);
-        let shadow = self.shadow(&sppr, style);
-        let geom = first_geom(&chain);
-        let prst = geom
-            .filter(|g| g.name == "a:prstGeom")
-            .and_then(|g| g.attr("prst"))
-            .unwrap_or("rect");
-        let has_fill = !matches!(paint, Paint::None);
         let has_line = line.color.is_some() && line.width > 0.0;
+        let drawn = has_line || !matches!(paint, Paint::None);
+        let shadow = self.shadow(&sppr, style);
+        let geo = Geo::of(&chain);
+        let words = self.words(sp, ph, style);
 
-        let mut base = Lvl::default();
-        base.color = style_child_color(self, style, "a:fontRef");
-        let kind = ph.kind.unwrap_or(PhKind::None);
-        let tx = sp.child("p:txBody");
-        let lists: Vec<&XmlNode> = [ph.master, ph.layout]
-            .into_iter()
-            .flatten()
-            .filter_map(|n| n.path(&["p:txBody", "a:lstStyle"]))
-            .collect();
-        let body_prs: Vec<&XmlNode> = [ph.master, ph.layout, Some(sp)]
-            .into_iter()
-            .flatten()
-            .filter_map(|n| n.path(&["p:txBody", "a:bodyPr"]))
-            .collect();
-        let out = build_body(
-            self,
-            &BodySpec {
-                kind,
-                lists,
-                body_prs,
-                base,
-                tx_body: tx,
-            },
-        );
-
-        let is_box = sp
-            .path(&["p:nvSpPr", "p:cNvSpPr"])
-            .and_then(|n| n.attr_bool("txBox"))
-            .unwrap_or(false);
-        let plain_rect = matches!(prst, "rect" | "textBox");
         // A text box with its own fill, line or shadow stays a shape so the box still draws.
-        let bare = !has_fill && !has_line && shadow.is_none();
-        let as_text = out.has_text && bare && (is_box || plain_rect);
-
-        if as_text {
+        let bare = !drawn && shadow.is_none();
+        if words.has_text && bare && (is_text_box(sp) || matches!(geo.preset, "rect" | "textBox")) {
             let mut o = self.base_obj("text", &frame, sp, cx, ph.role);
-            for (k, v) in out.body {
-                o.insert(k, v);
-            }
+            o.extend(words.body);
             return Some(o);
         }
-        if ph.kind.is_some() && !out.has_text && !has_fill && !has_line {
-            return None;
-        }
-        if !out.has_text && !has_fill && !has_line && shadow.is_none() {
+        if !words.has_text && (bare || ph.kind.is_some() && !drawn) {
             return None;
         }
 
         let mut o = self.base_obj("shape", &frame, sp, cx, ph.role);
-        let adj = adjust_of(&chain);
-        let (w, h) = (frame.w, frame.h);
-        let mut shape = "rect";
-        let mut radius = 0.0;
-        let mut path: Option<String> = None;
-        match geom {
-            Some(g) if g.name == "a:custGeom" => {
-                path = geom_glue::cust_geom_path(g, w, h);
-                // An outline with no path draws nothing but its text.
-                if path.is_none() && !out.has_text {
-                    return None;
-                }
-            }
-            _ => match prst {
-                "rect" | "textBox" | "flowChartProcess" => {}
-                "roundRect" => {
-                    let a = adj.get("adj").copied().unwrap_or(16667.0) / 100_000.0;
-                    radius = a.clamp(0.0, 0.5) * w.min(h);
-                    put(&mut o, "preset", "roundRect");
-                    put(&mut o, "adjust", json!(adj));
-                }
-                "ellipse" | "flowChartConnector" => shape = "ellipse",
-                other => {
-                    path = geom_glue::preset_path(other, &adj, w, h);
-                    put(&mut o, "preset", other);
-                    if !adj.is_empty() {
-                        put(&mut o, "adjust", json!(adj));
-                    }
-                }
-            },
+        if !geo.put_outline(&mut o, &frame) && !words.has_text {
+            return None;
         }
-        if let Some(p) = path {
-            shape = "path";
-            put(
-                &mut o,
-                "path",
-                flip_path(&p, w, h, frame.flip_x, frame.flip_y),
-            );
-        } else if frame.flip_x || frame.flip_y {
-            // A plain rect or ellipse looks the same mirrored.
-        }
-        put(&mut o, "shape", shape);
-        put(&mut o, "radius", n1(radius));
-
-        let mut fill = "#00000000".to_string();
-        match &paint {
-            Paint::Solid(c) => {
-                fill = c.hex();
-                put(&mut o, "fillType", "solid");
-            }
-            Paint::Grad { grad, first } => {
-                fill = first.hex();
-                put(&mut o, "fillType", "gradient");
-                put(&mut o, "fillGradient", grad.clone());
-            }
-            Paint::Blip { embed, crop, .. } => {
-                if let Some(p) = self.rels.path(embed).map(str::to_string) {
-                    let src = self.deck.media.image(&p, *crop, w, h);
-                    let mut fill = json!({"src": src, "fit": "stretch"});
-                    // PowerPoint stretches a picture over the box a drawn outline
-                    // takes up, which can be smaller than the shape's own frame.
-                    if let Some(b) = geom
-                        .filter(|g| g.name == "a:custGeom")
-                        .and_then(|g| geom_glue::cust_geom_bounds(g, w, h))
-                        .filter(|b| w > 0.0 && h > 0.0 && b[2] > b[0] && b[3] > b[1])
-                        .filter(|b| b[0] > 0.5 || b[1] > 0.5 || w - b[2] > 0.5 || h - b[3] > 0.5)
-                    {
-                        fill["box"] = json!([
-                            num(b[0] / w, 4),
-                            num(b[1] / h, 4),
-                            num((b[2] - b[0]) / w, 4),
-                            num((b[3] - b[1]) / h, 4)
-                        ]);
-                    }
-                    // The outline is mirrored above, so the picture has to be too.
-                    if frame.flip_x {
-                        fill["flipX"] = json!(true);
-                    }
-                    if frame.flip_y {
-                        fill["flipY"] = json!(true);
-                    }
-                    put(&mut o, "imageFill", fill);
-                }
-            }
-            Paint::None => {}
-        }
-        put(&mut o, "fill", fill);
-        put(
-            &mut o,
-            "stroke",
-            line.color
-                .map_or_else(|| "#00000000".to_string(), |c| c.hex()),
-        );
-        put(
-            &mut o,
-            "strokeWidth",
-            n1(if has_line { line.width } else { 0.0 }),
-        );
-        if let Some(s) = shadow {
-            put(&mut o, "shadow", s);
-        }
-        if let Some(d) = line.dash {
-            put(&mut o, "dash", d);
-        }
-        if let Some(c) = line.cap {
-            put(&mut o, "lineCap", c);
-        }
-        if let Some(hd) = line.head {
-            put(&mut o, "head", hd);
-        }
-        if let Some(t) = line.tail {
-            put(&mut o, "tail", t);
-        }
+        self.put_fill(&mut o, &paint, &geo, &frame);
+        let stroke = line.color.map_or_else(|| CLEAR.to_string(), Rgba::hex);
+        let width = if has_line { line.width } else { 0.0 };
+        put_line(&mut o, line, stroke, width, shadow);
         // A faded picture with nothing else drawn on it fades as a whole.
         if let Paint::Blip { alpha: Some(a), .. } = paint {
-            if !has_line && !out.has_text {
+            if !has_line && !words.has_text {
                 put(&mut o, "opacity", num(a, 2));
             }
         }
-        if out.has_text {
-            put(&mut o, "text", Value::Object(out.body));
-            // Words in a star or a cloud sit in the box the preset sets aside
-            // for them, not across the whole frame.
-            if let Some(r) = geom_glue::text_rect(geom, prst, &adj, w, h)
-                .filter(|_| w > 0.0 && h > 0.0)
-                .filter(|r| r[0] > 0.5 || r[1] > 0.5 || w - r[2] > 0.5 || h - r[3] > 0.5)
-            {
-                // The outline is mirrored above, and its text box goes with it.
-                let x = if frame.flip_x { w - r[2] } else { r[0] };
-                let y = if frame.flip_y { h - r[3] } else { r[1] };
-                put(
-                    &mut o,
-                    "textBox",
-                    json!([
-                        num(x / w, 4),
-                        num(y / h, 4),
-                        num((r[2] - r[0]) / w, 4),
-                        num((r[3] - r[1]) / h, 4)
-                    ]),
-                );
+        if words.has_text {
+            put(&mut o, "text", Value::Object(words.body));
+            if let Some(b) = geo.words_box(&frame) {
+                put(&mut o, "textBox", b);
             }
         }
         Some(o)
@@ -471,76 +519,28 @@ impl Walker<'_> {
             .unwrap_or("line");
         let k = self.deck.k;
         let (a, b) = line_ends(&cx.m, &xf, k);
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let len = dx.hypot(dy);
-        let t = if line.width > 0.0 { line.width } else { 3.0 };
-        let straight = matches!(prst, "line" | "straightConnector1" | "lineInv");
+        let width = if line.width > 0.0 { line.width } else { 3.0 };
+        let flat = line_frame(a, b, width);
+        let straight = matches!(prst, "line" | "straightConnector1" | "lineInv") || flat.w < 0.5;
+        let bent = place(&cx.m, &xf, k);
+        let path = (!straight)
+            .then(|| geom_glue::preset_path(prst, &adjust_of(&chain), bent.w, bent.h))
+            .flatten();
         let mut o;
-        if straight || len < 0.5 {
-            let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-            let frame = Frame {
-                x: mid.0 - len / 2.0,
-                y: mid.1 - t / 2.0,
-                w: len,
-                h: t,
-                rotation: dy.atan2(dx).to_degrees(),
-                flip_x: false,
-                flip_y: false,
-            };
-            o = self.base_obj("shape", &frame, sp, cx, None);
-            put(&mut o, "shape", "line");
+        if let Some(p) = path {
+            o = self.base_obj("shape", &bent, sp, cx, None);
+            put(&mut o, "shape", "path");
+            let p = flip_path(&p, bent.w, bent.h, bent.flip_x, bent.flip_y);
+            put(&mut o, "path", p);
+            put(&mut o, "preset", prst);
         } else {
-            let frame = place(&cx.m, &xf, k);
-            let adj = adjust_of(&chain);
-            let path = geom_glue::preset_path(prst, &adj, frame.w, frame.h);
-            if let Some(p) = path {
-                o = self.base_obj("shape", &frame, sp, cx, None);
-                put(&mut o, "shape", "path");
-                put(
-                    &mut o,
-                    "path",
-                    flip_path(&p, frame.w, frame.h, frame.flip_x, frame.flip_y),
-                );
-                put(&mut o, "preset", prst);
-            } else {
-                let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-                let fr = Frame {
-                    x: mid.0 - len / 2.0,
-                    y: mid.1 - t / 2.0,
-                    w: len,
-                    h: t,
-                    rotation: dy.atan2(dx).to_degrees(),
-                    flip_x: false,
-                    flip_y: false,
-                };
-                o = self.base_obj("shape", &fr, sp, cx, None);
-                put(&mut o, "shape", "line");
-            }
+            o = self.base_obj("shape", &flat, sp, cx, None);
+            put(&mut o, "shape", "line");
         }
-        put(&mut o, "fill", "#00000000");
+        put(&mut o, "fill", CLEAR);
         put(&mut o, "radius", 0);
-        put(
-            &mut o,
-            "stroke",
-            line.color
-                .map_or_else(|| "#000000".to_string(), |c| c.hex()),
-        );
-        put(&mut o, "strokeWidth", n1(t));
-        if let Some(s) = shadow {
-            put(&mut o, "shadow", s);
-        }
-        if let Some(d) = line.dash {
-            put(&mut o, "dash", d);
-        }
-        if let Some(c) = line.cap {
-            put(&mut o, "lineCap", c);
-        }
-        if let Some(hd) = line.head {
-            put(&mut o, "head", hd);
-        }
-        if let Some(tl) = line.tail {
-            put(&mut o, "tail", tl);
-        }
+        let stroke = line.color.map_or_else(|| "#000000".to_string(), Rgba::hex);
+        put_line(&mut o, line, stroke, width, shadow);
         Some(o)
     }
 }
