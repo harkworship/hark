@@ -26,11 +26,21 @@ const box = (paragraphs: TextParagraph[]): TextElement =>
     letterSpacing: 0,
   }) as TextElement
 
-/** Open the box for typing and read it back, as one key press does. */
-function roundTrip(el: TextElement, change?: (root: HTMLElement) => void): TextParagraph[] {
+/** The open box, which carries the element's own look as it does on the canvas. */
+function openBox(el: TextElement): HTMLElement {
   const root = document.createElement("div")
+  root.style.color = el.color
+  root.style.fontFamily = el.fontFamily
+  root.style.fontSize = `${el.fontSize}px`
+  root.style.fontWeight = String(el.fontWeight)
   root.innerHTML = buildHtml(el.paragraphs!, el)
   document.body.appendChild(root)
+  return root
+}
+
+/** Open the box for typing and read it back, as one key press does. */
+function roundTrip(el: TextElement, change?: (root: HTMLElement) => void): TextParagraph[] {
+  const root = openBox(el)
   change?.(root)
   const out = serialize(root, el)
   root.remove()
@@ -145,9 +155,7 @@ describe("bullets and numbers in the open text box", () => {
   /** Open the box with marks, as the Studio does. */
   function open(paragraphs: TextParagraph[]) {
     const el = box(paragraphs)
-    const root = document.createElement("div")
-    root.innerHTML = buildHtml(paragraphs, el)
-    document.body.appendChild(root)
+    const root = openBox(el)
     markParagraphs(root, el)
     const marks = () => Array.from(root.children, (c) => (c as HTMLElement).dataset.mark ?? null)
     return { el, root, marks }
