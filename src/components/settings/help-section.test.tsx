@@ -134,7 +134,7 @@ describe("Start tour in Settings Help", () => {
 })
 
 describe("NDI notice in Settings Help", () => {
-  it("names NDI's trademark owner, opens ndi.video and shows the library notices", () => {
+  it("names NDI's trademark owner, opens ndi.video and shows the end-user terms", () => {
     act(() => root.render(<HelpSection />))
     expect(host.textContent).toContain("NDI® is a registered trademark of Vizrt NDI AB.")
 
@@ -143,9 +143,10 @@ describe("NDI notice in Settings Help", () => {
     expect(calls).toContain("open_ndi_site")
 
     const read = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "Read the notices",
+      (b) => b.textContent === "Read the terms",
     )!
     act(() => read.click())
     expect(host.querySelector("pre")?.textContent).toContain("Vizrt NDI AB. All rights reserved.")
+    expect(host.querySelector("pre")?.textContent).toContain("Don't reverse engineer")
   })
 })

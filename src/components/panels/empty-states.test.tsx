@@ -216,7 +216,7 @@ describe("narrow panel headers", () => {
     await show(<ProgramPanel />)
     const b = button("Clear slide")!
     expect(b.title).toBe("Clear slide")
-    expect(b.querySelector("span")!.className).toContain("@max-[19rem]/controls:sr-only")
+    expect(b.querySelector("span")!.className).toContain("@max-[304px]/controls:sr-only")
   })
 
   it("Transcript has only its title and More, with Sermon mode in More", async () => {

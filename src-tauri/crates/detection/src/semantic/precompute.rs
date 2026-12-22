@@ -12,7 +12,7 @@ use super::embedder::TextEmbedder;
 #[cfg(feature = "onnx")]
 use super::onnx_embedder::OnnxEmbedder;
 #[cfg(feature = "onnx")]
-use super::profile::IndexManifest;
+use super::profile::{encode_i8_vector, IndexManifest, VectorFormat};
 #[cfg(feature = "onnx")]
 use crate::error::DetectionError;
 
@@ -23,10 +23,11 @@ const BATCH: usize = 32;
 /// Embeds `(verse_id, verse_text)` pairs with the embedder's document prompt
 /// and writes three files.
 ///
-/// Both binary files use native byte order. `output_embeddings_path` gets a
-/// flat `f32` array of `dim * num_verses` values. `output_ids_path` gets one
-/// `i64` verse id per vector. `<output_embeddings_path>.json` records the
-/// profile, so the app can tell whether a query model matches.
+/// `output_embeddings_path` stores per-vector symmetric int8 records
+/// ([`VectorFormat::I8`]: a little-endian `f32` scale followed by `dim` signed
+/// `i8` values). `output_ids_path` gets one native-endian `i64` verse id per
+/// vector. `<output_embeddings_path>.json` records the profile and format so
+/// the app can check compatibility before loading.
 #[cfg(feature = "onnx")]
 pub fn precompute_embeddings(
     embedder: &OnnxEmbedder,
@@ -55,6 +56,11 @@ pub fn precompute_embeddings(
         }
     }
 
+    let mut quantized = Vec::with_capacity(total * (4 + dim));
+    for row in vectors.chunks_exact(dim) {
+        encode_i8_vector(row, &mut quantized);
+    }
+
     let create = |p: &Path| {
         std::fs::File::create(p)
             .map(std::io::BufWriter::new)
@@ -62,7 +68,7 @@ pub fn precompute_embeddings(
     };
     let mut emb_file = create(output_embeddings_path)?;
     emb_file
-        .write_all(bytemuck::cast_slice(&vectors))
+        .write_all(&quantized)
         .and_then(|()| emb_file.flush())
         .map_err(|e| DetectionError::Internal(format!("write embeddings: {e}")))?;
 
@@ -77,6 +83,7 @@ pub fn precompute_embeddings(
         profile: embedder.profile().clone(),
         dimension: dim,
         count: total,
+        format: VectorFormat::I8,
     }
     .save(output_embeddings_path)?;
 

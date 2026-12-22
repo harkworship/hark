@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   DetectionResult,
+  MediaItem,
   ReadingAdvance,
   ScheduleItem,
   Song,
@@ -9,13 +10,15 @@ import type {
   Verse,
 } from "@/types"
 import type { Slide } from "@/types/presentation"
+import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { programSourceKey, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import {
+  COOLDOWN_MS,
   handleDetections,
   handleReadingAdvance,
   handleSongDetections,
@@ -1233,6 +1236,231 @@ describe("reading mode", () => {
 
     expect(take).not.toHaveBeenCalled()
     expect(island.get().heard).toEqual([])
+  })
+})
+
+describe("Blank and automatic showing", () => {
+  const program = () => useBroadcastStore.getState()
+  const onAir = () => program().program?.reference.replace(/ \(.*\)$/, "") ?? null
+  const blank = () => program().toggleBlack()
+
+  const hymn: SongDetectionResult = {
+    hymnalSlug: "sda",
+    songId: 250,
+    number: 250,
+    title: "Amazing Grace",
+    collection: "SDA Hymnal",
+    confidence: 0.95,
+    source: "hymn-number",
+    autoQueued: true,
+    transcriptSnippet: "hymn 250",
+  }
+  const advance = (n: number): ReadingAdvance => ({
+    book_number: 43,
+    book_name: "John",
+    translation_id: 1,
+    chapter: 3,
+    verse: n,
+    verse_text: `verse ${n}`,
+    reference: `John 3:${n}`,
+    confidence: 0.9,
+  })
+
+  /** Start a verse lookup. The returned function answers it. */
+  function lookUp(n: number) {
+    const done = handleDetections([detection(n)])
+    return async () => {
+      pending.get(n)!(verse(n))
+      await done
+    }
+  }
+  const hear = (n: number) => lookUp(n)()
+
+  /** Each kind of sure hit Hark can show by itself, and its card's title. */
+  const HITS = [
+    ["verse", "John 3:17", () => hear(17)],
+    ["hymn", "Hymn 250", () => handleSongDetections([hymn])],
+    ["reading", "John 3:17", async () => handleReadingAdvance(advance(17))],
+  ] as const
+
+  const wait = (ms: number) => {
+    now += ms
+    vi.advanceTimersByTime(ms)
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    useBibleStore.setState({ activeTranslationId: 1 })
+    scheduleActions.clearCue()
+    program().clearProgram()
+    useSettingsStore.setState({ autoTake: true })
+    await hear(16)
+    expect(onAir()).toBe("John 3:16")
+    wait(COOLDOWN_MS)
+  })
+  afterEach(() => {
+    vi.clearAllTimers()
+    program().clearProgram()
+    scheduleActions.clearCue()
+  })
+
+  it.each(HITS)("offers a sure %s on the card while blank", async (_kind, title, arrive) => {
+    scheduleActions.cueVerse(verse(40), "John 3:40")
+    const { preview } = program()
+    blank()
+    await arrive()
+    wait(2 * COOLDOWN_MS)
+
+    expect(isOnAir(program())).toBe(false)
+    expect(heardTitles()).toEqual([title])
+    expect(program().preview).toBe(preview)
+    blank()
+    expect(onAir()).toBe("John 3:16")
+  })
+
+  it.each(HITS)("shows a sure %s by itself when not blank", async (_kind, _title, arrive) => {
+    await arrive()
+    expect(isOnAir(program())).toBe(true)
+    expect(onAir()).not.toBe("John 3:16")
+    expect(heardTitles()).toEqual([])
+  })
+
+  it("stays blank when a verse looked up before Blank comes back", async () => {
+    const answer = lookUp(17)
+    blank()
+    await answer()
+
+    expect(isOnAir(program())).toBe(false)
+    expect(heardTitles()).toEqual(["John 3:17"])
+    blank()
+    expect(onAir()).toBe("John 3:16")
+  })
+
+  it.each([
+    ["Blank, then restore", () => (blank(), blank()), "John 3:16"],
+    ["another verse shown by hand", () => bibleActions.showVerse(verse(40)), "John 3:40"],
+    ["Clear", () => program().clearProgram(), null],
+  ])("leaves the screen alone when a lookup is overtaken by %s", async (_what, act, shown) => {
+    const answer = lookUp(17)
+    act()
+    await answer()
+    expect(onAir()).toBe(shown)
+    expect(heardTitles()).toEqual(["John 3:17"])
+  })
+
+  it("leaves the screen alone when a hymn lookup is overtaken by Blank, then restore", async () => {
+    const done = handleSongDetections([hymn])
+    blank()
+    blank()
+    await done
+    expect(onAir()).toBe("John 3:16")
+    expect(heardTitles()).toEqual(["Hymn 250"])
+  })
+
+  it("keeps a verse heard while blank off the screen when Blank ends before its lookup", async () => {
+    blank()
+    const answer = lookUp(17)
+    blank()
+    await answer()
+    expect(onAir()).toBe("John 3:16")
+    expect(heardTitles()).toEqual(["John 3:17"])
+  })
+
+  it("does not undo Blank for a held countdown, picture or slide", async () => {
+    const slide: Slide = {
+      id: "points",
+      background: { type: "solid", color: "#000" },
+      elements: [],
+    }
+    const countdown = { endsAtEpochMs: now + 600_000, message: "", onZero: "hold" } as const
+    const picture: MediaItem = {
+      id: "m1",
+      kind: "image",
+      src: "a.png",
+      path: "/a.png",
+      name: "a",
+      fit: "cover",
+      loop: false,
+      mute: true,
+    }
+    const holds = [
+      () => program().startCountdown(countdown),
+      () => program().setProgram(null, picture),
+      () => program().setProgram(null, null, slide),
+    ]
+    for (const hold of holds) {
+      hold()
+      const { programCountdown, programMedia, programSlide } = program()
+      blank()
+      await hear(17)
+      wait(COOLDOWN_MS)
+      expect(isOnAir(program())).toBe(false)
+      blank()
+      expect(program()).toMatchObject({ programCountdown, programMedia, programSlide })
+    }
+  })
+
+  it.each(HITS)("blocks a new %s after Blank on an empty screen", async (_kind, title, arrive) => {
+    program().clearProgram()
+    blank()
+    await arrive()
+    wait(2 * COOLDOWN_MS)
+    expect(isOnAir(program())).toBe(false)
+    expect(heardTitles()).toEqual([title])
+
+    blank()
+    expect(isHeld(program())).toBe(false)
+    await hear(18)
+    expect(onAir()).toBe("John 3:18")
+  })
+
+  it("stays blank when a countdown stops behind Blank", async () => {
+    program().startCountdown({ endsAtEpochMs: now + 5000, message: "", onZero: "black" })
+    blank()
+    program().stopCountdown()
+    await hear(17)
+    expect(isOnAir(program())).toBe(false)
+    blank()
+    expect(isOnAir(program())).toBe(false)
+    await hear(18)
+    expect(onAir()).toBe("John 3:18")
+  })
+
+  it("drops a verse waiting out the cooldown when Blank is pressed on an empty screen", () => {
+    handleReadingAdvance(advance(17))
+    program().clearProgram()
+    handleReadingAdvance(advance(18))
+    blank()
+    wait(2 * COOLDOWN_MS)
+    expect(isOnAir(program())).toBe(false)
+  })
+
+  it("lets Show instead replace what Blank holds, then shows by itself again", async () => {
+    blank()
+    await hear(17)
+    now += SETTLE_MS
+    expect(island.showHeard()).toBe(true)
+    expect(onAir()).toBe("John 3:17")
+    expect(isHeld(program())).toBe(false)
+
+    // Neither the hit that waited nor the Show by hand started a cooldown.
+    await hear(18)
+    expect(onAir()).toBe("John 3:18")
+  })
+
+  it("keeps the cooldown from the last automatic take across Blank and Show instead", async () => {
+    await hear(17)
+    now += 500
+    blank()
+    await hear(18)
+    now += SETTLE_MS
+    expect(island.showHeard()).toBe(true)
+    await hear(19)
+    expect(onAir()).toBe("John 3:18")
+
+    now += COOLDOWN_MS
+    await hear(20)
+    expect(onAir()).toBe("John 3:20")
   })
 })
 

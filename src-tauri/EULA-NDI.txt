@@ -1,0 +1,44 @@
+Hark and the NDI runtime
+
+Hark is free software under the MIT License. To send its screens over NDI, Hark
+comes with the NDI runtime library from Vizrt NDI AB, which is not open source.
+The NDI runtime is shared under the NDI SDK License Agreement, and that
+agreement asks everyone who receives it to accept the terms below. By installing
+or using Hark you agree to them. They cover only the NDI runtime and the NDI
+products, not the rest of Hark.
+
+1. Don't modify the NDI SDK, the NDI runtime, NDI products or any part of them.
+
+2. Don't reverse engineer, disassemble or recompile the NDI SDK, the NDI
+   runtime, NDI products or any part of them, or any protocol they use, whether
+   sent or received over a network or used inside the computer they run on.
+   Don't try to.
+
+3. Don't get around any technical limitation in the NDI SDK, the NDI runtime,
+   NDI products or any part of them.
+
+4. Don't remove, hide or change any proprietary notice or label in or on the
+   NDI SDK, the NDI runtime, NDI products or any part of them.
+
+5. NDI and its licensors give no warranty of any kind for the NDI runtime or
+   NDI products.
+
+6. As far as the law allows, NDI and its licensors are not liable for any
+   damage, direct, indirect, incidental or consequential, that comes from using
+   Hark or the NDI runtime.
+
+7. Follow all United States export laws and regulations that apply, and don't
+   export Hark or any part of it, directly or indirectly, against United States
+   law.
+
+8. If you build your own product on Hark and it uses NDI, you must follow the
+   NDI SDK License Agreement, keep your product fully compatible with current
+   NDI, and put the terms in this file into your own end-user license.
+
+The NDI runtime is Copyright (C) Vizrt NDI AB. All rights reserved.
+NDI(R) is a registered trademark of Vizrt NDI AB.
+
+The full NDI SDK License Agreement and the notices for the libraries NDI uses
+are installed with Hark in its ndi folder, as "NDI SDK License Agreement.txt"
+and "libndi_licenses.txt". The NDI SDK license is also at
+https://ndi.link/ndisdk_license

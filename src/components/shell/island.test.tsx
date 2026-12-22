@@ -930,6 +930,17 @@ describe("Island", () => {
     expect(section.className).not.toContain("modal-open:")
   })
 
+  it("folds the open card back to the bar under a dialog, and keeps the bar's surface", () => {
+    act(() => island.notify({ tone: "error", title: "Could not start transcription" }))
+    const card = page().querySelector('[data-slot="island"] [data-open]')!
+    // The status row sits on this card, so hiding it left the row with no background.
+    expect(card.className).not.toContain("modal-open:invisible")
+    for (const c of ["modal-open:h-full", "modal-open:w-full", "modal-open:bg-ink"])
+      expect(card.className).toContain(c)
+    // Only what the card opened for goes.
+    expect(card.lastElementChild!.className).toContain("modal-open:hidden")
+  })
+
   it("shows notices in a row of an open dialog, where Tab reaches them, and reads them out once", () => {
     act(() => island.notify({ tone: "error", title: "Could not start transcription" }))
     const dialog = openDialog()

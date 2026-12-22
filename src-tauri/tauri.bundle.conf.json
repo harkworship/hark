@@ -1,11 +1,27 @@
 {
+  "build": {
+    "beforeBuildCommand": "bun scripts/check-starter.ts && bun scripts/stage-ndi-bundle.ts && bun scripts/collect-licenses.ts && bun run build"
+  },
   "bundle": {
     "resources": {
       "../data/hark-starter.db": "hark.db",
       "../models/embedding/": "models/embedding/",
       "../embeddings/verses.bin": "embeddings/verses.bin",
       "../embeddings/verses-ids.bin": "embeddings/verses-ids.bin",
-      "../embeddings/verses.bin.json": "embeddings/verses.bin.json"
+      "../embeddings/verses.bin.json": "embeddings/verses.bin.json",
+      "../sdk/ndi/bundle/": "ndi/",
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "../licenses/": "licenses/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.4",
+      "entitlements": "entitlements.plist",
+      "infoPlist": "Info.plist",
+      "frameworks": [
+        "../sdk/ndi/macos/libndi.dylib"
+      ]
     }
   }
 }

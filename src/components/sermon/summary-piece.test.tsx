@@ -110,6 +110,15 @@ describe.each([
     expect(sermon.toggle).toHaveBeenCalled()
   })
 
+  it("keeps the footer in a short card with Sermon off once words are heard", () => {
+    const footer = () => host.querySelector("[data-part=hint]")!.parentElement!
+    act(() => useSermonSummaryStore.setState({ enabled: false }))
+    expect(footer().className).toContain("[@container(height<320px)]:hidden")
+    act(() => useTranscriptStore.setState({ segments: [{ text: "grace and peace" }] as never }))
+    expect(footer().className).not.toContain("[@container(height<320px)]:hidden")
+    expect(button("Rewrite now")!.disabled).toBe(false)
+  })
+
   it("says so, with a Sign in button, instead of claiming to listen when signed out", () => {
     act(() => useCloudStore.setState({ phase: "signedOut" }))
     expect(host.textContent).toContain("needs a free Hark Cloud account")
@@ -509,7 +518,7 @@ describe.each([
     const card = host.querySelector("[data-slot=summary-piece]")!
     const body = card.querySelector("[data-part=body]")!
     const list = body.querySelector("[data-part=points]")!
-    const short = "[@container(height<20rem)]:"
+    const short = "[@container(height<320px)]:"
     expect(card.className).toContain("[container-type:size]")
     expect(card.className).toContain("overflow-hidden")
     expect(body.parentElement).toBe(card)
