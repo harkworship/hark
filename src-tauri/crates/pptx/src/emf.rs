@@ -6,16 +6,6 @@
 //! inside comment records and are ignored, since files that carry them also
 //! carry the plain EMF drawing.
 
-#![allow(
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::struct_excessive_bools,
-    clippy::cast_possible_wrap,
-    clippy::manual_midpoint,
-    clippy::chunks_exact_to_as_chunks,
-    reason = "GDI records use l/t/r/b and x/y names, and the casts are bounds-checked reads"
-)]
-
 mod bitmap;
 mod draw;
 mod emf_records;

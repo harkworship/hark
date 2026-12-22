@@ -1,16 +1,8 @@
-#![allow(
-    clippy::many_single_char_names,
-    clippy::implicit_hasher,
-    clippy::map_unwrap_or,
-    clippy::doc_markdown,
-    reason = "x/y/w/h are the guide language's own names, and callers pass a plain HashMap"
-)]
-
 //! Preset shapes and custom geometry as SVG path data.
 //!
 //! The 187 preset definitions are ECMA-376 Part 1 (Annex D)
 //! `presetShapeDefinitions.xml`, compacted by `tools/compact_presets.py` into
-//! `presets.xml`. Each one is a small program in the DrawingML shape guide
+//! `presets.xml`. Each one is a small program in the `DrawingML` shape guide
 //! language: adjust defaults, a list of formulas, then paths made of move,
 //! line, arc, Bezier and close commands. This module evaluates them for a
 //! given size and adjust values and writes SVG path data in a w by h box

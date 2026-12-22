@@ -43,8 +43,10 @@ pub(super) fn i16f(b: &[u8], o: usize) -> Option<f64> {
 pub(super) fn utf16(b: &[u8], offset: usize, chars: usize) -> Option<String> {
     let bytes = b.get(offset..offset.checked_add(chars.checked_mul(2)?)?)?;
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     Some(String::from_utf16_lossy(&units))
 }

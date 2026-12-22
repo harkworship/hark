@@ -251,7 +251,7 @@ pub(crate) fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
     let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
+    let l = f64::midpoint(max, min);
     let d = max - min;
     if d.abs() < 1e-9 {
         return (0.0, 0.0, l);
@@ -327,21 +327,21 @@ pub(crate) mod tests {
     fn lum_mod_and_off_work_in_hsl() {
         let c = res(r#"<a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr>"#);
         let r = Rgba::from_hex(&c).unwrap();
-        assert!(r.r < 0x44 as f64 && r.b < 0xC4 as f64);
+        assert!(r.r < f64::from(0x44) && r.b < f64::from(0xC4));
         let lighter = res(
             r#"<a:schemeClr val="accent1"><a:lumMod val="40000"/><a:lumOff val="60000"/></a:schemeClr>"#,
         );
         let l = Rgba::from_hex(&lighter).unwrap();
-        assert!(l.r > 0xB0 as f64 && l.b > 0xE0 as f64);
+        assert!(l.r > f64::from(0xB0) && l.b > f64::from(0xE0));
     }
 
     #[test]
     fn tint_runs_in_linear_light() {
         let c = res(r#"<a:schemeClr val="accent1"><a:tint val="40000"/></a:schemeClr>"#);
         let r = Rgba::from_hex(&c).unwrap();
-        assert!((r.r - 0xCF as f64).abs() <= 2.0, "{c}");
-        assert!((r.g - 0xD5 as f64).abs() <= 2.0, "{c}");
-        assert!((r.b - 0xEA as f64).abs() <= 2.0, "{c}");
+        assert!((r.r - f64::from(0xCF)).abs() <= 2.0, "{c}");
+        assert!((r.g - f64::from(0xD5)).abs() <= 2.0, "{c}");
+        assert!((r.b - f64::from(0xEA)).abs() <= 2.0, "{c}");
     }
 
     #[test]

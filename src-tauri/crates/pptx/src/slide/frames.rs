@@ -1,6 +1,7 @@
 //! What a `p:graphicFrame` holds: a table, a chart, an embedded object or a diagram.
 
 use crate::chart::chart_element;
+use crate::color::Rgba;
 use crate::ctx::{Obj, Walker};
 use crate::shape::Cx;
 use crate::style::Lvl;
@@ -53,7 +54,7 @@ impl Walker<'_> {
             .and_then(|c| c.attr("r:id"))
             .and_then(|id| self.rels.path(id))
             .and_then(|part| self.deck.pkg.read(part))
-            .and_then(|xml| chart_element(&xml, &|n| color.resolve(n, None).map(|c| c.hex())));
+            .and_then(|xml| chart_element(&xml, &|n| color.resolve(n, None).map(Rgba::hex)));
         let Some(mut fields) = fields else {
             self.issue(
                 "chart-kind",
@@ -88,7 +89,7 @@ impl Walker<'_> {
         self.pic_element(&placed_by(pic, xfrm_node(xf)), &inner)
     }
 
-    /// SmartArt: the drawing PowerPoint saved with it, or else its words as a list.
+    /// `SmartArt`: the drawing PowerPoint saved with it, or else its words as a list.
     fn diagram(
         &mut self,
         gf: &XmlNode,

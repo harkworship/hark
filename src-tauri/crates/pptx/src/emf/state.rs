@@ -66,6 +66,10 @@ pub(super) enum Brush {
 }
 
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a GDI font record keeps each of these as its own flag"
+)]
 pub(super) struct Font {
     pub(super) family: String,
     pub(super) height: f64,

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::similar_names,
-    reason = "colour and color both appear: the OOXML spelling and the callback's"
-)]
-
 //! Chart parts as Hark's `ChartElement` fields, from the values cached in the
 //! file. Hark draws the chart itself, so nothing here needs the embedded
 //! workbook.

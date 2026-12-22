@@ -137,7 +137,7 @@ fn pixel(line: &[u8], x: usize, bpp: u32, masks: [u32; 3], palette: &[[u8; 3]]) 
     let masked = |v: u32| masks.map(|m| scale_mask(v, m));
     match bpp {
         1 => picked((line[x / 8] >> (7 - x % 8)) & 1),
-        4 if x % 2 == 0 => picked(line[x / 2] >> 4),
+        4 if x.is_multiple_of(2) => picked(line[x / 2] >> 4),
         4 => picked(line[x / 2] & 15),
         8 => picked(line[x]),
         16 => masked(u32::from(u16::from_le_bytes([

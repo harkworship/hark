@@ -28,14 +28,18 @@ const NO_GRID: &str = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}";
 const GRID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
 const DEFAULT_STYLE: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
 
+/// The same line on all four sides and between the cells.
+fn every_side(line: &str) -> String {
+    ["left", "right", "top", "bottom", "insideH", "insideV"]
+        .map(|side| format!("<a:{side}>{line}</a:{side}>"))
+        .concat()
+}
+
 fn medium_2(id: &str, accent: &str) -> String {
     let line = |w: u32| {
         format!(r#"<a:ln w="{w}"><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:ln>"#)
     };
-    let all = ["left", "right", "top", "bottom", "insideH", "insideV"]
-        .iter()
-        .map(|s| format!("<a:{s}>{}</a:{s}>", line(12700)))
-        .collect::<String>();
+    let all = every_side(&line(12700));
     let head = |side: &str| {
         format!(
             r#"<a:tcBdr><a:{side}>{}</a:{side}></a:tcBdr><a:fill><a:solidFill><a:schemeClr val="{accent}"/></a:solidFill></a:fill>"#,
@@ -71,14 +75,7 @@ fn medium_2(id: &str, accent: &str) -> String {
 
 fn plain(id: &str, grid: bool) -> String {
     let ln = r#"<a:ln w="12700"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln>"#;
-    let bdr = if grid {
-        ["left", "right", "top", "bottom", "insideH", "insideV"]
-            .iter()
-            .map(|s| format!("<a:{s}>{ln}</a:{s}>"))
-            .collect::<String>()
-    } else {
-        String::new()
-    };
+    let bdr = if grid { every_side(ln) } else { String::new() };
     format!(
         r#"<a:tblStyle styleId="{id}"><a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"/><a:schemeClr val="tx1"/></a:tcTxStyle><a:tcStyle><a:tcBdr>{bdr}</a:tcBdr><a:fill><a:noFill/></a:fill></a:tcStyle></a:wholeTbl></a:tblStyle>"#
     )

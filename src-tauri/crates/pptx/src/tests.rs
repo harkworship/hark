@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
 use serde_json::Value;
@@ -54,30 +55,31 @@ fn slide(body: &str, attrs: &str) -> String {
     )
 }
 
-fn rels(items: &[(&str, &str, &str)]) -> Vec<u8> {
+/// A relationship's id, type and target.
+pub(crate) type Rel<'a> = (&'a str, &'a str, &'a str);
+
+fn rel(id: &str, ty: &str, target: &str) -> String {
+    format!(r#"<Relationship Id="{id}" Type="http://x/{ty}" Target="{target}"/>"#)
+}
+
+fn rels(items: &[Rel]) -> Vec<u8> {
     let mut s = String::from(r#"<Relationships xmlns="rel">"#);
     for (id, ty, target) in items {
-        s.push_str(&format!(
-            r#"<Relationship Id="{id}" Type="http://x/{ty}" Target="{target}"/>"#
-        ));
+        s += &rel(id, ty, target);
     }
     s.push_str("</Relationships>");
     s.into_bytes()
 }
 
 pub(crate) fn deck_with(
-    slides: &[(String, Vec<(&str, &str, &str)>)],
+    slides: &[(String, Vec<Rel>)],
     extra: &[(&str, Vec<u8>)],
     pres_extra: &str,
 ) -> Vec<u8> {
     let mut ids = String::new();
     let mut pres_rels = Vec::new();
     for i in 0..slides.len() {
-        ids.push_str(&format!(
-            r#"<p:sldId id="{}" r:id="rId{}"/>"#,
-            256 + i,
-            i + 1
-        ));
+        let _ = write!(ids, r#"<p:sldId id="{}" r:id="rId{}"/>"#, 256 + i, i + 1);
         pres_rels.push((
             format!("rId{}", i + 1),
             format!("slides/slide{}.xml", i + 1),
@@ -86,7 +88,7 @@ pub(crate) fn deck_with(
     let pres = format!(
         r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/>{pres_extra}</p:presentation>"#
     );
-    let pr: Vec<(&str, &str, &str)> = pres_rels
+    let pr: Vec<Rel> = pres_rels
         .iter()
         .map(|(a, b)| (a.as_str(), "slide", b.as_str()))
         .collect();
@@ -486,9 +488,7 @@ fn reader_limits_refuse_bad_files() {
         Err(ConvertError::NotPowerPoint)
     ));
 
-    let many: Vec<(String, Vec<u8>)> = (0..2_001).map(|i| (format!("f{i}.txt"), vec![0])).collect();
-    let _ = many;
-    let slides: Vec<(String, Vec<(&str, &str, &str)>)> =
+    let slides: Vec<(String, Vec<Rel>)> =
         (0..2_001).map(|_| (slide("", ""), vec![])).collect();
     assert!(matches!(
         run(&deck_with(&slides, &[], "")),

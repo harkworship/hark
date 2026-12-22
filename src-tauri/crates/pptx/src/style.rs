@@ -1,7 +1,7 @@
 //! Text styles: one level of paragraph and run properties, and the nine-level
 //! inheritance chain (text styles, master, layout, slide).
 
-use crate::color::ColorCx;
+use crate::color::{ColorCx, Rgba};
 use crate::xml::XmlNode;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,7 +133,7 @@ impl StyleEnv<'_> {
                 let color = self
                     .color
                     .resolve_fill_parent(s, None)
-                    .map_or_else(|| "#00000080".to_string(), |c| c.hex());
+                    .map_or_else(|| "#00000080".to_string(), Rgba::hex);
                 let dist = s.attr_f("dist").unwrap_or(0.0) * self.k;
                 let dir = s.attr_f("dir").unwrap_or(0.0) / 60_000.0;
                 let (sn, cs) = dir.to_radians().sin_cos();
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(l.bu_clr.as_deref(), Some("#ff0000"));
         assert_eq!(l.bu_sz, Some(0.8));
         assert_eq!(l.bu_font.as_deref(), Some("Wingdings"));
-        let none = env.ppr(&parse_xml(br#"<a:pPr><a:buNone/></a:pPr>"#).unwrap());
+        let none = env.ppr(&parse_xml(br"<a:pPr><a:buNone/></a:pPr>").unwrap());
         assert_eq!(none.bu, Some(Bu::None));
     }
 }

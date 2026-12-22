@@ -237,7 +237,7 @@ mod tests {
         assert!(s.contains(".a{fill:url(#g)}"));
         assert!(s.contains("<style>g > .c &amp; .d{fill:blue}</style>"), "{s}");
         assert!(s.contains("data:image/jpeg"));
-        assert!(s.contains(r##"filter="url(#f)""##));
+        assert!(s.contains(r#"filter="url(#f)""#));
     }
 
     #[test]

@@ -101,7 +101,7 @@ pub(crate) struct Walker<'a> {
     /// Shape id in the file to the element ids it became, for animations.
     pub spids: HashMap<String, Vec<String>>,
     pub elements: usize,
-    /// Set while walking a SmartArt drawing, so a diagram inside one is refused.
+    /// Set while walking a `SmartArt` drawing, so a diagram inside one is refused.
     pub in_diagram: bool,
 }
 

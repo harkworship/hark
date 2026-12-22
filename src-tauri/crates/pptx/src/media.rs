@@ -1,6 +1,7 @@
 //! Media: collect what slides use, re-encode it once, write it by content hash.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -60,7 +61,7 @@ impl MediaTable {
         if let Some(d) = duotone {
             key.push('~');
             for v in d.as_flattened() {
-                key += &format!("{v:02x}");
+                let _ = write!(key, "{v:02x}");
             }
         }
         let req = Req {
@@ -116,7 +117,7 @@ pub(crate) fn hash16(bytes: &[u8]) -> String {
 /// The first 8 bytes of a digest as 16 hex digits.
 pub(crate) fn hex16(d: &[u8]) -> String {
     d.iter().take(8).fold(String::new(), |mut s, b| {
-        s.push_str(&format!("{b:02x}"));
+        let _ = write!(s, "{b:02x}");
         s
     })
 }
@@ -252,8 +253,7 @@ fn dims(bytes: &[u8]) -> Option<(u32, u32)> {
 
 fn is_animated_gif(bytes: &[u8]) -> bool {
     image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
-        .map(|d| d.into_frames().take(2).count() > 1)
-        .unwrap_or(false)
+        .is_ok_and(|d| d.into_frames().take(2).count() > 1)
 }
 
 /// The name a picture keeps when its own bytes are stored. `None` for a kind Hark always converts.

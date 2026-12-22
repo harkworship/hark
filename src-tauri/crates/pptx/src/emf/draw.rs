@@ -62,7 +62,7 @@ pub(super) struct Renderer {
 /// Adds one curve per three points and says how many.
 fn put_curves(d: &mut String, dev: &[(f64, f64)]) -> usize {
     let mut count = 0;
-    for c in dev.chunks_exact(3) {
+    for c in dev.as_chunks::<3>().0 {
         let _ = write!(
             d,
             "C{} {} {} {} {} {}",
@@ -324,7 +324,7 @@ impl Renderer {
     }
 
     pub(super) fn ellipse_points(l: f64, t: f64, r: f64, b: f64) -> Vec<(f64, f64)> {
-        let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+        let (cx, cy) = (f64::midpoint(l, r), f64::midpoint(t, b));
         let (rx, ry) = ((r - l) / 2.0, (b - t) / 2.0);
         let (kx, ky) = (rx * KAPPA, ry * KAPPA);
         vec![
@@ -413,7 +413,7 @@ impl Renderer {
         end: (f64, f64),
         kind: ArcKind,
     ) {
-        let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+        let (cx, cy) = (f64::midpoint(l, r), f64::midpoint(t, b));
         let (rx, ry) = (((r - l) / 2.0).abs(), ((b - t) / 2.0).abs());
         if rx == 0.0 || ry == 0.0 {
             return;

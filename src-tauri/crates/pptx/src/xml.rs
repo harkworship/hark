@@ -105,13 +105,19 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     })
 }
 
+/// The usual prefix for a namespace. Strict OOXML uses `purl.oclc.org` URIs for the same parts.
 fn canonical_prefix(uri: &str) -> Option<&'static str> {
     Some(match uri {
-        "http://schemas.openxmlformats.org/presentationml/2006/main" => "p",
-        "http://schemas.openxmlformats.org/drawingml/2006/main" => "a",
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships" => "r",
-        "http://schemas.openxmlformats.org/drawingml/2006/chart" => "c",
-        "http://schemas.openxmlformats.org/drawingml/2006/diagram" => "dgm",
+        "http://schemas.openxmlformats.org/presentationml/2006/main"
+        | "http://purl.oclc.org/ooxml/presentationml/main" => "p",
+        "http://schemas.openxmlformats.org/drawingml/2006/main"
+        | "http://purl.oclc.org/ooxml/drawingml/main" => "a",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        | "http://purl.oclc.org/ooxml/officeDocument/relationships" => "r",
+        "http://schemas.openxmlformats.org/drawingml/2006/chart"
+        | "http://purl.oclc.org/ooxml/drawingml/chart" => "c",
+        "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+        | "http://purl.oclc.org/ooxml/drawingml/diagram" => "dgm",
         "http://schemas.microsoft.com/office/drawing/2008/diagram" => "dsp",
         "http://schemas.openxmlformats.org/markup-compatibility/2006" => "mc",
         "http://schemas.microsoft.com/office/powerpoint/2010/main" => "p14",
@@ -120,12 +126,6 @@ fn canonical_prefix(uri: &str) -> Option<&'static str> {
         "http://schemas.microsoft.com/office/drawing/2014/chartex" => "cx",
         "http://purl.org/dc/elements/1.1/" => "dc",
         "http://schemas.openxmlformats.org/package/2006/relationships" => "",
-        // Strict OOXML uses other URIs for the same parts.
-        "http://purl.oclc.org/ooxml/presentationml/main" => "p",
-        "http://purl.oclc.org/ooxml/drawingml/main" => "a",
-        "http://purl.oclc.org/ooxml/officeDocument/relationships" => "r",
-        "http://purl.oclc.org/ooxml/drawingml/chart" => "c",
-        "http://purl.oclc.org/ooxml/drawingml/diagram" => "dgm",
         _ => return None,
     })
 }

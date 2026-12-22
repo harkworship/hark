@@ -19,7 +19,7 @@ fn is_sfnt(b: &[u8]) -> bool {
 
 /// The font inside a `.fntdata` part. PowerPoint stores Embedded OpenType: a
 /// little-endian header, then the font as the last `FontDataSize` bytes,
-/// sometimes XORed with 0x50 and usually packed with MicroType Express.
+/// sometimes scrambled with 0x50 and usually packed with `MicroType` Express.
 /// Faces flagged as subsets come through too: PowerPoint often keeps every
 /// letter in them, and the deck fonts check the outlines before keeping one.
 pub(crate) fn font_from_fntdata(raw: Vec<u8>) -> Option<Vec<u8>> {
@@ -253,11 +253,23 @@ mod tests {
     #[test]
     fn declared_generic_follows_panose_then_pitch() {
         // Perpetua, Arial and Courier New as PowerPoint writes them.
-        assert_eq!(declared_generic(Some("02020502060401020303"), Some("18")), Some("serif"));
-        assert_eq!(declared_generic(Some("020B0604020202020204"), None), Some("sans-serif"));
-        assert_eq!(declared_generic(Some("02070309020205020404"), Some("49")), Some("monospace"));
+        assert_eq!(
+            declared_generic(Some("02020502060401020303"), Some("18")),
+            Some("serif")
+        );
+        assert_eq!(
+            declared_generic(Some("020B0604020202020204"), None),
+            Some("sans-serif")
+        );
+        assert_eq!(
+            declared_generic(Some("02070309020205020404"), Some("49")),
+            Some("monospace")
+        );
         // No usable PANOSE: the pitch-and-family byte decides.
-        assert_eq!(declared_generic(Some("00000000000000000000"), Some("18")), Some("serif"));
+        assert_eq!(
+            declared_generic(Some("00000000000000000000"), Some("18")),
+            Some("serif")
+        );
         assert_eq!(declared_generic(None, Some("34")), Some("sans-serif"));
         // A script face, and nothing at all.
         assert_eq!(declared_generic(Some("03000000000000000000"), None), None);
@@ -286,7 +298,10 @@ mod tests {
         assert_eq!(e[0]["fontFamily"], r#""Playfair Display Bold", sans-serif"#);
         assert_eq!(e[0]["runs"][0][0]["fontFamily"], r#""Perpetua", serif"#);
         assert_eq!(e[0]["runs"][0][1]["fontFamily"], "Odd");
-        assert_eq!(e[0]["paragraphs"][0]["bullet"]["font"], r#""Perpetua", serif"#);
+        assert_eq!(
+            e[0]["paragraphs"][0]["bullet"]["font"],
+            r#""Perpetua", serif"#
+        );
         assert_eq!(e[0]["name"], "Perpetua", "only font fields change");
         assert_eq!(e[1]["font"]["family"], r#""Perpetua", serif"#);
     }

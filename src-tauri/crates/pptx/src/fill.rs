@@ -100,8 +100,8 @@ impl Walker<'_> {
         let grad = if let Some(path) = g.child("a:path") {
             let rect = path.child("a:fillToRect");
             let side = |n: &str| rect.and_then(|r| r.attr_f(n)).unwrap_or(50_000.0);
-            let cx = (side("l") + (100_000.0 - side("r"))) / 2.0 / 1000.0;
-            let cy = (side("t") + (100_000.0 - side("b"))) / 2.0 / 1000.0;
+            let cx = f64::midpoint(side("l"), 100_000.0 - side("r")) / 1000.0;
+            let cy = f64::midpoint(side("t"), 100_000.0 - side("b")) / 1000.0;
             json!({
                 "type": "radial", "angle": 0, "stops": list,
                 "cx": n1(cx), "cy": n1(cy), "radius": 70,
@@ -332,7 +332,7 @@ mod tests {
         let l = w.find_line(&[], Some(&style));
         assert_eq!(l.width, 3.0);
         assert_eq!(l.dash, Some("dash"));
-        assert!(l.color.unwrap().r < 0x44 as f64);
+        assert!(l.color.unwrap().r < f64::from(0x44));
     }
 
     #[test]

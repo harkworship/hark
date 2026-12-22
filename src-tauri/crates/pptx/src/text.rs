@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use crate::color::color_child;
+use crate::color::{color_child, Rgba};
 use crate::ctx::{n1, num, put, Obj, UsedFont, Walker};
 use crate::style::{Bu, Lvl, Spc, StyleEnv};
 use crate::xml::XmlNode;
@@ -63,8 +63,7 @@ fn wingdings(c: &str, font: Option<&str>) -> Option<String> {
             "è" | "\u{f0e8}" => "➔",
             "þ" => "☑",
             "x" => "✗",
-            "u" => "◆",
-            "s" => "◆",
+            "u" | "s" => "◆",
             _ => "•",
         };
         return Some(m.to_string());
@@ -132,7 +131,7 @@ fn read_paragraph(w: &Walker, env: &StyleEnv, chain: &[Lvl; 9], p: &XmlNode) -> 
                         }
                     }
                 }
-                let raw = c.child("a:t").map(|t| t.text.as_str()).unwrap_or("");
+                let raw = c.child("a:t").map_or("", |t| t.text.as_str());
                 let mut text = if c.name == "a:fld" && c.attr("type") == Some("slidenum") {
                     w.slide_no.to_string()
                 } else {
@@ -623,7 +622,7 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
 /// The first colour inside a `p:style` child such as `a:fontRef`.
 pub(crate) fn style_child_color(w: &Walker, style: Option<&XmlNode>, name: &str) -> Option<String> {
     let c = color_child(style?.child(name)?)?;
-    w.color.resolve(c, None).map(|c| c.hex())
+    w.color.resolve(c, None).map(Rgba::hex)
 }
 
 #[cfg(test)]
@@ -705,7 +704,7 @@ pub(crate) mod tests {
     #[test]
     fn insets_anchor_and_columns() {
         let out = body(
-            r#"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#,
+            r"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
             &[],
             &[r#"<a:bodyPr anchor="ctr" lIns="0" rIns="0" numCol="2" spcCol="127000"/>"#],
         );
@@ -727,15 +726,15 @@ pub(crate) mod tests {
         assert_eq!(out.body["fit"], "shrink");
         assert_eq!(out.body["lineHeight"].as_f64().unwrap(), 0.96);
         let grow = body(
-            r#"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#,
+            r"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
             &[],
-            &[r#"<a:bodyPr><a:spAutoFit/></a:bodyPr>"#],
+            &[r"<a:bodyPr><a:spAutoFit/></a:bodyPr>"],
         );
         assert_eq!(grow.body["fit"], "grow");
         let plain = body(
-            r#"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#,
+            r"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
             &[],
-            &[r#"<a:bodyPr><a:normAutofit/></a:bodyPr>"#],
+            &[r"<a:bodyPr><a:normAutofit/></a:bodyPr>"],
         );
         assert_eq!(plain.body["fit"], "shrink");
     }
@@ -776,7 +775,7 @@ pub(crate) mod tests {
 
     #[test]
     fn warped_text_is_flagged() {
-        let tx = parse_xml(br#"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#).unwrap();
+        let tx = parse_xml(br"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>").unwrap();
         let bp = parse_xml(br#"<a:bodyPr><a:prstTxWarp prst="textArchUp"/></a:bodyPr>"#).unwrap();
         with_walker(|w| {
             build_body(

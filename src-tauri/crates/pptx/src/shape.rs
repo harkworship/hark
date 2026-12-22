@@ -221,8 +221,8 @@ fn line_frame(a: (f64, f64), b: (f64, f64), t: f64) -> Frame {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = dx.hypot(dy);
     Frame {
-        x: (a.0 + b.0) / 2.0 - len / 2.0,
-        y: (a.1 + b.1) / 2.0 - t / 2.0,
+        x: f64::midpoint(a.0, b.0) - len / 2.0,
+        y: f64::midpoint(a.1, b.1) - t / 2.0,
         w: len,
         h: t,
         rotation: dy.atan2(dx).to_degrees(),

@@ -31,10 +31,10 @@ fn emf(records: &[Vec<u8>]) -> Vec<u8> {
 }
 
 fn brush(index: i32, rgb: u32) -> Vec<u8> {
-    rec(39, &ints(&[index, 0, rgb as i32, 0]))
+    rec(39, &ints(&[index, 0, rgb.cast_signed(), 0]))
 }
 fn pen(index: i32, style: i32, width: i32, rgb: u32) -> Vec<u8> {
-    rec(38, &ints(&[index, style, width, 0, rgb as i32]))
+    rec(38, &ints(&[index, style, width, 0, rgb.cast_signed()]))
 }
 fn select(i: u32) -> Vec<u8> {
     rec(37, &i.to_le_bytes())
@@ -207,12 +207,13 @@ fn dibs_become_png_data_uris() {
     // two rows of two BGR pixels, each row padded to 8 bytes
     let bits = vec![255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
     let fixed = 80;
+    let size = |n: usize| i32::try_from(n).unwrap();
     let mut body = ints(&[0, 0, 10, 10, 5, 6, 0, 0, 2, 2]);
     body.extend(ints(&[
-        fixed as i32,
-        bmi.len() as i32,
-        (fixed + bmi.len()) as i32,
-        bits.len() as i32,
+        size(fixed),
+        size(bmi.len()),
+        size(fixed + bmi.len()),
+        size(bits.len()),
         0,
         0x00cc_0020,
         20,
@@ -309,7 +310,7 @@ fn arcs_pies_and_round_rects_draw() {
 // ── WMF ──
 
 fn wrec(func: u16, params: &[i16]) -> Vec<u8> {
-    let mut v = (((params.len() * 2 + 6) / 2) as u32).to_le_bytes().to_vec();
+    let mut v = ((params.len() + 3) as u32).to_le_bytes().to_vec();
     v.extend(func.to_le_bytes());
     for p in params {
         v.extend(p.to_le_bytes());

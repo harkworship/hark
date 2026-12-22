@@ -1,33 +1,9 @@
 #![allow(
-    clippy::unreadable_literal,
-    clippy::doc_markdown,
-    clippy::manual_midpoint,
-    clippy::map_unwrap_or,
-    clippy::redundant_closure_for_method_calls,
-    clippy::needless_raw_string_hashes,
-    clippy::format_collect,
-    clippy::format_push_string,
-    clippy::match_same_arms,
-    clippy::if_same_then_else,
-    clippy::manual_is_multiple_of,
-    clippy::manual_div_ceil,
-    clippy::needless_lifetimes,
-    clippy::explicit_iter_loop,
-    clippy::needless_pass_by_value,
-    clippy::cast_possible_wrap,
-    clippy::field_reassign_with_default,
-    clippy::redundant_closure,
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::too_many_lines,
     clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::type_complexity,
-    reason = "EMU to px math and the OOXML walk use lossy casts, short names and long matches by nature"
+    reason = "sizes and colours are worked out as floats and stored as whole numbers, and the maths uses the usual short names"
 )]
-
 //! Converts a PowerPoint deck into Hark's version 3 presentation JSON.
 //!
 //! Nothing here keeps the .pptx. Pictures and video go to the media folder under
