@@ -6,6 +6,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { notify } from "@/engine/notify"
 import {
   BookOpenIcon,
   MusicIcon,
@@ -272,6 +273,18 @@ function itemMeta(
     : { text: "Video" }
 }
 
+/** Add a song dragged from the library, which gives only its hymnal and id. */
+async function addDroppedSong(hymnal: string, id: number) {
+  let why = "It isn't in the library any more."
+  try {
+    const song = await invoke<Song | null>("get_song", { hymnal, id })
+    if (song) return useScheduleStore.getState().addSong(song)
+  } catch (e) {
+    why = String(e)
+  }
+  notify.error("Couldn't add that song", { id: "song-load", detail: why })
+}
+
 export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
   const canAddSummary = useCanAddSummary()
@@ -321,11 +334,7 @@ export function SchedulePanel() {
       } else if (p.kind === "song" && p.id != null) {
         // The library list only has a summary, so fetch the full song. get_song
         // needs a hymnal slug, and payloads without one default to "sda".
-        void invoke<Song | null>("get_song", { hymnal: p.hymnal ?? "sda", id: p.id })
-          .then((song) => {
-            if (song) useScheduleStore.getState().addSong(song)
-          })
-          .catch(() => {})
+        void addDroppedSong(p.hymnal ?? "sda", p.id)
       } else if (p.kind === "presentation" && p.presentationId) {
         const pres = usePresentationStore.getState().items.find((i) => i.id === p.presentationId)
         if (pres) useScheduleStore.getState().addPresentation(pres)

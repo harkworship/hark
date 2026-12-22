@@ -3,7 +3,10 @@ import { Activity, act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => new Promise(() => {})) }))
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>(() => new Promise(() => {})),
+}))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => {}),
   emit: () => Promise.resolve(),
@@ -14,6 +17,7 @@ import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import { useBibleStore, type BibleState } from "@/stores/bible-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import { startFileDropGuard } from "@/engine/file-drop"
+import { island } from "@/engine/island"
 import { SchedulePanel } from "./schedule-panel"
 
 const media: MediaItem = {
@@ -310,5 +314,49 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     const header = document.querySelector('[data-slot="schedule-panel"] button')!
     expect(dropOn(header, ["Files"]).defaultPrevented).toBe(true)
     expect(dropOn(header, ["text/plain"]).defaultPrevented).toBe(false)
+  })
+})
+
+describe("a song dropped from the library", () => {
+  let root: Root
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    document.body.innerHTML = ""
+    island.reset()
+    useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SchedulePanel />))
+  })
+
+  afterEach(() => {
+    invoke.mockImplementation(() => new Promise(() => {}))
+    act(() => root.unmount())
+  })
+
+  const dropSong = () =>
+    act(async () => {
+      const drop = new Event("drop", { bubbles: true, cancelable: true })
+      const data = JSON.stringify({ kind: "song", hymnal: "sda", id: 108 })
+      Object.assign(drop, { dataTransfer: { getData: () => data, types: ["application/json"] } })
+      document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!.dispatchEvent(drop)
+    })
+
+  it("goes on the schedule", async () => {
+    invoke.mockResolvedValue({ id: 108, number: 108, title: "Amazing Grace", sections: [] })
+    await dropSong()
+    expect(invoke).toHaveBeenLastCalledWith("get_song", { hymnal: "sda", id: 108 })
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().errors).toEqual([])
+  })
+
+  it("says so when it can't be read, or is gone", async () => {
+    for (const answer of [() => Promise.reject(new Error("db locked")), async () => null]) {
+      island.reset()
+      invoke.mockImplementation(answer)
+      await dropSong()
+      expect(useScheduleStore.getState().items).toEqual([])
+      expect(island.get().errors.map((e) => e.title)).toEqual(["Couldn't add that song"])
+    }
   })
 })
