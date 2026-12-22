@@ -1020,7 +1020,7 @@ impl SongSpotter {
                     let cued = cued
                         && !calls::far_off(&said())
                         && (!calls::LEADS.contains(&phrase)
-                            || calls::leads_service(&with_carry(before, self.carry.before())))
+                            || calls::leads_service(&with_carry(before, self.carry.before()), phrase))
                         && (phrase != "as we sing" || {
                             calls::asks_while_singing(&with_carry(before, self.carry.before()), after)
                         });

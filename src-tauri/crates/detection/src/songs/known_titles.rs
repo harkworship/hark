@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use super::calls::{asks_while_singing, far_off, room_speaks, runs_on};
+use super::calls::{asks_while_singing, far_off, leads_in, room_asked, room_speaks, runs_on};
 use super::codes::plain_title;
 
 /// A title or first line as matched, the text as installed, and whether it is a first line.
@@ -475,8 +475,11 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
             (of_songs || music && brought_in || whole).then_some(false)
         }
         // A lower-case title in a longer sentence is only a card, long, with music talk,
-        // and the last thing said.
-        Casing::Lower => (music && (alone || len >= 4 && next.is_none()) || whole).then_some(false),
+        // and the last thing said, or the end of a call: "let us begin with amazing grace".
+        Casing::Lower => {
+            let called = ends && (in_call || leads_in(lead));
+            (music && (alone || len >= 4 && next.is_none()) || whole || called).then_some(false)
+        }
     }
 }
 
@@ -488,8 +491,9 @@ fn sentence_before<'a>(text: &'a str, at: usize, before: &'a str) -> &'a str {
 
 /// Whether `sentence` ends on a call to sing: "So let's sing", "Let us all stand and sing",
 /// "We will now sing together", "Please stand as we sing the hymn", "As we pray, sing softly".
-/// "The angels sing day and night" only says "sing", and "In heaven we will sing" and "The devil
-/// is a liar, so we sing" preach. `after` is what follows the title.
+/// "The angels sing day and night" only says "sing", and "In heaven we will sing", "The devil
+/// is a liar, so we sing" and "In every trial, let us sing" preach. `after` is what follows the
+/// title.
 fn calls_to_sing(sentence: &str, after: &str) -> bool {
     const CALLS: [&[&str]; 3] = [&["let's"], &["let", "us"], &["please"]];
     const WE: [&[&str]; 5] = [&["we", "will"], &["we'll"], &["we", "shall"], &["so", "we"], &["now", "we"]];
@@ -510,7 +514,8 @@ fn calls_to_sing(sentence: &str, after: &str) -> bool {
     // "As we pray, sing softly": a clause that opens on "sing" asks for it.
     let keys = keys_of(sentence);
     if sentence.contains(',') && keys_of(sentence.rsplit(',').next().unwrap_or_default()) == ["sing"] {
-        return !keys.iter().any(|word| refuses(word));
+        let before: Vec<&str> = keys[..keys.len() - 1].iter().map(String::as_str).collect();
+        return !before.iter().any(|word| refuses(word)) && room_asked(&before);
     }
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     if keys.ends_with(&["join", "me", "in", "singing"]) {
@@ -524,7 +529,7 @@ fn calls_to_sing(sentence: &str, after: &str) -> bool {
         return asks_while_singing(&lead[..lead.len() - 2].join(" "), after);
     }
     lead.is_empty() && keys.len() > 1
-        || CALLS.iter().any(|call| lead.ends_with(call))
+        || CALLS.iter().any(|call| lead.strip_suffix(*call).is_some_and(room_asked))
         || WE.iter().any(|call| lead.strip_suffix(*call).is_some_and(room_speaks))
 }
 
