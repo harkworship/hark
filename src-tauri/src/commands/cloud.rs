@@ -19,6 +19,8 @@ use tauri::State;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use crate::state::off_main;
+
 /// How long the browser has to come back before sign-in gives up.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
 
@@ -159,10 +161,14 @@ pub fn cloud_open_portal() -> Result<(), String> {
 
 /// Whether the folder Settings holds for saved summaries is there now. A
 /// window can't tell by itself: the file plugin only reaches folders the
-/// operator picked this session.
+/// operator picked this session. A network folder that has gone away can take
+/// many seconds to say so, which must not hold the windows up.
 #[tauri::command]
-pub fn summary_folder_exists(path: String) -> bool {
-    !path.is_empty() && std::path::Path::new(&path).is_dir()
+pub async fn summary_folder_exists(path: String) -> Result<bool, String> {
+    off_main("Hark couldn't check the folder.", move || {
+        Ok(!path.is_empty() && std::path::Path::new(&path).is_dir())
+    })
+    .await
 }
 
 /// A summary file name that stays inside the folder: a `.md` name with no
@@ -212,8 +218,12 @@ fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: boo
 
 /// Open a saved summary in the program the computer uses for it.
 #[tauri::command]
-pub fn summary_open_file(path: String) -> Result<(), String> {
-    let file = std::path::Path::new(&path);
+pub async fn summary_open_file(path: String) -> Result<(), String> {
+    off_main("Hark couldn't open the file. Try again.", move || open_summary(&path)).await
+}
+
+fn open_summary(path: &str) -> Result<(), String> {
+    let file = std::path::Path::new(path);
     // Only summaries, so the window can't open a program through this.
     if !summary_extension(file) {
         return Err("Hark only opens summaries saved as .md or .txt.".into());
@@ -223,7 +233,7 @@ pub fn summary_open_file(path: String) -> Result<(), String> {
             "Hark can't find the file now. Look for it in the folder it was saved to.".into(),
         );
     }
-    open::that_detached(&path)
+    open::that_detached(path)
         .map_err(|_| "No program on this computer opened the file. Open it from its folder.".into())
 }
 

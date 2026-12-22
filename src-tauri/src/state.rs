@@ -30,6 +30,20 @@ pub async fn off_workers<T: Send + 'static, E: std::fmt::Display + Send + 'stati
         .map_err(|e| e.to_string())
 }
 
+/// Run slow file work on a blocking thread. A command that isn't `async` runs
+/// on the app's main thread, where a slow stick or a network folder that has
+/// gone away freezes every window. `stopped` is what the operator reads if the
+/// work panics.
+pub async fn off_main<T: Send + 'static>(
+    stopped: &'static str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| {
+        log::error!("[FILES] {stopped} ({e})");
+        stopped.to_string()
+    })?
+}
+
 /// What any lookup says when the library did not open.
 pub const NO_LIBRARY: &str =
     "Hark's library of Bibles and hymns didn't open. Restart Hark. If this comes back, install Hark again.";

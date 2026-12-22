@@ -9,12 +9,19 @@
 //! Imported files are copied into `<app_local_data_dir>/media/`. The frontend
 //! keeps the library metadata in `media-library.json` and builds display URLs
 //! with `convertFileSrc(path)`. These commands only manage the files on disk.
+//!
+//! A sermon video can be several gigabytes on a slow USB stick, so imports run
+//! off the main thread, one at a time, and the windows keep drawing.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+use crate::state::{lock_or_recover, off_main};
 
 const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "mkv", "m4v", "avi"];
 
@@ -82,55 +89,123 @@ fn unique_dest(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     dest
 }
 
-/// True if both paths hold the same bytes. Re-importing the same file then
-/// reuses the existing copy instead of making a duplicate.
-fn files_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
-    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
-        return Ok(false);
+/// True if both hold the same bytes to the end. Reads a little at a time, so
+/// a long video is never held in memory.
+fn same_bytes(mut a: impl BufRead, mut b: impl BufRead) -> std::io::Result<bool> {
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let n = left.len().min(right.len());
+        if n == 0 {
+            return Ok(left.len() == right.len());
+        }
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+        a.consume(n);
+        b.consume(n);
     }
-    Ok(std::fs::read(a)? == std::fs::read(b)?)
 }
 
-/// True if `path` already holds exactly `bytes`. Checks the length first so
-/// it can skip the read when the sizes differ.
+fn reader(path: &Path) -> std::io::Result<BufReader<std::fs::File>> {
+    Ok(BufReader::with_capacity(
+        64 * 1024,
+        std::fs::File::open(path)?,
+    ))
+}
+
+/// True if both paths hold the same bytes. Checks the lengths first so it can
+/// skip the read when they differ.
+fn files_identical(a: &Path, b: &Path) -> std::io::Result<bool> {
+    Ok(std::fs::metadata(a)?.len() == std::fs::metadata(b)?.len()
+        && same_bytes(reader(a)?, reader(b)?)?)
+}
+
+/// True if `path` already holds exactly `bytes`.
 fn bytes_match_file(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    if std::fs::metadata(path)?.len() != bytes.len() as u64 {
-        return Ok(false);
+    Ok(std::fs::metadata(path)?.len() == bytes.len() as u64 && same_bytes(reader(path)?, bytes)?)
+}
+
+/// Imports run one at a time, so two that overlap never pick the same name or
+/// compare against a file that is still being written.
+static IMPORTS: Mutex<()> = Mutex::new(());
+
+/// Store a file as `<stem>.<ext>`. The same file imported again does nothing:
+/// when `held` says that name already holds it, the copy there is used.
+///
+/// `write` fills a `.part` file, which gets its name only once it is whole. A
+/// full disk or a stick pulled out leaves nothing behind.
+fn store(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    held: impl FnOnce(&Path) -> std::io::Result<bool>,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    let base = base_dest(dir, stem, ext);
+    if base.exists() && held(&base).unwrap_or(false) {
+        return Ok(base);
     }
-    Ok(std::fs::read(path)? == bytes)
+    let dest = unique_dest(dir, stem, ext);
+    let part = dir.join(".import.part");
+    // One left by a crash can be read-only, like the file it came from, and
+    // would then refuse every import after it.
+    let _ = std::fs::remove_file(&part);
+    let stored = write(&part).and_then(|()| std::fs::rename(&part, &dest));
+    if stored.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    stored.map(|()| dest)
+}
+
+fn copy_in(dir: &Path, from: &str) -> std::io::Result<ImportedMediaFile> {
+    let (kind, stem, ext) = classify(from);
+    let from = Path::new(from);
+    let dest = store(
+        dir,
+        &stem,
+        &ext,
+        |held| files_identical(from, held),
+        |part| std::fs::copy(from, part).map(|_| ()),
+    )?;
+    Ok(imported(kind, &dest, stem))
+}
+
+fn write_in(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<ImportedMediaFile> {
+    let (kind, stem, ext) = classify(name);
+    let dest = store(
+        dir,
+        &stem,
+        &ext,
+        |held| bytes_match_file(held, bytes),
+        |part| std::fs::write(part, bytes),
+    )?;
+    Ok(imported(kind, &dest, stem))
+}
+
+fn imported(kind: &str, dest: &Path, name: String) -> ImportedMediaFile {
+    ImportedMediaFile {
+        kind: kind.to_string(),
+        path: dest.to_string_lossy().into_owned(),
+        name,
+    }
 }
 
 /// Copy the given files into the app's media folder and return where each
 /// one was stored and what kind it is.
 #[tauri::command]
-pub fn import_media(
+pub async fn import_media(
     app: AppHandle,
     paths: Vec<String>,
 ) -> Result<Vec<ImportedMediaFile>, String> {
     let dir = media_dir(&app)?;
-    let mut out = Vec::with_capacity(paths.len());
-
-    for p in paths {
-        let (kind, stem, ext) = classify(&p);
-        // Re-importing the same file does nothing. If the un-suffixed path
-        // already holds an identical copy, reuse it.
-        let base = base_dest(&dir, &stem, &ext);
-        let dest = if base.exists() && files_identical(Path::new(&p), &base).unwrap_or(false) {
-            base
-        } else {
-            let d = unique_dest(&dir, &stem, &ext);
-            std::fs::copy(&p, &d).map_err(|e| format!("copy {p}: {e}"))?;
-            d
-        };
-
-        out.push(ImportedMediaFile {
-            kind: kind.to_string(),
-            path: dest.to_string_lossy().into_owned(),
-            name: stem,
-        });
-    }
-
-    Ok(out)
+    off_main("The import stopped unexpectedly. Try again.", move || {
+        let _one = lock_or_recover(&IMPORTS);
+        paths
+            .iter()
+            .map(|p| copy_in(&dir, p).map_err(|e| format!("Hark couldn't copy it: {e}")))
+            .collect()
+    })
+    .await
 }
 
 /// One file dragged in from the OS. With native drag-drop turned off the
@@ -144,46 +219,42 @@ pub struct MediaUpload {
 
 /// Write dropped files, sent as base64, into the app's media folder.
 #[tauri::command]
-pub fn import_media_bytes(
+pub async fn import_media_bytes(
     app: AppHandle,
     files: Vec<MediaUpload>,
 ) -> Result<Vec<ImportedMediaFile>, String> {
     let dir = media_dir(&app)?;
-    let mut out = Vec::with_capacity(files.len());
-
-    for f in files {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|e| format!("decode {}: {e}", f.name))?;
-        let (kind, stem, ext) = classify(&f.name);
-        // Dropping the same file again does nothing, as in `import_media`.
-        let base = base_dest(&dir, &stem, &ext);
-        let dest = if base.exists() && bytes_match_file(&base, &bytes).unwrap_or(false) {
-            base
-        } else {
-            let d = unique_dest(&dir, &stem, &ext);
-            std::fs::write(&d, &bytes).map_err(|e| format!("write {}: {e}", f.name))?;
-            d
-        };
-
-        out.push(ImportedMediaFile {
-            kind: kind.to_string(),
-            path: dest.to_string_lossy().into_owned(),
-            name: stem,
-        });
-    }
-
-    Ok(out)
+    off_main("The import stopped unexpectedly. Try again.", move || {
+        let _one = lock_or_recover(&IMPORTS);
+        files
+            .iter()
+            .map(|f| {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(f.data.as_bytes())
+                    .map_err(|e| format!("Hark couldn't read it: {e}"))?;
+                write_in(&dir, &f.name, &bytes).map_err(|e| format!("Hark couldn't save it: {e}"))
+            })
+            .collect()
+    })
+    .await
 }
 
 /// Delete an imported media file. Only files inside the app's media folder
 /// are removed. Paths anywhere else are ignored.
+///
+/// This stays on the main thread. Removing a file is quick, and here it is
+/// done before an import sent after it can find the file and use it.
 #[tauri::command]
 pub fn delete_media(app: AppHandle, path: String) -> Result<(), String> {
-    let dir = media_dir(&app)?;
-    let target = PathBuf::from(&path);
-    if target.starts_with(&dir) && target.exists() {
-        std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+    delete_in(&media_dir(&app)?, Path::new(&path)).map_err(|e| e.to_string())
+}
+
+/// Imports land straight in the folder, so a path that goes deeper or back
+/// out through `..` is not one of them.
+fn delete_in(dir: &Path, target: &Path) -> std::io::Result<()> {
+    let ours = target.parent() == Some(dir) && target.file_name().is_some();
+    if ours && target.exists() {
+        std::fs::remove_file(target)?;
     }
     Ok(())
 }
@@ -208,6 +279,140 @@ mod tests {
         std::fs::write(base_dest(&dir, "clip", "mp4"), b"a").unwrap();
         assert_eq!(unique_dest(&dir, "clip", "mp4"), dir.join("clip (1).mp4"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Hands out one byte at a time, as a slow stick might.
+    struct Dribble<'a>(&'a [u8]);
+
+    impl std::io::Read for Dribble<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.len().min(buf.len()).min(1);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn bytes_compare_the_same_however_they_arrive() {
+        let slow = |b| BufReader::with_capacity(3, Dribble(b));
+        assert!(same_bytes(slow(b"a long video"), &b"a long video"[..]).unwrap());
+        assert!(!same_bytes(slow(b"a long video"), &b"a long movie"[..]).unwrap());
+        assert!(!same_bytes(slow(b"a long video"), &b"a long"[..]).unwrap());
+        assert!(!same_bytes(slow(b"a long"), &b"a long video"[..]).unwrap());
+        assert!(same_bytes(slow(b""), &b""[..]).unwrap());
+    }
+
+    #[test]
+    fn a_long_file_that_differs_at_the_end_is_not_the_same_file() {
+        let dir = temp_dir();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let mut bytes = vec![7u8; 200_000];
+        std::fs::write(&a, &bytes).unwrap();
+        std::fs::write(&b, &bytes).unwrap();
+        assert!(files_identical(&a, &b).unwrap());
+        *bytes.last_mut().unwrap() = 8;
+        std::fs::write(&b, &bytes).unwrap();
+        assert!(!files_identical(&a, &b).unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_same_file_twice_is_kept_once_and_a_new_one_gets_its_own_name() {
+        let dir = temp_dir();
+        let stick = temp_dir();
+        let clip = stick.join("clip.mp4");
+        let from = clip.to_str().unwrap();
+
+        std::fs::write(&clip, b"one").unwrap();
+        let first = copy_in(&dir, from).unwrap();
+        assert_eq!(
+            (first.kind.as_str(), first.name.as_str()),
+            ("video", "clip")
+        );
+        assert_eq!(copy_in(&dir, from).unwrap().path, first.path);
+        assert_eq!(write_in(&dir, "clip.mp4", b"one").unwrap().path, first.path);
+
+        std::fs::write(&clip, b"two").unwrap();
+        let second = copy_in(&dir, from).unwrap();
+        assert_ne!(second.path, first.path);
+        assert_eq!(std::fs::read(&second.path).unwrap(), b"two");
+        assert_eq!(names(&dir), ["clip (1).mp4", "clip.mp4"]);
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&stick).ok();
+    }
+
+    #[test]
+    fn a_copy_that_fails_part_way_leaves_nothing_behind() {
+        let dir = temp_dir();
+        let pulled_out = store(
+            &dir,
+            "clip",
+            "mp4",
+            |_| Ok(false),
+            |part| {
+                std::fs::write(part, b"half a vid")?;
+                Err(std::io::Error::other("the stick was pulled out"))
+            },
+        );
+        assert_eq!(
+            pulled_out.unwrap_err().to_string(),
+            "the stick was pulled out"
+        );
+        assert_eq!(names(&dir), [""; 0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_half_copy_left_by_a_crash_does_not_block_the_next_import() {
+        let dir = temp_dir();
+        let left = dir.join(".import.part");
+        std::fs::write(&left, b"half").unwrap();
+        let mut locked = std::fs::metadata(&left).unwrap().permissions();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&left, locked).unwrap();
+        write_in(&dir, "clip.mp4", b"whole").unwrap();
+        assert_eq!(names(&dir), ["clip.mp4"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn delete_removes_only_files_straight_inside_the_folder() {
+        let dir = temp_dir();
+        let outside = temp_dir();
+        let deeper = dir.join("deeper");
+        std::fs::create_dir_all(&deeper).unwrap();
+        let (ours, theirs, below) = (
+            dir.join("a.jpg"),
+            outside.join("b.jpg"),
+            deeper.join("c.jpg"),
+        );
+        for f in [&ours, &theirs, &below] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let round_about = dir
+            .join("..")
+            .join(outside.file_name().unwrap())
+            .join("b.jpg");
+        let up = dir.join("..");
+        for f in [&theirs, &below, &round_about, &up] {
+            delete_in(&dir, f).unwrap();
+        }
+        assert!(theirs.exists() && below.exists() && ours.exists());
+        delete_in(&dir, &ours).unwrap();
+        delete_in(&dir, &ours).unwrap(); // already gone is fine
+        assert!(!ours.exists());
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&outside).ok();
     }
 
     #[test]
