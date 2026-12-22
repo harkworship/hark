@@ -16,6 +16,19 @@ pub(crate) struct XmlNode {
 }
 
 impl XmlNode {
+    /// An element made by the converter, such as a position a shape takes from its layout.
+    pub(crate) fn new(name: &str, attrs: &[(&str, &str)], children: Vec<XmlNode>) -> XmlNode {
+        XmlNode {
+            name: name.into(),
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect(),
+            children,
+            text: String::new(),
+        }
+    }
+
     pub(crate) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()

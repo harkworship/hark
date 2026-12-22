@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::color::Rgba;
 use crate::ctx::{n1, num, put, Obj, Walker};
 use crate::fill::{LineSpec, Paint};
-use crate::geom_glue;
+use crate::geometry;
 use crate::style::Lvl;
 use crate::text::{build_body, style_child_color, BodyOut, BodySpec, PhKind};
 use crate::xform::{line_ends, place, read_xfrm, Affine, Frame, Xfrm};
@@ -141,7 +141,7 @@ impl<'a> Geo<'a> {
         let mut path = None;
         let mut drawn = true;
         if let Some(g) = self.custom() {
-            path = geom_glue::cust_geom_path(g, f.w, f.h);
+            path = geometry::cust_geom_path(g, f.w, f.h);
             drawn = path.is_some();
         } else {
             match self.preset {
@@ -154,7 +154,7 @@ impl<'a> Geo<'a> {
                 }
                 "ellipse" | "flowChartConnector" => shape = "ellipse",
                 other => {
-                    path = geom_glue::preset_path(other, &self.adjust, f.w, f.h);
+                    path = geometry::preset_path(other, &self.adjust, f.w, f.h);
                     put(o, "preset", other);
                     if !self.adjust.is_empty() {
                         put(o, "adjust", json!(self.adjust));
@@ -175,7 +175,7 @@ impl<'a> Geo<'a> {
     /// PowerPoint stretches a picture over the box a drawn outline takes up,
     /// which can be smaller than the shape's own frame.
     fn picture_box(&self, w: f64, h: f64) -> Option<Value> {
-        let b = geom_glue::cust_geom_bounds(self.custom()?, w, h)?;
+        let b = geometry::cust_geom_bounds(self.custom()?, w, h)?;
         (w > 0.0 && h > 0.0 && b[2] > b[0] && b[3] > b[1] && falls_short(b, w, h))
             .then(|| shares(b[0], b[1], b, w, h))
     }
@@ -184,7 +184,10 @@ impl<'a> Geo<'a> {
     /// them, not across the whole frame.
     fn words_box(&self, f: &Frame) -> Option<Value> {
         let (w, h) = (f.w, f.h);
-        let r = geom_glue::text_rect(self.node, self.preset, &self.adjust, w, h)?;
+        let r = match self.custom() {
+            Some(g) => geometry::cust_geom_text_rect(g, w, h),
+            None => geometry::preset_text_rect(self.preset, &self.adjust, w, h),
+        }?;
         if !(w > 0.0 && h > 0.0 && falls_short(r, w, h)) {
             return None;
         }
@@ -524,7 +527,7 @@ impl Walker<'_> {
         let straight = matches!(prst, "line" | "straightConnector1" | "lineInv") || flat.w < 0.5;
         let bent = place(&cx.m, &xf, k);
         let path = (!straight)
-            .then(|| geom_glue::preset_path(prst, &adjust_of(&chain), bent.w, bent.h))
+            .then(|| geometry::preset_path(prst, &adjust_of(&chain), bent.w, bent.h))
             .flatten();
         let mut o;
         if let Some(p) = path {

@@ -40,7 +40,6 @@ mod ctx;
 mod fill;
 mod fonts;
 pub use fonts::EmbeddedFace;
-mod geom_glue;
 mod media;
 mod pic;
 mod pkg;
@@ -180,7 +179,7 @@ fn blank_slide(index: usize, id_prefix: &str) -> Obj {
 
 fn resolve(
     v: &mut Value,
-    map: &HashMap<String, Result<media::Resolved, String>>,
+    map: &media::Stored,
     lost: &mut Vec<String>,
 ) {
     match v {

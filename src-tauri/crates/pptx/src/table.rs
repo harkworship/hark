@@ -225,10 +225,7 @@ impl Grid {
 
 /// A cell's margins and anchor, written as the body settings they stand for.
 fn cell_body_pr(tc_pr: Option<&XmlNode>) -> XmlNode {
-    let mut bp = XmlNode {
-        name: "a:bodyPr".into(),
-        ..XmlNode::default()
-    };
+    let mut bp = XmlNode::new("a:bodyPr", &[], Vec::new());
     for (key, from) in [
         ("lIns", "marL"),
         ("rIns", "marR"),

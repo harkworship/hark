@@ -230,15 +230,55 @@ fn font(root: &XmlNode, color: &dyn Fn(&XmlNode) -> Option<String>) -> Value {
     json!({ "family": family, "size": size, "color": text_colour })
 }
 
+/// What each point of a series is called along the bottom. The first series that says wins.
+fn categories(sers: &[&XmlNode]) -> Vec<String> {
+    sers.iter()
+        .find_map(|s| s.child("c:cat").and_then(cache_of))
+        .unwrap_or_default()
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect()
+}
+
+/// Where a scatter chart's points sit across. Text plots at its position, as Excel does.
+fn across(points: Vec<Option<String>>) -> Vec<Value> {
+    points
+        .into_iter()
+        .enumerate()
+        .map(|(n, p)| {
+            p.and_then(|t| t.trim().parse::<f64>().ok())
+                .map_or_else(|| json!(n + 1), |v| json!(v))
+        })
+        .collect()
+}
+
+/// Whether the values are written on the chart. `None` when the node doesn't say.
+fn shows_values(node: &XmlNode) -> Option<bool> {
+    flag(node.child("c:dLbls")?, "c:showVal")
+}
+
+fn title(chart: &XmlNode) -> Option<String> {
+    let deleted = chart
+        .child("c:autoTitleDeleted")
+        .and_then(|d| d.attr("val"))
+        .is_some_and(|v| v == "1" || v == "true");
+    if deleted {
+        return None;
+    }
+    let mut text = String::new();
+    collect_text(chart.child("c:title")?, &mut text);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// The `ChartElement` fields other than its frame, or `None` when the part
 /// isn't a chart Hark can read. `color` resolves a colour element such as
 /// `a:schemeClr` to a CSS colour. A chart kind Hark has no exact match for
 /// carries `"flag": "chart-kind"`.
-#[allow(private_interfaces)]
-pub fn chart_element(
+pub(crate) fn chart_element(
     chart_xml: &[u8],
     color: &dyn Fn(&XmlNode) -> Option<String>,
-) -> Option<Value> {
+) -> Option<Map<String, Value>> {
     let root = parse_xml(chart_xml).ok()?;
     let chart = root.child("c:chart")?;
     let plot = chart.child("c:plotArea")?;
@@ -250,65 +290,32 @@ pub fn chart_element(
     let first = *types.first()?;
     let kind = kind_of(first)?;
     let combo = types.len() > 1;
+    let scatter = kind.name == "scatter";
 
     let stacked = match first.child("c:grouping").and_then(|g| g.attr("val")) {
         Some("stacked") => "stacked",
         Some("percentStacked") => "percent",
         _ => "none",
     };
-
-    let scatter = kind.name == "scatter";
     let sers: Vec<&XmlNode> = first.children_named("c:ser").collect();
-    let chart_labels = first
-        .child("c:dLbls")
-        .and_then(|d| flag(d, "c:showVal"))
-        .unwrap_or(false);
-
-    let categories: Vec<String> = if scatter {
-        Vec::new()
-    } else {
-        sers.iter()
-            .find_map(|s| s.child("c:cat").and_then(cache_of))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Option::unwrap_or_default)
-            .collect()
-    };
-
+    let labels = shows_values(first).unwrap_or(false);
     let series: Vec<Value> = sers
         .iter()
         .enumerate()
         .map(|(i, ser)| {
-            let value_node = if scatter {
-                ser.child("c:yVal")
-            } else {
-                ser.child("c:val")
-            };
-            let values = value_node.and_then(cache_of).map_or_else(Vec::new, numbers);
-            let labels = ser
-                .child("c:dLbls")
-                .and_then(|d| flag(d, "c:showVal"))
-                .unwrap_or(chart_labels);
+            let points = |name: &str| ser.child(name).and_then(cache_of);
+            let values = points(if scatter { "c:yVal" } else { "c:val" });
             let mut s = Map::new();
             s.insert("name".into(), json!(series_name(ser, i)));
-            s.insert("values".into(), Value::Array(values));
+            s.insert(
+                "values".into(),
+                json!(values.map_or_else(Vec::new, numbers)),
+            );
             s.insert("color".into(), json!(series_colour(ser, i, color)));
-            if scatter {
-                let xs = ser.child("c:xVal").and_then(cache_of).map(|pts| {
-                    pts.into_iter()
-                        .enumerate()
-                        .map(|(n, p)| {
-                            // Text x values plot at their position, as Excel does.
-                            p.and_then(|t| t.trim().parse::<f64>().ok())
-                                .map_or_else(|| json!(n + 1), |v| json!(v))
-                        })
-                        .collect::<Vec<_>>()
-                });
-                if let Some(xs) = xs {
-                    s.insert("x".into(), Value::Array(xs));
-                }
+            if let Some(xs) = points("c:xVal").filter(|_| scatter) {
+                s.insert("x".into(), json!(across(xs)));
             }
-            if labels {
+            if shows_values(ser).unwrap_or(labels) {
                 s.insert("labels".into(), json!(true));
             }
             Value::Object(s)
@@ -319,22 +326,17 @@ pub fn chart_element(
     out.insert("type".into(), json!("chart"));
     out.insert("kind".into(), json!(kind.name));
     out.insert("stacked".into(), json!(stacked));
-    out.insert("categories".into(), json!(categories));
+    out.insert(
+        "categories".into(),
+        json!(if scatter {
+            Vec::new()
+        } else {
+            categories(&sers)
+        }),
+    );
     out.insert("series".into(), Value::Array(series));
-
-    let deleted = chart
-        .child("c:autoTitleDeleted")
-        .and_then(|d| d.attr("val"))
-        .is_some_and(|v| v == "1" || v == "true");
-    if !deleted {
-        if let Some(t) = chart.child("c:title") {
-            let mut text = String::new();
-            collect_text(t, &mut text);
-            let text = text.trim();
-            if !text.is_empty() {
-                out.insert("title".into(), json!(text));
-            }
-        }
+    if let Some(title) = title(chart) {
+        out.insert("title".into(), json!(title));
     }
     out.insert("legend".into(), json!(legend(chart)));
     if !matches!(kind.name, "pie" | "doughnut") {
@@ -346,7 +348,7 @@ pub fn chart_element(
     if combo || kind.approximate {
         out.insert("flag".into(), json!("chart-kind"));
     }
-    Some(Value::Object(out))
+    Some(out)
 }
 
 #[cfg(test)]
@@ -365,7 +367,7 @@ mod tests {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>{extra}<c:plotArea>{plot}</c:plotArea></c:chart></c:chartSpace>"#
         );
-        chart_element(xml.as_bytes(), &colour).expect("a chart")
+        Value::Object(chart_element(xml.as_bytes(), &colour).expect("a chart"))
     }
 
     const CATS: &str = r#"<c:cat><c:strRef><c:strCache><c:ptCount val="3"/>
