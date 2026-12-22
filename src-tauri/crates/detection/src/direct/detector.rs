@@ -259,6 +259,8 @@ const STAND_TALK: &[&str] = &["stand", "standing"];
 
 /// How far past the last verse a bare "verse N" can jump and still queue.
 const MAX_STEP: i32 = 5;
+/// Verses in Psalm 119. A range that ends past this is a misheard number.
+const LONGEST_CHAPTER: i32 = 176;
 
 /// "This verse" or "my favourite verse" talks about a verse, so it doesn't
 /// wait for a number.
@@ -2008,7 +2010,11 @@ impl DirectDetector {
                 if !(1..=limit).contains(&first) {
                     return false;
                 }
-                let end = end.filter(|end| (first..=limit).contains(end));
+                // "Psalm 23 verses 1 to 10" asks for the rest of the psalm.
+                let end = end
+                    .filter(|&end| end <= LONGEST_CHAPTER)
+                    .map(|end| end.min(limit))
+                    .filter(|&end| end >= first);
                 let verse = reference(book, chapter, first, end);
                 let repeated = self.anchor.is_some_and(|anchor| {
                     anchor.phase == Phase::Confirmed(chapter)
@@ -2626,6 +2632,13 @@ fn reading_order(before: &str) -> bool {
     if ends_on_phrase(before, CITING) {
         return false;
     }
+    // "Open your Bibles to the book of James, chapter one" orders James as "to James" does.
+    let low = before.to_ascii_lowercase();
+    let before = ["the book of", "the letter of", "the epistle of", "the gospel of"]
+        .into_iter()
+        .find(|named| ends_on_phrase(&low, &[named]))
+        .and_then(|named| before.get(..low.rfind(named)?))
+        .unwrap_or(before);
     let tokens = parser::tokenize(before);
     let last = tokens.iter().rev().find(|token| !matches!(token.kind, Kind::Comma | Kind::Stop));
     // "Our call to worship is Psalm 15" and "The gospel reading is Luke 15" name the reading.
@@ -6863,5 +6876,49 @@ mod tests {
         ] {
             assert!(heard(&[said]).iter().all(Vec::is_empty), "{said}: {:?}", heard(&[said]));
         }
+    }
+
+    #[test]
+    fn a_book_named_in_full_is_ordered_as_its_name_is() {
+        for said in [
+            "Open your Bibles to the book of James, chapter one.",
+            "Turn with me to the book of James, chapter one.",
+            "Please turn to the Gospel of John, chapter three.",
+        ] {
+            assert!(best(&[said]) >= 0.8, "{said}: {:?}", heard(&[said]));
+        }
+        for said in [
+            "The book of James, chapter one, is about faith.",
+            "In the book of James, chapter one, we see patience.",
+            "Last week we turned to the book of James, chapter one.",
+        ] {
+            assert!(only_cards(&[said]), "{said}: {:?}", heard(&[said]));
+        }
+    }
+
+    #[test]
+    fn a_range_past_the_end_of_the_chapter_stops_there() {
+        for (said, want) in [
+            ("Read Psalm 23 verses 1 to 10.", "Psalms 23:1-6"),
+            ("Psalm 23 verse 4 to 60.", "Psalms 23:4-6"),
+            // No chapter has 300 verses, so that number was misheard.
+            ("John 3 verse 16 to 300.", "John 3:16"),
+        ] {
+            assert_eq!(spans(&[said]).concat(), [(want.to_string(), 1.0)], "{said}");
+        }
+    }
+
+    #[test]
+    fn a_date_after_a_list_puts_all_of_it_off() {
+        for said in [
+            "We will be reading John 3:16 and Romans 8:28 next Sunday.",
+            "Read John 3:16 and Romans 8:28 tomorrow.",
+            "John 3:16 and Romans 8:28 on Sunday.",
+            "John 3 16 is probably the most famous verse in America.",
+        ] {
+            assert!(only_cards(&[said]), "{said}: {:?}", heard(&[said]));
+        }
+        assert_eq!(queued(&["Turn to John 3:16 and Romans 8:28."]), [["John 3:16", "Romans 8:28"]]);
+        assert_eq!(queued(&["Turn to John 3:16 and Romans 8:28 later."]), [["John 3:16"]]);
     }
 }
