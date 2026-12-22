@@ -72,7 +72,7 @@ pub enum ConvertError {
     #[error("This deck has no slides.")]
     NoSlides,
     #[error("Hark couldn't save this deck's pictures: {0}")]
-    Storage(String),
+    Storage(#[source] std::io::Error),
 }
 
 pub struct ConvertOptions<'a> {

@@ -212,7 +212,8 @@ fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: boo
     if !overwrite && path.exists() {
         path = dir.join(alt);
     }
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text)
+        .map_err(|e| format!("Hark couldn't save it: {}", hark_decks::disk_reason(&e)))?;
     Ok(path.to_string_lossy().into_owned())
 }
 

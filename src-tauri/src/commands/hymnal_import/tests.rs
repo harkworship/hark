@@ -175,6 +175,16 @@ fn build_zip(entries: &[(&str, &str)]) -> Vec<u8> {
 }
 
 #[test]
+fn a_zip_that_cannot_be_opened_is_said_in_plain_words() {
+    let whole = build_zip(&[("one.xml", "<song/>")]);
+    let cut = &whole[..whole.len() / 2];
+    assert_eq!(
+        parse_openlyrics_zip(cut, &mut Vec::new(), &mut Vec::new()).unwrap_err(),
+        "That isn't a zip file Hark can open. Download it again, or pick another."
+    );
+}
+
+#[test]
 fn archive_zip_two_good_one_bad() {
     let good_b = ol_song("Bravo", Some(2));
     let good_a = ol_song("Alpha", Some(1));
