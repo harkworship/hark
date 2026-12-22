@@ -1653,6 +1653,12 @@ export function liveStepTarget(slides: readonly ScheduleSlide[], delta: number):
   )
 }
 
+/** Empty Preview and drop the cue behind it, so nothing can take or re-cue it. */
+function clearCue(): void {
+  useScheduleStore.getState().setCued(null, 0)
+  useBroadcastStore.getState().setPreview(null)
+}
+
 /**
  * After a Take, Preview moves on: to the first part of the next schedule item
  * that has one, when the item taken is in the schedule. Otherwise Preview
@@ -1663,7 +1669,7 @@ function cueAfterTake(taken: ScheduleItem | null): void {
   const at = rowOf(s.items, taken)
   const next = at >= 0 ? neighborWithSlides(s.items, at, 1) : null
   if (!next) {
-    scheduleActions.clearCue()
+    clearCue()
     return
   }
   s.setActiveItem(next.item.id)
@@ -1862,11 +1868,7 @@ export const scheduleActions = {
     if (prev) scheduleActions.selectItem(prev.id)
   },
 
-  /** Empty Preview and drop the cue behind it, so nothing can take or re-cue it. */
-  clearCue: () => {
-    useScheduleStore.getState().setCued(null, 0)
-    useBroadcastStore.getState().setPreview(null)
-  },
+  clearCue,
 
   /**
    * Send the cued item to the live program. It becomes the live item, and
