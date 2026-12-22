@@ -1025,7 +1025,8 @@ impl SongSpotter {
                             }) && explained_gap(&tokens[..at], false),
                         };
                         let bare = matches!(tail[0].kind, Kind::Number(_));
-                        let card = bare && (number < 10 || second);
+                        // "Song number 5" may be the fifth on the list.
+                        let card = tail[0].is_word("song") || bare && (number < 10 || second);
                         if !numbers.contains(&number) && !joined.contains(&number) {
                             if card { &mut joined } else { &mut numbers }.push(number);
                         }
@@ -4543,6 +4544,11 @@ fn hymn_word(
             .and_then(|end| hymn_value(&tail[end..], retracts(&tail[end..], number)?))
             .map_or(number, |(other, _)| other);
         let end = end.unwrap_or(0);
+        // "Hymn 45 verse 3 says it so well" quotes the hymn. A card keeps it one press away.
+        if !called && quotes_a_verse(&tail[end..]) {
+            joined.push(number);
+            return;
+        }
         // "hymn 120, let me check, hymn 121": the first was only a thought.
         if !homophone && !numbers.is_empty() && !numbers.contains(&number) && unconnected(before) {
             numbers.clear();
@@ -4558,11 +4564,14 @@ fn hymn_word(
             later.retain(|&other| other != sum - number);
             joined.extend(later);
         }
-    } else if let Some(number) = number_before_hymn_books(before, tail, book)
-        .or_else(|| (!homophone).then(|| number_after_frame(tail, text, called)).flatten())
+    } else if let Some((number, page)) = number_before_hymn_books(before, tail, book)
+        .or_else(|| Some((number_after_frame(tail, text, called).filter(|_| !homophone)?, false)))
     {
-        if !numbers.contains(&number) {
-            numbers.push(number);
+        // "Hymn 12 on page 250 in your hymnals" already has its number.
+        let known = page && !(numbers.is_empty() && joined.is_empty());
+        let found = if page { joined } else { numbers };
+        if !known && !found.contains(&number) {
+            found.push(number);
         }
     } else if let Some((number, _)) = hymn_number_from(tail, text, 0).filter(|&(_, end)| {
         // "Hymn 72, hold on." is put off: a card, where a take-back shows nothing.
@@ -4580,6 +4589,16 @@ fn hymn_word(
         *hold = Some(hymn_hold(before, hold.as_ref()));
         carry.clear();
     }
+}
+
+/// Whether the words after a hymn number tell what one of its verses says: "verse 3 says".
+fn quotes_a_verse(after: &[Token<'_>]) -> bool {
+    let after = &after[after.iter().take_while(|token| token.kind == Kind::Comma).count()..];
+    after.first().is_some_and(|token| token.is_any(&["verse", "stanza"]))
+        && after.get(1).is_some_and(Token::is_number)
+        && after.get(2).is_some_and(|token| {
+            token.is_any(&["says", "said", "tells", "talks", "speaks", "reminds", "is", "was", "has"])
+        })
 }
 
 /// Where "not 72," ends at the start of `tail`, when it takes back the hymn `number`.
@@ -4621,8 +4640,9 @@ fn talks_about(before: &str, called: bool) -> bool {
 /// "Number 12 in your hymn books" or "turn to 530 in the Ga hymnal": the number comes
 /// first and the hymn word after it. `tail` holds at most "books", or the end of the clause
 /// when the hymn word is itself a book (`book`), as in "in your hymnals." A name of up to
-/// two words may stand before the hymn word.
-fn number_before_hymn_books(before: &str, tail: &[Token], book: bool) -> Option<i32> {
+/// two words may stand before the hymn word. The flag says the number was a page's, which is
+/// rarely the hymn's own number, so it can only be a card.
+fn number_before_hymn_books(before: &str, tail: &[Token], book: bool) -> Option<(i32, bool)> {
     let ends = match tail.first() {
         None => book,
         Some(token) if token.is_any(&["book", "books"]) => true,
@@ -4646,7 +4666,7 @@ fn number_before_hymn_books(before: &str, tail: &[Token], book: bool) -> Option<
     (name
         && is_any(within, &["in", "from"])
         && (is_any(lead, &["number", "no", "page", "hymn", "song"]) || turned))
-        .then_some(number)
+        .then(|| (number, is_any(lead, &["page"])))
 }
 
 /// Words that make "hymn ... is 12" talk about something other than which hymn it is:
@@ -4737,13 +4757,17 @@ fn hymn_hold(before: &str, hold: Option<&PendingKind>) -> PendingKind {
     PendingKind::Number { allow_title }
 }
 
-/// A number straight after a call to sing, as in "let us sing number 245".
+/// A number straight after a call to sing, as in "let us sing number 245" or "let us sing
+/// song number 245".
 /// A bare one must stand alone, so "let's sing 2 songs" and "let's sing
 /// 10,000 Reasons" aren't hymns.
 fn number_after_singing(tail: &[Token], text: &str) -> Option<i32> {
     match tail.first()?.kind {
         Kind::Word(_) if tail[0].is_any(&["number", "no"]) => {
             number_after_cue(tail, text, false, true)
+        }
+        Kind::Word(_) if tail[0].is_word("song") && tail.get(1)?.is_any(&["number", "no"]) => {
+            number_after_cue(&tail[1..], text, false, true)
         }
         Kind::Number(_)
             if !text[tail[0].start..].split_whitespace().next().is_some_and(is_grouped_number) =>
@@ -7070,6 +7094,40 @@ mod tests {
         assert_eq!(spotted("hymn 60 || then 63"), ["hymn 60", "card hymn 63"]);
         // A number alone in the next fragment has no cue, so it names nothing.
         assert_eq!(spotted("hymn 60 || 63"), ["hymn 60"]);
+    }
+
+    #[test]
+    fn a_number_that_may_not_be_the_hymns_own_is_only_a_card() {
+        for (said, want) in [
+            ("Turn to page 250 in your hymnals.", "card hymn 250"),
+            ("It is on page 250 in your hymn books.", "card hymn 250"),
+            ("Let us sing song number 5.", "card hymn 5"),
+            ("We will sing song number 145 now.", "card hymn 145"),
+            // The verse is quoted, not called.
+            ("Hymn 45 verse 3 says it so well.", "card hymn 45"),
+            ("Hymn 45, verse 3 is my favourite.", "card hymn 45"),
+            ("Turn to number 250 in your hymnals.", "hymn 250"),
+            ("Hymn 12 on page 250 in your hymnals.", "hymn 12"),
+            ("Let us sing number 145.", "hymn 145"),
+            ("Let us sing hymn 45, verse 3 is the last.", "hymn 45"),
+            ("Hymn 45 verse 3.", "hymn 45"),
+        ] {
+            assert_eq!(spotted(said), [want], "{said}");
+        }
+        for said in ["We will not sing song number 145.", "The choir sang song number 5."] {
+            assert!(spotted(said).is_empty(), "{said}: {:?}", spotted(said));
+        }
+    }
+
+    #[test]
+    fn hymns_listed_for_another_day_are_only_cards() {
+        for said in [
+            "We will be singing hymn 300 and hymn 301 next Sunday.",
+            "Hymn 300 and hymn 301 tomorrow.",
+        ] {
+            assert_eq!(spotted(said), ["card hymn 300", "card hymn 301"], "{said}");
+        }
+        assert_eq!(spotted("Let us sing hymn 300 and hymn 301."), ["hymn 300", "hymn 301"]);
     }
 
     #[test]

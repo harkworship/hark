@@ -31,7 +31,7 @@ enum Form {
 /// Words that can follow a code that is a call: "N 4 with me", "NG 18 please".
 /// "N 3 part harmony", "n 40 days" and "Seat N 12 is free" are not calls.
 const CODE_TAIL: &[&str] = &[
-    "please", "everyone", "together", "and", "in", "from", "on", "the", "our", "your", "let's",
+    "please", "everyone", "everybody", "together", "and", "in", "from", "on", "the", "our", "your", "let's",
     "let’s", "let", "we", "church", "brethren", "all", "instead", "with", "this", "today", "now",
     "sorry", "for", "again",
 ];
@@ -301,6 +301,7 @@ mod tests {
             ("Now we sing N 23.", "N23 sure"),
             ("Kindly turn to N9 in your hymnals.", "N9 sure"),
             ("Everyone sing NG 4.", "NG4 sure"),
+            ("Sing NG3 everybody.", "NG3 sure"),
             ("We sing n g eleven together.", "NG11 sure"),
             ("Open Nkekaho no. 17.", "N17 sure"),
             ("Nkɛkaho fifty, please.", "N50 sure"),
