@@ -2,7 +2,9 @@
 //! sermon only says the words: "Let us end with Amazing Grace" against "Let me end with God is
 //! love", "Please stand as we sing" against "Our hearts are lifted as we sing".
 
-use super::{names_order, SINGERS, SINGER_TITLES, TITLE_TRAILING_FILLER};
+use super::cueless::names_order;
+use super::cues::{SINGERS, SINGER_TITLES};
+use super::titles::TITLE_TRAILING_FILLER;
 use crate::direct::parser::{among, lowered, parse_spoken_number};
 
 /// The words of `text` in lower case, with straight apostrophes.
@@ -258,7 +260,7 @@ pub(super) fn runs_on(rest: &str) -> bool {
         && (among(first, FOLLOWS)
             || among(first, TITLE_TRAILING_FILLER)
             || first.ends_with("ly") && first != "daily"
-            || words.iter().take(6).any(|word| super::song_part(word))
+            || words.iter().take(6).any(|word| super::titles::song_part(word))
             || match first {
                 // "Until Jesus comes" is far off. What is left waits on the room.
                 "when" | "till" | "until" => true,

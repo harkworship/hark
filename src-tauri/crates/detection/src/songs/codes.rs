@@ -3,7 +3,9 @@
 
 use std::ops::Range;
 
-use super::{refuses, FILLER, SUNG};
+use super::hymn_word::SUNG;
+use super::take_backs::refuses;
+use super::words::FILLER;
 use crate::direct::parser::{
     among, clause, consume_number_at, lowered, negated, tokenize, Kind, Token, CORRECTION_WORDS,
 };

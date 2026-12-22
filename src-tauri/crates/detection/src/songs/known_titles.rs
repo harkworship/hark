@@ -601,7 +601,7 @@ fn singer_sings(sentence: &str) -> bool {
     }
     match &keys[..trim(keys, BETWEEN)] {
         [.., title, _] if among(title, TITLES) => true,
-        [.., who] => among(who, super::SINGERS) || among(who, PLAYERS),
+        [.., who] => among(who, super::cues::SINGERS) || among(who, PLAYERS),
         [] => false,
     }
 }
@@ -617,12 +617,12 @@ fn names_singer(sentence: &str) -> bool {
         }
         keys = rest;
     }
-    (1..=2).contains(&keys.len()) && keys.last().is_some_and(|who| among(who, super::SINGERS))
+    (1..=2).contains(&keys.len()) && keys.last().is_some_and(|who| among(who, super::cues::SINGERS))
 }
 
 /// What a preacher calls out on its own, a song title or not, as the cue path reads it.
 fn exclaimed(keys: &[String]) -> bool {
-    among(&keys.join(" "), super::EXCLAIMED)
+    among(&keys.join(" "), super::cueless::EXCLAIMED)
 }
 
 #[cfg(test)]

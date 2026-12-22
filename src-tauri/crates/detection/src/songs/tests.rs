@@ -1,3 +1,8 @@
+use std::time::Duration;
+
+use super::take_backs::hedge_texts;
+use super::titles::title_query;
+use super::words::SNIPPET_MAX_CHARS;
 use super::*;
 
 /// Spots one fragment with a fresh spotter.
