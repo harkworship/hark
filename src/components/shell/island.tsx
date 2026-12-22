@@ -522,7 +522,8 @@ function AirPill() {
   // The feed draws verses and song words only.
   const feedRuns = useNdiFeeds((s) => s.audience.on || s.audience.unknown)
   const feedOn = useBroadcastStore(feedCarries) && feedRuns
-  const what = label ?? liveTitle
+  const hasSlide = useBroadcastStore((s) => !!(s.programSlide ?? s.preBlackSlide))
+  const what = label ?? (hasSlide ? liveTitle : null)
   const onAirSlide = useBroadcastStore((s) => (isOnAir(s) ? (s.programSlide?.id ?? null) : null))
   const stale = useSummaryDeck((s) => s.stale)
   const summary = onAirSlide ? summaryPillFor(onAirSlide, stale) : null

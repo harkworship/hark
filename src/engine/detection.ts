@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/hooks/use-bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { currentProgramRevision, isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { programShows, scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -99,10 +99,13 @@ const handsOff = () => useSettingsStore.getState().autoTake && !practicing()
 /**
  * Hands-off mode takes a sure hit live on its own, but no sooner than the
  * cooldown after the last one, so the screen does not flicker. A hit inside
- * the cooldown waits on the heard card instead.
+ * the cooldown waits on the heard card instead. So does one heard while Blank
+ * holds the screen, or whose lookup began at a screen revision (`rev`) that has
+ * since moved: the operator's last word on the screen stands.
  */
-function autoTakes(sure: boolean): boolean {
+function autoTakes(sure: boolean, rev: number): boolean {
   if (!handsOff() || !sure || Date.now() - lastAutoTake < COOLDOWN_MS) return false
+  if (isHeld(useBroadcastStore.getState()) || rev !== currentProgramRevision()) return false
   lastAutoTake = Date.now()
   return true
 }
@@ -177,6 +180,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (practicing()) return
   const batch = detections.some(isStageable) ? ++heard : heard
   const session = transcription.session()
+  const rev = currentProgramRevision()
   const looked = await Promise.all(
     detections.map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
   )
@@ -189,7 +193,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   if (direct) {
     const { d, verse } = direct
     const sure = isSure(d.auto_queued, d.confidence)
-    if (newest && autoTakes(sure)) {
+    if (newest && autoTakes(sure, rev)) {
       bibleActions.showVerse(verse)
     } else {
       offerVerse(verse, d.verse_ref, batch, isMaybe(d.confidence))
@@ -266,6 +270,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   if (detections.length === 0 || practicing()) return
   const batch = ++heard
   const session = transcription.session()
+  const rev = currentProgramRevision()
 
   // The backend builds the array, but sort defensively so the top hit is the
   // highest-confidence one and stages into Preview.
@@ -289,7 +294,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
-    if (newest && autoTakes(sure)) {
+    if (newest && autoTakes(sure, rev)) {
       scheduleActions.showSong(topSong, 0)
     } else if (!songOnAir(top)) {
       island.hear({
@@ -341,6 +346,7 @@ function holdTake(ms: number, take: () => void): void {
   }, ms)
   const offBroadcast = useBroadcastStore.subscribe((s, p) => {
     if (
+      s.programRev !== p.programRev ||
       s.program !== p.program ||
       s.programMedia !== p.programMedia ||
       s.programSlide !== p.programSlide ||
@@ -365,15 +371,15 @@ function holdTake(ms: number, take: () => void): void {
 }
 
 /**
- * Reading mode moved to the next verse. Without hands-off mode it goes to the
- * heard card like any other hit, so it never replaces what the operator cued
- * in Preview. Hands-off mode follows it in the Bible panel and takes it live
- * under the same cooldown as any other hit, so a quick run of verses does not
- * flicker the screen. A verse read inside the cooldown goes live when it ends,
- * unless something newer was heard, anything was cued into Preview or Live was
- * touched by hand in the meantime, or listening stopped. The text is from the
- * chapter reading mode loaded, so it keeps that chapter's translation even
- * after the picker moves on.
+ * Reading mode moved to the next verse. Without hands-off mode, or while Blank
+ * holds the screen, it goes to the heard card like any other hit, so it never
+ * replaces what the operator cued in Preview. Hands-off mode follows it in the
+ * Bible panel and takes it live under the same cooldown as any other hit, so a
+ * quick run of verses does not flicker the screen. A verse read inside the
+ * cooldown goes live when it ends, unless something newer was heard, anything
+ * was cued into Preview or Live was touched by hand in the meantime, or
+ * listening stopped. The text is from the chapter reading mode loaded, so it
+ * keeps that chapter's translation even after the picker moves on.
  */
 export function handleReadingAdvance(advance: ReadingAdvance): void {
   if (advance.book_number <= 0 || transcription.testOnly() || practicing()) return
@@ -389,11 +395,11 @@ export function handleReadingAdvance(advance: ReadingAdvance): void {
     verse: advance.verse,
     text: advance.verse_text,
   }
-  if (!handsOff()) {
+  if (!handsOff() || isHeld(useBroadcastStore.getState())) {
     offerVerse(verse, `${advance.book_name} ${advance.chapter}:${advance.verse}`, seq, false)
     return
   }
-  if (autoTakes(true)) {
+  if (autoTakes(true, currentProgramRevision())) {
     bibleActions.showVerse(verse)
     return
   }

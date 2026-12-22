@@ -53,6 +53,8 @@ interface BroadcastState {
   programSlide: Slide | null
   /** A live pre-service countdown. Never shown together with a verse, media or slide. */
   programCountdown: CountdownState | null
+  /** Keep Blank active even without a frame to restore, including after a timer ends. */
+  holdAutomatic: boolean
   /** Holds the program while the screen is blacked, so `B` can restore it. */
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
@@ -349,14 +351,15 @@ function emitDraftToBroadcast(state: BroadcastState): void {
   }
 }
 
-/** True while the screens are blank with something held for `B` to bring back. */
+/** Blank can hold a frame, automatic showing, or both. */
 export function isHeld(
   s: Pick<
     BroadcastState,
-    "preBlackProgram" | "preBlackMedia" | "preBlackSlide" | "preBlackCountdown"
+    "holdAutomatic" | "preBlackProgram" | "preBlackMedia" | "preBlackSlide" | "preBlackCountdown"
   >,
 ): boolean {
   return (
+    s.holdAutomatic ||
     s.preBlackProgram !== null ||
     s.preBlackMedia !== null ||
     s.preBlackSlide !== null ||
@@ -420,6 +423,7 @@ export function screenTicket(): () => boolean {
  * was holding, so a later `B` can't bring back an item the operator moved past.
  */
 export const NO_BLACK_SNAPSHOT = {
+  holdAutomatic: false,
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
@@ -442,6 +446,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   programMedia: null,
   programSlide: null,
   programCountdown: null,
+  holdAutomatic: false,
   preBlackProgram: null,
   preBlackMedia: null,
   preBlackSlide: null,
@@ -572,6 +577,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   },
   toggleBlack: () => {
     const s = get()
+    const holdAutomatic = useSettingsStore.getState().autoTake
     if (
       s.program !== null ||
       s.programMedia !== null ||
@@ -579,6 +585,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       s.programCountdown !== null
     ) {
       set({
+        holdAutomatic,
         preBlackProgram: s.program,
         preBlackMedia: s.programMedia,
         preBlackSlide: s.programSlide,
@@ -610,7 +617,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
       })
     } else {
       // Nothing to hide, but the operator still asked for a dark screen.
-      set({ programRev: s.programRev + 1 })
+      set({ holdAutomatic, programRev: s.programRev + 1 })
     }
     get().syncProgramToOutput()
   },

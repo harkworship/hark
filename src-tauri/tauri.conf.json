@@ -65,6 +65,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Hark",
+    "homepage": "https://hark.jtechinnovations.tech",
+    "shortDescription": "Presentation software for church services",
+    "longDescription": "Presentation software for church services. Runs the room's projector, stage display and NDI stream while listening to the sermon to spot Bible verses, hymn numbers and song titles as they are spoken.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

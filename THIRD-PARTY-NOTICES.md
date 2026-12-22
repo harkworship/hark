@@ -32,7 +32,7 @@ The Bible packs Hark offers to download from [harkworship/hark-packs](https://gi
 
 ## Hymns
 
-**Seventh-day Adventist Hymnal** (1985), © Review and Herald Publishing Association. Many of its words and tunes are still in copyright, held by their authors and publishers. Hark includes it while we ask the publishers for permission. The text comes from [ariseforgod/adventist_hymnal](https://github.com/ariseforgod/adventist_hymnal).
+**Seventh-day Adventist Hymnal** (1985), © Review and Herald Publishing Association. Many of its words and tunes are still in copyright, held by their authors and publishers. Hark redistributes this hymnal with permission. The text comes from [ariseforgod/adventist_hymnal](https://github.com/ariseforgod/adventist_hymnal).
 
 **Popular Hymns.** Public domain hymns, taken from the [Open Hymnal Project](http://openhymnal.org/) and Project Gutenberg hymnals.
 
