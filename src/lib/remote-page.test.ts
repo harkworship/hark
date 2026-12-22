@@ -966,7 +966,7 @@ describe("phone page: the live picture", () => {
     `event: picture\ndata: ${JSON.stringify(state === "ok" ? { seq, state, rev } : { seq, state })}\n\n`
   /** The JPEG Hark answers with, and the screen it shows. */
   const jpeg = (seq: number, rev = 0, body = "jpeg") =>
-    new Response(new Blob([body]), {
+    new Response(body, {
       headers: { "X-Hark-Picture": String(seq), "X-Hark-Picture-Rev": String(rev) },
     })
   const fetched = () => requests.filter((r) => r.url === "/api/v1/picture")
