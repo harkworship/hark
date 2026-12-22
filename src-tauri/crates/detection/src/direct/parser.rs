@@ -2357,7 +2357,7 @@ fn subject<'a>(lead: &[&'a str]) -> Option<&'a str> {
 pub(crate) fn defers(words: &[&str]) -> Option<usize> {
     let day = |word: &&str| {
         matches!(*word, "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday")
-            || *word == "saturday"
+            || matches!(*word, "saturday" | "sabbath")
     };
     // "in two weeks" but not "in those days", which tells of the past, nor "in three days", which
     // a verse says.
@@ -2390,14 +2390,18 @@ pub(crate) fn defers(words: &[&str]) -> Option<usize> {
             if !matches!(words.get(at + 2), Some(&"service" | &"worship" | &"meeting"))
                 && service_part_after(&words[at + 1..], true) =>
             true,
+        // "These words might be preached to them the next sabbath" is Acts 13:42.
+        ("next", Some(&"sabbath")) => at == 0 || words[at - 1] != "the",
         ("next", Some(time)) => super::detector::TIMES.contains(time),
         // "Not this morning" refuses an item as "not today" does.
         ("not", Some(&"this")) => words.get(at + 2).is_some_and(|time| {
             super::detector::TIMES.contains(time)
                 || matches!(*time, "morning" | "evening" | "afternoon")
         }),
-        // "This Sunday" is today's, so only the days after it are put off.
-        ("on" | "this", Some(next)) => day(next) && (word == "on" || *next != "sunday"),
+        // "This Sunday" and "this Sabbath" are today's, so only the other days are put off.
+        ("on" | "this", Some(next)) => {
+            day(next) && (word == "on" || !matches!(*next, "sunday" | "sabbath"))
+        }
         // "After we pray we will read": a speaker with more talk after it. "After we read John
         // 3:16, let us pray" has none, so the item is up now.
         ("after", Some(&("we" | "i" | "they" | "una"))) => {
@@ -4452,7 +4456,24 @@ pub(super) fn parse_tail_doubt(
     (grouped, last): (bool, bool),
 ) -> Option<(Address, bool)> {
     let (parsed, after) = address(tokens, grouped)?;
-    Some(corrected(tokens, parsed, after, (grouped, last)))
+    let (parsed, doubt) = corrected(tokens, parsed, after, (grouped, last));
+    Some((parsed, doubt || counts_chapters(tokens)))
+}
+
+/// "Matthew 5, 6 and 7 is the sermon on the mount" may count three chapters in a row, so the
+/// verses read from it are only a guess. "Matthew 5, 6 to 7" and "Matthew 5, 8 and 9" are verses.
+fn counts_chapters(tokens: &[Token<'_>]) -> bool {
+    let next = |from: usize| {
+        let joined = |token: &&Token<'_>| token.kind == Kind::Comma || token.is_word("and");
+        let gap = tokens.get(from..).map_or(0, |rest| rest.iter().take_while(joined).count());
+        consume_number_at(tokens, from + gap).filter(|_| gap > 0)
+    };
+    consume_number_at(tokens, 0).is_some_and(|(first, end)| {
+        tokens.get(end).is_some_and(|token| token.kind == Kind::Comma)
+            && next(end).is_some_and(|(second, end)| {
+                second == first + 1 && next(end).is_some_and(|(third, _)| third == second + 1)
+            })
+    })
 }
 
 /// "Romans 8:28, um, verse 38": the verse said after a pause or a filler with no "and", for
@@ -4631,12 +4652,14 @@ mod tests {
             "after the sermon", "after our offering", "after my message", "this wednesday",
             "in a fortnight", "in two weeks", "on christmas eve", "on good friday", "at easter",
             "in december", "at the youth service", "at bible study", "during the carol service",
+            "next sabbath", "on sabbath", "we will sing it next sabbath", "not this sabbath",
         ] {
             assert!(defers(&clause_words(said)).is_some(), "{said}");
         }
         for said in [
             "this morning", "now", "at this time", "before we pray", "before we go",
             "after the flesh", "after the order of melchisedec", "in three days", "this sunday",
+            "this sabbath", "preached to them the next sabbath", "on the sabbath day",
         ] {
             assert!(defers(&clause_words(said)).is_none(), "{said}");
         }
