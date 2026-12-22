@@ -1,0 +1,61 @@
+/** What Blank is holding, so pressing it again brings the same thing back. */
+import { useSettingsStore } from "@/stores/settings-store"
+import { countdownEnded, isHeld, NO_BLACK_SNAPSHOT } from "./on-air"
+import type { Part, BlankState } from "./state"
+
+export const blank: Part<BlankState> = (set, get) => ({
+  holdAutomatic: false,
+  preBlackProgram: null,
+  preBlackMedia: null,
+  preBlackSlide: null,
+  preBlackCountdown: null,
+  preBlackKind: null,
+  preBlackSource: null,
+  preBlackBuildStep: 0,
+  toggleBlack: () => {
+    const s = get()
+    const holdAutomatic = useSettingsStore.getState().autoTake
+    if (
+      s.program !== null ||
+      s.programMedia !== null ||
+      s.programSlide !== null ||
+      s.programCountdown !== null
+    ) {
+      set({
+        holdAutomatic,
+        preBlackProgram: s.program,
+        preBlackMedia: s.programMedia,
+        preBlackSlide: s.programSlide,
+        preBlackCountdown: s.programCountdown,
+        preBlackKind: s.programKind,
+        preBlackSource: s.programSource,
+        preBlackBuildStep: s.programBuildStep,
+        program: null,
+        programMedia: null,
+        programSlide: null,
+        programKind: null,
+        programSource: null,
+        programCountdown: null,
+        programBuildStep: 0,
+        programRev: s.programRev + 1,
+      })
+    } else if (isHeld(s)) {
+      set({
+        program: s.preBlackProgram,
+        programMedia: s.preBlackMedia,
+        programSlide: s.preBlackSlide,
+        // A go-black countdown that ran out while blank has nothing left to show.
+        programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,
+        programKind: s.preBlackKind,
+        programSource: s.preBlackSource,
+        programBuildStep: s.preBlackBuildStep,
+        programRev: s.programRev + 1,
+        ...NO_BLACK_SNAPSHOT,
+      })
+    } else {
+      // Nothing to hide, but the operator still asked for a dark screen.
+      set({ holdAutomatic, programRev: s.programRev + 1 })
+    }
+    get().syncProgramToOutput()
+  },
+})
