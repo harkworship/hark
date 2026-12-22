@@ -38,6 +38,9 @@ const PREACH_MOVE_COVERAGE: f32 = 0.6;
 /// Share of a verse that must be said to move there before anything of the current verse was
 /// read. Until then the reader has only named the passage and may well be talking.
 const UNREAD_MOVE_COVERAGE: f32 = 0.5;
+/// Share of a later verse, said word for word, that shows the reader is on it although the first
+/// verse of the chapter was never heard.
+const WHOLE_VERSE_COVERAGE: f32 = 0.7;
 /// Words of the current verse, or the share of it, that show it is being read.
 const READ_WORDS: usize = 2;
 const READ_SHARE: f32 = 0.3;
@@ -621,14 +624,15 @@ impl ReadingMode {
         let beats_stay = score > stay || (self.stale == 0 && score > 0.0 && score >= stay);
         if best > cur && beats_stay && !(self.preaching && (best > cur + 1 || talk)) {
             let target = &self.verses[best];
-            let mut matched = 0;
+            let mut heard = Vec::new();
             let mut covered = 0.0;
             for &id in &target.words {
                 if free.contains(&id) || self.last_free.contains(&id) {
-                    matched += 1;
+                    heard.push(id);
                     covered += self.idf[id as usize];
                 }
             }
+            let matched = heard.len();
             let ready = if self.unread {
                 covered >= UNREAD_MOVE_COVERAGE * target.weight.min(self.average_weight)
             } else if self.preaching {
@@ -654,15 +658,12 @@ impl ReadingMode {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
             if ready && enough && self.first_verse.is_some() {
-                return self.first_instead(if unknown == 0 { free } else { Vec::new() });
+                let whole = unknown == 0 && covered >= WHOLE_VERSE_COVERAGE * target.weight;
+                if !whole {
+                    return self.first_instead(if unknown == 0 { free } else { Vec::new() });
+                }
             }
             if ready && enough {
-                let heard: Vec<u32> = target
-                    .words
-                    .iter()
-                    .copied()
-                    .filter(|id| free.contains(id) || self.last_free.contains(id))
-                    .collect();
                 // Moving while preaching stays careful until the new verse
                 // is read on.
                 let preaching = self.preaching;
@@ -689,9 +690,10 @@ impl ReadingMode {
         self.first_verse_read(&ids, unknown * 2 > words)
     }
 
-    /// The first verse, when a chapter named with no verse is met on words of a later one: the
-    /// reader's first line may have been missed, or this is still talk about it. `read` is what
-    /// was said word for word, which counts towards the later verse on the next line.
+    /// The first verse, when a chapter named with no verse is met on some words of a later one,
+    /// which is often still talk about it. A later verse read out whole is followed instead: the
+    /// reader's first line was missed. `read` is what was said word for word, which counts
+    /// towards the later verse on the next line.
     fn first_instead(&mut self, read: Vec<u32>) -> Option<ReadingAdvance> {
         self.first_verse = None;
         self.last_free = read;
@@ -1741,6 +1743,14 @@ mod tests {
         assert_eq!(rm.check_transcript(second).map(|a| a.verse), Some(1));
         assert_eq!(rm.check_transcript("He leads me beside the still waters.").map(|a| a.verse), Some(2));
         assert_eq!(rm.check_transcript("He restores my soul.").map(|a| a.verse), Some(3));
+
+        // A later verse read out whole is where the reader is.
+        for verse in 2..=5 {
+            let mut rm = start();
+            assert_eq!(rm.named("", true), None);
+            let read = &psalm_23()[verse - 1].1;
+            assert_eq!(rm.check_transcript(read).map(|a| a.verse), i32::try_from(verse).ok(), "{read}");
+        }
 
         // Talk about the chapter that says a later verse's words never skips the first.
         let mut rm = start();
