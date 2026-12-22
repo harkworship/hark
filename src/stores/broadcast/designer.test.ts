@@ -1,0 +1,108 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
+
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+
+const [SCRIPTURE, SONG, OTHER] = BUILTIN_THEMES.map((theme) => ({ ...theme, builtin: false }))
+const VERSE = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+
+const store = () => useBroadcastStore.getState()
+/** The theme names sent to the screens since the last look. */
+const sent = () => {
+  const names = invokeMock.mock.calls
+    .filter(([cmd]) => cmd === "set_live_output")
+    .map(([, args]) => (args as { payload: { theme: { name: string } } }).payload.theme.name)
+  invokeMock.mockClear()
+  return names
+}
+
+beforeEach(() => {
+  invokeMock.mockReset()
+  invokeMock.mockResolvedValue(undefined)
+  store().setDesignerOpen(false)
+  useBroadcastStore.setState({
+    themes: [SCRIPTURE, SONG, OTHER],
+    scriptureThemeId: SCRIPTURE.id,
+    songThemeId: SONG.id,
+    designerTab: "scripture",
+  })
+  store().setProgram(VERSE, null, null, "scripture")
+  sent()
+})
+
+describe("the theme designer and the room", () => {
+  it("shows each edit in the room only while the theme on screen is the one being edited", () => {
+    store().startEditing(SCRIPTURE.id)
+    store().updateDraft({ name: "Bigger words" })
+    expect(sent()).toEqual(["Bigger words"])
+    store().replaceDraft({ ...store().draftTheme!, name: "Undone" })
+    expect(sent()).toEqual(["Undone"])
+
+    store().startEditing(OTHER.id)
+    store().updateDraft({ name: "Not on screen" })
+    store().replaceDraft({ ...store().draftTheme!, name: "Not on screen either" })
+    expect(sent()).toEqual([])
+    expect(store().draftTheme?.name).toBe("Not on screen either")
+  })
+
+  it("puts the saved look back when it closes without saving", () => {
+    store().startEditing(SCRIPTURE.id)
+    store().updateDraft({ name: "Unsaved" })
+    sent()
+    store().setDesignerOpen(false)
+    expect(sent()).toEqual([SCRIPTURE.name])
+    expect(store().draftTheme).toBeNull()
+  })
+
+  it("does nothing when an edit or a save comes in with no theme open", () => {
+    const { themes } = store()
+    store().updateDraft({ name: "Late" })
+    store().replaceDraft({ ...OTHER, name: "Late" })
+    store().saveDraft()
+    expect(store().draftTheme).toBeNull()
+    expect(store().themes).toBe(themes)
+    expect(sent()).toEqual([])
+  })
+})
+
+describe("opening the theme designer", () => {
+  const opened = () => {
+    store().setDesignerOpen(true)
+    return store().editingThemeId
+  }
+
+  it("starts on the theme the tab's screens use", () => {
+    expect(opened()).toBe(SCRIPTURE.id)
+    store().setDesignerOpen(false)
+    store().setDesignerTab("song")
+    expect(opened()).toBe(SONG.id)
+  })
+
+  it("starts on the first theme when the one in use is gone", () => {
+    useBroadcastStore.setState({ scriptureThemeId: "deleted" })
+    expect(opened()).toBe(SCRIPTURE.id)
+  })
+
+  it("stays on a theme that is already open", () => {
+    store().startEditing(OTHER.id)
+    expect(opened()).toBe(OTHER.id)
+  })
+})
+
+describe("saving over a built-in theme", () => {
+  const saved = (name?: string) => {
+    useBroadcastStore.setState({ themes: [...BUILTIN_THEMES] })
+    store().startEditing(BUILTIN_THEMES[2].id)
+    if (name) store().updateDraft({ name })
+    store().saveDraft()
+    return store().themes.at(-1)
+  }
+
+  it("keeps the name typed, and marks a copy that kept the built-in's name", () => {
+    expect(saved("Easter")).toMatchObject({ name: "Easter", builtin: false })
+    expect(saved()).toMatchObject({ name: `${BUILTIN_THEMES[2].name} (Custom)`, builtin: false })
+  })
+})

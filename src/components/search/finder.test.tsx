@@ -269,6 +269,16 @@ describe("Finder", () => {
     expect(media).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps the row the arrows move to in view", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {})
+    await open()
+    await type("amazing love")
+    const before = picked()
+    await press("ArrowDown")
+    expect(picked()).not.toBe(before)
+    expect(scrolled.mock.contexts).toEqual([picked()])
+  })
+
   it("shows the Add key only on a row it can add", async () => {
     /** The labels in the footer's key hints. */
     const hints = () =>
@@ -961,6 +971,30 @@ describe("Finder", () => {
         expect.any(String),
       )
       expect(search.get().open).toBeNull()
+    })
+
+    it("sends the row the operator moved to, not the top one, once the books land", async () => {
+      const cue = vi.spyOn(scheduleActions, "cueMedia").mockImplementation(() => {})
+      const pictures = ["one", "two"].map((id) => ({ id, name: `Easter 24 ${id}`, kind: "image" }))
+      useMediaStore.setState({ items: pictures as MediaItem[] })
+      try {
+        slowBooks(15)
+        await open()
+        await act(async () => useBibleStore.setState({ activeTranslationId: 15 }))
+        await type("easter 24")
+        await press("ArrowDown")
+        await press("ArrowDown")
+        expect(options()[0]).not.toBe(picked())
+        const moved = pictures.find((m) => picked()?.textContent?.includes(m.name))
+        await press("Enter")
+        expect(cue).not.toHaveBeenCalled()
+        await act(async () => release())
+        await settle()
+        expect(cue).toHaveBeenCalledTimes(1)
+        expect(cue).toHaveBeenCalledWith(moved)
+      } finally {
+        useMediaStore.setState({ items: [] })
+      }
     })
 
     it("drops the old Bible's marked row, so Enter sends a reference typed in the new names", async () => {
