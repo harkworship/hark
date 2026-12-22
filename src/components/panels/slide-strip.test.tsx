@@ -105,6 +105,9 @@ const press = (k: string, target: EventTarget = document.body) =>
     )
   })
 
+// Pages split by the no-canvas estimate, not by whichever fonts this machine has.
+vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+
 describe("slide strip", () => {
   let root: Root
 
