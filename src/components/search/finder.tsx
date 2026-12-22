@@ -1,4 +1,4 @@
-import { Suspense, use, useDeferredValue, useMemo, useState } from "react"
+import { Suspense, use, useState } from "react"
 import {
   ArrowUpRightIcon,
   BookOpenIcon,
@@ -16,38 +16,24 @@ import {
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { island } from "@/engine/island"
 import { MOD } from "@/lib/keys"
 import { pressed, useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
-import {
-  addDeck,
-  addMedia,
-  addSong,
-  addVerses,
-  sendDeck,
-  sendMedia,
-  sendSong,
-  sendVerses,
-  songIn,
-} from "@/search/actions"
-import {
-  booksOf,
-  chapterFailed,
-  chapterOf,
-  retryBooks,
-  retryChapter,
-  songOf,
-  useBooksFailed,
-} from "@/search/data"
-import { bookLabel, referenceText, versesBetween } from "@/search/reference"
-import { answerKey, buildRows, countLabel, type Row } from "@/search/rows"
+import { addSong, sendSong, songIn } from "@/search/actions"
+import { retryBooks, songOf } from "@/search/data"
+import { bookLabel } from "@/search/reference"
+import { countLabel, type Row } from "@/search/rows"
 import { search, searchesByMeaning, useSearch, type Scope } from "@/search/store"
-import { useBibleStore } from "@/stores/bible-store"
-import { useMediaStore } from "@/stores/media-store"
-import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore } from "@/stores/schedule-store"
-import type { Book, ScheduleItem, SongHit, Verse } from "@/types"
+import type { ScheduleItem, SongHit, Verse } from "@/types"
+import {
+  canAdd,
+  rowActions,
+  useFinderList,
+  type Cursor,
+  type FinderRows,
+  type RowActions,
+} from "./finder-list"
 import { Choice, Hints } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
@@ -79,17 +65,6 @@ export function Finder() {
       </DialogContent>
     </Dialog>
   )
-}
-
-/**
- * Where the cursor is: on which row, for which text and scope. The row is
- * kept by key, so rows that land above it later don't move it. `i` places it
- * if that row goes.
- */
-interface Cursor {
-  key: string
-  row: string
-  i: number
 }
 
 function FinderBody() {
@@ -150,19 +125,6 @@ function opens(row: Row | undefined): boolean {
   return row?.kind === "song" || row?.kind === "reference" || row?.kind === "verse"
 }
 
-/** Rows that Ctrl+Enter can add to the schedule. */
-function canAdd(row: Row): boolean {
-  return row.kind !== "picker" && !(row.kind === "reference" && row.ref.startVerse == null)
-}
-
-/** Whether Enter, or Ctrl+Enter when `adding`, does something with the row besides opening the Bible. */
-function actsOn(row: Row, adding: boolean): boolean {
-  return adding ? canAdd(row) : row.kind !== "picker"
-}
-
-/** No book names yet. Kept as one array, so the rows are not built again for nothing. */
-const NO_BOOKS: Book[] = []
-
 function FinderList({
   cursor,
   setCursor,
@@ -172,208 +134,112 @@ function FinderList({
   setCursor: (c: Cursor) => void
   onVerses: (hit: SongHit) => void
 }) {
-  const translationId = useBibleStore((s) => s.activeTranslationId)
-  const translation = useBibleStore(
-    (s) => s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "",
+  const list = useFinderList(cursor, setCursor)
+  const { query, rows, loading, failed } = list
+  const actions = rowActions(list, onVerses)
+  const nothing = query.trim() !== "" && rows.length === 0 && !loading && !failed
+
+  return (
+    <>
+      <FinderField list={list} actions={actions} />
+      {nothing && <NothingFound list={list} />}
+      <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">
+        <FinderNotices list={list} />
+        <div id="finder-list" role="listbox" aria-label="Results" hidden={nothing}>
+          {rows.map((r, i) => (
+            <FinderRow
+              key={r.key}
+              row={r}
+              on={i === list.at}
+              translation={list.translation}
+              scheduled={list.scheduled}
+              onPoint={() => list.move(i)}
+              onSend={() => void actions.send(r)}
+              onAdd={() => void actions.add(r)}
+              onOpen={() => actions.open(r)}
+            />
+          ))}
+        </div>
+      </div>
+
+      <FinderFooter list={list} send={actions.send} />
+    </>
   )
-  // The book names trail a Bible switch while the new ones load, so the field
-  // stays shown and keeps focus. A typed reference is read only in the active
-  // Bible's names, so it has no row until they are in.
-  const namesIn = useDeferredValue(translationId)
-  const shownBooks = use(booksOf(namesIn))
-  const booksFailed = useBooksFailed(namesIn)
-  const [tryingBooks, setTryingBooks] = useState(false)
-  const named = namesIn === translationId
-  const books = named ? shownBooks : NO_BOOKS
-  const query = useSearch((s) => s.query)
-  const scope = useSearch((s) => s.scope)
-  const findKey = useKeyLabel("findSong")
-  const songs = useSearch((s) => s.songs)
-  const verses = useSearch((s) => s.verses)
-  const answered = useSearch((s) => s.answered)
-  const loading = useSearch((s) => s.loading)
-  const failed = useSearch((s) => s.failed)
-  const media = useMediaStore((s) => s.items)
-  const decks = usePresentationStore((s) => s.items)
-  const scheduled = useScheduleStore((s) => s.items)
+}
 
-  const rows = useMemo(
-    () => buildRows({ query, scope, books, songs, verses, answered, translationId, media, decks }),
-    [query, scope, books, songs, verses, answered, translationId, media, decks],
+/** The text field, how many rows it found, and where to look. */
+function FinderField({ list, actions }: { list: FinderRows; actions: RowActions }) {
+  const { query, scope, rows, at, row, loading, failed, move } = list
+  const { open, enter } = actions
+  return (
+    <div className="flex flex-col gap-4 border-b border-hairline px-6 pt-5 pb-4">
+      <div className="flex items-center gap-3">
+        <SearchIcon aria-hidden className="size-6 shrink-0 text-text-2" />
+        <input
+          autoFocus
+          role="combobox"
+          aria-label="Find a song, a verse, media or slides"
+          aria-expanded
+          aria-controls="finder-list"
+          aria-activedescendant={row ? `finder-${row.key}` : undefined}
+          aria-autocomplete="list"
+          value={query}
+          placeholder="Find a hymn, a verse, media or slides"
+          spellCheck={false}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => search.setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault()
+              if (rows.length === 0) return
+              const d = e.key === "ArrowDown" ? 1 : -1
+              move(Math.min(Math.max(at + d, 0), rows.length - 1))
+            } else if (e.key === "Enter") {
+              e.preventDefault()
+              void enter(e.metaKey || e.ctrlKey)
+            } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
+              e.preventDefault()
+              open(row!)
+            } else if (pressed("findSong", e.nativeEvent)) {
+              // The key that opened the finder on songs widens it to All,
+              // and narrows it back to songs.
+              e.preventDefault()
+              search.setScope(scope === "songs" ? "all" : "songs")
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
+        />
+        <span aria-live="polite" className="shrink-0 text-compact text-text-2">
+          {query.trim() || scope !== "all" ? (
+            loading ? (
+              <span className="flex items-center gap-2">
+                <Loader />
+                Searching…
+              </span>
+            ) : failed ? (
+              ""
+            ) : (
+              countLabel(scope, rows)
+            )
+          ) : (
+            ""
+          )}
+        </span>
+      </div>
+      <Choice label="Look in" value={scope} options={SCOPES} onChange={search.setScope} keepFocus />
+    </div>
   )
-  // The cursor belongs to one text, scope and Bible. New text or a Bible
-  // switch starts it at the top.
-  const listKey = `${scope}|${translationId}|${query}`
-  // A typed reference always comes first, so what the lookups bring cannot
-  // change the top row. The rows count as answered once it shows. While the
-  // active Bible's book names load, a reference typed in them has no row yet.
-  // A reference has a chapter number, so text without a digit is not one.
-  const top = rows[0]
-  const namesDue = !named && /\d/.test(query) && (scope === "all" || scope === "bible")
-  const settled = answered === answerKey(scope, query, translationId) || top?.kind === "reference"
-  // The row on top once the answer is in. Rows that land above it later, such
-  // as fuzzy hits, leave the cursor on it. The Bible picker is only a way in,
-  // so the first real hit takes its place. While the book names load, a
-  // reference typed in them may still go on top, so there is no lead yet.
-  const [lead, setLead] = useState({ key: "", row: "" })
-  if (lead.key !== listKey && settled && !namesDue && top && top.kind !== "picker") {
-    setLead({ key: listKey, row: top.key })
-  }
-  // Until the rows answer the text, Enter waits for the answer and sends its
-  // top row, so mark no row and keep the send button waiting too. The same
-  // holds while only the meaning search or the fuzzy match can bring a row
-  // Enter acts on, and while the active Bible's book names load, since a
-  // typed reference reads only in them. A row the operator moved to stays
-  // marked, since Enter sends that one.
-  const unanswered =
-    cursor.key !== listKey &&
-    (namesDue || (loading && (!settled || !rows.some((r) => actsOn(r, false)))))
-  const at = unanswered ? -1 : placeCursor(rows, cursor, lead, listKey)
-  const row = rows[at]
+}
 
-  function move(i: number) {
-    setCursor({ key: listKey, row: rows[i]?.key ?? "", i })
-    document.getElementById(`finder-${rows[i]?.key}`)?.scrollIntoView({ block: "nearest" })
-  }
+const scopeName = (scope: Scope) => SCOPES.find((s) => s.value === scope)!.label
 
-  /**
-   * A typed reference needs its chapter fetched before it can go anywhere.
-   * Returns nothing once `live` says the action went stale, and warns when
-   * the reference is not in the Bible.
-   */
-  async function referenceVerses(
-    r: Extract<Row, { kind: "reference" }>,
-    live: () => boolean,
-  ): Promise<Verse[]> {
-    const { book, chapter, startVerse = 1, endVerse = startVerse } = r.ref
-    let all = await chapterOf(translationId, book.book_number, chapter)
-    // Enter on a chapter that failed to load asks again now.
-    if (chapterFailed(translationId, book.book_number, chapter)) {
-      all = await retryChapter(translationId, book.book_number, chapter)
-    }
-    if (!live()) return []
-    if (chapterFailed(translationId, book.book_number, chapter)) {
-      island.notify({
-        tone: "warn",
-        title: `Hark couldn't read ${translation || "this Bible"}. Try again.`,
-      })
-      return []
-    }
-    const picked = versesBetween(all, startVerse, endVerse)
-    if (picked.length === 0) {
-      island.notify({ tone: "warn", title: `${r.label} isn't in ${translation || "this Bible"}` })
-    }
-    return picked
-  }
+// The empty state's buttons go away once pressed, so typing carries on in the field.
+const focusField = () =>
+  document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
 
-  function open(r: Row) {
-    if (r.kind === "song") onVerses(r.hit)
-    else if (r.kind === "reference") {
-      const { book, chapter, startVerse, endVerse } = r.ref
-      search.openPicker(referenceText(book, chapter, startVerse, endVerse))
-    } else if (r.kind === "verse") {
-      // By number, so the picker writes it in the active Bible's book names.
-      const { book_number, chapter, verse } = r.verse
-      search.openPicker({ book_number, chapter, verse })
-    } else if (r.kind === "picker") search.openPicker()
-  }
-
-  /**
-   * Send the row to Preview and close. A song or a typed reference loads
-   * first, and goes only if `live` still holds once it has loaded.
-   */
-  async function send(r: Row, live = search.begin()) {
-    switch (r.kind) {
-      case "song":
-        if (!(await sendSong(r.hit, undefined, live))) return
-        break
-      case "verse":
-        sendVerses([r.verse])
-        break
-      case "reference": {
-        if (r.ref.startVerse == null) return open(r)
-        const got = await referenceVerses(r, live)
-        if (got.length === 0) return
-        sendVerses(got)
-        break
-      }
-      case "media":
-        sendMedia(r.item)
-        break
-      case "deck":
-        sendDeck(r.deck)
-        break
-      case "picker":
-        return open(r)
-    }
-    search.close()
-  }
-
-  async function add(r: Row, live = search.begin()) {
-    if (r.kind === "song") await addSong(r.hit, songIn(scheduled, r.hit), live)
-    else if (r.kind === "verse") addVerses([r.verse])
-    else if (r.kind === "reference" && r.ref.startVerse != null)
-      addVerses(await referenceVerses(r, live))
-    else if (r.kind === "media") addMedia(r.item)
-    else if (r.kind === "deck") addDeck(r.deck)
-  }
-
-  /**
-   * Enter acts on the row the operator sees. A marked row acts at once, and
-   * lookups still on their way only add rows. Text typed faster than the
-   * lookup has no answer on screen yet and no row marked, so Enter waits for
-   * the first answer and takes its top row, or the row the operator moved to.
-   * While the active Bible's book names load, Enter waits for them, so a
-   * reference typed in those names is read. A reference that reads in them
-   * goes at once, since it is the top row whatever the lookups bring. Enter
-   * does not wait for the meaning search or the fuzzy match unless the first
-   * answer has no row this key can act on: then they are the only way to the
-   * verse, so Enter waits for them and takes the top row. Typing on, closing,
-   * a Bible switch or a newer action drops it.
-   */
-  async function enter(adding: boolean) {
-    const live = search.begin()
-    const act = (r: Row) => (adding ? add(r, live) : send(r, live))
-    if (!namesDue && (!loading || row)) return row && act(row)
-    const pointed = cursor.key === listKey ? row?.key : lead.key === listKey ? lead.row : undefined
-    const names = namesDue ? await booksOf(translationId) : books
-    const now = (): Row[] | null => {
-      const s = search.get()
-      const same =
-        answerKey(s.scope, s.query, translationId) === answerKey(scope, query, translationId)
-      if (!live() || s.open !== "finder" || !same) return null
-      return buildRows({
-        query: s.query,
-        scope,
-        books: names,
-        songs: s.songs,
-        verses: s.verses,
-        answered: s.answered,
-        translationId,
-        media: useMediaStore.getState().items,
-        decks: usePresentationStore.getState().items,
-      })
-    }
-    let fresh = now()
-    if (!fresh) return
-    const ahead = fresh.find((f) => f.key === pointed) ?? fresh.find((f) => f.kind === "reference")
-    if (ahead) return act(ahead)
-    await search.answered()
-    fresh = now()
-    if (!fresh) return
-    const mine = fresh.find((f) => f.key === pointed)
-    if (mine) return act(mine)
-    if (!fresh.some((f) => actsOn(f, adding)) && search.get().loading) {
-      await search.settle()
-      fresh = now()
-      if (!fresh) return
-    }
-    if (fresh[0]) act(fresh[0])
-  }
-
+function NothingFound({ list: { query, scope } }: { list: FinderRows }) {
   const q = query.trim()
-  const scopeName = SCOPES.find((s) => s.value === scope)!.label
-  const nothing = q !== "" && rows.length === 0 && !loading && !failed
   // Where to look next: a narrowed scope widens to All, and All, which matches
   // words only, hands a paraphrase to the Bible scope, which also looks by meaning.
   const wider: { scope: Scope; label: string } | undefined =
@@ -382,224 +248,138 @@ function FinderList({
       : searchesByMeaning(q)
         ? { scope: "bible", label: "Look in the Bible" }
         : undefined
-  // The empty state's buttons go away once pressed, so typing carries on in the field.
-  const focusField = () =>
-    document.querySelector<HTMLElement>('[aria-controls="finder-list"]')?.focus()
+  return (
+    <EmptyState
+      object="found"
+      title={`Nothing found for “${q}”`}
+      detail={
+        scope !== "all"
+          ? `This looked in ${scopeName(scope)} only. Check the spelling, or look in All.`
+          : wider
+            ? "All looks for these exact words. The Bible search also finds a verse by its meaning."
+            : "Check the spelling or try another search."
+      }
+      className="min-h-0 overflow-y-auto"
+    >
+      {/* The search may still find it somewhere else, so looking there comes first. */}
+      <div className="flex flex-wrap justify-center gap-2">
+        {wider && (
+          <Button
+            onClick={() => {
+              search.setScope(wider.scope)
+              focusField()
+            }}
+          >
+            {wider.label}
+          </Button>
+        )}
+        <Button
+          variant={wider ? "secondary" : "default"}
+          onClick={() => {
+            search.setQuery("")
+            focusField()
+          }}
+        >
+          Clear search
+        </Button>
+      </div>
+    </EmptyState>
+  )
+}
 
+/** What went wrong, and what to type while there is nothing to show. */
+function FinderNotices({ list }: { list: FinderRows }) {
+  const { query, scope, translation, namesIn, booksFailed, rows, loading, failed } = list
+  const q = query.trim()
+  const [tryingBooks, setTryingBooks] = useState(false)
   return (
     <>
-      <div className="flex flex-col gap-4 border-b border-hairline px-6 pt-5 pb-4">
-        <div className="flex items-center gap-3">
-          <SearchIcon aria-hidden className="size-6 shrink-0 text-text-2" />
-          <input
-            autoFocus
-            role="combobox"
-            aria-label="Find a song, a verse, media or slides"
-            aria-expanded
-            aria-controls="finder-list"
-            aria-activedescendant={row ? `finder-${row.key}` : undefined}
-            aria-autocomplete="list"
-            value={query}
-            placeholder="Find a hymn, a verse, media or slides"
-            spellCheck={false}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => search.setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault()
-                if (rows.length === 0) return
-                const d = e.key === "ArrowDown" ? 1 : -1
-                move(Math.min(Math.max(at + d, 0), rows.length - 1))
-              } else if (e.key === "Enter") {
-                e.preventDefault()
-                void enter(e.metaKey || e.ctrlKey)
-              } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
-                e.preventDefault()
-                open(row!)
-              } else if (pressed("findSong", e.nativeEvent)) {
-                // The key that opened the finder on songs widens it to All,
-                // and narrows it back to songs.
-                e.preventDefault()
-                search.setScope(scope === "songs" ? "all" : "songs")
-              }
+      {booksFailed && (
+        <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
+          <span>{`Hark couldn't read the book names for ${translation || "this Bible"}, so a typed reference won't be found. Try again.`}</span>
+          <Button
+            variant="secondary"
+            disabled={tryingBooks}
+            onClick={() => {
+              setTryingBooks(true)
+              void retryBooks(namesIn).finally(() => setTryingBooks(false))
             }}
-            className="min-w-0 flex-1 bg-transparent font-display text-[32px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
-          />
-          <span aria-live="polite" className="shrink-0 text-compact text-text-2">
-            {q || scope !== "all" ? (
-              loading ? (
-                <span className="flex items-center gap-2">
-                  <Loader />
-                  Searching…
-                </span>
-              ) : failed ? (
-                ""
-              ) : (
-                countLabel(scope, rows)
-              )
+          >
+            {tryingBooks ? (
+              <>
+                <Loader />
+                Trying…
+              </>
             ) : (
-              ""
+              "Try again"
             )}
-          </span>
+          </Button>
         </div>
-        <Choice
-          label="Look in"
-          value={scope}
-          options={SCOPES}
-          onChange={search.setScope}
-          keepFocus
-        />
-      </div>
-
-      {nothing && (
-        <EmptyState
-          object="found"
-          title={`Nothing found for “${q}”`}
-          detail={
-            scope !== "all"
-              ? `This looked in ${scopeName} only. Check the spelling, or look in All.`
-              : wider
-                ? "All looks for these exact words. The Bible search also finds a verse by its meaning."
-                : "Check the spelling or try another search."
-          }
-          className="min-h-0 overflow-y-auto"
-        >
-          {/* The search may still find it somewhere else, so looking there comes first. */}
-          <div className="flex flex-wrap justify-center gap-2">
-            {wider && (
-              <Button
-                onClick={() => {
-                  search.setScope(wider.scope)
-                  focusField()
-                }}
-              >
-                {wider.label}
-              </Button>
-            )}
-            <Button
-              variant={wider ? "secondary" : "default"}
-              onClick={() => {
-                search.setQuery("")
-                focusField()
-              }}
-            >
-              Clear search
-            </Button>
-          </div>
-        </EmptyState>
       )}
-      <div hidden={nothing} className="min-h-0 flex-1 overflow-y-auto p-2">
-        {booksFailed && (
-          <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
-            <span>{`Hark couldn't read the book names for ${translation || "this Bible"}, so a typed reference won't be found. Try again.`}</span>
-            <Button
-              variant="secondary"
-              disabled={tryingBooks}
-              onClick={() => {
-                setTryingBooks(true)
-                void retryBooks(namesIn).finally(() => setTryingBooks(false))
-              }}
-            >
-              {tryingBooks ? (
-                <>
-                  <Loader />
-                  Trying…
-                </>
-              ) : (
-                "Try again"
-              )}
-            </Button>
-          </div>
-        )}
-        {failed && (
-          <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
-            <span>Hark couldn&apos;t search. Try again.</span>
-            <Button variant="secondary" disabled={loading} onClick={() => search.retry()}>
-              {loading ? (
-                <>
-                  <Loader />
-                  Trying…
-                </>
-              ) : (
-                "Try again"
-              )}
-            </Button>
-          </div>
-        )}
-        {!q && scope === "all" && (
-          <p className="px-4 pt-3 pb-2 text-sm text-text-2">
-            Type a hymn number or title, a reference like John 3:16, or words from a verse.
-          </p>
-        )}
-        {rows.length === 0 && !loading && !q && (
-          <p className="px-4 py-6 text-center text-sm text-text-2">
-            {scope === "songs"
-              ? "Type a hymn number, a title or a line."
-              : `No ${scopeName.toLowerCase()} yet.`}
-          </p>
-        )}
-        <div id="finder-list" role="listbox" aria-label="Results" hidden={nothing}>
-          {rows.map((r, i) => (
-            <FinderRow
-              key={r.key}
-              row={r}
-              on={i === at}
-              translation={translation}
-              scheduled={scheduled}
-              onPoint={() => move(i)}
-              onSend={() => void send(r)}
-              onAdd={() => void add(r)}
-              onOpen={() => open(r)}
-            />
-          ))}
+      {failed && (
+        <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
+          <span>Hark couldn&apos;t search. Try again.</span>
+          <Button variant="secondary" disabled={loading} onClick={() => search.retry()}>
+            {loading ? (
+              <>
+                <Loader />
+                Trying…
+              </>
+            ) : (
+              "Try again"
+            )}
+          </Button>
         </div>
-      </div>
-
-      <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
-        <Hints
-          items={[
-            ["↑↓", "Move"],
-            ...(row?.kind === "song" ? [["Tab", "Verses"] as [string, string]] : []),
-            ...(row?.kind === "reference" || row?.kind === "verse"
-              ? [["Tab", "Open in the Bible"] as [string, string]]
-              : []),
-            ...(row && canAdd(row) ? [[`${MOD}↵`, "Add"] as [string, string]] : []),
-            [findKey, scope === "songs" ? "All" : "Songs"],
-            ["Esc", "Close"],
-          ]}
-        />
-        <span className="flex-1" />
-        <Button variant="secondary" onClick={() => search.close()}>
-          Cancel
-        </Button>
-        <Button disabled={!row} onClick={() => row && void send(row)}>
-          <ArrowUpRightIcon />
-          {sendLabel(row)}
-          <CornerDownLeftIcon aria-hidden className="size-4" />
-        </Button>
-      </div>
+      )}
+      {!q && scope === "all" && (
+        <p className="px-4 pt-3 pb-2 text-sm text-text-2">
+          Type a hymn number or title, a reference like John 3:16, or words from a verse.
+        </p>
+      )}
+      {rows.length === 0 && !loading && !q && (
+        <p className="px-4 py-6 text-center text-sm text-text-2">
+          {scope === "songs"
+            ? "Type a hymn number, a title or a line."
+            : `No ${scopeName(scope).toLowerCase()} yet.`}
+        </p>
+      )}
     </>
   )
 }
 
-/**
- * The cursor row's place in `rows`, or -1 when there are none. Before the
- * operator moves, it is the lead row, the one on top when the answer came.
- */
-function placeCursor(
-  rows: Row[],
-  cursor: Cursor,
-  lead: { key: string; row: string },
-  listKey: string,
-): number {
-  if (rows.length === 0) return -1
-  if (cursor.key !== listKey) {
-    const i = lead.key === listKey ? rows.findIndex((r) => r.key === lead.row) : -1
-    return Math.max(i, 0)
-  }
-  const i = rows.findIndex((r) => r.key === cursor.row)
-  return i >= 0 ? i : Math.min(cursor.i, rows.length - 1)
+function FinderFooter({
+  list: { row, scope },
+  send,
+}: {
+  list: FinderRows
+  send: RowActions["send"]
+}) {
+  const findKey = useKeyLabel("findSong")
+  return (
+    <div className="flex items-center gap-3 border-t border-hairline px-6 py-3.5">
+      <Hints
+        items={[
+          ["↑↓", "Move"],
+          ...(row?.kind === "song" ? [["Tab", "Verses"] as [string, string]] : []),
+          ...(row?.kind === "reference" || row?.kind === "verse"
+            ? [["Tab", "Open in the Bible"] as [string, string]]
+            : []),
+          ...(row && canAdd(row) ? [[`${MOD}↵`, "Add"] as [string, string]] : []),
+          [findKey, scope === "songs" ? "All" : "Songs"],
+          ["Esc", "Close"],
+        ]}
+      />
+      <span className="flex-1" />
+      <Button variant="secondary" onClick={() => search.close()}>
+        Cancel
+      </Button>
+      <Button disabled={!row} onClick={() => row && void send(row)}>
+        <ArrowUpRightIcon />
+        {sendLabel(row)}
+        <CornerDownLeftIcon aria-hidden className="size-4" />
+      </Button>
+    </div>
+  )
 }
 
 function RowIcon({ row }: { row: Row }) {
