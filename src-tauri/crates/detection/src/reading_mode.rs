@@ -1036,7 +1036,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     const ORDERS: &[&str] = &[
         "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
         "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
-        "take", "come", "coming", "back", "over", "follow", "join", "see",
+        "take", "come", "coming", "back", "over", "follow", "join",
     ];
     /// Words that join an order to its chapter.
     const JOINS: &[&str] = &["to", "at", "from", "into", "with", "please", "now", "whole", "of"];
@@ -1046,22 +1046,28 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
         "once", "since", "while", "because",
     ];
     const OTHERS: &[&str] = &[
-        "he", "she", "they", "it", "i", "who", "have", "had", "has", "already", "just", "never",
+        "he", "she", "they", "it", "i", "who", "have", "had", "has", "was", "were", "been", "already", "just", "never",
         "not", "don't", "didn't", "i've", "we've", "you've",
     ];
     const FILLERS: &[&str] = &[
         "okay", "ok", "now", "so", "and", "alright", "then", "right", "the", "sorry", "please",
-        "next", "book", "of",
+        "next", "book", "of", "same", "still",
     ];
     /// What says where the reading is, once the sentence ends on the chapter.
     const PLACES: &[&str] = &[
         "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "your", "reading", "text",
         "bible", "bibles",
     ];
-    const TALK_AFTER: &[&str] = &[
-        "is", "was", "has", "had", "says", "said", "tells", "told", "talks", "speaks", "shows",
-        "gives", "begins", "starts", "opens", "ends", "of", "and", "to",
+    /// What can follow a chapter that is only named, with no pause: how verses open, and who is
+    /// asked to read. "Chapter 9 worries people" is talk.
+    const CALL_AFTER: &[&str] = &[
+        "now", "then", "the", "in", "when", "after", "for", "but", "therefore", "wherefore", "there",
+        "i", "if", "o", "oh", "this", "these", "let", "blessed", "praise", "as", "so", "it", "he",
+        "jesus", "paul", "moreover", "behold", "please", "with", "from", "where", "everybody",
+        "everyone", "church", "together", "beginning", "starting", "verse", "verses",
     ];
+    /// "Let's" and one of these is no order.
+    const RECALLS: &[&str] = &["remember", "recall", "forget", "leave", "not", "say", "imagine"];
     const DAYS: &[&str] = &["week", "sunday", "sabbath", "time", "tomorrow", "yesterday", "later", "home"];
 
     let text = text.replace('\u{2019}', "'");
@@ -1088,7 +1094,13 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     let plain = |word: &String| FILLERS.contains(&word.as_str()) || book.contains(word);
     let ends = after.is_empty() && !rest[clause..].starts_with([',', ';', ':']);
     if before.iter().all(|word| plain(word) || ends && PLACES.contains(&word.as_str())) {
-        return !is(after.first(), TALK_AFTER);
+        return after.is_empty() || is(after.first(), CALL_AFTER);
+    }
+    // "Let's hear chapter 4", whatever the verb.
+    if let [.., lets, verb] = before.as_slice() {
+        if ["let's", "lets", "us"].contains(&lets.as_str()) && before.iter().any(|w| w.starts_with("let")) {
+            return !is(Some(verb), RECALLS);
+        }
     }
 
     let Some(order) = before.iter().rposition(|word| ORDERS.contains(&word.as_str())) else {
@@ -1100,7 +1112,6 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
         || is(nth(1), &["you"])
             && !is(nth(2), &["can", "could", "will", "would", "may", "please"])
             && !is(before.get(order + 2), &["me"])
-        || is(before.get(order), &["see"]) && !is(nth(1), &["let's", "lets", "us"])
         || is(nth(1), &["to"]) && before[..order].iter().any(|w| ["took", "takes", "used"].contains(&w.as_str()))
     {
         return false;
@@ -2001,6 +2012,11 @@ mod tests {
             "It took me a week to read chapter 4.",
             "We see chapter 4 as the story of a thirsty woman.",
             "They follow chapter 4 closely.",
+            "Chapter 4 worries a lot of people.",
+            "Chapter 4 left us at the well.",
+            "I was reading chapter 4 this morning.",
+            "Let's remember chapter 4.",
+            "Let us not forget chapter 4.",
         ] {
             assert_eq!(next(said), None, "{said}");
         }
@@ -2034,6 +2050,9 @@ mod tests {
             "Follow me to chapter 4.",
             "Join me in chapter 4.",
             "Quickly, let's see chapter 4.",
+            "Let us hear chapter 4.",
+            "Still in John, chapter 4.",
+            "Same book, chapter 4.",
         ] {
             assert_eq!(next(said), Some(4), "{said}");
         }
