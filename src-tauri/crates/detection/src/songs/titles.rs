@@ -1,5 +1,6 @@
 //! Reads a song title out of the words after a cue.
 
+use super::cue_scan::Named;
 use super::cues::{names_no_song_part, SINGERS, SINGER_TITLES};
 use super::numbers::is_grouped_number;
 use super::pending::PendingKind;
@@ -642,98 +643,83 @@ pub(super) fn title_after_cue(
     title: String,
     after: &str,
     (capital, cued): (bool, bool),
-    titles: &mut Vec<(String, bool)>,
-    hold: &mut Option<PendingKind>,
-    carry: &mut String,
+    named: &mut Named,
 ) {
-    if titles.iter().any(|(known, _)| *known == title) {
+    if named.titles.iter().any(|(known, _)| *known == title) {
         return;
     }
+    let unsure = PendingKind::Title {
+        capital,
+        cued: false,
+    };
     // "Amazing Grace sorry" with the fix in the next fragment: drop the marker.
     if let Some(head) = without_trailing_marker(&title) {
-        titles.push((head.to_owned(), false));
-        if hold.is_none() {
-            *hold = Some(PendingKind::Title {
-                capital,
-                cued: false,
-            });
-            carry.clear();
-        }
+        named.titles.push((head.to_owned(), false));
+        named.wait_for(unsure, "");
         return;
     }
     // "Amazing Grace, on second thought": another title may follow, so no queue.
     if ends_on_switch(after) {
-        titles.push((title, false));
-        if hold.is_none() {
-            *hold = Some(PendingKind::Title {
-                capital,
-                cued: false,
-            });
-            carry.clear();
-        }
+        named.titles.push((title, false));
+        named.wait_for(unsure, "");
         return;
     }
     // "Amazing Grace, sorry": the fix is coming, so this one can't queue.
     if after.contains([',', '.', '!', '?', ';']) && ends_on_correction(after) {
-        titles.push((title, false));
-        if hold.is_none() {
-            *hold = Some(PendingKind::Title { capital, cued });
-            carry.clear();
-        }
+        named.titles.push((title, false));
+        named.wait_for(PendingKind::Title { capital, cued }, "");
         return;
     }
-    // "Amazing Grace, um,": another title may follow, so it is a card for now.
-    if let Some(hedged) = after
-        .find(title.as_str())
-        .and_then(|at| aside_after(&after[at + title.len()..]))
-    {
-        titles.push((title.clone(), false));
-        if hold.is_none() {
-            *hold = Some(PendingKind::Aside {
-                capital,
-                cued,
-                hedged,
-            });
-            carry.clone_from(&title);
-        }
-        return;
-    }
-    // "Amazing Grace," waits like "Hymn 72," does: the next fragment may refuse it.
     let tail = after
         .find(title.as_str())
-        .map_or("", |at| &after[at + title.len()..]);
-    if hold.is_none() && (tail.trim_end().ends_with(',') || unfinished(&tokenize(tail))) {
-        titles.push((title.clone(), false));
-        *hold = Some(PendingKind::Comma { capital, cued });
-        carry.clone_from(&title);
+        .map(|at| &after[at + title.len()..]);
+    // "Amazing Grace, um,": another title may follow, so it is a card for now.
+    if let Some(hedged) = tail.and_then(aside_after) {
+        let kind = PendingKind::Aside {
+            capital,
+            cued,
+            hedged,
+        };
+        named.wait_for(kind, &title);
+        named.titles.push((title, false));
         return;
     }
-    let cut = cut_short(after, &title);
-    if (cut || runs_to_end(after, &title)) && hold.is_none() {
-        *hold = Some(PendingKind::Title { capital, cued });
-        carry.clone_from(&title);
-        if !cut {
-            titles.push((title, false));
+    if named.hold.is_none() {
+        // "Amazing Grace," waits like "Hymn 72," does: the next fragment may refuse it.
+        let rest = tail.unwrap_or_default();
+        if rest.trim_end().ends_with(',') || unfinished(&tokenize(rest)) {
+            named.wait_for(PendingKind::Comma { capital, cued }, &title);
+            named.titles.push((title, false));
+            return;
         }
-    } else {
-        // "Amazing Grace, um, Blessed Assurance" may name either, so no queue.
-        // A dash after it joins a second title the same way.
-        let doubted = after.find(title.as_str()).is_some_and(|at| {
-            let tail = &after[at + title.len()..];
-            doubts_title(tail) || tail.trim_start().starts_with(['-', '–', '—'])
-        });
-        // A comma or a word of address inside it ("Amazing Grace, Ghana", "Amazing
-        // Grace my friends Blessed Assurance") is a guess at where the title ends.
-        let crossed = crosses_aside(after, &title);
-        // "Amazing Grace, we won't sing it today" and "Amazing Grace, later" take it back.
-        // Read only for a cued title, since an uncued one is a card either way.
-        let refused = || {
-            let from = after.find(title.as_str()).unwrap_or(0);
-            title_refused(tail) || time_follows(&after[from..], title.split_whitespace().count())
-        };
-        let cued = cued && !doubted && !crossed && !refused();
-        titles.push((title, cued));
+        let cut = cut_short(after, &title);
+        if cut || runs_to_end(after, &title) {
+            named.wait_for(PendingKind::Title { capital, cued }, &title);
+            if !cut {
+                named.titles.push((title, false));
+            }
+            return;
+        }
     }
+    let cued = cued && is_sure(&title, after, tail);
+    named.titles.push((title, cued));
+}
+
+/// Whether the words after a cue name `title` and nothing else. `tail` is what follows it.
+fn is_sure(title: &str, after: &str, tail: Option<&str>) -> bool {
+    // "Amazing Grace, um, Blessed Assurance" may name either, so no queue.
+    // A dash after it joins a second title the same way.
+    let doubted = tail
+        .is_some_and(|tail| doubts_title(tail) || tail.trim_start().starts_with(['-', '–', '—']));
+    // A comma or a word of address inside it ("Amazing Grace, Ghana", "Amazing
+    // Grace my friends Blessed Assurance") is a guess at where the title ends.
+    if doubted || crosses_aside(after, title) {
+        return false;
+    }
+    // "Amazing Grace, we won't sing it today" and "Amazing Grace, later" take it back.
+    let from = after.find(title).unwrap_or(0);
+    !title_refused(tail.unwrap_or_default())
+        && !time_follows(&after[from..], title.split_whitespace().count())
 }
 
 /// How much of the text after a cue is read for a title and what follows it. A

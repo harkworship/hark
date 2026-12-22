@@ -136,6 +136,66 @@ impl SongSpotter {
         Some(vec![if card { into_card(fixed) } else { fixed }])
     }
 
+    /// "Hymn 72, not this one, 7" in one breath reads as "Hymn 72," / "not this one, 7" does.
+    pub(super) fn taken_back_in_one_breath(
+        &mut self,
+        text: &str,
+        now: Instant,
+    ) -> Option<Vec<SongQuery>> {
+        if !text
+            .as_bytes()
+            .windows(4)
+            .any(|run| run.eq_ignore_ascii_case(b" one"))
+        {
+            return None;
+        }
+        let tokens = tokenize(text);
+        let at = (1..tokens.len()).find(|&at| tokens[at].is_word("not"))?;
+        if tokens[at - 1].kind != Kind::Comma {
+            return None;
+        }
+        // The number before the comma must follow a hymn word: "page 45, not".
+        let first = (0..at - 1)
+            .rev()
+            .take_while(|&i| tokens[i].is_number())
+            .last()?;
+        let word = first.checked_sub(1)?;
+        // "number" is a hymn word only after one or after "sing": not "page number 45".
+        let named = tokens[word].is_any(&["hymn", "hymns", "hymnal", "song"])
+            || tokens[word].is_word("number")
+                && word > 0
+                && tokens[word - 1].is_any(&["hymn", "hymnal", "song", "sing"]);
+        if !named {
+            return None;
+        }
+        self.take_back(&tokens[at..], text, now)
+    }
+
+    /// The fragment after a number that nothing went on with in time: the number goes out as a
+    /// card, then whatever `text` says on its own.
+    pub(super) fn after_late_number(&mut self, text: &str, now: Instant) -> Option<Vec<SongQuery>> {
+        let (number, snippet, quiet) = self.take_late_number(now)?;
+        let late = snippet.clone();
+        let found = self.with_number(number, snippet, text, now);
+        // "Hymn number 100" then "and let us all stand" a while later: a quiet room would
+        // have let 100 go as it was, and these words add no number to it.
+        let tokens = tokenize(text);
+        let adds =
+            tens_after(number, text).is_some() || read_pending_number(&tokens, text).is_some();
+        let refused = refuses("", text) || points_back("", text, false) || negates_after(text);
+        if quiet && !adds && puts_off(&tokens).is_none() && !refused {
+            return Some(found);
+        }
+        let demoted = found.into_iter().map(|query| match query {
+            SongQuery::HymnNumber {
+                number: said,
+                snippet,
+            } if said == number && snippet == late => SongQuery::HymnCard { number, snippet },
+            other => other,
+        });
+        Some(demoted.collect())
+    }
+
     /// "Hymn 72," then "not this one, 73" takes 72 back and names 73. A bare single digit
     /// ("not this one, 7") is too short to trust, so it is only a card.
     pub(super) fn take_back(

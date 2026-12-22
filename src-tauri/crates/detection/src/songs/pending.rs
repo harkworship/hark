@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::words::snippet_window;
 use super::{SongQuery, TitleCandidate};
-use crate::direct::parser::{ends_on, lapsed, tokenize};
+use crate::direct::parser::{ends_on, lapsed, puts_off, tokenize, PutOff, HOLD_LATE, HOLD_WINDOW};
 
 pub(super) const PENDING_HYMN_TTL: Duration = Duration::from_secs(20);
 
@@ -131,4 +131,56 @@ pub(super) fn into_card(query: SongQuery) -> SongQuery {
 /// the next fragment finishes it, up to the same 20 s a pending number lasts.
 pub(super) fn open_and(state: &PendingHymn) -> bool {
     matches!(state.kind, PendingKind::Open(_)) && ends_on(&state.snippet, "and")
+}
+
+impl PendingHymn {
+    /// How long the call waits for the next fragment. A cue still waiting for its number or
+    /// title may outlast [`HOLD_WINDOW`], but what it completes then is a card.
+    pub(super) fn lasts(&self) -> Duration {
+        let waiting = matches!(self.kind, PendingKind::Number { .. })
+            || open_and(self)
+            || matches!(self.kind, PendingKind::Title { .. }) && self.carry.is_empty();
+        if waiting {
+            PENDING_HYMN_TTL
+        } else if releases_by_time(self) {
+            // A hold only the clock could release means speech went on, so the next fragment
+            // decides it up to HOLD_LATE.
+            HOLD_LATE
+        } else {
+            HOLD_WINDOW
+        }
+    }
+
+    /// The call after a fragment that was only a filler: "Amazing Grace" then "um" then
+    /// "Blessed Assurance" are two titles.
+    pub(super) fn after_filler(self) -> Self {
+        let kind = match self.kind {
+            PendingKind::Title { capital, cued } | PendingKind::Comma { capital, cued }
+                if !self.carry.is_empty() =>
+            {
+                PendingKind::Aside {
+                    capital,
+                    cued,
+                    hedged: false,
+                }
+            }
+            kind => kind,
+        };
+        Self { kind, ..self }
+    }
+
+    /// How `text` sets the call aside, as "hold on", "wait", "not yet" or "X instead" do.
+    pub(super) fn set_aside_by(&self, text: &str) -> Option<PutOff> {
+        let put_off = puts_off(&tokenize(text))?;
+        let takes = match self.kind {
+            PendingKind::Open(_) | PendingKind::Held(_) => true,
+            // A title is also refused by "not that one, Blessed Assurance", which names the
+            // right one, so only a wait or an instead takes it back here.
+            PendingKind::Title { .. } | PendingKind::Comma { .. } | PendingKind::Aside { .. } => {
+                matches!(put_off, PutOff::Wait | PutOff::Instead)
+            }
+            PendingKind::Number { .. } | PendingKind::Fixing(_) => false,
+        };
+        takes.then_some(put_off)
+    }
 }

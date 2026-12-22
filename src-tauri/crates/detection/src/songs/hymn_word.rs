@@ -1,6 +1,7 @@
 //! A hymn word with the words round it: a number now, one still to come, or only talk.
 
 use super::counts::plural_after;
+use super::cue_scan::Named;
 use super::cueless::leads_in;
 use super::number_fixes::retracts;
 use super::numbers::{
@@ -132,8 +133,7 @@ pub(super) fn hymn_word(
     before: &str,
     (text, tail): (&str, &[Token]),
     (homophone, book, books): (bool, bool, bool),
-    (numbers, joined): (&mut Vec<i32>, &mut Vec<i32>),
-    (hold, carry): (&mut Option<PendingKind>, &mut String),
+    named: &mut Named,
 ) {
     // "last week we sang hymn 220" is about another service, and
     // "my favourite hymn is 245" talks about one.
@@ -169,16 +169,20 @@ pub(super) fn hymn_word(
         if opens_in_hymn(before)
             || quotes_a_verse(&tail[end..]) && (!called || only_supposed(before))
         {
-            joined.push(number);
+            named.joined.push(number);
             return;
         }
         // "hymn 120, let me check, hymn 121": the first was only a thought.
-        if !homophone && !numbers.is_empty() && !numbers.contains(&number) && unconnected(before) {
-            numbers.clear();
-            joined.clear();
+        if !homophone
+            && !named.numbers.is_empty()
+            && !named.numbers.contains(&number)
+            && unconnected(before)
+        {
+            named.numbers.clear();
+            named.joined.clear();
         }
-        if !numbers.contains(&number) {
-            numbers.push(number);
+        if !named.numbers.contains(&number) {
+            named.numbers.push(number);
         }
         if !homophone {
             let mut later = later_numbers(tail, text, end, number).0;
@@ -187,7 +191,7 @@ pub(super) fn hymn_word(
                 .checked_sub(1)
                 .map_or(number, |at| with_and_tens(tail, at, number).0);
             later.retain(|&other| other != sum - number);
-            joined.extend(later);
+            named.joined.extend(later);
         }
     } else if let Some((number, page)) =
         number_before_hymn_books(before, tail, book).or_else(|| {
@@ -198,8 +202,12 @@ pub(super) fn hymn_word(
         })
     {
         // "Hymn 12 on page 250 in your hymnals" already has its number.
-        let known = page && !(numbers.is_empty() && joined.is_empty());
-        let found = if page { joined } else { numbers };
+        let known = page && !(named.numbers.is_empty() && named.joined.is_empty());
+        let found = if page {
+            &mut named.joined
+        } else {
+            &mut named.numbers
+        };
         if !known && !found.contains(&number) {
             found.push(number);
         }
@@ -207,7 +215,7 @@ pub(super) fn hymn_word(
         // "Hymn 72, hold on." is put off: a card, where a take-back shows nothing.
         hedge_follows(tail, end) && puts_off(&tail[end..]) == Some(PutOff::Wait)
     }) {
-        joined.push(number);
+        named.joined.push(number);
     } else if !hymn_is_talked_of(before)
         && !call_to_sing(before, "").1
         && !points_back(before, "", true)
@@ -216,8 +224,8 @@ pub(super) fn hymn_word(
         && (!books || opens_the_books(before))
     {
         // "that old hymn." waits for nothing.
-        *hold = Some(hymn_hold(before, hold.as_ref()));
-        carry.clear();
+        named.hold = Some(hymn_hold(before, named.hold.as_ref()));
+        named.carry.clear();
     }
 }
 
