@@ -57,30 +57,33 @@ async fn early_text(
     }
 }
 
-/// Send a completed sentence to the semantic worker, or drop it if the worker
-/// is busy.
-fn send_sentence(
-    tx: &tokio::sync::mpsc::Sender<String>,
-    sentence: String,
-    sent: &Arc<AtomicU64>,
-    dropped: &Arc<AtomicU64>,
-) {
-    if tx.try_send(sentence).is_ok() {
-        let n = sent.fetch_add(1, Ordering::Relaxed) + 1;
-        if n.is_multiple_of(25) {
-            let depth = tx.max_capacity() - tx.capacity();
-            let d = dropped.load(Ordering::Relaxed);
-            log::info!(
-                "[QUEUE] semantic_tx sent={n} dropped={d} depth={depth}/{}",
-                tx.max_capacity()
-            );
+/// [DIAG] Counts what went into a detection queue and what a full one dropped, so
+/// we can tell when its worker falls behind. Logged every 25 sends with the depth.
+struct Tally {
+    queue: &'static str,
+    sent: u64,
+    dropped: u64,
+}
+
+impl Tally {
+    fn new(queue: &'static str) -> Self {
+        Self { queue, sent: 0, dropped: 0 }
+    }
+
+    fn note<T>(&mut self, went_in: bool, tx: &tokio::sync::mpsc::Sender<T>) {
+        let queue = self.queue;
+        if went_in {
+            self.sent += 1;
+            if self.sent.is_multiple_of(25) {
+                let (sent, dropped, size) = (self.sent, self.dropped, tx.max_capacity());
+                let depth = size - tx.capacity();
+                log::info!("[QUEUE] {queue} sent={sent} dropped={dropped} depth={depth}/{size}");
+            }
+        } else {
+            self.dropped += 1;
+            let (sent, dropped) = (self.sent, self.dropped);
+            log::warn!("[QUEUE] {queue} DROPPED (consumer behind) sent={sent} dropped={dropped}");
         }
-    } else {
-        let d = dropped.fetch_add(1, Ordering::Relaxed) + 1;
-        let s = sent.load(Ordering::Relaxed);
-        log::warn!(
-            "[QUEUE] semantic_tx DROPPED (consumer behind) sent={s} dropped={d}"
-        );
     }
 }
 
@@ -94,6 +97,13 @@ fn truncate_safe(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
+}
+
+/// The session's transcript log, or none when it can't be made. Listening goes on without it.
+fn open_transcript_log(app: &AppHandle) -> Option<std::io::BufWriter<std::fs::File>> {
+    create_transcript_log(app)
+        .inspect_err(|e| log::warn!("[STT] transcript log disabled: {e}"))
+        .ok()
 }
 
 /// Create this session's JSONL transcript log. Logging is an opt-in setting.
@@ -603,7 +613,6 @@ fn provider_status(
 /// Replies with the active translation and its revision, so the frontend
 /// picks up a voice command whose event it dropped with the last session (see
 /// [`stop_session`]).
-#[expect(clippy::too_many_lines, reason = "pipeline setup is inherently complex")]
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is a field the frontend sends with the command"
@@ -622,9 +631,8 @@ pub async fn start_transcription(
     practice: Option<bool>,
 ) -> Result<ActiveTranslation, String> {
     let acts = acts_on_speech(test);
-    let commands = obeys_commands(test, practice);
-    // ── 1. Refuse to start twice, or after this session was stopped ────
-    let (stt_active, audio_active, use_gpu_pref, mic_gain) = {
+    // Refuse to start twice, or after this session was stopped.
+    let (stt_active, audio_active, use_gpu, mic_gain) = {
         let mut app_state = lock_or_recover(&state);
         let (stt_active, audio_active) = reserve_session(&mut app_state, session)?;
         // The settings mic check holds the same device. Transcription takes over
@@ -646,6 +654,7 @@ pub async fn start_transcription(
 
     // Releases the reservation if setup returns early with an error.
     let reservation = Reservation::new(&stt_active, &audio_active);
+    let live = Live { active: stt_active, session };
 
     // Each session starts with no reading cursor. The last session's flag is
     // already clear, so its workers can no longer move the cursor (see
@@ -657,624 +666,593 @@ pub async fn start_transcription(
         lock_or_recover(app.state::<Mutex<hark_detection::DirectDetector>>().inner()).reset();
     }
 
+    // Deepgram is the default.
     let provider_name = provider.as_deref().unwrap_or("deepgram");
-
-    // ── 2. Build the STT provider ───────────────────────────────────────
-    let stt_provider = match provider_name {
-        #[cfg(feature = "whisper")]
-        "whisper" => {
-            use crate::commands::whisper_model;
-            if !whisper_model::processor_supported() {
-                return Err(whisper_model::OLD_PROCESSOR.into());
-            }
-            let model_path = whisper_model::find_model(&app)
-                .ok_or_else(|| whisper_model::NO_MODEL.to_string())?;
-            let n_threads = whisper_model::whisper_threads();
-
-            log::info!(
-                "Starting Whisper transcription: model={}, threads={n_threads}, device_id={device_id:?}",
-                model_path.display()
-            );
-
-            let provider = hark_stt::WhisperProvider::new(
-                model_path,
-                None,
-                n_threads,
-                use_gpu_pref,
-            );
-            {
-                let mut app_state = lock_or_recover(&state);
-                // device_label() is the device we asked for, which may not be the one in
-                // use. whisper.cpp falls back to CPU without telling us if Vulkan fails at
-                // model load, and the stored label isn't updated. We accept that.
-                app_state.whisper_device = provider.device_label().to_string();
-            }
-            log::info!("Whisper device: {}", provider.device_label());
-            SttProvider::Whisper(provider)
-        }
-        #[cfg(not(feature = "whisper"))]
-        "whisper" => {
-            let _ = use_gpu_pref;
-            return Err(
-                "Whisper support not compiled. Rebuild with --features whisper".into(),
-            );
-        }
-        _ => {
-            // Deepgram is the default.
-            let resolved_api_key = if api_key.is_empty() {
-                std::env::var("DEEPGRAM_API_KEY").unwrap_or_default()
-            } else {
-                api_key
-            };
-
-            if resolved_api_key.is_empty() {
-                return Err(
-                    "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var."
-                        .into(),
-                );
-            }
-
-            log::info!(
-                "Starting Deepgram transcription: device_id={device_id:?}, gain={gain:?}"
-            );
-
-            {
-                let mut app_state = lock_or_recover(&state);
-                app_state.whisper_device = "n/a (cloud)".to_string();
-            }
-
-            let stt_config = SttConfig {
-                api_key: resolved_api_key,
-                model: "nova-3".to_string(),
-                language: None,
-            };
-
-            SttProvider::Deepgram(DeepgramClient::new(stt_config))
-        }
+    log::info!("Starting {provider_name} transcription: device_id={device_id:?}, gain={gain:?}");
+    let stt_provider = if provider_name == "whisper" {
+        whisper_provider(&app, &state, use_gpu)?
+    } else {
+        deepgram_provider(&state, api_key)?
     };
 
     reservation.keep();
     // A stop that came in while the provider was being built wins.
-    if !stt_active.load(Ordering::SeqCst) {
+    if !live.active.load(Ordering::SeqCst) {
         audio_active.store(false, Ordering::SeqCst);
         return Err(STOPPED_WHILE_STARTING.into());
     }
 
-    // ── 3. Channels ─────────────────────────────────────────────────────
     // 10 s of audio. A socket write that stalls for its 4 s timeout stops the provider
     // reading, and 10 s rides that out. Speech it turns away is told, at most once a minute.
-    let (audio_send_tx, audio_send_rx) = tokio::sync::mpsc::channel::<AudioFrame>(512);
-
-    // ── 4. Audio capture and fan-out thread ─────────────────────────────
+    let (audio_tx, audio_rx) = tokio::sync::mpsc::channel::<AudioFrame>(512);
+    let fan_out = FanOut {
+        app: app.clone(),
+        live: live.clone(),
+        device_id,
+        mic_gain,
+        provider: provider_name.to_owned(),
+        audio_tx,
+    };
     // cpal's `Stream` inside `AudioCapture` is !Send, so it has to be created
-    // and dropped on the same thread. This thread starts capture, reads
-    // AudioFrames, emits audio_level events, and forwards samples to the STT
-    // provider over crossbeam.
-    let fan_active = stt_active.clone();
-    let fan_app = app.clone();
-    let fan_provider = provider_name.to_owned();
-
+    // and dropped on the same thread.
     std::thread::Builder::new()
         .name("audio-fanout".into())
-        .spawn(move || {
-            // cpal's stream-error callback sets this when the OS device disappears.
-            // The outer loop checks it, along with frame silence, to notice the loss
-            // and rebuild capture once the device is back.
-            let device_lost = Arc::new(AtomicBool::new(false));
-            let mut frame_count: u64 = 0;
-            let mut mic = MicWatch::new(session);
-            let mut dropped = Dropped::new(&fan_provider);
-            // Lost speech, not a broken connection, so it is a missed notice and leaves the
-            // status alone.
-            let say = |said: String| emit_tagged(&fan_app, "stt_missed", session, said);
-
-            // Outer loop: rebuild `AudioCapture` each time the device is lost and comes
-            // back. It exits only when `stop_transcription` clears `fan_active`.
-            'outer: loop {
-                if !fan_active.load(Ordering::SeqCst) {
-                    break 'outer;
-                }
-
-                let config = AudioConfig {
-                    device_id: device_id.clone(),
-                    gain: mic_gain.clone(),
-                };
-
-                let (audio_tx, audio_rx) = crossbeam_channel::bounded::<AudioFrame>(64);
-                device_lost.store(false, Ordering::SeqCst);
-
-                let capture = match hark_audio::capture::start(
-                    config,
-                    audio_tx,
-                    device_lost.clone(),
-                ) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        if let Some(lost) = mic.lose() {
-                            log::warn!(
-                                "[AUDIO] Source unavailable: {e}. Waiting for reconnect"
-                            );
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
-                            // Zero the level meter so the UI shows the gap.
-                            emit_tagged(
-                                &fan_app,
-                                EVENT_AUDIO_LEVEL,
-                                session,
-                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
-                            );
-                        }
-                        pause_before_retry(&mut dropped, &say, Duration::from_millis(750));
-                        continue 'outer;
-                    }
-                };
-
-                log::info!("Audio capture started on fanout thread");
-
-                let mut reading = Reading::new();
-
-                // Inner loop: pump frames until the device is lost or stop is requested.
-                loop {
-                    if !fan_active.load(Ordering::SeqCst) {
-                        capture.stop();
-                        break 'outer;
-                    }
-
-                    let on_frame = |frame: &AudioFrame| {
-                        frame_count += 1;
-                        if let Some(back) = mic.frame() {
-                            log::info!("[AUDIO] Source recovered, frames arriving");
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
-                        }
-                        // Emit a level on every 4th frame to throttle audio_level events.
-                        if frame_count.is_multiple_of(4) {
-                            let level = hark_audio::meter::compute_level(&frame.samples);
-                            let payload = AudioLevelPayload { rms: level.rms, peak: level.peak };
-                            emit_tagged(&fan_app, EVENT_AUDIO_LEVEL, session, payload);
-                        }
-                    };
-                    let wait = Duration::from_millis(100);
-                    let pumped = pump(
-                        &audio_rx,
-                        wait,
-                        &audio_send_tx,
-                        &mut reading,
-                        &mut dropped,
-                        on_frame,
-                        &say,
-                    );
-                    // The capture's sender was dropped, so rebuild, or a stop came during the wait,
-                    // so the outer loop ends without calling the mic lost.
-                    if pumped == Pumped::Closed || !fan_active.load(Ordering::SeqCst) {
-                        break;
-                    }
-
-                    // Two loss signals: cpal's err_fn fired, or the mic went quiet.
-                    if device_lost.load(Ordering::SeqCst) || pumped == Pumped::MicQuiet {
-                        log::warn!(
-                            "[AUDIO] Source lost (err_flag={}, silent_for={:?}), dropping capture",
-                            device_lost.load(Ordering::SeqCst),
-                            reading.last_frame_at.elapsed()
-                        );
-                        if let Some(lost) = mic.lose() {
-                            let _ = fan_app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
-                            emit_tagged(
-                                &fan_app,
-                                EVENT_AUDIO_LEVEL,
-                                session,
-                                AudioLevelPayload { rms: 0.0, peak: 0.0 },
-                            );
-                        }
-                        break; // drop `capture`, outer loop rebuilds
-                    }
-                }
-
-                // Dropping `capture` stops the cpal stream.
-                capture.stop();
-            }
-
-            // Loss told after the stop shows as the stopped session's, like a late final.
-            tell_at_stop(&mut dropped, &say);
-            log::info!("Audio capture stopped on fanout thread");
-        })
+        .spawn(move || fan_out.run())
         .map_err(|e| {
-            stt_active.store(false, Ordering::SeqCst);
+            live.active.store(false, Ordering::SeqCst);
             audio_active.store(false, Ordering::SeqCst);
             format!("Failed to spawn audio fanout thread: {e}")
         })?;
 
-    // ── 5. Run the STT provider on the tokio runtime ────────────────────
-    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TranscriptEvent>(64);
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel::<TranscriptEvent>(64);
+    tauri::async_runtime::spawn(run_provider(
+        app.clone(),
+        live.clone(),
+        audio_active,
+        stt_provider,
+        audio_rx,
+        event_tx,
+    ));
 
-    let conn_active = stt_active.clone();
-    let conn_audio = audio_active.clone();
-    let ended_app = app.clone();
-    let provider_log_name = stt_provider.name().to_string();
-    #[cfg(feature = "whisper")]
-    let is_whisper = provider_log_name == "whisper";
-
-    // Task A runs the STT provider (Deepgram WS+REST or local Whisper).
-    tauri::async_runtime::spawn(async move {
-        // The mic is already open, so speech said while the last worker finishes
-        // waits in the audio channel. The wait costs time to the first word, not words.
-        #[cfg(feature = "whisper")]
-        let waited = if is_whisper {
-            let slot = WHISPER_SLOT.get_or_init(Arc::default);
-            wait_for_old_worker(slot, &conn_active, OLD_WORKER_WAIT).await.map(Some)
-        } else {
-            Ok(None)
-        };
-        #[cfg(not(feature = "whisper"))]
-        let waited: Result<Option<()>, String> = Ok(None);
-        let error = match waited {
-            Ok(slot) => {
-                // The worker owns the slot, so it is freed only when the model is dropped.
-                #[cfg(feature = "whisper")]
-                let stt_provider = match slot {
-                    Some(slot) => stt_provider.in_slot(slot),
-                    None => stt_provider,
-                };
-                #[cfg(not(feature = "whisper"))]
-                let _ = slot;
-                stt_provider.start(audio_send_rx, event_tx).await.err().map(|e| {
-                    log::error!("[STT-{provider_log_name}] Provider failed: {e}");
-                    e.to_string()
-                })
-            }
-            Err(message) => Some(message),
-        };
-        // The flag is still set only when the provider ended on its own. A stop
-        // from the frontend clears it first and the frontend already knows.
-        let managed: State<'_, Mutex<AppState>> = ended_app.state();
-        let ended = end_session(&lock_or_recover(&managed), &conn_active);
-        if let Some(translation) = ended {
-            conn_audio.store(false, Ordering::SeqCst);
-            emit_tagged(&ended_app, "stt_ended", session, SttEnded { error, translation });
-        }
-        log::info!("[STT-{provider_log_name}] Provider task exited");
-    });
-
-    // Task B reads TranscriptEvents, emits them to the frontend and runs detection.
-    let evt_live = Live {
-        active: stt_active.clone(),
-        session,
+    let listener = Listener {
+        acts,
+        commands: obeys_commands(test, practice),
+        transcript_log: if log_transcripts.unwrap_or(false) { open_transcript_log(&app) } else { None },
+        sentences: hark_detection::SentenceBuffer::new(),
+        quiet: hark_stt::Quiet::default(),
+        workers: spawn_workers(&app, &live),
+        detect_tally: Tally::new("detect_tx"),
+        semantic_tally: Tally::new("semantic_tx"),
+        app,
+        live,
     };
-    let evt_active = evt_live.active.clone();
-    let event_app = app.clone();
-
-    // Semantic detection queue. Sends never block and drop when it's full.
-    let (semantic_tx, mut semantic_rx) = tokio::sync::mpsc::channel::<String>(4);
-
-    // Direct detection and reading mode queue. Also non-blocking.
-    // It carries fragments and hold releases in one queue, so a release is ordered after every
-    // fragment already queued.
-    let (detect_tx, mut detect_rx) = tokio::sync::mpsc::channel::<Detect>(16);
-
-    // [DIAG] Counts sends and drops so we can tell when the detection workers
-    // fall behind. Logged every 25 sends with the current queue depth.
-    let detect_sent = Arc::new(AtomicU64::new(0));
-    let detect_dropped = Arc::new(AtomicU64::new(0));
-    let semantic_sent = Arc::new(AtomicU64::new(0));
-    let semantic_dropped = Arc::new(AtomicU64::new(0));
-
-    // The quote verses either search sent lately, so one verse shows once.
-    let sent_quotes = Arc::new(Mutex::new(hark_detection::early::SentQuotes::default()));
-
-    // Semantic detection worker. ONNX inference runs in spawn_blocking so it
-    // doesn't starve the tokio runtime, which also runs the WebSocket readers
-    // and event emitters.
-    // Both workers stop at the first queued item after their session ends, and
-    // a lookup still running at the stop drops its result (`emit_if_live`), so
-    // detections heard before a stop never publish into the next session.
-    let sem_app = app.clone();
-    let sem_live = Live {
-        active: stt_active.clone(),
-        session,
-    };
-    let sem_sent = sent_quotes.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(text) = semantic_rx.recv().await {
-            if !sem_live.active.load(Ordering::SeqCst) {
-                break;
-            }
-            let app_clone = sem_app.clone();
-            let live = sem_live.clone();
-            let sent = sem_sent.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                run_semantic_detection(&app_clone, &live, &text, &sent);
-            })
-            .await;
-        }
-    });
-
-    // Early quote worker. It looks for a quote in the words heard so far,
-    // before the sentence ends. The channel holds only the latest words, so
-    // words that come in during a search are searched once it's done, and a
-    // slow search never builds a queue.
-    let (early_tx, mut early_rx) = tokio::sync::watch::channel(String::new());
-    let early_app = app.clone();
-    let early_live = Live {
-        active: stt_active.clone(),
-        session,
-    };
-    tauri::async_runtime::spawn(async move {
-        let mut pace = hark_detection::early::EarlyPace::default();
-        let mut finder = hark_detection::early::EarlyQuotes::new();
-        while early_rx.changed().await.is_ok() {
-            if !early_live.active.load(Ordering::SeqCst) {
-                break;
-            }
-            let Some(words) = early_text(&mut early_rx, &pace).await else {
-                continue;
-            };
-            pace.ran(&words, Instant::now());
-            let app_clone = early_app.clone();
-            let live = early_live.clone();
-            let sent = sent_quotes.clone();
-            let searched = tokio::task::spawn_blocking(move || {
-                run_early_quotes(&app_clone, &live, &words, &mut finder, &sent);
-                finder
-            })
-            .await;
-            finder = searched.unwrap_or_default();
-        }
-    });
-
-    // Direct detection and reading mode worker, kept off the transcript path.
-    // It uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
-    // runtime.
-    let det_app = app.clone();
-    let det_live = Live {
-        active: stt_active.clone(),
-        session,
-    };
-    tauri::async_runtime::spawn(async move {
-        while let Some(item) = detect_rx.recv().await {
-            if !det_live.active.load(Ordering::SeqCst) {
-                break;
-            }
-            let app_clone = det_app.clone();
-            let live = det_live.clone();
-            let _ = tokio::task::spawn_blocking(move || match item {
-                Detect::Fragment(transcript) => {
-                    let direct_found = run_direct_detection(&app_clone, &live, &transcript);
-                    run_song_detection(&app_clone, &live, &transcript);
-                    check_reading_mode(&app_clone, &live, &transcript, direct_found);
-                }
-                Detect::Release => release_held(&app_clone, &live),
-            })
-            .await;
-        }
-    });
-
-    let detect_sent_evt = detect_sent.clone();
-    let detect_dropped_evt = detect_dropped.clone();
-    let semantic_sent_evt = semantic_sent.clone();
-    let semantic_dropped_evt = semantic_dropped.clone();
-
-    // Opt-in transcript log, used to collect real sermons for detection tuning.
-    let mut transcript_log = if log_transcripts.unwrap_or(false) {
-        match create_transcript_log(&app) {
-            Ok(writer) => Some(writer),
-            Err(e) => {
-                log::warn!("[STT] transcript log disabled: {e}");
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    tauri::async_runtime::spawn(async move {
-        // Sentence buffer for the semantic path. Only this task touches it, so it
-        // needs no lock. Direct detection still runs on raw fragments. Only the
-        // semantic path waits for full sentences.
-        let mut sentence_buffer = hark_detection::SentenceBuffer::new();
-        // What the provider says about speech, so a tick lets go of a hold only in a quiet room.
-        let mut quiet = hark_stt::Quiet::default();
-        let mut flush_interval =
-            tokio::time::interval(std::time::Duration::from_secs(1));
-        flush_interval.set_missed_tick_behavior(
-            tokio::time::MissedTickBehavior::Delay,
-        );
-
-        loop {
-            tokio::select! {
-                maybe_event = event_rx.recv() => {
-                    let Some(event) = maybe_event else { break };
-                    // After a stop the provider still hands over the last words. They
-                    // reach the transcript, and nothing else acts on them. A notice that
-                    // speech was lost reaches the operator too.
-                    let stopped = !evt_active.load(Ordering::SeqCst);
-                    let lasting =
-                        matches!(event, TranscriptEvent::Final { .. } | TranscriptEvent::Missed(_));
-                    if stopped && !lasting {
-                        continue;
-                    }
-                    quiet.note(&event, std::time::Instant::now());
-                    match event {
-                        TranscriptEvent::Partial { transcript, .. } => {
-                            if !transcript.is_empty() {
-                                let t0 = std::time::Instant::now();
-                                emit_tagged(
-                                    &event_app,
-                                    EVENT_TRANSCRIPT_PARTIAL,
-                                    session,
-                                    TranscriptPayload {
-                                        text: transcript.clone(),
-                                        is_final: false,
-                                        confidence: 0.0,
-                                    },
-                                );
-
-                                // Check translation commands on partials too. It's cheap string matching,
-                                // and switching feels instant instead of waiting for speech_final.
-                                if commands {
-                                    check_translation_command(&event_app, &evt_live, &transcript);
-                                }
-                                if acts {
-                                    early_tx.send_replace(early_words(sentence_buffer.pending(), &transcript));
-                                }
-                                log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
-                            }
-                        }
-                        TranscriptEvent::Final {
-                            transcript,
-                            confidence,
-                            speech_final,
-                            ..
-                        } => {
-                            if !transcript.is_empty() {
-                                let t0 = std::time::Instant::now();
-                                // A synchronous std::fs write is fine here. Finals arrive about once a
-                                // second and the flush is tiny. Keep it out of any hot path.
-                                if let Some(writer) = transcript_log.as_mut() {
-                                    use std::io::Write;
-                                    #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
-                                    let t = std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .unwrap_or_default()
-                                        .as_millis() as u64;
-                                    let line = serde_json::json!({
-                                        "t": t,
-                                        "text": transcript,
-                                        "speech_final": speech_final,
-                                    });
-                                    let _ = writeln!(writer, "{line}");
-                                    let _ = writer.flush();
-                                }
-                                // Emit the final transcript segment right away, before any detection work.
-                                emit_tagged(
-                                    &event_app,
-                                    EVENT_TRANSCRIPT_FINAL,
-                                    session,
-                                    TranscriptPayload {
-                                        text: transcript.clone(),
-                                        is_final: true,
-                                        confidence,
-                                    },
-                                );
-
-                                // A final that comes after a stop is the last words, said
-                                // before the operator pressed stop. It joins the transcript
-                                // and stops there. Detection is not run on it: the session
-                                // is over, so no card, auto-show or queue entry may follow,
-                                // and nothing from an old session reaches the room alone.
-                                // A test only shows the words. With nothing sent on, the
-                                // sentence buffer stays empty and the flush tick sends nothing.
-                                if !acts || stopped {
-                                    continue;
-                                }
-
-                                // Translation commands are cheap (<1ms), so check them inline.
-                                if commands {
-                                    check_translation_command(&event_app, &evt_live, &transcript);
-                                }
-
-                                // Detection runs on the worker pool. The consumer moves straight on to the
-                                // next transcript.
-                                let now = std::time::Instant::now();
-                                if queue_fragment(&detect_tx, &transcript, &mut quiet, now) {
-                                    let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                    if n.is_multiple_of(25) {
-                                        let depth = detect_tx.max_capacity() - detect_tx.capacity();
-                                        let dropped = detect_dropped_evt.load(Ordering::Relaxed);
-                                        log::info!(
-                                            "[QUEUE] detect_tx sent={n} dropped={dropped} depth={depth}/{}",
-                                            detect_tx.max_capacity()
-                                        );
-                                    }
-                                } else {
-                                    let d = detect_dropped_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                    let sent = detect_sent_evt.load(Ordering::Relaxed);
-                                    log::warn!(
-                                        "[QUEUE] detect_tx DROPPED (consumer behind) sent={sent} dropped={d}"
-                                    );
-                                }
-
-                                // Semantic path: collect fragments into full sentences. A sentence flushes
-                                // on end punctuation, on the provider's speech_final, or on the 1s interval
-                                // tick below. A mid-utterance Whisper cut lets direct detection run
-                                // without forcing a sentence boundary for semantic detection.
-                                if let Some(sentence) = sentence_buffer.append(&transcript) {
-                                    send_sentence(
-                                        &semantic_tx,
-                                        sentence,
-                                        &semantic_sent_evt,
-                                        &semantic_dropped_evt,
-                                    );
-                                }
-                                if speech_final {
-                                    if let Some(sentence) = sentence_buffer.force_flush() {
-                                        send_sentence(
-                                            &semantic_tx,
-                                            sentence,
-                                            &semantic_sent_evt,
-                                            &semantic_dropped_evt,
-                                        );
-                                    }
-                                }
-                                // A sentence still going is searched early. A sent one is
-                                // left to the sentence search, so this is then empty.
-                                early_tx.send_replace(sentence_buffer.pending().to_string());
-
-                                log::debug!("[EVT] Final processed in {:?} ({:?})", t0.elapsed(), truncate_safe(&transcript, 40));
-                            }
-                        }
-                        // Do nothing. speech_final already flushes the sentence buffer at the end of
-                        // speech, and flushing here too would send the same sentence twice.
-                        // Speech was lost. The operator hears it even after a stop, so
-                        // it is not a status that changes the connection.
-                        TranscriptEvent::Missed(message) => {
-                            emit_tagged(&event_app, "stt_missed", session, message);
-                        }
-                        // The live connection is blocked and REST carries the words.
-                        // The session works, so this is no status change either.
-                        TranscriptEvent::Late(message) => {
-                            emit_tagged(&event_app, "stt_late", session, message);
-                        }
-                        TranscriptEvent::UtteranceEnd
-                        | TranscriptEvent::Unheard
-                        | TranscriptEvent::Transcribing
-                        | TranscriptEvent::Transcribed => {}
-                        TranscriptEvent::SpeechStarted => {
-                            emit_tagged(&event_app, "stt_speech_started", session, ());
-                        }
-                        status @ (TranscriptEvent::Error(_)
-                        | TranscriptEvent::Connected
-                        | TranscriptEvent::Disconnected) => {
-                            if let Some((name, payload)) = provider_status(session, &status) {
-                                let _ = event_app.emit(name, payload);
-                            }
-                        }
-                    }
-                }
-                _ = flush_interval.tick() => {
-                    if !evt_active.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    // A real session lets go of an item held for a speaker who trailed
-                    // off, once the room is quiet. A Test mic session acts on nothing. The
-                    // release rides the detect queue behind any fragment already in it.
-                    let now = std::time::Instant::now();
-                    let held = || anything_held(&event_app, &evt_live);
-                    ask_release(acts, &quiet, now, held, &detect_tx);
-                    // The buffer flushes on its own 3s silence timeout.
-                    if let Some(sentence) = sentence_buffer.check_timeout() {
-                        send_sentence(
-                            &semantic_tx,
-                            sentence,
-                            &semantic_sent_evt,
-                            &semantic_dropped_evt,
-                        );
-                    }
-                }
-            }
-        }
-
-        log::info!("Transcript event consumer task exited");
-    });
+    tauri::async_runtime::spawn(listener.run(event_rx));
 
     Ok(lock_or_recover(&state).active_translation())
+}
+
+/// Whisper, on this computer.
+#[cfg(feature = "whisper")]
+fn whisper_provider(
+    app: &AppHandle,
+    state: &Mutex<AppState>,
+    use_gpu: bool,
+) -> Result<SttProvider, String> {
+    use crate::commands::whisper_model;
+    if !whisper_model::processor_supported() {
+        return Err(whisper_model::OLD_PROCESSOR.into());
+    }
+    let model_path =
+        whisper_model::find_model(app).ok_or_else(|| whisper_model::NO_MODEL.to_string())?;
+    let n_threads = whisper_model::whisper_threads();
+    log::info!("Whisper model={}, threads={n_threads}", model_path.display());
+
+    let provider = hark_stt::WhisperProvider::new(model_path, None, n_threads, use_gpu);
+    // device_label() is the device we asked for, which may not be the one in
+    // use. whisper.cpp falls back to CPU without telling us if Vulkan fails at
+    // model load, and the stored label isn't updated. We accept that.
+    let device = provider.device_label().to_string();
+    log::info!("Whisper device: {device}");
+    lock_or_recover(state).whisper_device = device;
+    Ok(SttProvider::Whisper(provider))
+}
+
+#[cfg(not(feature = "whisper"))]
+fn whisper_provider(
+    _app: &AppHandle,
+    _state: &Mutex<AppState>,
+    _use_gpu: bool,
+) -> Result<SttProvider, String> {
+    Err("Whisper support not compiled. Rebuild with --features whisper".into())
+}
+
+/// Deepgram, over the internet, with the key from Settings or the environment.
+fn deepgram_provider(state: &Mutex<AppState>, api_key: String) -> Result<SttProvider, String> {
+    let api_key = if api_key.is_empty() {
+        std::env::var("DEEPGRAM_API_KEY").unwrap_or_default()
+    } else {
+        api_key
+    };
+    if api_key.is_empty() {
+        return Err(
+            "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var."
+                .into(),
+        );
+    }
+    lock_or_recover(state).whisper_device = "n/a (cloud)".to_string();
+    Ok(SttProvider::Deepgram(DeepgramClient::new(SttConfig {
+        api_key,
+        model: "nova-3".to_string(),
+        language: None,
+    })))
+}
+
+/// One session's audio thread. It opens the mic, emits `audio_level`, and passes the
+/// frames on to the STT provider.
+struct FanOut {
+    app: AppHandle,
+    live: Live,
+    device_id: Option<String>,
+    mic_gain: hark_audio::Gain,
+    provider: String,
+    audio_tx: tokio::sync::mpsc::Sender<AudioFrame>,
+}
+
+impl FanOut {
+    /// Runs until `stop_transcription` clears the session's flag. It rebuilds the
+    /// capture each time the device is lost and comes back.
+    fn run(self) {
+        // cpal's stream-error callback sets this when the OS device disappears.
+        // `read` checks it, along with frame silence, to notice the loss.
+        let device_lost = Arc::new(AtomicBool::new(false));
+        let mut mic = MicWatch::new(self.live.session);
+        let mut dropped = Dropped::new(&self.provider);
+        let mut frame_count: u64 = 0;
+
+        while self.live.active.load(Ordering::SeqCst) {
+            let config = AudioConfig {
+                device_id: self.device_id.clone(),
+                gain: self.mic_gain.clone(),
+            };
+            let (frames_tx, frames) = crossbeam_channel::bounded::<AudioFrame>(64);
+            device_lost.store(false, Ordering::SeqCst);
+
+            match hark_audio::capture::start(config, frames_tx, device_lost.clone()) {
+                Ok(capture) => {
+                    log::info!("Audio capture started on fanout thread");
+                    self.read(&frames, &device_lost, &mut mic, &mut dropped, &mut frame_count);
+                    // Ends the cpal stream, on the thread that made it.
+                    capture.stop();
+                }
+                Err(e) => {
+                    if self.mic_lost(&mut mic) {
+                        log::warn!("[AUDIO] Source unavailable: {e}. Waiting for reconnect");
+                    }
+                    pause_before_retry(
+                        &mut dropped,
+                        &|said| self.say(said),
+                        Duration::from_millis(750),
+                    );
+                }
+            }
+        }
+
+        // Loss told after the stop shows as the stopped session's, like a late final.
+        tell_at_stop(&mut dropped, &|said| self.say(said));
+        log::info!("Audio capture stopped on fanout thread");
+    }
+
+    /// Passes one capture's frames on, until its device is lost or a stop is requested.
+    fn read(
+        &self,
+        frames: &crossbeam_channel::Receiver<AudioFrame>,
+        device_lost: &AtomicBool,
+        mic: &mut MicWatch,
+        dropped: &mut Dropped,
+        frame_count: &mut u64,
+    ) {
+        let mut reading = Reading::new();
+        while self.live.active.load(Ordering::SeqCst) {
+            let on_frame = |frame: &AudioFrame| {
+                *frame_count += 1;
+                if let Some(back) = mic.frame() {
+                    log::info!("[AUDIO] Source recovered, frames arriving");
+                    let _ = self.app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
+                }
+                // Emit a level on every 4th frame to throttle audio_level events.
+                if frame_count.is_multiple_of(4) {
+                    let level = hark_audio::meter::compute_level(&frame.samples);
+                    self.level(level.rms, level.peak);
+                }
+            };
+            let pumped = pump(
+                frames,
+                Duration::from_millis(100),
+                &self.audio_tx,
+                &mut reading,
+                dropped,
+                on_frame,
+                &|said| self.say(said),
+            );
+            // The capture's sender was dropped, so rebuild, or a stop came during the wait,
+            // so end without calling the mic lost.
+            if pumped == Pumped::Closed || !self.live.active.load(Ordering::SeqCst) {
+                return;
+            }
+
+            // Two loss signals: cpal's err_fn fired, or the mic went quiet.
+            let errored = device_lost.load(Ordering::SeqCst);
+            if errored || pumped == Pumped::MicQuiet {
+                log::warn!(
+                    "[AUDIO] Source lost (err_flag={errored}, silent_for={:?}), dropping capture",
+                    reading.last_frame_at.elapsed()
+                );
+                self.mic_lost(mic);
+                return;
+            }
+        }
+    }
+
+    /// Tells the frontend the mic is gone, the first time only, and says if it did.
+    fn mic_lost(&self, mic: &mut MicWatch) -> bool {
+        let Some(lost) = mic.lose() else { return false };
+        let _ = self.app.emit(EVENT_AUDIO_SOURCE_LOST, lost);
+        // Zero the level meter so the UI shows the gap.
+        self.level(0.0, 0.0);
+        true
+    }
+
+    fn level(&self, rms: f32, peak: f32) {
+        let payload = AudioLevelPayload { rms, peak };
+        emit_tagged(&self.app, EVENT_AUDIO_LEVEL, self.live.session, payload);
+    }
+
+    /// Lost speech, not a broken connection, so it is a missed notice and leaves the
+    /// status alone.
+    fn say(&self, said: String) {
+        emit_tagged(&self.app, "stt_missed", self.live.session, said);
+    }
+}
+
+/// Runs the STT provider (Deepgram WS+REST or local Whisper) until it ends, and tells
+/// the frontend when it ended on its own.
+async fn run_provider(
+    app: AppHandle,
+    live: Live,
+    audio_active: Arc<AtomicBool>,
+    provider: SttProvider,
+    audio_rx: tokio::sync::mpsc::Receiver<AudioFrame>,
+    event_tx: tokio::sync::mpsc::Sender<TranscriptEvent>,
+) {
+    let name = provider.name().to_string();
+    // The mic is already open, so speech said while the last worker finishes
+    // waits in the audio channel. The wait costs time to the first word, not words.
+    #[cfg(feature = "whisper")]
+    let ready = if name == "whisper" {
+        let slot = WHISPER_SLOT.get_or_init(Arc::default);
+        // The worker owns the slot, so it is freed only when the model is dropped.
+        wait_for_old_worker(slot, &live.active, OLD_WORKER_WAIT)
+            .await
+            .map(|slot| provider.in_slot(slot))
+    } else {
+        Ok(provider)
+    };
+    #[cfg(not(feature = "whisper"))]
+    let ready: Result<SttProvider, String> = Ok(provider);
+    let error = match ready {
+        Ok(provider) => provider.start(audio_rx, event_tx).await.err().map(|e| {
+            log::error!("[STT-{name}] Provider failed: {e}");
+            e.to_string()
+        }),
+        Err(message) => Some(message),
+    };
+    // The flag is still set only when the provider ended on its own. A stop
+    // from the frontend clears it first and the frontend already knows.
+    let managed: State<'_, Mutex<AppState>> = app.state();
+    let ended = end_session(&lock_or_recover(&managed), &live.active);
+    if let Some(translation) = ended {
+        audio_active.store(false, Ordering::SeqCst);
+        emit_tagged(&app, "stt_ended", live.session, SttEnded { error, translation });
+    }
+    log::info!("[STT-{name}] Provider task exited");
+}
+
+/// The ways into a session's detection workers. Sends never block, and a full queue drops.
+/// The workers end when this is dropped.
+struct Workers {
+    /// Whole sentences, for search by meaning.
+    semantic: tokio::sync::mpsc::Sender<String>,
+    /// Fragments and hold releases in one queue, so a release is ordered after every
+    /// fragment already queued.
+    detect: tokio::sync::mpsc::Sender<Detect>,
+    /// The words heard so far. It holds only the latest, so words that come in during a
+    /// search are searched once it's done, and a slow search never builds a queue.
+    early: tokio::sync::watch::Sender<String>,
+}
+
+/// Starts a session's detection workers.
+///
+/// Each runs its searches in `spawn_blocking`, so inference, mutex locks and DB I/O don't
+/// starve the tokio runtime, which also runs the WebSocket readers and event emitters.
+/// They stop at the first queued item after their session ends, and a lookup still running
+/// at the stop drops its result (`emit_if_live`), so detections heard before a stop never
+/// publish into the next session.
+fn spawn_workers(app: &AppHandle, live: &Live) -> Workers {
+    let (semantic, semantic_rx) = tokio::sync::mpsc::channel(4);
+    let (detect, detect_rx) = tokio::sync::mpsc::channel(16);
+    let (early, early_rx) = tokio::sync::watch::channel(String::new());
+    // The quote verses either search sent lately, so one verse shows once.
+    let sent = SentQuotes::default();
+    let semantic_task = semantic_worker(app.clone(), live.clone(), semantic_rx, sent.clone());
+    tauri::async_runtime::spawn(semantic_task);
+    tauri::async_runtime::spawn(early_worker(app.clone(), live.clone(), early_rx, sent));
+    tauri::async_runtime::spawn(detect_worker(app.clone(), live.clone(), detect_rx));
+    Workers { semantic, detect, early }
+}
+
+type SentQuotes = Arc<Mutex<hark_detection::early::SentQuotes>>;
+
+/// Searches each finished sentence by meaning.
+async fn semantic_worker(
+    app: AppHandle,
+    live: Live,
+    mut sentences: tokio::sync::mpsc::Receiver<String>,
+    sent: SentQuotes,
+) {
+    while let Some(text) = sentences.recv().await {
+        if !live.active.load(Ordering::SeqCst) {
+            break;
+        }
+        let (app, live, sent) = (app.clone(), live.clone(), sent.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            run_semantic_detection(&app, &live, &text, &sent);
+        })
+        .await;
+    }
+}
+
+/// Looks for a quote in the words heard so far, before the sentence ends.
+async fn early_worker(
+    app: AppHandle,
+    live: Live,
+    mut heard: tokio::sync::watch::Receiver<String>,
+    sent: SentQuotes,
+) {
+    let mut pace = hark_detection::early::EarlyPace::default();
+    let mut finder = hark_detection::early::EarlyQuotes::new();
+    while heard.changed().await.is_ok() {
+        if !live.active.load(Ordering::SeqCst) {
+            break;
+        }
+        let Some(words) = early_text(&mut heard, &pace).await else {
+            continue;
+        };
+        pace.ran(&words, Instant::now());
+        let (app, live, sent) = (app.clone(), live.clone(), sent.clone());
+        let searched = tokio::task::spawn_blocking(move || {
+            run_early_quotes(&app, &live, &words, &mut finder, &sent);
+            finder
+        })
+        .await;
+        finder = searched.unwrap_or_default();
+    }
+}
+
+/// Runs direct detection, song spotting and reading mode, off the transcript path.
+async fn detect_worker(
+    app: AppHandle,
+    live: Live,
+    mut queue: tokio::sync::mpsc::Receiver<Detect>,
+) {
+    while let Some(item) = queue.recv().await {
+        if !live.active.load(Ordering::SeqCst) {
+            break;
+        }
+        let (app, live) = (app.clone(), live.clone());
+        let _ = tokio::task::spawn_blocking(move || match item {
+            Detect::Fragment(transcript) => {
+                let direct_found = run_direct_detection(&app, &live, &transcript);
+                run_song_detection(&app, &live, &transcript);
+                check_reading_mode(&app, &live, &transcript, direct_found);
+            }
+            Detect::Release => release_held(&app, &live),
+        })
+        .await;
+    }
+}
+
+/// Takes what the provider hears, emits it to the frontend and sends it to detection.
+struct Listener {
+    app: AppHandle,
+    live: Live,
+    /// Whether this session acts on what it hears (see [`acts_on_speech`]).
+    acts: bool,
+    /// Whether it obeys "switch to NIV" (see [`obeys_commands`]).
+    commands: bool,
+    /// Opt-in transcript log, used to collect real sermons for detection tuning.
+    transcript_log: Option<std::io::BufWriter<std::fs::File>>,
+    /// Collects fragments into sentences for the semantic path. Direct detection
+    /// still runs on raw fragments.
+    sentences: hark_detection::SentenceBuffer,
+    /// What the provider says about speech, so a tick lets go of a hold only in a quiet room.
+    quiet: hark_stt::Quiet,
+    workers: Workers,
+    detect_tally: Tally,
+    semantic_tally: Tally,
+}
+
+impl Listener {
+    async fn run(mut self, mut events: tokio::sync::mpsc::Receiver<TranscriptEvent>) {
+        let mut ticks = tokio::time::interval(Duration::from_secs(1));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                event = events.recv() => {
+                    let Some(event) = event else { break };
+                    self.hear(event);
+                }
+                _ = ticks.tick() => self.tick(),
+            }
+        }
+        log::info!("Transcript event consumer task exited");
+    }
+
+    fn hear(&mut self, event: TranscriptEvent) {
+        // After a stop the provider still hands over the last words. They
+        // reach the transcript, and nothing else acts on them. A notice that
+        // speech was lost reaches the operator too.
+        let stopped = !self.live.active.load(Ordering::SeqCst);
+        let lasting = matches!(event, TranscriptEvent::Final { .. } | TranscriptEvent::Missed(_));
+        if stopped && !lasting {
+            return;
+        }
+        self.quiet.note(&event, Instant::now());
+        let session = self.live.session;
+        match event {
+            TranscriptEvent::Partial { transcript, .. } => {
+                if !transcript.is_empty() {
+                    self.unfinished(&transcript);
+                }
+            }
+            TranscriptEvent::Final { transcript, confidence, speech_final, .. } => {
+                if !transcript.is_empty() {
+                    self.finished(&transcript, confidence, speech_final, stopped);
+                }
+            }
+            // Speech was lost. The operator hears it even after a stop, so
+            // it is not a status that changes the connection.
+            TranscriptEvent::Missed(message) => {
+                emit_tagged(&self.app, "stt_missed", session, message);
+            }
+            // The live connection is blocked and REST carries the words.
+            // The session works, so this is no status change either.
+            TranscriptEvent::Late(message) => {
+                emit_tagged(&self.app, "stt_late", session, message);
+            }
+            // Do nothing. speech_final already flushes the sentence buffer at the end of
+            // speech, and flushing here too would send the same sentence twice.
+            TranscriptEvent::UtteranceEnd
+            | TranscriptEvent::Unheard
+            | TranscriptEvent::Transcribing
+            | TranscriptEvent::Transcribed => {}
+            TranscriptEvent::SpeechStarted => {
+                emit_tagged(&self.app, "stt_speech_started", session, ());
+            }
+            status @ (TranscriptEvent::Error(_)
+            | TranscriptEvent::Connected
+            | TranscriptEvent::Disconnected) => {
+                if let Some((name, payload)) = provider_status(session, &status) {
+                    let _ = self.app.emit(name, payload);
+                }
+            }
+        }
+    }
+
+    /// Words the provider may still change.
+    fn unfinished(&self, transcript: &str) {
+        let t0 = Instant::now();
+        self.emit_words(transcript, 0.0, false);
+
+        // Check translation commands on partials too. It's cheap string matching,
+        // and switching feels instant instead of waiting for speech_final.
+        if self.commands {
+            check_translation_command(&self.app, &self.live, transcript);
+        }
+        if self.acts {
+            self.workers.early.send_replace(early_words(self.sentences.pending(), transcript));
+        }
+        log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
+    }
+
+    /// Words the provider won't change any more.
+    fn finished(&mut self, transcript: &str, confidence: f64, speech_final: bool, stopped: bool) {
+        let t0 = Instant::now();
+        if let Some(writer) = self.transcript_log.as_mut() {
+            log_words(writer, transcript, speech_final);
+        }
+        // Emit the final transcript segment right away, before any detection work.
+        self.emit_words(transcript, confidence, true);
+
+        // A final that comes after a stop is the last words, said
+        // before the operator pressed stop. It joins the transcript
+        // and stops there. Detection is not run on it: the session
+        // is over, so no card, auto-show or queue entry may follow,
+        // and nothing from an old session reaches the room alone.
+        // A test only shows the words. With nothing sent on, the
+        // sentence buffer stays empty and the flush tick sends nothing.
+        if !self.acts || stopped {
+            return;
+        }
+
+        // Translation commands are cheap (<1ms), so check them inline.
+        if self.commands {
+            check_translation_command(&self.app, &self.live, transcript);
+        }
+
+        // Detection runs on the worker pool, so this moves straight on to the next transcript.
+        let queue = &self.workers.detect;
+        let went_in = queue_fragment(queue, transcript, &mut self.quiet, Instant::now());
+        self.detect_tally.note(went_in, queue);
+
+        // Semantic path: collect fragments into full sentences. A sentence flushes
+        // on end punctuation, on the provider's speech_final, or on the 1s
+        // tick below. A mid-utterance Whisper cut lets direct detection run
+        // without forcing a sentence boundary for semantic detection.
+        if let Some(sentence) = self.sentences.append(transcript) {
+            self.send_sentence(sentence);
+        }
+        if speech_final {
+            if let Some(sentence) = self.sentences.force_flush() {
+                self.send_sentence(sentence);
+            }
+        }
+        // A sentence still going is searched early. A sent one is
+        // left to the sentence search, so this is then empty.
+        self.workers.early.send_replace(self.sentences.pending().to_string());
+
+        log::debug!("[EVT] Final processed in {:?} ({:?})", t0.elapsed(), truncate_safe(transcript, 40));
+    }
+
+    /// Once a second: lets go of what is held, and sends a sentence nobody finished.
+    fn tick(&mut self) {
+        if !self.live.active.load(Ordering::SeqCst) {
+            return;
+        }
+        // A real session lets go of an item held for a speaker who trailed
+        // off, once the room is quiet. A Test mic session acts on nothing. The
+        // release rides the detect queue behind any fragment already in it.
+        let held = || anything_held(&self.app, &self.live);
+        ask_release(self.acts, &self.quiet, Instant::now(), held, &self.workers.detect);
+        // The buffer flushes on its own 3s silence timeout.
+        if let Some(sentence) = self.sentences.check_timeout() {
+            self.send_sentence(sentence);
+        }
+    }
+
+    /// Sends a finished sentence to the semantic worker, or drops it if the worker is busy.
+    fn send_sentence(&mut self, sentence: String) {
+        let queue = &self.workers.semantic;
+        self.semantic_tally.note(queue.try_send(sentence).is_ok(), queue);
+    }
+
+    fn emit_words(&self, text: &str, confidence: f64, is_final: bool) {
+        let event = if is_final { EVENT_TRANSCRIPT_FINAL } else { EVENT_TRANSCRIPT_PARTIAL };
+        let payload = TranscriptPayload { text: text.to_string(), is_final, confidence };
+        emit_tagged(&self.app, event, self.live.session, payload);
+    }
+}
+
+/// Adds one line to the transcript log. A synchronous write is fine here. Finals arrive
+/// about once a second and the flush is tiny. Keep it out of any hot path.
+fn log_words(writer: &mut impl std::io::Write, transcript: &str, speech_final: bool) {
+    #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let line = serde_json::json!({ "t": t, "text": transcript, "speech_final": speech_final });
+    let _ = writeln!(writer, "{line}");
+    let _ = writer.flush();
 }
 
 /// Emit an event tagged with the session it came from.
