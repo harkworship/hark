@@ -12,6 +12,9 @@
 //! same. Each frame carries the `screen_rev` it was taken at, and a phone
 //! shows it only while its status has that `screen_rev` too.
 
+// Nothing here takes a picture on the Mac yet, so the parts for it are unused there.
+#![cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+
 use std::collections::hash_map::DefaultHasher;
 use std::future::Future;
 use std::hash::{Hash, Hasher};

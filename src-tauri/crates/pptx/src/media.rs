@@ -479,6 +479,20 @@ mod tests {
     }
 
     #[test]
+    fn a_very_thin_picture_keeps_at_least_one_row() {
+        let req = Req {
+            path: "a.png".into(),
+            crop: None,
+            duotone: None,
+            raw: false,
+            max_w: 9000.0,
+            max_h: 1.0,
+        };
+        let p = prepare_image(&png_of(&photo(12_000, 1)), "a.png", &req).unwrap();
+        assert_eq!(p.natural, Some((3840, 1)));
+    }
+
+    #[test]
     fn crop_is_baked_in() {
         let png = png_of(&photo(400, 400));
         let req = Req {

@@ -5,6 +5,7 @@ use serde_json::Value;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+use crate::pkg::MAX_ELEMENTS;
 use crate::{convert, ConvertError, ConvertOptions};
 
 pub(crate) fn zip_of(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
@@ -130,6 +131,8 @@ pub(crate) fn deck_with(
         ));
     }
     for (n, d) in extra {
+        // One of the deck's own files, given again, takes its place.
+        files.retain(|(name, _)| name != n);
         files.push(((*n).to_string(), d.clone()));
     }
     let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
@@ -714,6 +717,120 @@ fn a_diagram_that_contains_itself_is_left_out() {
     let issues = deck["report"]["slides"][0]["issues"].to_string();
     assert!(issues.contains("diagram inside a diagram"), "{issues}");
     assert!(!issues.contains("slide-failed"), "{issues}");
+}
+
+/// A diagram saved without its drawing, holding these points.
+fn undrawn_diagram(points: &str) -> Vec<u8> {
+    let data = format!(
+        r#"<dgm:dataModel xmlns:dgm="d" xmlns:a="a"><dgm:ptLst>{points}</dgm:ptLst></dgm:dataModel>"#
+    );
+    deck_with(
+        &[(
+            slide(&diagram_frame("rId5"), ""),
+            vec![("rId5", "diagramData", "../diagrams/data1.xml")],
+        )],
+        &[("ppt/diagrams/data1.xml", data.into_bytes())],
+        "",
+    )
+}
+
+#[test]
+fn a_diagram_with_no_drawing_is_shown_as_a_plain_list() {
+    let deck = run(&undrawn_diagram(
+        r#"<dgm:pt type="doc"><dgm:t><a:p><a:r><a:t>Not a point</a:t></a:r></a:p></dgm:t></dgm:pt>
+        <dgm:pt><dgm:t><a:p><a:pPr algn="r" lvl="3"/><a:r><a:t>Pray</a:t></a:r></a:p></dgm:t></dgm:pt>
+        <dgm:pt type="node"><dgm:t><a:p><a:r><a:t>Give</a:t></a:r></a:p><a:p><a:r><a:t> </a:t></a:r></a:p></dgm:t></dgm:pt>"#,
+    ))
+    .unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(el["type"], "text", "{el}");
+    let words = el.to_string();
+    assert!(words.contains("Pray") && words.contains("Give"), "{el}");
+    assert!(!words.contains("Not a point"), "{el}");
+    // The bullet's own settings are used, not the diagram's.
+    assert!(!words.contains("right"), "{el}");
+    let issues = deck["report"]["slides"][0]["issues"].to_string();
+    assert!(issues.contains("smartart-no-drawing"), "{issues}");
+}
+
+#[test]
+fn a_diagram_with_no_words_adds_nothing() {
+    let deck = run(&undrawn_diagram("<dgm:pt><dgm:t><a:p/></dgm:t></dgm:pt>")).unwrap();
+    assert_eq!(deck["slides"][0]["elements"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn a_slide_with_too_many_objects_keeps_the_first_and_says_so_once() {
+    let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="B"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></a:xfrm><a:prstGeom prst="rect"/>
+      <a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>"#;
+    let count = |n: usize| {
+        let deck = run(&deck_with(&[(slide(&shape.repeat(n), ""), vec![])], &[], "")).unwrap();
+        let shown = deck["slides"][0]["elements"].as_array().unwrap().len();
+        let issues = deck["report"]["slides"][0]["issues"].as_array().unwrap();
+        let said = issues.iter().filter(|i| i["code"] == "too-many-elements");
+        (shown, said.count())
+    };
+    assert_eq!(count(MAX_ELEMENTS), (MAX_ELEMENTS, 0));
+    assert_eq!(count(MAX_ELEMENTS + 3), (MAX_ELEMENTS, 1));
+}
+
+/// A chart of a newer kind, with the picture PowerPoint saves for older apps.
+fn newer_chart(inside: &str) -> String {
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="cx1"><p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="4" name="C"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>
+        <a:graphic>{inside}</a:graphic></p:graphicFrame></mc:Choice>
+        <mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        pic_xml(5, "rId2", 0)
+    )
+}
+
+#[test]
+fn a_chart_hark_cant_draw_is_shown_as_its_picture() {
+    for inside in [
+        r#"<a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"/>"#,
+        r#"<a:graphicData uri="other"><cx:chart xmlns:cx="cx"/></a:graphicData>"#,
+    ] {
+        let bytes = deck_with(
+            &[(slide(&newer_chart(inside), ""), vec![("rId2", "image", "../media/a.png")])],
+            &[("ppt/media/a.png", png())],
+            "",
+        );
+        let deck = run(&bytes).unwrap();
+        let el = &deck["slides"][0]["elements"][0];
+        assert_eq!((&el["type"], &el["what"]), (&"preview".into(), &"other".into()), "{el}");
+        let issues = deck["report"]["slides"][0]["issues"].to_string();
+        assert!(issues.contains("its picture is shown instead"), "{issues}");
+    }
+}
+
+#[test]
+fn a_picture_box_with_no_place_of_its_own_goes_where_the_layout_puts_it() {
+    let layout = r#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Date"/><p:cNvSpPr/><p:nvPr><p:ph type="dt"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr></p:sp>
+      <p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr/><p:nvPr><p:ph type="obj"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="2540000" y="635000"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr></p:sp>
+      </p:spTree></p:cSld></p:sldLayout>"#;
+    // PowerPoint leaves out the type of a plain content box, and may leave out its settings too.
+    for settings in ["<p:spPr/>", ""] {
+        let body = format!(
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="5" name="P"/><p:cNvPicPr/><p:nvPr><p:ph/></p:nvPr></p:nvPicPr>
+            <p:blipFill><a:blip r:embed="rId2"/></p:blipFill>{settings}</p:pic>"#
+        );
+        let bytes = deck_with(
+            &[(slide(&body, ""), vec![("rId2", "image", "../media/a.png")])],
+            &[
+                ("ppt/media/a.png", png()),
+                ("ppt/slideLayouts/slideLayout1.xml", layout.as_bytes().to_vec()),
+            ],
+            "",
+        );
+        let el = run(&bytes).unwrap()["slides"][0]["elements"][0].clone();
+        assert_eq!((&el["x"], &el["y"]), (&400.into(), &100.into()), "{el}");
+    }
 }
 
 #[test]

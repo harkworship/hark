@@ -112,8 +112,11 @@ jobs:
           echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
           mkdir -p src-tauri/target/debug/{examples,deps,build/examples,build/deps}
       - run: mkdir -p build
-      - name: Test
+      # Clippy only runs on Linux, so this is what sees the code written for the others.
+      - name: Test, with warnings as errors
         working-directory: src-tauri
+        env:
+          CARGO_BUILD_WARNINGS: deny
         run: cargo test --locked --workspace --no-fail-fast
 
   oldest-rust:

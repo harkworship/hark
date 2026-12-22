@@ -1,6 +1,6 @@
 use base64::Engine;
 
-use super::bitmap::decode_dib;
+use super::bitmap::{decode_dib, packed_bits_offset};
 use super::*;
 
 fn rec(ty: u32, body: &[u8]) -> Vec<u8> {
@@ -346,7 +346,11 @@ fn dibs_of_every_depth_decode_to_the_right_pixels() {
     for (what, bmi, bits, want) in rows {
         let img = decode_dib(&bmi, bits).unwrap_or_else(|| panic!("{what}"));
         assert_eq!(pixels(&img), want, "{what}");
+        // Older drawings keep the pixels right after the header.
+        assert_eq!(packed_bits_offset(&bmi), Some(bmi.len()), "{what}");
     }
+    let unused_palette = dib_row(1, 24, plain, 2, &palette[..2]);
+    assert_eq!(packed_bits_offset(&unused_palette), Some(unused_palette.len()));
     let short = dib_row(3, 8, plain, 4, &palette);
     assert!(decode_dib(&short, &[3, 1, 2]).is_none(), "a row cut short");
 }

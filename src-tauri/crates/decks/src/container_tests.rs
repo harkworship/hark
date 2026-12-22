@@ -333,7 +333,7 @@ fn files_outside_the_app_data_folder_are_never_read() {
     fs::write(&secret, b"top secret").unwrap();
     // Enough steps up to reach the root from any temp folder. A Mac's is seven deep.
     let climbed = s.dir.path().join("media").join("../".repeat(32)).join("etc/passwd");
-    let mut deck = json!({
+    let deck = json!({
         "id": "d", "title": "t",
         "slides": [{ "id": "s", "background": { "type": "video", "video": { "path": secret.to_string_lossy() } },
                       "elements": [
@@ -344,10 +344,12 @@ fn files_outside_the_app_data_folder_are_never_read() {
                       ] }]
     });
     #[cfg(unix)]
-    {
+    let deck = {
         std::os::unix::fs::symlink(&secret, s.dir.path().join("media/link.mp4")).unwrap();
+        let mut deck = deck;
         deck["slides"][0]["elements"].as_array_mut().unwrap().push(json!({ "type": "video", "path": s.dir.path().join("media/link.mp4").to_string_lossy() }));
-    }
+        deck
+    };
     let out = tempfile::tempdir().unwrap();
     let dest = out.path().join("d.harkpres");
     let report: ExportReport = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
