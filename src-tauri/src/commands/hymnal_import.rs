@@ -29,7 +29,7 @@ use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::state::{bible_db, AppState};
+use crate::state::{bible_db, lasting_db, AppState};
 use hark_bible::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 
 /// Section kinds the write layer and frontend understand. Any other kind is
@@ -1104,7 +1104,7 @@ async fn commit_import(
         return Err(msg);
     }
 
-    let db = bible_db(state)?;
+    let db = lasting_db(state)?;
 
     let slug = new_slug();
     let imported = songs.len();

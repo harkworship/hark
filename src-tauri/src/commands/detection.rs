@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State};
 use hark_bible::BibleDb;
 use hark_detection::{DetectionPipeline, MergedDetection, ReadingMode};
 
-use crate::state::{lock_or_recover, AppState};
+use crate::state::{lock_or_recover, AppState, NO_LIBRARY};
 
 use super::latest_only::LatestOnly;
 
@@ -323,7 +323,7 @@ fn reach_bible(
     let db = app_state
         .bible_db
         .clone()
-        .ok_or_else(|| "Bible database not loaded".to_string())?;
+        .ok_or_else(|| NO_LIBRARY.to_string())?;
     Ok((db, translation_id.unwrap_or(app_state.active_translation_id)))
 }
 

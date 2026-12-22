@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hark_bible::BibleDb;
 
+use crate::library::LibraryFault;
+
 /// Lock a mutex, recovering the guard if the mutex was poisoned.
 ///
 /// Detection state sits behind shared mutexes on the live transcription hot
@@ -28,13 +30,28 @@ pub async fn off_workers<T: Send + 'static, E: std::fmt::Display + Send + 'stati
         .map_err(|e| e.to_string())
 }
 
+/// What any lookup says when the library did not open.
+pub const NO_LIBRARY: &str =
+    "Hark's library of Bibles and hymns didn't open. Restart Hark. If this comes back, install Hark again.";
+
 /// The Bible database, taken out so the caller reads it after the lock is
 /// released. A slow query then holds only the database, not `AppState`.
 pub fn bible_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
     lock_or_recover(state)
         .bible_db
         .clone()
-        .ok_or_else(|| "Bible database not loaded".to_string())
+        .ok_or_else(|| NO_LIBRARY.to_string())
+}
+
+/// The Bible database, if what goes into it will still be there after a
+/// restart. Otherwise an add or an import would say done and be gone next
+/// time Hark opens.
+pub fn lasting_db(state: &Mutex<AppState>) -> Result<Arc<BibleDb>, String> {
+    let db = bible_db(state)?;
+    if !db.keeps_additions() {
+        return Err("Hark couldn't open its library file, so anything added now would be gone after a restart. Restart Hark, then try again.".into());
+    }
+    Ok(db)
 }
 
 /// How many Bible switches have been numbered. It sits outside `AppState`,
@@ -71,6 +88,8 @@ pub struct ActiveTranslation {
 pub struct AppState {
     /// Shared so a long query can hold the database without holding this lock.
     pub bible_db: Option<Arc<BibleDb>>,
+    /// What went wrong when the library opened, if anything did.
+    pub library_fault: Option<LibraryFault>,
     pub active_translation_id: i64,
     /// The number of the switch that set `active_translation_id`, from
     /// `number_switch`. An older switch that finishes later leaves it alone.
@@ -110,6 +129,7 @@ impl AppState {
     pub fn new() -> Self {
         Self {
             bible_db: None,
+            library_fault: None,
             active_translation_id: 1, // Default to first translation (KJV)
             translation_revision: 0,
             number_hymnal: "sda".to_string(),
@@ -185,6 +205,27 @@ mod tests {
                 assert_eq!(search.await.unwrap().unwrap().len(), 1);
             });
         });
+    }
+
+    #[test]
+    fn a_lookup_without_a_library_says_what_to_do() {
+        let state = Mutex::new(AppState::new());
+
+        let refused = super::bible_db(&state).err().unwrap();
+
+        assert!(refused.contains("Restart Hark"), "{refused}");
+        assert_eq!(super::lasting_db(&state).err().unwrap(), refused);
+    }
+
+    #[test]
+    fn nothing_is_added_to_a_library_that_forgets_it() {
+        // Opened by itself, so additions would live in memory only.
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let state = Mutex::new(AppState::new());
+        lock_or_recover(&state).bible_db = Some(std::sync::Arc::new(db));
+
+        assert!(super::bible_db(&state).is_ok());
+        assert!(super::lasting_db(&state).err().unwrap().contains("gone after a restart"));
     }
 
     #[test]

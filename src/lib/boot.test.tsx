@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { order, stopAll, load, saveOnClose, translations, engine, error, render } = vi.hoisted(
-  () => {
+const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, error, render } =
+  vi.hoisted(() => {
     const order: string[] = []
     return {
       order,
@@ -16,6 +16,7 @@ const { order, stopAll, load, saveOnClose, translations, engine, error, render }
       }),
       saveOnClose: vi.fn(() => Promise.resolve()),
       translations: vi.fn(() => Promise.resolve()),
+      libraryFault: vi.fn(() => Promise.resolve()),
       engine: vi.fn((failed: (part: string, e: unknown) => void) => {
         order.push("engine")
         void failed
@@ -24,8 +25,7 @@ const { order, stopAll, load, saveOnClose, translations, engine, error, render }
       error: vi.fn(),
       render: vi.fn(() => order.push("render")),
     }
-  },
-)
+  })
 
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }))
 vi.mock("@/App", () => ({ default: () => null }))
@@ -43,6 +43,7 @@ vi.mock("@/engine/transcription", () => ({ transcription: { stopAll } }))
 vi.mock("@/lib/save-on-close", () => ({ saveOnClose }))
 vi.mock("@/lib/startup", () => ({ loadSavedData: load, PRESENTATIONS: "presentations" }))
 vi.mock("@/lib/key-notice", () => ({ announceKeyChanges: vi.fn() }))
+vi.mock("@/lib/library-notice", () => ({ announceLibraryFault: libraryFault }))
 vi.mock("@/stores/settings-store", () => ({
   takeKeyNotice: () => null,
   useSettingsStore: { getState: () => ({ hotkeys: {} }) },
@@ -78,6 +79,7 @@ describe("boot", () => {
     expect(order).toEqual(["stopAll", "load", "render", "engine"])
     expect(saveOnClose).toHaveBeenCalledTimes(1)
     expect(translations).toHaveBeenCalledTimes(1)
+    expect(libraryFault).toHaveBeenCalledTimes(1)
     expect(error).not.toHaveBeenCalled()
   })
 
