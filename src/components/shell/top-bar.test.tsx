@@ -131,6 +131,19 @@ describe("TopBar", () => {
     expect(host.textContent).toContain(date(new Date(2026, 10, 19)))
   })
 
+  it("lets the operator pause automatic showing before anything is on air", () => {
+    const button = host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
+    act(() => useSettingsStore.setState({ autoTake: true }))
+    try {
+      act(() => button.click())
+      expect(button.getAttribute("aria-pressed")).toBe("true")
+      act(() => button.click())
+      expect(button.getAttribute("aria-pressed")).toBe("false")
+    } finally {
+      act(() => useSettingsStore.setState({ autoTake: false }))
+    }
+  })
+
   it("brings back a countdown held by Blank screen", () => {
     const blank = () => host.querySelector<HTMLButtonElement>('[aria-keyshortcuts="B"]')!
     expect(blank().getAttribute("aria-disabled")).toBe("true")
