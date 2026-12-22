@@ -1,4 +1,3 @@
-import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
 import { useSongStore } from "@/stores/song-store"
@@ -139,37 +138,19 @@ export async function openSong(hymnalSlug: string, id: number): Promise<Song | n
   return song
 }
 
-export function useSongs() {
-  const results = useSongStore((s) => s.results)
-  const selectedSong = useSongStore((s) => s.selectedSong)
-  const activeSectionIndex = useSongStore((s) => s.activeSectionIndex)
+/**
+ * Cue the slide at `index` of the open song into Preview (Take to go live).
+ * The index counts the song theme's slides, the same list the Songs panel shows.
+ *
+ * The chosen display mode and family sibling go into `cueSong`, which
+ * snapshots them onto the cued schedule item. That snapshot drives Preview
+ * here and, on Take, the live Program. `slidesForItem` rebuilds the bilingual
+ * render data from it on every path, so the language modes work live too.
+ */
+export function presentSlide(index: number) {
+  const { selectedSong: song, familySibling, displayMode } = useSongStore.getState()
+  if (!song || !songSlides(song, { displayMode, sibling: familySibling })[index]) return
 
-  const loadSong = useCallback((hymnalSlug: string, id: number) => openSong(hymnalSlug, id), [])
-
-  /**
-   * Cue the slide at `index` of the open song into Preview (Take to go live).
-   * The index counts the song theme's slides, the same list the Songs panel shows.
-   *
-   * The chosen display mode and family sibling go into `cueSong`, which
-   * snapshots them onto the cued schedule item. That snapshot drives Preview
-   * here and, on Take, the live Program. `slidesForItem` rebuilds the bilingual
-   * render data from it on every path, so the language modes work live too.
-   */
-  const present = useCallback((index: number) => {
-    const { selectedSong: song, familySibling, displayMode } = useSongStore.getState()
-    if (!song || !songSlides(song, { displayMode, sibling: familySibling })[index]) return
-
-    scheduleActions.cueSong(song, index, { displayMode, sibling: familySibling })
-    useSongStore.getState().setActiveSectionIndex(index)
-  }, [])
-
-  return {
-    results,
-    selectedSong,
-    activeSectionIndex,
-    loadHymnals,
-    search,
-    loadSong,
-    present,
-  }
+  scheduleActions.cueSong(song, index, { displayMode, sibling: familySibling })
+  useSongStore.getState().setActiveSectionIndex(index)
 }
