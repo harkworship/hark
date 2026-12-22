@@ -57,6 +57,8 @@ enum Cue {
     Hymn,
     Homophone,
     Pm,
+    /// "Song number 145" in a clause of its own.
+    Song,
     Singing,
     /// A weaker way into a song, as in "we'll close with" or "let's go into".
     /// It takes a title only when Whisper wrote it with a capital. When
@@ -92,6 +94,7 @@ const CUES: &[(&str, Cue)] = &[
     // "sing hymns number 44" is "hymn" heard with an s, so it needs a call as "him" does.
     ("hymns", Cue::Homophone),
     ("pm", Cue::Pm),
+    ("song", Cue::Song),
     ("let's sing", Cue::Singing),
     ("let’s sing", Cue::Singing),
     ("let us sing", Cue::Singing),
@@ -1056,6 +1059,15 @@ impl SongSpotter {
                                 && matches!(hold, Some(PendingKind::Title { capital: true, .. })))
                     {
                         hold = Some(PendingKind::Title { capital, cued });
+                    }
+                }
+                Cue::Song => {
+                    let tokens = tokens.get_or_insert_with(|| tokenize(text));
+                    let tail = &tokens[tokens.partition_point(|token| token.start < end)..];
+                    if let Some((number, sure)) = song_number(before, tail, text) {
+                        if !numbers.contains(&number) && !joined.contains(&number) {
+                            if sure { &mut numbers } else { &mut joined }.push(number);
+                        }
                     }
                 }
                 cue => {
@@ -4549,7 +4561,7 @@ fn hymn_word(
             .map_or(number, |(other, _)| other);
         let end = end.unwrap_or(0);
         // "Hymn 45 verse 3 says it so well" quotes the hymn. A card keeps it one press away.
-        if !called && quotes_a_verse(&tail[end..]) {
+        if opens_in_hymn(before) || quotes_a_verse(&tail[end..]) && (!called || only_supposed(before)) {
             joined.push(number);
             return;
         }
@@ -4595,14 +4607,73 @@ fn hymn_word(
     }
 }
 
-/// Whether the words after a hymn number tell what one of its verses says: "verse 3 says".
+/// Whether the words after a hymn number tell what it or one of its verses says: "verse 3
+/// says" or ", it says". "Hymn 200, the one that says" names the hymn and quotes nothing.
 fn quotes_a_verse(after: &[Token<'_>]) -> bool {
-    let after = &after[after.iter().take_while(|token| token.kind == Kind::Comma).count()..];
-    after.first().is_some_and(|token| token.is_any(&["verse", "stanza"]))
-        && after.get(1).is_some_and(Token::is_number)
-        && after.get(2).is_some_and(|token| {
-            token.is_any(&["says", "said", "tells", "talks", "speaks", "reminds", "is", "was", "has"])
-        })
+    const SAYS: &[&str] = &["says", "said", "tells", "talks", "speaks", "reminds"];
+    let mut at = after.iter().take_while(|token| token.kind == Kind::Comma).count();
+    let is = |at: usize, words: &[&str]| after.get(at).is_some_and(|token| token.is_any(words));
+    let verse = is(at, &["verse", "stanza"]) && after.get(at + 1).is_some_and(Token::is_number);
+    if verse {
+        at += 2;
+        if is(at, SAYS) || is(at, &["is", "was", "has"]) {
+            return true;
+        }
+        at += usize::from(after.get(at).is_some_and(|token| token.kind == Kind::Comma));
+    }
+    at += usize::from(is(at, &["and", "where", "as"]));
+    if is(at, &["the"]) {
+        at += 1;
+        is(at, &["writer", "author", "hymn", "hymnist", "songwriter", "composer", "poet"])
+            && is(at + 1, SAYS)
+    } else {
+        is(at, &["it", "he", "she", "they"]) && (is(at + 1, SAYS) || is(at + 1, &["say"]))
+    }
+}
+
+/// Whether `before` opens its sentence with "in", so "In hymn 200 the writer says" is talk.
+fn opens_in_hymn(before: &str) -> bool {
+    let mut words = last_words(last_sentence(before), 4);
+    words.next().is_some_and(|word| is_any(word, &["in"]))
+        && words.all(|word| word.is_empty() || is_any(word, &["and", "now", "as", "like", "but", "so"]))
+}
+
+/// Whether "if you turn to" or "when you open to" ends `before`, which asks nobody to turn.
+fn only_supposed(before: &str) -> bool {
+    let said = last_sentence(before).to_ascii_lowercase();
+    said.contains("if you ") || said.contains("when you ")
+}
+
+/// "Song number 145." or "Song 145." in a clause of its own, as a call names a hymn by its
+/// number. The flag says the room was called too, as in "Take your song books, song number
+/// 145." or "Song number 145, let's stand." With no call, or under 10, the number may be a place
+/// on a list, so it is a card.
+fn song_number(before: &str, tail: &[Token<'_>], text: &str) -> Option<(i32, bool)> {
+    const LEADS: &[&str] = &[
+        "please", "now", "okay", "ok", "alright", "and", "so", "then", "let", "let's", "let’s",
+        "us", "we", "we'll", "we’ll", "will", "to", "do", "have", "with", "all", "everybody",
+        "everyone", "church",
+    ];
+    const ENDS: &[&str] = &["please", "now", "today", "tonight", "together", "everyone", "everybody"];
+    let labelled = tail.first()?.is_any(&["number", "no"]);
+    if !labelled && !tail[0].is_number() {
+        return None;
+    }
+    let (number, end) = hymn_number_at(tail, text)?;
+    let clause = before.rsplit(['.', '?', '!', ',', ';', ':']).next().unwrap_or_default();
+    let plain = clause.split_whitespace().all(|word| is_any(word, LEADS) || is_any(word, CALL_WORDS));
+    let rest = &tail[end..];
+    let stops = |token: &Token<'_>| matches!(token.kind, Kind::Stop | Kind::Comma);
+    let ends = rest.iter().take_while(|token| !stops(token)).all(|token| token.is_any(ENDS))
+        || rest.first().is_some_and(|token| leads_in(&text[token.start..]));
+    let listed = rest.first().is_some_and(|token| token.kind == Kind::Comma) && number_follows(&rest[1..]);
+    if !plain || !ends || listed || !labelled && number < 10 {
+        return None;
+    }
+    let after = rest.iter().find(|token| stops(token)).map_or("", |stop| &text[stop.start + 1..]);
+    let after = after.split(['.', '?', '!']).next().unwrap_or_default();
+    let called = last_words(before, 6).any(|word| is_any(word, CALL_WORDS)) || leads_in(after);
+    Some((number, called && number >= 10))
 }
 
 /// Where "not 72," ends at the start of `tail`, when it takes back the hymn `number`.
@@ -6510,6 +6581,71 @@ mod tests {
     #[test]
     fn a_whole_title_before_a_full_stop_still_queues() {
         assert_eq!(spotted("Let us sing Amazing Grace. || Please stand."), ["title Amazing Grace"]);
+    }
+
+    /// What `text` gives, in short: "sure 145", "card 145" or "title".
+    fn numbers_in(text: &str) -> Vec<String> {
+        spot(text)
+            .into_iter()
+            .map(|query| match query {
+                SongQuery::HymnNumber { number, .. } => format!("sure {number}"),
+                SongQuery::HymnCard { number, .. } => format!("card {number}"),
+                _ => "other".to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_song_number_said_on_its_own_is_heard() {
+        for (text, want) in [
+            ("Please take your song books, song number 145.", "sure 145"),
+            ("Please, song number 145, let's stand.", "sure 145"),
+            ("Now song number 210, everybody.", "sure 210"),
+            ("Turn to song number 145.", "sure 145"),
+            ("Let's take song number 145.", "sure 145"),
+            ("Our next song is song number 145.", "sure 145"),
+            // With no call, or under ten, it may be a place on a list.
+            ("Song number 145.", "card 145"),
+            ("Song number one hundred and forty five.", "card 145"),
+            ("Song 145.", "card 145"),
+            ("Song number 5.", "card 5"),
+            ("Let us sing song number 5.", "card 5"),
+            ("Next Sunday, song number 145.", "card 145"),
+        ] {
+            assert_eq!(numbers_in(text), [want], "{text}");
+        }
+        for text in [
+            "Song number 12 on the list is my favourite.",
+            "Song number 3 was too loud.",
+            "We have done song number 12 already.",
+            "The song number 145 people came forward.",
+            "My song number 20 on the album.",
+            "We sang song number 145 last week.",
+            "Song 2 verse 3 says I am sick of love.",
+            "Song of Solomon chapter 2.",
+            "Song 12, 14 and 20 were nice.",
+            "That song has 12 verses.",
+            "Song 2.",
+        ] {
+            assert_eq!(numbers_in(text), [""; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_hymn_quoted_and_not_called_is_a_card() {
+        for (text, want) in [
+            ("If you look at hymn 200, it says when peace like a river.", "card 200"),
+            ("If you turn to hymn 200, it says when peace like a river.", "card 200"),
+            ("Hymn 200, the writer says when peace like a river.", "card 200"),
+            ("Hymn 200 verse 2, it says, though Satan should buffet.", "card 200"),
+            ("In hymn 200, Horatio Spafford says when peace like a river.", "card 200"),
+            ("Turn to hymn 200, it says when peace like a river.", "sure 200"),
+            ("Hymn 200, the one that says when peace like a river.", "sure 200"),
+            ("Let us sing hymn 200, it is well with my soul.", "sure 200"),
+            ("Join me in hymn 200.", "sure 200"),
+        ] {
+            assert_eq!(numbers_in(text), [want], "{text}");
+        }
     }
 
     #[test]

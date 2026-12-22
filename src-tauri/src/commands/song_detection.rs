@@ -643,7 +643,9 @@ pub fn resolve_queries(
                 let found = match book.get_or_insert_with(|| number_book(db, number_hymnal, named, &mut unread)) {
                     NumberBook::Installed(slug) => numbered_song(db, slug, *number, &mut unread),
                     NumberBook::Lacking(hymnal, lacks) => {
-                        missing = Some(HymnalMissing::numbered(hymnal, *number, *lacks));
+                        if !card {
+                            missing = Some(HymnalMissing::numbered(hymnal, *number, *lacks));
+                        }
                         continue;
                     }
                     NumberBook::Unknown => continue,
@@ -1662,6 +1664,11 @@ mod tests {
                 missing,
                 Some(HymnalMissing::numbered("Methodist Hymn Book", 1, Lacks::Hymnal))
             );
+            // "Next Sunday we will sing MHB 1." is only a card, so nobody is told.
+            let card = hark_detection::SongQuery::HymnCard { number: 1, snippet: "MHB 1".into() };
+            let Resolved { results, missing, .. } = resolve_queries(&db, "sda", named("mhb"), &[card], &mut cd);
+            assert!(results.is_empty());
+            assert_eq!(missing, None);
         }
 
         /// A book Hark has no entry for is read from the words said, and found by them.
