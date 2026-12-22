@@ -54,6 +54,11 @@ const STYLE_MARGIN: f32 = 0.3;
 /// Most a reader's share of words the chapter doesn't use can be for their
 /// reading to count as word for word, once twice [`STYLE_WORDS`] are heard.
 const WORD_FOR_WORD: f32 = 0.05;
+/// Shares of a verse needed to move to the next one, and to skip further, on a sentence with
+/// words the reader doesn't use, before twice [`STYLE_WORDS`] are heard. After one short verse,
+/// "I was walking through the valley last week" is more likely talk than the reading.
+const EARLY_NEXT_COVERAGE: f32 = 0.2;
+const EARLY_SKIP_COVERAGE: f32 = 0.6;
 
 #[derive(Debug, Clone)]
 struct LoadedVerse {
@@ -601,10 +606,17 @@ impl ReadingMode {
             } else {
                 covered >= MOVE_COVERAGE[best - cur - 1] * target.weight.min(self.average_weight)
             };
+            let skip = best - cur > 1;
+            let foreign = self.sounds_foreign(words, unknown, if skip { 0.0 } else { STYLE_MARGIN });
+            let ready = ready
+                && (!foreign || {
+                    let needed = if skip { EARLY_SKIP_COVERAGE } else { EARLY_NEXT_COVERAGE };
+                    matched >= 2 && covered >= needed * target.weight.min(self.average_weight)
+                });
             // One shared word is enough only straight after reading the
             // current verse; anywhere else it is a coincidence. Skipping
             // verses takes three, and so does moving while preaching.
-            let enough = if best - cur > 1 || self.preaching {
+            let enough = if skip || self.preaching {
                 matched >= 3.min(target.words.len())
             } else {
                 matched >= 2 || self.stale == 0 && !self.unread
@@ -732,6 +744,18 @@ impl ReadingMode {
         share > self.usual_unknown() + STYLE_MARGIN
     }
 
+    /// True when, before the reader's wording is well known, a fragment has a share of words the
+    /// chapter doesn't use more than `margin` above what they have read so far.
+    fn sounds_foreign(&self, words: u32, unknown: u32, margin: f32) -> bool {
+        if self.read_words >= 2 * STYLE_WORDS || words < 3 {
+            return false;
+        }
+        let usual = if self.read_words < STYLE_WORDS { 0.0 } else { self.usual_unknown() };
+        #[expect(clippy::cast_precision_loss, reason = "word counts are small")]
+        let share = unknown as f32 / words as f32;
+        share > usual + margin
+    }
+
     /// True when the reader reads the chapter's own words, so talk stands out.
     fn word_for_word(&self) -> bool {
         self.read_words >= 2 * STYLE_WORDS && self.usual_unknown() <= WORD_FOR_WORD
@@ -828,12 +852,18 @@ impl ReadingMode {
         // A lone number while preaching, or straight after the passage was named, is more
         // likely an answer or a count than a verse. "Verse N" still works.
         let talking = self.preaching || self.only_named || self.stale >= STALE_FRAGMENTS;
-        if talking && !cleaned.contains("verse") {
+        let named = cleaned.contains("verse");
+        if talking && !named {
             return None;
         }
 
         for (idx, v) in self.verses.iter().enumerate() {
             if v.verse_number == verse_num {
+                // Readers say the number of the verse they come to. Any other lone number is
+                // an answer or a count.
+                if !named && idx != self.current_index + 1 {
+                    return None;
+                }
                 log::info!("[READING] Verse number reference detected: verse {verse_num}");
                 return self.advance_to(idx);
             }
@@ -1513,11 +1543,46 @@ mod tests {
         assert_eq!(rm.check_transcript("Three."), None);
         assert_eq!(rm.check_transcript("Six."), None);
         assert_eq!(rm.check_transcript("The Lord is my shepherd; I shall not want."), None);
-        assert_eq!(rm.check_transcript("Three.").map(|a| a.verse), Some(3));
+        assert_eq!(rm.check_transcript("Three."), None);
+        assert_eq!(rm.check_transcript("Two.").map(|a| a.verse), Some(2));
 
         rm.start(1, 19, "Psalms", 23, 1, psalm_23());
         assert_eq!(rm.check_transcript("Verse three.").map(|a| a.verse), Some(3));
         assert_eq!(rm.check_transcript("Four.").map(|a| a.verse), Some(4));
+    }
+
+    /// Talk right after a short first verse is read moves nothing, however well a few of its
+    /// words fit a later verse.
+    #[test]
+    fn talk_after_the_first_verse_is_read_stays_put() {
+        for (verses, read, said) in [
+            (psalm_23(), "The Lord is my shepherd; I shall not want.", "I was walking through the valley last week."),
+            (psalm_23(), "The Lord is my shepherd; I shall not want.", "Some of you are walking through a dark valley right now."),
+            (psalm_23(), "The Lord is my shepherd; I shall not want.", "He leads us, church."),
+            (psalm_1(), "Blessed is the man that walketh not in the counsel of the ungodly", "The law of this country says otherwise."),
+            (psalm_1(), "Blessed is the man that walketh not in the counsel of the ungodly", "I planted a tree by the river when I was a boy."),
+        ] {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 19, "Psalms", 1, 1, verses);
+            assert_eq!(rm.check_transcript(read), None, "{read}");
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), None, "{said}");
+            assert_eq!(rm.current_verse(), Some(1), "{said}");
+        }
+    }
+
+    /// Verse 1 read, then a jump to the verse the reader wants, is still followed.
+    #[test]
+    fn a_reader_who_skips_after_the_first_verse_is_followed() {
+        for (said, want) in [
+            ("He makes me rest in green pastures and leads me beside quiet waters.", 2),
+            ("He restores my soul, he leads me in the paths of righteousness", 3),
+            ("Yea, though I walk through the valley of the shadow of death", 4),
+        ] {
+            let mut rm = ReadingMode::new();
+            rm.start(1, 19, "Psalms", 23, 1, psalm_23());
+            rm.check_transcript("The Lord is my shepherd; I shall not want.");
+            assert_eq!(rm.check_transcript(said).map(|a| a.verse), Some(want), "{said}");
+        }
     }
 
     /// "Verse 2, he maketh me to lie down" names the verse and reads its first words.
