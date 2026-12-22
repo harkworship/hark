@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
@@ -20,17 +19,15 @@ import { songActions } from "@/hooks/use-songs"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
 import { cn } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
-import { forgetSongs } from "@/search/data"
+import {
+  deleteHymnal,
+  importHarkHymnal,
+  importOpenLyrics,
+  renameHymnal,
+  switchHymnal,
+} from "./hymnal-actions"
 import { AddHymnalRows } from "@/components/settings/add-packs"
 import { Loader } from "@/components/ui/loader"
-
-interface ImportResult {
-  slug: string
-  name: string
-  imported: number
-  skipped: number
-  errors: string[]
-}
 
 /** Turns a file stem like "open-hymnal-project" into "Open Hymnal Project". */
 function stemToTitle(stem: string): string {
@@ -418,9 +415,7 @@ export function ManageHymnalsDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { loadHymnals, search } = songActions
   const hymnals = useSongStore((s) => s.hymnals)
-  const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
   const numberHymnal = useSettingsStore((s) => s.numberHymnal)
   const numbersGoTo = numberHymnalOn(hymnals, numberHymnal, hymnalsOff)
@@ -430,186 +425,23 @@ export function ManageHymnalsDialog({
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
   const loadedFor = useRef<HTMLDivElement | null>(null)
-  const loadOnOpen = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node || node === loadedFor.current) return
-      loadedFor.current = node
-      void loadHymnals()
-    },
-    [loadHymnals],
-  )
-
-  const afterImport = useCallback(
-    async (result: ImportResult) => {
-      let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
-      if (result.skipped > 0) msg += `, ${result.skipped} skipped`
-
-      // One notice: a second would replace the first at once. With errors it
-      // is a warning that counts them and quotes the first.
-      const errors = result.errors.length
-      if (errors > 0) {
-        const extra = errors > 1 ? ` (+${errors - 1} more)` : ""
-        notify.warn(`${msg}. ${errors} ${errors === 1 ? "error" : "errors"}`, {
-          detail: `${result.errors[0]}${extra}`,
-        })
-      } else {
-        notify.success(msg)
-      }
-
-      // A re-imported hymnal has new sections. The finder reads them again.
-      forgetSongs()
-      // Select the new hymnal and browse it with an empty query so the song
-      // list shows it right away.
-      await loadHymnals()
-      useSongStore.getState().setSelectedHymnal(result.slug)
-      await search("")
-    },
-    [loadHymnals, search],
-  )
-
-  const handleImportOpenLyrics = useCallback(
-    async (path: string, name: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_openlyrics", {
-          path,
-          name,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleImportJson = useCallback(
-    async (path: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_hark_hymnal", {
-          path,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleImportTxtFolder = useCallback(
-    async (path: string, name: string) => {
-      setBusy(true)
-      try {
-        const result = await invoke<ImportResult>("import_hark_hymnal", {
-          path,
-          name,
-        })
-        await afterImport(result)
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [afterImport],
-  )
-
-  const handleRename = useCallback(
-    async (slug: string, name: string) => {
-      setBusy(true)
-      try {
-        await invoke("rename_hymnal", { slug, name })
-        forgetSongs()
-        notify.success(`Renamed to "${name}"`)
-        await loadHymnals()
-      } catch (err) {
-        notify.error(String(err))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [loadHymnals],
-  )
-
-  // Off hymnals leave song lists, searches and detection at once. Things
-  // already chosen (schedule, Preview, On screen) keep working.
-  const handleSwitch = useCallback((slug: string, on: boolean) => {
-    const settings = useSettingsStore.getState()
-    const { hymnalsOff: before, numberHymnal: preferred } = settings
-    const after = on ? before.filter((s) => s !== slug) : [...before, slug]
-    const list = useSongStore.getState().hymnals
-    const nameOf = (s: string) => list.find((h) => h.slug === s)?.name ?? s
-
-    void settings.setHymnalsOff(after).then(
-      () => {
-        forgetSongs()
-        const from = numberHymnalOn(list, preferred, before)
-        const to = numberHymnalOn(list, preferred, after)
-        if (to === null) {
-          notify.info("Every hymnal is off", {
-            detail: "Hark won't hear hymn numbers or titles. Turn a hymnal on to search its songs.",
-          })
-        } else if (to !== from) {
-          notify.info(
-            to === preferred
-              ? `Hymn numbers go to ${nameOf(to)} again`
-              : `Hymn numbers now go to ${nameOf(to)}`,
-            from !== null && to !== preferred
-              ? { detail: `${nameOf(from)} is turned off.` }
-              : undefined,
-          )
-        }
-        // Move the song list off a hymnal that just went, then search again.
-        return songActions.loadHymnals().then(() => songActions.refresh())
-      },
-      (err: unknown) => {
-        // Put the switch back the way detection still has it.
-        useSettingsStore.setState((s) => ({
-          hymnalsOff: on
-            ? [...s.hymnalsOff.filter((x) => x !== slug), slug]
-            : s.hymnalsOff.filter((x) => x !== slug),
-        }))
-        notify.error(`Couldn't turn ${nameOf(slug)} ${on ? "on" : "off"}`, {
-          detail: `${String(err)}. Try the switch again.`,
-        })
-      },
-    )
+  const loadOnOpen = useCallback((node: HTMLDivElement | null) => {
+    if (!node || node === loadedFor.current) return
+    loadedFor.current = node
+    void songActions.loadHymnals()
   }, [])
 
-  const handleDelete = useCallback(
-    (slug: string, name: string) => {
-      void (async () => {
-        setBusy(true)
-        try {
-          await invoke("delete_hymnal", { slug })
-          forgetSongs()
-          notify.success(`Deleted "${name}"`)
-          // A deleted hymnal is no longer off.
-          const settings = useSettingsStore.getState()
-          if (settings.hymnalsOff.includes(slug)) {
-            await settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
-          }
-          // Loading moves the selection off a deleted hymnal. Browse the new
-          // one with an empty query.
-          await loadHymnals()
-          if (selectedHymnal === slug) {
-            await search("")
-          }
-        } catch (err) {
-          notify.error(String(err))
-        } finally {
-          setBusy(false)
-        }
-      })()
-    },
-    [loadHymnals, search, selectedHymnal],
-  )
+  /** Run one change to the hymnals. The dialog's buttons wait while it runs. */
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true)
+    try {
+      await work()
+    } catch (err) {
+      notify.error(String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
@@ -636,9 +468,9 @@ export function ManageHymnalsDialog({
                 busy={busy}
                 off={hymnalsOff.includes(hymnal.slug)}
                 numbers={hymnal.slug === numbersGoTo}
-                onSwitch={handleSwitch}
-                onRename={handleRename}
-                onDelete={handleDelete}
+                onSwitch={switchHymnal}
+                onRename={(slug, name) => run(() => renameHymnal(slug, name))}
+                onDelete={(slug, name) => void run(() => deleteHymnal(slug, name))}
               />
             ))
           )}
@@ -656,9 +488,9 @@ export function ManageHymnalsDialog({
             pending={pending}
             busy={busy}
             onPendingChange={setPending}
-            onImportOpenLyrics={handleImportOpenLyrics}
-            onImportJson={handleImportJson}
-            onImportTxtFolder={handleImportTxtFolder}
+            onImportOpenLyrics={(path, name) => run(() => importOpenLyrics(path, name))}
+            onImportJson={(path) => run(() => importHarkHymnal(path))}
+            onImportTxtFolder={(path, name) => run(() => importHarkHymnal(path, name))}
           />
         </div>
       </DialogContent>
