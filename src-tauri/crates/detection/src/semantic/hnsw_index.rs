@@ -11,6 +11,19 @@ use std::path::Path;
 use crate::error::DetectionError;
 #[cfg(feature = "vector-search")]
 use super::index::{SearchResult, VectorIndex};
+#[cfg(feature = "vector-search")]
+use super::profile::VectorFormat;
+
+#[cfg(feature = "vector-search")]
+enum VectorStorage {
+    F32(Vec<f32>),
+    I8 {
+        /// `data[i * dim .. (i+1) * dim]` holds quantized values for verse `i`.
+        data: Vec<i8>,
+        /// `scales[i]` multiplies the dot product for verse `i`.
+        scales: Vec<f32>,
+    },
+}
 
 /// Flat array of precomputed embeddings, searched by a full scan.
 ///
@@ -18,21 +31,21 @@ use super::index::{SearchResult, VectorIndex};
 /// the cosine similarity.
 #[cfg(feature = "vector-search")]
 pub struct HnswVectorIndex {
-    /// `embeddings[i * dim .. (i+1) * dim]` is the vector for `verse_ids[i]`.
-    embeddings: Vec<f32>,
+    storage: VectorStorage,
     verse_ids: Vec<i64>,
     dimension: usize,
 }
 
 #[cfg(feature = "vector-search")]
 impl HnswVectorIndex {
-    /// Loads the files written by `precompute_embeddings`. Both use native
-    /// byte order. The embeddings file holds `f32` values, `dim` per vector.
-    /// The ids file holds one `i64` per vector.
+    /// Loads the files written by `precompute_embeddings`. The ids file holds
+    /// one native-endian `i64` per vector. The embeddings layout follows
+    /// `format` (read from `verses.bin.json`).
     pub fn load(
         embeddings_path: &Path,
         ids_path: &Path,
         dim: usize,
+        format: VectorFormat,
     ) -> Result<Self, DetectionError> {
         let emb_bytes = std::fs::read(embeddings_path).map_err(|e| {
             DetectionError::Internal(format!(
@@ -41,28 +54,54 @@ impl HnswVectorIndex {
             ))
         })?;
 
-        if emb_bytes.len() % std::mem::size_of::<f32>() != 0 {
-            return Err(DetectionError::Internal(
-                "embeddings file size is not a multiple of 4".into(),
-            ));
-        }
-
-        let embeddings: Vec<f32> = bytemuck::cast_slice(&emb_bytes).to_vec();
-        let num_vectors = embeddings.len() / dim;
-
-        if !embeddings.len().is_multiple_of(dim) {
-            return Err(DetectionError::Internal(format!(
-                "embeddings length {} is not a multiple of dim {}",
-                embeddings.len(),
-                dim
-            )));
-        }
+        let (storage, num_vectors) = match format {
+            VectorFormat::F32 => {
+                if !emb_bytes.len().is_multiple_of(std::mem::size_of::<f32>()) {
+                    return Err(DetectionError::Internal(
+                        "embeddings file size is not a multiple of 4".into(),
+                    ));
+                }
+                let embeddings: Vec<f32> = bytemuck::cast_slice(&emb_bytes).to_vec();
+                if !embeddings.len().is_multiple_of(dim) {
+                    return Err(DetectionError::Internal(format!(
+                        "embeddings length {} is not a multiple of dim {dim}",
+                        embeddings.len(),
+                    )));
+                }
+                let count = embeddings.len() / dim;
+                (VectorStorage::F32(embeddings), count)
+            }
+            VectorFormat::I8 => {
+                let stride = 4 + dim;
+                if !emb_bytes.len().is_multiple_of(stride) {
+                    return Err(DetectionError::Internal(format!(
+                        "int8 embeddings size {} is not a multiple of stride {stride}",
+                        emb_bytes.len(),
+                    )));
+                }
+                let count = emb_bytes.len() / stride;
+                let mut scales = Vec::with_capacity(count);
+                let mut data = Vec::with_capacity(count * dim);
+                for chunk in emb_bytes.chunks_exact(stride) {
+                    let (scale_bytes, vec_bytes) = chunk.split_at(4);
+                    let scale = f32::from_le_bytes([
+                        scale_bytes[0],
+                        scale_bytes[1],
+                        scale_bytes[2],
+                        scale_bytes[3],
+                    ]);
+                    scales.push(scale);
+                    data.extend_from_slice(bytemuck::cast_slice::<u8, i8>(vec_bytes));
+                }
+                (VectorStorage::I8 { data, scales }, count)
+            }
+        };
 
         let ids_bytes = std::fs::read(ids_path).map_err(|e| {
             DetectionError::Internal(format!("read ids {}: {e}", ids_path.display()))
         })?;
 
-        if ids_bytes.len() % std::mem::size_of::<i64>() != 0 {
+        if !ids_bytes.len().is_multiple_of(std::mem::size_of::<i64>()) {
             return Err(DetectionError::Internal(
                 "ids file size is not a multiple of 8".into(),
             ));
@@ -79,11 +118,11 @@ impl HnswVectorIndex {
         }
 
         log::info!(
-            "HnswVectorIndex loaded: {num_vectors} vectors, dim={dim}",
+            "HnswVectorIndex loaded: {num_vectors} vectors, dim={dim}, format={format:?}",
         );
 
         Ok(Self {
-            embeddings,
+            storage,
             verse_ids,
             dimension: dim,
         })
@@ -104,7 +143,7 @@ impl HnswVectorIndex {
         let flat: Vec<f32> = embeddings.into_iter().flatten().collect();
 
         Ok(Self {
-            embeddings: flat,
+            storage: VectorStorage::F32(flat),
             verse_ids,
             dimension: dim,
         })
@@ -129,18 +168,37 @@ impl VectorIndex for HnswVectorIndex {
 
         let mut scores: Vec<(usize, f64)> = Vec::with_capacity(n);
 
-        for i in 0..n {
-            let start = i * self.dimension;
-            let end = start + self.dimension;
-            let stored = &self.embeddings[start..end];
+        match &self.storage {
+            VectorStorage::F32(embeddings) => {
+                for i in 0..n {
+                    let start = i * self.dimension;
+                    let end = start + self.dimension;
+                    let stored = &embeddings[start..end];
 
-            let dot: f32 = query
-                .iter()
-                .zip(stored.iter())
-                .map(|(a, b)| a * b)
-                .sum();
+                    let dot: f32 = query
+                        .iter()
+                        .zip(stored.iter())
+                        .map(|(a, b)| a * b)
+                        .sum();
 
-            scores.push((i, f64::from(dot)));
+                    scores.push((i, f64::from(dot)));
+                }
+            }
+            VectorStorage::I8 { data, scales } => {
+                for (i, &scale) in scales.iter().enumerate() {
+                    let start = i * self.dimension;
+                    let end = start + self.dimension;
+                    let stored = &data[start..end];
+
+                    let raw_dot: f32 = query
+                        .iter()
+                        .zip(stored.iter())
+                        .map(|(&a, &b)| a * f32::from(b))
+                        .sum();
+
+                    scores.push((i, f64::from(raw_dot * scale)));
+                }
+            }
         }
 
         // A full sort of 31K scores takes about 0.1 ms, so a partial sort
@@ -210,5 +268,54 @@ mod tests {
             HnswVectorIndex::from_vecs(vec![vec![1.0, 0.0]], vec![1], 2).unwrap();
         let err = index.search(&[1.0, 0.0, 0.0], 1);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_load_i8_and_f32_roundtrip() {
+        use super::super::profile::encode_i8_vector;
+
+        let dim = 4;
+        let vecs = [
+            [0.6f32, 0.8, 0.0, 0.0],
+            [0.0, 0.0, -0.6, 0.8],
+            [0.5, 0.5, 0.5, 0.5],
+        ];
+        let ids: [i64; 3] = [101, 202, 303];
+
+        let dir = std::env::temp_dir().join(format!("hark-vec-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids_path = dir.join("ids.bin");
+        let f32_path = dir.join("f32.bin");
+        let i8_path = dir.join("i8.bin");
+
+        std::fs::write(&ids_path, bytemuck::cast_slice(&ids)).unwrap();
+        let flat_f32: Vec<f32> = vecs.iter().flatten().copied().collect();
+        std::fs::write(&f32_path, bytemuck::cast_slice(&flat_f32)).unwrap();
+
+        let mut i8_bytes = Vec::new();
+        for v in &vecs {
+            encode_i8_vector(v, &mut i8_bytes);
+        }
+        std::fs::write(&i8_path, &i8_bytes).unwrap();
+
+        let idx_f32 = HnswVectorIndex::load(&f32_path, &ids_path, dim, VectorFormat::F32).unwrap();
+        let idx_i8 = HnswVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).unwrap();
+
+        let query = [0.6f32, 0.8, 0.0, 0.0];
+        let r_f32 = idx_f32.search(&query, 3).unwrap();
+        let r_i8 = idx_i8.search(&query, 3).unwrap();
+
+        assert_eq!(r_f32.len(), 3);
+        assert_eq!(r_i8.len(), 3);
+        assert_eq!(r_i8[0].verse_id, 101);
+        assert!((r_i8[0].similarity - r_f32[0].similarity).abs() < 0.01);
+        assert_eq!(r_i8[1].verse_id, r_f32[1].verse_id);
+        assert_eq!(r_i8[2].verse_id, r_f32[2].verse_id);
+
+        // Corrupt length is rejected for I8
+        std::fs::write(&i8_path, &i8_bytes[..i8_bytes.len() - 1]).unwrap();
+        assert!(HnswVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

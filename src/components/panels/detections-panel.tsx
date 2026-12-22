@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
+import { useCallback, useEffect, useRef, useState, type WheelEvent } from "react"
+import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
+import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -161,36 +161,53 @@ function HeardRow({
         aria-label={reference}
         aria-description={`${how}. Shift F10 opens its menu.`}
         tabIndex={0}
-        className="flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus"
+        className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
         onDoubleClick={onShow}
       >
-        <div className="flex h-10 items-center gap-2">
+        {/* One side column wide, Show goes under the reference so the
+            reference keeps the width. A strip has no height for that. */}
+        <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
           <span
-            className="min-w-0 flex-1 truncate font-display text-xl leading-[1.1] font-medium text-text"
+            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[160px]/heard-card:text-base"
             title={`${reference} · ${how}`}
           >
             {reference}
           </span>
+          {/* In the smallest card the tag shrinks to its dot, so the reference
+              can be read. */}
           {state === "on-air" ? (
-            <Badge variant="live">On air</Badge>
+            <Badge
+              variant="live"
+              className="@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0"
+            >
+              <span className="@max-[160px]/heard-card:sr-only">On air</span>
+            </Badge>
           ) : state === "shown" ? (
-            <Badge variant="outline">Shown</Badge>
+            <Badge variant="outline" className="@max-[160px]/heard-card:hidden">
+              Shown
+            </Badge>
           ) : (
-            <Button variant="secondary" onClick={onShow} aria-label={`Show ${reference}`}>
+            // In a narrow card Show becomes a circle, so the reference keeps the room.
+            <Button
+              variant="secondary"
+              className="@max-[176px]/heard-card:size-10 @max-[176px]/heard-card:px-0!"
+              onClick={onShow}
+              aria-label={`Show ${reference}`}
+            >
               <ArrowUpRightIcon />
-              Show
+              <span className="@max-[176px]/heard-card:sr-only">Show</span>
             </Button>
           )}
         </div>
         {text && (
-          <p className="line-clamp-3 text-base leading-[1.45] tracking-[-0.005em] text-text-2">
+          <p className="line-clamp-3 text-base leading-[1.45] tracking-[-0.005em] text-text-2 piece-strip:hidden">
             {text}
           </p>
         )}
         <p
           data-part="meta"
           className={cn(
-            "text-sm leading-[1.4] tracking-[-0.005em]",
+            "text-sm leading-[1.4] tracking-[-0.005em] piece-strip:hidden",
             justNow || (newest && when === null) ? "text-hear" : "text-text-2",
           )}
         >
@@ -328,17 +345,33 @@ function useRowsBelow() {
     next?.focus({ preventScroll: true })
   }
 
-  return { listRef, below, seeMore }
+  /** In a strip the cards run sideways, so a plain mouse wheel moves them too. */
+  const wheel = (e: WheelEvent<HTMLDivElement>) => {
+    const list = e.currentTarget
+    if (list.scrollWidth <= list.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+    list.scrollLeft += e.deltaY
+  }
+
+  return { listRef, below, seeMore, wheel }
 }
 
 export function DetectionsPanel() {
   const entries = useEntries()
-  const { listRef, below, seeMore } = useRowsBelow()
+  const { listRef, below, seeMore, wheel } = useRowsBelow()
 
   return (
-    <div data-slot="detections-panel" className={cn(PIECE_SHELL, "h-full")}>
+    // A strip under 72px tall trims its padding so a card's 44px row fits.
+    <div
+      data-slot="detections-panel"
+      className={cn(
+        PIECE_SHELL,
+        BAND_SLIM_COLUMN,
+        "h-full [@container_piece_(max-height:72px)]:py-1.5",
+      )}
+    >
       <PanelHeader
         title="Heard today"
+        className={TITLE_GIVES_WAY}
         menu={
           <DropdownMenuItem
             disabled={entries.length === 0}
@@ -353,9 +386,15 @@ export function DetectionsPanel() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex min-h-full flex-col gap-2">
+      {/* At strip height the cards run sideways and show only the reference
+          and Show. A tiny band still has a row for them under the header. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 piece-band:piece-tiny:flex!">
+        <div
+          ref={listRef}
+          onWheel={wheel}
+          className="min-h-0 flex-1 overflow-y-auto piece-strip:overflow-x-auto piece-strip:overflow-y-hidden"
+        >
+          <div className="flex min-h-full flex-col gap-2 piece-strip:flex-row">
             {entries.length === 0 && (
               <EmptyState
                 object="found"
@@ -374,7 +413,10 @@ export function DetectionsPanel() {
         </div>
 
         {below > 0 && (
-          <div data-part="footer" className="flex h-10 shrink-0 items-center gap-2 pl-3">
+          <div
+            data-part="footer"
+            className="flex h-10 shrink-0 items-center gap-2 pl-3 piece-strip:hidden"
+          >
             <span className="min-w-0 flex-1 truncate text-sm leading-[1.4] tracking-[-0.005em] text-text-2">
               {below} earlier · scroll for more
             </span>

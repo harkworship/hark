@@ -234,7 +234,7 @@ export function NdiSection() {
         Send Hark's screens onto the network as NDI sources for OBS, vMix and other video software.
       </p>
       {/* Side by side when there is room, so both fit without a scrollbar. */}
-      <div className="grid gap-4 short:gap-3 [@container_ndi_(min-width:40rem)]:grid-cols-2">
+      <div className="grid gap-4 short:gap-3 [@container_ndi_(min-width:640px)]:grid-cols-2">
         <OutputCard
           id="audience"
           title="Audience"

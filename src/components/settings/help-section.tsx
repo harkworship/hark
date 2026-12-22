@@ -5,7 +5,7 @@ import { useShortcuts } from "@/lib/hotkeys-live"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { tour, useTourBlocked } from "@/lib/tour"
 import licence from "../../../LICENSE?raw"
-import ndiNotices from "../../../sdk/ndi/libndi_licenses.txt?raw"
+import ndiTerms from "../../../src-tauri/EULA-NDI.txt?raw"
 import { NDI_TRADEMARK, NdiSiteLink } from "@/components/broadcast/ndi-credit"
 import { Card, CardHead, SectionHead } from "./parts"
 
@@ -98,7 +98,7 @@ function About() {
   )
 }
 
-/** NDI's SDK license asks for its copyright and notices to go out with the library. */
+/** NDI's SDK license asks for its copyright and these end-user terms to go out with the library. */
 function NdiNotice() {
   const [open, setOpen] = useState(false)
   return (
@@ -113,13 +113,13 @@ function NdiNotice() {
         }
         aside={
           <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? "Hide the notices" : "Read the notices"}
+            {open ? "Hide the terms" : "Read the terms"}
           </Button>
         }
       />
       {open && (
         <pre className="max-h-56 overflow-y-auto rounded-tile bg-inset p-4 font-mono text-xs whitespace-pre-wrap text-text-2">
-          {ndiNotices}
+          {ndiTerms}
         </pre>
       )}
     </Card>

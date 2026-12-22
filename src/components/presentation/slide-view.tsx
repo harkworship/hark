@@ -4,10 +4,10 @@ import {
   memo,
   Suspense,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useEffect,
   type CSSProperties,
 } from "react"
 import { motion, useReducedMotion } from "motion/react"
@@ -536,7 +536,8 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   const slideH = slide.size?.h ?? SLIDE_H
   const barred = !!slide.origin && Math.abs(slideW / slideH - SLIDE_W / SLIDE_H) > 0.01
 
-  useEffect(() => {
+  // Start measuring as the slide mounts, so its words aren't held back behind other effects.
+  useLayoutEffect(() => {
     if (layer === "background") return
     const node = ref.current
     if (!node) return

@@ -1,30 +1,59 @@
 #!/bin/sh
 # Fetches the NDI 6 SDK from NDI's own download server and copies what Hark
-# ships into sdk/ndi: the runtime library for each platform, the headers, the
-# SDK license agreement and the third-party notices for libndi.
+# needs into sdk/ndi: the runtime library for each platform, the headers, the
+# SDK license agreement and the third-party notices for libndi. The SDK is
+# never committed or hosted by us; installer builds stage it from sdk/ndi.
 #
 # The SDK comes under NDI's license agreement. The script shows it and stops
-# unless you accept it, either at the prompt or with NDI_ACCEPT_LICENSE=yes.
+# unless you accept it, either at the prompt or with NDI_ACCEPT_LICENSE=yes
+# (for CI: setting it means you have read and accept the agreement).
 #
-# Needs curl, tar, 7z, cpio and innoextract (the Windows SDK is an Inno Setup
-# installer). Run from anywhere: sh scripts/fetch-ndi-sdk.sh
+# Usage: sh scripts/fetch-ndi-sdk.sh [linux] [windows] [macos]
+# With no platform it fetches all three. Every run needs curl and tar; the
+# Windows runtime also needs innoextract (an Inno Setup installer) and the
+# macOS one needs 7z (or 7zz) and cpio.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST="$ROOT/sdk/ndi"
 BASE="https://downloads.ndi.tv/SDK"
+
+[ "$#" -gt 0 ] || set -- linux windows macos
+want_linux=no want_windows=no want_macos=no
+tools="curl tar"
+for platform in "$@"; do
+  case "$platform" in
+    linux) want_linux=yes ;;
+    windows) want_windows=yes tools="$tools innoextract" ;;
+    macos) want_macos=yes tools="$tools cpio" ;;
+    *) echo "fetch-ndi-sdk: unknown platform $platform (use linux, windows or macos)" >&2; exit 1 ;;
+  esac
+done
+for tool in $tools; do
+  command -v "$tool" > /dev/null || { echo "fetch-ndi-sdk: $tool is not installed" >&2; exit 1; }
+done
+if [ "$want_macos" = yes ]; then
+  SEVENZIP=$(command -v 7z || command -v 7zz) || { echo "fetch-ndi-sdk: 7z is not installed" >&2; exit 1; }
+fi
+
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-for tool in curl tar 7z cpio innoextract; do
-  command -v "$tool" > /dev/null || { echo "fetch-ndi-sdk: $tool is not installed" >&2; exit 1; }
-done
-
-echo "Downloading the NDI SDK installers..."
+# The Linux SDK is always fetched: it carries the license, notices and headers.
+echo "Downloading the NDI SDK from downloads.ndi.tv..."
 curl -fsSL -o "$WORK/linux.tar.gz" "$BASE/NDI_SDK_Linux/Install_NDI_SDK_v6_Linux.tar.gz" &
-curl -fsSL -o "$WORK/windows.exe" "$BASE/NDI_SDK/NDI%206%20SDK.exe" &
-curl -fsSL -o "$WORK/apple.pkg" "$BASE/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg" &
-wait
+pids=$!
+if [ "$want_windows" = yes ]; then
+  curl -fsSL -o "$WORK/windows.exe" "$BASE/NDI_SDK/NDI%206%20SDK.exe" &
+  pids="$pids $!"
+fi
+if [ "$want_macos" = yes ]; then
+  curl -fsSL -o "$WORK/apple.pkg" "$BASE/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg" &
+  pids="$pids $!"
+fi
+for pid in $pids; do
+  wait "$pid" || { echo "fetch-ndi-sdk: a download from downloads.ndi.tv failed" >&2; exit 1; }
+done
 
 # Linux: a self-extracting script with the tarball after a marker line.
 mkdir "$WORK/linux"
@@ -34,27 +63,43 @@ start=$(awk '/^__NDI_ARCHIVE_BEGIN__/ { print NR + 1; exit 0 }' "$installer")
 tail -n +"$start" "$installer" | tar -xz -C "$WORK/linux"
 LINUX="$WORK/linux/NDI SDK for Linux"
 
-${PAGER:-more} "$LINUX/NDI SDK License Agreement.txt"
-if [ "${NDI_ACCEPT_LICENSE:-}" != "yes" ]; then
+if [ "${NDI_ACCEPT_LICENSE:-}" = "yes" ]; then
+  echo "NDI SDK license accepted through NDI_ACCEPT_LICENSE=yes."
+else
+  if [ ! -t 0 ]; then
+    echo "fetch-ndi-sdk: can't ask about the NDI SDK license without a terminal." >&2
+    echo "Read it at https://ndi.link/ndisdk_license and set NDI_ACCEPT_LICENSE=yes to accept it." >&2
+    exit 1
+  fi
+  ${PAGER:-more} "$LINUX/NDI SDK License Agreement.txt"
   printf 'Do you accept the NDI SDK license agreement? Type yes to continue: '
-  read -r answer
+  read -r answer || answer=
   [ "$answer" = "yes" ] || { echo "fetch-ndi-sdk: license not accepted, nothing copied" >&2; exit 1; }
 fi
 
-# Windows: an Inno Setup installer.
-innoextract -q -d "$WORK/windows" -I app/Bin/x64 -I app/Include "$WORK/windows.exe" > /dev/null
-
-# macOS: a flat pkg whose payload is a gzipped cpio archive.
-mkdir "$WORK/apple"
-(cd "$WORK/apple" && 7z x -y "$WORK/apple.pkg" > /dev/null || true)
-(cd "$WORK/apple" && cpio -idm "./NDI SDK for Apple/lib/macOS/libndi.dylib" < Payload~ 2> /dev/null)
-
-mkdir -p "$DEST/linux" "$DEST/windows" "$DEST/macos" "$DEST/include"
+mkdir -p "$DEST/include"
 rm -f "$DEST"/include/*.h
-cp "$LINUX"/lib/x86_64-linux-gnu/libndi.so.6.*.* "$DEST/linux/libndi.so"
-cp "$WORK/windows/app/Bin/x64/Processing.NDI.Lib.x64.dll" "$DEST/windows/"
-cp "$WORK/apple/NDI SDK for Apple/lib/macOS/libndi.dylib" "$DEST/macos/"
 cp "$LINUX"/include/*.h "$DEST/include/"
 cp "$LINUX/NDI SDK License Agreement.txt" "$LINUX/licenses/libndi_licenses.txt" "$LINUX/Version.txt" "$DEST/"
 
-echo "Copied $(cat "$DEST/Version.txt") to sdk/ndi"
+if [ "$want_linux" = yes ]; then
+  mkdir -p "$DEST/linux"
+  cp "$LINUX"/lib/x86_64-linux-gnu/libndi.so.6.*.* "$DEST/linux/libndi.so"
+fi
+
+if [ "$want_windows" = yes ]; then
+  innoextract -q -d "$WORK/windows" -I app/Bin/x64 "$WORK/windows.exe" > /dev/null
+  mkdir -p "$DEST/windows"
+  cp "$WORK/windows/app/Bin/x64/Processing.NDI.Lib.x64.dll" "$DEST/windows/"
+fi
+
+if [ "$want_macos" = yes ]; then
+  # A flat pkg whose payload is a gzipped cpio archive.
+  mkdir "$WORK/apple"
+  (cd "$WORK/apple" && "$SEVENZIP" x -y "$WORK/apple.pkg" > /dev/null || true)
+  (cd "$WORK/apple" && cpio -idm "./NDI SDK for Apple/lib/macOS/libndi.dylib" < Payload~ 2> /dev/null)
+  mkdir -p "$DEST/macos"
+  cp "$WORK/apple/NDI SDK for Apple/lib/macOS/libndi.dylib" "$DEST/macos/"
+fi
+
+echo "Copied $(cat "$DEST/Version.txt") ($*) to sdk/ndi"

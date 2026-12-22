@@ -430,7 +430,7 @@ fn load_semantic(
     // match the wrong verses.
     let checked = hark_detection::semantic::profile::IndexManifest::load(&embeddings_path).and_then(|m| {
         if m.profile.same_space(embedder.profile()) && m.dimension == dim {
-            Ok(())
+            Ok(m.format)
         } else {
             Err(hark_detection::DetectionError::Internal(format!(
                 "verse vectors were built with {:?} at {} dims, the model is {:?} at {dim} dims. Run 'bun run precompute:embeddings' again",
@@ -440,7 +440,9 @@ fn load_semantic(
             )))
         }
     });
-    match checked.and_then(|()| hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim)) {
+    match checked.and_then(|format| {
+        hark_detection::HnswVectorIndex::load(&embeddings_path, &ids_path, dim, format)
+    }) {
         Ok(index) => {
             log::info!("Verse embeddings loaded ({} vectors)", index.len());
             let detector = hark_detection::SemanticDetector::new(Box::new(embedder), Box::new(index));

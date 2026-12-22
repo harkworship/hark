@@ -122,8 +122,19 @@ describe("transcript scroll", () => {
     box().dispatchEvent(new Event("scroll"))
   }
 
+  // jsdom has no ResizeObserver. This one lets a test say the box was resized.
+  let resized: () => void = () => {}
+  class SizeWatch {
+    constructor(cb: () => void) {
+      resized = cb
+    }
+    observe() {}
+    disconnect() {}
+  }
+
   beforeEach(async () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal("ResizeObserver", SizeWatch)
     useTranscriptStore.setState({ segments: [], currentPartial: "", isTranscribing: false })
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
@@ -134,7 +145,10 @@ describe("transcript scroll", () => {
     await frame()
   })
 
-  afterEach(() => act(() => root.unmount()))
+  afterEach(() => {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  })
 
   it("follows new words at the end, and stops while the operator reads back", async () => {
     await say("one")
@@ -165,6 +179,24 @@ describe("transcript scroll", () => {
     await say("two")
     await frame()
     expect(box().scrollTop).toBe(1300)
+  })
+
+  it("stays on the newest words when the piece is resized", async () => {
+    await say("one")
+    await frame()
+    expect(box().scrollTop).toBe(1000)
+    // A narrower piece rewraps the words onto more lines.
+    Object.defineProperty(box(), "scrollHeight", { configurable: true, value: 1400 })
+    resized()
+    await frame()
+    expect(box().scrollTop).toBe(1400)
+
+    // Reading back, a resize leaves the box where the operator put it.
+    scrollTo(300)
+    Object.defineProperty(box(), "scrollHeight", { configurable: true, value: 1600 })
+    resized()
+    await frame()
+    expect(box().scrollTop).toBe(300)
   })
 
   it("is where the operator left it when the piece comes back", async () => {
