@@ -672,37 +672,6 @@ describe("reading mode in hands-off mode", () => {
       expect(onAir()).toBe("John 3:16")
     })
 
-    it("puts what it hears on the card while the screens are blank", async () => {
-      useBroadcastStore.getState().toggleBlack()
-      wait(5000)
-      handleReadingAdvance(advance(18))
-      const heardVerse = handleDetections([detection(20)])
-      pending.get(20)!(verse(20))
-      await heardVerse
-      await handleSongDetections([
-        {
-          hymnalSlug: "sda",
-          songId: 250,
-          number: 250,
-          title: "Amazing Grace",
-          collection: "SDA Hymnal",
-          confidence: 0.95,
-          source: "hymn-number",
-          autoQueued: true,
-          transcriptSnippet: "hymn 250",
-        },
-      ])
-      wait(5000)
-
-      expect(onAir()).toBeUndefined()
-      expect(heardTitles()).toEqual(expect.arrayContaining(["John 3:18", "John 3:20", "Hymn 250"]))
-      // Blank again brings back what the room was seeing, and hands-off goes on from there.
-      useBroadcastStore.getState().toggleBlack()
-      expect(onAir()).toBe("John 3:16")
-      handleReadingAdvance(advance(19))
-      expect(onAir()).toBe("John 3:19")
-    })
-
     it("does not air the held verse over a build slide the operator steps with Next", () => {
       const bullet = {
         id: "bullet",
@@ -1276,9 +1245,17 @@ describe("Blank and automatic showing", () => {
   }
   const hear = (n: number) => lookUp(n)()
 
+  function hearPassage(from: number, to: number) {
+    chapters.set("43:3", [verse(from), verse(from + 1), verse(to)])
+    return handleDetections([
+      { ...detection(from), verse_ref: `John 3:${from}–${to}`, verse_end: to },
+    ])
+  }
+
   /** Each kind of sure hit Hark can show by itself, and its card's title. */
   const HITS = [
     ["verse", "John 3:17", () => hear(17)],
+    ["passage", "John 3:17–19", () => hearPassage(17, 19)],
     ["hymn", "Hymn 250", () => handleSongDetections([hymn])],
     ["reading", "John 3:17", async () => handleReadingAdvance(advance(17))],
   ] as const
