@@ -1,10 +1,27 @@
+# Runs on every pull request, on main, and before a release is built. A run on
+# main also leaves a warm build cache, which pull requests start from.
 name: Checks
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_call:
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run before it. The name must not
+# match the group in release.yml, or a release would wait on its own checks.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # The Rust that CI and the installers use. Raise it here and in release.yml.
+  RUST_VERSION: 1.100.0
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   frontend:
@@ -12,32 +29,106 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run format:check
       - run: bun run build
       - run: bun run test run
 
-  rust:
-    name: Desktop commands and detection
+  rust-lint:
+    name: Rust lint
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env:
-      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install native build dependencies
+        run: bash scripts/ci-linux-packages.sh
+      # Tauri wants the frontend folder to exist. Nothing here opens it.
+      - run: mkdir -p build
+      - name: Clippy, with warnings as errors
+        working-directory: src-tauri
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  rust-test:
+    name: Rust tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: Windows
+            os: windows-2022
+          - name: macOS
+            os: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install native build dependencies
+        if: runner.os == 'Linux'
+        run: bash scripts/ci-linux-packages.sh
+      # The same two steps as in release.yml, for a debug build.
+      - name: Point bindgen at LLVM and make the folders ort-sys copies into
+        if: runner.os == 'Windows'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev cmake clang libclang-dev
-      # Tauri wants the frontend folder to exist. These tests never open it.
+          echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+          mkdir -p src-tauri/target/debug/{examples,deps,build/examples,build/deps}
       - run: mkdir -p build
       - name: Test
         working-directory: src-tauri
-        run: cargo test --locked -p hark -p hark-bible -p hark-broadcast -p hark-detection --lib --tests
+        run: cargo test --locked --workspace
+
+  oldest-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # The README and Cargo.toml promise this version to people building Hark.
+      - name: Read the version from Cargo.toml
+        id: oldest
+        run: echo "rust=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.oldest.outputs.rust }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install native build dependencies
+        run: bash scripts/ci-linux-packages.sh
+      - run: mkdir -p build
+      - name: Check it compiles
+        working-directory: src-tauri
+        run: cargo check --locked --workspace

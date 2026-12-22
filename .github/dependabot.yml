@@ -1,0 +1,12 @@
+# Keeps the pinned GitHub Actions current, in one pull request a month. Rust
+# and JavaScript packages are updated by hand: each one has to prove it doesn't
+# slow Hark down or grow the installer. dependencies.yml says when one can't wait.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

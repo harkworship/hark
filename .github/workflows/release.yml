@@ -5,6 +5,10 @@
 #   git tag v0.2.0 && git push origin v0.2.0       # the version in tauri.conf.json
 #   git tag v0.2.0-rc.1 && git push origin v0.2.0-rc.1   # a test build, marked pre-release
 #
+# To find out whether every installer still builds without making a release,
+# press Run workflow on the Actions page. That builds and checks all five,
+# keeps them on the run for 3 days and touches no release.
+#
 # Set the repository variable NDI_ACCEPT_LICENSE to yes after accepting the
 # NDI SDK licence. Never accept it on behalf of a maintainer.
 # Secrets on harkworship/hark:
@@ -22,6 +26,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -47,9 +52,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - name: Check the tag matches the app version
+        if: github.ref_type == 'tag'
         run: |
           version="${GITHUB_REF_NAME#v}"
           base="${version%%-*}"
@@ -70,6 +78,7 @@ jobs:
           exit 1
 
       - name: Check the releases token is set
+        if: github.ref_type == 'tag'
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
@@ -104,15 +113,19 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.0
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.os }}
@@ -123,11 +136,8 @@ jobs:
       - name: Install Linux build tools
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 \
-            libasound2-dev libssl-dev cmake clang libclang-dev file \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          bash scripts/ci-linux-packages.sh patchelf libfuse2t64 file \
+            gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-libav
 
       # whisper-rs-sys runs bindgen, which needs libclang. The runner has LLVM
       # but doesn't put it on LIBCLANG_PATH.
@@ -274,7 +284,7 @@ jobs:
           test -s "$resources/ndi/libndi.so.6"
 
       - name: Save this platform's installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installers-${{ matrix.os }}
           if-no-files-found: error
@@ -289,10 +299,11 @@ jobs:
   draft:
     name: Draft release
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: installers-*
           path: installers
