@@ -190,8 +190,9 @@ fn bare_text(t: &str) -> bool {
     t == "\n" || t == "    "
 }
 
-fn fit_of(w: &Walker, spec: &BodySpec) -> (Option<&'static str>, f64, f64) {
-    let _ = w;
+/// How the words fit their box: Hark's name for it, the font scale and how much
+/// of the line spacing is taken off.
+fn fit_of(spec: &BodySpec) -> (Option<&'static str>, f64, f64) {
     for bp in spec.body_prs.iter().rev() {
         if let Some(n) = bp.child("a:normAutofit") {
             let scale = n.attr_f("fontScale").map_or(1.0, |v| v / 100_000.0);
@@ -212,11 +213,10 @@ fn body_attr<'a>(spec: &BodySpec<'a>, name: &str) -> Option<&'a str> {
     spec.body_prs.iter().rev().find_map(|b| b.attr(name))
 }
 
-pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
-    let env = StyleEnv {
-        color: w.color,
-        k: w.deck.k,
-    };
+/// The nine levels a body starts from: the deck's defaults, the master's text
+/// style for this kind of box, the shape's own style, then every list style from
+/// the master placeholder down to the box.
+fn style_chain(w: &Walker, env: &StyleEnv, spec: &BodySpec) -> [Lvl; 9] {
     let mut chain: [Lvl; 9] = Default::default();
     if let Some(d) = &w.deck.default_text {
         env.apply_list(&mut chain, d);
@@ -238,333 +238,389 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
     for l in &spec.lists {
         env.apply_list(&mut chain, l);
     }
-    if let Some(tx) = spec.tx_body {
-        if let Some(l) = tx.child("a:lstStyle") {
-            env.apply_list(&mut chain, l);
-        }
+    if let Some(l) = spec.tx_body.and_then(|tx| tx.child("a:lstStyle")) {
+        env.apply_list(&mut chain, l);
     }
+    chain
+}
 
-    let (fit, font_scale, ln_red) = fit_of(w, spec);
-    let pt = w.pt();
-
-    let mut paras: Vec<ParaR> = Vec::new();
-    if let Some(tx) = spec.tx_body {
-        for p in tx.children_named("a:p") {
-            paras.push(read_paragraph(w, &env, &chain, p));
-        }
-    }
-    let has_text = paras
-        .iter()
-        .any(|p| p.runs.iter().any(|r| !r.text.trim().is_empty()));
-
-    // Box defaults come from the first run that has text, else the first paragraph.
-    let first: Lvl = paras
-        .iter()
-        .flat_map(|p| p.runs.iter())
-        .find(|r| !r.text.trim().is_empty())
-        .map(|r| r.lvl.clone())
-        .or_else(|| paras.first().map(|p| p.end.clone()))
-        .unwrap_or_else(|| chain[0].clone());
-
-    let size_pt = |l: &Lvl| l.sz.unwrap_or(18.0) * font_scale;
-    let box_size = size_pt(&first) * pt;
-    let box_font = first
-        .font
-        .clone()
-        .unwrap_or_else(|| w.color.theme.minor.clone());
-    let box_bold = first.b.unwrap_or(false);
-    let box_italic = first.i.unwrap_or(false);
-    let box_under = first.u.unwrap_or(false);
-    let box_color = first.color.clone().unwrap_or_else(|| "#000000".into());
-    let box_spc = first.spc.unwrap_or(0.0) * pt;
-    let box_align = |l: &Lvl| match l.algn.as_deref() {
+fn align_of(l: &Lvl) -> &'static str {
+    match l.algn.as_deref() {
         Some("ctr") => "center",
         Some("r") => "right",
         Some("just" | "justLow" | "dist" | "thaiDist") => "justify",
         _ => "left",
-    };
-    let first_para_lvl = paras
-        .first()
-        .map_or_else(|| chain[0].clone(), |p| p.lvl.clone());
-    let box_align_v = box_align(&first_para_lvl);
-    let line_of = |l: &Lvl| -> (Value, bool) {
+    }
+}
+
+/// How one run looks once every default is filled in, sizes in design px.
+struct Look {
+    font: String,
+    size: f64,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: String,
+    spacing: f64,
+}
+
+/// Turns points and font units into design px for one box.
+struct Scale {
+    pt: f64,
+    k: f64,
+    font: f64,
+    line_cut: f64,
+    /// The theme's body font, for words that name none.
+    theme_font: String,
+}
+
+impl Scale {
+    fn size_pt(&self, l: &Lvl) -> f64 {
+        l.sz.unwrap_or(18.0) * self.font
+    }
+
+    fn look(&self, l: &Lvl) -> Look {
+        Look {
+            font: l.font.clone().unwrap_or_else(|| self.theme_font.clone()),
+            size: self.size_pt(l) * self.pt,
+            bold: l.b.unwrap_or(false),
+            italic: l.i.unwrap_or(false),
+            underline: l.u.unwrap_or(false),
+            color: l.color.clone().unwrap_or_else(|| "#000000".into()),
+            spacing: l.spc.unwrap_or(0.0) * self.pt,
+        }
+    }
+
+    /// The line height, and whether it's an exact one rather than a multiple.
+    fn line(&self, l: &Lvl) -> (Value, bool) {
         match &l.ln_spc {
-            Some(Spc::Pct(p)) => (num(((p - ln_red).max(0.5)) * LINE, 3), false),
-            Some(Spc::Pts(p)) => (json!({ "px": n1(p * pt * font_scale) }), true),
+            Some(Spc::Pct(p)) => (num(((p - self.line_cut).max(0.5)) * LINE, 3), false),
+            Some(Spc::Pts(p)) => (json!({ "px": n1(p * self.pt * self.font) }), true),
             None => (num(LINE, 3), false),
         }
-    };
-    // The box default is always a multiple; exact spacing stays on each paragraph.
-    let box_lh = match line_of(&first_para_lvl) {
-        (v, false) => v,
-        (_, true) => num(LINE, 3),
-    };
+    }
 
-    let mut text_parts: Vec<String> = Vec::new();
-    let mut out_paras: Vec<Value> = Vec::new();
-    let mut any_bullet = false;
-    for p in &paras {
-        let mut po = Obj::new();
-        let mut runs_out: Vec<Value> = Vec::new();
-        let mut ptext = String::new();
-        let psize_pt = p
-            .runs
-            .first()
-            .map_or_else(|| size_pt(&p.end), |r| size_pt(&r.lvl));
-        for r in &p.runs {
-            ptext.push_str(&r.text);
-            let mut ro = Obj::new();
-            put(&mut ro, "text", r.text.clone());
-            let fam = r
-                .lvl
-                .font
-                .clone()
-                .unwrap_or_else(|| w.color.theme.minor.clone());
-            if fam != box_font {
-                put(&mut ro, "fontFamily", fam.clone());
-            }
-            let sz = size_pt(&r.lvl) * pt;
-            if (sz - box_size).abs() > 0.05 {
-                put(&mut ro, "fontSize", n1(sz));
-            }
-            let bold = r.lvl.b.unwrap_or(false);
-            if bold != box_bold {
-                put(&mut ro, "fontWeight", if bold { 700 } else { 400 });
-            }
-            let col = r.lvl.color.clone().unwrap_or_else(|| "#000000".into());
-            if col != box_color {
-                put(&mut ro, "color", col);
-            }
-            let it = r.lvl.i.unwrap_or(false);
-            if it != box_italic {
-                put(&mut ro, "italic", it);
-            }
-            let un = r.lvl.u.unwrap_or(false);
-            if un != box_under {
-                put(&mut ro, "underline", un);
-            }
-            let sp = r.lvl.spc.unwrap_or(0.0) * pt;
-            if (sp - box_spc).abs() > 0.05 {
-                put(&mut ro, "letterSpacing", n1(sp));
-            }
-            if r.lvl.strike == Some(true) {
-                put(&mut ro, "strike", true);
-            }
-            if let Some(b) = r.lvl.baseline.filter(|b| b.abs() > 0.1) {
-                put(&mut ro, "baseline", num(b, 1));
-            }
-            if let Some(h) = &r.lvl.highlight {
-                put(&mut ro, "highlight", h.clone());
-            }
-            if let Some(l) = &r.link {
-                put(&mut ro, "link", l.clone());
-            }
-            if !r.text.is_empty() && r.text != "\n" {
-                let key = format!(
-                    "{}|{}|{}",
-                    fam,
-                    if bold { "b" } else { "r" },
-                    if it { "i" } else { "n" }
-                );
-                w.fonts.entry(key).or_default().extend(r.text.chars());
-            }
-            runs_out.push(Value::Object(ro));
-        }
-        if runs_out.is_empty() {
-            let mut ro = Obj::new();
-            put(&mut ro, "text", "");
-            let sz = size_pt(&p.end) * pt;
-            if (sz - box_size).abs() > 0.05 {
-                put(&mut ro, "fontSize", n1(sz));
-            }
-            runs_out.push(Value::Object(ro));
-        }
-        put(&mut po, "runs", Value::Array(runs_out));
-        // A paragraph smaller than the box says so, or its line stays box height.
-        let tallest = p
-            .runs
-            .iter()
-            .map(|r| size_pt(&r.lvl))
-            .fold(None, |m: Option<f64>, s| Some(m.map_or(s, |m| m.max(s))))
-            .unwrap_or_else(|| size_pt(&p.end))
-            * pt;
-        if tallest < box_size - 0.05 {
-            put(&mut po, "fontSize", n1(tallest));
-        }
-        let al = box_align(&p.lvl);
-        if al != box_align_v {
-            put(&mut po, "align", al);
-        }
-        let (lh, _) = line_of(&p.lvl);
-        if lh != box_lh {
-            put(&mut po, "lineHeight", lh);
-        }
-        let space = |s: &Option<Spc>| -> f64 {
-            match s {
-                Some(Spc::Pct(v)) => v * psize_pt * pt * LINE,
-                Some(Spc::Pts(v)) => v * pt,
-                None => 0.0,
-            }
+    /// The space over or under a paragraph whose first words are `size_pt` tall.
+    fn space(&self, s: Option<&Spc>, size_pt: f64) -> f64 {
+        let px = match s {
+            Some(Spc::Pct(v)) => v * size_pt * self.pt * LINE,
+            Some(Spc::Pts(v)) => v * self.pt,
+            None => 0.0,
         };
-        let sb = space(&p.lvl.spc_bef) * if font_scale < 1.0 { font_scale } else { 1.0 };
-        let sa = space(&p.lvl.spc_aft) * if font_scale < 1.0 { font_scale } else { 1.0 };
-        if sb > 0.05 {
-            put(&mut po, "spaceBefore", n1(sb));
-        }
-        if sa > 0.05 {
-            put(&mut po, "spaceAfter", n1(sa));
-        }
-        if p.level > 0 {
-            put(&mut po, "level", p.level);
-        }
-        let mar = p.lvl.mar_l.unwrap_or(0.0) * w.deck.k;
-        let ind = p.lvl.indent.unwrap_or(0.0) * w.deck.k;
-        if mar.abs() > 0.05 {
-            put(&mut po, "indent", n1(mar));
-        }
-        if ind.abs() > 0.05 {
-            put(&mut po, "hanging", n1(ind));
-        }
-        match &p.lvl.bu {
-            Some(Bu::Char(c)) if !ptext.trim().is_empty() => {
-                let mapped = wingdings(c, p.lvl.bu_font.as_deref());
-                let mut b = Obj::new();
-                put(&mut b, "char", mapped.clone().unwrap_or_else(|| c.clone()));
-                if mapped.is_none() {
-                    if let Some(f) = &p.lvl.bu_font {
-                        put(&mut b, "font", f.clone());
-                    }
-                }
-                bullet_extras(&mut b, &p.lvl);
-                put(&mut po, "list", "bullet");
-                put(&mut po, "bullet", Value::Object(b));
-                any_bullet = true;
-            }
-            Some(Bu::Auto(kind, start)) if !ptext.trim().is_empty() => {
-                let mut b = Obj::new();
-                put(&mut b, "auto", kind.clone());
-                if *start > 1 {
-                    put(&mut b, "start", *start);
-                }
-                bullet_extras(&mut b, &p.lvl);
-                put(&mut po, "list", "number");
-                put(&mut po, "bullet", Value::Object(b));
-                any_bullet = true;
-            }
-            Some(Bu::Blip(id)) if !ptext.trim().is_empty() => {
-                let mut b = Obj::new();
-                if let Some(path) = w.rels.path(id) {
-                    let key = w.deck.media.image(path, None, 64.0, 64.0);
-                    put(&mut b, "image", key);
-                    bullet_extras(&mut b, &p.lvl);
-                    put(&mut po, "list", "bullet");
-                    put(&mut po, "bullet", Value::Object(b));
-                    any_bullet = true;
-                }
-            }
-            _ => {}
-        }
-        text_parts.push(ptext);
-        out_paras.push(Value::Object(po));
+        px * if self.font < 1.0 { self.font } else { 1.0 }
     }
-    let _ = any_bullet;
+}
 
-    let mut body = Obj::new();
-    let text = text_parts.join("\n");
-    put(&mut body, "text", text.clone());
-    if !out_paras.is_empty() {
-        put(&mut body, "paragraphs", Value::Array(out_paras));
+/// What the box says once, so its paragraphs and runs only carry differences.
+struct BoxLook {
+    look: Look,
+    align: &'static str,
+    line_height: Value,
+}
+
+/// The fields of one run that differ from the box.
+fn run_json(r: &RunR, look: &Look, of_box: &Look) -> Value {
+    let mut ro = Obj::new();
+    put(&mut ro, "text", r.text.clone());
+    if look.font != of_box.font {
+        put(&mut ro, "fontFamily", look.font.clone());
     }
-    put(&mut body, "fontFamily", box_font);
-    put(&mut body, "fontSize", n1(box_size));
-    put(&mut body, "fontWeight", if box_bold { 700 } else { 400 });
-    put(&mut body, "color", box_color);
-    put(&mut body, "italic", box_italic);
-    put(&mut body, "underline", box_under);
-    put(&mut body, "align", box_align_v);
+    if (look.size - of_box.size).abs() > 0.05 {
+        put(&mut ro, "fontSize", n1(look.size));
+    }
+    if look.bold != of_box.bold {
+        put(&mut ro, "fontWeight", weight(look.bold));
+    }
+    if look.color != of_box.color {
+        put(&mut ro, "color", look.color.clone());
+    }
+    if look.italic != of_box.italic {
+        put(&mut ro, "italic", look.italic);
+    }
+    if look.underline != of_box.underline {
+        put(&mut ro, "underline", look.underline);
+    }
+    if (look.spacing - of_box.spacing).abs() > 0.05 {
+        put(&mut ro, "letterSpacing", n1(look.spacing));
+    }
+    if r.lvl.strike == Some(true) {
+        put(&mut ro, "strike", true);
+    }
+    if let Some(b) = r.lvl.baseline.filter(|b| b.abs() > 0.1) {
+        put(&mut ro, "baseline", num(b, 1));
+    }
+    if let Some(h) = &r.lvl.highlight {
+        put(&mut ro, "highlight", h.clone());
+    }
+    if let Some(l) = &r.link {
+        put(&mut ro, "link", l.clone());
+    }
+    Value::Object(ro)
+}
+
+fn weight(bold: bool) -> i32 {
+    if bold {
+        700
+    } else {
+        400
+    }
+}
+
+/// Notes which letters of a font the slide uses, so only those are kept.
+fn note_letters(w: &mut Walker, look: &Look, text: &str) {
+    if text.is_empty() || text == "\n" {
+        return;
+    }
+    let key = format!(
+        "{}|{}|{}",
+        look.font,
+        if look.bold { "b" } else { "r" },
+        if look.italic { "i" } else { "n" }
+    );
+    w.fonts.entry(key).or_default().extend(text.chars());
+}
+
+/// The runs of a paragraph, or one empty run that keeps an empty line's height.
+fn runs_json(w: &mut Walker, scale: &Scale, p: &ParaR, of_box: &Look) -> Value {
+    if p.runs.is_empty() {
+        let mut ro = Obj::new();
+        put(&mut ro, "text", "");
+        let sz = scale.size_pt(&p.end) * scale.pt;
+        if (sz - of_box.size).abs() > 0.05 {
+            put(&mut ro, "fontSize", n1(sz));
+        }
+        return json!([ro]);
+    }
+    p.runs
+        .iter()
+        .map(|r| {
+            let look = scale.look(&r.lvl);
+            note_letters(w, &look, &r.text);
+            run_json(r, &look, of_box)
+        })
+        .collect()
+}
+
+/// A paragraph's own size, alignment, line height, spacing and indent, where
+/// they differ from the box.
+fn put_layout(po: &mut Obj, scale: &Scale, p: &ParaR, of_box: &BoxLook) {
+    // A paragraph smaller than the box says so, or its line stays box height.
+    let tallest = p
+        .runs
+        .iter()
+        .map(|r| scale.size_pt(&r.lvl))
+        .reduce(f64::max)
+        .unwrap_or_else(|| scale.size_pt(&p.end))
+        * scale.pt;
+    if tallest < of_box.look.size - 0.05 {
+        put(po, "fontSize", n1(tallest));
+    }
+    let align = align_of(&p.lvl);
+    if align != of_box.align {
+        put(po, "align", align);
+    }
+    let (line_height, _) = scale.line(&p.lvl);
+    if line_height != of_box.line_height {
+        put(po, "lineHeight", line_height);
+    }
+    let first_size = scale.size_pt(p.runs.first().map_or(&p.end, |r| &r.lvl));
+    let before = scale.space(p.lvl.spc_bef.as_ref(), first_size);
+    let after = scale.space(p.lvl.spc_aft.as_ref(), first_size);
+    if before > 0.05 {
+        put(po, "spaceBefore", n1(before));
+    }
+    if after > 0.05 {
+        put(po, "spaceAfter", n1(after));
+    }
+    if p.level > 0 {
+        put(po, "level", p.level);
+    }
+    let margin = p.lvl.mar_l.unwrap_or(0.0) * scale.k;
+    let indent = p.lvl.indent.unwrap_or(0.0) * scale.k;
+    if margin.abs() > 0.05 {
+        put(po, "indent", n1(margin));
+    }
+    if indent.abs() > 0.05 {
+        put(po, "hanging", n1(indent));
+    }
+}
+
+/// The bullet, number or picture in front of a paragraph.
+fn put_bullet(w: &Walker, po: &mut Obj, lvl: &Lvl) {
+    let mut b = Obj::new();
+    let list = match &lvl.bu {
+        Some(Bu::Char(c)) => {
+            let mapped = wingdings(c, lvl.bu_font.as_deref());
+            if mapped.is_none() {
+                if let Some(f) = &lvl.bu_font {
+                    put(&mut b, "font", f.clone());
+                }
+            }
+            put(&mut b, "char", mapped.unwrap_or_else(|| c.clone()));
+            "bullet"
+        }
+        Some(Bu::Auto(kind, start)) => {
+            put(&mut b, "auto", kind.clone());
+            if *start > 1 {
+                put(&mut b, "start", *start);
+            }
+            "number"
+        }
+        Some(Bu::Blip(id)) => {
+            let Some(path) = w.rels.path(id) else {
+                return;
+            };
+            put(&mut b, "image", w.deck.media.image(path, None, 64.0, 64.0));
+            "bullet"
+        }
+        Some(Bu::None) | None => return,
+    };
+    if let Some(c) = &lvl.bu_clr {
+        put(&mut b, "color", c.clone());
+    }
+    if let Some(s) = lvl.bu_sz.filter(|s| (s - 1.0).abs() > 0.01) {
+        put(&mut b, "size", num(s, 3));
+    }
+    put(po, "list", list);
+    put(po, "bullet", Value::Object(b));
+}
+
+/// Where the words sit in the box: anchor, insets, columns and direction.
+fn put_box(body: &mut Obj, spec: &BodySpec, k: f64) {
     let anchor = match body_attr(spec, "anchor") {
         Some("ctr") => "middle",
         Some("b") => "bottom",
         _ => "top",
     };
-    put(&mut body, "vAlign", anchor);
-    put(&mut body, "lineHeight", box_lh);
-    put(&mut body, "letterSpacing", n1(box_spc));
-    if let Some(s) = &first.shadow {
-        put(&mut body, "shadow", s.clone());
-    } else {
-        put(&mut body, "shadow", Value::Null);
-    }
-    if let Some(o) = &first.outline {
-        put(&mut body, "outline", o.clone());
-    } else {
-        put(&mut body, "outline", Value::Null);
-    }
-    if first.shadow.is_none() {
-        if let Some(g) = &first.glow {
-            put(&mut body, "effect", g.clone());
-        }
-    }
-    if let Some(f) = fit {
-        put(&mut body, "fit", f);
-    }
-
-    let k = w.deck.k;
-    let inset = |name: &str, dflt: f64| {
-        body_attr(spec, name)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(dflt)
-            * k
-    };
-    let (l, t, r, b) = (
-        inset("lIns", 91_440.0),
-        inset("tIns", 45_720.0),
-        inset("rIns", 91_440.0),
-        inset("bIns", 45_720.0),
-    );
+    put(body, "vAlign", anchor);
+    let emu = |name: &str| body_attr(spec, name).and_then(|v| v.parse::<f64>().ok());
+    let inset = |name: &str, dflt: f64| n1(emu(name).unwrap_or(dflt) * k);
     // Always written: a plain text element reads a missing inset as none, so
     // leaving out PowerPoint's default would push its words to the edge.
     put(
-        &mut body,
+        body,
         "inset",
-        json!({"l": n1(l), "t": n1(t), "r": n1(r), "b": n1(b)}),
+        json!({
+            "l": inset("lIns", 91_440.0),
+            "t": inset("tIns", 45_720.0),
+            "r": inset("rIns", 91_440.0),
+            "b": inset("bIns", 45_720.0),
+        }),
     );
-    if let Some(cols) = body_attr(spec, "numCol")
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|c| *c > 1)
-    {
-        let gap = body_attr(spec, "spcCol")
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.0)
-            * k;
-        put(&mut body, "columns", json!({"count": cols, "gap": n1(gap)}));
+    let columns = body_attr(spec, "numCol").and_then(|v| v.parse::<u32>().ok());
+    if let Some(count) = columns.filter(|c| *c > 1) {
+        let gap = emu("spcCol").unwrap_or(0.0) * k;
+        put(body, "columns", json!({"count": count, "gap": n1(gap)}));
     }
     match body_attr(spec, "vert") {
         Some("vert" | "eaVert" | "wordArtVert" | "mongolianVert") => {
-            put(&mut body, "vertical", "vert");
+            put(body, "vertical", "vert");
         }
-        Some("vert270") => put(&mut body, "vertical", "vert270"),
+        Some("vert270") => put(body, "vertical", "vert270"),
         _ => {}
     }
-    let wordart = spec.body_prs.iter().any(|b| {
+}
+
+/// The styling every run shares unless it says otherwise.
+fn put_look(body: &mut Obj, of_box: BoxLook, first: Lvl) {
+    let look = of_box.look;
+    put(body, "fontFamily", look.font);
+    put(body, "fontSize", n1(look.size));
+    put(body, "fontWeight", weight(look.bold));
+    put(body, "color", look.color);
+    put(body, "italic", look.italic);
+    put(body, "underline", look.underline);
+    put(body, "align", of_box.align);
+    put(body, "lineHeight", of_box.line_height);
+    put(body, "letterSpacing", n1(look.spacing));
+    if first.shadow.is_none() {
+        if let Some(g) = first.glow {
+            put(body, "effect", g);
+        }
+    }
+    put(body, "shadow", first.shadow);
+    put(body, "outline", first.outline);
+}
+
+fn is_warped(spec: &BodySpec) -> bool {
+    spec.body_prs.iter().any(|b| {
         b.child("a:prstTxWarp")
             .and_then(|n| n.attr("prst"))
             .is_some_and(|p| p != "textNoShape")
-    });
-    if wordart && has_text {
-        w.issue("wordart", None, "Warped text is shown as plain text.");
-    }
-
-    BodyOut { body, has_text }
+    })
 }
 
-fn bullet_extras(b: &mut Obj, l: &Lvl) {
-    if let Some(c) = &l.bu_clr {
-        put(b, "color", c.clone());
+pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
+    let env = StyleEnv {
+        color: w.color,
+        k: w.deck.k,
+    };
+    let chain = style_chain(w, &env, spec);
+    let paras: Vec<ParaR> = spec
+        .tx_body
+        .iter()
+        .flat_map(|tx| tx.children_named("a:p"))
+        .map(|p| read_paragraph(w, &env, &chain, p))
+        .collect();
+    let (fit, font_scale, line_cut) = fit_of(spec);
+    let scale = Scale {
+        pt: w.pt(),
+        k: w.deck.k,
+        font: font_scale,
+        line_cut,
+        theme_font: w.color.theme.minor.clone(),
+    };
+
+    // Box defaults come from the first run that has text, else the first paragraph.
+    let with_text = paras
+        .iter()
+        .flat_map(|p| p.runs.iter())
+        .find(|r| !r.text.trim().is_empty());
+    let has_text = with_text.is_some();
+    let first: Lvl = with_text
+        .map(|r| &r.lvl)
+        .or_else(|| paras.first().map(|p| &p.end))
+        .unwrap_or(&chain[0])
+        .clone();
+    let first_para = paras.first().map_or(&chain[0], |p| &p.lvl);
+    let of_box = BoxLook {
+        look: scale.look(&first),
+        align: align_of(first_para),
+        // The box default is always a multiple; exact spacing stays on each paragraph.
+        line_height: match scale.line(first_para) {
+            (v, false) => v,
+            (_, true) => num(LINE, 3),
+        },
+    };
+
+    let mut texts: Vec<String> = Vec::with_capacity(paras.len());
+    let mut out_paras: Vec<Value> = Vec::with_capacity(paras.len());
+    for p in &paras {
+        let mut po = Obj::new();
+        put(&mut po, "runs", runs_json(w, &scale, p, &of_box.look));
+        put_layout(&mut po, &scale, p, &of_box);
+        let text: String = p.runs.iter().map(|r| r.text.as_str()).collect();
+        if !text.trim().is_empty() {
+            put_bullet(w, &mut po, &p.lvl);
+        }
+        texts.push(text);
+        out_paras.push(Value::Object(po));
     }
-    if let Some(s) = l.bu_sz.filter(|s| (s - 1.0).abs() > 0.01) {
-        put(b, "size", num(s, 3));
+
+    let mut body = Obj::new();
+    put(&mut body, "text", texts.join("\n"));
+    if !out_paras.is_empty() {
+        put(&mut body, "paragraphs", Value::Array(out_paras));
     }
+    put_look(&mut body, of_box, first);
+    if let Some(f) = fit {
+        put(&mut body, "fit", f);
+    }
+    put_box(&mut body, spec, scale.k);
+    if has_text && is_warped(spec) {
+        w.issue("wordart", None, "Warped text is shown as plain text.");
+    }
+    BodyOut { body, has_text }
 }
 
 /// The first colour inside a `p:style` child such as `a:fontRef`.
