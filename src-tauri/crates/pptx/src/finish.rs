@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::ctx::{IdGen, Issue, Obj};
 use crate::fonts;
-use crate::media::{Stored, PLACEHOLDER};
+use crate::media::Stored;
 use crate::slide::SlideOut;
 
 pub(crate) struct Finisher<'a> {
@@ -108,14 +108,11 @@ fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<String>) {
         Value::Object(o) => {
             note_natural_size(o, stored);
             for (_, c) in o.iter_mut() {
-                match c {
-                    Value::String(s) if s.starts_with(PLACEHOLDER) => {
-                        *c = match stored.get(s.as_str()) {
-                            Some(Ok(file)) => Value::from(file.rel.clone()),
-                            _ => Value::Null,
-                        };
-                    }
-                    _ => resolve(c, stored, lost),
+                // Every file asked for is in `stored`, so any other text is the slide's own words.
+                match c.as_str().and_then(|key| stored.get(key)) {
+                    Some(Ok(file)) => *c = Value::from(file.rel.clone()),
+                    Some(Err(_)) => *c = Value::Null,
+                    None => resolve(c, stored, lost),
                 }
             }
             drop_lost_fills(o);

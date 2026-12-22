@@ -614,6 +614,15 @@ fn a_colour_with_odd_characters_keeps_the_slide() {
 }
 
 #[test]
+fn words_that_look_like_a_file_marker_are_kept() {
+    let body = TITLE.replace("Hello", "@m: Sunday, 9am");
+    let deck = run(&deck_with(&[(slide(&body, ""), vec![])], &[], "")).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    let run = &el["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "@m: Sunday, 9am", "{el}");
+}
+
+#[test]
 fn a_text_rect_outside_the_shape_is_ignored() {
     let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="S"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>

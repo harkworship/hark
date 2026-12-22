@@ -19,7 +19,7 @@ use crate::emf::{emf_to_svg, wmf_to_svg};
 use crate::pkg::{Package, MAX_PIXELS};
 use crate::svg_clean::clean_svg;
 
-pub(crate) const PLACEHOLDER: &str = "@m:";
+const PLACEHOLDER: &str = "@m:";
 
 pub(crate) struct Req {
     pub path: String,
