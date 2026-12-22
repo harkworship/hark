@@ -449,7 +449,7 @@ const PAST_TALK: &[&str] = &[
 /// "last" before one of these dates talk: "last week", "last time".
 pub(crate) const TIMES: &[&str] = &[
     "week", "month", "year", "night", "service", "time", "weekend", "sunday", "monday", "tuesday",
-    "wednesday", "thursday", "friday", "saturday",
+    "wednesday", "thursday", "friday", "saturday", "sabbath",
 ];
 /// Books that are also first names. "John, 7:30 works for me" is a person
 /// and a time, so a comma straight after the name leaves it a card.
@@ -2472,7 +2472,8 @@ pub(crate) fn past_talk(before: &str, after: &str, called: bool) -> bool {
     let reads = if called { own.clone() } else { words_of(after) };
     let dated_in = |words: &[String]| {
         words.windows(2).any(|pair| {
-            pair[0] == "last" && is(&pair[1], TIMES) || pair[0] == "on" && pair[1] == "sunday"
+            pair[0] == "last" && is(&pair[1], TIMES)
+                || pair[0] == "on" && is(&pair[1], &["sunday", "sabbath"])
         }) || words.iter().any(|word| is(word, &["yesterday", "earlier", "previously"]))
     };
     // "Jesus Christ the same yesterday" is the verse, not talk about a past service, so a
@@ -4162,6 +4163,8 @@ mod tests {
             "we read John 3:16 yesterday",
             "we read John 3:16 on Sunday",
             "we read John 3:16 last Sunday",
+            "we read John 3:16 last Sabbath",
+            "we read John 3:16 on Sabbath",
         ] {
             assert_eq!(last_heard(&[said]), ["John 3:16"], "{said}");
         }
@@ -6745,6 +6748,22 @@ mod tests {
             let found = refs(said);
             assert!(found.iter().flatten().all(|name| !name.starts_with("Romans")), "{said:?}: {found:?}");
         }
+    }
+
+    #[test]
+    fn three_chapters_in_a_row_are_only_a_card() {
+        for said in [
+            "Matthew 5, 6 and 7 is the sermon on the mount.",
+            "Genesis 1, 2 and 3 tell us about creation and the fall.",
+            "In John 14, 15 and 16 Jesus speaks about the Holy Spirit.",
+            "Romans 9, 10, and 11 are about Israel.",
+        ] {
+            assert!(only_cards(&[said]), "{said}: {:?}", heard(&[said]));
+        }
+        // A range, a gap and a colon are still sure.
+        assert_eq!(last_heard(&["Turn to Matthew 5, 6 to 7."]), ["Matthew 5:6 auto"]);
+        assert_eq!(last_heard(&["Turn to Matthew 5, 8 and 9."]), ["Matthew 5:8 auto"]);
+        assert_eq!(last_heard(&["Turn to Matthew 5:6 and 7."]), ["Matthew 5:6 auto"]);
     }
 
     #[test]
