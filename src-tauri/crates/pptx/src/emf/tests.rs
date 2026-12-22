@@ -1,3 +1,6 @@
+use base64::Engine;
+
+use super::bitmap::decode_dib;
 use super::*;
 
 fn rec(ty: u32, body: &[u8]) -> Vec<u8> {
