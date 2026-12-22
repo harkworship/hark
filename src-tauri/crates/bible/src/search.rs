@@ -73,6 +73,15 @@ pub fn significant_word_count(text: &str) -> usize {
     terms(text).filter(|t| significant(&t.cleaned_joined())).count()
 }
 
+/// Count the different significant words, so "God is good, God is good" has 2.
+pub fn distinct_significant_word_count(text: &str) -> usize {
+    let words: HashSet<String> = terms(text)
+        .map(|t| t.cleaned_joined().to_lowercase())
+        .filter(|w| significant(w))
+        .collect();
+    words.len()
+}
+
 fn significant(w: &str) -> bool {
     w.len() >= 2 && !is_stop_word(w) && !is_contraction(w)
 }
@@ -805,6 +814,13 @@ mod tests {
         assert_eq!(significant_word_count("for God so loved the world"), 3);
         // A contraction is never searched, so it doesn't count either.
         assert_eq!(significant_word_count("it's the Lord's"), 1);
+    }
+
+    #[test]
+    fn distinct_significant_word_count_ignores_repeats() {
+        let said = "God is good all the time, and all the time God is good.";
+        assert_eq!(significant_word_count(said), 6);
+        assert_eq!(distinct_significant_word_count(said), 3);
     }
 
     #[test]

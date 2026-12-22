@@ -23,7 +23,9 @@ pub mod packs;
 pub use models::*;
 pub use error::*;
 pub use db::*;
-pub use search::{Bm25Result, FtsTier, TieredBm25Result, significant_word_count};
+pub use search::{
+    distinct_significant_word_count, significant_word_count, Bm25Result, FtsTier, TieredBm25Result,
+};
 pub use songs::{Song, SongPreview, SongSection, SongSummary};
 pub use hymnals::{HymnalInfo, NewHymnal, NewSong, NewSongSection};
 pub use reference::{parse_typed_reference, TypedReference};

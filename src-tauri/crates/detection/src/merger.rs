@@ -6,7 +6,7 @@ use crate::types::{Detection, DetectionSource};
 const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
 
 /// Detections at or above this confidence are auto-queued.
-const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
+pub(crate) const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Minimum gap between auto-queued results, in milliseconds.
 const DEFAULT_COOLDOWN: Duration = Duration::from_millis(2_500);
@@ -120,7 +120,10 @@ pub(crate) fn rank(candidates: &mut Vec<Detection>) {
             {
                 std::mem::swap(winner, &mut duplicate);
             }
+            // A vector hit weighed down below the floor (a prayer, no shared words) is no
+            // agreement.
             if matches!(duplicate.source, DetectionSource::Semantic { .. })
+                && duplicate.confidence >= DEFAULT_CONFIDENCE_THRESHOLD
                 && !evidence.as_ref().is_some_and(|other| duplicate.confidence <= other.confidence)
             {
                 evidence = Some(duplicate);

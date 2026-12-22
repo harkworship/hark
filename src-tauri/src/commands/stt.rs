@@ -1578,66 +1578,18 @@ fn word_hits(
 /// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// `AppState`). They are never nested.
 fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
-    use hark_detection::{hybrid, DetectionMerger, DetectionPipeline, DirectDetector};
+    use hark_detection::{hybrid, DetectionMerger, DirectDetector};
 
     let t0 = std::time::Instant::now();
     log::info!("[DET-SEMANTIC] Running on: {:?}", truncate_safe(transcript, 80));
 
-    // A quote needs at least two significant words. A lone number or filler
-    // fragment like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5
-    // tiers by accident and floods the UI with junk suggestion cards.
-    if hark_bible::significant_word_count(transcript) < 2 {
+    // Search the quote itself, without a lead-in like "The Bible says,". It
+    // needs at least two significant words. A lone number or filler fragment
+    // like "43.", "In 21" or "Him 54" (all seen live) matches the FTS5 tiers by
+    // accident and floods the UI with junk suggestion cards.
+    let Some(said) = hark_detection::quote::search_text(transcript) else {
         log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
-    }
-
-    // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
-    //    handle, so the query never makes other commands wait on it.
-    let fts = {
-        let managed: State<'_, Mutex<AppState>> = app.state();
-        let db = lock_or_recover(&managed).bible_db.clone();
-        word_hits(db, transcript, live.session)
-    };
-
-    // 2. Vector search, 50-400ms when the ONNX model is loaded.
-    let vector_raw = {
-        let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
-        let mut pipeline = lock_or_recover(&pipeline_state);
-        if pipeline.has_semantic() {
-            pipeline.detect_semantic_raw(transcript)
-        } else {
-            log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
-            vec![]
-        }
-    };
-
-    if fts.is_empty() && vector_raw.is_empty() {
-        log::info!("[DET-SEMANTIC] No candidates");
-        return;
-    }
-
-    // 3. Map vector verse_ids to refs so the combiner can dedup by verse. Ids
-    //    that don't resolve are dropped, since they can't be shown anyway.
-    let vector: Vec<hark_detection::Detection> = if vector_raw.is_empty() {
-        vec![]
-    } else {
-        let managed: State<'_, Mutex<AppState>> = app.state();
-        let db = lock_or_recover(&managed).bible_db.clone();
-        vector_raw
-            .into_iter()
-            .filter_map(|mut d| {
-                let id = d.verse_id?;
-                let v = db.as_ref()?.get_verse_by_id(id).ok().flatten()?;
-                d.verse_ref = hark_detection::VerseRef {
-                    book_number: v.book_number,
-                    book_name: v.book_name,
-                    chapter: v.chapter,
-                    verse_start: v.verse,
-                    verse_end: None,
-                };
-                Some(d)
-            })
-            .collect()
     };
 
     #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
@@ -1645,8 +1597,18 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let mut combined = hybrid::combine_semantic(transcript, &fts, vector, now_ms);
+    let mut combined = search_quote(app, live, said, now_ms);
+    // A story lead-in, as "the jailer asked them, Sirs, what must I do", hides
+    // the quote among its own words. Search the quote after it too, about one
+    // more vector search, and keep whichever matches better.
+    let lead_in = hark_detection::quote::after_lead_in(transcript)
+        .filter(|q| *q != said && hybrid::search_after_lead_in(&combined));
+    if let Some(quote) = lead_in {
+        log::info!("[DET-SEMANTIC] Also searching the quote after a lead-in: {:?}", truncate_safe(quote, 80));
+        combined = hybrid::keep_better(combined, search_quote(app, live, quote, now_ms));
+    }
     if combined.is_empty() {
+        log::info!("[DET-SEMANTIC] No candidates");
         return;
     }
 
@@ -1695,6 +1657,76 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     }
     emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
+}
+
+/// Steps 1 to 3 of [`run_semantic_detection`] for one search text: the FTS5
+/// tiers and the vector search, weighed and combined.
+fn search_quote(app: &AppHandle, live: &Live, said: &str, now_ms: u64) -> Vec<hark_detection::Detection> {
+    use hark_detection::{hybrid, DetectionPipeline};
+
+    // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
+    //    handle, so the query never makes other commands wait on it.
+    let fts = {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        word_hits(db, said, live.session)
+    };
+
+    // 2. Vector search, 50-400ms when the ONNX model is loaded.
+    let hits = {
+        let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
+        let mut pipeline = lock_or_recover(&pipeline_state);
+        if pipeline.has_semantic() {
+            pipeline.detect_semantic_hits(said)
+        } else {
+            log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
+            hark_detection::VectorHits::default()
+        }
+    };
+    let field = hybrid::VectorField::of(&hits);
+    let vector_raw = hits.detections;
+
+    if fts.is_empty() && vector_raw.is_empty() {
+        return vec![];
+    }
+
+    // 3. Map vector verse_ids to refs so the combiner can dedup by verse. Ids
+    //    that don't resolve are dropped, since they can't be shown anyway.
+    let vector: Vec<hark_detection::Detection> = if vector_raw.is_empty() {
+        vec![]
+    } else {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        vector_raw
+            .into_iter()
+            .filter_map(|mut d| {
+                let id = d.verse_id?;
+                let v = db.as_ref()?.get_verse_by_id(id).ok().flatten()?;
+                d.verse_ref = hark_detection::VerseRef {
+                    book_number: v.book_number,
+                    book_name: v.book_name,
+                    chapter: v.chapter,
+                    verse_start: v.verse,
+                    verse_end: None,
+                };
+                hybrid::weigh_vector_hit(&mut d, said, &v.text, &field);
+                Some(d)
+            })
+            .collect()
+    };
+
+    let mut combined = hybrid::combine_semantic(said, &fts, vector, now_ms);
+    if combined.len() > 1 {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        if let Some(db) = db {
+            // The KJV text, which both searches index.
+            hybrid::settle_near_tie(&mut combined, said, |r| {
+                db.get_verse(1, r.book_number, r.chapter, r.verse_start).ok().flatten().map(|v| v.text)
+            });
+        }
+    }
+    combined
 }
 
 /// Clear the reading cursor for a new session.
