@@ -1,0 +1,618 @@
+use super::*;
+use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+#[test]
+fn a_panic_gives_the_operator_the_callers_line() {
+    let stopped = |text: &'static str| {
+        tauri::async_runtime::block_on(run_blocking(text, || -> Result<(), String> {
+            panic!("bad file")
+        }))
+        .unwrap_err()
+    };
+    assert_eq!(stopped(IMPORT_STOPPED), IMPORT_STOPPED);
+    assert_eq!(stopped(CHANGE_STOPPED), CHANGE_STOPPED);
+    let failed =
+        tauri::async_runtime::block_on(run_blocking(IMPORT_STOPPED, || Err::<(), _>("no songs")));
+    assert_eq!(failed.unwrap_err(), "no songs");
+}
+
+fn temp_dir() -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("hark_hymnal_{}_{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ── OpenLyrics ───────────────────────────────────────────────────
+
+const FULL_OL: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<song xmlns="http://openlyrics.info/namespace/2009/song" version="0.8">
+  <properties>
+    <titles><title>Amazing Grace</title></titles>
+    <songbooks><songbook name="Test Hymnal" entry="42"/></songbooks>
+  </properties>
+  <lyrics>
+    <verse name="v1">
+      <lines>Amazing grace how <chord name="G"/>sweet the sound<br/>That saved a wretch like me</lines>
+    </verse>
+    <verse name="c">
+      <lines>Praise the Lord<br/>Praise Him</lines>
+    </verse>
+    <verse name="v2">
+      <lines>I once was lost</lines>
+      <lines>But now am found</lines>
+    </verse>
+  </lyrics>
+</song>"#;
+
+#[test]
+fn openlyrics_full_example_parses_exactly() {
+    let song = parse_openlyrics(FULL_OL).unwrap();
+    assert_eq!(song.title, "Amazing Grace");
+    assert_eq!(song.number, Some(42));
+    assert_eq!(song.sections.len(), 3);
+
+    // v1: the chord is skipped but its tail text is kept, and <br/> becomes a newline.
+    assert_eq!(song.sections[0].label, "Verse 1");
+    assert_eq!(song.sections[0].kind, "verse");
+    assert_eq!(
+        song.sections[0].text,
+        "Amazing grace how sweet the sound\nThat saved a wretch like me"
+    );
+
+    assert_eq!(song.sections[1].label, "Chorus");
+    assert_eq!(song.sections[1].kind, "chorus");
+    assert_eq!(song.sections[1].text, "Praise the Lord\nPraise Him");
+
+    // v2: two <lines> blocks become two stanzas with a blank line between them.
+    assert_eq!(song.sections[2].label, "Verse 2");
+    assert_eq!(song.sections[2].kind, "verse");
+    assert_eq!(song.sections[2].text, "I once was lost\n\nBut now am found");
+}
+
+#[test]
+fn openlyrics_verse_name_mapping_table() {
+    assert_eq!(map_verse_name("v1"), ("verse", "Verse 1".to_string()));
+    assert_eq!(map_verse_name("v12"), ("verse", "Verse 12".to_string()));
+    assert_eq!(map_verse_name("v"), ("verse", "Verse".to_string()));
+    assert_eq!(map_verse_name("v1a"), ("verse", "Verse 1".to_string()));
+    assert_eq!(map_verse_name("c"), ("chorus", "Chorus".to_string()));
+    assert_eq!(map_verse_name("c2"), ("chorus", "Chorus 2".to_string()));
+    assert_eq!(map_verse_name("b"), ("bridge", "Bridge".to_string()));
+    assert_eq!(map_verse_name("b1"), ("bridge", "Bridge".to_string()));
+    assert_eq!(map_verse_name("p"), ("other", "Pre-Chorus".to_string()));
+    assert_eq!(map_verse_name("e"), ("other", "Ending".to_string()));
+    // An unknown leading letter gives the raw name, capitalized.
+    assert_eq!(map_verse_name("x1"), ("other", "X1".to_string()));
+    assert_eq!(map_verse_name("intro"), ("other", "Intro".to_string()));
+}
+
+#[test]
+fn openlyrics_tolerates_prefixed_namespace() {
+    // Same song but with an explicit prefix on every element.
+    let xml = r#"<ol:song xmlns:ol="http://openlyrics.info/namespace/2009/song">
+            <ol:properties><ol:titles><ol:title>Prefixed</ol:title></ol:titles></ol:properties>
+            <ol:lyrics><ol:verse name="v1"><ol:lines>Line one</ol:lines></ol:verse></ol:lyrics>
+        </ol:song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    assert_eq!(song.title, "Prefixed");
+    assert_eq!(song.sections.len(), 1);
+    assert_eq!(song.sections[0].text, "Line one");
+}
+
+#[test]
+fn openlyrics_drops_empty_section_and_keeps_others() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+            <properties><titles><title>Has Empty</title></titles></properties>
+            <lyrics>
+              <verse name="v1"><lines>   </lines></verse>
+              <verse name="v2"><lines>Real content</lines></verse>
+            </lyrics>
+        </song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    // The empty v1 is dropped, so only v2 remains.
+    assert_eq!(song.sections.len(), 1);
+    assert_eq!(song.sections[0].label, "Verse 2");
+    assert_eq!(song.sections[0].text, "Real content");
+}
+
+#[test]
+fn openlyrics_no_title_is_err() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+            <properties><titles></titles></properties>
+            <lyrics><verse name="v1"><lines>hi</lines></verse></lyrics>
+        </song>"#;
+    assert!(parse_openlyrics(xml).is_err());
+}
+
+#[test]
+fn openlyrics_no_sections_is_err() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+            <properties><titles><title>Empty Song</title></titles></properties>
+            <lyrics></lyrics>
+        </song>"#;
+    assert!(parse_openlyrics(xml).is_err());
+}
+
+#[test]
+fn openlyrics_malformed_xml_is_err() {
+    assert!(parse_openlyrics("<song><properties").is_err());
+    // Well-formed XML but wrong root.
+    assert!(parse_openlyrics("<notasong/>").is_err());
+}
+
+// ── Archive walker (zip and dir) ─────────────────────────────────
+
+/// A minimal valid `OpenLyrics` song with the given title and entry.
+fn ol_song(title: &str, entry: Option<i64>) -> String {
+    let songbook = match entry {
+        Some(n) => format!("<songbooks><songbook entry=\"{n}\"/></songbooks>"),
+        None => String::new(),
+    };
+    format!(
+        r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+                <properties><titles><title>{title}</title></titles>{songbook}</properties>
+                <lyrics><verse name="v1"><lines>Body of {title}</lines></verse></lyrics>
+            </song>"#
+    )
+}
+
+fn build_zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, contents) in entries {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(contents.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    buf
+}
+
+#[test]
+fn archive_zip_two_good_one_bad() {
+    let good_b = ol_song("Bravo", Some(2));
+    let good_a = ol_song("Alpha", Some(1));
+    let zip = build_zip(&[
+        ("songs/bravo.xml", &good_b),
+        ("songs/alpha.xml", &good_a),
+        ("songs/broken.xml", "<song><not-closed"),
+        ("__MACOSX/._alpha.xml", "junk"),
+        ("readme.txt", "ignored"),
+    ]);
+
+    let mut songs = Vec::new();
+    let mut errors = Vec::new();
+    parse_openlyrics_zip(&zip, &mut songs, &mut errors).unwrap();
+    songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+
+    // Two good songs, sorted by number. Alpha=1 comes before Bravo=2.
+    assert_eq!(songs.len(), 2);
+    assert_eq!(songs[0].title, "Alpha");
+    assert_eq!(songs[1].title, "Bravo");
+    // One error, for the broken file. The txt and __MACOSX entries don't count.
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("broken.xml:"), "got {:?}", errors[0]);
+}
+
+#[test]
+fn archive_dir_two_good_one_bad() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("bravo.xml"), ol_song("Bravo", Some(2))).unwrap();
+    std::fs::write(dir.join("alpha.xml"), ol_song("Alpha", Some(1))).unwrap();
+    std::fs::write(dir.join("broken.xml"), "<song><nope").unwrap();
+    std::fs::write(dir.join("notes.txt"), "ignored").unwrap();
+
+    let (songs, errors) = parse_openlyrics_source(&dir).unwrap();
+    assert_eq!(songs.len(), 2);
+    assert_eq!(songs[0].title, "Alpha"); // already sorted by source walker
+    assert_eq!(songs[1].title, "Bravo");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("broken.xml:"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn archive_dir_walks_one_level_of_subdirs() {
+    let dir = temp_dir();
+    let sub = dir.join("collection");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("song.xml"), ol_song("Nested", Some(5))).unwrap();
+    std::fs::write(dir.join("top.xml"), ol_song("Top", Some(1))).unwrap();
+
+    let (songs, errors) = parse_openlyrics_source(&dir).unwrap();
+    assert!(errors.is_empty());
+    assert_eq!(songs.len(), 2);
+    let titles: Vec<&str> = songs.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Top", "Nested"]); // sorted by number 1,5
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn archive_sorts_none_number_last() {
+    // A song with no songbook entry has number None and sorts after numbered ones.
+    let zip = build_zip(&[
+        ("a.xml", &ol_song("Numbered", Some(3))),
+        ("b.xml", &ol_song("Unnumbered", None)),
+    ]);
+    let mut songs = Vec::new();
+    let mut errors = Vec::new();
+    parse_openlyrics_zip(&zip, &mut songs, &mut errors).unwrap();
+    songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
+    assert_eq!(songs[0].title, "Numbered");
+    assert_eq!(songs[1].title, "Unnumbered");
+    assert_eq!(songs[1].number, None);
+}
+
+// ── Hark JSON ────────────────────────────────────────────────────
+
+#[test]
+fn hark_json_full_roundtrip_with_defaults() {
+    let json = r#"{
+            "name": "  My Hymns  ",
+            "songs": [
+                {
+                    "number": 1,
+                    "title": "First",
+                    "sections": [
+                        { "kind": "verse", "text": "v1 line a\nv1 line b" },
+                        { "kind": "verse", "text": "v2 only" },
+                        { "kind": "chorus", "text": "the chorus" },
+                        { "kind": "weird", "text": "odd kind" },
+                        { "kind": "verse", "label": "Custom", "text": "explicit label" }
+                    ]
+                }
+            ]
+        }"#;
+    let (meta, songs) = parse_hark_json(json).unwrap();
+    // The name is trimmed, language defaults to "en", family is None.
+    assert_eq!(meta.name, "My Hymns");
+    assert_eq!(meta.language, "en");
+    assert_eq!(meta.family, None);
+
+    assert_eq!(songs.len(), 1);
+    let s = &songs[0];
+    assert_eq!(s.number, Some(1));
+    assert_eq!(s.sections.len(), 5);
+    assert_eq!(s.sections[0].label, "Verse 1");
+    assert_eq!(s.sections[1].label, "Verse 2");
+    assert_eq!(s.sections[2].label, "Chorus");
+    // An unknown kind becomes "other" with the derived label "Section".
+    assert_eq!(s.sections[3].kind, "other");
+    assert_eq!(s.sections[3].label, "Section");
+    // An explicit label wins, but the ordinal still advances. This is the 3rd verse.
+    assert_eq!(s.sections[4].label, "Custom");
+    assert_eq!(s.sections[4].kind, "verse");
+}
+
+#[test]
+fn hark_json_section_kind_default_is_verse() {
+    let json = r#"{ "name": "X", "songs": [
+            { "title": "T", "sections": [ { "text": "no kind given" } ] }
+        ]}"#;
+    let (_meta, songs) = parse_hark_json(json).unwrap();
+    assert_eq!(songs[0].sections[0].kind, "verse");
+    assert_eq!(songs[0].sections[0].label, "Verse 1");
+}
+
+#[test]
+fn hark_json_drops_empty_text_section() {
+    let json = r#"{ "name": "X", "songs": [
+            { "title": "T", "sections": [
+                { "kind": "verse", "text": "   \n  " },
+                { "kind": "verse", "text": "kept" }
+            ] }
+        ]}"#;
+    let (_meta, songs) = parse_hark_json(json).unwrap();
+    assert_eq!(songs[0].sections.len(), 1);
+    assert_eq!(songs[0].sections[0].text, "kept");
+    // The kept section is the only one, so its ordinal is 1.
+    assert_eq!(songs[0].sections[0].label, "Verse 1");
+}
+
+#[test]
+fn hark_json_song_with_no_sections_skipped() {
+    let json = r#"{ "name": "X", "songs": [
+            { "title": "Good", "sections": [ { "text": "fine" } ] },
+            { "title": "Bad", "sections": [] },
+            { "title": "AlsoBad", "sections": [ { "text": "  " } ] }
+        ]}"#;
+    let (_meta, songs, errs) = parse_hark_json_full(json).unwrap();
+    // Only the good song survives.
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].title, "Good");
+    // Both bad songs show up by title in the errors list.
+    assert_eq!(errs.len(), 2);
+    assert!(errs.iter().any(|e| e.starts_with("Bad:")));
+    assert!(errs.iter().any(|e| e.starts_with("AlsoBad:")));
+}
+
+#[test]
+fn hark_json_family_and_language_honored() {
+    let json = r#"{ "name": "X", "language": "fr", "family": "sda", "songs": [
+            { "title": "T", "sections": [ { "text": "x" } ] }
+        ]}"#;
+    let (meta, _songs) = parse_hark_json(json).unwrap();
+    assert_eq!(meta.language, "fr");
+    assert_eq!(meta.family, Some("sda".to_string()));
+}
+
+#[test]
+fn hark_json_empty_name_is_err() {
+    let json = r#"{ "name": "   ", "songs": [] }"#;
+    assert!(parse_hark_json(json).is_err());
+}
+
+#[test]
+fn hark_json_invalid_is_err() {
+    assert!(parse_hark_json("{ not valid").is_err());
+}
+
+// ── TXT folder, SDA raw-text rules ───────────────────────────────
+
+#[test]
+fn txt_folder_parses_sda_rules() {
+    let dir = temp_dir();
+    // 001 has a numbered title line, a "1" stanza marker and a Refrain marker.
+    std::fs::write(
+        dir.join("001.txt"),
+        "001 – Praise to the Lord\n\n1\nPraise to the Lord, the Almighty\nThe King of creation\n\nRefrain\nO praise Him! O praise Him!\n",
+    )
+    .unwrap();
+    // 002 has no number on the title and no "1" marker. It gets an implicit
+    // Verse 1, and the number comes from the file name.
+    std::fs::write(
+        dir.join("002.txt"),
+        "Just a Title\nFirst body line\nSecond body line\n",
+    )
+    .unwrap();
+    // 010 has a numbered "Chorus 2" marker.
+    std::fs::write(
+        dir.join("010.txt"),
+        "010 — Tenth Hymn\n\n1\nStanza one\n\nChorus 2\nThe second chorus\n",
+    )
+    .unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+    assert_eq!(songs.len(), 3);
+
+    // Sorted by number: 1, 2, 10.
+    let h1 = &songs[0];
+    assert_eq!(h1.number, Some(1));
+    assert_eq!(h1.title, "Praise to the Lord");
+    assert_eq!(h1.sections.len(), 2);
+    assert_eq!(h1.sections[0].label, "Verse 1");
+    assert_eq!(h1.sections[0].kind, "verse");
+    assert_eq!(
+        h1.sections[0].text,
+        "Praise to the Lord, the Almighty\nThe King of creation"
+    );
+    assert_eq!(h1.sections[1].label, "Refrain");
+    assert_eq!(h1.sections[1].kind, "refrain");
+    assert_eq!(h1.sections[1].text, "O praise Him! O praise Him!");
+
+    let h2 = &songs[1];
+    assert_eq!(h2.number, Some(2), "number from filename fallback");
+    assert_eq!(h2.title, "Just a Title");
+    // Implicit Verse 1 wraps the body lines.
+    assert_eq!(h2.sections.len(), 1);
+    assert_eq!(h2.sections[0].label, "Verse 1");
+    assert_eq!(h2.sections[0].text, "First body line\nSecond body line");
+
+    let h3 = &songs[2];
+    assert_eq!(h3.number, Some(10));
+    assert_eq!(h3.title, "Tenth Hymn");
+    assert_eq!(h3.sections[1].label, "Chorus 2");
+    assert_eq!(h3.sections[1].kind, "chorus");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn txt_folder_skips_unparseable_files() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("001.txt"), "001 – Good\n1\nA line\n").unwrap();
+    // An empty file has no title and no sections, so it's skipped with an error.
+    std::fs::write(dir.join("002.txt"), "   \n\n  \n").unwrap();
+
+    let (songs, errors) = parse_txt_folder(&dir).unwrap();
+    assert_eq!(songs.len(), 1);
+    assert_eq!(songs[0].title, "Good");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("002.txt:"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ── ImportResult serde ───────────────────────────────────────────
+
+#[test]
+fn import_result_serializes_camel_case() {
+    let r = ImportResult {
+        slug: "user-abc".to_string(),
+        name: "Mine".to_string(),
+        imported: 3,
+        skipped: 1,
+        errors: vec!["x.xml: boom".to_string()],
+    };
+    let json = serde_json::to_string(&r).unwrap();
+    // Check that the JSON uses the documented field names.
+    assert!(json.contains("\"slug\":\"user-abc\""));
+    assert!(json.contains("\"name\":\"Mine\""));
+    assert!(json.contains("\"imported\":3"));
+    assert!(json.contains("\"skipped\":1"));
+    assert!(json.contains("\"errors\":[\"x.xml: boom\"]"));
+}
+
+#[test]
+fn cap_errors_truncates_with_summary() {
+    let errors: Vec<String> = (0..25).map(|i| format!("err {i}")).collect();
+    let capped = cap_errors(errors);
+    assert_eq!(capped.len(), MAX_ERRORS + 1);
+    assert_eq!(capped[MAX_ERRORS], "…and 5 more");
+    // Under the cap, the list is unchanged.
+    let small = cap_errors(vec!["only".to_string()]);
+    assert_eq!(small, vec!["only".to_string()]);
+}
+
+// ── Regression tests ─────────────────────────────────────────────
+
+/// Pretty-printed <lines> with leading indentation come out trimmed.
+#[test]
+fn openlyrics_indented_lines_are_trimmed() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>Amazing Grace</title></titles></properties>
+  <lyrics>
+    <verse name="v1">
+      <lines>
+        Amazing grace how sweet the sound
+        That saved a wretch like me
+      </lines>
+    </verse>
+  </lyrics>
+</song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    let text = &song.sections[0].text;
+    for line in text.lines() {
+        assert!(
+            !line.starts_with(' ') && !line.starts_with('\t'),
+            "line has leading whitespace: {line:?}"
+        );
+    }
+    assert_eq!(
+        text,
+        "Amazing grace how sweet the sound\nThat saved a wretch like me"
+    );
+}
+
+/// `&amp;` and `&#8217;` inside a line keep their place and the spaces
+/// around them.
+#[test]
+fn openlyrics_entities_keep_the_line_whole() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>Bread &amp; Wine</title></titles></properties>
+  <lyrics>
+    <verse name="v1"><lines>Bread &amp; wine<br/>Jesus&#8217; blood &lt;x2&gt;</lines></verse>
+  </lyrics>
+</song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    assert_eq!(song.title, "Bread & Wine");
+    assert_eq!(
+        song.sections[0].text,
+        "Bread & wine\nJesus\u{2019} blood <x2>"
+    );
+}
+
+/// A <comment> inside <lines> is dropped. Text around and after it is kept.
+#[test]
+fn openlyrics_comment_in_lines_excluded() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>T</title></titles></properties>
+  <lyrics>
+    <verse name="v1">
+      <lines>Sing to the Lord<comment>optional choir note</comment> all the earth</lines>
+    </verse>
+  </lyrics>
+</song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    let text = &song.sections[0].text;
+    assert!(!text.contains("optional"), "comment text leaked: {text:?}");
+    assert!(!text.contains("choir"), "comment text leaked: {text:?}");
+    assert!(
+        text.contains("Sing to the Lord"),
+        "pre-comment text missing: {text:?}"
+    );
+    assert!(
+        text.contains("all the earth"),
+        "post-comment text missing: {text:?}"
+    );
+}
+
+/// Verses that share a name across languages get labels that tell them apart.
+#[test]
+fn openlyrics_lang_variant_duplicate_verse_labels() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>Multilingual</title></titles></properties>
+  <lyrics>
+    <verse name="v1" lang="he">
+      <lines>Hebrew text</lines>
+    </verse>
+    <verse name="v1" lang="he" translit="yes">
+      <lines>Transliterated Hebrew</lines>
+    </verse>
+    <verse name="v1" lang="en">
+      <lines>English text</lines>
+    </verse>
+  </lyrics>
+</song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    assert_eq!(song.sections.len(), 3);
+    // Document order is kept and labels carry the lang/translit suffix.
+    assert_eq!(song.sections[0].label, "Verse 1 (he)");
+    assert_eq!(song.sections[0].text, "Hebrew text");
+    assert_eq!(song.sections[1].label, "Verse 1 (he, translit)");
+    assert_eq!(song.sections[1].text, "Transliterated Hebrew");
+    assert_eq!(song.sections[2].label, "Verse 1 (en)");
+    assert_eq!(song.sections[2].text, "English text");
+}
+
+/// A single <verse name="v1"> with no duplicates and no lang keeps the bare label.
+#[test]
+fn openlyrics_single_verse_no_lang_keeps_bare_label() {
+    let xml = r#"<song xmlns="http://openlyrics.info/namespace/2009/song">
+  <properties><titles><title>Simple</title></titles></properties>
+  <lyrics>
+    <verse name="v1">
+      <lines>Just one verse</lines>
+    </verse>
+  </lyrics>
+</song>"#;
+    let song = parse_openlyrics(xml).unwrap();
+    assert_eq!(song.sections.len(), 1);
+    assert_eq!(song.sections[0].label, "Verse 1");
+}
+
+#[test]
+fn a_hymnal_pack_reads_every_hymnal_in_it() {
+    let song = r#"{"number":1,"title":"Praise","sections":[{"kind":"verse","label":"1","text":"Praise him"}]}"#;
+    let pack = format!(
+        r#"{{"format":1,"hymnals":[
+                {{"slug":"pcg-twi","name":"Presbyterian Hymnal (Twi)","language":"tw","family":"pcg","songs":[{song}]}},
+                {{"slug":"pcg","name":"Presbyterian Hymnal","language":"en","family":"pcg","songs":[{song}]}}
+            ]}}"#
+    );
+    let hymnals = parse_hymnal_pack(pack.as_bytes(), "pcg").unwrap();
+    assert_eq!(
+        hymnals.iter().map(|h| h.slug.as_str()).collect::<Vec<_>>(),
+        ["pcg-twi", "pcg"]
+    );
+    assert_eq!(hymnals[0].meta.language, "tw");
+    assert_eq!(hymnals[1].meta.family.as_deref(), Some("pcg"));
+    assert_eq!(hymnals[1].songs.len(), 1);
+}
+
+#[test]
+fn a_hymnal_pack_refuses_what_it_cant_trust() {
+    let one = |slug: &str, songs: &str| {
+        format!(
+            r#"{{"format":1,"hymnals":[{{"slug":"{slug}","name":"Book","language":"en","songs":[{songs}]}}]}}"#
+        )
+    };
+    let song = r#"{"number":1,"title":"Praise","sections":[{"kind":"verse","label":"1","text":"Praise him"}]}"#;
+    assert!(parse_hymnal_pack(one("nch", song).as_bytes(), "nch").is_ok());
+    // Another book's slug, a book with no hymns, a newer format, junk.
+    assert!(parse_hymnal_pack(one("sda", song).as_bytes(), "nch").is_err());
+    assert!(parse_hymnal_pack(one("nchx", song).as_bytes(), "nch").is_err());
+    assert!(parse_hymnal_pack(one("nch", "").as_bytes(), "nch").is_err());
+    assert!(parse_hymnal_pack(br#"{"format":2,"hymnals":[]}"#, "nch")
+        .unwrap_err()
+        .contains("Update Hark"));
+    assert!(parse_hymnal_pack(br#"{"format":1,"hymnals":[]}"#, "nch").is_err());
+    assert!(parse_hymnal_pack(b"<html>", "nch").is_err());
+}

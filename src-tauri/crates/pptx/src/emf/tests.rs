@@ -1,0 +1,386 @@
+use super::*;
+
+fn rec(ty: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = ty.to_le_bytes().to_vec();
+    v.extend(((body.len() + 8) as u32).to_le_bytes());
+    v.extend_from_slice(body);
+    v
+}
+
+fn ints(vals: &[i32]) -> Vec<u8> {
+    vals.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn emf(records: &[Vec<u8>]) -> Vec<u8> {
+    let mut h = ints(&[0, 0, 199, 99, 0, 0, 5000, 2500]);
+    h.extend(0x464d_4520u32.to_le_bytes());
+    h.extend(ints(&[0x10000, 0, 1, 0, 0]));
+    h.extend(ints(&[200, 100, 100, 50]));
+    let mut out = rec(1, &h);
+    // pad the header record to 88 bytes
+    out.resize(88, 0);
+    out[4..8].copy_from_slice(&88u32.to_le_bytes());
+    for r in records {
+        out.extend_from_slice(r);
+    }
+    out.extend(rec(14, &ints(&[0, 16, 20])));
+    out
+}
+
+fn brush(index: i32, rgb: u32) -> Vec<u8> {
+    rec(39, &ints(&[index, 0, rgb as i32, 0]))
+}
+fn pen(index: i32, style: i32, width: i32, rgb: u32) -> Vec<u8> {
+    rec(38, &ints(&[index, style, width, 0, rgb as i32]))
+}
+fn select(i: u32) -> Vec<u8> {
+    rec(37, &i.to_le_bytes())
+}
+
+fn convert(records: &[Vec<u8>]) -> SvgResult {
+    emf_to_svg(&emf(records)).expect("an svg")
+}
+
+#[test]
+fn rectangle_with_a_brush_and_pen() {
+    let r = convert(&[
+        brush(1, 0x0000_00ff),
+        pen(2, 0, 3, 0x00ff_0000),
+        select(1),
+        select(2),
+        rec(43, &ints(&[10, 20, 110, 70])),
+    ]);
+    assert!(r.complete);
+    assert!(r.svg.starts_with("<svg"), "{}", r.svg);
+    assert!(r.svg.contains("viewBox=\"0 0 199 99\""), "{}", r.svg);
+    assert!(r.svg.contains("M10 20L110 20L110 70L10 70Z"), "{}", r.svg);
+    assert!(r.svg.contains("fill=\"#ff0000\""), "{}", r.svg);
+    assert!(
+        r.svg.contains("stroke=\"#0000ff\" stroke-width=\"3\""),
+        "{}",
+        r.svg
+    );
+}
+
+#[test]
+fn polygon16_and_polyline32() {
+    let mut body = ints(&[0, 0, 100, 100, 3]);
+    for (x, y) in [(0i16, 0i16), (50, 0), (25, 40)] {
+        body.extend(x.to_le_bytes());
+        body.extend(y.to_le_bytes());
+    }
+    let mut line = ints(&[0, 0, 100, 100, 2, 5, 5, 60, 60]);
+    line.truncate(36);
+    let r = convert(&[rec(86, &body), rec(4, &line)]);
+    assert!(r.complete);
+    assert!(r.svg.contains("M0 0L50 0L25 40Z"), "{}", r.svg);
+    assert!(r.svg.contains("M5 5L60 60"), "{}", r.svg);
+}
+
+#[test]
+fn paths_fill_when_the_path_ends() {
+    let r = convert(&[
+        brush(1, 0x0000_ff00),
+        select(1),
+        rec(59, &[]),
+        rec(27, &ints(&[0, 0])),
+        rec(54, &ints(&[40, 0])),
+        rec(54, &ints(&[40, 40])),
+        rec(61, &[]),
+        rec(60, &[]),
+        rec(62, &ints(&[0, 0, 0, 0])),
+    ]);
+    assert!(r.complete);
+    assert_eq!(r.svg.matches("<path").count(), 1, "{}", r.svg);
+    assert!(r.svg.contains("d=\"M0 0L40 0L40 40Z\""), "{}", r.svg);
+    assert!(r.svg.contains("fill=\"#00ff00\""), "{}", r.svg);
+}
+
+#[test]
+fn a_loose_line_is_stroked_only() {
+    let r = convert(&[rec(27, &ints(&[1, 2])), rec(54, &ints(&[30, 40]))]);
+    assert!(
+        r.svg.contains("d=\"M1 2L30 40\" fill=\"none\""),
+        "{}",
+        r.svg
+    );
+}
+
+#[test]
+fn ellipse_uses_beziers() {
+    let r = convert(&[rec(42, &ints(&[0, 0, 100, 50]))]);
+    assert!(r.svg.contains("M100 25C100 38.81"), "{}", r.svg);
+    assert_eq!(r.svg.matches('C').count(), 4);
+}
+
+#[test]
+fn window_and_viewport_scale_the_drawing() {
+    let r = convert(&[
+        rec(17, &8u32.to_le_bytes()),
+        rec(9, &ints(&[100, 100])),
+        rec(11, &ints(&[200, 200])),
+        rec(43, &ints(&[10, 10, 20, 20])),
+    ]);
+    assert!(r.complete);
+    assert!(r.svg.contains("M20 20L40 20L40 40L20 40Z"), "{}", r.svg);
+}
+
+#[test]
+fn world_transform_translates_and_modify_multiplies() {
+    let xf = |vals: [f32; 6]| -> Vec<u8> { vals.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let mut set = xf([1.0, 0.0, 0.0, 1.0, 100.0, 50.0]);
+    let r = convert(&[rec(35, &set), rec(43, &ints(&[0, 0, 10, 10]))]);
+    assert!(r.svg.contains("M100 50L110 50L110 60L100 60Z"), "{}", r.svg);
+    set = xf([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+    set.extend(3u32.to_le_bytes());
+    let r = convert(&[
+        rec(35, &xf([1.0, 0.0, 0.0, 1.0, 10.0, 0.0])),
+        rec(36, &set),
+        rec(43, &ints(&[0, 0, 10, 10])),
+    ]);
+    // right-multiply: the old translation applies first, then the scale
+    assert!(r.svg.contains("M20 0L40 0L40 20L20 20Z"), "{}", r.svg);
+}
+
+#[test]
+fn restore_dc_brings_back_the_old_brush() {
+    let r = convert(&[
+        brush(1, 0x0000_00ff),
+        brush(2, 0x00ff_0000),
+        select(1),
+        rec(33, &[]),
+        select(2),
+        rec(34, &(-1i32).to_le_bytes()),
+        rec(43, &ints(&[0, 0, 5, 5])),
+    ]);
+    assert!(r.svg.contains("fill=\"#ff0000\""), "{}", r.svg);
+    assert!(!r.svg.contains("fill=\"#0000ff\""), "{}", r.svg);
+}
+
+#[test]
+fn text_becomes_an_svg_text_element() {
+    let text: Vec<u8> = "Hi <you>"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut body = ints(&[0, 0, 100, 20, 1, 0, 0]);
+    body.extend(ints(&[30, 40, 8, 76, 0, 0, 0, 0, 0, 0]));
+    body.extend(&text);
+    let mut font = ints(&[3, -20, 0, 0, 0, 700]);
+    font.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+    let name: Vec<u8> = "Arial".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    font.extend(&name);
+    font.resize(8 + 92, 0);
+    let r = convert(&[
+        rec(24, &0x00ff_0000u32.to_le_bytes()),
+        rec(82, &font),
+        select(3),
+        rec(84, &body),
+    ]);
+    assert!(r.complete, "{}", r.svg);
+    assert!(r.svg.contains(">Hi &lt;you&gt;</text>"), "{}", r.svg);
+    assert!(r.svg.contains("x=\"30\" y=\"40\""), "{}", r.svg);
+    assert!(
+        r.svg.contains("font-family=\"Arial, sans-serif\""),
+        "{}",
+        r.svg
+    );
+    assert!(r.svg.contains("font-size=\"20\""), "{}", r.svg);
+    assert!(r.svg.contains("fill=\"#0000ff\""), "{}", r.svg);
+    assert!(r.svg.contains("font-weight=\"bold\""), "{}", r.svg);
+}
+
+fn dib_2x2() -> Vec<u8> {
+    let mut bmi = ints(&[40, 2, 2]);
+    bmi.extend(1u16.to_le_bytes());
+    bmi.extend(24u16.to_le_bytes());
+    bmi.extend(ints(&[0, 16, 0, 0, 0, 0]));
+    bmi
+}
+
+#[test]
+fn dibs_become_png_data_uris() {
+    let bmi = dib_2x2();
+    // two rows of two BGR pixels, each row padded to 8 bytes
+    let bits = vec![255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
+    let fixed = 80;
+    let mut body = ints(&[0, 0, 10, 10, 5, 6, 0, 0, 2, 2]);
+    body.extend(ints(&[
+        fixed as i32,
+        bmi.len() as i32,
+        (fixed + bmi.len()) as i32,
+        bits.len() as i32,
+        0,
+        0x00cc_0020,
+        20,
+        10,
+    ]));
+    body.extend(&bmi);
+    body.extend(&bits);
+    let r = convert(&[rec(81, &body)]);
+    assert!(r.complete, "{}", r.svg);
+    assert!(r.svg.contains("href=\"data:image/png;base64,"), "{}", r.svg);
+    assert!(
+        r.svg.contains("x=\"5\" y=\"6\" width=\"20\" height=\"10\""),
+        "{}",
+        r.svg
+    );
+}
+
+#[test]
+fn bottom_up_dib_decodes_to_the_right_pixels() {
+    let bmi = dib_2x2();
+    // bottom row first: blue then green; top row: red then white
+    let bits = [255, 0, 0, 0, 255, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0];
+    let img = decode_dib(&bmi, &bits).unwrap();
+    assert_eq!((img.w, img.h), (2, 2));
+    let b64 = img.uri.strip_prefix("data:image/png;base64,").unwrap();
+    let png_bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .unwrap();
+    let mut reader = png::Decoder::new(png_bytes.as_slice()).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size()];
+    reader.next_frame(&mut buf).unwrap();
+    assert_eq!(&buf[..6], &[255, 0, 0, 255, 255, 255]);
+    assert_eq!(&buf[6..12], &[0, 0, 255, 0, 255, 0]);
+}
+
+#[test]
+fn unknown_records_make_the_result_incomplete() {
+    let r = convert(&[rec(120, &[0; 8]), rec(43, &ints(&[0, 0, 5, 5]))]);
+    assert!(!r.complete);
+    assert!(r.svg.contains("<path"));
+}
+
+#[test]
+fn rejects_things_that_are_not_emf() {
+    assert!(emf_to_svg(b"").is_none());
+    assert!(emf_to_svg(&[0u8; 100]).is_none());
+    assert!(emf_to_svg(b"GIF89a not an emf at all, just some text to pad it out......").is_none());
+}
+
+#[test]
+fn truncated_and_corrupt_files_never_panic() {
+    let full = emf(&[
+        brush(1, 1),
+        select(1),
+        rec(43, &ints(&[0, 0, 5, 5])),
+        rec(86, &{
+            let mut b = ints(&[0, 0, 1, 1, 2]);
+            b.extend([1, 0, 2, 0, 3, 0, 4, 0]);
+            b
+        }),
+        rec(81, &ints(&[0; 20])),
+    ]);
+    for n in 0..full.len() {
+        let _ = emf_to_svg(&full[..n]);
+    }
+    for i in 88..full.len() {
+        let mut bad = full.clone();
+        bad[i] = bad[i].wrapping_add(0x7f);
+        let _ = emf_to_svg(&bad);
+    }
+    // huge counts
+    let r = convert(&[rec(3, &ints(&[0, 0, 0, 0, i32::MAX]))]);
+    assert!(!r.complete);
+}
+
+#[test]
+fn arcs_pies_and_round_rects_draw() {
+    let r = convert(&[
+        rec(45, &ints(&[0, 0, 100, 100, 100, 50, 50, 0])),
+        rec(47, &ints(&[0, 0, 100, 100, 100, 50, 50, 0])),
+        rec(44, &ints(&[0, 0, 100, 60, 20, 20])),
+    ]);
+    assert!(r.complete);
+    // GDI arcs run counter-clockwise from the start point to the end point
+    assert!(r.svg.contains("M100 50A50 50 0 0 0 50 0"), "{}", r.svg);
+    assert!(
+        r.svg.contains("M50 50L100 50A50 50 0 0 0 50 0L50 50Z"),
+        "{}",
+        r.svg
+    );
+    assert!(r.svg.contains("M10 0L90 0C"), "{}", r.svg);
+}
+
+// ── WMF ──
+
+fn wrec(func: u16, params: &[i16]) -> Vec<u8> {
+    let mut v = (((params.len() * 2 + 6) / 2) as u32).to_le_bytes().to_vec();
+    v.extend(func.to_le_bytes());
+    for p in params {
+        v.extend(p.to_le_bytes());
+    }
+    v
+}
+
+fn wmf(placeable: bool, records: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if placeable {
+        out.extend(0x9ac6_cdd7u32.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        for v in [0i16, 0, 400, 200] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(1440u16.to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+    }
+    out.extend([1, 0, 9, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for r in records {
+        out.extend_from_slice(r);
+    }
+    out.extend(wrec(0, &[]));
+    out
+}
+
+#[test]
+fn wmf_with_window_and_shapes() {
+    let brush = wrec(0x02fc, &[0, 0x00ff, 0, 0]);
+    let r = wmf_to_svg(&wmf(
+        true,
+        &[
+            wrec(0x020c, &[100, 200]),
+            wrec(0x020b, &[0, 0]),
+            brush,
+            wrec(0x012d, &[0]),
+            wrec(0x041b, &[40, 60, 10, 20]),
+            wrec(0x0324, &[3, 0, 0, 10, 0, 5, 8]),
+        ],
+    ))
+    .unwrap();
+    assert!(r.complete, "{}", r.svg);
+    assert!(r.svg.contains("viewBox=\"0 0 200 100\""), "{}", r.svg);
+    assert!(r.svg.contains("M20 10L60 10L60 40L20 40Z"), "{}", r.svg);
+    assert!(r.svg.contains("fill=\"#ff0000\""), "{}", r.svg);
+    assert!(r.svg.contains("M0 0L10 0L5 8Z"), "{}", r.svg);
+}
+
+#[test]
+fn wmf_text_and_placeable_fallback() {
+    let r = wmf_to_svg(&wmf(
+        true,
+        &[wrec(0x0521, &[2, i16::from_le_bytes(*b"OK"), 30, 20])],
+    ))
+    .unwrap();
+    assert!(r.svg.contains("viewBox=\"0 0 400 200\""), "{}", r.svg);
+    assert!(r.svg.contains(">OK</text>"), "{}", r.svg);
+    assert!(r.svg.contains("x=\"20\" y=\"30\""), "{}", r.svg);
+}
+
+#[test]
+fn wmf_unknown_record_is_incomplete_and_garbage_is_none() {
+    let r = wmf_to_svg(&wmf(true, &[wrec(0x0aaa, &[1, 2])])).unwrap();
+    assert!(!r.complete);
+    assert!(wmf_to_svg(b"").is_none());
+    assert!(wmf_to_svg(&[1; 64]).is_none());
+    let full = wmf(true, &[wrec(0x0324, &[3, 0, 0, 10, 0, 5, 8])]);
+    for n in 0..full.len() {
+        let _ = wmf_to_svg(&full[..n]);
+    }
+}
+
+#[test]
+fn wmf_without_a_window_or_header_has_no_size() {
+    assert!(wmf_to_svg(&wmf(false, &[wrec(0x041b, &[4, 4, 0, 0])])).is_none());
+}
