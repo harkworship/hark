@@ -230,8 +230,10 @@ function TextTab() {
           key={t.id}
           type="button"
           onClick={() => {
-            const size = ps().draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
-            ps().addElements([textStyleEl(t, master, size)])
+            const { draft, masterMode, activeSlideId, addElements } = ps()
+            const size = draft?.size ?? { w: SLIDE_W, h: SLIDE_H }
+            const slide = masterMode ? undefined : draft?.slides.find((x) => x.id === activeSlideId)
+            addElements([textStyleEl(t, master, size, slide)])
           }}
           className="flex min-h-12 items-center rounded-md bg-control px-4 py-2 text-left text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
           style={{
