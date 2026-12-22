@@ -653,13 +653,8 @@ impl ReadingMode {
             } else {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
-            // A chapter named with no verse starts at its first, even on words of a later one:
-            // the reader's first line may have been missed, or this is still talk about it. Said
-            // word for word it counts towards the later verse, which the next line can reach.
-            if ready && enough && self.first_verse.take().is_some() {
-                self.last_free = if unknown == 0 { free } else { Vec::new() };
-                self.last_match_time = Instant::now();
-                return self.advance(cur);
+            if ready && enough && self.first_verse.is_some() {
+                return self.first_instead(if unknown == 0 { free } else { Vec::new() });
             }
             if ready && enough {
                 let heard: Vec<u32> = target
@@ -692,6 +687,16 @@ impl ReadingMode {
         );
         self.last_free = free;
         self.first_verse_read(&ids, unknown * 2 > words)
+    }
+
+    /// The first verse, when a chapter named with no verse is met on words of a later one: the
+    /// reader's first line may have been missed, or this is still talk about it. `read` is what
+    /// was said word for word, which counts towards the later verse on the next line.
+    fn first_instead(&mut self, read: Vec<u32>) -> Option<ReadingAdvance> {
+        self.first_verse = None;
+        self.last_free = read;
+        self.last_match_time = Instant::now();
+        self.advance(self.current_index)
     }
 
     /// Marks what was heard of the current verse when nothing moved, and
