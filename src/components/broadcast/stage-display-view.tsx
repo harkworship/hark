@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { listen } from "@tauri-apps/api/event"
 import { followState, hideSelf } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
 import { wrapText } from "@/lib/verse-renderer"
-import { NdiCanvasCapturer } from "@/lib/ndi-capture"
+import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
-import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
 import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
 
 const clockText = (now: number) =>
@@ -145,37 +144,12 @@ export function StageDisplayView() {
     return () => clearInterval(t)
   }, [drawStage])
 
-  // Capture the hidden canvas while the "stage" NDI session is live.
-  useEffect(() => {
-    const capturer = new NdiCanvasCapturer()
-    let cancelled = false
-    const reconcile = async () => {
-      const status = await getNdiStatus(NDI_OUTPUT_IDS.stage)
-      if (cancelled) return
-      if (status?.active) {
-        if (seeThroughRef.current !== status.seeThrough) {
-          seeThroughRef.current = status.seeThrough
-          drawStage()
-        }
-        capturer.start(() => ndiCanvasRef.current, {
-          outputId: NDI_OUTPUT_IDS.stage,
-          width: status.width,
-          height: status.height,
-          fps: status.fps,
-          version: () => ndiVersionRef.current,
-        })
-      } else {
-        capturer.stop()
-      }
-    }
-    void reconcile()
-    const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
-    return () => {
-      cancelled = true
-      capturer.stop()
-      void unlisten.then((fn) => fn())
-    }
-  }, [drawStage])
+  useNdiCapture(NDI_OUTPUT_IDS.stage, {
+    canvas: ndiCanvasRef,
+    version: ndiVersionRef,
+    seeThrough: seeThroughRef,
+    redraw: drawStage,
+  })
 
   const current = currentOf(payload, now)
   const next = stageData?.next ?? null

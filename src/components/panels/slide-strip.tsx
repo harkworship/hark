@@ -31,7 +31,7 @@ import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { programShowsItem } from "@/stores/schedule-store"
 import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
 import { summaryLabel } from "@/engine/summary-deck"
-import { fetchChapter, onChapterLoaded } from "@/lib/chapters"
+import { chapterFailed, fetchChapter, onChapterLoaded } from "@/lib/chapters"
 import { formatBinding } from "@/lib/hotkeys"
 import { useBindings } from "@/lib/hotkeys-live"
 import { totalClickSteps } from "@/lib/element-builds"
@@ -253,19 +253,34 @@ function useSlidesOf(item: ScheduleItem | null): ScheduleSlide[] {
 
 /**
  * The chapter of `item`'s one verse, asked for when it is not in yet. Until it
- * comes, and for anything else, this is null.
+ * comes, and for anything else, this is null. `missing` says so when it could
+ * not be read, since one verse alone looks like all there is.
  */
-function useChapter(item: ScheduleItem | null): Verse[] | null {
+function useChapter(item: ScheduleItem | null): {
+  chapter: Verse[] | null
+  missing: string | null
+} {
   const verse = singleVerse(item)
   const chapter = useSyncExternalStore(onChapterLoaded, () =>
     verse ? chapterOf(verse) : undefined,
   )
+  const failed = useSyncExternalStore(
+    onChapterLoaded,
+    () => !!verse && chapterFailed(verse.translation_id, verse.book_number, verse.chapter),
+  )
   useEffect(() => {
     if (verse && !chapter) {
+      // `failed` says when this went wrong.
       fetchChapter(verse.translation_id, verse.book_number, verse.chapter).catch(() => {})
     }
   }, [verse, chapter])
-  return verse && chapter?.some((v) => v.verse === verse.verse) ? chapter : null
+  return {
+    chapter: verse && chapter?.some((v) => v.verse === verse.verse) ? chapter : null,
+    missing:
+      verse && !chapter && failed
+        ? `Couldn't load the rest of ${verse.book_name} ${verse.chapter}. Step on to try again.`
+        : null,
+  }
 }
 
 function usePreviewSide(): SideView {
@@ -276,7 +291,7 @@ function usePreviewSide(): SideView {
   const mediaHeld = useBroadcastStore((s) => s.previewMedia !== null)
   const item = holds ? cuedItem : null
   const slides = useSlidesOf(item)
-  const chapter = useChapter(item)
+  const { chapter, missing } = useChapter(item)
   // Preview's frame can lag a theme change for a moment. The part is only
   // outlined while Preview holds its words, so the outline never names a
   // part Take would not air.
@@ -317,10 +332,11 @@ function usePreviewSide(): SideView {
       place: heard ? (page ? `Heard just now · ${place}` : "Heard just now") : place,
       ...page,
       heard,
+      ending: missing,
       status: "",
       blankName: null,
     }
-  }, [item, cuedIndex, slides, parts, chapter, inSchedule, mediaHeld, holdsPart])
+  }, [item, cuedIndex, slides, parts, chapter, missing, inSchedule, mediaHeld, holdsPart])
 }
 
 /** The name of what Enter would show, for the line at the end of an item. */
@@ -349,7 +365,7 @@ function useScreenSide(): SideView {
   const totalBuilds = useMemo(() => totalClickSteps(programSlide), [programSlide])
   const blankKey = useBindingLabel("blank")
   const slides = useSlidesOf(liveItem)
-  const chapter = useChapter(liveItem)
+  const { chapter, missing } = useChapter(liveItem)
   const next = useNextName()
   // A theme change can repaginate the passage after Take. The live part is
   // only red while Program's frame holds its words.
@@ -422,7 +438,8 @@ function useScreenSide(): SideView {
       place: placeOf(liveItem, slides, at, chapter, page?.pageLabel),
       ...page,
       builds: totalBuilds > 0 && at >= 0 ? `Build ${buildStep} of ${totalBuilds}` : null,
-      ending: last ? `End of the ${kind}.${next ? ` Enter shows ${next}.` : ""}` : null,
+      ending:
+        missing ?? (last ? `End of the ${kind}.${next ? ` Enter shows ${next}.` : ""}` : null),
       status: "",
       blankName: null,
     }
@@ -435,6 +452,7 @@ function useScreenSide(): SideView {
     anything,
     mediaOnAir,
     chapter,
+    missing,
     slides,
     parts,
     deckIndex,

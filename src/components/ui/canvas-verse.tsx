@@ -80,13 +80,15 @@ export const CanvasVerse = memo(function CanvasVerse({
   }, [theme, verse, containerWidth, layer, revealActive])
 
   // Preload background and overlay images so the renderer finds them in the
-  // cache, and paint again once the theme's web fonts load.
+  // cache, and paint again once the theme's web fonts load. One that comes in
+  // after the theme or verse has changed must not paint the old one back.
   useEffect(() => {
-    ensureThemeImages(theme, imageCacheRef.current, draw)
     let alive = true
-    ensureThemeFonts(theme, () => {
+    const repaint = () => {
       if (alive) draw()
-    })
+    }
+    ensureThemeImages(theme, imageCacheRef.current, repaint)
+    ensureThemeFonts(theme, repaint)
     return () => {
       alive = false
     }
