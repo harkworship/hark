@@ -2953,7 +2953,7 @@ fn tidy_titles(found: Vec<SongQuery>) -> Vec<SongQuery> {
             let SongQuery::Title(mut title) = query else { return Some(query) };
             let words: Vec<&str> = title.text.split_whitespace().collect();
             let lead = |at: usize| {
-                words.get(at).map_or_default(|w| w.to_lowercase().replace('’', "'"))
+                words.get(at).map(|w| w.to_lowercase().replace('’', "'")).unwrap_or_default()
             };
             // Only a real call goes: the lead words up to and including sing/do/play, or a
             // lone "na". Whatever follows the verb is the title, even "Let Us Love".

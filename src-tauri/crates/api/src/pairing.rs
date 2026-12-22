@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::command::{ByRole, Role};
 
 /// How long a code works.
-pub const CODE_LIFE: Duration = Duration::from_mins(5);
+pub const CODE_LIFE: Duration = Duration::from_secs(5 * 60);
 /// Wrong codes from one address before it is locked out.
 const ADDRESS_FAILS: u32 = 5;
 /// How long an address stays locked out.

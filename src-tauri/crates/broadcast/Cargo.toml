@@ -2,6 +2,7 @@
 name = "hark-broadcast"
 version = "0.1.0"
 edition = "2021"
+publish = false
 
 [lints]
 workspace = true
@@ -12,4 +13,3 @@ serde_json.workspace = true
 log.workspace = true
 thiserror.workspace = true
 libloading = "0.8"
-base64 = "0.22"

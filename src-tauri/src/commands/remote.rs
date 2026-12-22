@@ -483,6 +483,7 @@ pub struct RemoteAddress {
 /// role's phone link with its port and key, and its QR code. Control pads need
 /// only the address, so it comes back with the phone server off too.
 #[tauri::command]
+#[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
     let (port, hub) = {
         let runtime = state.lock().map_err(|e| e.to_string())?;
@@ -568,7 +569,7 @@ fn interface_addrs() -> Vec<InterfaceAddr> {
     // SAFETY: getifaddrs fills `head` with a list that only freeifaddrs
     // releases, and every entry is read before that.
     unsafe {
-        if libc::getifaddrs(&mut head) != 0 {
+        if libc::getifaddrs(&raw mut head) != 0 {
             return list;
         }
         let mut entry = head;

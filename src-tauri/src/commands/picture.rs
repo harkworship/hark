@@ -325,7 +325,7 @@ mod platform {
         }
         let mut rgb = Vec::with_capacity(w * h * 3);
         for row in raw.data.chunks(stride).take(h) {
-            for px in row[..w * 4].chunks_exact(4) {
+            for px in row[..w * 4].as_chunks::<4>().0 {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
             }
         }

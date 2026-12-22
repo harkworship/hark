@@ -1,7 +1,7 @@
 //! Periodic process memory sampler for diagnostics.
 //!
-//! Spawns a tokio task that logs RSS, virtual size and thread count every
-//! `INTERVAL`. Lines are tagged `[MEM]` so you can grep them out of the Tauri
+//! Spawns a tokio task that logs RSS and virtual size every `INTERVAL`.
+//! Lines are tagged `[MEM]` so you can grep them out of the Tauri
 //! dev log next to the transcription queue and buffer counters.
 
 use std::time::Duration;
@@ -9,6 +9,11 @@ use std::time::Duration;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 const INTERVAL: Duration = Duration::from_secs(5);
+
+#[expect(clippy::cast_precision_loss, reason = "a log line needs no more than a tenth of a megabyte")]
+fn megabytes(bytes: u64) -> f64 {
+    bytes as f64 / 1024.0 / 1024.0
+}
 
 pub fn spawn() {
     tauri::async_runtime::spawn(async move {
@@ -24,13 +29,9 @@ pub fn spawn() {
             );
 
             if let Some(proc_) = sys.process(pid) {
-                let rss_mb = proc_.memory() as f64 / 1024.0 / 1024.0;
-                let virt_mb = proc_.virtual_memory() as f64 / 1024.0 / 1024.0;
-                log::info!(
-                    "[MEM] rss={:.1}MB virt={:.0}MB",
-                    rss_mb,
-                    virt_mb,
-                );
+                let rss = megabytes(proc_.memory());
+                let virt = megabytes(proc_.virtual_memory());
+                log::info!("[MEM] rss={rss:.1}MB virt={virt:.0}MB");
             }
 
             tokio::time::sleep(INTERVAL).await;

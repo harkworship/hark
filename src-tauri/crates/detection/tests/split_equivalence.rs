@@ -351,8 +351,8 @@ fn split_fragments_queue_what_the_whole_sentence_queues_unless_held() {
     for sentence in SENTENCES {
         let whole = read(&[sentence], 1);
         for fragments in splits(sentence) {
-            let head = fragments[0].as_str();
-            let held = HELD.iter().any(|(held, _)| *held == head) || holds(sentence, &fragments);
+            let held = HELD.iter().any(|(first, _)| *first == fragments[0])
+                || holds(sentence, &fragments);
             let deferral = cuts_inside(sentence, &fragments, DEFERRALS);
             for gap in [1, 5, 11] {
                 let refs: Vec<&str> = fragments.iter().map(String::as_str).collect();

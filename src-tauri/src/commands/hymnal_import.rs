@@ -1120,7 +1120,7 @@ async fn commit_import(
         license: String::new(),
     };
     let info: HymnalInfo = run_blocking(IMPORT_STOPPED, move || {
-        db.create_user_hymnal(&slug, new_hymnal, &songs)
+        db.create_user_hymnal(&slug, &new_hymnal, &songs)
     })
     .await?;
 

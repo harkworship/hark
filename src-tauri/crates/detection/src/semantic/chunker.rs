@@ -156,7 +156,7 @@ mod tests {
             let parts: Vec<&str> = chunk.split("fish").collect();
             // Each sentence has one "fish", so three sentences would split
             // into four parts.
-            assert!(parts.len() <= 3, "Window too large: {}", chunk);
+            assert!(parts.len() <= 3, "Window too large: {chunk}");
         }
     }
 }

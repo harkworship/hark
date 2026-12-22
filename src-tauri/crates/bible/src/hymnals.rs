@@ -195,10 +195,10 @@ impl BibleDb {
     pub fn create_user_hymnal(
         &self,
         slug: &str,
-        meta: NewHymnal,
+        meta: &NewHymnal,
         songs: &[NewSong],
     ) -> Result<HymnalInfo, BibleError> {
-        let mut added = self.create_user_hymnals(&[(slug, &meta, songs)])?;
+        let mut added = self.create_user_hymnals(&[(slug, meta, songs)])?;
         added
             .pop()
             .ok_or_else(|| BibleError::Internal("no hymnal written".to_string()))
@@ -659,7 +659,7 @@ mod write_tests {
     #[test]
     fn an_off_hymnal_stays_in_the_list_so_it_can_come_back_on() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        db.create_user_hymnal("user-aaa", &sample_meta("My Hymns"), &sample_songs()).unwrap();
         db.set_hymnals_off(&["sda".to_string(), "user-aaa".to_string()]);
         assert!(db.hymnal_is_off("sda") && db.hymnal_is_off("user-aaa"));
         assert!(!db.hymnal_is_off("popular"));
@@ -674,12 +674,12 @@ mod write_tests {
     #[test]
     fn deleting_an_off_hymnal_leaves_nothing_behind() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        db.create_user_hymnal("user-aaa", &sample_meta("My Hymns"), &sample_songs()).unwrap();
         db.set_hymnals_off(&["user-aaa".to_string()]);
         db.delete_user_hymnal("user-aaa").unwrap();
         assert_eq!(count_songs(&db, "user-aaa"), 0);
         // A hymnal added again under the same slug is still off until turned on.
-        db.create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs()).unwrap();
+        db.create_user_hymnal("user-aaa", &sample_meta("My Hymns"), &sample_songs()).unwrap();
         assert_eq!(db.search_songs("uniquelyricword", None, 10).unwrap(), NO_SONGS);
     }
 
@@ -690,7 +690,7 @@ mod write_tests {
         let (db, _b, _u) = fixture();
 
         let info = db
-            .create_user_hymnal("user-aaa", sample_meta("My Hymns"), &sample_songs())
+            .create_user_hymnal("user-aaa", &sample_meta("My Hymns"), &sample_songs())
             .unwrap();
         assert_eq!(info.slug, "user-aaa");
         assert_eq!(info.name, "My Hymns");
@@ -735,10 +735,10 @@ mod write_tests {
     fn create_two_hymnals_increments_sort_order() {
         let (db, _b, _u) = fixture();
         let a = db
-            .create_user_hymnal("user-a", sample_meta("A"), &[])
+            .create_user_hymnal("user-a", &sample_meta("A"), &[])
             .unwrap();
         let b = db
-            .create_user_hymnal("user-b", sample_meta("B"), &[])
+            .create_user_hymnal("user-b", &sample_meta("B"), &[])
             .unwrap();
         assert_eq!(a.sort_order, 2);
         assert_eq!(b.sort_order, 3, "second user hymnal sorts after the first");
@@ -753,7 +753,7 @@ mod write_tests {
     fn create_empty_hymnal_has_count_zero() {
         let (db, _b, _u) = fixture();
         let info = db
-            .create_user_hymnal("user-empty", sample_meta("Empty Set"), &[])
+            .create_user_hymnal("user-empty", &sample_meta("Empty Set"), &[])
             .unwrap();
         assert_eq!(info.song_count, 0);
 
@@ -769,7 +769,7 @@ mod write_tests {
         let (db, _b, _u) = fixture();
         // 'sda' is a builtin in main, so this must fail without writing anything.
         let err = db
-            .create_user_hymnal("sda", sample_meta("Fake SDA"), &sample_songs())
+            .create_user_hymnal("sda", &sample_meta("Fake SDA"), &sample_songs())
             .unwrap_err();
         assert!(
             matches!(err, BibleError::InvalidReference(_)),
@@ -785,7 +785,7 @@ mod write_tests {
     #[test]
     fn create_rejects_collision_with_existing_user_slug() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-dup", sample_meta("Original"), &sample_songs())
+        db.create_user_hymnal("user-dup", &sample_meta("Original"), &sample_songs())
             .unwrap();
 
         let before_hymnals = count_all(&db, "hymnals");
@@ -793,7 +793,7 @@ mod write_tests {
         let before_fts = count_fts(&db);
 
         let err = db
-            .create_user_hymnal("user-dup", sample_meta("Dup"), &sample_songs())
+            .create_user_hymnal("user-dup", &sample_meta("Dup"), &sample_songs())
             .unwrap_err();
         assert!(matches!(err, BibleError::InvalidReference(_)));
 
@@ -843,7 +843,7 @@ mod write_tests {
     #[test]
     fn a_book_whose_second_language_fails_leaves_nothing() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("pcg-twi", sample_meta("Already here"), &sample_songs())
+        db.create_user_hymnal("pcg-twi", &sample_meta("Already here"), &sample_songs())
             .unwrap();
         let before = (count_all(&db, "hymnals"), count_all(&db, "songs"), count_fts(&db));
 
@@ -863,7 +863,7 @@ mod write_tests {
     fn create_rejects_empty_slug() {
         let (db, _b, _u) = fixture();
         let err = db
-            .create_user_hymnal("", sample_meta("Nameless"), &[])
+            .create_user_hymnal("", &sample_meta("Nameless"), &[])
             .unwrap_err();
         assert!(matches!(err, BibleError::InvalidReference(_)));
         assert_eq!(count_all(&db, "hymnals"), 0);
@@ -912,7 +912,7 @@ mod write_tests {
         ];
 
         let err = db
-            .create_user_hymnal("user-rollback", sample_meta("Rollback"), &songs)
+            .create_user_hymnal("user-rollback", &sample_meta("Rollback"), &songs)
             .unwrap_err();
         // The RAISE(ABORT) surfaces as a rusqlite DatabaseError.
         assert!(
@@ -936,7 +936,7 @@ mod write_tests {
 
         // The DB still works afterwards and no sort_order gap is left behind.
         let info = db
-            .create_user_hymnal("user-after", sample_meta("After"), &[])
+            .create_user_hymnal("user-after", &sample_meta("After"), &[])
             .unwrap();
         assert_eq!(info.sort_order, 2, "rolled-back create left no sort_order gap");
         drop(db);
@@ -947,7 +947,7 @@ mod write_tests {
     #[test]
     fn delete_removes_all_four_tables_and_fts() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-del", sample_meta("To Delete"), &sample_songs())
+        db.create_user_hymnal("user-del", &sample_meta("To Delete"), &sample_songs())
             .unwrap();
         // It exists and is searchable.
         assert!(!db.search_songs("uniquelyricword", None, 50).unwrap().is_empty());
@@ -971,9 +971,9 @@ mod write_tests {
     #[test]
     fn delete_only_targets_the_named_hymnal() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-keep", sample_meta("Keep"), &sample_songs())
+        db.create_user_hymnal("user-keep", &sample_meta("Keep"), &sample_songs())
             .unwrap();
-        db.create_user_hymnal("user-drop", sample_meta("Drop"), &sample_songs())
+        db.create_user_hymnal("user-drop", &sample_meta("Drop"), &sample_songs())
             .unwrap();
 
         db.delete_user_hymnal("user-drop").unwrap();
@@ -1014,7 +1014,7 @@ mod write_tests {
     #[test]
     fn rename_reflects_in_list_and_song_collection() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-ren", sample_meta("Old Name"), &sample_songs())
+        db.create_user_hymnal("user-ren", &sample_meta("Old Name"), &sample_songs())
             .unwrap();
 
         db.rename_user_hymnal("user-ren", "Brand New Name").unwrap();
@@ -1052,7 +1052,7 @@ mod write_tests {
     #[test]
     fn rename_refuses_builtin_and_unknown_and_empty() {
         let (db, _b, _u) = fixture();
-        db.create_user_hymnal("user-r2", sample_meta("Name"), &[])
+        db.create_user_hymnal("user-r2", &sample_meta("Name"), &[])
             .unwrap();
 
         let builtin = db.rename_user_hymnal("sda", "Nope").unwrap_err();
@@ -1077,7 +1077,7 @@ mod write_tests {
         std::thread::scope(|s| {
             let lock = db.write_lock();
             s.spawn(|| {
-                db.create_user_hymnal("user-queued", sample_meta("Queued"), &[]).unwrap();
+                db.create_user_hymnal("user-queued", &sample_meta("Queued"), &[]).unwrap();
                 tx.send(()).unwrap();
             });
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -1115,7 +1115,7 @@ mod write_tests {
         drop(conn);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let result = BibleDb::open_with_user_db(&bible, user.path())
-            .and_then(|db| db.create_user_hymnal("user-ro", sample_meta("Mine"), &sample_songs()));
+            .and_then(|db| db.create_user_hymnal("user-ro", &sample_meta("Mine"), &sample_songs()));
         // Put the folder back first, so the cleanup works even if this fails.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1126,14 +1126,14 @@ mod write_tests {
     fn writes_wait_for_another_process_writing_the_user_db() {
         for change in ["create", "rename", "delete"] {
             let (db, _b, user) = fixture();
-            db.create_user_hymnal("user-wait", sample_meta("Name"), &sample_songs()).unwrap();
+            db.create_user_hymnal("user-wait", &sample_meta("Name"), &sample_songs()).unwrap();
             // Another process holds the user db's write lock and then commits.
             let other = Connection::open(user.path()).unwrap();
             other.execute_batch("BEGIN IMMEDIATE; UPDATE hymnals SET name = name;").unwrap();
             std::thread::scope(|s| {
                 let call = s.spawn(|| match change {
                     "create" => db
-                        .create_user_hymnal("user-2", sample_meta("Two"), &sample_songs())
+                        .create_user_hymnal("user-2", &sample_meta("Two"), &sample_songs())
                         .map(drop),
                     "rename" => db.rename_user_hymnal("user-wait", "New name"),
                     _ => db.delete_user_hymnal("user-wait"),
@@ -1149,7 +1149,7 @@ mod write_tests {
     fn rename_and_delete_check_the_hymnal_inside_the_write_lock() {
         for change in ["rename", "delete"] {
             let (db, _b, _u) = fixture();
-            db.create_user_hymnal("user-race", sample_meta("Name"), &sample_songs()).unwrap();
+            db.create_user_hymnal("user-race", &sample_meta("Name"), &sample_songs()).unwrap();
             std::thread::scope(|s| {
                 // Hold the write lock, so the call below passes any check made
                 // before the lock and then waits on it.
@@ -1233,7 +1233,7 @@ mod write_tests {
                     while !stop.load(Ordering::Relaxed) {
                         let slug = format!("user-stress-{w}-{n}");
                         let songs: Vec<_> = (1..=10).map(song).collect();
-                        if let Err(e) = db.create_user_hymnal(&slug, sample_meta(&slug), &songs) {
+                        if let Err(e) = db.create_user_hymnal(&slug, &sample_meta(&slug), &songs) {
                             fail("create", &e);
                         }
                         if let Err(e) = db.rename_user_hymnal(&slug, "Renamed") {

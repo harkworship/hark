@@ -65,25 +65,22 @@ fn send_sentence(
     sent: &Arc<AtomicU64>,
     dropped: &Arc<AtomicU64>,
 ) {
-    match tx.try_send(sentence) {
-        Ok(()) => {
-            let n = sent.fetch_add(1, Ordering::Relaxed) + 1;
-            if n % 25 == 0 {
-                let depth = tx.max_capacity() - tx.capacity();
-                let d = dropped.load(Ordering::Relaxed);
-                log::info!(
-                    "[QUEUE] semantic_tx sent={n} dropped={d} depth={depth}/{}",
-                    tx.max_capacity()
-                );
-            }
-        }
-        Err(_) => {
-            let d = dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            let s = sent.load(Ordering::Relaxed);
-            log::warn!(
-                "[QUEUE] semantic_tx DROPPED (consumer behind) sent={s} dropped={d}"
+    if tx.try_send(sentence).is_ok() {
+        let n = sent.fetch_add(1, Ordering::Relaxed) + 1;
+        if n.is_multiple_of(25) {
+            let depth = tx.max_capacity() - tx.capacity();
+            let d = dropped.load(Ordering::Relaxed);
+            log::info!(
+                "[QUEUE] semantic_tx sent={n} dropped={d} depth={depth}/{}",
+                tx.max_capacity()
             );
         }
+    } else {
+        let d = dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        let s = sent.load(Ordering::Relaxed);
+        log::warn!(
+            "[QUEUE] semantic_tx DROPPED (consumer behind) sent={s} dropped={d}"
+        );
     }
 }
 
@@ -316,7 +313,7 @@ impl Dropped {
             let lost = if voiced { hark_audio::FRAME_MS } else { 0 };
             self.speech_ms += lost;
             self.skipped_ms += skipped_ms;
-            if !self.last_lost.is_some_and(|at| now.duration_since(at) < LOSS_ENDED) {
+            if self.last_lost.is_none_or(|at| now.duration_since(at) >= LOSS_ENDED) {
                 (self.run_began, self.run_told, self.run_ms) = (Some(now), false, 0);
             }
             self.run_ms += lost + skipped_ms;
@@ -829,7 +826,7 @@ pub async fn start_transcription(
                             let _ = fan_app.emit(EVENT_AUDIO_SOURCE_RECOVERED, back);
                         }
                         // Emit a level on every 4th frame to throttle audio_level events.
-                        if frame_count % 4 == 0 {
+                        if frame_count.is_multiple_of(4) {
                             let level = hark_audio::meter::compute_level(&frame.samples);
                             let payload = AudioLevelPayload { rms: level.rms, peak: level.peak };
                             emit_tagged(&fan_app, EVENT_AUDIO_LEVEL, session, payload);
@@ -1178,7 +1175,7 @@ pub async fn start_transcription(
                                 let now = std::time::Instant::now();
                                 if queue_fragment(&detect_tx, &transcript, &mut quiet, now) {
                                     let n = detect_sent_evt.fetch_add(1, Ordering::Relaxed) + 1;
-                                    if n % 25 == 0 {
+                                    if n.is_multiple_of(25) {
                                         let depth = detect_tx.max_capacity() - detect_tx.capacity();
                                         let dropped = detect_dropped_evt.load(Ordering::Relaxed);
                                         log::info!(
@@ -1515,7 +1512,7 @@ fn emit_direct(
         return has_high_confidence;
     };
     let ok = DIRECT_LOCK_OK.fetch_add(1, Ordering::Relaxed) + 1;
-    if ok % 50 == 0 {
+    if ok.is_multiple_of(50) {
         let bad = DIRECT_LOCK_CONTENDED.load(Ordering::Relaxed);
         log::info!("[DET-DIRECT] AppState lock stats ok={ok} contended={bad}");
     }
@@ -2032,7 +2029,6 @@ fn load_chapter(app: &AppHandle, book_number: i32, chapter: i32) -> (i64, Vec<(i
 /// expected verse. If direct detection just found a new verse, start or
 /// restart reading mode. Returns `true` when reading mode handled the
 /// transcript, which skips semantic handling.
-#[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
 fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_found: bool) -> bool {
     let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
 
@@ -2121,7 +2117,7 @@ fn check_reading_mode(app: &AppHandle, live: &Live, transcript: &str, direct_fou
             if !rm.is_active() && !rm.has_verses() {
                 None
             } else {
-                log::info!("[READING] Checking chapter command for: {:?}", transcript);
+                log::info!("[READING] Checking chapter command for: {transcript:?}");
                 rm.check_chapter_command(transcript)
             }
         };

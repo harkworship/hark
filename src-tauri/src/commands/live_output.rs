@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Monitor};
+use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewWindow};
 
 /// Tauri window label for the operator window (tauri.conf.json).
 const MAIN_LABEL: &str = "main";
@@ -425,10 +425,14 @@ fn read_back(
     last
 }
 
+/// The window was hidden while its display was read back.
+#[derive(Debug, PartialEq)]
+struct HiddenMeanwhile;
+
 /// Read the window's display back as [`read_back`] does, then look at the
 /// hide count again. Esc or Alt+F4 on a screen that shares the operator's
-/// display can hide it during the wait. None then, so the show reports the
-/// window hidden rather than open.
+/// display can hide it during the wait. That is an error here, so the show
+/// reports the window hidden rather than open.
 fn read_back_unless_hidden(
     hides: &AtomicU64,
     asked: u64,
@@ -436,9 +440,13 @@ fn read_back_unless_hidden(
     tries: u32,
     read: impl FnMut() -> Option<Display>,
     pause: impl FnMut(),
-) -> Option<Option<Display>> {
+) -> Result<Option<Display>, HiddenMeanwhile> {
     let on = read_back(target, tries, read, pause);
-    (hides.load(Ordering::SeqCst) == asked).then_some(on)
+    if hides.load(Ordering::SeqCst) == asked {
+        Ok(on)
+    } else {
+        Err(HiddenMeanwhile)
+    }
 }
 
 /// Why a screen can't go on the display the other screen window covers. The
@@ -450,6 +458,33 @@ fn share_refusal(label: &str, displays: usize) -> &'static str {
         "Main is already on that display. Main and Stage each need a display of their own, so pick another one for Stage in Set up screens."
     } else {
         "Stage is already on that display. Main and Stage each need a display of their own, so pick another one for Main in Set up screens, or turn Stage off."
+    }
+}
+
+/// Give focus to the window that needs the keys once a screen is shown.
+/// Operator keys live in the main window, so a screen on its own display hands
+/// focus straight back. One covering the operator's display keeps it, so Esc
+/// can hide it.
+fn settle_focus(app: &AppHandle, win: &WebviewWindow, monitor: Option<&Monitor>) {
+    let main = app.get_webview_window(MAIN_LABEL);
+    let shares_display = match (&main, monitor) {
+        (Some(main), Some(m)) => main
+            .current_monitor()
+            .ok()
+            .flatten()
+            .is_some_and(|cur| cur.position() == m.position()),
+        _ => true,
+    };
+    if shares_display {
+        let _ = win.set_focus();
+        return;
+    }
+    // Shown behind the app in front when Hark isn't it, so the room would see
+    // that app. Raised without taking focus: on top, then not.
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_always_on_top(false);
+    if let Some(main) = main {
+        let _ = main.set_focus();
     }
 }
 
@@ -549,31 +584,9 @@ fn show_fullscreen_window(
             on: None,
         });
     }
-    // Operator keys live in the main window. A screen on its own display
-    // hands focus straight back, before any read-back, so no key lands on
-    // the screen window while it waits. One covering the operator's display
-    // keeps it, so Esc can hide it.
-    let main = app.get_webview_window(MAIN_LABEL);
-    let shares_display = match (&main, &monitor) {
-        (Some(main), Some(m)) => main
-            .current_monitor()
-            .ok()
-            .flatten()
-            .is_some_and(|cur| cur.position() == m.position()),
-        _ => true,
-    };
-    if shares_display {
-        let _ = win.set_focus();
-    } else {
-        // Shown behind the app in front when Hark isn't it, so the room would
-        // see that app. Raised without taking focus: on top, then not.
-        let _ = win.set_always_on_top(true);
-        let _ = win.set_always_on_top(false);
-        if let Some(main) = main {
-            let _ = main.set_focus();
-        }
-    }
-    let Some(on) = read_back_unless_hidden(
+    // Before any read-back, so no key lands on the screen window while it waits.
+    settle_focus(app, &win, monitor.as_ref());
+    let Ok(on) = read_back_unless_hidden(
         &guard(label).hides,
         asked,
         target.as_ref(),
@@ -1228,7 +1241,7 @@ mod tests {
             },
             || {},
         );
-        assert_eq!(on, None);
+        assert_eq!(on, Err(HiddenMeanwhile));
     }
 
     #[test]
@@ -1236,7 +1249,7 @@ mod tests {
         let new = display(Some("Epson"), 1920);
         let hides = AtomicU64::new(4);
         let on = read_back_unless_hidden(&hides, 4, Some(&new), 3, || Some(new.clone()), || {});
-        assert_eq!(on, Some(Some(new)));
+        assert_eq!(on, Ok(Some(new)));
     }
 
     #[test]

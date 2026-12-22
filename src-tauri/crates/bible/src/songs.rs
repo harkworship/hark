@@ -2098,7 +2098,7 @@ mod integration {
             license: String::new(),
         };
         let coded = NewSong { number: None, title: "N3 \u{b7} Three".into(), sections: Vec::new() };
-        db.create_user_hymnal("nk", meta, &[coded]).unwrap();
+        db.create_user_hymnal("nk", &meta, &[coded]).unwrap();
         assert_eq!(db.songs_by_code("N3").unwrap().len(), 1);
         assert_eq!(db.off_hymnal_with_code("N3").unwrap(), None);
         off(&db, &["nk"]);
@@ -2232,7 +2232,7 @@ mod integration {
         let coded = |title: &str| NewSong { number: None, title: title.into(), sections: Vec::new() };
         db.create_user_hymnal(
             "sda-twi",
-            meta,
+            &meta,
             &[coded("N3 \u{b7} Three"), coded("N31 \u{b7} Thirty One"), coded("NG3 \u{b7} Gee Three")],
         )
         .unwrap();

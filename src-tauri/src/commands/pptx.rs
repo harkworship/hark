@@ -1,8 +1,3 @@
-#![expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri command extractors require pass-by-value"
-)]
-
 //! PowerPoint import through PowerPoint itself. On Windows this drives an
 //! installed Microsoft PowerPoint over COM and exports each slide to a
 //! high-resolution PNG. The frontend shows those images as the slides and
@@ -419,7 +414,7 @@ fn spawn_watcher(app: AppHandle, id: String, source: PathBuf) {
                 }
                 Some(cur) => {
                     missing = 0;
-                    if last.map_or(true, |l| cur > l) {
+                    if last.is_none_or(|l| cur > l) {
                         last = Some(cur); // still being written
                         dirty = true;
                     } else if dirty {

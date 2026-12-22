@@ -109,10 +109,6 @@ fn sweep_dir(dir: &Path, keep: impl Fn(&str) -> bool, older_than: Duration, now:
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::duration_suboptimal_units,
-    reason = "Duration::from_hours needs a newer Rust than the app supports"
-)]
 mod tests {
     use super::*;
 

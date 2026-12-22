@@ -888,7 +888,7 @@ impl DirectDetector {
                 let at = joined.text[from..].find(snippet).map(|at| at + from);
                 let at = at.or_else(|| joined.text.find(snippet));
                 if let Some(at) = at {
-                    from = joined.text.ceil_char_boundary(at + 1);
+                    from = at + joined.text[at..].chars().next().map_or(0, char::len_utf8);
                 }
                 at.is_some_and(|at| at + snippet.len() <= joined.held_at)
             };
@@ -1149,11 +1149,7 @@ impl DirectDetector {
                 || from.is_some_and(|end| corrects(tokens, end, found.start));
             past_start = if fixed && past.is_none() { 0 } else { past_start };
             // A cue ending the last fragment calls for a book that opens this one.
-            let opens = index == 0
-                && carried
-                && text[..found.start]
-                    .chars()
-                    .all(|ch| ch.is_whitespace() || ch.is_ascii_punctuation());
+            let opens = index == 0 && carried && wordless(&text[..found.start]);
             // "the book of Psalms," then "Psalm 23": the book was called, so
             // the chapter that follows it is too.
             let called = index == 0
@@ -1168,10 +1164,7 @@ impl DirectDetector {
                 || past.is_some_and(|prev| {
                     prev.book_number == found.book_number
                         && scripture_cue(&text[..prev.start])
-                        && (fixed
-                            || text[prev.end..found.start]
-                                .chars()
-                                .all(|ch| ch.is_whitespace() || ch.is_ascii_punctuation()))
+                        && (fixed || wordless(&text[prev.end..found.start]))
                 });
             let start = results.len();
             self.forget_put_off(results, past_start.min(start), tokens, (past, found));
@@ -2570,6 +2563,11 @@ fn prefix_before<'text, 'tokens>(
     &tokens[..first.map_or(tokens.len(), |book| {
         tokens.partition_point(|token| token.end <= book.start)
     })]
+}
+
+/// Whether `text` holds only spaces and punctuation.
+fn wordless(text: &str) -> bool {
+    text.chars().all(|ch| ch.is_whitespace() || ch.is_ascii_punctuation())
 }
 
 fn token_span<'text, 'tokens>(
@@ -4219,7 +4217,7 @@ mod tests {
         assert!(detector.detect_at("verse 16", late).is_empty());
         let mut detector = DirectDetector::new();
         assert_eq!(detector.detect_at("Romans 8:28", t0).len(), 1);
-        let soon = t0 + CONFIRMED_TIMEOUT - Duration::from_secs(1);
+        let soon = t0 + CONFIRMED_TIMEOUT.saturating_sub(Duration::from_secs(1));
         assert_eq!(detector.detect_at("verse 29", soon).len(), 1);
         let late = soon + CONFIRMED_TIMEOUT + Duration::from_secs(1);
         assert!(detector.detect_at("verse 30", late).is_empty());
@@ -5611,10 +5609,8 @@ mod tests {
         // alone: the held John is already a card.
         let got = steps(&mut DirectDetector::new(), &[("Read John 3 16,", 0), ("Romans 5 8", 3)]);
         assert!(full(&got[1], "Romans") && !full(&got[1], "John"), "{got:?}");
-        for next in ["maybe 17"] {
-            let got = steps(&mut DirectDetector::new(), &[("Read John 3 16,", 0), (next, 3)]);
-            assert!(!full(&got[1], "John"), "{next}: {got:?}");
-        }
+        let got = steps(&mut DirectDetector::new(), &[("Read John 3 16,", 0), ("maybe 17", 3)]);
+        assert!(!full(&got[1], "John"), "{got:?}");
     }
 
     #[test]
@@ -5905,7 +5901,7 @@ mod tests {
         ] {
             assert_eq!(queued(said).last().unwrap().len(), 1, "{said:?}");
         }
-        assert!(queued(&["John 3:16 last week, today John 3:17"])[0].len() == 1);
+        assert_eq!(queued(&["John 3:16 last week, today John 3:17"])[0].len(), 1);
     }
 
     #[test]

@@ -60,7 +60,7 @@ fn classify(name: &str) -> (&'static str, String, String) {
 /// The un-suffixed destination for a file: `<dir>/<stem>.<ext>`.
 fn base_dest(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     if ext.is_empty() {
-        dir.join(stem.to_string())
+        dir.join(stem)
     } else {
         dir.join(format!("{stem}.{ext}"))
     }

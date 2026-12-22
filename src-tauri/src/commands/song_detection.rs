@@ -323,7 +323,7 @@ impl SessionSpotter {
             && self
                 .titles
                 .as_ref()
-                .map_or(true, |(read, switches, _)| *read != session || *switches != self.switches)
+                .is_none_or(|(read, switches, _)| *read != session || *switches != self.switches)
     }
 
     /// The count to pass to [`Self::set_titles`], taken before the titles are read.
@@ -590,7 +590,84 @@ fn title_hits(
     Ok((hits, previews))
 }
 
-/// A song found by its number or code, queued when sure enough and not queued lately.
+/// The song a title call most likely names and how sure that is, or None when nothing fits.
+fn title_song(
+    db: &hark_bible::BibleDb,
+    cand: &hark_detection::TitleCandidate,
+    number_hymnal: &str,
+    unread: &mut bool,
+) -> Option<(hark_bible::SongSummary, f64)> {
+    let text = &cand.text;
+    let cued = cand.cued;
+
+    // Title phrase hits, then up to 5 full-text hits, across all hymnals.
+    let found = title_hits(db, text, number_hymnal);
+    let (hits, previews) = read(found, "Title search failed, skipping titles", unread)?;
+    if hits.is_empty() {
+        return None;
+    }
+
+    // The first lines come from the same read snapshot as the hits. Without
+    // them a hit still scores on its title.
+    let previews = previews.unwrap_or_else(|e| {
+        log_failure(&PREVIEWS_WARNED, "First lines failed, matching on titles", &e);
+        Vec::new()
+    });
+    // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
+    // DBs, so a map keyed by id alone could score one hymnal's song against
+    // another hymnal's first line.
+    let first_line_map: std::collections::HashMap<(&str, i64), &str> = previews
+        .iter()
+        .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
+        .collect();
+
+    // Score each hit and keep the best. An exact match always beats a
+    // partial one, then the higher confidence. Then the operator's hymnal
+    // when both are one song, as their first lines show; otherwise a song
+    // whose title it is over one whose first line it is, then the
+    // operator's hymnal, then the earlier hit.
+    let mut best: Option<(&hark_bible::SongSummary, bool, f64, &str)> = None;
+    for song in &hits {
+        let first = first_line_map
+            .get(&(song.hymnal_slug.as_str(), song.id))
+            .copied()
+            .unwrap_or("");
+        let title = hark_detection::songs::plain_title(&song.title);
+        let ov_title = title_overlap(text, title);
+        let ov_first = title_overlap(text, first);
+        let overlap = ov_title.max(ov_first);
+        let exact = normalized_eq(text, title)
+            || (!first.is_empty() && normalized_eq(text, first));
+        // A fragment that was only a title, with no cue, counts only word for word.
+        if cand.whole && !exact {
+            continue;
+        }
+        let Some(conf) = title_confidence(overlap, exact, cued) else {
+            continue;
+        };
+        let better = best.is_none_or(|(held, held_exact, held_conf, held_first)| {
+            let named = |s: &hark_bible::SongSummary| {
+                normalized_eq(text, hark_detection::songs::plain_title(&s.title))
+            };
+            let (mine, theirs) = (song.hymnal_slug == number_hymnal, held.hymnal_slug == number_hymnal);
+            if (exact, conf) != (held_exact, held_conf) {
+                return (exact, conf) > (held_exact, held_conf);
+            }
+            if mine != theirs && same_song(first, held_first) {
+                return mine;
+            }
+            (named(song), mine) > (named(held), theirs)
+        });
+        if better {
+            best = Some((song, exact, conf, first));
+        }
+    }
+
+    let (song, _, confidence, _) = best?;
+    Some((song.clone(), confidence))
+}
+
+/// A song a query found, queued when sure enough and not queued lately.
 fn suggestion(
     song: hark_bible::SongSummary,
     confidence: f64,
@@ -675,94 +752,9 @@ pub fn resolve_queries(
                 }
             }
             hark_detection::SongQuery::Title(cand) => {
-                let text = &cand.text;
-                let cued = cand.cued;
-
-                // Title phrase hits, then up to 5 full-text hits, across all hymnals.
-                let found = title_hits(db, text, number_hymnal);
-                let Some((hits, previews)) = read(found, "Title search failed, skipping titles", &mut unread) else {
-                    continue;
-                };
-                if hits.is_empty() {
-                    continue;
+                if let Some((song, confidence)) = title_song(db, cand, number_hymnal, &mut unread) {
+                    raw.push(suggestion(song, confidence, "title", &cand.snippet, cooldown));
                 }
-
-                // The first lines come from the same read snapshot as the hits. Without
-                // them a hit still scores on its title.
-                let previews = previews.unwrap_or_else(|e| {
-                    log_failure(&PREVIEWS_WARNED, "First lines failed, matching on titles", &e);
-                    Vec::new()
-                });
-                // Key by (hymnal_slug, song_id). Ids collide between the bundled and user
-                // DBs, so a map keyed by id alone could score one hymnal's song against
-                // another hymnal's first line.
-                let first_line_map: std::collections::HashMap<(&str, i64), &str> = previews
-                    .iter()
-                    .map(|p| ((p.key.0.as_str(), p.key.1), p.first_line.as_str()))
-                    .collect();
-
-                // Score each hit and keep the best. An exact match always beats a
-                // partial one, then the higher confidence. Then the operator's hymnal
-                // when both are one song, as their first lines show; otherwise a song
-                // whose title it is over one whose first line it is, then the
-                // operator's hymnal, then the earlier hit.
-                let mut best: Option<(&hark_bible::SongSummary, bool, f64, &str)> = None;
-                for song in &hits {
-                    let first = first_line_map
-                        .get(&(song.hymnal_slug.as_str(), song.id))
-                        .copied()
-                        .unwrap_or("");
-                    let title = hark_detection::songs::plain_title(&song.title);
-                    let ov_title = title_overlap(text, title);
-                    let ov_first = title_overlap(text, first);
-                    let overlap = ov_title.max(ov_first);
-                    let exact = normalized_eq(text, title)
-                        || (!first.is_empty() && normalized_eq(text, first));
-                    // A fragment that was only a title, with no cue, counts only word for word.
-                    if cand.whole && !exact {
-                        continue;
-                    }
-                    let Some(conf) = title_confidence(overlap, exact, cued) else {
-                        continue;
-                    };
-                    let better = best.map_or(true, |(held, held_exact, held_conf, held_first)| {
-                        let named = |s: &hark_bible::SongSummary| {
-                            normalized_eq(text, hark_detection::songs::plain_title(&s.title))
-                        };
-                        let (mine, theirs) = (song.hymnal_slug == number_hymnal, held.hymnal_slug == number_hymnal);
-                        if (exact, conf) != (held_exact, held_conf) {
-                            return (exact, conf) > (held_exact, held_conf);
-                        }
-                        if mine != theirs && same_song(first, held_first) {
-                            return mine;
-                        }
-                        (named(song), mine) > (named(held), theirs)
-                    });
-                    if better {
-                        best = Some((song, exact, conf, first));
-                    }
-                }
-
-                let Some((song, _, confidence, _)) = best else {
-                    continue;
-                };
-
-                let auto_queued = confidence >= AUTO_QUEUE_THRESHOLD
-                    && cooldown.allow_auto(&song.hymnal_slug, song.id);
-                if auto_queued {
-                    cooldown.note(&song.hymnal_slug, song.id);
-                }
-                raw.push(SongDetectionResult {
-                    hymnal_slug: song.hymnal_slug.clone(),
-                    song_id: song.id,
-                    number: song.number,
-                    title: song.title.clone(),
-                    collection: song.collection.clone(),
-                    confidence,
-                    source: "title".to_string(),
-                    auto_queued,
-                    transcript_snippet: cand.snippet.clone(),
-                });
             }
         }
     }
@@ -1232,7 +1224,7 @@ mod tests {
                 family: None,
                 license: String::new(),
             };
-            db.create_user_hymnal(slug, meta, songs).unwrap();
+            db.create_user_hymnal(slug, &meta, songs).unwrap();
         }
 
         fn number(n: i32) -> Vec<hark_detection::SongQuery> {
@@ -1250,7 +1242,7 @@ mod tests {
                 family: Some(family.to_string()),
                 license: String::new(),
             };
-            db.create_user_hymnal(slug, meta, songs).unwrap();
+            db.create_user_hymnal(slug, &meta, songs).unwrap();
         }
 
         fn coded(title: &str) -> hark_bible::NewSong {
@@ -1304,7 +1296,7 @@ mod tests {
                 family: None,
                 license: String::new(),
             };
-            db.create_user_hymnal("sda-twi-nkekaho", meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
+            db.create_user_hymnal("sda-twi-nkekaho", &meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
             let mut cd = SongCooldown::new();
             let Resolved { results, missing, .. } = resolve_queries(&db, "sda", None, &code("N31", true), &mut cd);
             assert_eq!(missing, None);
@@ -1345,7 +1337,7 @@ mod tests {
                 family: None,
                 license: String::new(),
             };
-            db.create_user_hymnal("sda-twi-nkekaho", meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
+            db.create_user_hymnal("sda-twi-nkekaho", &meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
             db.set_hymnals_off(&["sda-twi-nkekaho".to_string()]);
             let mut cd = SongCooldown::new();
             let mut missing = |said: &str| resolve_queries(&db, "sda", None, &code(said, true), &mut cd).missing;

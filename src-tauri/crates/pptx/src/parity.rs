@@ -5,7 +5,7 @@ use std::io::{Cursor, Write};
 
 use serde_json::Value;
 use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
+use zip::ZipWriter;
 
 use crate::{convert, ConvertError, ConvertOptions};
 

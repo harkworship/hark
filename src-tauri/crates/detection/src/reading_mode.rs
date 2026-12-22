@@ -117,6 +117,7 @@ enum BareNumberContext {
 /// Direct detection starts it when it catches a verse reference. It loads
 /// the chapter's verses, and on each transcript compares word overlap with
 /// the current and next verses to tell when the reader has moved on.
+#[expect(clippy::struct_excessive_bools, reason = "each flag is its own fact about the reading, and any mix can hold")]
 pub struct ReadingMode {
     active: bool,
     /// The translation the loaded verses are in.
@@ -403,14 +404,12 @@ impl ReadingMode {
     /// `held` is the chapter waiting for its verse. A step counts from it, so
     /// "next chapter" twice moves two chapters.
     fn parse_chapter_command(&mut self, trimmed: &str, held: Option<i32>) -> Option<ChapterChange> {
-
         // "next chapter" and "previous chapter" are handled further down.
-        if !trimmed.contains("next") && !trimmed.contains("previous") {
-            if (trimmed.contains("chapter") && trimmed.ends_with("chapter")) || trimmed.ends_with("chapter?") || trimmed.ends_with("chapter.") {
-                log::info!("[READING] Detected 'chapter' keyword without number - expecting chapter number next");
-                self.bare_number_context = BareNumberContext::ExpectingChapter;
-                return None; // No navigation yet, just set context
-            }
+        let step = trimmed.contains("next") || trimmed.contains("previous");
+        if !step && ["chapter", "chapter?", "chapter."].iter().any(|end| trimmed.ends_with(end)) {
+            log::info!("[READING] Detected 'chapter' keyword without number - expecting chapter number next");
+            self.bare_number_context = BareNumberContext::ExpectingChapter;
+            return None; // No navigation yet, just set context
         }
 
         if self.bare_number_context != BareNumberContext::None {
@@ -474,12 +473,12 @@ impl ReadingMode {
         }
 
         // "chapter N", "chapter N verse M", or "N verse M" anywhere in the text.
-        log::debug!("[READING] Attempting to extract chapter and verse from: {:?}", trimmed);
+        log::debug!("[READING] Attempting to extract chapter and verse from: {trimmed:?}");
         let (chapter_num, verse_num) = extract_chapter_and_verse(trimmed)?;
-        log::debug!("[READING] Extracted: chapter={}, verse={:?}", chapter_num, verse_num);
+        log::debug!("[READING] Extracted: chapter={chapter_num}, verse={verse_num:?}");
 
         if chapter_num == self.chapter && verse_num.is_none() {
-            log::debug!("[READING] Ignoring same chapter {} without specific verse", chapter_num);
+            log::debug!("[READING] Ignoring same chapter {chapter_num} without specific verse");
             self.lost = false;
             return None;
         }
@@ -902,7 +901,7 @@ impl ReadingMode {
                             return self.advance_to(idx);
                         }
                     }
-                    log::warn!("[READING] Verse {} not found in loaded verses", num);
+                    log::warn!("[READING] Verse {num} not found in loaded verses");
                     return None;
                 }
             }
@@ -1173,20 +1172,19 @@ fn parse_number_token(text: &str) -> Option<i32> {
 fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)> {
     if let Some(pos) = text.find("chapter ") {
         let rest = &text[pos + "chapter ".len()..];
-        log::debug!("[EXTRACT] Found 'chapter', rest: {:?}", rest);
+        log::debug!("[EXTRACT] Found 'chapter', rest: {rest:?}");
         if let Some((chapter, rest_after_chapter)) = parse_number_and_rest(rest) {
-            log::debug!("[EXTRACT] Parsed chapter={}, rest_after_chapter: {:?}", chapter, rest_after_chapter);
+            log::debug!("[EXTRACT] Parsed chapter={chapter}, rest_after_chapter: {rest_after_chapter:?}");
             if let Some(verse_pos) = rest_after_chapter.find("verse ") {
                 let verse_rest = &rest_after_chapter[verse_pos + "verse ".len()..];
-                log::debug!("[EXTRACT] Found 'verse' at pos {}, verse_rest: {:?}", verse_pos, verse_rest);
+                log::debug!("[EXTRACT] Found 'verse' at pos {verse_pos}, verse_rest: {verse_rest:?}");
                 if let Some((verse, _)) = parse_number_and_rest(verse_rest) {
-                    log::debug!("[EXTRACT] Parsed verse={}", verse);
+                    log::debug!("[EXTRACT] Parsed verse={verse}");
                     return Some((chapter, Some(verse)));
-                } else {
-                    log::debug!("[EXTRACT] Failed to parse verse number from: {:?}", verse_rest);
                 }
+                log::debug!("[EXTRACT] Failed to parse verse number from: {verse_rest:?}");
             } else {
-                log::debug!("[EXTRACT] No 'verse ' keyword found in: {:?}", rest_after_chapter);
+                log::debug!("[EXTRACT] No 'verse ' keyword found in: {rest_after_chapter:?}");
             }
             return Some((chapter, None));
         }
@@ -1195,7 +1193,7 @@ fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)> {
     // No "chapter" keyword, as in "3 verse 5". "verse" must follow the
     // number straight away, or "1 Corinthians 13 verse 4" reads as 1:4.
     if let Some((chapter, rest_after_number)) = parse_number_and_rest(text) {
-        log::debug!("[EXTRACT] Number-first pattern: chapter={}, rest: {:?}", chapter, rest_after_number);
+        log::debug!("[EXTRACT] Number-first pattern: chapter={chapter}, rest: {rest_after_number:?}");
         let rest = rest_after_number.trim_start_matches(|c: char| c == ',' || c.is_whitespace());
         if let Some(verse_rest) = rest.strip_prefix("verse ") {
             if let Some((verse, _)) = parse_number_and_rest(verse_rest) {

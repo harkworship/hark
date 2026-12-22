@@ -122,7 +122,7 @@ pub fn start_mic_check(
                 match frames_rx.recv_timeout(Duration::from_millis(100)) {
                     Ok(frame) => {
                         count += 1;
-                        if count % 4 == 0 {
+                        if count.is_multiple_of(4) {
                             let level = hark_audio::meter::compute_level(&frame.samples);
                             let _ = app.emit(EVENT_AUDIO_LEVEL, check_level(level.rms, level.peak));
                         }
