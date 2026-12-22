@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::picture;
+use crate::state::lock_or_recover;
 
 use hark_api::{
     CodeInfo, CommandError, CommandSink, HttpConfig, HttpHandle, Hub, Notice, Notify, OscConfig,
@@ -98,7 +99,7 @@ pub async fn start_osc(
     state: State<'_, Mutex<OscRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&state);
 
     if runtime.handle.is_some() {
         return Err("OSC listener is already running".into());
@@ -142,7 +143,7 @@ pub async fn stop_osc(state: State<'_, Mutex<OscRuntime>>) -> Result<(), String>
 
 async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
     let mut handle = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(state);
         let Some(handle) = runtime.handle.take() else {
             return Err("OSC listener is not running".into());
         };
@@ -160,7 +161,7 @@ async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
 pub async fn get_osc_status(
     state: State<'_, Mutex<OscRuntime>>,
 ) -> Result<OscStatus, String> {
-    let runtime = state.lock().map_err(|e| e.to_string())?;
+    let runtime = lock_or_recover(&state);
 
     Ok(OscStatus {
         running: runtime.handle.as_ref().is_some_and(hark_api::OscHandle::is_active),
@@ -261,7 +262,7 @@ pub async fn start_http(
     state: State<'_, Mutex<HttpRuntime>>,
     port: Option<u16>,
 ) -> Result<RemoteStart, String> {
-    let (start, status) = state.lock().map_err(|e| e.to_string())?.reserve()?;
+    let (start, status) = lock_or_recover(&state).reserve()?;
 
     let config = HttpConfig {
         port: port.unwrap_or(8080),
@@ -293,7 +294,7 @@ pub async fn start_http(
     };
 
     let bound_port = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(&state);
         let wanted = runtime.finish(start);
         let mut result = started?;
         if !wanted {
@@ -326,7 +327,7 @@ pub async fn start_http(
 #[tauri::command]
 pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
     let relay = {
-        let mut runtime = state.lock().map_err(|e| e.to_string())?;
+        let mut runtime = lock_or_recover(&state);
         match runtime.handle.take() {
             Some(mut handle) => {
                 handle.stop();
@@ -354,7 +355,7 @@ pub async fn stop_http(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Strin
 /// says how it goes. Does nothing when it is already on.
 #[tauri::command]
 pub async fn start_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let mut runtime = state.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&state);
     let Some(hub) = runtime.hub() else {
         return Err("Turn on the phone remote first".into());
     };
@@ -369,7 +370,7 @@ pub async fn start_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), Str
 /// when it is already off.
 #[tauri::command]
 pub async fn stop_relay(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let relay = state.lock().map_err(|e| e.to_string())?.relay.take();
+    let relay = lock_or_recover(&state).relay.take();
     // Waits for the link to say bye and end, then writes Off for its own run.
     if let Some(mut relay) = relay {
         relay.stop().await;
@@ -385,7 +386,7 @@ pub async fn new_remote_code(
     role: Role,
 ) -> Result<CodeInfo, String> {
     let (hub, ask) = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
+        let runtime = lock_or_recover(&state);
         let hub = runtime.hub().ok_or("Turn on the phone remote first")?;
         let ask = runtime.relay.as_ref().filter(|r| r.is_active()).map(RelayHandle::code_ask);
         (hub, ask)
@@ -405,9 +406,7 @@ pub async fn new_remote_code(
 /// Phones have to pair again.
 #[tauri::command]
 pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Result<(), String> {
-    let hub = state
-        .lock()
-        .map_err(|e| e.to_string())?
+    let hub = lock_or_recover(&state)
         .hub()
         .ok_or("Turn on the phone remote first")?;
     hub.disconnect_all();
@@ -419,7 +418,7 @@ pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Resu
 pub async fn get_http_status(
     state: State<'_, Mutex<HttpRuntime>>,
 ) -> Result<HttpStatus, String> {
-    let runtime = state.lock().map_err(|e| e.to_string())?;
+    let runtime = lock_or_recover(&state);
 
     Ok(HttpStatus {
         running: runtime.handle.as_ref().is_some_and(hark_api::HttpHandle::is_active),
@@ -435,7 +434,7 @@ pub async fn update_remote_status(
     state: State<'_, Mutex<HttpRuntime>>,
     status: StatusSnapshot,
 ) -> Result<(), String> {
-    let shared = state.lock().map_err(|e| e.to_string())?.shared_status();
+    let shared = lock_or_recover(&state).shared_status();
     push_status(&shared, status);
     Ok(())
 }
@@ -484,9 +483,9 @@ pub struct RemoteAddress {
 /// only the address, so it comes back with the phone server off too.
 #[tauri::command]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
-pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<RemoteAddress, String> {
+pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> RemoteAddress {
     let (port, hub) = {
-        let runtime = state.lock().map_err(|e| e.to_string())?;
+        let runtime = lock_or_recover(&state);
         (runtime.bound_port, runtime.hub())
     };
     let ip = local_ip();
@@ -495,14 +494,14 @@ pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> Result<Remote
     let preacher = hub.is_some().then(|| link(Role::Preacher));
     let base = relay_base();
     let relay_host = base.split_once("://").map_or(base.as_str(), |(_, host)| host).to_string();
-    Ok(RemoteAddress {
+    RemoteAddress {
         ip,
         phone_url: operator.phone_url,
         relay_url: operator.relay_url,
         relay_host,
         qr_svg: operator.qr_svg,
         preacher,
-    })
+    }
 }
 
 /// `role`'s links, built from its key now, since Disconnect all changes it.

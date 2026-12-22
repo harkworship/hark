@@ -4,6 +4,8 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::State;
+
+use crate::state::lock_or_recover;
 use hark_broadcast::ndi::{NdiAlphaMode, NdiRuntime, NdiSessionInfo, NdiStartRequest};
 
 #[derive(Serialize)]
@@ -35,17 +37,15 @@ pub fn start_ndi(
     runtime: State<'_, Mutex<NdiRuntime>>,
     request: NdiStartRequest,
 ) -> Result<NdiSessionInfo, String> {
-    let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&runtime);
     runtime
         .start(output_id, request)
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn stop_ndi(output_id: String, runtime: State<'_, Mutex<NdiRuntime>>) -> Result<(), String> {
-    let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
-    runtime.stop(&output_id);
-    Ok(())
+pub fn stop_ndi(output_id: String, runtime: State<'_, Mutex<NdiRuntime>>) {
+    lock_or_recover(&runtime).stop(&output_id);
 }
 
 #[derive(Serialize)]
@@ -63,18 +63,15 @@ pub struct NdiStatusResponse {
 pub fn get_ndi_status(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
-) -> Result<Option<NdiStatusResponse>, String> {
-    let runtime = runtime.lock().map_err(|e| e.to_string())?;
-    match runtime.current_info(&output_id) {
-        Some(info) => Ok(Some(NdiStatusResponse {
-            active: true,
-            width: info.width,
-            height: info.height,
-            fps: info.fps,
-            see_through: info.alpha_mode != NdiAlphaMode::NoneOpaque,
-        })),
-        None => Ok(None),
-    }
+) -> Option<NdiStatusResponse> {
+    let runtime = lock_or_recover(&runtime);
+    runtime.current_info(&output_id).map(|info| NdiStatusResponse {
+        active: true,
+        width: info.width,
+        height: info.height,
+        fps: info.fps,
+        see_through: info.alpha_mode != NdiAlphaMode::NoneOpaque,
+    })
 }
 
 /// Push one RGBA frame to an NDI output. The pixels arrive as a raw IPC body,
@@ -108,7 +105,7 @@ pub async fn push_ndi_frame(
         return Err("push_ndi_frame: expected a raw byte frame body".to_string());
     };
 
-    let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&runtime);
     runtime
         .send_frame_rgba(&output_id, width, height, bytes)
         .map_err(|e| e.to_string())
@@ -120,7 +117,7 @@ pub async fn repeat_ndi_frame(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
 ) -> Result<(), String> {
-    let mut runtime = runtime.lock().map_err(|e| e.to_string())?;
+    let mut runtime = lock_or_recover(&runtime);
     runtime.repeat_frame(&output_id).map_err(|e| e.to_string())
 }
 

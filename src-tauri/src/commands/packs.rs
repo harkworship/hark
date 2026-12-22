@@ -15,7 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::hymnal_import::parse_hymnal_pack;
 use crate::events::EVENT_PACK_DOWNLOAD;
-use crate::state::{bible_change, bible_db, lock_or_recover, off_workers, AppState};
+use crate::state::{
+    bible_change, bible_db, lasting_db, lock_or_recover, off_workers, AppState,
+};
 use hark_bible::{BiblePack, HymnalInfo, NewHymnal, Translation};
 
 const CATALOGUE_URL: &str =
@@ -203,17 +205,6 @@ async fn fetch_checked(
     }
     emit(app, key, bytes, bytes, "install");
     Ok(body)
-}
-
-/// The user database, if what goes into it will still be there after a
-/// restart. Otherwise an Add would say done and the pack would be gone next
-/// time Hark opens.
-fn lasting_db(state: &Mutex<AppState>) -> Result<std::sync::Arc<hark_bible::BibleDb>, String> {
-    let db = bible_db(state)?;
-    if !db.keeps_additions() {
-        return Err("Hark couldn't open its library file, so anything added now would be gone after a restart. Restart Hark, then try again.".into());
-    }
-    Ok(db)
 }
 
 /// Downloads a Bible from the list and adds it. Replies with the new Bible.

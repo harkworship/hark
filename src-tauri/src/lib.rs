@@ -1,5 +1,6 @@
 mod commands;
 mod events;
+mod library;
 #[cfg(target_os = "linux")]
 mod media_http;
 mod memstats;
@@ -83,6 +84,7 @@ pub fn run() {
             commands::saved_data::set_saved_value,
             commands::saved_data::saved_order,
             commands::window_mode::remember_window_mode,
+            commands::bible::library_fault,
             commands::bible::list_translations,
             commands::bible::list_books,
             commands::bible::get_chapter,
@@ -230,81 +232,11 @@ pub fn run() {
 
             // NDI ships with Hark under <resource dir>/ndi (see tauri.<os>.conf.json).
             if let Ok(dir) = app.path().resource_dir() {
-                if let Ok(mut ndi) = app.state::<Mutex<hark_broadcast::ndi::NdiRuntime>>().lock() {
-                    ndi.set_resource_ndi_dir(dir.join("ndi"));
-                }
+                let ndi = app.state::<Mutex<hark_broadcast::ndi::NdiRuntime>>();
+                state::lock_or_recover(&ndi).set_resource_ndi_dir(dir.join("ndi"));
             }
 
-            // Use the resource dir in production and fall back to the dev path.
-            let db_path = app
-                .path()
-                .resource_dir()
-                .map(|p| p.join("hark.db"))
-                .ok()
-                .filter(|p| p.exists())
-                .unwrap_or_else(|| {
-                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                        .join("../data/hark.db")
-                });
-
-            if db_path.exists() {
-                // Resolve the writable user hymnal DB path. If the local data
-                // dir is unavailable or its parent can't be created, fall back
-                // to plain open() with an in-memory user corpus so the app
-                // still boots in restricted environments.
-                let user_db_path = app
-                    .path()
-                    .app_local_data_dir()
-                    .ok()
-                    .map(|dir| dir.join("hymnals").join("user-hymnals.db"))
-                    .and_then(|p| {
-                        if let Some(parent) = p.parent() {
-                            if let Err(e) = std::fs::create_dir_all(parent) {
-                                log::warn!(
-                                    "Could not create user-hymnal directory {}: {e}. \
-                                     Hymn imports will not persist this session",
-                                    parent.display()
-                                );
-                                return None;
-                            }
-                        }
-                        Some(p)
-                    });
-
-                let bible_db = if let Some(ref user_path) = user_db_path {
-                    match hark_bible::BibleDb::open_with_user_db(&db_path, user_path) {
-                        Ok(db) => {
-                            log::info!(
-                                "Bible database loaded from {} (user DB: {})",
-                                db_path.display(),
-                                user_path.display()
-                            );
-                            db
-                        }
-                        Err(e) => {
-                            log::warn!(
-                                "Failed to open user-hymnal DB {}: {e}. \
-                                 Falling back to an in-memory user corpus",
-                                user_path.display()
-                            );
-                            hark_bible::BibleDb::open(&db_path)
-                                .expect("Failed to open Bible database")
-                        }
-                    }
-                } else {
-                    log::info!("Bible database loaded from {}", db_path.display());
-                    hark_bible::BibleDb::open(&db_path)
-                        .expect("Failed to open Bible database")
-                };
-
-                let managed_state = app.state::<Mutex<state::AppState>>();
-                let mut state = managed_state.lock().unwrap();
-                bible_db.set_hymnals_off(&state.hymnals_off);
-                state.bible_db = Some(std::sync::Arc::new(bible_db));
-                drop(state);
-            } else {
-                log::warn!("Bible database not found at {}", db_path.display());
-            }
+            library::load(app.handle());
 
             // AI acceleration preference. The frontend hydrates settings after
             // setup runs, so read the saved file here. It is read straight

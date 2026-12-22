@@ -10,11 +10,18 @@ use serde::Serialize;
 use tauri::ipc::{Invoke, InvokeBody, InvokeError};
 use tauri::{Manager, Runtime, State};
 
+use crate::library::LibraryFault;
 use crate::state::{
     bible_change, bible_db, lock_or_recover, number_switch, off_workers, ActiveTranslation,
     AppState,
 };
 use hark_bible::{Book, CrossReference, Translation, Verse};
+
+/// What went wrong when the library opened, so the main window can say so.
+#[tauri::command]
+pub fn library_fault(state: State<'_, Mutex<AppState>>) -> Option<LibraryFault> {
+    lock_or_recover(&state).library_fault
+}
 
 #[tauri::command(async)]
 pub fn list_translations(
@@ -85,11 +92,8 @@ pub fn get_cross_references(
 
 /// Get the active translation ID
 #[tauri::command]
-pub fn get_active_translation(
-    state: State<'_, Mutex<AppState>>,
-) -> Result<i64, String> {
-    let app_state = state.lock().map_err(|e| e.to_string())?;
-    Ok(app_state.active_translation_id)
+pub fn get_active_translation(state: State<'_, Mutex<AppState>>) -> i64 {
+    lock_or_recover(&state).active_translation_id
 }
 
 /// Put switch `revision` in force, unless a newer one already is. Returns what

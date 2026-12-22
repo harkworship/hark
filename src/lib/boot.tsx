@@ -11,6 +11,7 @@ import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { announceKeyChanges } from "@/lib/key-notice"
+import { announceLibraryFault } from "@/lib/library-notice"
 import { loadSavedData, PRESENTATIONS } from "@/lib/startup"
 import { saveOnClose } from "@/lib/save-on-close"
 import { takeKeyNotice, useSettingsStore } from "@/stores/settings-store"
@@ -166,6 +167,7 @@ export function boot(root: Root): Promise<void> {
           detail: `Not loaded: ${failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
         })
       }
+      void announceLibraryFault()
       announceKeyChanges(takeKeyNotice(), useSettingsStore.getState().hotkeys)
       startEngine((part, e) => {
         console.error(`[engine] ${part} did not start`, e)

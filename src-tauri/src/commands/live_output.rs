@@ -23,6 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewWindow};
 
+use crate::state::lock_or_recover;
+
 /// Tauri window label for the operator window (tauri.conf.json).
 const MAIN_LABEL: &str = "main";
 
@@ -53,10 +55,7 @@ pub fn set_live_output(
     state: tauri::State<'_, Mutex<LiveOutputState>>,
     payload: Value,
 ) -> Result<(), String> {
-    {
-        let mut s = state.lock().map_err(|e| e.to_string())?;
-        s.payload = Some(payload.clone());
-    }
+    lock_or_recover(&state).payload = Some(payload.clone());
     app.emit(LIVE_CHANGED_EVENT, payload)
         .map_err(|e| e.to_string())
 }
@@ -64,23 +63,18 @@ pub fn set_live_output(
 /// Return the current live payload, or null, so a newly opened output window can
 /// render right away instead of waiting for the next change.
 #[tauri::command]
-pub fn get_live_output(
-    state: tauri::State<'_, Mutex<LiveOutputState>>,
-) -> Result<Option<Value>, String> {
-    let s = state.lock().map_err(|e| e.to_string())?;
-    Ok(s.payload.clone())
+pub fn get_live_output(state: tauri::State<'_, Mutex<LiveOutputState>>) -> Option<Value> {
+    lock_or_recover(&state).payload.clone()
 }
 
 /// The live payload and the stage data as text, so a sweep of unused deck
 /// pictures keeps what the outputs still show.
 pub fn shown_text(app: &AppHandle) -> Vec<String> {
     let mut out = Vec::new();
-    if let Ok(s) = app.state::<Mutex<LiveOutputState>>().lock() {
-        out.extend(s.payload.iter().map(Value::to_string));
-    }
-    if let Ok(s) = app.state::<Mutex<StageDataState>>().lock() {
-        out.extend(s.payload.iter().map(Value::to_string));
-    }
+    let live = app.state::<Mutex<LiveOutputState>>();
+    out.extend(lock_or_recover(&live).payload.iter().map(Value::to_string));
+    let stage = app.state::<Mutex<StageDataState>>();
+    out.extend(lock_or_recover(&stage).payload.iter().map(Value::to_string));
     out
 }
 
@@ -99,21 +93,15 @@ pub fn set_stage_data(
     state: tauri::State<'_, Mutex<StageDataState>>,
     payload: Value,
 ) -> Result<(), String> {
-    {
-        let mut s = state.lock().map_err(|e| e.to_string())?;
-        s.payload = Some(payload.clone());
-    }
+    lock_or_recover(&state).payload = Some(payload.clone());
     app.emit(STAGE_CHANGED_EVENT, payload)
         .map_err(|e| e.to_string())
 }
 
 /// Return the current stage data, or null, for a newly opened stage window.
 #[tauri::command]
-pub fn get_stage_data(
-    state: tauri::State<'_, Mutex<StageDataState>>,
-) -> Result<Option<Value>, String> {
-    let s = state.lock().map_err(|e| e.to_string())?;
-    Ok(s.payload.clone())
+pub fn get_stage_data(state: tauri::State<'_, Mutex<StageDataState>>) -> Option<Value> {
+    lock_or_recover(&state).payload.clone()
 }
 
 /// A display, in the shape the frontend's `availableMonitors` gives. A pick
@@ -575,15 +563,13 @@ fn show_fullscreen_window(
     if !shown {
         return Ok(hidden(target));
     }
-    if let Ok(mut slot) = guard(label).shown_on.lock() {
-        *slot = target.clone().map(|display| Shown {
-            display,
-            chosen,
-            checked: false,
-            pending: confirm,
-            on: None,
-        });
-    }
+    *lock_or_recover(&guard(label).shown_on) = target.clone().map(|display| Shown {
+        display,
+        chosen,
+        checked: false,
+        pending: confirm,
+        on: None,
+    });
     // Before any read-back, so no key lands on the screen window while it waits.
     settle_focus(app, &win, monitor.as_ref());
     let Ok(on) = read_back_unless_hidden(
@@ -602,8 +588,8 @@ fn show_fullscreen_window(
     ) else {
         return Ok(hidden(target));
     };
-    if let (Some(sent), Ok(mut slot)) = (&target, guard(label).shown_on.lock()) {
-        confirm_shown(&mut slot, sent, on.clone(), confirm);
+    if let Some(sent) = &target {
+        confirm_shown(&mut lock_or_recover(&guard(label).shown_on), sent, on.clone(), confirm);
     }
     Ok(Placement {
         chosen,
@@ -726,7 +712,7 @@ fn shown_on(app: &AppHandle, label: &str) -> Option<Shown> {
     if !visible {
         return None;
     }
-    guard(label).shown_on.lock().ok()?.clone()
+    lock_or_recover(&guard(label).shown_on).clone()
 }
 
 /// Where the visible live output window was last shown, so a control window
@@ -762,9 +748,7 @@ fn follow_move(slot: &mut Option<Shown>, from: &Display, to: Display) -> bool {
 /// layout, and the window with it. Keep where it is now, so a control
 /// window that reloads finds it there.
 fn follow(label: &str, from: &Display, to: Display) {
-    if let Ok(mut on) = guard(label).shown_on.lock() {
-        follow_move(&mut on, from, to);
-    }
+    follow_move(&mut lock_or_recover(&guard(label).shown_on), from, to);
 }
 
 /// The live output's display moved from `from` to `to`, as for [`follow`].
