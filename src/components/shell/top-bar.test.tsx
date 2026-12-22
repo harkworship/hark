@@ -27,7 +27,11 @@ import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useUiStore } from "@/stores/ui-store"
+import { until } from "@/test/clock"
 import { TooltipProvider } from "@/components/ui/tooltip"
+// Loaded up front, where there is no time limit. On a busy machine the designer's
+// code takes ten seconds, and these tests are about focus, not about that.
+import "@/components/broadcast/theme-designer"
 import { TopBar } from "./top-bar"
 
 declare global {
@@ -342,10 +346,8 @@ describe("TopBar", () => {
         // The menu item has focus when the dialog opens, and is gone when it closes.
         pick.focus()
         await act(async () => pick.click())
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
-          timeout: 10_000,
-        })
-        await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+        await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+        await until(() => expect(pick.isConnected).toBe(false))
         if (item === "Theme designer")
           expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
             tab === "presentation" ? "Presentation theme studio" : "Scripture theme studio",
@@ -357,9 +359,9 @@ describe("TopBar", () => {
           document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
           await press(document.querySelector('[aria-label="Back"]')!)
         } else await act(async () => key("Escape"))
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         // Radix hands focus on a tick after the dialog goes.
-        await vi.waitFor(() => expect(document.activeElement).toBe(more))
+        await until(() => expect(document.activeElement).toBe(more))
         // Enter opens the menu again rather than taking Preview.
         await act(async () => key("Enter"))
         expect(document.querySelector('[role="menu"]')).not.toBeNull()
@@ -407,14 +409,12 @@ describe("TopBar", () => {
           )!
           pick.focus()
           await act(async () => pick.click())
-          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull(), {
-            timeout: 10_000,
-          })
-          await vi.waitFor(() => expect(pick.isConnected).toBe(false))
+          await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+          await until(() => expect(pick.isConnected).toBe(false))
           document.querySelector<HTMLElement>('[aria-label="Back"]')!.focus()
           await press(document.querySelector('[aria-label="Back"]')!)
-          await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
-          await vi.waitFor(() => expect(document.activeElement).toBe(more))
+          await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+          await until(() => expect(document.activeElement).toBe(more))
         }
         // The first open loads the chunk. The second mounts the Studio the moment the menu closes.
         await round()
@@ -476,22 +476,16 @@ describe("TopBar", () => {
       try {
         const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
         await press(more)
-        await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+        await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
         await press(menuItem(item))
-        const dialog = await vi.waitFor(
-          () => {
-            const d = document.querySelector('[role="dialog"]')
-            expect(d).not.toBeNull()
-            return d!
-          },
-          { timeout: 10_000 },
-        )
+        await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull())
+        const dialog = document.querySelector('[role="dialog"]')!
         // The Theme Studio has a Back button where the dialog has Close.
         const close =
           dialog.querySelector<HTMLButtonElement>('[aria-label="Back"]') ??
           [...dialog.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!
         await press(close)
-        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
+        await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
         await act(() => new Promise<void>((r) => setTimeout(r, 0)))
         // More was clicked, so it does not get focus and its menu stays shut.
         expect(document.activeElement).not.toBe(more)
@@ -526,11 +520,11 @@ describe("TopBar", () => {
       )!
       item.focus()
       await act(async () => key("Enter"))
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).toBeNull())
     }
     try {
       await pick()
-      await vi.waitFor(() => expect(document.activeElement).toBe(more))
+      await until(() => expect(document.activeElement).toBe(more))
       // Enter opens the menu again rather than taking Preview.
       await act(async () => key("Enter"))
       expect(document.querySelector('[role="menu"]')).not.toBeNull()
@@ -555,9 +549,9 @@ describe("TopBar", () => {
     try {
       const more = host.querySelector<HTMLButtonElement>('[aria-label="More"]')!
       await press(more)
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
       await press(item())
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).toBeNull())
       await act(() => new Promise<void>((r) => setTimeout(r, 0)))
       expect(document.activeElement).not.toBe(more)
       await act(async () => space())
@@ -568,7 +562,7 @@ describe("TopBar", () => {
       stop()
       // Put the mode back for the tests after.
       await press(host.querySelector('[aria-label="More"]')!)
-      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
+      await until(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
       await press(item())
     }
   })
