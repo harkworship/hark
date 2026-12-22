@@ -4,6 +4,8 @@
 //! send. Pairing and control go through the same `Hub` functions the LAN
 //! server uses, so policy, pairing limits and logging don't differ.
 
+use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +13,6 @@ use std::time::Duration;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -469,7 +470,27 @@ async fn session(
         },
     };
     let (mut write, read) = socket.split();
-    let end = talk(hub, run_id, target, gate, halt, asks, &mut write, read, timing).await;
+    let (found, finished) = mpsc::unbounded_channel();
+    let mut link = Link {
+        hub,
+        run_id,
+        target,
+        gate,
+        write: &mut write,
+        ready: false,
+        status: hub.watch_status(),
+        codes: hub.watch_code(),
+        keys: hub.watch_key(),
+        pictures: hub.watch_picture(),
+        key_hash: hub.key_hashes(),
+        picture_sent: None,
+        waiting: HashMap::new(),
+        next_id: 1,
+        relay_code: ByRole::default(),
+        seen: ByRole::default(),
+        found,
+    };
+    let Err(end) = link.run(read, finished, halt, asks, timing).await;
     // Best effort. After a stop on purpose the relay is told to forget this
     // run, so phones that still hold its link are sent to pair again.
     let leave = async {
@@ -484,225 +505,280 @@ async fn session(
     end
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-async fn talk<W, R>(
-    hub: &Arc<Hub>,
+/// One connection to the relay, from the hello until it ends.
+struct Link<'a, W> {
+    hub: &'a Arc<Hub>,
     run_id: u64,
-    target: &Target,
-    gate: &Gate,
-    halt: &mut Halt,
-    asks: &mut mpsc::UnboundedReceiver<Ask>,
-    write: &mut W,
-    mut read: R,
-    timing: Timing,
-) -> End
+    target: &'a Target,
+    gate: &'a Gate,
+    write: &'a mut W,
+    /// Whether the relay has taken the hello. Nothing else is sent before.
+    ready: bool,
+    status: watch::Receiver<StatusSnapshot>,
+    codes: watch::Receiver<ByRole<Option<CodeInfo>>>,
+    keys: watch::Receiver<ByRole<Arc<str>>>,
+    pictures: watch::Receiver<Option<PictureInfo>>,
+    /// The keys the relay knows, hashed.
+    key_hash: ByRole<String>,
+    /// The picture the relay has, by sequence number. Nothing is sent while no
+    /// phone on the relay is an operator, and a phone that joins later gets the
+    /// current picture because this is reset when the last one leaves.
+    picture_sent: Option<u64>,
+    /// Codes asked for and not yet answered, by id, with the role they are for.
+    /// `None` is Hark's own ask.
+    waiting: HashMap<u64, (Role, Option<CodeReply>)>,
+    next_id: u64,
+    /// The code the relay last gave this link for each role. A code on the
+    /// watch that isn't this one was made some other way and gets swapped for a
+    /// relay code.
+    relay_code: ByRole<Option<String>>,
+    /// The codes as of the last time this link looked, so a change to one role
+    /// doesn't send the other's again.
+    seen: ByRole<Option<CodeInfo>>,
+    /// Where a finished search goes, to be sent from the loop that owns `write`.
+    found: mpsc::UnboundedSender<(u64, Reply)>,
+}
+
+impl<W> Link<'_, W>
 where
     W: Sink<Message> + Unpin,
-    R: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    let mut key_hash = hub.key_hashes();
-    let mut status_rx = hub.watch_status();
-    let mut code_rx = hub.watch_code();
-    let mut key_rx = hub.watch_key();
-    let mut picture_rx = hub.watch_picture();
-    // The picture the relay has, by sequence number. Nothing is sent while no
-    // phone on the relay is an operator, and a phone that joins later gets the
-    // current picture because this is reset when the last one leaves.
-    let mut picture_sent: Option<u64> = None;
-    // The hello carries the key as it is now, so a change after this one is seen.
-    key_rx.borrow_and_update();
-    let hello = encode(&Out::Hello {
-        host: &target.host,
-        token: &target.token,
-        key_hash: &key_hash.operator,
-        preacher_key_hash: &key_hash.preacher,
-    });
-    if !send(write, hello).await {
-        return End::Lost { ready: false, error: UNREACHABLE };
-    }
-    let mut ping = tokio::time::interval(timing.ping_every);
-    ping.tick().await;
-    let mut ready = false;
-    // Codes asked for and not yet answered, by id, with the role they are for.
-    // `None` is Hark's own ask.
-    let mut waiting: HashMap<u64, (Role, Option<CodeReply>)> = HashMap::new();
-    let mut next_id = 1_u64;
-    // Searches that finished, to be sent from here, since only this loop owns `write`.
-    let (found_tx, mut found_rx) = mpsc::unbounded_channel::<(u64, Reply)>();
-    // The code the relay last gave this link for each role. A code on the
-    // watch that isn't this one was made some other way and gets swapped for a
-    // relay code.
-    let mut relay_code: ByRole<Option<String>> = ByRole::default();
-    // The codes as of the last time this link looked, so a change to one role
-    // doesn't send the other's again.
-    let mut seen: ByRole<Option<CodeInfo>> = ByRole::default();
-    // Anything from the relay, a pong included, moves this on.
-    let mut deadline = tokio::time::Instant::now() + timing.silent_after;
-
-    macro_rules! send_or_lost {
-        ($text:expr) => {
-            if !send(write, $text).await {
-                return End::Lost { ready, error: DROPPED };
-            }
-        };
-    }
-
-    macro_rules! ask_relay {
-        ($role:expr, $reply:expr) => {{
-            let id = next_id;
-            next_id += 1;
-            let role: Role = $role;
-            waiting.insert(id, (role, $reply));
-            send_or_lost!(encode(&Out::NewCode { id, role }));
-        }};
-    }
-
-    macro_rules! push_picture {
-        () => {
-            if hub.relay_operators() == 0 {
-                picture_sent = None;
-            } else if let Some((info, jpeg)) = hub.picture().filter(|(info, _)| picture_sent != Some(info.seq)) {
-                picture_sent = Some(info.seq);
-                if let Some(message) = picture_message(info, jpeg.as_deref().map(Vec::as_slice)) {
-                    if !send_message(write, message).await {
-                        return End::Lost { ready, error: DROPPED };
-                    }
-                }
-            }
-        };
-    }
-
-    loop {
-        tokio::select! {
-            biased;
-            () = halt.wait() => return End::Stopped,
-            incoming = read.next() => {
-                deadline = tokio::time::Instant::now() + timing.silent_after;
-                match incoming {
-                Some(Ok(Message::Text(text))) => match parse_in(text.as_str()) {
-                    Some(In::Ready) => {
-                        ready = true;
-                        hub.set_relay_state(run_id, RelayState::Connected {
-                            url: relay_link(&target.base, &target.host, &hub.key(), Role::Operator),
-                        });
-                        let text = status_message(&status_rx.borrow_and_update());
-                        send_or_lost!(text);
-                        // A new link knows no picture yet.
-                        picture_sent = None;
-                        picture_rx.borrow_and_update();
-                        push_picture!();
-                        seen = code_rx.borrow_and_update().clone();
-                        for role in Role::BOTH {
-                            if seen.get(role).is_some() {
-                                ask_relay!(role, None);
+    /// Says hello, then answers the relay and tells it what changes on Hark,
+    /// until the link ends.
+    async fn run<R>(
+        &mut self,
+        mut read: R,
+        mut finished: mpsc::UnboundedReceiver<(u64, Reply)>,
+        halt: &mut Halt,
+        asks: &mut mpsc::UnboundedReceiver<Ask>,
+        timing: Timing,
+    ) -> Result<Infallible, End>
+    where
+        R: Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    {
+        self.hello().await?;
+        let mut ping = tokio::time::interval(timing.ping_every);
+        ping.tick().await;
+        // Anything from the relay, a pong included, moves this on.
+        let mut deadline = tokio::time::Instant::now() + timing.silent_after;
+        loop {
+            tokio::select! {
+                biased;
+                () = halt.wait() => return Err(End::Stopped),
+                incoming = read.next() => {
+                    deadline = tokio::time::Instant::now() + timing.silent_after;
+                    match incoming {
+                        Some(Ok(Message::Text(text))) => {
+                            if let Some(message) = parse_in(text.as_str()) {
+                                self.answer(message).await?;
                             }
                         }
-                        let now = hub.key_hashes();
-                        key_rx.borrow_and_update();
-                        if now != key_hash {
-                            send_or_lost!(encode(&Out::Key {
-                                key_hash: &now.operator,
-                                preacher_key_hash: &now.preacher,
-                            }));
-                            key_hash = now;
+                        Some(Ok(Message::Close(_))) | None => return Err(self.dropped()),
+                        Some(Err(e)) => {
+                            log::info!("Relay link error: {e}");
+                            return Err(self.dropped());
                         }
-                    }
-                    Some(In::Code { id, role: made_for, code, ttl_ms }) => {
-                        let Some((role, reply)) = id.and_then(|id| waiting.remove(&id)) else { continue };
-                        // Installing it tells the frontend, so a late answer still shows in Settings.
-                        let installed = code.filter(|_| made_for.unwrap_or(Role::Operator) == role).and_then(|code| {
-                            *relay_code.get_mut(role) = Some(code.clone());
-                            hub.install_code(role, code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
-                        });
-                        if let Some(reply) = reply {
-                            let _ = reply.send(installed);
-                        }
-                    }
-                    Some(In::Pair { id, code, client }) => {
-                        let reply = pair_reply(hub, gate, &code, &client);
-                        send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
-                    }
-                    Some(In::Control { id, role, body, key_hash }) => {
-                        let reply = control_reply(hub, gate, key_hash.as_deref(), role, body);
-                        send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
-                    }
-                    Some(In::Search { id, role, kind, q, key_hash }) => {
-                        let (hub, gate, found_tx) = (hub.clone(), gate.clone(), found_tx.clone());
-                        tokio::spawn(async move {
-                            let reply = search_reply(hub, gate, key_hash, role, kind, q).await;
-                            let _ = found_tx.send((id, reply));
-                        });
-                    }
-                    Some(In::Clients { preacher, operator }) => {
-                        hub.set_relay_clients(ClientCounts { preacher, operator });
-                        if ready {
-                            push_picture!();
-                        }
-                    }
-                    Some(In::Pong | In::Unknown) | None => {}
-                },
-                Some(Ok(Message::Close(_))) | None => return End::Lost { ready, error: DROPPED },
-                Some(Err(e)) => {
-                    log::info!("Relay link error: {e}");
-                    return End::Lost { ready, error: DROPPED };
-                }
-                Some(Ok(_)) => {}
-                }
-            }
-            Some((id, reply)) = found_rx.recv() => {
-                send_or_lost!(encode(&Out::Reply { id, status: reply.status, body: &reply.body }));
-            }
-            Ok(()) = status_rx.changed(), if ready => {
-                let text = status_message(&status_rx.borrow_and_update());
-                send_or_lost!(text);
-            }
-            Ok(()) = picture_rx.changed(), if ready => {
-                picture_rx.borrow_and_update();
-                push_picture!();
-            }
-            Ok(()) = code_rx.changed(), if ready => {
-                let now = code_rx.borrow_and_update().clone();
-                for role in Role::BOTH {
-                    if now.get(role) == seen.get(role) {
-                        continue;
-                    }
-                    seen.get_mut(role).clone_from(now.get(role));
-                    match now.get(role) {
-                        None => {
-                            *relay_code.get_mut(role) = None;
-                            send_or_lost!(encode(&Out::Code { role, code: None }));
-                        }
-                        Some(info) if relay_code.get(role).as_deref() != Some(info.code.as_str()) => {
-                            ask_relay!(role, None);
-                        }
-                        Some(_) => {}
+                        Some(Ok(_)) => {}
                     }
                 }
-            }
-            Some((role, reply)) = asks.recv() => {
-                if ready && !reply.is_closed() {
-                    ask_relay!(role, Some(reply));
-                } else {
-                    let _ = reply.send(None);
+                Some((id, reply)) = finished.recv() => self.reply(id, &reply).await?,
+                Ok(()) = self.status.changed(), if self.ready => self.send_status().await?,
+                Ok(()) = self.pictures.changed(), if self.ready => {
+                    self.pictures.borrow_and_update();
+                    self.send_picture().await?;
                 }
-            }
-            Ok(()) = key_rx.changed(), if ready => {
-                key_rx.borrow_and_update();
-                key_hash = hub.key_hashes();
-                send_or_lost!(encode(&Out::Key {
-                    key_hash: &key_hash.operator,
-                    preacher_key_hash: &key_hash.preacher,
-                }));
-            }
-            _ = ping.tick() => {
+                Ok(()) = self.codes.changed(), if self.ready => self.send_changed_codes().await?,
+                Some((role, reply)) = asks.recv() => {
+                    if self.ready && !reply.is_closed() {
+                        self.ask_for_code(role, Some(reply)).await?;
+                    } else {
+                        let _ = reply.send(None);
+                    }
+                }
+                Ok(()) = self.keys.changed(), if self.ready => {
+                    self.keys.borrow_and_update();
+                    self.send_keys(self.hub.key_hashes()).await?;
+                }
                 // A text message, since the relay's code can't see protocol pings.
-                send_or_lost!(encode(&Out::Ping));
-            }
-            () = tokio::time::sleep_until(deadline) => {
-                log::info!("The relay link went silent");
-                return End::Lost { ready, error: DROPPED };
+                _ = ping.tick() => self.send(&Out::Ping).await?,
+                () = tokio::time::sleep_until(deadline) => {
+                    log::info!("The relay link went silent");
+                    return Err(self.dropped());
+                }
             }
         }
+    }
+
+    fn dropped(&self) -> End {
+        End::Lost { ready: self.ready, error: DROPPED }
+    }
+
+    async fn send(&mut self, message: &Out<'_>) -> Result<(), End> {
+        self.send_text(encode(message)).await
+    }
+
+    async fn send_text(&mut self, text: Option<String>) -> Result<(), End> {
+        if send(self.write, text).await {
+            Ok(())
+        } else {
+            Err(self.dropped())
+        }
+    }
+
+    async fn hello(&mut self) -> Result<(), End> {
+        // The hello carries the key as it is now, so a change after this one is seen.
+        self.keys.borrow_and_update();
+        let hello = encode(&Out::Hello {
+            host: &self.target.host,
+            token: &self.target.token,
+            key_hash: &self.key_hash.operator,
+            preacher_key_hash: &self.key_hash.preacher,
+        });
+        if send(self.write, hello).await {
+            Ok(())
+        } else {
+            Err(End::Lost { ready: false, error: UNREACHABLE })
+        }
+    }
+
+    /// Does what one message from the relay asks for.
+    async fn answer(&mut self, message: In) -> Result<(), End> {
+        match message {
+            In::Ready => self.start().await,
+            In::Code { id, role, code, ttl_ms } => {
+                self.take_code(id, role, code, ttl_ms);
+                Ok(())
+            }
+            In::Pair { id, code, client } => {
+                let reply = pair_reply(self.hub, self.gate, &code, &client);
+                self.reply(id, &reply).await
+            }
+            In::Control { id, role, body, key_hash } => {
+                let reply = control_reply(self.hub, self.gate, key_hash.as_deref(), role, body);
+                self.reply(id, &reply).await
+            }
+            In::Search { id, role, kind, q, key_hash } => {
+                let (hub, gate, found) = (self.hub.clone(), self.gate.clone(), self.found.clone());
+                tokio::spawn(async move {
+                    let reply = search_reply(hub, gate, key_hash, role, kind, q).await;
+                    let _ = found.send((id, reply));
+                });
+                Ok(())
+            }
+            In::Clients { preacher, operator } => {
+                self.hub.set_relay_clients(ClientCounts { preacher, operator });
+                if self.ready {
+                    self.send_picture().await?;
+                }
+                Ok(())
+            }
+            In::Pong | In::Unknown => Ok(()),
+        }
+    }
+
+    async fn reply(&mut self, id: u64, reply: &Reply) -> Result<(), End> {
+        self.send(&Out::Reply { id, status: reply.status, body: &reply.body }).await
+    }
+
+    /// The relay took the hello: tell it everything a phone needs.
+    async fn start(&mut self) -> Result<(), End> {
+        self.ready = true;
+        self.hub.set_relay_state(
+            self.run_id,
+            RelayState::Connected {
+                url: relay_link(&self.target.base, &self.target.host, &self.hub.key(), Role::Operator),
+            },
+        );
+        self.send_status().await?;
+        // A new link knows no picture yet.
+        self.picture_sent = None;
+        self.pictures.borrow_and_update();
+        self.send_picture().await?;
+        self.seen = self.codes.borrow_and_update().clone();
+        for role in Role::BOTH {
+            if self.seen.get(role).is_some() {
+                self.ask_for_code(role, None).await?;
+            }
+        }
+        let now = self.hub.key_hashes();
+        self.keys.borrow_and_update();
+        if now != self.key_hash {
+            self.send_keys(now).await?;
+        }
+        Ok(())
+    }
+
+    async fn send_status(&mut self) -> Result<(), End> {
+        let text = status_message(&self.status.borrow_and_update());
+        self.send_text(text).await
+    }
+
+    async fn send_keys(&mut self, now: ByRole<String>) -> Result<(), End> {
+        let message = encode(&Out::Key { key_hash: &now.operator, preacher_key_hash: &now.preacher });
+        self.key_hash = now;
+        self.send_text(message).await
+    }
+
+    /// Sends the main screen's picture, if a phone wants it and the relay
+    /// doesn't have it.
+    async fn send_picture(&mut self) -> Result<(), End> {
+        if self.hub.relay_operators() == 0 {
+            self.picture_sent = None;
+            return Ok(());
+        }
+        let Some((info, jpeg)) = self.hub.picture().filter(|(info, _)| self.picture_sent != Some(info.seq)) else {
+            return Ok(());
+        };
+        self.picture_sent = Some(info.seq);
+        let Some(message) = picture_message(info, jpeg.as_deref().map(Vec::as_slice)) else {
+            return Ok(());
+        };
+        if send_message(self.write, message).await {
+            Ok(())
+        } else {
+            Err(self.dropped())
+        }
+    }
+
+    async fn ask_for_code(&mut self, role: Role, reply: Option<CodeReply>) -> Result<(), End> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.waiting.insert(id, (role, reply));
+        self.send(&Out::NewCode { id, role }).await
+    }
+
+    /// Puts a code the relay made to use, and gives it to whoever asked.
+    fn take_code(&mut self, id: Option<u64>, made_for: Option<Role>, code: Option<String>, ttl_ms: Option<u64>) {
+        let Some((role, reply)) = id.and_then(|id| self.waiting.remove(&id)) else { return };
+        // Installing it tells the frontend, so a late answer still shows in Settings.
+        let installed = code.filter(|_| made_for.unwrap_or(Role::Operator) == role).and_then(|code| {
+            *self.relay_code.get_mut(role) = Some(code.clone());
+            self.hub.install_code(role, code, unix_ms() + ttl_ms.unwrap_or(0)).ok()
+        });
+        if let Some(reply) = reply {
+            let _ = reply.send(installed);
+        }
+    }
+
+    async fn send_changed_codes(&mut self) -> Result<(), End> {
+        let now = self.codes.borrow_and_update().clone();
+        for role in Role::BOTH {
+            if now.get(role) == self.seen.get(role) {
+                continue;
+            }
+            self.seen.get_mut(role).clone_from(now.get(role));
+            match now.get(role) {
+                None => {
+                    *self.relay_code.get_mut(role) = None;
+                    self.send(&Out::Code { role, code: None }).await?;
+                }
+                Some(info) if self.relay_code.get(role).as_deref() != Some(info.code.as_str()) => {
+                    self.ask_for_code(role, None).await?;
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
     }
 }
 
