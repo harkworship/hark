@@ -80,6 +80,7 @@ pub(crate) struct Build {
     pub anim: Value,
 }
 
+#[derive(Default)]
 pub(crate) struct Timing {
     pub builds: Vec<Build>,
     /// What was dropped: "emphasis", "exit" or "motion path".
@@ -102,98 +103,89 @@ fn fly_dir(sub: u32) -> &'static str {
     }
 }
 
-fn walk(n: &XmlNode, order: &mut u32, out: &mut Timing, click_group: &mut bool) {
+/// Reads one animation, or looks inside a node that isn't one.
+fn walk(n: &XmlNode, order: &mut u32, out: &mut Timing) {
     if matches!(n.name.as_str(), "p:audio" | "p:video") {
-        let node = n.child("p:cMediaNode");
-        if node.and_then(|m| m.child("p:cTn")).and_then(|c| c.attr("repeatCount")) == Some("indefinite") {
-            let mut by_para = false;
-            collect_targets(n, &mut out.looped, &mut by_para);
+        let repeats = n
+            .path(&["p:cMediaNode", "p:cTn"])
+            .and_then(|c| c.attr("repeatCount"));
+        if repeats == Some("indefinite") {
+            add_targets(n, &mut out.looped);
         }
         return;
     }
-    if n.name == "p:cTn" {
-        let class = n.attr("presetClass");
-        let node_type = n.attr("nodeType");
-        if let (Some(class), Some(nt)) = (class, node_type) {
-            if matches!(nt, "clickEffect" | "withEffect" | "afterEffect") {
-                match class {
-                    "entr" => {
-                        let mut spids = Vec::new();
-                        let mut by_para = false;
-                        collect_targets(n, &mut spids, &mut by_para);
-                        let id = n.attr_f("presetID").unwrap_or(10.0) as u32;
-                        let sub = n.attr_f("presetSubtype").unwrap_or(0.0) as u32;
-                        let (ty, dir) = match id {
-                            1 => ("pop", None),
-                            2 => ("fly", Some(fly_dir(sub))),
-                            22 => ("wipe", Some(fly_dir(sub))),
-                            53 | 16 | 17 => ("zoom", None),
-                            26 | 35 | 42 => ("pop", None),
-                            _ => ("fade", None),
-                        };
-                        let dur = effect_duration(n).unwrap_or(500);
-                        let delay = own_delay(n);
-                        *order += 1;
-                        for sp in spids {
-                            let mut a = json!({
-                                "type": ty,
-                                "durationMs": if id == 1 { 10 } else { dur },
-                                "delayMs": delay,
-                                "order": *order,
-                                "trigger": if nt == "clickEffect" { "click" } else { "auto" },
-                            });
-                            if let Some(d) = dir {
-                                a["direction"] = json!(d);
-                            }
-                            if by_para {
-                                a["byParagraph"] = json!(true);
-                            }
-                            out.builds.push(Build { spid: sp, anim: a });
-                        }
-                        let _ = click_group;
-                        return;
-                    }
-                    "exit" => {
-                        out.dropped.push("exit");
-                        return;
-                    }
-                    "emph" => {
-                        out.dropped.push("emphasis");
-                        return;
-                    }
-                    "path" => {
-                        out.dropped.push("motion path");
-                        return;
-                    }
-                    "mediacall" => {
-                        let mut by_para = false;
-                        let list = if nt == "clickEffect" { &mut out.on_click } else { &mut out.autoplay };
-                        collect_targets(n, list, &mut by_para);
-                        return;
-                    }
-                    _ => {}
-                }
-            }
+    let trigger = match n.attr("nodeType") {
+        Some("clickEffect") => Some("click"),
+        Some("withEffect" | "afterEffect") => Some("auto"),
+        _ => None,
+    };
+    if let Some(trigger) = trigger.filter(|_| n.name == "p:cTn") {
+        match n.attr("presetClass") {
+            Some("entr") => return entrance(n, trigger, order, out),
+            Some("exit") => return out.dropped.push("exit"),
+            Some("emph") => return out.dropped.push("emphasis"),
+            Some("path") => return out.dropped.push("motion path"),
+            Some("mediacall") if trigger == "click" => return add_targets(n, &mut out.on_click),
+            Some("mediacall") => return add_targets(n, &mut out.autoplay),
+            _ => {}
         }
     }
     for c in &n.children {
-        walk(c, order, out, click_group);
+        walk(c, order, out);
     }
 }
 
-fn collect_targets(n: &XmlNode, spids: &mut Vec<String>, by_para: &mut bool) {
-    if n.name == "p:spTgt" {
-        if let Some(id) = n.attr("spid") {
-            if !spids.iter().any(|s| s == id) {
-                spids.push(id.to_string());
-            }
-        }
-        if n.child("p:txEl").is_some() {
-            *by_para = true;
-        }
+/// An entrance, for every shape it brings in.
+fn entrance(n: &XmlNode, trigger: &str, order: &mut u32, out: &mut Timing) {
+    let id = n.attr_f("presetID").unwrap_or(10.0) as u32;
+    let sub = n.attr_f("presetSubtype").unwrap_or(0.0) as u32;
+    let (ty, dir) = match id {
+        2 => ("fly", Some(fly_dir(sub))),
+        22 => ("wipe", Some(fly_dir(sub))),
+        16 | 17 | 53 => ("zoom", None),
+        1 | 26 | 35 | 42 => ("pop", None),
+        _ => ("fade", None),
+    };
+    // "Appear" takes no time at all.
+    let duration = if id == 1 {
+        10
+    } else {
+        effect_duration(n).unwrap_or(500)
+    };
+    *order += 1;
+    let mut anim = json!({
+        "type": ty,
+        "durationMs": duration,
+        "delayMs": own_delay(n),
+        "order": *order,
+        "trigger": trigger,
+    });
+    if let Some(d) = dir {
+        anim["direction"] = json!(d);
     }
-    for c in &n.children {
-        collect_targets(c, spids, by_para);
+    if targets(n).iter().any(|t| t.child("p:txEl").is_some()) {
+        anim["byParagraph"] = json!(true);
+    }
+    let mut spids = Vec::new();
+    add_targets(n, &mut spids);
+    out.builds.extend(spids.into_iter().map(|spid| Build {
+        spid,
+        anim: anim.clone(),
+    }));
+}
+
+fn targets(n: &XmlNode) -> Vec<&XmlNode> {
+    let mut found = Vec::new();
+    n.find_all("p:spTgt", &mut found);
+    found
+}
+
+/// Adds the id of each shape `n` acts on, once each.
+fn add_targets(n: &XmlNode, spids: &mut Vec<String>) {
+    for id in targets(n).iter().filter_map(|t| t.attr("spid")) {
+        if !spids.iter().any(|s| s == id) {
+            spids.push(id.to_string());
+        }
     }
 }
 
@@ -221,17 +213,9 @@ fn own_delay(n: &XmlNode) -> u32 {
 }
 
 pub(crate) fn timing(slide: &XmlNode) -> Timing {
-    let mut out = Timing {
-        builds: Vec::new(),
-        dropped: Vec::new(),
-        autoplay: Vec::new(),
-        on_click: Vec::new(),
-        looped: Vec::new(),
-    };
+    let mut out = Timing::default();
     if let Some(t) = slide.child("p:timing") {
-        let mut order = 0;
-        let mut g = false;
-        walk(t, &mut order, &mut out, &mut g);
+        walk(t, &mut 0, &mut out);
     }
     out
 }

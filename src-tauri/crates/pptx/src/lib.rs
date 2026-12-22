@@ -31,15 +31,18 @@
 //! Converts a PowerPoint deck into Hark's version 3 presentation JSON.
 //!
 //! Nothing here keeps the .pptx. Pictures and video go to the media folder under
-//! their content hash, embedded fonts are subset into the fonts folder, and the
-//! returned JSON only names those files.
+//! their content hash, and the returned JSON only names those files. The fonts a
+//! deck embeds are handed out whole by [`embedded_fonts`], for the app to install.
 
 mod anim;
+mod chart;
 mod color;
 mod ctx;
+pub mod emf;
 mod fill;
+mod finish;
 mod fonts;
-pub use fonts::EmbeddedFace;
+mod geometry;
 mod media;
 mod pic;
 mod pkg;
@@ -52,11 +55,14 @@ mod text;
 mod theme;
 mod xform;
 mod xml;
-pub mod chart;
-pub mod emf;
-pub mod geometry;
+
+#[cfg(test)]
+mod parity;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeSet, HashMap};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -65,8 +71,12 @@ use rayon::prelude::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::ctx::{base36_id, DeckCx, IdGen, Issue, Obj};
+pub use crate::fonts::EmbeddedFace;
+
+use crate::ctx::{base36_id, DeckCx, IdGen};
+use crate::finish::Finisher;
 use crate::pkg::{Package, Rels, MAX_SLIDES};
+use crate::slide::SlideOut;
 use crate::table::TableStyles;
 use crate::xml::XmlNode;
 
@@ -92,47 +102,198 @@ pub enum ConvertError {
 pub struct ConvertOptions<'a> {
     pub source_name: &'a str,
     pub media_dir: &'a Path,
-    /// Where per-deck font subsets go. `None` writes none: the app installs the
-    /// embedded faces itself, shared between decks.
-    pub fonts_dir: Option<&'a Path>,
     /// Folder name put in front of each media file in the deck, e.g. `deck-media`.
     pub media_prefix: &'a str,
 }
 
-/// Eight base36 characters that differ on every conversion, even of the same
-/// file, so ids from one import never repeat in another.
-fn id_prefix(source_hash: &str) -> String {
-    static CALLS: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut h = Sha256::new();
-    h.update(source_hash.as_bytes());
-    h.update(nanos.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    h.update(CALLS.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    let d = h.finalize();
-    base36_id(u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]))
+/// The part that lists the slides, the slide size and the embedded fonts.
+struct MainPart {
+    xml: XmlNode,
+    rels: Rels,
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+impl MainPart {
+    fn open(pkg: &Package) -> Option<MainPart> {
+        let root = Rels::load(pkg, "");
+        let path = root
+            .first_of("/officeDocument")
+            .map_or("ppt/presentation.xml", |p| p);
+        Some(MainPart {
+            xml: pkg.read_xml(path)?,
+            rels: Rels::load(pkg, path),
+        })
+    }
 }
 
-fn slide_list(pres: &XmlNode, rels: &Rels) -> Vec<(String, u32)> {
-    let Some(list) = pres.child("p:sldIdLst") else {
+/// The whole faces a file embeds, for the app to install. Empty when there are none
+/// or the file can't be read.
+pub fn embedded_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
+    let Ok(pkg) = Package::open(bytes) else {
         return Vec::new();
     };
-    list.children_named("p:sldId")
-        .filter_map(|s| {
-            let path = rels.path(s.attr("r:id")?)?.to_string();
-            Some((path, s.attr_f("id").unwrap_or(0.0) as u32))
+    MainPart::open(&pkg).map_or_else(Vec::new, |main| {
+        fonts::embedded_faces(&pkg, &main.xml, &main.rels)
+    })
+}
+
+/// Converts the bytes of a .pptx into a deck.
+///
+/// # Errors
+/// Returns an error when the bytes aren't a PowerPoint deck, are too large, or the media folder can't be written.
+pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertError> {
+    let started = Instant::now();
+    let source_hash = media::hash16(bytes);
+    let pkg = Package::open(bytes)?;
+    let main = MainPart::open(&pkg)
+        .filter(|m| m.xml.name == "p:presentation")
+        .ok_or(ConvertError::NotPowerPoint)?;
+    let list = slide_list(&main)?;
+    let deck = deck_cx(&pkg, &main, &list, &source_hash);
+    let results = read_slides(&deck, &list);
+    let convert_ms = started.elapsed().as_millis() as u64;
+
+    let media_started = Instant::now();
+    let media = media::process(&pkg, deck.media.take(), opts.media_dir, opts.media_prefix)
+        .map_err(ConvertError::Storage)?;
+    let used: BTreeSet<_> = results
+        .iter()
+        .flatten()
+        .flat_map(|s| s.fonts.iter().cloned())
+        .collect();
+    // A font that trips the parser costs the deck its font report, not the import.
+    let fonts = catch_unwind(AssertUnwindSafe(|| {
+        fonts::look_up(&pkg, &main.xml, &main.rels, &used)
+    }))
+    .unwrap_or_default();
+    let media_ms = media_started.elapsed().as_millis() as u64;
+
+    let mut finisher = Finisher {
+        id_prefix: &deck.id_prefix,
+        stored: &media.files,
+        generics: fonts::embedded_generics(&main.xml),
+        sections: sections(&main.xml),
+        missing_fonts: fonts.missing,
+    };
+    let mut slides = Vec::new();
+    let mut report_slides = Vec::new();
+    for (i, (result, listed)) in results.into_iter().zip(&list).enumerate() {
+        let (slide, issues) = finisher.slide(i, listed.id, result);
+        slides.push(slide);
+        report_slides.push(json!({"index": i, "status": "ok", "issues": issues}));
+    }
+
+    let now = now_ms();
+    let mut out = json!({
+        "id": IdGen::new(&deck.id_prefix, 0).next(),
+        "title": deck_title(&pkg, opts.source_name),
+        "size": {"w": deck.w as u32, "h": deck.h as u32},
+        "master": {
+            "background": {"type": "solid", "color": "#ffffff"},
+            "elements": [],
+            "textDefaults": {},
+            "shapeDefaults": {},
+        },
+        "slides": slides,
+        "createdAt": now,
+        "updatedAt": now,
+        "version": PRESENTATION_VERSION,
+    });
+    let deck_bytes = serde_json::to_vec(&out).map_or(0, |b| b.len());
+    out["report"] = json!({
+        "source": opts.source_name,
+        "sourceHash": source_hash,
+        "converter": CONVERTER,
+        "ms": {"convert": convert_ms, "media": media_ms, "measure": 0, "readable": 0},
+        "bytes": {"source": bytes.len(), "deck": deck_bytes as u64 + media.bytes},
+        "slides": report_slides,
+        "fonts": fonts.report,
+    });
+    finish::prune(&mut out);
+    Ok(out)
+}
+
+/// A slide as the main part lists it.
+struct Listed {
+    path: String,
+    id: u32,
+}
+
+fn slide_list(main: &MainPart) -> Result<Vec<Listed>, ConvertError> {
+    let listed = |s: &XmlNode| {
+        Some(Listed {
+            path: main.rels.path(s.attr("r:id")?)?.to_string(),
+            id: s.attr_f("id").unwrap_or(0.0) as u32,
+        })
+    };
+    let list: Vec<Listed> = main
+        .xml
+        .child("p:sldIdLst")
+        .into_iter()
+        .flat_map(|l| l.children_named("p:sldId"))
+        .filter_map(listed)
+        .collect();
+    match list.len() {
+        0 => Err(ConvertError::NoSlides),
+        n if n > MAX_SLIDES => Err(ConvertError::TooLarge),
+        _ => Ok(list),
+    }
+}
+
+/// What every slide shares.
+fn deck_cx<'a>(
+    pkg: &'a Package,
+    main: &MainPart,
+    list: &[Listed],
+    source_hash: &str,
+) -> DeckCx<'a> {
+    let (cx, cy) = slide_size(&main.xml);
+    // Keep the slide's own shape, fitted inside 1920 by 1080. A 4:3 deck is
+    // 1440 by 1080, and screens add bars around it like PowerPoint does.
+    let k = if cx / cy <= 16.0 / 9.0 {
+        1080.0 / cy
+    } else {
+        1920.0 / cx
+    };
+    let table_part = main
+        .rels
+        .first_of("/tableStyles")
+        .and_then(|p| pkg.read_xml(p));
+    DeckCx {
+        pkg,
+        media: media::MediaTable::default(),
+        k,
+        w: (cx * k).round().max(1.0),
+        h: (cy * k).round().max(1.0),
+        default_text: main.xml.child("p:defaultTextStyle").cloned(),
+        tables: TableStyles::with_part(table_part.as_ref()),
+        slide_paths: list.iter().map(|s| s.path.clone()).collect(),
+        id_prefix: id_prefix(source_hash),
+    }
+}
+
+/// The slide's width and height in EMU. PowerPoint's own 16:9 when the file doesn't say.
+fn slide_size(pres: &XmlNode) -> (f64, f64) {
+    let (w, h) = (12_192_000.0, 6_858_000.0);
+    pres.child("p:sldSz")
+        .map(|s| (s.attr_f("cx").unwrap_or(w), s.attr_f("cy").unwrap_or(h)))
+        .filter(|(cx, cy)| *cx > 0.0 && *cy > 0.0)
+        .unwrap_or((w, h))
+}
+
+/// Reads every slide, several at once. One that trips the reader fails alone.
+fn read_slides(deck: &DeckCx, list: &[Listed]) -> Vec<Result<SlideOut, String>> {
+    list.par_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            catch_unwind(AssertUnwindSafe(|| {
+                slide::convert_slide(deck, i, &s.path, s.id)
+            }))
+            .unwrap_or_else(|_| Err("This slide couldn't be read.".to_string()))
         })
         .collect()
 }
 
+/// The name of the section each slide is in, by the slide's id.
 fn sections(pres: &XmlNode) -> HashMap<u32, String> {
     let mut out = HashMap::new();
     let Some(list) = pres.descendant("p14:sectionLst") else {
@@ -163,334 +324,26 @@ fn deck_title(pkg: &Package, source_name: &str) -> String {
         .unwrap_or_else(|| stem(source_name))
 }
 
-fn blank_slide(index: usize, id_prefix: &str) -> Obj {
-    let mut s = Obj::new();
-    s.insert(
-        "id".into(),
-        Value::from(IdGen::new(id_prefix, index as u64 + 1).next()),
-    );
-    s.insert(
-        "background".into(),
-        json!({"type": "solid", "color": "#ffffff"}),
-    );
-    s.insert("elements".into(), json!([]));
-    s
+/// Eight base36 characters that differ on every conversion, even of the same
+/// file, so ids from one import never repeat in another.
+fn id_prefix(source_hash: &str) -> String {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut h = Sha256::new();
+    h.update(source_hash.as_bytes());
+    h.update(nanos.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    h.update(CALLS.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+    let d = h.finalize();
+    base36_id(u64::from_le_bytes([
+        d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+    ]))
 }
 
-fn resolve(
-    v: &mut Value,
-    map: &media::Stored,
-    lost: &mut Vec<String>,
-) {
-    match v {
-        Value::Array(a) => {
-            a.retain_mut(|e| {
-                if let Value::Object(o) = e {
-                    if let Some(Value::String(s)) = o.get("src").or_else(|| o.get("path")) {
-                        if s.starts_with(media::PLACEHOLDER) {
-                            if let Some(Err(_)) = map.get(s) {
-                                if let Some(id) = o.get("id").and_then(Value::as_str) {
-                                    lost.push(id.to_string());
-                                }
-                                return false;
-                            }
-                        }
-                    }
-                }
-                true
-            });
-            for e in a {
-                resolve(e, map, lost);
-            }
-        }
-        Value::Object(o) => {
-            let natural = match o.get("src") {
-                Some(Value::String(s)) if s.starts_with(media::PLACEHOLDER) => map
-                    .get(s)
-                    .and_then(|r| r.as_ref().ok())
-                    .and_then(|r| r.natural),
-                _ => None,
-            };
-            if let Some((w, h)) = natural {
-                if o.get("type").and_then(Value::as_str) == Some("image") {
-                    o.insert("natural".into(), json!({"w": w, "h": h}));
-                }
-            }
-            for (_, c) in o.iter_mut() {
-                match c {
-                    Value::String(s) if s.starts_with(media::PLACEHOLDER) => {
-                        *c = match map.get(s.as_str()) {
-                            Some(Ok(r)) => Value::from(r.rel.clone()),
-                            _ => Value::Null,
-                        };
-                    }
-                    _ => resolve(c, map, lost),
-                }
-            }
-            if o.get("imageFill")
-                .is_some_and(|v| v.get("src").is_some_and(Value::is_null))
-            {
-                o.remove("imageFill");
-            }
-            if o.get("type").and_then(Value::as_str) == Some("image")
-                && o.get("image")
-                    .is_some_and(|v| v.get("src").is_some_and(Value::is_null))
-            {
-                o.insert("type".into(), Value::from("none"));
-                o.remove("image");
-            }
-        }
-        _ => {}
-    }
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
-
-/// Keeps deck.json sparse: drops null object values (nulls inside arrays mark
-/// covered table cells and stay), and defaults the readers assume. Run-level
-/// `false` stays, since a run's `underline: false` overrides its box. A box's
-/// `letterSpacing: 0` stays too: the frontend scales it as a number.
-fn prune(v: &mut Value) {
-    match v {
-        Value::Object(o) => {
-            let body = o.contains_key("paragraphs");
-            o.retain(|k, v| match v {
-                Value::Null => false,
-                Value::Bool(false) => !(matches!(k.as_str(), "flipX" | "flipY" | "locked" | "hidden")
-                    || (body && matches!(k.as_str(), "italic" | "underline" | "strike"))),
-                _ => true,
-            });
-            o.values_mut().for_each(prune);
-        }
-        Value::Array(a) => a.iter_mut().for_each(prune),
-        _ => {}
-    }
-}
-
-fn issue_json(i: &Issue) -> Value {
-    let mut v = json!({"code": i.code, "detail": i.detail});
-    if let Some(e) = &i.element {
-        v["elementId"] = Value::from(e.clone());
-    }
-    v
-}
-
-/// The whole faces a file embeds, for the app to install. Empty when there are none
-/// or the file can't be read.
-pub fn embedded_fonts(bytes: &[u8]) -> Vec<fonts::EmbeddedFace> {
-    let Ok(pkg) = Package::open(bytes) else {
-        return Vec::new();
-    };
-    let root_rels = Rels::load(&pkg, "");
-    let pres_path = root_rels
-        .first_of("/officeDocument")
-        .map_or("ppt/presentation.xml", |p| p)
-        .to_string();
-    let Some(pres) = pkg.read_xml(&pres_path) else {
-        return Vec::new();
-    };
-    let rels = Rels::load(&pkg, &pres_path);
-    fonts::embedded_faces(&pkg, &pres, &rels)
-}
-
-/// Converts the bytes of a .pptx into a deck.
-///
-/// # Errors
-/// Returns an error when the bytes aren't a PowerPoint deck, are too large, or the media folder can't be written.
-pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertError> {
-    let started = Instant::now();
-    let source_hash = {
-        let d = Sha256::digest(bytes);
-        d.iter().take(8).fold(String::new(), |mut s, b| {
-            s.push_str(&format!("{b:02x}"));
-            s
-        })
-    };
-    let pkg = Package::open(bytes)?;
-    let root_rels = Rels::load(&pkg, "");
-    let pres_path = root_rels
-        .first_of("/officeDocument")
-        .map_or("ppt/presentation.xml", |p| p)
-        .to_string();
-    let pres = pkg
-        .read_xml(&pres_path)
-        .ok_or(ConvertError::NotPowerPoint)?;
-    if pres.name != "p:presentation" {
-        return Err(ConvertError::NotPowerPoint);
-    }
-    let pres_rels = Rels::load(&pkg, &pres_path);
-    let list = slide_list(&pres, &pres_rels);
-    if list.is_empty() {
-        return Err(ConvertError::NoSlides);
-    }
-    if list.len() > MAX_SLIDES {
-        return Err(ConvertError::TooLarge);
-    }
-
-    let (cx, cy) = pres
-        .child("p:sldSz")
-        .map(|s| {
-            (
-                s.attr_f("cx").unwrap_or(12_192_000.0),
-                s.attr_f("cy").unwrap_or(6_858_000.0),
-            )
-        })
-        .filter(|(a, b)| *a > 0.0 && *b > 0.0)
-        .unwrap_or((12_192_000.0, 6_858_000.0));
-    // Keep the slide's own shape, fitted inside 1920 by 1080. A 4:3 deck is
-    // 1440 by 1080, and screens add bars around it like PowerPoint does.
-    let k = if cx / cy <= 16.0 / 9.0 {
-        1080.0 / cy
-    } else {
-        1920.0 / cx
-    };
-    let (w, h) = ((cx * k).round().max(1.0), (cy * k).round().max(1.0));
-
-    let table_part = pres_rels
-        .first_of("/tableStyles")
-        .and_then(|p| pkg.read_xml(p));
-    let deck = DeckCx {
-        pkg: &pkg,
-        media: media::MediaTable::default(),
-        k,
-        w,
-        h,
-        default_text: pres.child("p:defaultTextStyle").cloned(),
-        tables: TableStyles::with_part(table_part.as_ref()),
-        slide_paths: list.iter().map(|(p, _)| p.clone()).collect(),
-        id_prefix: id_prefix(&source_hash),
-    };
-
-    let results: Vec<Result<slide::SlideOut, String>> = list
-        .par_iter()
-        .enumerate()
-        .map(|(i, (path, id))| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                slide::convert_slide(&deck, i, path, *id)
-            }))
-            .unwrap_or_else(|_| Err("This slide couldn't be read.".to_string()))
-        })
-        .collect();
-    let convert_ms = started.elapsed().as_millis() as u64;
-
-    let media_started = Instant::now();
-    std::fs::create_dir_all(opts.media_dir).map_err(|e| ConvertError::Storage(e.to_string()))?;
-    if let Some(dir) = opts.fonts_dir {
-        std::fs::create_dir_all(dir).map_err(|e| ConvertError::Storage(e.to_string()))?;
-    }
-    let reqs = deck.media.take();
-    let (resolved, stats) = media::process(&pkg, reqs, opts.media_dir, opts.media_prefix);
-    if let Some(e) = stats.storage.clone() {
-        return Err(ConvertError::Storage(e));
-    }
-
-    let mut used: HashMap<String, BTreeSet<char>> = HashMap::new();
-    let mut per_slide_fonts: Vec<BTreeSet<String>> = Vec::new();
-    // One entry per slide, failed ones too, so it lines up with the slide index.
-    for r in &results {
-        let mut fams = BTreeSet::new();
-        let fonts = r.as_ref().map(|r| &r.fonts);
-        for (k2, chars) in fonts.into_iter().flatten() {
-            used.entry(k2.clone())
-                .or_default()
-                .extend(chars.iter().copied());
-            if let Some((f, _)) = k2.split_once('|') {
-                fams.insert(f.to_string());
-            }
-        }
-        per_slide_fonts.push(fams);
-    }
-    // A font that trips the parser costs the deck its embedded fonts, not the import.
-    let font_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        fonts::process(&pkg, &pres, &pres_rels, &used, opts.fonts_dir)
-    }))
-    .unwrap_or_default();
-    let generics = fonts::embedded_generics(&pres);
-    let media_ms = media_started.elapsed().as_millis() as u64;
-
-    let sect = sections(&pres);
-    let mut slides = Vec::new();
-    let mut report_slides = Vec::new();
-    let mut missing_done: BTreeSet<&str> = BTreeSet::new();
-    for (i, r) in results.into_iter().enumerate() {
-        let sld = list[i].1;
-        let (mut s, mut issues) = match r {
-            Ok(o) => (o.slide, o.issues),
-            Err(e) => (
-                blank_slide(i, &deck.id_prefix),
-                vec![Issue {
-                    code: "slide-failed".into(),
-                    element: None,
-                    detail: format!("{e} It was kept as a blank slide."),
-                }],
-            ),
-        };
-        if let Some(fams) = per_slide_fonts.get(i) {
-            for m in &font_out.missing {
-                if fams.contains(m) && missing_done.insert(m.as_str()) {
-                    issues.push(Issue {
-                        code: "font-missing".into(),
-                        element: None,
-                        detail: format!("{m} isn't embedded in the file."),
-                    });
-                }
-            }
-        }
-        if let Some(name) = sect.get(&sld) {
-            s.insert("section".into(), Value::from(name.clone()));
-        }
-        let mut v = Value::Object(s);
-        let mut lost = Vec::new();
-        resolve(&mut v, &resolved, &mut lost);
-        fonts::add_generics(&mut v, &generics);
-        for id in lost {
-            issues.push(Issue {
-                code: "image-missing".into(),
-                element: Some(id),
-                detail: "A picture couldn't be read from the deck, so it was left out.".into(),
-            });
-        }
-        slides.push(v);
-        report_slides.push(json!({
-            "index": i,
-            "status": "ok",
-            "issues": issues.iter().map(issue_json).collect::<Vec<_>>(),
-        }));
-    }
-
-    let now = now_ms();
-    let id = IdGen::new(&deck.id_prefix, 0).next();
-    let mut out = json!({
-        "id": id,
-        "title": deck_title(&pkg, opts.source_name),
-        "size": {"w": w as u32, "h": h as u32},
-        "master": {
-            "background": {"type": "solid", "color": "#ffffff"},
-            "elements": [],
-            "textDefaults": {},
-            "shapeDefaults": {},
-        },
-        "slides": slides,
-        "createdAt": now,
-        "updatedAt": now,
-        "version": PRESENTATION_VERSION,
-    });
-    if opts.fonts_dir.is_some() {
-        out["fonts"] = Value::from(font_out.refs);
-    }
-    let deck_bytes = serde_json::to_vec(&out).map_or(0, |b| b.len());
-    out["report"] = json!({
-        "source": opts.source_name,
-        "sourceHash": source_hash,
-        "converter": CONVERTER,
-        "ms": {"convert": convert_ms, "media": media_ms, "measure": 0, "readable": 0},
-        "bytes": {"source": bytes.len(), "deck": deck_bytes as u64 + stats.output_bytes},
-        "slides": report_slides,
-        "fonts": font_out.report,
-    });
-    prune(&mut out);
-    Ok(out)
-}
-
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod parity;

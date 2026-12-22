@@ -264,11 +264,6 @@ fn presets() -> &'static HashMap<String, Shape> {
     })
 }
 
-/// Names of every preset the table knows.
-pub fn preset_names() -> Vec<&'static str> {
-    presets().keys().map(String::as_str).collect()
-}
-
 fn angle(v: f64) -> f64 {
     (v / 60_000.0).to_radians()
 }
@@ -644,7 +639,6 @@ pub fn preset_text_rect(
 }
 
 /// The box an `a:custGeom`'s words go in, from its `a:rect`.
-#[allow(private_interfaces)]
 pub fn cust_geom_text_rect(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
     text_rect(&compile(cust_geom), &HashMap::new(), w, h, 6350.0)
 }
@@ -659,7 +653,6 @@ pub fn preset_path(name: &str, adjust: &HashMap<String, f64>, w: f64, h: f64) ->
 
 /// The parts of an `a:custGeom` element in a w by h box. Path coordinates
 /// without their own `w` and `h` are taken to be EMU, 6,350 to a design px.
-#[allow(private_interfaces)]
 pub fn cust_geom_paths(cust_geom: &XmlNode, w: f64, h: f64) -> Option<Vec<PathPart>> {
     let shape = compile(cust_geom);
     let parts = evaluate(&shape, &HashMap::new(), w, h, 6350.0).0;
@@ -672,12 +665,10 @@ pub fn cust_geom_paths(cust_geom: &XmlNode, w: f64, h: f64) -> Option<Vec<PathPa
 
 /// The smallest box holding everything an `a:custGeom` draws in a w by h
 /// box, as [left, top, right, bottom].
-#[allow(private_interfaces)]
 pub fn cust_geom_bounds(cust_geom: &XmlNode, w: f64, h: f64) -> Option<[f64; 4]> {
     evaluate(&compile(cust_geom), &HashMap::new(), w, h, 6350.0).1
 }
 
-#[allow(private_interfaces)]
 pub fn cust_geom_path(cust_geom: &XmlNode, w: f64, h: f64) -> Option<String> {
     Some(join(&cust_geom_paths(cust_geom, w, h)?))
 }
@@ -696,6 +687,11 @@ mod tests {
 
     fn none() -> HashMap<String, f64> {
         HashMap::new()
+    }
+
+    /// Names of every preset the table knows.
+    fn preset_names() -> Vec<&'static str> {
+        presets().keys().map(String::as_str).collect()
     }
 
     fn adj(pairs: &[(&str, f64)]) -> HashMap<String, f64> {

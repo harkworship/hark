@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::color::color_child;
-use crate::ctx::{n1, num, put, Obj, Walker};
+use crate::ctx::{n1, num, put, Obj, UsedFont, Walker};
 use crate::style::{Bu, Lvl, Spc, StyleEnv};
 use crate::xml::XmlNode;
 
@@ -366,18 +366,15 @@ fn weight(bold: bool) -> i32 {
     }
 }
 
-/// Notes which letters of a font the slide uses, so only those are kept.
-fn note_letters(w: &mut Walker, look: &Look, text: &str) {
-    if text.is_empty() || text == "\n" {
-        return;
+/// Notes the font some words are set in, for the report.
+fn note_font(w: &mut Walker, look: &Look, text: &str) {
+    if !text.is_empty() && text != "\n" {
+        w.fonts.insert(UsedFont {
+            family: look.font.clone(),
+            bold: look.bold,
+            italic: look.italic,
+        });
     }
-    let key = format!(
-        "{}|{}|{}",
-        look.font,
-        if look.bold { "b" } else { "r" },
-        if look.italic { "i" } else { "n" }
-    );
-    w.fonts.entry(key).or_default().extend(text.chars());
 }
 
 /// The runs of a paragraph, or one empty run that keeps an empty line's height.
@@ -395,7 +392,7 @@ fn runs_json(w: &mut Walker, scale: &Scale, p: &ParaR, of_box: &Look) -> Value {
         .iter()
         .map(|r| {
             let look = scale.look(&r.lvl);
-            note_letters(w, &look, &r.text);
+            note_font(w, &look, &r.text);
             run_json(r, &look, of_box)
         })
         .collect()

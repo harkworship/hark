@@ -12,6 +12,14 @@ use crate::xml::XmlNode;
 
 pub(crate) type Obj = Map<String, Value>;
 
+/// A font face some words on a slide are set in.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct UsedFont {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+}
+
 pub(crate) struct Issue {
     pub code: String,
     pub element: Option<String>,
@@ -88,7 +96,7 @@ pub(crate) struct Walker<'a> {
     pub inherit: Inherit<'a>,
     pub ids: IdGen,
     pub issues: Vec<Issue>,
-    pub fonts: HashMap<String, BTreeSet<char>>,
+    pub fonts: BTreeSet<UsedFont>,
     pub slide_no: usize,
     /// Shape id in the file to the element ids it became, for animations.
     pub spids: HashMap<String, Vec<String>>,
@@ -112,7 +120,7 @@ impl<'a> Walker<'a> {
             inherit: Inherit::default(),
             ids: IdGen::new(&deck.id_prefix, unit),
             issues: Vec::new(),
-            fonts: HashMap::new(),
+            fonts: BTreeSet::new(),
             slide_no,
             spids: HashMap::new(),
             elements: 0,

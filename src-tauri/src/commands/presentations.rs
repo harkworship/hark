@@ -78,7 +78,6 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
     let opts = hark_pptx::ConvertOptions {
         source_name: name,
         media_dir: &hark_decks::media_dir(root),
-        fonts_dir: None,
         media_prefix: hark_decks::MEDIA_FOLDER,
     };
     let mut deck = hark_pptx::convert(bytes, &opts).map_err(|e| format!("{name}: {e}"))?;

@@ -107,13 +107,6 @@ pub(crate) struct Resolved {
     pub natural: Option<(u32, u32)>,
 }
 
-#[derive(Default)]
-pub(crate) struct MediaStats {
-    pub output_bytes: u64,
-    /// The first write that failed (disk full, read-only folder, a locked file).
-    pub storage: Option<String>,
-}
-
 static TMP: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn hash16(bytes: &[u8]) -> String {
@@ -175,47 +168,57 @@ pub(crate) fn ext_of(path: &str) -> String {
 /// Where each request ended up, or why it didn't.
 pub(crate) type Stored = HashMap<String, Result<Resolved, String>>;
 
-/// Gets every requested file ready and writes it to `media_dir`.
+pub(crate) struct Media {
+    pub files: Stored,
+    /// The size of all the files together, each counted once.
+    pub bytes: u64,
+}
+
+/// Gets every requested file ready and writes it to `media_dir`. A file that can't be
+/// read is noted and left out.
+///
+/// # Errors
+/// When a file can't be written: the disk is full, or the folder is read-only.
 pub(crate) fn process(
     pkg: &Package,
     reqs: HashMap<String, Req>,
     media_dir: &Path,
     prefix: &str,
-) -> (Stored, MediaStats) {
-    let store = |req: &Req| -> Result<(Resolved, u64), Fail> {
-        let ready = prepare(pkg, req).map_err(Fail::Bad)?;
-        let name = write_hashed(media_dir, &ready.bytes, &ready.ext).map_err(Fail::Storage)?;
+) -> Result<Media, String> {
+    std::fs::create_dir_all(media_dir).map_err(|e| e.to_string())?;
+    // The outer error stops the import. The inner one only loses that one file.
+    let store = |req: &Req| -> Result<Result<(Resolved, u64), String>, String> {
+        let ready = match prepare(pkg, req) {
+            Ok(ready) => ready,
+            Err(why) => return Ok(Err(why)),
+        };
+        let name = write_hashed(media_dir, &ready.bytes, &ready.ext)?;
         let file = Resolved {
             rel: format!("{prefix}/{name}"),
             natural: ready.natural,
         };
-        Ok((file, ready.bytes.len() as u64))
+        Ok(Ok((file, ready.bytes.len() as u64)))
     };
     let results: Vec<_> = reqs
         .into_par_iter()
         .map(|(key, req)| (key, store(&req)))
         .collect();
 
-    let mut stored = HashMap::new();
-    let mut stats = MediaStats::default();
+    let mut media = Media {
+        files: HashMap::new(),
+        bytes: 0,
+    };
     let mut counted = HashSet::new();
-    for (key, res) in results {
-        let res = match res {
-            Ok((file, size)) => {
-                if counted.insert(file.rel.clone()) {
-                    stats.output_bytes += size;
-                }
-                Ok(file)
+    for (key, result) in results {
+        let file = result?.map(|(file, size)| {
+            if counted.insert(file.rel.clone()) {
+                media.bytes += size;
             }
-            Err(Fail::Bad(e)) => Err(e),
-            Err(Fail::Storage(e)) => {
-                stats.storage.get_or_insert_with(|| e.clone());
-                Err(e)
-            }
-        };
-        stored.insert(key, res);
+            file
+        });
+        media.files.insert(key, file);
     }
-    (stored, stats)
+    Ok(media)
 }
 
 /// One file as it will be stored.
@@ -231,13 +234,6 @@ fn prepare(pkg: &Package, req: &Req) -> Result<Prepared, String> {
     // A decoder bug on one odd picture loses that picture, not the deck.
     catch_unwind(AssertUnwindSafe(|| prepare_image(&bytes, &req.path, req)))
         .unwrap_or_else(|_| Err("couldn't be decoded".to_string()))
-}
-
-/// Why a picture or sound didn't make it. A bad or missing part only loses
-/// that one item; a failed write means the import itself failed.
-enum Fail {
-    Bad(String),
-    Storage(String),
 }
 
 struct Prepared {

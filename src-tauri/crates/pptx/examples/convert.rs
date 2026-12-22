@@ -55,7 +55,6 @@ fn main() {
                 &ConvertOptions {
                     source_name: &name,
                     media_dir: &media,
-                    fonts_dir: None,
                     media_prefix: "deck-media",
                 },
             )

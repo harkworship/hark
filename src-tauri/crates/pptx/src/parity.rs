@@ -16,7 +16,6 @@ fn conv(bytes: &[u8]) -> Result<Value, ConvertError> {
         &ConvertOptions {
             source_name: "talk.pptx",
             media_dir: &dir.join("media"),
-            fonts_dir: Some(&dir.join("fonts")),
             media_prefix: "media",
         },
     )

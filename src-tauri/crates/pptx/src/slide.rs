@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::anim;
 use crate::color::ColorCx;
-use crate::ctx::{put, DeckCx, Inherit, Issue, Obj, Walker};
+use crate::ctx::{put, DeckCx, Inherit, Issue, Obj, UsedFont, Walker};
 use crate::media::hex16;
 use crate::pkg::{Package, Rels};
 use crate::shape::{ph_node, Cx};
@@ -26,7 +26,7 @@ mod tree;
 pub(crate) struct SlideOut {
     pub slide: Obj,
     pub issues: Vec<Issue>,
-    pub fonts: HashMap<String, BTreeSet<char>>,
+    pub fonts: BTreeSet<UsedFont>,
 }
 
 /// A part of the file and what it links to. Empty when the file doesn't have it.

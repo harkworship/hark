@@ -137,13 +137,11 @@ pub(crate) fn deck_with(
 fn run(bytes: &[u8]) -> Result<Value, ConvertError> {
     let dir = std::env::temp_dir().join(format!("hark-pptx-test-{}", crate::media::hash16(bytes)));
     let media = dir.join("media");
-    let fonts = dir.join("fonts");
     convert(
         bytes,
         &ConvertOptions {
             source_name: "talk.pptx",
             media_dir: &media,
-            fonts_dir: Some(&fonts),
             media_prefix: "media",
         },
     )
@@ -652,7 +650,6 @@ fn a_picture_that_cant_be_saved_fails_the_import() {
         &ConvertOptions {
             source_name: "talk.pptx",
             media_dir: &media,
-            fonts_dir: None,
             media_prefix: "media",
         },
     );
