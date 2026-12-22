@@ -82,7 +82,7 @@ describe("Search piece", () => {
     // The libraries show only when a desk makes the piece tall enough.
     const library = piece().querySelector('[data-slot="search-library"]')!
     expect(library.className).toContain("hidden")
-    expect(library.className).toContain("[@container_search-piece_(min-height:16rem)]:flex")
+    expect(library.className).toContain("[@container_search-piece_(min-height:256px)]:flex")
     expect(piece().className).toContain("[container-type:size]")
     expect(piece().textContent).not.toContain("Bible")
   })

@@ -18,6 +18,7 @@ import { useDeckMarks } from "@/hooks/use-summary-deck"
 import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
 import { SummaryThemeDialog } from "./summary-theme-picker"
 import { updatedAgo } from "@/lib/summary-points"
+import { cn } from "@/lib/utils"
 import {
   closestPoint,
   type EarlierSummary,
@@ -161,6 +162,10 @@ function announceRewrites(el: HTMLElement | null) {
 
 /** How long the Undo for a dropped point stays in the island. */
 const DROP_UNDO_MS = 8_000
+
+/** Two side columns wide or less, the footer buttons are circles that keep their names. */
+const NARROW_CIRCLE = "piece-narrow:size-8 piece-narrow:px-0!"
+const NARROW_LABEL = "piece-narrow:sr-only"
 
 /** Drop a point, with Undo. Returns false if a rewrite moved it first. */
 function dropPoint(index: number, was: string): boolean {
@@ -318,6 +323,19 @@ export function SummaryPiece() {
     }
   }
 
+  // With nothing in it, Sermon off and no words heard, the footer holds only
+  // disabled buttons, so a short card drops it, and one under 104px tall is a
+  // single row: the name and Turn on Sermon side by side. Once words are heard
+  // Rewrite now works, so the footer stays.
+  const lone =
+    !sermon.enabled &&
+    !heardAny &&
+    count === 0 &&
+    !gone &&
+    earlier.length === 0 &&
+    dropped === 0 &&
+    sermon.status !== "error"
+
   // The card is a size container. When it is short, as it can be at the
   // smallest desk size, the whole card scrolls, so no point and no action is
   // cut off. Taller, only the points scroll, between a fixed header and footer.
@@ -328,19 +346,39 @@ export function SummaryPiece() {
     >
       <div
         data-part="body"
-        className="flex h-full flex-col [@container(height<20rem)]:overflow-y-auto"
+        className={cn(
+          "flex h-full flex-col [@container(height<320px)]:overflow-y-auto",
+          lone && "[@container(height<104px)]:flex-row [@container(height<104px)]:items-center",
+        )}
       >
-        <div className="flex shrink-0 items-center gap-3 border-b border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
+        {/* Too narrow for the status beside the name, it goes under it. The
+            smallest square drops it so the button under it stays in view,
+            unless it says why the summary stopped. */}
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<320px)]:py-2",
+            lone &&
+              "[@container(height<104px)]:min-w-0 [@container(height<104px)]:flex-1 [@container(height<104px)]:flex-nowrap [@container(height<104px)]:border-b-0",
+          )}
+        >
           <h2
             ref={heading}
             data-part="heading"
             tabIndex={-1}
-            className="rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
+            className="max-w-full min-w-0 truncate rounded-sm text-sm font-semibold text-text outline-none focus-visible:shadow-focus"
           >
             Sermon summary
           </h2>
           <p ref={announceRewrites} data-part="announce" role="status" className="sr-only" />
-          <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-text-2">
+          <p
+            className={cn(
+              "flex min-w-0 flex-1 basis-24 items-center gap-1.5 text-xs text-text-2",
+              // As StatusText reads: a problem shows only while Sermon is on.
+              !(sermon.enabled && !updating && (signedOut || sermon.capped)) &&
+                "[@container_piece_(max-height:88px)_and_(max-width:240px)]:hidden",
+              lone && "[@container(height<104px)_and_(width<352px)]:hidden",
+            )}
+          >
             {updating && <Loader />}
             <span className="truncate">
               <StatusText
@@ -353,7 +391,12 @@ export function SummaryPiece() {
               />
             </span>
           </p>
-          <p className="hidden shrink-0 text-xs text-text-3 @[36rem]:block">
+          <p
+            className={cn(
+              "hidden shrink-0 text-xs text-text-3 @[576px]:block",
+              lone && "[@container(height<104px)]:hidden",
+            )}
+          >
             Rewrites at most once a minute as new words come in.
           </p>
         </div>
@@ -416,16 +459,30 @@ export function SummaryPiece() {
         <div
           ref={list}
           data-part="points"
-          className="min-h-0 flex-1 overflow-y-auto px-4 py-3 [@container(height<20rem)]:flex-none [@container(height<20rem)]:overflow-visible [@container(height<20rem)]:py-2"
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-4 py-3 piece-tiny:py-1! [@container(height<320px)]:flex-none [@container(height<320px)]:overflow-visible [@container(height<320px)]:py-2",
+            lone && "[@container(height<104px)]:py-0! [@container(height<104px)]:pl-0",
+          )}
         >
           {!sermon.enabled && count === 0 && !gone ? (
             <div className="flex h-full flex-col items-start justify-center gap-3">
-              <p className="max-w-prose text-sm text-text-2">
+              {/* A strip, or a box under 256px both ways, keeps the button in
+                  view; the header already says Sermon is off. */}
+              <p className="max-w-prose text-sm text-text-2 piece-strip:hidden [@container(height<256px)_and_(width<256px)]:hidden">
                 Turn on Sermon to listen and write the main points as the preacher speaks.
               </p>
-              <Button size="sm" onClick={turnOn}>
+              {/* A narrow column wraps the label rather than cut it. A small
+                  square has room for a circle under the header and no more. */}
+              <Button
+                size="sm"
+                title="Turn on Sermon"
+                onClick={turnOn}
+                className="piece-narrow:h-auto piece-narrow:max-w-full piece-narrow:py-1.5 piece-narrow:text-left piece-narrow:whitespace-normal piece-tiny:size-8 piece-tiny:p-0! [@container(height<104px)_and_(width<352px)]:size-8 [@container(height<104px)_and_(width<352px)]:p-0!"
+              >
                 <SparklesIcon />
-                Turn on Sermon
+                <span className="piece-tiny:sr-only [@container(height<104px)_and_(width<352px)]:sr-only">
+                  Turn on Sermon
+                </span>
               </Button>
             </div>
           ) : count === 0 && !gone ? (
@@ -548,7 +605,13 @@ export function SummaryPiece() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<20rem)]:py-2">
+        <div
+          className={cn(
+            "flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-4 py-3 [@container(height<320px)]:py-2",
+            lone &&
+              "[@container(height<320px)]:hidden [@container(height<480px)_and_(width<352px)]:hidden",
+          )}
+        >
           <p data-part="hint" className="mr-auto text-sm text-text-2">
             {count === 0
               ? "No points yet. Add to schedule works once the first points are in."
@@ -560,36 +623,48 @@ export function SummaryPiece() {
             ref={updating || !heardAny ? undefined : holdFocus}
             variant="outline"
             size="sm"
+            className={NARROW_CIRCLE}
+            title="Rewrite now"
             onClick={sermon.refreshNow}
             disabled={updating || !heardAny}
           >
             <RefreshCwIcon />
-            Rewrite now
+            <span className={NARROW_LABEL}>Rewrite now</span>
           </Button>
           <Button
             ref={count === 0 ? undefined : holdFocus}
             variant="outline"
             size="sm"
+            className={NARROW_CIRCLE}
+            title="Save summary"
             onClick={() => void sermon.exportSummary()}
             disabled={count === 0}
           >
             <DownloadIcon />
-            Save summary
+            <span className={NARROW_LABEL}>Save summary</span>
           </Button>
           {marks.inSchedule ? (
-            <Button ref={holdFocus} size="sm" onClick={sermon.cueInPreview}>
+            <Button
+              ref={holdFocus}
+              size="sm"
+              className={NARROW_CIRCLE}
+              title="Cue in Preview"
+              onClick={sermon.cueInPreview}
+            >
               <MonitorUpIcon />
-              Cue in Preview
+              <span className={NARROW_LABEL}>Cue in Preview</span>
             </Button>
           ) : (
             <Button
               ref={count === 0 ? undefined : holdFocus}
               size="sm"
+              className={NARROW_CIRCLE}
+              title="Add to schedule"
               onClick={sermon.addToSchedule}
               disabled={count === 0}
             >
               <CalendarPlusIcon />
-              Add to schedule
+              <span className={NARROW_LABEL}>Add to schedule</span>
             </Button>
           )}
           <PieceMore title="Sermon summary">

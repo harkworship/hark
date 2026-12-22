@@ -50,7 +50,8 @@ export function BiblePicker() {
         showCloseButton={false}
         aria-describedby={undefined}
         onCloseAutoFocus={search.returnFocus}
-        className="top-[7vh] flex max-h-[86vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
+        // Below the top bar, so it never cuts through the island.
+        className="top-[max(7vh,5rem)] flex max-h-[min(86vh,calc(100dvh-6rem))] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[1040px]"
       >
         {/* The title stays up while the books load, so the dialog is always named. */}
         <PickerHead />

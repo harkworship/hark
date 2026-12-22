@@ -145,9 +145,7 @@ function IslandBody() {
             data-open={open ? "" : undefined}
             data-heard={hasHeard && !problemOpen && !lostOpen ? "" : undefined}
             className={cn(
-              // Under a dialog the open card hides. Its time is paused there, and
-              // the dialog shows the notices itself.
-              "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-2xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d] modal-open:invisible",
+              "absolute top-0 left-1/2 -z-10 flex h-full w-full min-w-full -translate-x-1/2 flex-col rounded-2xl border border-card-edge bg-ink shadow-[0_8px_24px_#0000004d]",
               // The open card stops short of the top bar's side columns. Below
               // 1200 px each column is 208 px wide after the 16 px gutter, and the
               // desk button can fill the left one, so the card, centred, is 100vw
@@ -156,12 +154,16 @@ function IslandBody() {
               // window's foot, and what is under the status row scrolls.
               "data-open:h-auto data-open:max-h-[calc(100dvh-12px)] data-open:w-[min(640px,calc(100vw-464px))] data-open:rounded-3xl data-open:bg-raised",
               "data-heard:border-hear data-heard:shadow-hear",
+              // Under a dialog the open card folds back to the bar, so the status
+              // row keeps its dark surface. The card's time is paused there, and
+              // the dialog shows the notices itself. These outrank data-open.
+              "modal-open:h-full modal-open:w-full modal-open:rounded-2xl modal-open:border-card-edge modal-open:bg-ink modal-open:shadow-[0_8px_24px_#0000004d]",
             )}
           >
             {open && (
               <>
                 <div aria-hidden className="h-13 shrink-0" />
-                <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain">
+                <div className="flex min-h-0 flex-col overflow-y-auto overscroll-contain modal-open:hidden">
                   {problemOpen && <ProblemCard />}
                   {lostOpen && <ScreenLostCard />}
                   {hasHeard && <HeardCard below={problemOpen || lostOpen} />}

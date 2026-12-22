@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
+import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
+import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -336,9 +336,12 @@ export function SchedulePanel() {
   }
 
   return (
-    <div data-slot="schedule-panel" className={PIECE_SHELL}>
+    <div data-slot="schedule-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
       <PanelHeader
         title="Schedule"
+        // With items, a short slim strip gives the title's width to them. Empty,
+        // the title stays beside the plus so the piece still says what it is.
+        className={items.length > 0 ? TITLE_GIVES_WAY : undefined}
         menu={
           <>
             <DropdownMenuItem onSelect={() => search.openFinder()}>
@@ -362,9 +365,10 @@ export function SchedulePanel() {
         }
       />
 
+      {/* A tiny band still has room under the header for a row or Add item. */}
       <div
         ref={followSchedule}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto piece-band:piece-tiny:block!"
         onDragOver={(e) => e.preventDefault()}
         onDrop={handleExternalDrop}
       >
@@ -375,9 +379,15 @@ export function SchedulePanel() {
               title="Nothing planned yet"
               detail="Add scripture, songs and slides in the order you will use them."
             >
-              <Button onClick={() => search.openFinder()}>
+              {/* Beside the header in a strip under 304px wide, only the plus fits. */}
+              <Button
+                onClick={() => search.openFinder()}
+                className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:aspect-square [@container_piece_(max-height:104px)_and_(max-width:304px)]:px-0!"
+              >
                 <PlusIcon />
-                Add item
+                <span className="[@container_piece_(max-height:104px)_and_(max-width:304px)]:sr-only">
+                  Add item
+                </span>
               </Button>
             </EmptyState>
           )}

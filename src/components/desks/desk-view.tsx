@@ -144,7 +144,7 @@ const Piece = memo(
           aria-label={PIECE_NAME[id]}
           data-piece={id}
           style={rect && area(rect)}
-          className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]"
+          className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] [container:piece/size]"
           onFocus={() => void (focusedPiece = id)}
           onBlur={(e) => {
             // A control that leaves the page sends no related target, so the

@@ -23,6 +23,7 @@ import {
   progress,
   standingText,
 } from "@/lib/sermon-timer"
+import { cn } from "@/lib/utils"
 import { clampSermonMinutes, useSettingsStore } from "@/stores/settings-store"
 
 const PRESETS = [20, 25, 30, 35, 40, 45]
@@ -54,6 +55,8 @@ function bindTimer(root: HTMLDivElement | null) {
       ? "Starts when Sermon starts listening"
       : standingText(time, target)
     root.dataset.phase = phase
+    // Past an hour the count gains a place, so a narrow strip sets it smaller.
+    root.toggleAttribute("data-hours", time >= 3_600_000)
     // Say it once when the phase moves on, not when the piece first shows.
     if (last !== undefined && phase !== last)
       announce.textContent = phaseAnnouncement(phase, target, time)
@@ -103,9 +106,33 @@ function resetTimer() {
 }
 
 /**
+ * A timer button in a slim strip: a circle with its name kept for screen
+ * readers. In a strip two side columns wide or less the circles shrink to
+ * 32px so two fit beside the count, and to 24px only in a short strip one
+ * side column wide. The area you can press stays at least 36px each way: it
+ * runs over the padding and the gap around the circle, never over the other
+ * button. The insets count from inside the button's 1px border.
+ */
+const SLIM_CIRCLE =
+  "relative piece-slim:size-9 piece-slim:px-0! piece-slim:after:absolute piece-slim:after:-inset-y-[7px] [@container_piece_(max-height:128px)_and_(160px<width<=240px)]:size-8! [@container_piece_(128px<height<=176px)_and_(max-width:240px)]:size-8! [@container_piece_(max-height:128px)_and_(max-width:160px)]:size-6!"
+
+/** Start or Pause reaches left, over the end of the count. Reset takes the gap and the padding. */
+const SLIM_REACH = {
+  run: "piece-slim:after:-left-[13px] piece-slim:after:-right-px",
+  reset: "piece-slim:after:-left-[5px] piece-slim:after:-right-[9px]",
+}
+
+/** In a small narrow box Reset is a circle, so it stays on one line with Start, in view. */
+const BOX_CIRCLE =
+  "[@container_piece_(176px<height<=288px)_and_(max-width:240px)]:size-8 [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:px-0! [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:after:absolute [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:after:-inset-[3px]"
+
+/**
  * The Sermon timer piece: how long the sermon has run against the target the
  * operator sets. Amber as the target nears and once it passes, never red,
- * since red means on air.
+ * since red means on air. At strip height it lays out in one line and lets
+ * go of parts as the strip narrows: the title first, then the standing, then
+ * the target and bar, so the count and its buttons always fit. A slim strip
+ * tall enough keeps the target on a line of its own, since nowhere else sets it.
  */
 export function TimerPiece() {
   const clock = useSermonClock()
@@ -118,24 +145,31 @@ export function TimerPiece() {
       ref={bindTimer}
       data-slot="timer-piece"
       data-phase="under"
-      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge"
+      className="group/timer @container flex min-h-0 flex-col gap-3 overflow-y-auto rounded-card bg-surface p-4 shadow-card inset-ring-1 inset-ring-card-edge piece-strip:flex-row piece-strip:items-center piece-strip:gap-4 piece-strip:overflow-hidden piece-strip:py-3 piece-band:piece-slim:flex-wrap piece-band:piece-slim:content-center piece-band:piece-slim:gap-y-1 piece-tiny:gap-2 piece-thin:py-1.5 [@container_piece_(176px<height<=256px)]:gap-2 [@container_piece_(max-height:176px)_and_(384px<width<=416px)]:gap-2 [@container_piece_(max-height:176px)_and_(max-width:160px)]:gap-1 [@container_piece_(max-height:176px)_and_(max-width:160px)]:px-2"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="font-display text-xl leading-[1.1] font-medium text-text">Sermon timer</h2>
+      {/* A short strip under 320px wide has no room for the target beside the
+          count. A box under 256px tall drops what the count and bar already
+          say, the title when narrow and the standing line, so Start stays in view. */}
+      <div className="flex shrink-0 items-center justify-between gap-2 piece-band:piece-slim:basis-full [@container_piece_(max-height:104px)_and_(max-width:320px)]:hidden [@container_piece_(max-width:192px)]:flex-wrap">
+        <h2 className="font-display text-xl leading-[1.1] font-medium text-text [@container_piece_(max-height:176px)_and_(max-width:832px)]:hidden [@container_piece_(max-height:256px)_and_(max-width:256px)]:hidden">
+          Sermon timer
+        </h2>
         <TargetPicker minutes={minutes} />
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-x-2">
+      <div className="flex shrink-0 flex-wrap items-baseline gap-x-2">
         <span
           data-part="digits"
-          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[18rem]:text-6xl"
+          className="font-display text-5xl leading-none font-semibold text-text tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning @[288px]:text-6xl piece-strip:text-4xl piece-tiny:text-3xl [@container_piece_(max-height:176px)_and_(160px<width<=240px)]:group-data-hours/timer:text-2xl [@container_piece_(max-height:176px)_and_(max-width:160px)]:group-data-hours/timer:text-xl piece-tiny:[@container_piece_(max-width:160px)]:text-2xl"
         >
           0:00
         </span>
-        <span className="text-sm text-text-3">of {clockText(minutes * 60_000)}</span>
+        <span className="text-sm text-text-3 [@container_piece_(max-height:176px)_and_(max-width:544px)]:hidden">
+          of {clockText(minutes * 60_000)}
+        </span>
       </div>
 
-      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset">
+      <div className="h-1.5 shrink-0 overflow-hidden rounded-full bg-inset piece-strip:min-w-12 piece-strip:flex-1 [@container_piece_(max-height:176px)_and_(max-width:544px)]:hidden">
         {/* No scale class here: Tailwind's scale-x-* sets the CSS scale
             property, which multiplies with the transform the paint sets. */}
         <div
@@ -146,26 +180,47 @@ export function TimerPiece() {
 
       <p
         data-part="standing"
-        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning"
+        className="text-sm text-text-2 tabular-nums group-data-[phase=near]/timer:text-warning group-data-[phase=over]/timer:text-warning piece-strip:max-w-64 piece-strip:min-w-0 piece-strip:truncate [@container_piece_(176px<height<=256px)]:hidden [@container_piece_(max-height:176px)_and_(max-width:704px)]:hidden [@container_piece_(max-height:288px)_and_(max-width:160px)]:hidden"
       />
       <p data-part="announce" role="status" className="sr-only" />
 
-      <div className="mt-auto flex flex-wrap gap-2">
+      <div className="mt-auto flex flex-wrap gap-2 piece-strip:mt-0 piece-strip:shrink-0 piece-strip:flex-nowrap [@container_piece_(max-height:128px)_and_(max-width:240px)]:gap-1">
         {running ? (
-          <Button data-part="run" variant="secondary" size="sm" onClick={sermonTimer.pause}>
+          <Button
+            data-part="run"
+            variant="secondary"
+            size="sm"
+            title="Pause"
+            className={cn(SLIM_CIRCLE, SLIM_REACH.run)}
+            onClick={sermonTimer.pause}
+          >
             <PauseIcon />
-            Pause
+            <span className="piece-slim:sr-only">Pause</span>
           </Button>
         ) : (
-          <Button data-part="run" size="sm" onClick={sermonTimer.start}>
+          <Button
+            data-part="run"
+            size="sm"
+            title={fresh ? "Start" : "Resume"}
+            className={cn(SLIM_CIRCLE, SLIM_REACH.run)}
+            onClick={sermonTimer.start}
+          >
             <PlayIcon />
-            {fresh ? "Start" : "Resume"}
+            <span className="piece-slim:sr-only">{fresh ? "Start" : "Resume"}</span>
           </Button>
         )}
         {!fresh && (
-          <Button variant="outline" size="sm" onClick={resetTimer}>
+          <Button
+            variant="outline"
+            size="sm"
+            title="Reset"
+            className={cn(SLIM_CIRCLE, SLIM_REACH.reset, BOX_CIRCLE)}
+            onClick={resetTimer}
+          >
             <RotateCcwIcon />
-            Reset
+            <span className="piece-slim:sr-only [@container_piece_(176px<height<=288px)_and_(max-width:240px)]:sr-only">
+              Reset
+            </span>
           </Button>
         )}
       </div>
@@ -196,7 +251,8 @@ function TargetPicker({ minutes }: { minutes: number }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button ref={trigger} variant="outline" size="xs">
-          Target {minutes} min
+          {/* A strip keeps the minutes; the word stays for screen readers. */}
+          <span className="piece-strip:sr-only">Target</span> {minutes} min
         </Button>
       </PopoverTrigger>
       <PopoverContent

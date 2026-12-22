@@ -34,7 +34,8 @@ export function BuilderBar() {
       aria-label="Hark Builder"
       className="mx-2 mt-2 flex shrink-0 flex-col gap-2.5 rounded-lg border border-action/35 bg-raised p-3"
     >
-      <div className="flex items-center gap-2.5">
+      {/* Too narrow for both, the words go under the name. */}
+      <div className="flex flex-wrap items-center gap-2.5">
         <span className="flex shrink-0 items-center gap-2 text-compact font-semibold text-action">
           <BuilderGlyph size={16} />
           Hark Builder

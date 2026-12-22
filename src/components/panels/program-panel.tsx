@@ -3,7 +3,6 @@ import { summaryLabel, useSummaryDeck } from "@/engine/summary-deck"
 import { staleNote } from "@/lib/summary-points"
 import { cn } from "@/lib/utils"
 import { PanelHeader } from "@/components/ui/panel-header"
-import { PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -13,6 +12,8 @@ import {
   Monitor,
   MONITOR_CONTENT,
   MONITOR_CONTROLS,
+  MONITOR_HEADER,
+  MONITOR_SHELL,
   OnAirTag,
   RoomOffTag,
 } from "@/components/ui/monitor"
@@ -91,6 +92,8 @@ export function ProgramPanel() {
   const pointLabel = onAir && !inGap ? summaryLabel(programSlide?.id) : null
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
+  // A strip has no room for the empty state that says this, so the row does.
+  const roomNote = staleText ?? (retained ? "Still on the room screen" : null)
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
   const placeLabel = onAir
@@ -103,11 +106,26 @@ export function ProgramPanel() {
     : ""
 
   return (
-    <div data-slot="program-panel" className={PIECE_SHELL}>
+    <div data-slot="program-panel" className={MONITOR_SHELL}>
       {/* Clear slide is under the monitor. More keeps the room window's Show
           output. The Slides piece steps the screen. */}
       <PanelHeader
         title="On screen"
+        className={MONITOR_HEADER}
+        icon={
+          // Where the monitor gives way, this dot keeps its ring's meaning:
+          // amber also for a frame the room kept from before a reload.
+          (onAir || retained) && (
+            <span
+              aria-hidden
+              data-slot="program-dot"
+              className={cn(
+                "hidden size-2.5 shrink-0 rounded-full piece-mini:block piece-tiny:block [@container_piece_(max-height:176px)_and_(max-width:160px)]:block",
+                onAir && reachesRoom ? "bg-live" : "bg-warning",
+              )}
+            />
+          )
+        }
         menu={
           <DropdownMenuItem onSelect={() => void outputs.toggle("live")}>
             {outputOpen ? <MonitorOffIcon /> : <MonitorIcon />}
@@ -120,7 +138,7 @@ export function ProgramPanel() {
             black plays here as in the room and the next take fades in. */}
         <Monitor
           live={onAir && reachesRoom}
-          warn={onAir && !reachesRoom}
+          warn={(onAir && !reachesRoom) || retained}
           tag={onAir && (reachesRoom ? <OnAirTag /> : <RoomOffTag />)}
         >
           <StagePreview
@@ -149,6 +167,7 @@ export function ProgramPanel() {
                   title="Still on the room screen"
                   detail="Hark reloaded, and the room screen kept what was showing before. Press Clear slide to clear it, or take something from Preview."
                   compact
+                  className="piece-strip:hidden"
                 />
               ) : (
                 <EmptyState
@@ -156,35 +175,48 @@ export function ProgramPanel() {
                   title="Nothing on screen"
                   detail="No verse, song, slide or media is showing. Take something from Preview to show it."
                   compact
+                  className="piece-strip:hidden"
                 />
               )}
             </div>
           )}
         </Monitor>
-        <div data-slot="program-controls" className={MONITOR_CONTROLS}>
+        <div
+          data-slot="program-controls"
+          className={cn(
+            MONITOR_CONTROLS,
+            // A band tall enough puts the name over Clear slide, so it can be read.
+            "[@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:h-auto [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-col [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:items-start [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:justify-center [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:gap-1",
+          )}
+        >
           <span
             data-slot="program-place"
-            title={staleText ?? (placeLabel || undefined)}
+            title={roomNote ?? (placeLabel || undefined)}
             className={cn(
-              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums",
+              "min-w-0 flex-1 text-sm leading-[1.3] font-semibold tabular-nums piece-mini:hidden piece-tiny:hidden [@container_piece_(max-height:176px)_and_(max-width:160px)]:hidden",
               // The operator reads why the room still has old words without hovering.
-              staleText ? "line-clamp-2 text-warning" : "truncate text-text-2",
+              staleText
+                ? "line-clamp-2 text-warning"
+                : retained
+                  ? "hidden text-warning piece-strip:line-clamp-2"
+                  : "truncate text-text-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:line-clamp-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:whitespace-normal",
+              "empty:hidden [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:w-full [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-none",
             )}
           >
-            {staleText ?? placeLabel}
+            {roomNote ?? placeLabel}
           </span>
           {/* Clear slide takes the room screen to black without closing it,
               including a frame the room kept across a reload. In a narrow
               piece it becomes a circle and keeps its name. */}
           <Button
             variant="secondary"
-            className={`${CIRCLE_DARK} @max-[19rem]/controls:size-10 @max-[19rem]/controls:px-0!`}
+            className={`${CIRCLE_DARK} @max-[304px]/controls:size-10 @max-[304px]/controls:px-0! @max-[80px]/controls:size-9!`}
             disabled={!onAir && !retained}
             title="Clear slide"
             onClick={() => useBroadcastStore.getState().clearProgram()}
           >
             <XIcon />
-            <span className="@max-[19rem]/controls:sr-only">Clear slide</span>
+            <span className="@max-[304px]/controls:sr-only">Clear slide</span>
           </Button>
         </div>
       </div>

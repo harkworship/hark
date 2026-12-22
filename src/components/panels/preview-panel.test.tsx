@@ -115,12 +115,12 @@ describe("Preview piece", () => {
     await act(async () => root.render(<PreviewPanel />))
     expect(controls().className).toContain("@container/controls")
     for (const icon of control("Show").querySelectorAll("svg")) {
-      expect(icon.getAttribute("class")).toContain("@max-[14rem]/controls:hidden")
+      expect(icon.getAttribute("class")).toContain("@max-[224px]/controls:hidden")
     }
     const hint = controls().querySelector('[data-slot="preview-key-hint"]')!
     expect(hint.textContent).toBe("or press Enter")
     expect(hint.className).toContain("hidden")
-    expect(hint.className).toContain("@min-[28rem]/controls:inline")
+    expect(hint.className).toContain("@min-[448px]/controls:inline")
   })
 
   it("draws the monitor with a hairline ring and a Next tag, and fits the frame in it", async () => {
