@@ -38,6 +38,9 @@ const PREACH_MOVE_COVERAGE: f32 = 0.6;
 /// Share of a verse that must be said to move there before anything of the current verse was
 /// read. Until then the reader has only named the passage and may well be talking.
 const UNREAD_MOVE_COVERAGE: f32 = 0.5;
+/// Share of a later verse, said word for word, that shows the reader is on it although the first
+/// verse of the chapter was never heard.
+const WHOLE_VERSE_COVERAGE: f32 = 0.7;
 /// Words of the current verse, or the share of it, that show it is being read.
 const READ_WORDS: usize = 2;
 const READ_SHARE: f32 = 0.3;
@@ -621,14 +624,15 @@ impl ReadingMode {
         let beats_stay = score > stay || (self.stale == 0 && score > 0.0 && score >= stay);
         if best > cur && beats_stay && !(self.preaching && (best > cur + 1 || talk)) {
             let target = &self.verses[best];
-            let mut matched = 0;
+            let mut heard = Vec::new();
             let mut covered = 0.0;
             for &id in &target.words {
                 if free.contains(&id) || self.last_free.contains(&id) {
-                    matched += 1;
+                    heard.push(id);
                     covered += self.idf[id as usize];
                 }
             }
+            let matched = heard.len();
             let ready = if self.unread {
                 covered >= UNREAD_MOVE_COVERAGE * target.weight.min(self.average_weight)
             } else if self.preaching {
@@ -654,15 +658,12 @@ impl ReadingMode {
                 matched >= 2 || self.stale == 0 && !self.unread
             };
             if ready && enough && self.first_verse.is_some() {
-                return self.first_instead(if unknown == 0 { free } else { Vec::new() });
+                let whole = unknown == 0 && covered >= WHOLE_VERSE_COVERAGE * target.weight;
+                if !whole {
+                    return self.first_instead(if unknown == 0 { free } else { Vec::new() });
+                }
             }
             if ready && enough {
-                let heard: Vec<u32> = target
-                    .words
-                    .iter()
-                    .copied()
-                    .filter(|id| free.contains(id) || self.last_free.contains(id))
-                    .collect();
                 // Moving while preaching stays careful until the new verse
                 // is read on.
                 let preaching = self.preaching;
@@ -689,9 +690,10 @@ impl ReadingMode {
         self.first_verse_read(&ids, unknown * 2 > words)
     }
 
-    /// The first verse, when a chapter named with no verse is met on words of a later one: the
-    /// reader's first line may have been missed, or this is still talk about it. `read` is what
-    /// was said word for word, which counts towards the later verse on the next line.
+    /// The first verse, when a chapter named with no verse is met on some words of a later one,
+    /// which is often still talk about it. A later verse read out whole is followed instead: the
+    /// reader's first line was missed. `read` is what was said word for word, which counts
+    /// towards the later verse on the next line.
     fn first_instead(&mut self, read: Vec<u32>) -> Option<ReadingAdvance> {
         self.first_verse = None;
         self.last_free = read;
@@ -1034,7 +1036,7 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     const ORDERS: &[&str] = &[
         "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
         "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
-        "take", "come", "coming", "back", "over",
+        "take", "come", "coming", "back", "over", "follow", "join", "see",
     ];
     /// Words that join an order to its chapter.
     const JOINS: &[&str] = &["to", "at", "from", "into", "with", "please", "now", "whole", "of"];
@@ -1053,7 +1055,8 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
     ];
     /// What says where the reading is, once the sentence ends on the chapter.
     const PLACES: &[&str] = &[
-        "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "reading", "text",
+        "we", "are", "we're", "is", "it's", "this", "in", "from", "our", "your", "reading", "text",
+        "bible", "bibles",
     ];
     const TALK_AFTER: &[&str] = &[
         "is", "was", "has", "had", "says", "said", "tells", "told", "talks", "speaks", "shows",
@@ -1097,13 +1100,15 @@ fn asks_for_chapter(text: &str, book: &str) -> bool {
         || is(nth(1), &["you"])
             && !is(nth(2), &["can", "could", "will", "would", "may", "please"])
             && !is(before.get(order + 2), &["me"])
+        || is(before.get(order), &["see"]) && !is(nth(1), &["let's", "lets", "us"])
+        || is(nth(1), &["to"]) && before[..order].iter().any(|w| ["took", "takes", "used"].contains(&w.as_str()))
     {
         return false;
     }
     let last = before.len() - 1;
     // "Let's continue in chapter 5", where "the story we read in chapter 5" is talk.
     if is(before.get(last), &["in"]) {
-        return before.iter().any(|word| ["let's", "lets", "let"].contains(&word.as_str()))
+        return before.iter().any(|word| ["let's", "lets", "let", "join"].contains(&word.as_str()))
             || is(nth(1), &["we", "we'll", "will", "shall"])
                 && is(before.get(order), &["continue", "start", "begin"]);
     }
@@ -1739,6 +1744,14 @@ mod tests {
         assert_eq!(rm.check_transcript("He leads me beside the still waters.").map(|a| a.verse), Some(2));
         assert_eq!(rm.check_transcript("He restores my soul.").map(|a| a.verse), Some(3));
 
+        // A later verse read out whole is where the reader is.
+        for verse in 2..=5 {
+            let mut rm = start();
+            assert_eq!(rm.named("", true), None);
+            let read = &psalm_23()[verse - 1].1;
+            assert_eq!(rm.check_transcript(read).map(|a| a.verse), i32::try_from(verse).ok(), "{read}");
+        }
+
         // Talk about the chapter that says a later verse's words never skips the first.
         let mut rm = start();
         assert_eq!(rm.named("", true), None);
@@ -1985,6 +1998,9 @@ mod tests {
             "From chapter 4 we learn that God is spirit.",
             "Go home and read chapter 4 this week.",
             "That is the story of chapter 4.",
+            "It took me a week to read chapter 4.",
+            "We see chapter 4 as the story of a thirsty woman.",
+            "They follow chapter 4 closely.",
         ] {
             assert_eq!(next(said), None, "{said}");
         }
@@ -2014,6 +2030,10 @@ mod tests {
             "Amen. Moving on to chapter 4.",
             "Let's take chapter 4.",
             "Let's read the whole of chapter 4.",
+            "Your Bibles, chapter 4.",
+            "Follow me to chapter 4.",
+            "Join me in chapter 4.",
+            "Quickly, let's see chapter 4.",
         ] {
             assert_eq!(next(said), Some(4), "{said}");
         }
