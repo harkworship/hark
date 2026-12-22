@@ -305,4 +305,41 @@ mod tests {
         assert_eq!(e[0]["name"], "Perpetua", "only font fields change");
         assert_eq!(e[1]["font"]["family"], r#""Perpetua", serif"#);
     }
+
+    #[test]
+    fn a_deck_cannot_hand_over_more_fonts_than_the_cap() {
+        let files: Vec<(String, Vec<u8>)> = (0..MAX_EMBEDDED_FACES + 3)
+            .map(|i| (format!("fonts/f{i}.fntdata"), vec![0, 1, 0, 0, 7]))
+            .collect();
+        let link = |i: usize, path: &str| format!(r#"<Relationship Id="r{i}" Target="{path}"/>"#);
+        let links: String = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| link(i, &f.0))
+            .collect();
+        let font = |i: usize| {
+            format!(
+                r#"<p:embeddedFont><p:font typeface="F{i}"/><p:regular r:id="r{i}"/></p:embeddedFont>"#
+            )
+        };
+        let fonts: String = (0..files.len()).map(font).collect();
+        let pres = format!(
+            "<p:presentation><p:embeddedFontLst>{fonts}</p:embeddedFontLst></p:presentation>"
+        );
+        let mut parts: Vec<(&str, Vec<u8>)> = files
+            .iter()
+            .map(|(path, font)| (path.as_str(), font.clone()))
+            .collect();
+        let rels = format!("<Relationships>{links}</Relationships>");
+        parts.push(("_rels/deck.xml.rels", rels.into_bytes()));
+
+        let deck = crate::tests::zip_of(&parts);
+        let pkg = Package::open(&deck).unwrap();
+        let pres = crate::xml::parse_xml(pres.as_bytes()).unwrap();
+        let faces = embedded_faces(&pkg, &pres, &Rels::load(&pkg, "deck.xml"));
+
+        let last = faces.last().map(|f| f.family.clone());
+        assert_eq!(faces.len(), MAX_EMBEDDED_FACES);
+        assert_eq!(last, Some(format!("F{}", MAX_EMBEDDED_FACES - 1)));
+    }
 }

@@ -572,4 +572,42 @@ mod tests {
             assert!(t["cells"][0][1].get("fill").is_none());
         });
     }
+
+    #[test]
+    fn a_file_can_style_every_second_column() {
+        let part = |name: &str, color: &str| {
+            format!(
+                r#"<a:{name}><a:tcStyle><a:fill><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></a:fill></a:tcStyle></a:{name}>"#
+            )
+        };
+        let own = parse_xml(
+            format!(
+                r#"<a:tblStyleLst><a:tblStyle styleId="{{OWN}}">{}{}{}</a:tblStyle></a:tblStyleLst>"#,
+                part("wholeTbl", "111111"),
+                part("band1V", "222222"),
+                part("band2V", "333333")
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let styles = TableStyles::with_part(Some(&own));
+        let fills = |cols: usize, flags: &str| -> Vec<String> {
+            let pr = parse_xml(format!("<a:tblPr {flags}/>").as_bytes()).unwrap();
+            let grid = Grid::of(Some(&pr), 1, cols);
+            let top = |col| {
+                let parts = grid.style_parts(styles.get(Some("{OWN}")), Spot { row: 0, col });
+                parts.last().unwrap().name.clone()
+            };
+            (0..cols).map(top).collect()
+        };
+        assert_eq!(fills(2, ""), ["a:wholeTbl", "a:wholeTbl"]);
+        assert_eq!(
+            fills(4, r#"bandCol="1""#),
+            ["a:band1V", "a:band2V", "a:band1V", "a:band2V"]
+        );
+        assert_eq!(
+            fills(4, r#"bandCol="1" firstCol="1""#),
+            ["a:wholeTbl", "a:band1V", "a:band2V", "a:band1V"]
+        );
+    }
 }

@@ -551,4 +551,18 @@ mod tests {
         assert!(chart_element(b"not xml", &colour).is_none());
         assert!(chart_element(b"<c:chartSpace/>", &colour).is_none());
     }
+
+    #[test]
+    fn a_title_shows_unless_the_chart_turns_it_off() {
+        let plot = format!("<c:barChart>{}</c:barChart>", ser("Sales", VALS, ""));
+        let titled = |off: &str| {
+            let title = "<c:title><c:tx><c:rich><a:p><a:r><a:t>Giving</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+            chart(&plot, &format!("{title}{off}")).get("title").cloned()
+        };
+        let shown = Some(json!("Giving"));
+        assert_eq!(titled(""), shown);
+        assert_eq!(titled(r#"<c:autoTitleDeleted val="0"/>"#), shown);
+        assert_eq!(titled(r#"<c:autoTitleDeleted val="1"/>"#), None);
+        assert_eq!(titled(r#"<c:autoTitleDeleted val="true"/>"#), None);
+    }
 }

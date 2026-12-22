@@ -643,4 +643,21 @@ mod tests {
             assert_eq!(o["tail"]["type"], "triangle");
         });
     }
+
+    #[test]
+    fn a_line_is_a_flat_box_turned_to_follow_its_ends() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for (a, b, angle) in [
+            ((0.0, 0.0), (30.0, 40.0), 53.130_102_354_155_98),
+            ((30.0, 40.0), (0.0, 0.0), -126.869_897_645_844_02),
+            ((10.0, 60.0), (10.0, 10.0), -90.0),
+        ] {
+            let f = line_frame(a, b, 4.0);
+            assert!(near(f.w, 50.0) && near(f.h, 4.0), "{a:?} to {b:?}");
+            assert!(near(f.x + f.w / 2.0, f64::midpoint(a.0, b.0)));
+            assert!(near(f.y + f.h / 2.0, f64::midpoint(a.1, b.1)));
+            assert!(near(f.rotation, angle), "{} is not {angle}", f.rotation);
+            assert!(!f.flip_x && !f.flip_y, "the turn already says which way");
+        }
+    }
 }

@@ -309,4 +309,39 @@ mod tests {
         assert_eq!(t.looped, ["4"]);
         assert!(t.builds.is_empty());
     }
+
+    #[test]
+    fn every_entrance_becomes_the_closest_one_hark_has() {
+        let entrance = |id: u32, side: u32| {
+            let sld = parse_xml(
+                format!(
+                    r#"<p:sld><p:timing><p:cTn presetID="{id}" presetClass="entr" presetSubtype="{side}" nodeType="clickEffect"><p:childTnLst>
+                    <p:animEffect><p:cBhvr><p:cTn dur="750"/><p:tgtEl><p:spTgt spid="7"/></p:tgtEl></p:cBhvr></p:animEffect>
+                    </p:childTnLst></p:cTn></p:timing></p:sld>"#
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+            let anim = timing(&sld).builds.remove(0).anim;
+            let word = |key: &str| anim[key].as_str().unwrap_or("").to_string();
+            (word("type"), word("direction"), anim["durationMs"].clone())
+        };
+        let expect = |ids: &[(u32, u32)], ty: &str, way: &str, ms: u32| {
+            for &(id, side) in ids {
+                let want = (ty.to_string(), way.to_string(), json!(ms));
+                assert_eq!(entrance(id, side), want, "preset {id} from {side}");
+            }
+        };
+        // PowerPoint names the edge a shape comes from, Hark the way it goes.
+        expect(&[(2, 1)], "fly", "down", 750);
+        expect(&[(2, 2)], "fly", "left", 750);
+        expect(&[(2, 4)], "fly", "up", 750);
+        expect(&[(2, 8)], "fly", "right", 750);
+        expect(&[(22, 8)], "wipe", "right", 750);
+        expect(&[(16, 0), (17, 0), (53, 0)], "zoom", "", 750);
+        expect(&[(26, 0), (35, 0), (42, 0)], "pop", "", 750);
+        expect(&[(10, 0), (31, 0), (999, 0)], "fade", "", 750);
+        // Appear takes no time, whatever the file says.
+        expect(&[(1, 0)], "pop", "", 10);
+    }
 }

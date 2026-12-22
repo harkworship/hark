@@ -850,6 +850,40 @@ fn a_table_with_a_huge_empty_grid_is_left_out() {
 }
 
 #[test]
+fn a_table_uses_the_style_its_deck_brings() {
+    let table = |style: &str| {
+        let body = format!(
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="T"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+            <p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>
+            <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
+            <a:tblPr><a:tableStyleId>{style}</a:tableStyleId></a:tblPr><a:tblGrid><a:gridCol w="1270000"/></a:tblGrid>
+            <a:tr h="1270000"><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+        );
+        let own = r#"<a:tblStyleLst><a:tblStyle styleId="{OURS}"><a:wholeTbl><a:tcStyle><a:fill>
+            <a:solidFill><a:srgbClr val="0A7B3C"/></a:solidFill></a:fill></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>"#;
+        let bytes = deck_with(
+            &[(slide(&body, ""), vec![])],
+            &[
+                (
+                    "ppt/_rels/presentation.xml.rels",
+                    rels(&[
+                        ("rId1", "slide", "slides/slide1.xml"),
+                        ("rId2", "tableStyles", "tableStyles.xml"),
+                    ]),
+                ),
+                ("ppt/tableStyles.xml", own.as_bytes().to_vec()),
+            ],
+            "",
+        );
+        run(&bytes).unwrap()["slides"][0]["elements"][0]["cells"][0][0]["fill"].clone()
+    };
+    assert_eq!(table("{OURS}"), "#0a7b3c");
+    // A style the deck names and doesn't bring gets PowerPoint's usual one.
+    assert_eq!(table("{THEIRS}"), table(""));
+    assert!(table("").is_string() && table("") != "#0a7b3c");
+}
+
+#[test]
 fn a_slide_hash_changes_when_its_picture_changes() {
     let hash_with = |pic: Vec<u8>| {
         let bytes = deck_with(
