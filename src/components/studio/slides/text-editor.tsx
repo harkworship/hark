@@ -9,6 +9,7 @@ import { effectiveParagraphs } from "@/lib/rich-text"
 import { fontStack } from "@/lib/font-stack"
 import {
   buildHtml,
+  drawsUnderline,
   dropParaSizes,
   markParagraphs,
   rgbToHex,
@@ -291,12 +292,6 @@ function pointAt(box: HTMLElement, n: number): [Node, number] {
     at += len + 1
   }
   return [box, 0]
-}
-
-/** True when `e` draws an underline itself. It is not inherited, so text under it shows one. */
-const drawsUnderline = (e: Element) => {
-  const cs = getComputedStyle(e)
-  return (cs.textDecorationLine || cs.textDecoration || "").includes("underline")
 }
 
 /** True when the text `t` shows an underline from any element up to `box`. */
