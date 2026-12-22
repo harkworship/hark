@@ -702,6 +702,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_numbered_list_keeps_where_it_starts() {
+        let item = |start: &str| {
+            format!(
+                r#"<a:p><a:pPr><a:buAutoNum type="arabicPeriod" {start}/></a:pPr><a:r><a:t>x</a:t></a:r></a:p>"#
+            )
+        };
+        let items = item("") + &item(r#"startAt="1""#) + &item(r#"startAt="2""#);
+        let out = body(&format!("<p:txBody>{items}</p:txBody>"), &[], &[]);
+        let starts: Vec<&Value> = out.body["paragraphs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["bullet"]["start"])
+            .collect();
+        assert_eq!(starts, [&Value::Null, &Value::Null, &json!(2)]);
+    }
+
+    #[test]
+    fn small_gaps_between_paragraphs_are_kept() {
+        let out = body(
+            r#"<p:txBody><a:p><a:pPr><a:spcBef><a:spcPts val="50"/></a:spcBef><a:spcAft><a:spcPts val="25"/></a:spcAft></a:pPr><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"#,
+            &[],
+            &[],
+        );
+        let p = &out.body["paragraphs"][0];
+        assert_eq!(
+            (&p["spaceBefore"], &p["spaceAfter"]),
+            (&json!(1), &json!(0.5))
+        );
+    }
+
+    #[test]
     fn insets_anchor_and_columns() {
         let out = body(
             r"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",

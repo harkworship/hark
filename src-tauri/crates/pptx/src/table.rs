@@ -515,6 +515,41 @@ mod tests {
     }
 
     #[test]
+    fn banded_columns_start_after_the_first_column() {
+        let rows = |n: usize| {
+            let cell = "<a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc>";
+            format!(r#"<a:tr h="635000">{}</a:tr>"#, cell.repeat(3)).repeat(n)
+        };
+        let fills = |extra: &str| -> Vec<Vec<String>> {
+            let mut gf = table_xml(extra, &rows(3));
+            let third = XmlNode::new("a:gridCol", &[("w", "6350000")], Vec::new());
+            let table = gf.children[0].children[0].children.first_mut().unwrap();
+            table.children[1].children.push(third);
+            with_walker(|w| {
+                let (t, _, _) = w.table(&gf).unwrap();
+                let fill = |c: &Value| c["fill"].as_str().unwrap().to_string();
+                let row = |r: &Value| r.as_array().unwrap().iter().map(fill).collect();
+                t["cells"].as_array().unwrap().iter().map(row).collect()
+            })
+        };
+        let (solid, light, dark) = ("#4472c4", "#e9ebf5", "#cfd5ea");
+
+        assert_eq!(fills(r#"bandCol="1""#), [[dark, light, dark]; 3]);
+        assert_eq!(
+            fills(r#"bandCol="1" firstCol="1""#),
+            [[solid, dark, light]; 3]
+        );
+        assert_eq!(
+            fills(r#"lastCol="1" lastRow="1""#),
+            [
+                [light, light, solid],
+                [light, light, solid],
+                [solid, solid, solid]
+            ]
+        );
+    }
+
+    #[test]
     fn spans_leave_null_cells() {
         let rows = r#"<a:tr h="635000"><a:tc gridSpan="2"><a:txBody><a:bodyPr/><a:p><a:r><a:t>wide</a:t></a:r></a:p></a:txBody></a:tc><a:tc hMerge="1"><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc></a:tr>"#;
         let gf = table_xml("", rows);
