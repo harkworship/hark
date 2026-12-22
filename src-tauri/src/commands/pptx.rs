@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use base64::Engine;
+use hark_decks::disk_reason;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -53,7 +53,7 @@ fn pptx_root(app: &AppHandle) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map_err(|e| e.to_string())?
         .join("pptx");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| unsaved(&e))?;
     Ok(dir)
 }
 
@@ -122,6 +122,11 @@ fn stale_renders(deck_dir: &Path, keep: Option<&[String]>) -> Vec<PathBuf> {
     stale
 }
 
+/// What to say when a deck's rendered slides can't be stored.
+fn unsaved(e: &std::io::Error) -> String {
+    format!("Hark couldn't save this deck's slides: {}", disk_reason(e))
+}
+
 /// Create an empty render folder `r<millis>`, stamped later than any already there.
 fn new_render_folder(deck_dir: &Path) -> Result<PathBuf, String> {
     let now = SystemTime::now()
@@ -135,7 +140,7 @@ fn new_render_folder(deck_dir: &Path) -> Result<PathBuf, String> {
         .max();
     let stamp = newest.map_or(now, |n| now.max(n.saturating_add(1)));
     let dir = deck_dir.join(format!("r{stamp}"));
-    std::fs::create_dir(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    std::fs::create_dir(&dir).map_err(|e| unsaved(&e))?;
     Ok(dir)
 }
 
@@ -152,7 +157,7 @@ where
     if let Some(i) = (1..=count).find(|i| !out_dir.join(format!("slide{i:03}.png")).exists()) {
         return Err(format!("PowerPoint did not write slide {i}"));
     }
-    std::fs::write(out_dir.join(DONE), b"").map_err(|e| e.to_string())?;
+    std::fs::write(out_dir.join(DONE), b"").map_err(|e| unsaved(&e))?;
     Ok((count, width, height))
 }
 
@@ -243,7 +248,7 @@ pub async fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, S
             |source| {
                 std::fs::copy(&path, source)
                     .map(drop)
-                    .map_err(|e| format!("copy {path}: {e}"))
+                    .map_err(|e| format!("Hark couldn't copy {path}: {}", disk_reason(&e)))
             },
             export_slides,
         )
@@ -263,7 +268,7 @@ where
     let deck_dir = root.join(&id);
     with_deck_lock(&id, || {
         let rendered = std::fs::create_dir_all(&deck_dir)
-            .map_err(|e| e.to_string())
+            .map_err(|e| unsaved(&e))
             .and_then(|()| put(&deck_dir.join("source.pptx")))
             .and_then(|()| render_dir(&id, &deck_dir, Some(&[]), export));
         if rendered.is_err() {
@@ -317,12 +322,13 @@ where
     E: Fn(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
 {
     import_all(root, files, |f| {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|e| format!("decode {}: {e}", f.name))?;
+        let bytes = super::upload::decode(&f.name, &f.data)?;
         import_into(
             root,
-            |source| std::fs::write(source, &bytes).map_err(|e| format!("write {}: {e}", f.name)),
+            |source| {
+                std::fs::write(source, &bytes)
+                    .map_err(|e| format!("Hark couldn't save {}: {}", f.name, disk_reason(&e)))
+            },
             &export,
         )
     })
@@ -576,7 +582,7 @@ fn delete_in(root: &Path, id: &str) -> Result<(), String> {
     let deck_dir = deck_dir(root, id)?;
     with_deck_lock(id, || {
         if deck_dir.exists() {
-            std::fs::remove_dir_all(&deck_dir).map_err(|e| e.to_string())?;
+            std::fs::remove_dir_all(&deck_dir).map_err(|e| disk_reason(&e))?;
         }
         Ok(())
     })
@@ -1038,6 +1044,7 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
 /// quoting can't break it.
 #[cfg(target_os = "windows")]
 fn encode_script(script: &str) -> String {
+    use base64::Engine;
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64::engine::general_purpose::STANDARD.encode(utf16)
 }

@@ -17,7 +17,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use base64::Engine;
+use hark_decks::disk_reason;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -39,7 +39,8 @@ fn media_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map_err(|e| e.to_string())?
         .join("media");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Hark couldn't use its media folder: {}", disk_reason(&e)))?;
     Ok(dir)
 }
 
@@ -202,7 +203,9 @@ pub async fn import_media(
         let _one = lock_or_recover(&IMPORTS);
         paths
             .iter()
-            .map(|p| copy_in(&dir, p).map_err(|e| format!("Hark couldn't copy it: {e}")))
+            .map(|p| {
+                copy_in(&dir, p).map_err(|e| format!("Hark couldn't copy it: {}", disk_reason(&e)))
+            })
             .collect()
     })
     .await
@@ -229,10 +232,9 @@ pub async fn import_media_bytes(
         files
             .iter()
             .map(|f| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(f.data.as_bytes())
-                    .map_err(|e| format!("Hark couldn't read it: {e}"))?;
-                write_in(&dir, &f.name, &bytes).map_err(|e| format!("Hark couldn't save it: {e}"))
+                let bytes = super::upload::decode(&f.name, &f.data)?;
+                write_in(&dir, &f.name, &bytes)
+                    .map_err(|e| format!("Hark couldn't save it: {}", disk_reason(&e)))
             })
             .collect()
     })
@@ -246,7 +248,7 @@ pub async fn import_media_bytes(
 /// done before an import sent after it can find the file and use it.
 #[tauri::command]
 pub fn delete_media(app: AppHandle, path: String) -> Result<(), String> {
-    delete_in(&media_dir(&app)?, Path::new(&path)).map_err(|e| e.to_string())
+    delete_in(&media_dir(&app)?, Path::new(&path)).map_err(|e| disk_reason(&e))
 }
 
 /// Imports land straight in the folder, so a path that goes deeper or back
@@ -367,6 +369,26 @@ mod tests {
         assert_eq!(
             pulled_out.unwrap_err().to_string(),
             "the stick was pulled out"
+        );
+        assert_eq!(names(&dir), [""; 0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `/dev/full` answers every write the way a full disk does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_said_in_plain_words() {
+        let dir = temp_dir();
+        let full = store(
+            &dir,
+            "clip",
+            "mp4",
+            |_| Ok(false),
+            |_| std::fs::write("/dev/full", b"a video"),
+        );
+        assert_eq!(
+            disk_reason(&full.unwrap_err()),
+            "the disk is full. Free some space, then try again."
         );
         assert_eq!(names(&dir), [""; 0]);
         std::fs::remove_dir_all(&dir).ok();

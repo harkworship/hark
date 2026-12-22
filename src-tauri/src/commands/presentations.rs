@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use base64::Engine;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -80,7 +79,12 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
         media_dir: &hark_decks::media_dir(root),
         media_prefix: hark_decks::MEDIA_FOLDER,
     };
-    let mut deck = hark_pptx::convert(bytes, &opts).map_err(|e| format!("{name}: {e}"))?;
+    let mut deck = hark_pptx::convert(bytes, &opts).map_err(|e| match e {
+        hark_pptx::ConvertError::Storage(e) => {
+            format!("{name}: Hark couldn't save this deck's pictures: {}", hark_decks::disk_reason(&e))
+        }
+        e => format!("{name}: {e}"),
+    })?;
     if let Some(d) = deck.as_object_mut() {
         if let Some(report) = d.remove("report") {
             log_report(&report);
@@ -136,8 +140,10 @@ fn file_name(path: &str) -> String {
 #[tauri::command]
 pub async fn import_pptx(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
     import_all(&app, paths, |p| {
-        let bytes = std::fs::read(p).map_err(|e| format!("read {p}: {e}"))?;
-        Ok((file_name(p), bytes))
+        let name = file_name(p);
+        let bytes =
+            std::fs::read(p).map_err(|e| format!("Hark couldn't read {name}: {}", hark_decks::disk_reason(&e)))?;
+        Ok((name, bytes))
     })
     .await
 }
@@ -152,10 +158,7 @@ pub struct PptxUpload {
 #[tauri::command]
 pub async fn import_pptx_bytes(app: tauri::AppHandle, files: Vec<PptxUpload>) -> Result<Vec<String>, String> {
     import_all(&app, files, |f| {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(f.data.as_bytes())
-            .map_err(|e| format!("decode {}: {e}", f.name))?;
-        Ok((f.name.clone(), bytes))
+        Ok((f.name.clone(), super::upload::decode(&f.name, &f.data)?))
     })
     .await
 }
@@ -163,6 +166,7 @@ pub async fn import_pptx_bytes(app: tauri::AppHandle, files: Vec<PptxUpload>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;

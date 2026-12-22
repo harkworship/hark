@@ -28,9 +28,11 @@ export async function saveOrReport(
     await save()
   } catch (e) {
     console.error(`[saved-data] ${name} was not saved`, e)
+    // Some reasons are whole sentences and some are not.
+    const reason = String(e).replace(/\.$/, "")
     notify.error(`Could not save the ${what}`, {
       id: `save-failed:${name}`,
-      detail: `${String(e)}. Recent changes are not on disk and are lost if Hark closes before a save works. Hark tries again on the next change.`,
+      detail: `${reason}. Recent changes are not on disk and are lost if Hark closes before a save works. Hark tries again on the next change.`,
     })
   }
 }

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use hark_decks::disk_reason;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -191,7 +192,7 @@ pub async fn download_whisper_model(
 
     let dir = download_dir(&app)?;
     std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Hark couldn't make a folder for the speech model: {e}"))?;
+        .map_err(|e| format!("Hark couldn't make a folder for the speech model: {}", disk_reason(&e)))?;
     let part = part_path(&dir);
     let done = dir.join(MODEL_FILE);
 
@@ -214,7 +215,7 @@ pub async fn download_whisper_model(
         return Err("The download arrived damaged. Press Download to try again.".into());
     }
     std::fs::rename(&part, &done)
-        .map_err(|e| format!("Hark couldn't save the speech model: {e}"))?;
+        .map_err(|e| format!("Hark couldn't save the speech model: {}", disk_reason(&e)))?;
     log::info!("[Whisper] Model downloaded to {}", done.display());
     drop(flag);
     Ok(status(&app, &jobs))
@@ -285,7 +286,7 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         .truncate(!resumed)
         .open(part)
         .await
-        .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
+        .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
     let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
     let mut received = if resumed { have } else { 0 };
     let mut told = Instant::now();
@@ -297,7 +298,7 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
     {
         file.write_all(&chunk)
             .await
-            .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
+            .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
         received += chunk.len() as u64;
         if told.elapsed() >= PROGRESS_EVERY {
             told = Instant::now();
@@ -306,7 +307,7 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
     }
     file.flush()
         .await
-        .map_err(|e| format!("Hark couldn't save the download: {e}"))?;
+        .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
     emit_progress(app, received, "download");
     if received != MODEL_BYTES {
         return Err(
@@ -385,7 +386,7 @@ pub fn delete_whisper_model(
         match std::fs::remove_file(path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Hark couldn't remove the speech model: {e}")),
+            Err(e) => return Err(format!("Hark couldn't remove the speech model: {}", disk_reason(&e))),
         }
     }
     Ok(status(&app, &jobs))

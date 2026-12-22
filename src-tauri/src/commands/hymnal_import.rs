@@ -23,7 +23,7 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use base64::Engine;
+use hark_decks::disk_reason;
 use quick_xml::escape::unescape;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -508,12 +508,11 @@ fn parse_openlyrics_source(path: &Path) -> Result<(Vec<NewSong>, Vec<String>), S
             .unwrap_or("")
             .to_lowercase();
         if ext == "zip" {
-            let data = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let data = std::fs::read(path).map_err(|e| unread(path, &e))?;
             parse_openlyrics_zip(&data, &mut songs, &mut errors)?;
         } else if ext == "xml" {
             // A single .xml file also works, so users don't need a folder or zip.
-            let bytes =
-                std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            let bytes = std::fs::read(path).map_err(|e| unread(path, &e))?;
             let label = file_label(path);
             push_openlyrics(&label, &bytes, &mut songs, &mut errors);
         } else {
@@ -534,8 +533,10 @@ fn parse_openlyrics_zip(
     songs: &mut Vec<NewSong>,
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(data)).map_err(|e| format!("open zip: {e}"))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(data)).map_err(|e| {
+        log::warn!("[HYMNAL-IMPORT] the zip can't be opened: {e}");
+        "That isn't a zip file Hark can open. Download it again, or pick another.".to_string()
+    })?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
@@ -585,7 +586,7 @@ fn read_dir_xml_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = Vec::new();
     let mut roots = vec![dir.to_path_buf()];
     // Add direct subdirectories, one level only.
-    for entry in std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))? {
+    for entry in std::fs::read_dir(dir).map_err(|e| unread(dir, &e))? {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.path().is_dir() {
             roots.push(entry.path());
@@ -609,11 +610,16 @@ fn read_dir_xml_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
         for p in paths {
             match std::fs::read(&p) {
                 Ok(bytes) => out.push((file_label(&p), bytes)),
-                Err(e) => return Err(format!("read {}: {e}", p.display())),
+                Err(e) => return Err(unread(&p, &e)),
             }
         }
     }
     Ok(out)
+}
+
+/// What to say when a hymnal file or its folder can't be read.
+fn unread(path: &Path, e: &std::io::Error) -> String {
+    format!("Hark couldn't read {}: {}", path.display(), disk_reason(e))
 }
 
 // ── Hark JSON parser ─────────────────────────────────────────────────────────
@@ -1005,7 +1011,7 @@ fn number_from_filename(path: &Path) -> Option<i64> {
 /// has no title or no sections, is recorded and skipped. Songs are sorted by
 /// [`song_sort_key`].
 fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>), String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
+    let rd = std::fs::read_dir(dir).map_err(|e| unread(dir, &e))?;
     let mut files: Vec<PathBuf> = rd
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -1025,7 +1031,7 @@ fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>), String> {
         let raw = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) => {
-                errors.push(format!("{label}: {e}"));
+                errors.push(format!("{label}: {}", disk_reason(&e)));
                 continue;
             }
         };
@@ -1133,13 +1139,6 @@ async fn commit_import(
     })
 }
 
-/// Decode a base64 upload into raw bytes, tagging decode errors with the name.
-fn decode_upload(file: &HymnalUpload) -> Result<Vec<u8>, String> {
-    base64::engine::general_purpose::STANDARD
-        .decode(file.data_base64.as_bytes())
-        .map_err(|e| format!("decode {}: {e}", file.name))
-}
-
 // ── Tauri commands ───────────────────────────────────────────────────────────
 
 /// Import an `OpenLyrics` source (a `.zip`, `.xml`, or folder of `*.xml`) into a
@@ -1183,7 +1182,7 @@ pub async fn import_openlyrics_bytes(
         return Err("hymnal name must not be empty".to_string());
     }
     let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
-        let bytes = decode_upload(&file)?;
+        let bytes = super::upload::decode(&file.name, &file.data_base64)?;
         let mut songs = Vec::new();
         let mut errors = Vec::new();
         // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
@@ -1233,8 +1232,7 @@ pub async fn import_hark_hymnal(
     } else {
         let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
             let p = Path::new(&path);
-            let text =
-                std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
+            let text = std::fs::read_to_string(p).map_err(|e| unread(p, &e))?;
             parse_hark_json_full(&text)
         })
         .await?;
@@ -1249,7 +1247,7 @@ pub async fn import_hark_hymnal_bytes(
     file: HymnalUpload,
 ) -> Result<ImportResult, String> {
     let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
-        let bytes = decode_upload(&file)?;
+        let bytes = super::upload::decode(&file.name, &file.data_base64)?;
         parse_hark_json_full(&String::from_utf8_lossy(&bytes))
     })
     .await?;

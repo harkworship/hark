@@ -123,24 +123,24 @@ pub(crate) fn hex16(d: &[u8]) -> String {
 }
 
 /// Write `bytes` into `dir` under their content hash unless that file exists. Returns the file name.
-pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> Result<String, String> {
+pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<String> {
     let name = format!("{}.{ext}", hash16(bytes));
     let target = dir.join(&name);
     if target.exists() {
         return Ok(name);
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(
         "{name}.tmp{}-{}",
         std::process::id(),
         TMP.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &target).map_err(|e| {
+    let stored = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &target));
+    if stored.is_err() {
+        // Half a picture would only take up more of a full disk.
         let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })?;
-    Ok(name)
+    }
+    stored.map(|()| name)
 }
 
 /// Sound and video extensions kept as they are. Anything else is stored as
@@ -185,10 +185,10 @@ pub(crate) fn process(
     reqs: HashMap<String, Req>,
     media_dir: &Path,
     prefix: &str,
-) -> Result<Media, String> {
-    std::fs::create_dir_all(media_dir).map_err(|e| e.to_string())?;
+) -> std::io::Result<Media> {
+    std::fs::create_dir_all(media_dir)?;
     // The outer error stops the import. The inner one only loses that one file.
-    let store = |req: &Req| -> Result<Result<(Resolved, u64), String>, String> {
+    let store = |req: &Req| -> std::io::Result<Result<(Resolved, u64), String>> {
         let ready = match prepare(pkg, req) {
             Ok(ready) => ready,
             Err(why) => return Ok(Err(why)),
