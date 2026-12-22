@@ -16,7 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { songActions, useSongs } from "@/hooks/use-songs"
+import { songActions } from "@/hooks/use-songs"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
 import { cn } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
@@ -418,7 +418,7 @@ export function ManageHymnalsDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { loadHymnals, search } = useSongs()
+  const { loadHymnals, search } = songActions
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
