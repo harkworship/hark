@@ -33,6 +33,7 @@ import {
   type CloudAccount,
   type CloudRole,
 } from "@/stores/cloud-store"
+import { notify } from "@/engine/notify"
 import { useSettingsStore } from "@/stores/settings-store"
 import { SummaryThemePicker } from "@/components/sermon/summary-theme-picker"
 import { Card, Field, SectionTitle, SwitchRow } from "./parts"
@@ -486,7 +487,7 @@ function SummarySwitches({ signedOut }: { signedOut: boolean }) {
         return true
       }
     } catch (e) {
-      console.error("[cloud] folder pick failed", e)
+      notify.error("Hark couldn't open the folder picker", { detail: String(e) })
     }
     return false
   }

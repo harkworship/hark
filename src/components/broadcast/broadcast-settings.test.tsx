@@ -569,6 +569,25 @@ describe("the Set up screens window", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("says it couldn't read the displays, not that there are none, and reads them when asked", async () => {
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
+    vi.mocked(availableMonitors).mockRejectedValue("no window system")
+    await openScreens()
+    expect(roomPicker().textContent).toBe("Couldn't read the displays")
+
+    vi.mocked(availableMonitors).mockImplementation(() => Promise.resolve(monitors.list as never))
+    await act(async () => {
+      roomPicker().focus()
+      roomPicker().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const again = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes("Look for screens again"),
+    )!
+    await act(async () => again.click())
+    await act(async () => {})
+    expect(roomPicker().textContent).toContain("Samsung TV")
+  })
+
   it("explains a lone display and offers Look again", async () => {
     monitors.list = [display("Built-in Display", 0)]
     useOutputStore.setState({ monitorIndex: 0, outputOpen: false })
