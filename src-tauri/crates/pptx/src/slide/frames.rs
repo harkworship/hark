@@ -28,15 +28,14 @@ impl Walker<'_> {
             "chart" => self.chart(gf, data?, &frame, cx),
             "ole" => self.embedded_object(data?, &xf, cx),
             "diagram" => self.diagram(gf, &frame, &xf, cx, out),
-            _ => {
-                self.issue(
-                    "object-dropped",
-                    None,
-                    "An object Hark can't open was left out.",
-                );
-                None
-            }
+            _ => self.leave_out("An object Hark can't open was left out."),
         }
+    }
+
+    /// Nothing for this frame, and a line in the report so the operator hears of it.
+    fn leave_out(&mut self, why: &str) -> Option<Obj> {
+        self.issue("object-dropped", None, why);
+        None
     }
 
     /// A table, which is as big as its rows and columns whatever its frame says.
@@ -56,12 +55,7 @@ impl Walker<'_> {
             .and_then(|part| self.deck.pkg.read(part))
             .and_then(|xml| chart_element(&xml, &|n| color.resolve(n, None).map(Rgba::hex)));
         let Some(mut fields) = fields else {
-            self.issue(
-                "chart-kind",
-                None,
-                "Hark can't draw this chart yet, so it was left out.",
-            );
-            return None;
+            return self.leave_out("Hark can't draw this chart yet, so it was left out.");
         };
         if fields.remove("flag").is_some() {
             self.issue(
@@ -77,7 +71,10 @@ impl Walker<'_> {
 
     /// An object from another app, shown as the picture PowerPoint saved of it.
     fn embedded_object(&mut self, data: &XmlNode, xf: &Xfrm, cx: &Cx) -> Option<Obj> {
-        let pic = data.descendant("p:pic")?;
+        let Some(pic) = data.descendant("p:pic") else {
+            return self
+                .leave_out("An object from another app has no picture, so it was left out.");
+        };
         let inner = Cx {
             what: Some("ole"),
             m: Affine::IDENTITY,
@@ -99,12 +96,7 @@ impl Walker<'_> {
         out: &mut Vec<Obj>,
     ) -> Option<Obj> {
         if self.in_diagram {
-            self.issue(
-                "object-dropped",
-                None,
-                "A diagram inside a diagram was left out.",
-            );
-            return None;
+            return self.leave_out("A diagram inside a diagram was left out.");
         }
         let model = gf
             .descendant("dgm:relIds")
@@ -120,12 +112,15 @@ impl Walker<'_> {
             self.diagram_shapes(&drawing, xf, cx, out);
             return None;
         }
+        let Some(text) = model.as_ref().and_then(as_list) else {
+            return self
+                .leave_out("This diagram has no saved drawing and no words, so it was left out.");
+        };
         self.issue(
             "smartart-no-drawing",
             None,
             "This diagram has no saved drawing, so its text is shown as a list.",
         );
-        let text = as_list(&model?)?;
         let body_pr = XmlNode::new("a:bodyPr", &[], Vec::new());
         let body = build_body(
             self,

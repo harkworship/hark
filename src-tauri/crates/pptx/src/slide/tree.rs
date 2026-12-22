@@ -90,7 +90,7 @@ impl Walker<'_> {
     /// older apps. Hark takes the newer one unless it's a kind it can't draw.
     fn alternate(&mut self, alt: &XmlNode, cx: &Cx, out: &mut Vec<Obj>) {
         let choice = alt.child("mc:Choice");
-        let fallback = alt.child("mc:Fallback");
+        let fallback = alt.child("mc:Fallback").filter(|f| !f.children.is_empty());
         let (pick, what) = match choice {
             Some(c) if c.descendant("a14:m").is_some() => (fallback, Some("equation")),
             Some(c) if c.descendant("p:contentPart").is_some() => (fallback, Some("ink")),
@@ -99,17 +99,26 @@ impl Walker<'_> {
                     || c.descendant("a:graphicData")
                         .is_some_and(|g| g.attr("uri").is_some_and(|u| u.contains("chartex"))) =>
             {
-                self.issue(
-                    "chart-kind",
-                    None,
-                    "This kind of chart isn't drawn by Hark, so its picture is shown instead.",
-                );
+                if fallback.is_some() {
+                    self.issue(
+                        "chart-kind",
+                        None,
+                        "This kind of chart isn't drawn by Hark, so its picture is shown instead.",
+                    );
+                }
                 (fallback, Some("other"))
             }
             Some(c) => (Some(c), cx.what),
             None => (fallback, cx.what),
         };
         let Some(pick) = pick else {
+            if choice.is_some() {
+                self.issue(
+                    "object-dropped",
+                    None,
+                    "An object Hark can't draw has no picture, so it was left out.",
+                );
+            }
             return;
         };
         let inner = Cx { what, ..cx.clone() };

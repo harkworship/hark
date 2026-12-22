@@ -806,6 +806,47 @@ fn a_chart_hark_cant_draw_is_shown_as_its_picture() {
     }
 }
 
+/// A frame holding something from another app.
+fn object_frame(kind: &str, inside: &str) -> String {
+    format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="O"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/{kind}">{inside}</a:graphicData></a:graphic></p:graphicFrame>"#
+    )
+}
+
+#[test]
+fn an_object_that_leaves_nothing_on_the_slide_is_reported_as_left_out() {
+    let newer = newer_chart(
+        r#"<a:graphicData uri="http://schemas.microsoft.com/office/drawing/2014/chartex"/>"#,
+    );
+    let fallback = newer.find("<mc:Fallback>").unwrap();
+    for (what, body) in [
+        (
+            "a chart whose part is missing",
+            object_frame("drawingml/2006/chart", r#"<c:chart xmlns:c="c" r:id="rId9"/>"#),
+        ),
+        (
+            "a newer chart saved without a picture",
+            format!("{}</mc:AlternateContent>", &newer[..fallback]),
+        ),
+        (
+            "an object saved without a picture",
+            object_frame("presentationml/2006/ole", r#"<p:oleObj progId="Excel.Sheet.12"/>"#),
+        ),
+        (
+            "a diagram with no drawing and no words",
+            object_frame("drawingml/2006/diagram", r#"<dgm:relIds xmlns:dgm="d" r:dm="rId9"/>"#),
+        ),
+    ] {
+        let deck = run(&deck_with(&[(slide(&body, ""), vec![])], &[], "")).unwrap();
+        let shown = deck["slides"][0]["elements"].as_array().unwrap().len();
+        let issues = deck["report"]["slides"][0]["issues"].as_array().unwrap();
+        let codes: Vec<_> = issues.iter().map(|i| i["code"].as_str().unwrap()).collect();
+        assert_eq!((shown, codes), (0, vec!["object-dropped"]), "{what}");
+    }
+}
+
 #[test]
 fn a_picture_box_with_no_place_of_its_own_goes_where_the_layout_puts_it() {
     let layout = r#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
