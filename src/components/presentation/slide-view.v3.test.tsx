@@ -9,6 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import { FIXTURE_DECK, FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
+import { until } from "@/test/clock"
 import type { Slide } from "@/types/presentation"
 import { SlideView } from "./slide-view"
 
@@ -68,7 +69,7 @@ describe("SlideView with version 3 elements", () => {
 
   it("draws one svg per chart once the chart code loads", async () => {
     const el = draw(FIXTURE_DECK.slides[3])
-    await vi.waitFor(() => expect(el.querySelector("svg")).toBeTruthy())
+    await until(() => expect(el.querySelector("svg")).toBeTruthy())
     expect(el.querySelectorAll("svg").length).toBeGreaterThanOrEqual(FIXTURE_ELEMENTS.charts.length)
   })
 
