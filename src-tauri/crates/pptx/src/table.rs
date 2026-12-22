@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::color::{color_child, Rgba};
 use crate::ctx::{n1, put, Obj, Walker};
+use crate::fill::Paint;
 use crate::style::Lvl;
 use crate::text::{build_body, BodySpec, PhKind};
 use crate::xml::{parse_xml, XmlNode};
@@ -43,11 +44,6 @@ fn medium_2(id: &str, accent: &str) -> String {
     };
     let solid =
         format!(r#"<a:fill><a:solidFill><a:schemeClr val="{accent}"/></a:solidFill></a:fill>"#);
-    let (tint, band) = if accent == "dk1" {
-        (20000, 40000)
-    } else {
-        (20000, 40000)
-    };
     let tinted = |t: u32| {
         format!(
             r#"<a:fill><a:solidFill><a:schemeClr val="{accent}"><a:tint val="{t}"/></a:schemeClr></a:solidFill></a:fill>"#
@@ -65,9 +61,9 @@ fn medium_2(id: &str, accent: &str) -> String {
 <a:lastRow>{white}<a:tcStyle>{}</a:tcStyle></a:lastRow>
 <a:firstRow>{white}<a:tcStyle>{}</a:tcStyle></a:firstRow>
 </a:tblStyle>"#,
-        tinted(tint),
-        tinted(band),
-        tinted(band),
+        tinted(20000),
+        tinted(40000),
+        tinted(40000),
         head("top"),
         head("bottom"),
     )
@@ -129,25 +125,148 @@ impl TableStyles {
     }
 }
 
-struct Part<'a> {
-    node: &'a XmlNode,
+/// Which special rows and columns the table turns on, and its size.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one switch per box in PowerPoint's Table Style Options"
+)]
+struct Grid {
+    first_row: bool,
+    band_rows: bool,
+    first_col: bool,
+    last_row: bool,
+    last_col: bool,
+    band_cols: bool,
+    rows: usize,
+    cols: usize,
 }
 
-fn side_name(side: char, edge: bool) -> &'static str {
-    match (side, edge) {
-        ('l', true) => "a:left",
-        ('r', true) => "a:right",
-        ('t', true) => "a:top",
-        ('b', true) => "a:bottom",
-        ('l' | 'r', false) => "a:insideV",
-        _ => "a:insideH",
+/// Where a cell sits.
+#[derive(Clone, Copy)]
+struct Spot {
+    row: usize,
+    col: usize,
+}
+
+/// The band a row or column belongs to, counting from after the heading.
+fn band(at: usize, heading: bool) -> Option<usize> {
+    if heading {
+        at.checked_sub(1).map(|i| i % 2)
+    } else {
+        Some(at % 2)
     }
 }
 
+impl Grid {
+    fn of(pr: Option<&XmlNode>, rows: usize, cols: usize) -> Self {
+        let flag = |n: &str| pr.and_then(|p| p.attr_bool(n)).unwrap_or(false);
+        Self {
+            first_row: flag("firstRow"),
+            band_rows: flag("bandRow"),
+            first_col: flag("firstCol"),
+            last_row: flag("lastRow"),
+            last_col: flag("lastCol"),
+            band_cols: flag("bandCol"),
+            rows,
+            cols,
+        }
+    }
+
+    /// Every row is filled out to the grid's width, so a file with a huge
+    /// grid and empty rows could ask for billions of cells.
+    fn is_too_big(&self) -> bool {
+        self.cols > MAX_COLS || self.rows > MAX_ROWS || self.cols * self.rows > MAX_CELLS
+    }
+
+    /// The parts of a table style that reach a cell, weakest first.
+    fn style_parts<'s>(&self, style: Option<&'s XmlNode>, at: Spot) -> Vec<&'s XmlNode> {
+        let Some(style) = style else {
+            return Vec::new();
+        };
+        let row_band = band(at.row, self.first_row).filter(|_| self.band_rows);
+        let col_band = band(at.col, self.first_col).filter(|_| self.band_cols);
+        [
+            (true, "a:wholeTbl"),
+            (row_band == Some(0), "a:band1H"),
+            (row_band == Some(1), "a:band2H"),
+            (col_band == Some(0), "a:band1V"),
+            (col_band == Some(1), "a:band2V"),
+            (self.first_col && at.col == 0, "a:firstCol"),
+            (self.last_col && at.col == self.cols - 1, "a:lastCol"),
+            (self.first_row && at.row == 0, "a:firstRow"),
+            (self.last_row && at.row == self.rows - 1, "a:lastRow"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .filter_map(|(_, name)| style.child(name))
+        .collect()
+    }
+
+    /// Each side of a cell: Hark's key, the cell's own line and the style's
+    /// line, which depends on whether that side is the table's edge.
+    fn sides(&self, at: Spot) -> [(&'static str, &'static str, &'static str); 4] {
+        let pick = |edge: bool, outer, inner| if edge { outer } else { inner };
+        [
+            ("l", "a:lnL", pick(at.col == 0, "a:left", "a:insideV")),
+            (
+                "r",
+                "a:lnR",
+                pick(at.col == self.cols - 1, "a:right", "a:insideV"),
+            ),
+            ("t", "a:lnT", pick(at.row == 0, "a:top", "a:insideH")),
+            (
+                "b",
+                "a:lnB",
+                pick(at.row == self.rows - 1, "a:bottom", "a:insideH"),
+            ),
+        ]
+    }
+}
+
+/// A cell's margins and anchor, written as the body settings they stand for.
+fn cell_body_pr(tc_pr: Option<&XmlNode>) -> XmlNode {
+    let mut bp = XmlNode {
+        name: "a:bodyPr".into(),
+        ..XmlNode::default()
+    };
+    for (key, from) in [
+        ("lIns", "marL"),
+        ("rIns", "marR"),
+        ("tIns", "marT"),
+        ("bIns", "marB"),
+        ("anchor", "anchor"),
+    ] {
+        if let Some(v) = tc_pr.and_then(|t| t.attr(from)) {
+            bp.attrs.push((key.into(), v.into()));
+        }
+    }
+    bp
+}
+
+/// How many columns and rows a merged cell covers, if more than its own.
+fn cell_span(tc: &XmlNode) -> Option<Value> {
+    let count = |name: &str| tc.attr_f(name).map_or(1, |v| v.max(1.0) as usize);
+    let mut span = Obj::new();
+    for (key, name) in [("cols", "gridSpan"), ("rows", "rowSpan")] {
+        let n = count(name);
+        if n > 1 {
+            put(&mut span, key, n);
+        }
+    }
+    (!span.is_empty()).then_some(Value::Object(span))
+}
+
+/// A cell another one was merged over.
+fn is_covered(tc: &XmlNode) -> bool {
+    ["hMerge", "vMerge"]
+        .iter()
+        .any(|n| tc.attr_bool(n).unwrap_or(false))
+}
+
 impl Walker<'_> {
-    fn style_fill(&self, parts: &[Part]) -> Option<String> {
+    fn style_fill(&self, parts: &[&XmlNode]) -> Option<String> {
         for p in parts.iter().rev() {
-            if let Some(f) = p.node.path(&["a:tcStyle", "a:fill"]) {
+            if let Some(f) = p.path(&["a:tcStyle", "a:fill"]) {
                 return match f.children.first() {
                     Some(c) if c.name == "a:solidFill" => color_child(c)
                         .and_then(|c| self.color.resolve(c, None))
@@ -159,9 +278,9 @@ impl Walker<'_> {
         None
     }
 
-    fn style_line(&self, parts: &[Part], name: &str) -> Option<Value> {
+    fn style_line(&self, parts: &[&XmlNode], name: &str) -> Option<Value> {
         for p in parts.iter().rev() {
-            let Some(b) = p.node.path(&["a:tcStyle", "a:tcBdr", name]) else {
+            let Some(b) = p.path(&["a:tcStyle", "a:tcBdr", name]) else {
                 continue;
             };
             return self.line_json(b.child("a:ln"));
@@ -203,225 +322,158 @@ impl Walker<'_> {
         Some(Value::Object(o))
     }
 
+    /// The bold and colour a cell's words take from the table style.
+    fn style_text(&self, parts: &[&XmlNode]) -> Lvl {
+        let mut base = Lvl::default();
+        for t in parts.iter().rev().filter_map(|p| p.child("a:tcTxStyle")) {
+            if base.b.is_none() {
+                base.b = t.attr("b").map(|v| v == "on");
+            }
+            if base.color.is_none() {
+                base.color = color_child(t)
+                    .and_then(|c| self.color.resolve(c, None))
+                    .map(Rgba::hex);
+            }
+        }
+        base
+    }
+
+    /// The cell's own fill, or the table style's.
+    fn cell_fill(&self, tc_pr: Option<&XmlNode>, parts: &[&XmlNode]) -> Option<String> {
+        let own = tc_pr.and_then(|t| {
+            t.children.iter().find(|c| {
+                matches!(
+                    c.name.as_str(),
+                    "a:solidFill" | "a:noFill" | "a:gradFill" | "a:blipFill" | "a:pattFill"
+                )
+            })
+        });
+        match own {
+            Some(f) => match self.paint_from(f, None) {
+                Paint::Solid(c) => Some(c.hex()),
+                Paint::Grad { first, .. } => Some(first.hex()),
+                _ => None,
+            },
+            None => self.style_fill(parts).filter(|s| !s.is_empty()),
+        }
+    }
+
+    fn cell_borders(
+        &self,
+        tc_pr: Option<&XmlNode>,
+        parts: &[&XmlNode],
+        sides: [(&str, &str, &str); 4],
+    ) -> Obj {
+        let mut borders = Obj::new();
+        for (side, own, from_style) in sides {
+            let line = match tc_pr.and_then(|t| t.child(own)) {
+                Some(l) => self.line_json(Some(l)),
+                None => self.style_line(parts, from_style),
+            };
+            if let Some(l) = line {
+                put(&mut borders, side, l);
+            }
+        }
+        borders
+    }
+
+    fn cell(&mut self, tc: &XmlNode, grid: &Grid, style: Option<&XmlNode>, at: Spot) -> Value {
+        let parts = grid.style_parts(style, at);
+        let tc_pr = tc.child("a:tcPr");
+        let base = self.style_text(&parts);
+        let out = build_body(
+            self,
+            &BodySpec {
+                kind: PhKind::None,
+                lists: Vec::new(),
+                body_prs: vec![&cell_body_pr(tc_pr)],
+                base,
+                tx_body: tc.child("a:txBody"),
+            },
+        );
+        let mut cell = Obj::new();
+        put(&mut cell, "text", Value::Object(out.body));
+        if let Some(f) = self.cell_fill(tc_pr, &parts) {
+            put(&mut cell, "fill", f);
+        }
+        let borders = self.cell_borders(tc_pr, &parts, grid.sides(at));
+        if !borders.is_empty() {
+            put(&mut cell, "borders", Value::Object(borders));
+        }
+        if let Some(span) = cell_span(tc) {
+            put(&mut cell, "span", span);
+        }
+        Value::Object(cell)
+    }
+
+    /// The table in a graphic frame, with its width and height in design px.
     pub(crate) fn table(&mut self, gf: &XmlNode) -> Option<(Obj, f64, f64)> {
         let tbl = gf.descendant("a:tbl")?;
         let pr = tbl.child("a:tblPr");
-        let flag = |n: &str| pr.and_then(|p| p.attr_bool(n)).unwrap_or(false);
-        let (first_row, band_rows, first_col) =
-            (flag("firstRow"), flag("bandRow"), flag("firstCol"));
-        let (last_row, last_col, band_cols) = (flag("lastRow"), flag("lastCol"), flag("bandCol"));
-        let style_id = pr
-            .and_then(|p| p.child("a:tableStyleId"))
-            .map(|n| n.text.trim());
-        let deck = self.deck;
-        let style = deck.tables.get(style_id.filter(|s| !s.is_empty()));
-
-        let cols: Vec<f64> = tbl
+        let sizes = |nodes: &[&XmlNode], name: &str| -> Vec<f64> {
+            nodes
+                .iter()
+                .map(|n| self.px(n.attr_f(name).unwrap_or(0.0)))
+                .collect()
+        };
+        let trs: Vec<&XmlNode> = tbl.children_named("a:tr").collect();
+        let grid_cols: Vec<&XmlNode> = tbl
             .child("a:tblGrid")?
             .children_named("a:gridCol")
-            .map(|c| self.px(c.attr_f("w").unwrap_or(0.0)))
             .collect();
-        let trs: Vec<&XmlNode> = tbl.children_named("a:tr").collect();
-        if cols.is_empty() || trs.is_empty() {
+        if grid_cols.is_empty() || trs.is_empty() {
             return None;
         }
-        let rows: Vec<f64> = trs
-            .iter()
-            .map(|t| self.px(t.attr_f("h").unwrap_or(0.0)))
-            .collect();
-        let nrows = trs.len();
-        let ncols = cols.len();
-        // Every row is filled out to the grid's width, so a file with a huge
-        // grid and empty rows could ask for billions of cells.
-        if ncols > MAX_COLS || nrows > MAX_ROWS || ncols * nrows > MAX_CELLS {
+        let (cols, rows) = (sizes(&grid_cols, "w"), sizes(&trs, "h"));
+        let grid = Grid::of(pr, trs.len(), cols.len());
+        if grid.is_too_big() {
             self.issue(
                 "object-dropped",
                 None,
-                &format!("A table too big to show ({nrows} rows by {ncols} columns) was left out."),
+                &format!(
+                    "A table too big to show ({} rows by {} columns) was left out.",
+                    grid.rows, grid.cols
+                ),
             );
             return None;
         }
 
-        let mut cells: Vec<Value> = Vec::with_capacity(nrows);
-        for (ri, tr) in trs.iter().enumerate() {
-            let mut row: Vec<Value> = Vec::with_capacity(ncols);
-            let tcs: Vec<&XmlNode> = tr.children_named("a:tc").collect();
-            for ci in 0..ncols {
-                let Some(tc) = tcs.get(ci) else {
-                    row.push(Value::Null);
-                    continue;
-                };
-                if tc.attr_bool("hMerge").unwrap_or(false)
-                    || tc.attr_bool("vMerge").unwrap_or(false)
-                {
-                    row.push(Value::Null);
-                    continue;
-                }
-                let mut parts: Vec<Part> = Vec::new();
-                if let Some(s) = style {
-                    fn add<'s>(parts: &mut Vec<Part<'s>>, s: &'s XmlNode, n: &str) {
-                        if let Some(node) = s.child(n) {
-                            parts.push(Part { node });
+        let style_id = pr
+            .and_then(|p| p.child("a:tableStyleId"))
+            .map(|n| n.text.trim())
+            .filter(|s| !s.is_empty());
+        let style = self.deck.tables.get(style_id);
+        let cells: Vec<Value> = trs
+            .iter()
+            .enumerate()
+            .map(|(row, tr)| {
+                let mut tcs = tr.children_named("a:tc");
+                (0..grid.cols)
+                    .map(|col| match tcs.next() {
+                        Some(tc) if !is_covered(tc) => {
+                            self.cell(tc, &grid, style, Spot { row, col })
                         }
-                    }
-                    add(&mut parts, s, "a:wholeTbl");
-                    if band_rows {
-                        let idx = ri.saturating_sub(usize::from(first_row));
-                        if !(first_row && ri == 0) {
-                            add(
-                                &mut parts,
-                                s,
-                                if idx % 2 == 0 { "a:band1H" } else { "a:band2H" },
-                            );
-                        }
-                    }
-                    if band_cols {
-                        let idx = ci.saturating_sub(usize::from(first_col));
-                        if !(first_col && ci == 0) {
-                            add(
-                                &mut parts,
-                                s,
-                                if idx % 2 == 0 { "a:band1V" } else { "a:band2V" },
-                            );
-                        }
-                    }
-                    if first_col && ci == 0 {
-                        add(&mut parts, s, "a:firstCol");
-                    }
-                    if last_col && ci == ncols - 1 {
-                        add(&mut parts, s, "a:lastCol");
-                    }
-                    if first_row && ri == 0 {
-                        add(&mut parts, s, "a:firstRow");
-                    }
-                    if last_row && ri == nrows - 1 {
-                        add(&mut parts, s, "a:lastRow");
-                    }
-                }
-
-                let tcpr = tc.child("a:tcPr");
-                let mut base = Lvl::default();
-                for p in parts.iter().rev() {
-                    if let Some(t) = p.node.child("a:tcTxStyle") {
-                        if base.b.is_none() {
-                            base.b = t.attr("b").map(|v| v == "on");
-                        }
-                        if base.color.is_none() {
-                            base.color = color_child(t)
-                                .and_then(|c| self.color.resolve(c, None))
-                                .map(Rgba::hex);
-                        }
-                    }
-                }
-                let mut bp = XmlNode {
-                    name: "a:bodyPr".into(),
-                    ..XmlNode::default()
-                };
-                for (key, from) in [
-                    ("lIns", "marL"),
-                    ("rIns", "marR"),
-                    ("tIns", "marT"),
-                    ("bIns", "marB"),
-                ] {
-                    if let Some(v) = tcpr.and_then(|t| t.attr(from)) {
-                        bp.attrs.push((key.into(), v.into()));
-                    }
-                }
-                if let Some(a) = tcpr.and_then(|t| t.attr("anchor")) {
-                    bp.attrs.push(("anchor".into(), a.into()));
-                }
-                let out = build_body(
-                    self,
-                    &BodySpec {
-                        kind: PhKind::None,
-                        lists: Vec::new(),
-                        body_prs: vec![&bp],
-                        base,
-                        tx_body: tc.child("a:txBody"),
-                    },
-                );
-
-                let mut cell = Obj::new();
-                put(&mut cell, "text", Value::Object(out.body));
-                let explicit = tcpr.and_then(|t| {
-                    t.children.iter().find(|c| {
-                        matches!(
-                            c.name.as_str(),
-                            "a:solidFill" | "a:noFill" | "a:gradFill" | "a:blipFill" | "a:pattFill"
-                        )
+                        _ => Value::Null,
                     })
-                });
-                let fill = match explicit {
-                    Some(f) => match self.paint_from(f, None) {
-                        crate::fill::Paint::Solid(c) => Some(c.hex()),
-                        crate::fill::Paint::Grad { first, .. } => Some(first.hex()),
-                        _ => None,
-                    },
-                    None => self.style_fill(&parts).filter(|s| !s.is_empty()),
-                };
-                if let Some(f) = fill {
-                    put(&mut cell, "fill", f);
-                }
-                let mut borders = Obj::new();
-                for (side, tag) in [
-                    ('l', "a:lnL"),
-                    ('r', "a:lnR"),
-                    ('t', "a:lnT"),
-                    ('b', "a:lnB"),
-                ] {
-                    let edge = match side {
-                        'l' => ci == 0,
-                        'r' => ci == ncols - 1,
-                        't' => ri == 0,
-                        _ => ri == nrows - 1,
-                    };
-                    let line = match tcpr.and_then(|t| t.child(tag)) {
-                        Some(l) => self.line_json(Some(l)),
-                        None => self.style_line(&parts, side_name(side, edge)),
-                    };
-                    if let Some(l) = line {
-                        put(&mut borders, &side.to_string(), l);
-                    }
-                }
-                if !borders.is_empty() {
-                    put(&mut cell, "borders", Value::Object(borders));
-                }
-                let cs = tc.attr_f("gridSpan").map_or(1, |v| v.max(1.0) as usize);
-                let rs = tc.attr_f("rowSpan").map_or(1, |v| v.max(1.0) as usize);
-                if cs > 1 || rs > 1 {
-                    let mut sp = Obj::new();
-                    if cs > 1 {
-                        put(&mut sp, "cols", cs);
-                    }
-                    if rs > 1 {
-                        put(&mut sp, "rows", rs);
-                    }
-                    put(&mut cell, "span", Value::Object(sp));
-                }
-                row.push(Value::Object(cell));
-            }
-            cells.push(Value::Array(row));
-        }
+                    .collect()
+            })
+            .collect();
 
+        let px_list = |v: &[f64]| Value::Array(v.iter().map(|c| n1(*c)).collect());
         let mut o = Obj::new();
-        put(
-            &mut o,
-            "cols",
-            Value::Array(cols.iter().map(|c| n1(*c)).collect()),
-        );
-        put(
-            &mut o,
-            "rows",
-            Value::Array(rows.iter().map(|c| n1(*c)).collect()),
-        );
+        put(&mut o, "cols", px_list(&cols));
+        put(&mut o, "rows", px_list(&rows));
         put(&mut o, "cells", Value::Array(cells));
         put(
             &mut o,
             "style",
-            json!({"firstRow": first_row, "bandRows": band_rows, "firstCol": first_col}),
+            json!({
+                "firstRow": grid.first_row,
+                "bandRows": grid.band_rows,
+                "firstCol": grid.first_col,
+            }),
         );
-        let (tw, th) = (cols.iter().sum(), rows.iter().sum());
-        Some((o, tw, th))
+        Some((o, cols.iter().sum(), rows.iter().sum()))
     }
 }
 
