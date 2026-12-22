@@ -36,6 +36,8 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(
         tauri_plugin_log::Builder::new()
             .level(tauri_plugin_log::log::LevelFilter::Info)
+            // ONNX Runtime logs about 170 lines per verse embedding at info.
+            .level_for("ort", tauri_plugin_log::log::LevelFilter::Warn)
             .build(),
     );
     // Quit saves first, like closing the window (see quit.rs).
@@ -113,6 +115,7 @@ pub fn run() {
             commands::detection::stop_reading_mode,
             commands::detection::set_ai_acceleration,
             commands::song_detection::set_number_hymnal,
+            commands::song_detection::set_hymnals_off,
             commands::audio::get_audio_devices,
             commands::audio::set_mic_gain,
             commands::audio::start_mic_check,
@@ -296,6 +299,7 @@ pub fn run() {
 
                 let managed_state = app.state::<Mutex<state::AppState>>();
                 let mut state = managed_state.lock().unwrap();
+                bible_db.set_hymnals_off(&state.hymnals_off);
                 state.bible_db = Some(std::sync::Arc::new(bible_db));
                 drop(state);
             } else {

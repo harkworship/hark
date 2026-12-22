@@ -29,6 +29,34 @@ fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
 static DIRECT_LOCK_OK: AtomicU64 = AtomicU64::new(0);
 static DIRECT_LOCK_CONTENDED: AtomicU64 = AtomicU64::new(0);
 
+/// The words the early quote search reads: the sentence heard so far, then
+/// the words the provider may still change.
+fn early_words(pending: &str, partial: &str) -> String {
+    match (pending.is_empty(), partial.is_empty()) {
+        (_, true) => pending.to_string(),
+        (true, false) => partial.to_string(),
+        (false, false) => format!("{pending} {partial}"),
+    }
+}
+
+/// The words to search early once their turn comes, or `None` when they are
+/// the words searched last or too few yet. Words that come in while it waits
+/// are searched in place of the ones it waited with.
+async fn early_text(
+    rx: &mut tokio::sync::watch::Receiver<String>,
+    pace: &hark_detection::early::EarlyPace,
+) -> Option<String> {
+    use hark_detection::early::Pace;
+    loop {
+        let text = rx.borrow_and_update().clone();
+        match pace.check(&text, tokio::time::Instant::now().into_std()) {
+            Pace::Run => return Some(text),
+            Pace::Same | Pace::Short => return None,
+            Pace::Wait(gap) => tokio::time::sleep(gap).await,
+        }
+    }
+}
+
 /// Send a completed sentence to the semantic worker, or drop it if the worker
 /// is busy.
 fn send_sentence(
@@ -931,6 +959,9 @@ pub async fn start_transcription(
     let semantic_sent = Arc::new(AtomicU64::new(0));
     let semantic_dropped = Arc::new(AtomicU64::new(0));
 
+    // The quote verses either search sent lately, so one verse shows once.
+    let sent_quotes = Arc::new(Mutex::new(hark_detection::early::SentQuotes::default()));
+
     // Semantic detection worker. ONNX inference runs in spawn_blocking so it
     // doesn't starve the tokio runtime, which also runs the WebSocket readers
     // and event emitters.
@@ -942,6 +973,7 @@ pub async fn start_transcription(
         active: stt_active.clone(),
         session,
     };
+    let sem_sent = sent_quotes.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(text) = semantic_rx.recv().await {
             if !sem_live.active.load(Ordering::SeqCst) {
@@ -949,10 +981,44 @@ pub async fn start_transcription(
             }
             let app_clone = sem_app.clone();
             let live = sem_live.clone();
+            let sent = sem_sent.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                run_semantic_detection(&app_clone, &live, &text);
+                run_semantic_detection(&app_clone, &live, &text, &sent);
             })
             .await;
+        }
+    });
+
+    // Early quote worker. It looks for a quote in the words heard so far,
+    // before the sentence ends. The channel holds only the latest words, so
+    // words that come in during a search are searched once it's done, and a
+    // slow search never builds a queue.
+    let (early_tx, mut early_rx) = tokio::sync::watch::channel(String::new());
+    let early_app = app.clone();
+    let early_live = Live {
+        active: stt_active.clone(),
+        session,
+    };
+    tauri::async_runtime::spawn(async move {
+        let mut pace = hark_detection::early::EarlyPace::default();
+        let mut finder = hark_detection::early::EarlyQuotes::new();
+        while early_rx.changed().await.is_ok() {
+            if !early_live.active.load(Ordering::SeqCst) {
+                break;
+            }
+            let Some(words) = early_text(&mut early_rx, &pace).await else {
+                continue;
+            };
+            pace.ran(&words, Instant::now());
+            let app_clone = early_app.clone();
+            let live = early_live.clone();
+            let sent = sent_quotes.clone();
+            let searched = tokio::task::spawn_blocking(move || {
+                run_early_quotes(&app_clone, &live, &words, &mut finder, &sent);
+                finder
+            })
+            .await;
+            finder = searched.unwrap_or_default();
         }
     });
 
@@ -1047,6 +1113,9 @@ pub async fn start_transcription(
                                 // and switching feels instant instead of waiting for speech_final.
                                 if commands {
                                     check_translation_command(&event_app, &evt_live, &transcript);
+                                }
+                                if acts {
+                                    early_tx.send_replace(early_words(sentence_buffer.pending(), &transcript));
                                 }
                                 log::debug!("[EVT] Partial processed in {:?}", t0.elapsed());
                             }
@@ -1147,6 +1216,9 @@ pub async fn start_transcription(
                                         );
                                     }
                                 }
+                                // A sentence still going is searched early. A sent one is
+                                // left to the sentence search, so this is then empty.
+                                early_tx.send_replace(sentence_buffer.pending().to_string());
 
                                 log::debug!("[EVT] Final processed in {:?} ({:?})", t0.elapsed(), truncate_safe(&transcript, 40));
                             }
@@ -1328,6 +1400,7 @@ fn release_held(app: &AppHandle, live: &Live) {
     } else {
         Vec::new()
     };
+    let named = spotter.named_hymnal();
     drop(spotter);
     if found.is_empty() && songs.is_empty() {
         return;
@@ -1336,7 +1409,7 @@ fn release_held(app: &AppHandle, live: &Live) {
     // when said.
     let reads = found.iter().any(|found| found.is_chapter_only && found.confidence >= 0.90);
     let sent = emit_direct(app, live, found, "", t0);
-    emit_songs(app, live, &songs, "", t0);
+    emit_songs(app, live, &songs, named.as_ref(), "", t0);
     if sent && reads {
         check_reading_mode(app, live, "", true);
     }
@@ -1484,9 +1557,48 @@ fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     //    not pair with a number heard after the next start.
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
+    if spotter.wants_titles(live.session) {
+        // Read with the spotter unlocked, since the read takes `AppState`. Once a session,
+        // and again after a hymnal is turned on or off.
+        let switches = spotter.switches();
+        drop(spotter);
+        let titles = installed_titles(app, live);
+        spotter = lock_or_recover(&spotter_state);
+        if let Some(titles) = titles {
+            spotter.set_titles(live.session, switches, titles);
+        }
+    }
     let queries = spotter.spot(live.session, transcript);
+    let named = spotter.named_hymnal();
     drop(spotter);
-    emit_songs(app, live, &queries, transcript, t0);
+    emit_songs(app, live, &queries, named.as_ref(), transcript, t0);
+}
+
+/// Every installed song title and first line, for the spotter to hear one said with no cue. `None` while the
+/// DB isn't open, so the next fragment asks again. A failed read gives none and tells the
+/// operator, and the spotter hears cued titles only, as before.
+fn installed_titles(app: &AppHandle, live: &Live) -> Option<Arc<hark_detection::songs::TitleIndex>> {
+    let app_managed: State<'_, Mutex<AppState>> = app.state();
+    let db = lock_or_recover(&app_managed).bible_db.clone()?;
+    let t0 = std::time::Instant::now();
+    let mut unread = false;
+    let titles = db.song_titles().unwrap_or_else(|e| {
+        unread = true;
+        log::warn!("[DET-SONG] Couldn't read song titles, hearing cued titles only: {e}");
+        Vec::new()
+    });
+    // First lines are weaker evidence, so one heard is only a card. Without them titles still work.
+    let lines = db.song_first_lines().unwrap_or_else(|e| {
+        unread = true;
+        log::warn!("[DET-SONG] Couldn't read first lines, hearing titles only: {e}");
+        Vec::new()
+    });
+    if unread {
+        emit_if_live(app, live, crate::events::EVENT_SONGS_UNREAD, ());
+    }
+    let index = hark_detection::songs::TitleIndex::new(&titles).with_first_lines(&lines);
+    log::info!("[DET-SONG] {} titles and first lines to hear, read in {:?}", index.len(), t0.elapsed());
+    Some(Arc::new(index))
 }
 
 /// Resolve spotted queries and emit them. Fragments and the hold-release tick
@@ -1495,6 +1607,7 @@ fn emit_songs(
     app: &AppHandle,
     live: &Live,
     queries: &[hark_detection::SongQuery],
+    named: Option<&hark_detection::HymnalName>,
     transcript: &str,
     t0: std::time::Instant,
 ) {
@@ -1506,7 +1619,7 @@ fn emit_songs(
     //    handle and the hymnal slug, so a hymnal import never holds it up. The
     //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
     //    doc comment above for why try-and-skip isn't used here.
-    let results = {
+    let super::song_detection::Resolved { results, missing, unread } = {
         let app_managed: State<'_, Mutex<AppState>> = app.state();
         let (db, number_hymnal) = {
             let app_state = lock_or_recover(&app_managed);
@@ -1520,9 +1633,16 @@ fn emit_songs(
         if !cooldown.enter_session(live.session) {
             return;
         }
-        super::song_detection::resolve_queries(&db, &number_hymnal, queries, &mut cooldown)
+        super::song_detection::resolve_queries(&db, &number_hymnal, named, queries, &mut cooldown)
     }; // cooldown guard drops here
 
+    if let Some(missing) = missing {
+        log::info!("[DET-SONG] Heard {} {}, lacks {:?}", missing.hymnal, missing.said(), missing.lacks);
+        emit_if_live(app, live, crate::events::EVENT_SONG_HYMNAL_MISSING, &missing);
+    }
+    if unread {
+        emit_if_live(app, live, crate::events::EVENT_SONGS_UNREAD, ());
+    }
     if results.is_empty() {
         return;
     }
@@ -1576,9 +1696,14 @@ fn word_hits(
 ///
 /// Locks are taken one at a time and each is dropped before the next
 /// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
-/// `AppState`). They are never nested.
-fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
-    use hark_detection::{hybrid, DetectionMerger, DirectDetector};
+/// the sent quotes, `AppState`). They are never nested.
+fn run_semantic_detection(
+    app: &AppHandle,
+    live: &Live,
+    transcript: &str,
+    sent: &Mutex<hark_detection::early::SentQuotes>,
+) {
+    use hark_detection::{hybrid, DetectionMerger};
 
     let t0 = std::time::Instant::now();
     log::info!("[DET-SEMANTIC] Running on: {:?}", truncate_safe(transcript, 80));
@@ -1591,6 +1716,10 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
         log::debug!("[DET-SEMANTIC] Skipping, fewer than 2 significant words");
         return;
     };
+    if names_song_only(app, live, transcript, said) {
+        log::info!("[DET-SEMANTIC] Skipping, it names a song and no verse says it");
+        return;
+    }
 
     #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
     let now_ms = std::time::SystemTime::now()
@@ -1613,17 +1742,7 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     }
 
     // 4a. Direct wins. Drop verses the direct detector emitted recently.
-    {
-        let detector_state: State<'_, Mutex<DirectDetector>> = app.state();
-        let detector = lock_or_recover(&detector_state);
-        combined.retain(|d| {
-            !detector.recent_detections().iter().any(|r| {
-                r.book_number == d.verse_ref.book_number
-                    && r.chapter == d.verse_ref.chapter
-                    && r.verse_start == d.verse_ref.verse_start
-            })
-        });
-    }
+    drop_direct(app, &mut combined);
     if combined.is_empty() {
         log::info!("[DET-SEMANTIC] All candidates already covered by direct");
         return;
@@ -1631,24 +1750,28 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
 
     // 4b. Same managed merger as the direct path, so both share one cooldown and
     //     auto-queue policy and can't both emit the same verse.
-    let merged = {
+    let mut merged = {
         let merger_state: State<'_, Mutex<DetectionMerger>> = app.state();
         let mut merger = lock_or_recover(&merger_state);
         merger.merge(vec![], combined)
     };
+    // 4c. A verse an early card already showed goes again only when it is
+    //     surer now. Checked and noted under one lock, so the early worker
+    //     can't send the same verse in between.
+    {
+        let now = Instant::now();
+        let mut sent = lock_or_recover(sent);
+        sent.drop_repeats(&mut merged, now);
+        for m in &merged {
+            sent.note(hark_detection::early::verse_key(&m.detection.verse_ref), m.detection.confidence, now);
+        }
+    }
     if merged.is_empty() {
         return;
     }
 
     // 5. Look up verse text and emit. The guards drop before the emit.
-    let results: Vec<super::detection::DetectionResult> = {
-        let managed: State<'_, Mutex<AppState>> = app.state();
-        let app_state = lock_or_recover(&managed);
-        merged
-            .iter()
-            .map(|m| super::detection::to_result(&app_state, m))
-            .collect()
-    };
+    let results = verse_results(app, &merged);
     for r in &results {
         log::info!(
             "[DET-SEMANTIC] Found: {} ({:.0}% {}) auto_q={}",
@@ -1657,6 +1780,121 @@ fn run_semantic_detection(app: &AppHandle, live: &Live, transcript: &str) {
     }
     emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-SEMANTIC] Total: {:?}", t0.elapsed());
+}
+
+/// Whether a sentence is only an installed song title or first line that no verse says word for
+/// word. "Amazing grace." then opens the song card alone, not a loose quote card above it, while
+/// "Great is thy faithfulness." is still searched. A failed phrase read searches as before.
+fn names_song_only(app: &AppHandle, live: &Live, sentence: &str, said: &str) -> bool {
+    use super::song_detection::SessionSpotter;
+
+    let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
+    if !lock_or_recover(&spotter_state).names_song(live.session, sentence) {
+        return false;
+    }
+    let db = {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        db
+    };
+    db.is_some_and(|db| db.phrase_verses(said, 1).is_ok_and(|verses| verses.is_empty()))
+}
+
+/// Drops verses the direct detector emitted recently. Direct wins.
+fn drop_direct(app: &AppHandle, found: &mut Vec<hark_detection::Detection>) {
+    let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
+    let detector = lock_or_recover(&detector_state);
+    found.retain(|d| {
+        !detector.recent_detections().iter().any(|r| {
+            r.book_number == d.verse_ref.book_number
+                && r.chapter == d.verse_ref.chapter
+                && r.verse_start == d.verse_ref.verse_start
+        })
+    });
+}
+
+/// Merged verses with their text, for the frontend.
+fn verse_results(
+    app: &AppHandle,
+    merged: &[hark_detection::MergedDetection],
+) -> Vec<super::detection::DetectionResult> {
+    let managed: State<'_, Mutex<AppState>> = app.state();
+    let app_state = lock_or_recover(&managed);
+    merged.iter().map(|m| super::detection::to_result(&app_state, m)).collect()
+}
+
+/// Quote cards from the words heard so far, before the sentence ends. Only the
+/// FTS5 phrase index is asked, and only a run of words one verse holds counts.
+/// An early card is a suggestion, never sure, so it can't join the schedule or
+/// reach the room. It takes the same direct-wins filter, merger and session
+/// check as the sentence search, which can still make the same verse sure.
+fn run_early_quotes(
+    app: &AppHandle,
+    live: &Live,
+    text: &str,
+    finder: &mut hark_detection::early::EarlyQuotes,
+    sent: &Mutex<hark_detection::early::SentQuotes>,
+) {
+    use hark_detection::{early, DetectionMerger};
+
+    let t0 = Instant::now();
+    let db = {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let db = lock_or_recover(&managed).bible_db.clone();
+        db
+    };
+    let Some(db) = db else { return };
+    let hits = finder.find(text, |run| match db.phrase_verses(run, 2) {
+        Ok(verses) => Some(verses),
+        Err(e) => {
+            log::debug!("[DET-EARLY] Phrase search failed: {e}");
+            None
+        }
+    });
+    if hits.is_empty() {
+        log::debug!("[DET-EARLY] Nothing in {:?} ({:?})", truncate_safe(text, 60), t0.elapsed());
+        return;
+    }
+
+    #[expect(clippy::cast_possible_truncation, reason = "millis fit u64 for centuries")]
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut found: Vec<_> = hits.iter().map(|h| early::to_detection(h, now_ms)).collect();
+    drop_direct(app, &mut found);
+    // Checked and noted under one lock, so the sentence search can't send the
+    // same verse in between.
+    {
+        let now = Instant::now();
+        let mut sent = lock_or_recover(sent);
+        found.retain(|d| sent.early_ok(early::verse_key(&d.verse_ref), now));
+        for d in &found {
+            sent.note(early::verse_key(&d.verse_ref), d.confidence, now);
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+
+    let mut merged = {
+        let merger_state: State<'_, Mutex<DetectionMerger>> = app.state();
+        let mut merger = lock_or_recover(&merger_state);
+        merger.merge(vec![], found)
+    };
+    // Never sure, even if the auto-queue line is ever set below an early card.
+    for m in &mut merged {
+        m.auto_queued = false;
+    }
+    if merged.is_empty() {
+        return;
+    }
+    let results = verse_results(app, &merged);
+    for r in &results {
+        log::info!("[DET-EARLY] Found: {} ({:.0}%) from {:?}", r.verse_ref, r.confidence * 100.0, truncate_safe(text, 80));
+    }
+    emit_if_live(app, live, "verse_detections", &results);
+    log::info!("[DET-EARLY] Total: {:?}", t0.elapsed());
 }
 
 /// Steps 1 to 3 of [`run_semantic_detection`] for one search text: the FTS5
@@ -3458,5 +3696,36 @@ mod tests {
         ask_release(true, &quiet, later, || false, &tx);
         ask_release(false, &quiet, later, || true, &tx);
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_early_search_reads_the_finished_words_and_the_words_still_coming() {
+        assert_eq!(early_words("seek ye first", "the kingdom of"), "seek ye first the kingdom of");
+        assert_eq!(early_words("", "the kingdom of"), "the kingdom of");
+        assert_eq!(early_words("seek ye first", ""), "seek ye first");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_early_search_waits_its_turn_and_takes_the_latest_words() {
+        use hark_detection::early::{EarlyPace, EARLY_GAP};
+        let (tx, mut rx) = tokio::sync::watch::channel(String::new());
+        let mut pace = EarlyPace::default();
+        tx.send("draw nigh".into()).unwrap();
+        assert_eq!(early_text(&mut rx, &pace).await, None, "too few words");
+        tx.send("draw nigh to God and he".into()).unwrap();
+        let text = early_text(&mut rx, &pace).await.unwrap();
+        assert_eq!(text, "draw nigh to God and he");
+        pace.ran(&text, tokio::time::Instant::now().into_std());
+        assert_eq!(early_text(&mut rx, &pace).await, None, "the same words");
+        // Words that come while it waits its turn are searched instead.
+        let t0 = tokio::time::Instant::now();
+        tx.send("draw nigh to God and he will".into()).unwrap();
+        let later = tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            later.send("draw nigh to God and he will draw".into()).unwrap();
+        });
+        assert_eq!(early_text(&mut rx, &pace).await.as_deref(), Some("draw nigh to God and he will draw"));
+        assert!(t0.elapsed() >= EARLY_GAP);
     }
 }

@@ -13,8 +13,12 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
-import { useSongs } from "@/hooks/use-songs"
+import { useSettingsStore } from "@/stores/settings-store"
+import { songActions, useSongs } from "@/hooks/use-songs"
+import { numberHymnalOn } from "@/lib/hymnal-visibility"
+import { cn } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
 import { forgetSongs } from "@/search/data"
 import { AddHymnalRows } from "@/components/settings/add-packs"
@@ -162,11 +166,19 @@ function NamePrompt({
 function HymnalRow({
   hymnal,
   busy,
+  off,
+  numbers,
+  onSwitch,
   onRename,
   onDelete,
 }: {
   hymnal: HymnalInfo
   busy: boolean
+  /** Turned off: left out of song lists, searches and detection. */
+  off: boolean
+  /** Plain hymn numbers go to this hymnal. */
+  numbers: boolean
+  onSwitch: (slug: string, on: boolean) => void
   onRename: (slug: string, name: string) => Promise<void>
   onDelete: (slug: string, name: string) => void
 }) {
@@ -191,6 +203,7 @@ function HymnalRow({
   return (
     <div
       ref={dropTimer}
+      data-hymnal={hymnal.slug}
       className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2"
     >
       {renaming ? (
@@ -203,17 +216,22 @@ function HymnalRow({
           onCancel={() => setRenaming(false)}
         />
       ) : (
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>
           <span className="truncate text-sm font-medium text-text">{hymnal.name}</span>
           <span className="text-2xs text-text-3">
             {hymnal.songCount} {hymnal.songCount === 1 ? "song" : "songs"}
             {hymnal.language !== "en" && ` · ${hymnal.language.toUpperCase()}`}
+            {off && " · Off"}
+            {numbers && " · Hymn numbers go here"}
           </span>
         </div>
       )}
 
       {hymnal.builtin ? (
-        <Badge variant="outline" className="shrink-0 text-2xs text-text-3">
+        <Badge
+          variant="outline"
+          className={cn("shrink-0 text-2xs text-text-3", off && "opacity-50")}
+        >
           Built-in
         </Badge>
       ) : (
@@ -263,6 +281,13 @@ function HymnalRow({
           </div>
         )
       )}
+
+      <Switch
+        aria-label={`Use ${hymnal.name}`}
+        checked={!off}
+        disabled={busy}
+        onCheckedChange={(on) => onSwitch(hymnal.slug, on)}
+      />
     </div>
   )
 }
@@ -396,6 +421,9 @@ export function ManageHymnalsDialog({
   const { loadHymnals, search } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
+  const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
+  const numberHymnal = useSettingsStore((s) => s.numberHymnal)
+  const numbersGoTo = numberHymnalOn(hymnals, numberHymnal, hymnalsOff)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
 
@@ -509,6 +537,51 @@ export function ManageHymnalsDialog({
     [loadHymnals],
   )
 
+  // Off hymnals leave song lists, searches and detection at once. Things
+  // already chosen (schedule, Preview, On screen) keep working.
+  const handleSwitch = useCallback((slug: string, on: boolean) => {
+    const settings = useSettingsStore.getState()
+    const { hymnalsOff: before, numberHymnal: preferred } = settings
+    const after = on ? before.filter((s) => s !== slug) : [...before, slug]
+    const list = useSongStore.getState().hymnals
+    const nameOf = (s: string) => list.find((h) => h.slug === s)?.name ?? s
+
+    void settings.setHymnalsOff(after).then(
+      () => {
+        forgetSongs()
+        const from = numberHymnalOn(list, preferred, before)
+        const to = numberHymnalOn(list, preferred, after)
+        if (to === null) {
+          notify.info("Every hymnal is off", {
+            detail: "Hark won't hear hymn numbers or titles. Turn a hymnal on to search its songs.",
+          })
+        } else if (to !== from) {
+          notify.info(
+            to === preferred
+              ? `Hymn numbers go to ${nameOf(to)} again`
+              : `Hymn numbers now go to ${nameOf(to)}`,
+            from !== null && to !== preferred
+              ? { detail: `${nameOf(from)} is turned off.` }
+              : undefined,
+          )
+        }
+        // Move the song list off a hymnal that just went, then search again.
+        return songActions.loadHymnals().then(() => songActions.refresh())
+      },
+      (err: unknown) => {
+        // Put the switch back the way detection still has it.
+        useSettingsStore.setState((s) => ({
+          hymnalsOff: on
+            ? [...s.hymnalsOff.filter((x) => x !== slug), slug]
+            : s.hymnalsOff.filter((x) => x !== slug),
+        }))
+        notify.error(`Couldn't turn ${nameOf(slug)} ${on ? "on" : "off"}`, {
+          detail: `${String(err)}. Try the switch again.`,
+        })
+      },
+    )
+  }, [])
+
   const handleDelete = useCallback(
     (slug: string, name: string) => {
       void (async () => {
@@ -517,15 +590,15 @@ export function ManageHymnalsDialog({
           await invoke("delete_hymnal", { slug })
           forgetSongs()
           notify.success(`Deleted "${name}"`)
+          // A deleted hymnal is no longer off.
+          const settings = useSettingsStore.getState()
+          if (settings.hymnalsOff.includes(slug)) {
+            await settings.setHymnalsOff(settings.hymnalsOff.filter((s) => s !== slug))
+          }
+          // Loading moves the selection off a deleted hymnal. Browse the new
+          // one with an empty query.
           await loadHymnals()
-          // If the deleted hymnal was selected, fall back to "sda" and browse
-          // that with an empty query.
           if (selectedHymnal === slug) {
-            const hymnalsNow = useSongStore.getState().hymnals
-            const fallback = hymnalsNow.some((h) => h.slug === "sda")
-              ? "sda"
-              : (hymnalsNow[0]?.slug ?? null)
-            useSongStore.getState().setSelectedHymnal(fallback)
             await search("")
           }
         } catch (err) {
@@ -547,8 +620,8 @@ export function ManageHymnalsDialog({
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
           <DialogDescription>
-            Add hymnals from Hark&apos;s list or import your own. You can rename or delete the ones
-            you added. Built-in hymnals can&apos;t be changed.
+            Add hymnals from Hark&apos;s list or import your own. Turn a hymnal off to leave it out
+            of searches and what Hark hears. You can rename or delete the ones you added.
           </DialogDescription>
         </DialogHeader>
 
@@ -561,6 +634,9 @@ export function ManageHymnalsDialog({
                 key={hymnal.slug}
                 hymnal={hymnal}
                 busy={busy}
+                off={hymnalsOff.includes(hymnal.slug)}
+                numbers={hymnal.slug === numbersGoTo}
+                onSwitch={handleSwitch}
                 onRename={handleRename}
                 onDelete={handleDelete}
               />

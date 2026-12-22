@@ -35,6 +35,7 @@ fn read(fragments: &[&str], gap: u64) -> Found {
                 SongQuery::HymnNumber { number, .. } => (format!("hymn {number}"), true),
                 SongQuery::HymnCard { number, .. } => (format!("hymn {number}"), false),
                 SongQuery::Title(title) => (format!("title {}", title.text), title.cued),
+                SongQuery::HymnCode { code, sure, .. } => (format!("code {code}"), sure),
             };
             *found.entry(name).or_default() |= queued;
         }

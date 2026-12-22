@@ -33,6 +33,7 @@ const SOURCE_LABEL: Record<string, string> = {
   quote: "Quoted",
   vector: "Close in meaning",
   "hymn-number": "Hymn number said",
+  "hymn-code": "Hymn code said",
   title: "Title said",
 }
 

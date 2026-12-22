@@ -615,4 +615,41 @@ describe("settings store", () => {
     await hydrateSettings()
     expect(mockInvoke).toHaveBeenCalledWith("set_number_hymnal", { slug: "hymnal360" })
   })
+
+  it("every hymnal is on until one is turned off", async () => {
+    mockGet.mockResolvedValue(null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+    expect(mockInvoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: [] })
+  })
+
+  it("turning hymnals off tells Rust and is saved", async () => {
+    mockGet.mockResolvedValue(null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    mockInvoke.mockClear()
+    await useSettingsStore.getState().setHymnalsOff(["sda"])
+    expect(useSettingsStore.getState().hymnalsOff).toEqual(["sda"])
+    expect(mockInvoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: ["sda"] })
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("hymnalsOff", ["sda"])
+  })
+
+  it("hydrate sends the saved off hymnals to Rust, keeping only slugs", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "hymnalsOff" ? ["popular", 3, null, "user-1"] : null,
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().hymnalsOff).toEqual(["popular", "user-1"])
+    expect(mockInvoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: ["popular", "user-1"] })
+  })
+
+  it("a saved off list that isn't a list turns every hymnal on", async () => {
+    mockGet.mockImplementation(async (key: string) => (key === "hymnalsOff" ? "sda" : null))
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+  })
 })

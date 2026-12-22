@@ -192,6 +192,18 @@ pub mod testing {
         (db, bundled, user)
     }
 
+    /// [`fixture`] with a bundled DB that lost its song tables, so every song read fails.
+    pub fn fixture_with_unreadable_songs() -> (BibleDb, TempDb, TempDb) {
+        let bundled = TempDb::new("bundled");
+        let user = TempDb::new("user");
+        seed_bundled(bundled.path());
+        let conn = Connection::open(bundled.path()).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE songs; DROP TABLE hymnals;").unwrap();
+        drop(conn);
+        let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
+        (db, bundled, user)
+    }
+
     /// Insert one song into `conn` with one section and an FTS row.
     #[expect(
         clippy::too_many_arguments,

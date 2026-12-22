@@ -17,6 +17,7 @@ import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { songActions, useSongs } from "@/hooks/use-songs"
 import { useSongStore } from "@/stores/song-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import {
   useBroadcastStore,
   useScheduleStore,
@@ -44,6 +45,7 @@ const ALL_HYMNALS = "__all"
 export function SongsTab() {
   const { results, selectedSong, activeSectionIndex, search, loadSong, present } = useSongs()
   const hymnals = useSongStore((s) => s.hymnals)
+  const hymnalsOff = useSettingsStore((s) => s.hymnalsOff)
   const selectedHymnal = useSongStore((s) => s.selectedHymnal)
   const familySibling = useSongStore((s) => s.familySibling)
   const displayMode = useSongStore((s) => s.displayMode)
@@ -130,7 +132,7 @@ export function SongsTab() {
     [hymnals],
   )
 
-  const pickerHymnals = visibleHymnals(hymnals)
+  const pickerHymnals = visibleHymnals(hymnals, hymnalsOff)
 
   return (
     <div className="flex min-h-0 flex-auto flex-col">

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{BibleDb, USER_DB_SCHEMA};
 use crate::error::BibleError;
+use crate::hymnals::OffHymnals;
 
 /// One section of a song, such as a stanza or refrain. Each section is one slide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,9 +85,39 @@ fn build_song_fts_query(input: &str) -> String {
                 .collect::<String>()
         })
         .filter(|w| !w.is_empty())
-        .map(|w| format!("{w}*"))
+        // FTS5 takes an apostrophe only inside quotes: "jesus'"* matches "Jesus'".
+        .map(|w| if w.contains('\'') { format!("\"{w}\"*") } else { format!("{w}*") })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A song code typed as "N31", "n 31" or "NG3", as the one word a title holds it as.
+/// Supplements like the Twi SDA Nkekaho are known by these codes, not by numbers.
+fn song_code(input: &str) -> Option<String> {
+    let lower = input.to_lowercase();
+    let (letters, digits) = lower.split_at(lower.find(|c: char| c.is_ascii_digit())?);
+    let letters = letters.trim_end();
+    (matches!(letters, "n" | "ng") && digits.chars().all(|c| c.is_ascii_digit()))
+        .then(|| format!("{letters}{digits}"))
+}
+
+/// An FTS5 query for titles that hold `input` as a phrase, as in
+/// `title : "to god be the glory"`. Empty when `input` has no words.
+fn build_title_phrase_query(input: &str) -> String {
+    build_phrase_query("title", input)
+}
+
+/// An FTS5 query for `column` holding `input` as a phrase. Empty when `input` has no words.
+fn build_phrase_query(column: &str, input: &str) -> String {
+    let words: Vec<String> = input
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    format!("{column} : \"{}\"", words.join(" "))
 }
 
 /// A summary `SELECT` over one database, `main` or `userdb`.
@@ -102,27 +133,34 @@ fn summary_select(db: &str) -> String {
     )
 }
 
-/// CTE listing every shadow hymnal, meaning a family member that isn't its
-/// family's primary. The primary is the first by `(builtin DESC, sort_order,
+/// CTEs naming the hymnals song lists and searches leave out. `off` holds the
+/// ones the operator turned off, read from the JSON array bound at `?{off_param}`.
+/// `shadows` holds every family member that isn't its family's primary among the
+/// hymnals still on. The primary is the first by `(builtin DESC, sort_order,
 /// name)`, the same order `list_hymnals` and `get_family_sibling` use. Shadows
 /// are language versions reached through the bilingual switcher, so All-mode
-/// lists and searches skip them.
+/// lists and searches skip them. With the English SDA Hymnal off, its Twi
+/// version is the family's primary and shows on its own. `hidden` is both.
 ///
-/// The string starts with `WITH` and ends with the `shadows AS (...)` clause,
+/// The string starts with `WITH` and ends with the `hidden AS (...)` clause,
 /// so callers can append more CTEs after a comma.
-fn shadows_cte() -> String {
+fn hidden_cte(off_param: usize) -> String {
     format!(
-        "WITH fam AS ( \
+        "WITH off AS (SELECT value AS slug FROM json_each(?{off_param})), \
+         fam AS ( \
              SELECT slug, family, builtin, sort_order, name \
                  FROM main.hymnals WHERE family IS NOT NULL \
+                 AND slug NOT IN (SELECT slug FROM off) \
              UNION ALL \
              SELECT slug, family, builtin, sort_order, name \
                  FROM {USER_DB_SCHEMA}.hymnals WHERE family IS NOT NULL \
+                 AND slug NOT IN (SELECT slug FROM off) \
          ), ranked AS ( \
              SELECT slug, ROW_NUMBER() OVER ( \
                  PARTITION BY family ORDER BY builtin DESC, sort_order, name \
              ) AS rn FROM fam \
-         ), shadows AS (SELECT slug FROM ranked WHERE rn > 1)"
+         ), shadows AS (SELECT slug FROM ranked WHERE rn > 1), \
+         hidden AS (SELECT slug FROM shadows UNION ALL SELECT slug FROM off)"
     )
 }
 
@@ -155,6 +193,10 @@ impl BibleDb {
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
+        let off = self.hymnals_off();
+        if hymnal.is_some_and(|slug| off.slugs.contains(slug)) {
+            return Ok(vec![]);
+        }
         let conn = self.live_conn();
 
         let main = summary_select("main");
@@ -172,20 +214,68 @@ impl BibleDb {
             let rows = stmt.query_map(rusqlite::params![slug, limit as i64], map_summary)?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         } else {
-            // All hymnals. Skip shadow hymnals, since their songs show up through the
-            // bilingual switcher and would duplicate rows here.
-            let cte = shadows_cte();
+            // All hymnals. Skip off hymnals, and shadow hymnals, since their songs show
+            // up through the bilingual switcher and would duplicate rows here.
+            let cte = hidden_cte(2);
             let sql = format!(
                 "{cte} \
-                 {main} WHERE s.hymnal_slug NOT IN (SELECT slug FROM shadows) \
+                 {main} WHERE s.hymnal_slug NOT IN (SELECT slug FROM hidden) \
                  UNION ALL \
-                 {user} WHERE s.hymnal_slug NOT IN (SELECT slug FROM shadows) \
+                 {user} WHERE s.hymnal_slug NOT IN (SELECT slug FROM hidden) \
                  ORDER BY 2, 3 LIMIT ?1"
             );
             let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(rusqlite::params![limit as i64], map_summary)?;
+            let rows = stmt.query_map(rusqlite::params![limit as i64, off.json], map_summary)?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         }
+    }
+
+    /// Every installed song title across both databases, once each, so live detection can
+    /// hear a title said with no cue. Off and shadow hymnals are left out, as in
+    /// [`Self::list_songs`].
+    pub fn song_titles(&self) -> Result<Vec<String>, BibleError> {
+        let off = self.hymnals_off();
+        let conn = self.point_conn();
+        let cte = hidden_cte(1);
+        let sql = format!(
+            "{cte} \
+             SELECT title FROM main.songs WHERE hymnal_slug NOT IN (SELECT slug FROM hidden) \
+             UNION \
+             SELECT title FROM {USER_DB_SCHEMA}.songs \
+                 WHERE hymnal_slug NOT IN (SELECT slug FROM hidden)"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([&off.json], |row| row.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The first line of every installed song's first verse, as the song previews read it,
+    /// from the same hymnals [`Self::song_titles`] reads. A song with no verses gives none.
+    pub fn song_first_lines(&self) -> Result<Vec<String>, BibleError> {
+        let off = self.hymnals_off();
+        let conn = self.point_conn();
+        let cte = hidden_cte(1);
+        let first = |db: &str| {
+            format!(
+                "SELECT (SELECT text FROM {db}.song_sections ss WHERE ss.song_id = s.id \
+                     ORDER BY position ASC LIMIT 1) AS text \
+                 FROM {db}.songs s WHERE s.hymnal_slug NOT IN (SELECT slug FROM hidden)"
+            )
+        };
+        let sql = format!("{cte} SELECT text FROM ({} UNION ALL {}) WHERE text IS NOT NULL", first("main"), first(USER_DB_SCHEMA));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([&off.json], |row| row.get::<_, String>(0))?;
+        let mut lines = Vec::new();
+        for text in rows {
+            let text = text?;
+            let line = text.split('\n').next().unwrap_or(&text).trim();
+            if !line.is_empty() {
+                lines.push(line.to_owned());
+            }
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        Ok(lines)
     }
 
     /// Fetch one song by hymnal and id, with its sections in order.
@@ -308,9 +398,10 @@ impl BibleDb {
             .collect::<Result<Vec<_>, _>>()?;
         drop(stmt);
 
-        // 3. The first candidate that has the number wins. The shared probe loads
-        //    sections from the right DB.
-        for slug in sibling_slugs {
+        // 3. The first candidate still on that has the number wins. The shared probe
+        //    loads sections from the right DB.
+        let off = self.hymnals_off();
+        for slug in sibling_slugs.into_iter().filter(|slug| !off.slugs.contains(slug)) {
             if let Some(song) = Self::find_song_in_dbs(&conn, "s.number", &slug, number)? {
                 return Ok(Some(song));
             }
@@ -352,11 +443,12 @@ impl BibleDb {
         if query.trim().is_empty() {
             return Ok(vec![]);
         }
+        let off = self.hymnals_off();
         let conn = self.live_conn();
         // One snapshot for every read here, so a hymnal imported or deleted on
         // another connection can't land between the song row and its lyrics.
         let conn = conn.unchecked_transaction()?;
-        Self::search_songs_on(&conn, query, hymnal, limit)
+        Self::search_songs_on(&conn, &off, query, hymnal, limit)
     }
 
     /// [`Self::search_songs`] and the first line of each hit, on one read
@@ -372,9 +464,52 @@ impl BibleDb {
         if query.trim().is_empty() {
             return Ok((vec![], Ok(vec![])));
         }
+        let off = self.hymnals_off();
         let conn = self.live_conn();
         let conn = conn.unchecked_transaction()?;
-        let found = Self::search_songs_on(&conn, query, hymnal, limit)?;
+        let found = Self::search_songs_on(&conn, &off, query, hymnal, limit)?;
+        let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
+        let previews = Self::song_previews_on(&conn, &keys);
+        Ok((found, previews))
+    }
+
+    /// Songs whose title holds `query` as a whole phrase, with their first lines, as
+    /// [`Self::search_songs_with_previews`] gives them. A spoken title is looked up this
+    /// way too, so the song it names exactly is never ranked out by songs that share
+    /// its common words.
+    pub fn search_song_titles_with_previews(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
+        self.search_phrase_with_previews(&build_title_phrase_query(query), None, limit)
+    }
+
+    /// Songs whose words hold `query` as a whole phrase, in `hymnal` or all, with their
+    /// first lines. A first line said word for word finds its song this way, where the
+    /// full-text search ranks songs that share its common words above it.
+    pub fn search_song_words_with_previews(
+        &self,
+        query: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
+        self.search_phrase_with_previews(&build_phrase_query("body", query), hymnal, limit)
+    }
+
+    fn search_phrase_with_previews(
+        &self,
+        fts: &str,
+        hymnal: Option<&str>,
+        limit: usize,
+    ) -> Result<SongsWithPreviews, BibleError> {
+        if fts.is_empty() {
+            return Ok((vec![], Ok(vec![])));
+        }
+        let off = self.hymnals_off();
+        let conn = self.live_conn();
+        let conn = conn.unchecked_transaction()?;
+        let found = Self::search_songs_fts(&conn, &off, fts, hymnal, limit)?;
         let keys: Vec<_> = found.iter().map(|s| (s.hymnal_slug.clone(), s.id)).collect();
         let previews = Self::song_previews_on(&conn, &keys);
         Ok((found, previews))
@@ -382,33 +517,48 @@ impl BibleDb {
 
     fn search_songs_on(
         conn: &rusqlite::Connection,
+        off: &OffHymnals,
         query: &str,
         hymnal: Option<&str>,
         limit: usize,
     ) -> Result<Vec<SongSummary>, BibleError> {
         let q = query.trim();
-        if q.is_empty() {
+        if q.is_empty() || hymnal.is_some_and(|slug| off.slugs.contains(slug)) {
             return Ok(vec![]);
         }
         if q.chars().all(|c| c.is_ascii_digit()) {
-            return Self::search_songs_numeric(conn, q, hymnal, limit);
+            return Self::search_songs_numeric(conn, off, q, hymnal, limit);
+        }
+        if let Some(code) = song_code(q) {
+            // "N3" is the song coded N3, so it comes before N30 to N39.
+            let exact = format!("title : {code}");
+            let mut found = Self::search_songs_fts(conn, off, &exact, hymnal, limit)?;
+            for song in Self::search_songs_fts(conn, off, &format!("{code}*"), hymnal, limit)? {
+                let key = (&song.hymnal_slug, song.id);
+                if !found.iter().any(|f| (&f.hymnal_slug, f.id) == key) {
+                    found.push(song);
+                }
+            }
+            found.truncate(limit);
+            return Ok(found);
         }
 
         let fts = build_song_fts_query(q);
         if fts.is_empty() {
             return Ok(vec![]);
         }
-        Self::search_songs_fts(conn, &fts, hymnal, limit)
+        Self::search_songs_fts(conn, off, &fts, hymnal, limit)
     }
 
     /// Numeric search. Matches by hymn-number prefix, so "7" finds 7, 70 to 79,
     /// 700 and so on, merged across both DBs and ordered by number.
     ///
-    /// Unscoped (All mode) searches skip shadow hymnals via [`shadows_cte`] for the
-    /// same reason as [`Self::list_songs`]. A scoped search already names one
-    /// hymnal, so family membership doesn't matter.
+    /// Unscoped (All mode) searches skip off and shadow hymnals via [`hidden_cte`]
+    /// for the same reason as [`Self::list_songs`]. A scoped search already names
+    /// one hymnal that is on, so family membership doesn't matter.
     fn search_songs_numeric(
         conn: &rusqlite::Connection,
+        off: &OffHymnals,
         q: &str,
         hymnal: Option<&str>,
         limit: usize,
@@ -431,20 +581,20 @@ impl BibleDb {
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         } else {
-            // All: exclude shadow hymnals so numeric search mirrors list_songs.
-            let cte = shadows_cte();
+            // All: exclude off and shadow hymnals so numeric search mirrors list_songs.
+            let cte = hidden_cte(3);
             let sql = format!(
                 "{cte} \
                  {main} WHERE CAST(s.number AS TEXT) LIKE ?1 \
-                     AND s.hymnal_slug NOT IN (SELECT slug FROM shadows) \
+                     AND s.hymnal_slug NOT IN (SELECT slug FROM hidden) \
                  UNION ALL \
                  {user} WHERE CAST(s.number AS TEXT) LIKE ?1 \
-                     AND s.hymnal_slug NOT IN (SELECT slug FROM shadows) \
+                     AND s.hymnal_slug NOT IN (SELECT slug FROM hidden) \
                  ORDER BY 3 LIMIT ?2"
             );
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
-                .query_map(rusqlite::params![pattern, limit as i64], map_summary)?
+                .query_map(rusqlite::params![pattern, limit as i64, off.json], map_summary)?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         }
@@ -455,12 +605,15 @@ impl BibleDb {
     /// The numeric path in [`BibleDb::search_songs`] uses `LIKE '<n>%'` for
     /// type-ahead. This returns only the song whose `number` equals `number`.
     /// Checks `main` first, then `userdb`, and returns the first match, like
-    /// [`BibleDb::get_song`].
+    /// [`BibleDb::get_song`]. A hymnal that is off has no numbers.
     pub fn get_song_by_number(
         &self,
         hymnal: &str,
         number: i64,
     ) -> Result<Option<SongSummary>, BibleError> {
+        if self.hymnal_is_off(hymnal) {
+            return Ok(None);
+        }
         let conn = self.point_conn();
 
         for db in ["main", USER_DB_SCHEMA] {
@@ -477,6 +630,42 @@ impl BibleDb {
         }
 
         Ok(None)
+    }
+
+    /// The songs, in any hymnal, whose title starts with `code`, a space, a middle dot and a
+    /// space, as the Twi SDA hymnal's supplement writes "N31 · Title". The match is exact,
+    /// so N3 never finds N31. `main` comes before `userdb`. Hymnals that are off are left out.
+    pub fn songs_by_code(&self, code: &str) -> Result<Vec<SongSummary>, BibleError> {
+        let off = self.hymnals_off();
+        let mut found = self.coded_songs(code)?;
+        found.retain(|song| !off.slugs.contains(&song.hymnal_slug));
+        Ok(found)
+    }
+
+    /// The slug of a hymnal that is off and has a song under `code`, to say why
+    /// [`BibleDb::songs_by_code`] found nothing.
+    pub fn off_hymnal_with_code(&self, code: &str) -> Result<Option<String>, BibleError> {
+        let off = self.hymnals_off();
+        let found = self.coded_songs(code)?;
+        Ok(found.into_iter().map(|song| song.hymnal_slug).find(|slug| off.slugs.contains(slug)))
+    }
+
+    /// The songs under `code` in every hymnal, on or off.
+    fn coded_songs(&self, code: &str) -> Result<Vec<SongSummary>, BibleError> {
+        let conn = self.point_conn();
+        let mut found = Vec::new();
+        for db in ["main", USER_DB_SCHEMA] {
+            let sql = format!(
+                "{} WHERE substr(s.title, 1, length(?1) + 3) = ?1 || ' \u{b7} ' ORDER BY s.hymnal_slug",
+                summary_select(db)
+            );
+            let mut stmt = conn.prepare_cached(&sql)?;
+            let rows = stmt.query_map(rusqlite::params![code], map_summary)?;
+            for song in rows {
+                found.push(song?);
+            }
+        }
+        Ok(found)
     }
 
     /// The first lyric line and section count of each song, for search results.
@@ -531,12 +720,13 @@ impl BibleDb {
 
     /// Map of shadow slug to its family primary's slug, across both DBs.
     ///
-    /// A hymnal is a shadow if it isn't first in its family by
-    /// `(builtin DESC, sort_order, name)`, the order `list_hymnals` and
-    /// `get_family_sibling` use. The map only holds shadows. Primaries and hymnals
-    /// with no family are absent.
+    /// A hymnal is a shadow if it isn't first among its family's hymnals that are on,
+    /// by `(builtin DESC, sort_order, name)`, the order `list_hymnals` and
+    /// `get_family_sibling` use. The map only holds shadows. Primaries, hymnals
+    /// with no family and hymnals that are off are absent.
     fn shadow_primary_map(
         conn: &rusqlite::Connection,
+        off: &OffHymnals,
     ) -> Result<std::collections::HashMap<String, String>, BibleError> {
         let sql = format!(
             "SELECT slug, family FROM ( \
@@ -553,7 +743,7 @@ impl BibleDb {
             .collect::<Result<Vec<_>, _>>()?;
         let mut primary_of_family = std::collections::HashMap::new();
         let mut map = std::collections::HashMap::new();
-        for (slug, family) in rows {
+        for (slug, family) in rows.into_iter().filter(|(slug, _)| !off.slugs.contains(slug)) {
             match primary_of_family.entry(family) {
                 std::collections::hash_map::Entry::Vacant(e) => {
                     e.insert(slug); // first in order = primary
@@ -613,6 +803,7 @@ impl BibleDb {
     /// unbounded fetch.
     fn search_songs_fts(
         conn: &rusqlite::Connection,
+        off: &OffHymnals,
         fts: &str,
         hymnal: Option<&str>,
         limit: usize,
@@ -638,8 +829,8 @@ impl BibleDb {
         let raw_rows: Vec<SongSummary> = if let Some(slug) = hymnal {
             // Scoped to one hymnal. Widen to the full family so shadow-language lyrics are
             // searched, then fold shadow hits back to the primary. For a hymnal with no
-            // family the `scope` CTE is just {slug}.
-            let shadows = shadows_cte();
+            // family the `scope` CTE is just {slug}. Members that are off are left out.
+            let hidden = hidden_cte(4);
             let scope_cte = format!(
                 ", hyms AS ( \
                      SELECT slug, family FROM main.hymnals \
@@ -653,34 +844,36 @@ impl BibleDb {
                          AND h2.family = h1.family \
                  )"
             );
-            let slug_filter = " AND s.hymnal_slug IN (SELECT slug FROM scope)";
+            let slug_filter = " AND s.hymnal_slug IN (SELECT slug FROM scope) \
+                 AND s.hymnal_slug NOT IN (SELECT slug FROM off)";
             let main_b = fts_branch("main", slug_filter);
             let user_b = fts_branch(USER_DB_SCHEMA, slug_filter);
-            let sql = format!("{shadows}{scope_cte} {main_b} UNION ALL {user_b} ORDER BY r LIMIT ?2");
+            let sql = format!("{hidden}{scope_cte} {main_b} UNION ALL {user_b} ORDER BY r LIMIT ?2");
             let mut stmt = conn.prepare(&sql)?;
             // Bind to a named variable so the borrow of `stmt` ends before the block
             // closes. In tail position the `?` creates a temporary that outlives the block
             // and triggers E0597.
             let rows = stmt
-                .query_map(rusqlite::params![fts, fetch_limit, slug], map_summary)?
+                .query_map(rusqlite::params![fts, fetch_limit, slug, off.json], map_summary)?
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         } else {
-            // All mode has no slug filter. The folding step below removes shadow
-            // duplicates.
-            let main_b = fts_branch("main", "");
-            let user_b = fts_branch(USER_DB_SCHEMA, "");
+            // All mode leaves out only the hymnals that are off. The folding step
+            // below removes shadow duplicates.
+            let off_filter = " AND s.hymnal_slug NOT IN (SELECT value FROM json_each(?3))";
+            let main_b = fts_branch("main", off_filter);
+            let user_b = fts_branch(USER_DB_SCHEMA, off_filter);
             let sql = format!("{main_b} UNION ALL {user_b} ORDER BY r LIMIT ?2");
             let mut stmt = conn.prepare(&sql)?;
             let rows = stmt
-                .query_map(rusqlite::params![fts, fetch_limit], map_summary)?
+                .query_map(rusqlite::params![fts, fetch_limit, off.json], map_summary)?
                 .collect::<Result<Vec<_>, _>>()?;
             rows
         };
 
         // Walk hits in rank order. Fold shadow hits to their primary song, and drop
         // shadows with no number or with a number the primary doesn't have.
-        let map = Self::shadow_primary_map(conn)?;
+        let map = Self::shadow_primary_map(conn, off)?;
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for row in raw_rows {
@@ -720,8 +913,19 @@ mod tests {
     }
 
     #[test]
+    fn fts_query_quotes_words_with_an_apostrophe() {
+        assert_eq!(build_song_fts_query("Jesus' name"), "\"Jesus'\"* name*");
+    }
+
+    #[test]
     fn fts_query_empty() {
         assert_eq!(build_song_fts_query("  "), String::new());
+    }
+
+    #[test]
+    fn title_phrase_query_quotes_the_words_in_the_title_column() {
+        assert_eq!(build_title_phrase_query("To God Be The Glory!"), "title : \"to god be the glory\"");
+        assert_eq!(build_title_phrase_query("\"*"), String::new());
     }
 }
 
@@ -734,7 +938,7 @@ mod integration {
 
     use super::*;
     use crate::db::hymnal_schema_ddl;
-    use crate::hymnals::HymnalInfo;
+    use crate::hymnals::{HymnalInfo, NewHymnal, NewSong};
     use rusqlite::Connection;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -997,7 +1201,50 @@ mod integration {
         drop(db);
     }
 
+    #[test]
+    fn a_search_with_an_apostrophe_finds_songs_instead_of_failing() {
+        let (db, _b, _u) = fixture();
+        // "Jesus' Name" and "I'm" once made the full-text query a syntax error.
+        for query in ["All Hail the Power of Jesus' Name", "I'm coming home", "Lord's"] {
+            assert!(db.search_songs_with_previews(query, None, 5).is_ok(), "{query}");
+        }
+        let hits = db.search_songs("Amazing Grace'", None, 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        drop(db);
+    }
+
+    #[test]
+    fn title_phrase_search_finds_titles_holding_the_words_in_order() {
+        let (db, _b, _u) = fixture();
+        let titles = |query: &str| {
+            let (hits, previews) = db.search_song_titles_with_previews(query, 5).unwrap();
+            assert_eq!(previews.unwrap().len(), hits.len());
+            hits.into_iter().map(|s| (s.hymnal_slug, s.number)).collect::<Vec<_>>()
+        };
+        assert_eq!(titles("Holy, Holy, Holy Lord"), [("sda".to_string(), Some(2))]);
+        // Words out of order, or only in the lyrics, are no title.
+        for query in ["lord holy", "God Almighty", "grace amazing", "  "] {
+            assert_eq!(titles(query), Vec::new(), "{query}");
+        }
+        drop(db);
+    }
+
     // ── list_hymnals ────────────────────────────────────────────────
+
+    #[test]
+    fn words_phrase_search_finds_songs_whose_words_hold_the_phrase() {
+        let (db, _b, _u) = fixture();
+        let found = |query: &str, hymnal: Option<&str>| -> Vec<(String, i64)> {
+            let (hits, previews) = db.search_song_words_with_previews(query, hymnal, 5).unwrap();
+            assert_eq!(previews.unwrap().len(), hits.len());
+            hits.into_iter().map(|s| (s.hymnal_slug, s.id)).collect()
+        };
+        assert_eq!(found("amazing grace, how sweet", None), vec![("popular".to_string(), 3)]);
+        // The words in another order are no phrase.
+        assert_eq!(found("grace amazing", None), vec![]);
+        assert_eq!(found("amazing grace how sweet", Some("sda")), vec![]);
+        assert_eq!(found("", None), vec![]);
+    }
 
     #[test]
     fn list_hymnals_merges_both_dbs_with_counts() {
@@ -1275,6 +1522,50 @@ mod integration {
         // Prefix matching still works ("ama" → "amazing").
         let prefix = db.search_songs("ama", None, 50).unwrap();
         assert_eq!(prefix.len(), 2);
+        drop(db);
+    }
+
+    #[test]
+    fn a_song_code_finds_that_song_first() {
+        let (db, bundled, user) = fixture();
+        drop(db);
+        // A supplement known by codes, with no numbers. N3 has the longest words, so
+        // a plain prefix search ranks it below N30 to N39.
+        let conn = Connection::open(user.path()).unwrap();
+        conn.execute(
+            "INSERT INTO hymnals (slug, name, language, family, license, builtin, sort_order) \
+                 VALUES ('nk', 'Nkekaho', 'tw', NULL, '', 0, 101)",
+            [],
+        )
+        .unwrap();
+        let long = "Nyame ayɛ adɛ ".repeat(40);
+        for (id, code) in (3..=3).chain(30..=39).map(|n| (100 + n, format!("N{n}"))) {
+            let title = format!("{code} · Song {id}");
+            let body: &str = if code == "N3" { &long } else { "Yɛn Nyame" };
+            conn.execute(
+                "INSERT INTO songs (id, hymnal_slug, number, title, collection) \
+                     VALUES (?1, 'nk', NULL, ?2, 'Nkekaho')",
+                rusqlite::params![id, title],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO songs_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
+                rusqlite::params![id, title, body],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let db = BibleDb::open_with_user_db(bundled.path(), user.path()).unwrap();
+        let first = |q: &str, scope| {
+            let hits = db.search_songs(q, scope, 8).unwrap();
+            hits.first().map_or_else(String::new, |h| h.title.clone())
+        };
+        assert_eq!(first("N3", None), "N3 · Song 103");
+        assert_eq!(first("n3", Some("nk")), "N3 · Song 103");
+        assert_eq!(first("N 3", None), "N3 · Song 103");
+        // Still a prefix search after the code: N30 to N39 follow.
+        assert_eq!(db.search_songs("N3", None, 20).unwrap().len(), 11);
+        assert_eq!(first("N31", None), "N31 · Song 131");
         drop(db);
     }
 
@@ -1692,6 +1983,130 @@ mod integration {
         assert_eq!(hits[0].hymnal_slug, "popular");
     }
 
+    // ── hymnals turned off ──────────────────────────────────────────
+
+    const NO_SONGS: [crate::songs::SongSummary; 0] = [];
+    fn off(db: &BibleDb, slugs: &[&str]) {
+        db.set_hymnals_off(&slugs.iter().map(ToString::to_string).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_off_hymnal_leaves_lists_and_searches() {
+        let (db, _b, _u) = fixture();
+        off(&db, &["popular"]);
+        let all = db.list_songs(None, 100).unwrap();
+        assert!(all.iter().all(|s| s.hymnal_slug != "popular"), "{all:?}");
+        assert_eq!(all.len(), 4);
+        assert_eq!(db.list_songs(Some("popular"), 100).unwrap(), NO_SONGS);
+        // "amazing" is in Popular Hymns and in the user hymnal.
+        let hits = db.search_songs("amazing", None, 50).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].hymnal_slug, "user-test");
+        assert_eq!(db.search_songs("amazing", Some("popular"), 50).unwrap(), NO_SONGS);
+        let numbers = db.search_songs("1", None, 50).unwrap();
+        assert!(numbers.iter().all(|s| s.hymnal_slug != "popular"), "{numbers:?}");
+        assert_eq!(db.search_songs("1", Some("popular"), 50).unwrap(), NO_SONGS);
+        let (found, _) = db.search_songs_with_previews("amazing", None, 50).unwrap();
+        assert!(found.iter().all(|s| s.hymnal_slug != "popular"), "{found:?}");
+        assert!(db.get_song_by_number("popular", 1).unwrap().is_none());
+        assert!(!db.song_titles().unwrap().iter().any(|t| t.starts_with("Amazing Grace")));
+    }
+
+    #[test]
+    fn an_off_hymnal_leaves_first_lines_and_the_words_phrase_search() {
+        let (db, _b, _u) = fixture();
+        off(&db, &["popular"]);
+        let lines = db.song_first_lines().unwrap();
+        assert!(!lines.iter().any(|l| l.starts_with("Amazing grace")), "{lines:?}");
+        assert!(lines.iter().any(|l| l == "Amazing user tune"), "{lines:?}");
+        let (hits, _) = db.search_song_words_with_previews("amazing grace, how sweet", None, 5).unwrap();
+        assert_eq!(hits, NO_SONGS);
+        off(&db, &[]);
+        assert!(db.song_first_lines().unwrap().iter().any(|l| l.starts_with("Amazing grace")));
+    }
+
+    #[test]
+    fn an_off_added_hymnal_leaves_lists_and_searches() {
+        let (db, _b, _u) = fixture();
+        off(&db, &["user-test"]);
+        assert_eq!(db.search_songs("distinctiveuserword", None, 50).unwrap(), NO_SONGS);
+        assert!(db.list_songs(None, 100).unwrap().iter().all(|s| s.hymnal_slug != "user-test"));
+        assert!(db.get_song_by_number("user-test", 10).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_song_from_an_off_hymnal_still_opens() {
+        // Schedules, decks and On screen keep the songs already chosen.
+        let (db, _b, _u) = fixture();
+        off(&db, &["popular"]);
+        let song = db.get_song("popular", 3).unwrap().unwrap();
+        assert_eq!(song.title, "Amazing Grace how sweet");
+    }
+
+    #[test]
+    fn turning_a_hymnal_back_on_brings_it_back() {
+        let (db, _b, _u) = fixture();
+        off(&db, &["popular"]);
+        off(&db, &[]);
+        assert_eq!(db.list_songs(None, 100).unwrap().len(), 5);
+        assert_eq!(db.search_songs("amazing", None, 50).unwrap().len(), 2);
+        assert!(db.get_song_by_number("popular", 1).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_deleted_hymnal_left_off_is_harmless() {
+        let (db, _b, _u) = fixture();
+        off(&db, &["gone", "it's \"quoted\""]);
+        assert_eq!(db.list_songs(None, 100).unwrap().len(), 5);
+        assert_eq!(db.search_songs("amazing", None, 50).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn with_the_english_sda_off_its_twi_version_shows_on_its_own() {
+        let (db, _b, _u) = shadow_family_fixture();
+        off(&db, &["sda"]);
+        let all = db.list_songs(None, 100).unwrap();
+        assert!(all.iter().all(|s| s.hymnal_slug != "sda"), "{all:?}");
+        assert_eq!(all.iter().filter(|s| s.hymnal_slug == "sda-twi").count(), 4);
+        // Twi words find Twi songs, no longer folded into the English hymnal.
+        let hits = db.search_songs("kronkron", None, 50).unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].hymnal_slug, "sda-twi");
+        // English words that live only in the off hymnal find nothing.
+        assert_eq!(db.search_songs("praise", None, 50).unwrap(), NO_SONGS);
+        assert!(db.song_titles().unwrap().iter().any(|t| t == "Kronkron Kronkron Kronkron"));
+        assert!(!db.song_titles().unwrap().iter().any(|t| t == "Praise to the Lord"));
+    }
+
+    #[test]
+    fn with_the_twi_version_off_the_english_sda_skips_its_words() {
+        let (db, _b, _u) = shadow_family_fixture();
+        off(&db, &["sda-twi"]);
+        assert_eq!(db.search_songs("ayeyi", Some("sda"), 50).unwrap(), NO_SONGS);
+        assert_eq!(db.search_songs("kronkron", None, 50).unwrap(), NO_SONGS);
+        assert_eq!(db.search_songs("praise", Some("sda"), 50).unwrap().len(), 1);
+        assert!(db.get_family_sibling("sda", 1).unwrap().is_none());
+    }
+
+    #[test]
+    fn songs_by_code_skips_off_hymnals() {
+        let (db, _b, _u) = fixture();
+        let meta = NewHymnal {
+            name: "Nkekaho".into(),
+            language: "tw".into(),
+            family: None,
+            license: String::new(),
+        };
+        let coded = NewSong { number: None, title: "N3 \u{b7} Three".into(), sections: Vec::new() };
+        db.create_user_hymnal("nk", meta, &[coded]).unwrap();
+        assert_eq!(db.songs_by_code("N3").unwrap().len(), 1);
+        assert_eq!(db.off_hymnal_with_code("N3").unwrap(), None);
+        off(&db, &["nk"]);
+        assert_eq!(db.songs_by_code("N3").unwrap(), NO_SONGS);
+        assert_eq!(db.off_hymnal_with_code("N3").unwrap().as_deref(), Some("nk"));
+        assert_eq!(db.search_songs("N3", None, 8).unwrap(), NO_SONGS);
+    }
+
     // ── serde wire shape ────────────────────────────────────────────
 
     #[test]
@@ -1805,9 +2220,63 @@ mod integration {
         drop(db);
     }
 
+    #[test]
+    fn songs_by_code_matches_the_whole_code() {
+        let (db, _b, _u) = fixture();
+        let meta = NewHymnal {
+            name: "SDA Hymnal (Twi)".into(),
+            language: "tw".into(),
+            family: Some("sda".into()),
+            license: String::new(),
+        };
+        let coded = |title: &str| NewSong { number: None, title: title.into(), sections: Vec::new() };
+        db.create_user_hymnal(
+            "sda-twi",
+            meta,
+            &[coded("N3 \u{b7} Three"), coded("N31 \u{b7} Thirty One"), coded("NG3 \u{b7} Gee Three")],
+        )
+        .unwrap();
+        let titles = |code: &str| -> Vec<String> {
+            db.songs_by_code(code).unwrap().into_iter().map(|s| s.title).collect()
+        };
+        assert_eq!(titles("N3"), ["N3 \u{b7} Three"]);
+        assert_eq!(titles("N31"), ["N31 \u{b7} Thirty One"]);
+        assert_eq!(titles("NG3"), ["NG3 \u{b7} Gee Three"]);
+        assert_eq!(titles("N4"), Vec::<String>::new());
+        let song = db.songs_by_code("N31").unwrap().remove(0);
+        assert_eq!((song.hymnal_slug.as_str(), song.number), ("sda-twi", None));
+        drop(db);
+    }
+
     // ── search_songs_with_previews ──────────────────────────────────
 
     /// The previews of `query`'s hits, as `(key, first line, sections)`.
+    /// The first line of each song's first verse, from both databases, each line once.
+    #[test]
+    fn first_lines_are_each_songs_first_line_from_both_dbs() {
+        let (db, _b, _u) = fixture();
+        let lines = db.song_first_lines().unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                "Amazing grace how sweet the sound",
+                "Amazing user tune",
+                "Holy holy holy",
+                "Praise to the Lord the Almighty",
+                "User song one",
+            ]
+        );
+    }
+
+    /// A shadow hymnal's first lines are left out, as its titles are.
+    #[test]
+    fn first_lines_leave_out_shadow_hymnals() {
+        let (db, _b, _u) = shadow_family_fixture();
+        let lines = db.song_first_lines().unwrap();
+        assert!(!lines.iter().any(|l| l.contains("Ayeyi") || l.contains("Orphanstanza")), "{lines:?}");
+        assert_eq!(lines.len(), 5);
+    }
+
     fn previews_of(db: &BibleDb, query: &str) -> Vec<((String, i64), String, i64)> {
         let (_, previews) = db.search_songs_with_previews(query, None, 5).unwrap();
         previews.unwrap().into_iter().map(|p| (p.key, p.first_line, p.sections)).collect()

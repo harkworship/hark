@@ -78,6 +78,9 @@ pub struct AppState {
     /// Hymnal slug that spoken hymn numbers like "hymn 250" resolve against.
     /// Titles search every hymnal, but a number needs one fixed target.
     pub number_hymnal: String,
+    /// Slugs of the hymnals the operator turned off. Kept here so a database that opens
+    /// after the frontend sent them still gets them.
+    pub hymnals_off: Vec<String>,
     pub audio_active: Arc<AtomicBool>,
     pub stt_active: Arc<AtomicBool>,
     /// The frontend's id for the transcription session that holds `stt_active`.
@@ -110,6 +113,7 @@ impl AppState {
             active_translation_id: 1, // Default to first translation (KJV)
             translation_revision: 0,
             number_hymnal: "sda".to_string(),
+            hymnals_off: Vec::new(),
             audio_active: Arc::new(AtomicBool::new(false)),
             stt_active: Arc::new(AtomicBool::new(false)),
             stt_session: 0,

@@ -49,12 +49,13 @@ struct Expectation {
     cued: Option<bool>,
 }
 
-/// The query as text, plus the cued flag when it is a title.
+/// The query as text, plus the cued flag when it is a title or whether a code is sure.
 fn format_query(q: &SongQuery) -> (String, Option<bool>) {
     match q {
         SongQuery::HymnNumber { number, .. } => (format!("hymn-number:{number}"), None),
         SongQuery::HymnCard { number, .. } => (format!("hymn-card:{number}"), None),
         SongQuery::Title(t) => (format!("title:{}", t.text), Some(t.cued)),
+        SongQuery::HymnCode { code, sure, .. } => (format!("hymn-code:{code}"), Some(*sure)),
     }
 }
 

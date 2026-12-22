@@ -16,15 +16,18 @@ pub mod semantic;
 pub mod merger;
 pub mod hybrid;
 pub mod quote;
+pub mod early;
 pub mod pipeline;
 pub mod sentence_buffer;
 pub mod reading_mode;
 pub mod songs;
+pub mod hymnal_names;
 
 pub use types::*;
 pub use error::*;
 pub use direct::detector::DirectDetector;
 pub use songs::{SongQuery, SongSpotter, TitleCandidate};
+pub use hymnal_names::{book_for, family_twi, hymnal_named, same_pack, HymnalName, NamedBook, code_hymnal, HYMNAL_NAMES};
 pub use semantic::detector::{SemanticDetector, VectorHits};
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;

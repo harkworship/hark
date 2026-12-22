@@ -81,6 +81,9 @@ interface SettingsState {
   /** Hymnal slug that spoken hymn NUMBERS resolve against ("hymn 250").
    *  Titles search all hymnals; numbers need one deterministic target. */
   numberHymnal: string
+  /** Slugs of the hymnals turned off in Manage hymnals. Songs from them aren't
+   *  listed, found or heard, but ones already chosen keep working. */
+  hymnalsOff: string[]
   /** AI inference device: "auto" tries the GPU (DirectML/Vulkan) and falls
    *  back to CPU; "cpu" keeps all AI work on the processor. */
   aiAcceleration: "auto" | "cpu"
@@ -125,6 +128,8 @@ interface SettingsState {
   setPreacherCanBlank: (on: boolean) => void
   setDefaultTransition: (transition: TransitionSpec) => void
   setNumberHymnal: (slug: string) => void
+  /** Resolves once detection and search have the new set. */
+  setHymnalsOff: (slugs: string[]) => Promise<void>
   setAiAcceleration: (mode: "auto" | "cpu") => void
   setSermonTargetMinutes: (minutes: number) => void
   setSetupDone: (done: boolean) => void
@@ -154,6 +159,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   preacherCanBlank: false,
   defaultTransition: DEFAULT_TRANSITION,
   numberHymnal: "sda",
+  hymnalsOff: [],
   aiAcceleration: "auto",
   sermonTargetMinutes: DEFAULT_SERMON_MINUTES,
   setupDone: false,
@@ -187,6 +193,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     set({ numberHymnal })
     void invoke("set_number_hymnal", { slug: numberHymnal })
   },
+  setHymnalsOff: (hymnalsOff) => {
+    set({ hymnalsOff })
+    return invoke("set_hymnals_off", { slugs: hymnalsOff })
+  },
   setAiAcceleration: (aiAcceleration) => {
     set({ aiAcceleration })
     void invoke("set_ai_acceleration", { mode: aiAcceleration })
@@ -218,6 +228,7 @@ const PERSISTED_KEYS = [
   "preacherCanBlank",
   "defaultTransition",
   "numberHymnal",
+  "hymnalsOff",
   "aiAcceleration",
   "sermonTargetMinutes",
   "setupDone",
@@ -298,6 +309,12 @@ export function hydrateSettings(): Promise<void> {
     if (typeof patch.autoSaveSummaries !== "boolean") delete patch.autoSaveSummaries
     if (typeof patch.summaryFolder !== "string") delete patch.summaryFolder
     if (typeof patch.summaryThemeId !== "string") delete patch.summaryThemeId
+    if (patch.hymnalsOff !== undefined) {
+      const saved: unknown = patch.hymnalsOff
+      patch.hymnalsOff = Array.isArray(saved)
+        ? saved.filter((slug): slug is string => typeof slug === "string")
+        : []
+    }
     if (patch.wordSize !== undefined) patch.wordSize = clampWordSize(patch.wordSize)
     // A saved key that is not a binding, or clashes, falls back to its default.
     const savedKeys = patch.hotkeys
@@ -329,6 +346,8 @@ export function hydrateSettings(): Promise<void> {
     void invoke("set_number_hymnal", {
       slug: useSettingsStore.getState().numberHymnal,
     })
+
+    void invoke("set_hymnals_off", { slugs: useSettingsStore.getState().hymnalsOff })
 
     // Sync the AI-acceleration preference to the Rust backend after hydration.
     void invoke("set_ai_acceleration", {

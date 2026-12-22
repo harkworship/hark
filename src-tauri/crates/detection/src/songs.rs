@@ -1,6 +1,6 @@
 //! Spots hymn numbers and cued song titles for the app to resolve against its hymnals.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use aho_corasick::AhoCorasick;
@@ -17,6 +17,13 @@ use crate::direct::parser::{
     CORRECTION_WORDS, GAP_WORDS, HEDGES as TITLE_HEDGES, HOLD_LATE, HOLD_WINDOW,
 };
 use crate::direct::detector::{first_sentence, last_sentence, points_back};
+use crate::hymnal_names::{hymnal_named, HymnalName};
+
+mod calls;
+mod codes;
+mod known_titles;
+pub use codes::plain_title;
+pub use known_titles::TitleIndex;
 
 /// A spoken reference to a hymn or song. The app layer resolves it against
 /// the hymnal database.
@@ -29,6 +36,9 @@ pub enum SongQuery {
     HymnCard { number: i32, snippet: String },
     /// A candidate song title spoken after a singing cue.
     Title(TitleCandidate),
+    /// A song in the Twi supplement called by its code, as "N31" or "NG3". The app finds the
+    /// song whose title starts with the code. Unless `sure`, it shows as a card.
+    HymnCode { code: String, snippet: String, sure: bool },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +48,9 @@ pub struct TitleCandidate {
     /// True when a singing cue came before it, so it may be queued. A card has it false.
     pub cued: bool,
     pub snippet: String,
+    /// True when the whole fragment was the title with no cue at all ("Be Thou My Vision."),
+    /// so only a title or first line said word for word may match it.
+    pub whole: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +58,8 @@ enum Cue {
     Hymn,
     Homophone,
     Pm,
+    /// "Song number 145" in a clause of its own.
+    Song,
     Singing,
     /// A weaker way into a song, as in "we'll close with" or "let's go into".
     /// It takes a title only when Whisper wrote it with a capital. When
@@ -59,12 +74,28 @@ const CUES: &[(&str, Cue)] = &[
     ("hymnals", Cue::Hymn),
     ("hymnbook", Cue::Hymn),
     ("hymnbooks", Cue::Hymn),
-    // Methodist Hymn Book, said as letters.
+    // Hymnals named with no hymn word in them. Which one it is goes to the app through
+    // `SongSpotter::named_hymnal`.
     ("mhb", Cue::Hymn),
+    ("sda", Cue::Hymn),
+    ("pcg", Cue::Hymn),
+    ("nch", Cue::Hymn),
+    // "PCG Twi 12": the church's Twi book named before its number.
+    ("pcg twi", Cue::Hymn),
+    ("sda twi", Cue::Hymn),
+    ("sankey", Cue::Hymn),
+    ("sacred songs and solos", Cue::Hymn),
+    ("golden bells", Cue::Hymn),
+    ("mission praise", Cue::Hymn),
+    ("ancient and modern", Cue::Hymn),
+    ("hymnary", Cue::Hymn),
     ("him", Cue::Homophone),
     ("hem", Cue::Homophone),
     ("human", Cue::Homophone),
+    // "sing hymns number 44" is "hymn" heard with an s, so it needs a call as "him" does.
+    ("hymns", Cue::Homophone),
     ("pm", Cue::Pm),
+    ("song", Cue::Song),
     ("let's sing", Cue::Singing),
     ("let’s sing", Cue::Singing),
     ("let us sing", Cue::Singing),
@@ -112,6 +143,81 @@ const CUES: &[(&str, Cue)] = &[
     ("go into", Cue::Named { cued: false }),
     ("going into", Cue::Named { cued: false }),
     ("next song", Cue::Named { cued: false }),
+    // "The youth will sing Because He Lives" names who sings, so only after one of SINGERS.
+    ("will sing", Cue::Named { cued: true }),
+    ("lift our voices with", Cue::Named { cued: true }),
+    ("lift up our voices with", Cue::Named { cued: true }),
+    ("raise our voices with", Cue::Named { cued: true }),
+    // "Choir, give us Leaning on the Everlasting Arms". Only with a singer before it.
+    ("give us", Cue::Named { cued: true }),
+    // Pidgin: "make we sing" is "let us sing", "we go sing" is "we will sing".
+    ("make we sing", Cue::Singing),
+    ("make we all sing", Cue::Singing),
+    ("we go sing", Cue::Singing),
+    // "The men's fellowship will render Onward, Christian Soldiers". Only with a singer before.
+    ("will render", Cue::Named { cued: true }),
+    ("to render", Cue::Named { cued: true }),
+    ("now render", Cue::Named { cued: true }),
+    ("will minister", Cue::Named { cued: true }),
+    ("special number is", Cue::Named { cued: true }),
+    ("special number will be", Cue::Named { cued: true }),
+    ("special song is", Cue::Named { cued: true }),
+    ("special song will be", Cue::Named { cued: true }),
+    ("special item is", Cue::Named { cued: true }),
+    // "Let us praise God with To God Be the Glory", where "open with Psalm 23" reads.
+    ("praise god with", Cue::Named { cued: true }),
+    ("praise the lord with", Cue::Named { cued: true }),
+    ("praise him with", Cue::Named { cued: true }),
+    ("worship god with", Cue::Named { cued: true }),
+    ("worship the lord with", Cue::Named { cued: true }),
+    ("open with", Cue::Named { cued: true }),
+    ("start with", Cue::Named { cued: true }),
+    ("begin with", Cue::Named { cued: true }),
+    ("end with", Cue::Named { cued: true }),
+];
+
+/// Who can be asked to "give us" a song.
+const SINGERS: &[&str] = &[
+    "choir", "youth", "singers", "team", "band", "group", "congregation", "children", "ladies",
+    "men", "women", "brothers", "sisters", "quartet", "soloist", "fellowship", "guild",
+    "ensemble", "duet", "trio", "chorale", "chorus",
+];
+
+/// Cues that only ever name a title, never a number.
+const TITLE_ONLY_CUES: &[&str] = &[
+    "will render", "to render", "now render", "will minister", "special number is",
+    "special number will be", "special song is", "special song will be", "special item is",
+    "praise god with", "praise the lord with", "praise him with", "worship god with",
+    "worship the lord with", "open with", "start with", "begin with", "end with",
+];
+
+/// Titles a person who leads a song goes by: "Brother Kwame will sing", "Mama Esi, give us".
+const SINGER_TITLES: &[&str] = &[
+    "mama", "maame", "papa", "brother", "sister", "auntie", "aunty", "uncle", "pastor", "elder",
+    "deacon", "deaconess", "mr", "mrs", "miss", "madam", "nana", "minister", "evangelist",
+    "prophet", "prophetess", "bishop", "reverend", "rev", "dr", "mummy", "daddy", "guest",
+    "leader", "family",
+];
+
+/// Capital words that are no person's name before "will sing": "She will sing", "God will".
+const NOT_NAMES: &[&str] = &[
+    "i", "he", "she", "we", "they", "you", "it", "who", "everyone", "everybody", "someone",
+    "nobody", "all", "god", "jesus", "lord", "christ", "father", "spirit", "heaven", "angels",
+    "saints", "the", "this", "that", "then", "now", "today", "tomorrow", "so", "and", "but",
+    "also", "next", "here", "there", "what", "which", "one", "church",
+];
+
+/// What a service has that isn't a song, so "let's open with Prayer" names none.
+const SERVICE_PARTS: &[&str] = &[
+    "prayer", "prayers", "announcements", "offering", "offertory", "testimony", "testimonies",
+    "scripture", "scriptures", "reading", "readings", "communion", "welcome", "greetings",
+    "benediction", "sermon", "word", "lord's", "bible", "devotion", "silence", "meditation",
+];
+
+/// How a sentence that only greets or thanks opens: "Good Morning Church", "Thank You Jesus".
+const GREETINGS: &[&str] = &[
+    "good", "happy", "thank", "thanks", "welcome", "please", "amen", "hallelujah", "sorry",
+    "excuse", "congratulations", "okay", "ok", "alright", "well", "yes", "no", "hello", "hi",
 ];
 
 const PENDING_HYMN_TTL: Duration = Duration::from_secs(20);
@@ -140,6 +246,33 @@ const SUNG: &[&str] = &[
     "sang", "sung", "had", "did", "was", "were", "remember", "practised", "practiced", "yesterday",
     "loved", "wrote",
 ];
+/// Whether a number comes straight before the hymn word of the call at `call`, as "Three hymn 15"
+/// heard for "Twi hymn 15". The word was misheard, so which hymnal is meant is in doubt.
+fn misheard_hymnal(tokens: &[Token<'_>], call: Option<usize>) -> bool {
+    let Some(call) = call else { return false };
+    let hymn = |at: usize| tokens[at].is_any(&["hymn", "hymnal"]);
+    let word = match call.checked_sub(1) {
+        Some(at) if hymn(at) => at,
+        Some(at) if at > 0 && tokens[at].is_word("number") && hymn(at - 1) => at - 1,
+        _ => return false,
+    };
+    word.checked_sub(1).is_some_and(|at| tokens[at].is_number())
+}
+
+/// [`misheard_hymnal`] with the pause after the misheard word: "Three" or "Let us sing three",
+/// then "hymn 15." A number with a word of its own ("Hymn 120", "Psalm 23") is another call, and
+/// so is one with a stop after it.
+fn misheard_before(before: &str, tokens: &[Token<'_>]) -> bool {
+    if !tokens.first().is_some_and(|token| token.is_any(&["hymn", "hymnal"])) {
+        return false;
+    }
+    match &tokenize(before)[..] {
+        [number] => number.is_number(),
+        [.., lead, number] => number.is_number() && lead.is_any(&["sing", "singing"]),
+        [] => false,
+    }
+}
+
 /// "Hymn 34 is one of my favourites" describes a hymn rather than calling it.
 const TALK_AFTER_NUMBER: &[&str] = &["is", "was", "has", "had", "would", "were", "every"];
 /// "That old hymn." talks about a hymn, so no number is coming.
@@ -216,7 +349,7 @@ const CALL_TAIL: &[&str] = &[
     "is", "will", "be", "number", "no", "to", "at", "the", "your", "our", "please", "today",
     "this", "morning", "evening", "now", "everyone", "we", "are", "going", "sing", "let", "us",
     "let's", "let’s", "all", "and", "turn", "open", "in", "book", "books", "next", "for", "of",
-    "from", "on", "page", "day", "um", "uh", "er", "ah", "erm", "hmm",
+    "from", "on", "page", "day", "ready", "out", "um", "uh", "er", "ah", "erm", "hmm",
 ];
 /// Words that can follow a hymn number and end in "s" without being a count.
 const NUMBER_TAIL: &[&str] = &[
@@ -305,6 +438,17 @@ pub struct SongSpotter {
     correcting_at: Option<Instant>,
     /// Whether the call held now is one a quiet room releases, kept so a timer asks cheaply.
     releasable: bool,
+    /// The hymnal named with the numbers the last call gave, as in "MHB 432".
+    named: Option<HymnalName>,
+    /// When the last fragment called the room to worship ("Let's all stand."), so a title
+    /// said alone in the next one may be in sentence case.
+    led_in: Option<Instant>,
+    /// The installed titles, so one said word for word is heard with no cue.
+    titles: Option<Arc<TitleIndex>>,
+    /// The fragment before, whose music talk counts for a title in this one.
+    last_text: String,
+    /// When a fragment named the Nkekaho with no number, so a number opening the next is a code.
+    supplement_at: Option<Instant>,
 }
 
 impl SongSpotter {
@@ -316,7 +460,17 @@ impl SongSpotter {
             carry: Carry::default(),
             correcting_at: None,
             releasable: false,
+            named: None,
+            led_in: None,
+            titles: None,
+            last_text: String::new(),
+            supplement_at: None,
         }
+    }
+
+    /// Hears the installed titles said word for word, with or without a cue.
+    pub fn set_titles(&mut self, titles: Arc<TitleIndex>) {
+        self.titles = Some(titles);
     }
 
     /// An open number that nothing went on with in time was whole, but late: a card.
@@ -353,7 +507,140 @@ impl SongSpotter {
         let marked = has_pause_mark(text);
         let text = if marked { pauses(text) } else { text.into() };
         self.carry.advance(&text, now);
-        self.spot_again(&text, now)
+        // "Our Methodist hymnal." then "Hymn 820.": a hymn word still waiting on its number
+        // brings the hymnal it named, as long as it waits.
+        let waited = match &self.pending {
+            Some(PendingHymn { kind: PendingKind::Number { .. }, snippet, armed_at, .. })
+                if now.duration_since(*armed_at) < PENDING_HYMN_TTL =>
+            {
+                Some(snippet.clone())
+            }
+            _ => None,
+        };
+        let mut found = self.spot_again(&text, now);
+        // A title the cues missed: only when nothing else was heard or is held, so a call
+        // the cues read, or refused, keeps its own reading. A hymn word waiting on its number
+        // is answered by a title instead: "Processional hymn, Lift High the Cross."
+        let waits = matches!(self.pending, Some(PendingHymn { kind: PendingKind::Number { .. }, .. }));
+        if found.is_empty() && (self.pending.is_none() || waits) {
+            found = self.known_titles(&text, false);
+            if waits && !found.is_empty() {
+                self.pending = None;
+                self.releasable = false;
+            }
+        } else if self.guessed_titles(&found) {
+            // The cues read a title the hymnals lack: "Let us sing King of My Life" for the
+            // first line "King of my life, I crown thee now". What the hymnals hold is meant.
+            let cued = found.iter().any(|query| matches!(query, SongQuery::Title(title) if title.cued));
+            let heard = self.known_titles(&text, cued);
+            if !heard.is_empty() {
+                found = heard;
+            }
+        }
+        let filler = text.split(|ch: char| !ch.is_alphanumeric()).all(|word| word.is_empty() || is_any(word, FILLER));
+        if !filler {
+            found = self.hear_code(found, &text, waited.as_deref(), now);
+        }
+        self.last_text.clear();
+        self.last_text.push_str(&text);
+        let numbered = found.iter().any(|query| said(query).is_some());
+        self.named = self
+            .hymnal_for(&found, &text)
+            .or_else(|| waited.filter(|_| numbered).and_then(|line| hymnal_named(&line)));
+        // A lead-in lasts one fragment. A pause word between keeps it.
+        if leads_in(&text) {
+            self.led_in = Some(now);
+        } else if !filler {
+            self.led_in = None;
+        }
+        found
+    }
+
+    /// Reads a Nkekaho code in `text` and puts it in `found` in place of the hymn number or
+    /// title the other passes read from the same words. Most fragments hold no code shape,
+    /// so this costs one byte scan.
+    fn hear_code(&mut self, mut found: Vec<SongQuery>, text: &str, waited: Option<&str>, now: Instant) -> Vec<SongQuery> {
+        let armed = self.supplement_at.take().is_some_and(|at| now.duration_since(at) < PENDING_HYMN_TTL);
+        if !armed && !codes::might_hold(text) {
+            return found;
+        }
+        let before = waited.unwrap_or(&self.last_text);
+        let Some(heard) = codes::heard_code(text, before, armed) else {
+            // "Let us sing from the Nkekaho." The number comes next, and the supplement is no title.
+            if codes::names_supplement(text) {
+                self.supplement_at = Some(now);
+                found.retain(|query| !matches!(query, SongQuery::Title(title) if codes::is_supplement(&title.text)));
+            }
+            return found;
+        };
+        let words = &text[heard.said.clone()];
+        found.retain(|query| match query {
+            SongQuery::HymnNumber { number, .. } | SongQuery::HymnCard { number, .. } => *number != heard.number,
+            SongQuery::Title(title) => !title.text.contains(words) && !codes::is_supplement(&title.text),
+            SongQuery::HymnCode { .. } => true,
+        });
+        // A hymn word waiting for its number, or the same number held, is answered by the code.
+        let answered = match self.pending.as_ref().map(|state| state.kind) {
+            Some(PendingKind::Number { .. }) => true,
+            Some(PendingKind::Open(number) | PendingKind::Fixing(number) | PendingKind::Held(number)) => {
+                number == heard.number
+            }
+            _ => false,
+        };
+        if answered {
+            self.pending = None;
+            self.releasable = false;
+        }
+        found.push(SongQuery::HymnCode { code: heard.name, snippet: snippet_window(text), sure: heard.sure });
+        found
+    }
+
+    /// Whether all `found` holds is titles, none of them one the hymnals hold.
+    fn guessed_titles(&self, found: &[SongQuery]) -> bool {
+        let Some(index) = self.titles.as_deref() else { return false };
+        !found.is_empty()
+            && found.iter().all(|query| matches!(query, SongQuery::Title(title) if !index.names_whole(&title.text)))
+    }
+
+    /// The installed titles heard in `text`. `cued` is a call to sing the cues read, which
+    /// makes a title sure but never a first line or a slip.
+    fn known_titles(&self, text: &str, cued: bool) -> Vec<SongQuery> {
+        let Some(index) = self.titles.as_deref() else { return Vec::new() };
+        known_titles::heard_titles(index, text, &self.last_text)
+            .into_iter()
+            .map(|heard| {
+                SongQuery::Title(TitleCandidate {
+                    text: heard.title,
+                    cued: heard.sure || cued && !heard.weak,
+                    snippet: snippet_window(text),
+                    whole: true,
+                })
+            })
+            .collect()
+    }
+
+    /// The hymnal the hymn numbers in the last [`Self::spot_at`] or [`Self::release_held`]
+    /// were said with, as in "MHB 432" or "PCG hymn 46". `None` when no hymnal was named,
+    /// so the number goes to the operator's own hymnal.
+    pub fn named_hymnal(&self) -> Option<HymnalName> {
+        self.named.clone()
+    }
+
+    /// The hymnal named in the sentence that gave `found` its numbers. The held call's own
+    /// words count, as in "Methodist Hymn Book," then "number 1."
+    fn hymnal_for(&self, found: &[SongQuery], text: &str) -> Option<HymnalName> {
+        let mut line = String::new();
+        for query in found {
+            if let SongQuery::HymnNumber { snippet, .. } | SongQuery::HymnCard { snippet, .. } = query {
+                line.push_str(snippet);
+                line.push(' ');
+            }
+        }
+        if line.is_empty() {
+            return None;
+        }
+        line.push_str(&with_carry(text, self.carry.before()));
+        hymnal_named(&line)
     }
 
     /// [`Self::spot_at`] for a fragment the carry has already moved past.
@@ -435,6 +722,7 @@ impl SongSpotter {
             }
             _ => self.finish(state, ".", now),
         });
+        self.named = self.hymnal_for(&found, "");
         self.note_number(&found, now);
         self.releasable = self.pending.as_ref().is_some_and(releases_by_time);
         found
@@ -673,13 +961,36 @@ impl SongSpotter {
             // cue of its own, and a stronger one than "next song".
             let phrase = CUES[found.pattern().as_usize()].0;
             let is_next = || after.split_whitespace().next().is_some_and(|w| w == "is");
+            // "Give us this day" is a prayer and "the band will give us" talk: a singer must be
+            // asked straight out, as in "Choir, give us" or "Youth, please give us".
+            let asks_singer = || {
+                let mut words = last_words(sentence_tail_keep_comma(before), 2);
+                let last = words.next().unwrap_or("");
+                is_any(last, SINGERS)
+                    || is_any(last, &["please", "now"]) && words.next().is_some_and(|w| is_any(w, SINGERS))
+            };
             if phrase == "as we sing" && after.starts_with(',')
                 || phrase == "next song" && is_next()
+                || phrase == "give us" && !asks_singer() && !names_singer(before) && !opens_call(before, after)
+                // "The youth will sing" names who sings. "She will sing" is talk about a person.
+                || matches!(phrase, "will sing" | "will render" | "will minister") && !names_singer(before)
+                || matches!(phrase, "to render" | "now render") && !singer_in_clause(before)
+                // "The band will give us Five minutes" gives time, not a song.
+                || phrase == "give us" && gives_time(after)
+                // "Let's open with Prayer" and "give us the Announcements" name no song.
+                || (phrase.ends_with(" with") || TITLE_ONLY_CUES.contains(&phrase) || phrase == "give us")
+                    && names_no_song_part(after)
             {
                 continue;
             }
             match CUES[found.pattern().as_usize()].1 {
                 cue @ (Cue::Singing | Cue::Named { .. }) => {
+                    // "The choir is going to render 3 songs" and "Kofi, give us 5 minutes" count:
+                    // these cues only ever name a title.
+                    let singer = || last_words(before, 1).any(|word| is_any(word, SINGERS));
+                    let titles_only = TITLE_ONLY_CUES.contains(&phrase)
+                        || phrase == "give us" && !asks_singer()
+                        || phrase == "will sing" && !singer();
                     let (capital, cued) = match cue {
                         Cue::Named { cued } => (true, cued),
                         _ => (false, true),
@@ -691,6 +1002,7 @@ impl SongSpotter {
                     // corrections finds its last title. Later ones read a window,
                     // so many cues in one fragment stay linear.
                     let window = if full_scans == 0 { after } else { title_window(after) };
+                    let window = described_title(window).unwrap_or(window);
                     full_scans += 1;
                     let (after, back, replaced) = after_title_correction(window);
                     // "Amazing Grace, maybe not" takes it back: a card at most. So
@@ -703,8 +1015,17 @@ impl SongSpotter {
                         && after.contains([',', '.']);
                     let cued = cued && !back && !replaced && !swapped;
                     let cued = cued && !negated(&said()) && !announces_later(&said());
+                    // "Our marriage must begin with Trust and Obey", "In heaven we will sing" and
+                    // "Our hearts are lifted as we sing" are a sermon's words: a card.
+                    let cued = cued
+                        && !calls::far_off(&said())
+                        && (!calls::LEADS.contains(&phrase)
+                            || calls::leads_service(&with_carry(before, self.carry.before()), phrase))
+                        && (phrase != "as we sing" || {
+                            calls::asks_while_singing(&with_carry(before, self.carry.before()), after)
+                        });
                     // "let us sing number 245" or "let us sing 245."
-                    if let Some(number) = number_after_singing(tail, text) {
+                    if let Some(number) = number_after_singing(tail, text).filter(|_| !titles_only) {
                         // Only a hymn word gives a second number its own cue, and "sing 2"
                         // may count verses: those are cards. "Let's sing 245" still queues.
                         let at = tokens.len() - tail.len();
@@ -717,7 +1038,9 @@ impl SongSpotter {
                             }) && explained_gap(&tokens[..at], false),
                         };
                         let bare = matches!(tail[0].kind, Kind::Number(_));
-                        let card = bare && (number < 10 || second);
+                        // "Song number 5" may be the fifth on the list.
+                        let listed = bare || tail[0].is_word("song");
+                        let card = listed && number < 10 || bare && second;
                         if !numbers.contains(&number) && !joined.contains(&number) {
                             if card { &mut joined } else { &mut numbers }.push(number);
                         }
@@ -734,7 +1057,9 @@ impl SongSpotter {
                         let next = next
                             .and_then(|rest| rest.trim_start().strip_prefix("and then "))
                             .and_then(|rest| read_title(rest, false, capital));
-                        let cued = cued && !names_no_song(&text[..end], &title);
+                        // "Let us sing Amazing Grace with our lives" is no call to sing it.
+                        let past = after.find(&title).map_or("", |at| &after[at + title.len()..]);
+                        let cued = cued && !names_no_song(&text[..end], &title) && !calls::runs_on(past);
                         let (found, hold, carry) = (&mut titles, &mut hold, &mut carry);
                         title_after_cue(title, after, (capital, cued), found, hold, carry);
                         let new = next.filter(|next| !titles.iter().any(|(t, _)| t == next));
@@ -748,17 +1073,44 @@ impl SongSpotter {
                         hold = Some(PendingKind::Title { capital, cued });
                     }
                 }
+                Cue::Song => {
+                    let tokens = tokens.get_or_insert_with(|| tokenize(text));
+                    let tail = &tokens[tokens.partition_point(|token| token.start < end)..];
+                    if let Some((number, sure)) = song_number(before, tail, text) {
+                        if !numbers.contains(&number) && !joined.contains(&number) {
+                            if sure { &mut numbers } else { &mut joined }.push(number);
+                        }
+                    }
+                }
                 cue => {
                     let homophone = !matches!(cue, Cue::Hymn);
-                    if homophone && !homophone_is_licensed(before, matches!(cue, Cue::Pm)) {
+                    if homophone
+                        && !homophone_is_licensed(before, after, matches!(cue, Cue::Pm))
+                        && !(phrase == "him" && him_alone(before, &text[start..]))
+                    {
                         continue;
                     }
                     let tokens = tokens.get_or_insert_with(|| tokenize(text));
                     let tail = &tokens[tokens.partition_point(|token| token.start < end)..];
+                    // "The SDA 28 Fundamental Beliefs" and "Welcome to SDA 101" name a church
+                    // and a class. A hymnal's letters call a number only after a call, as in
+                    // "let us sing MHB 145" or "Our opening hymn is MHB 432", or as a clause
+                    // of their own: "MHB 527, let's stand."
+                    if SHORT_NAMES.contains(&phrase)
+                        && !homophone_is_licensed(before, after, false)
+                        && !names_a_hymn(before)
+                        && !said_alone(before, tail)
+                    {
+                        continue;
+                    }
                     let waiting = (&mut hold, &mut carry);
                     let found = (&mut numbers, &mut joined);
                     let before = with_carry(before, self.carry.before());
-                    hymn_word(&before, (text, tail), homophone, found, waiting);
+                    let book = phrase.starts_with("hymnal") || phrase.starts_with("hymnbook");
+                    // "Put away your hymnals" holds the books, where "our Methodist hymnal" names one.
+                    let books = matches!(phrase, "hymnals" | "hymnbooks")
+                        || tail.first().is_some_and(|token| token.is_any(&["book", "books"]));
+                    hymn_word(&before, (text, tail), (homophone, book, books), found, waiting);
                 }
             }
         }
@@ -781,9 +1133,32 @@ impl SongSpotter {
         if !joined.is_empty() {
             return joined.into_iter().map(|number| card(number, text)).collect();
         }
+        // "It Is Well is our next song" and "Joy to the World, let us sing" name the title
+        // before its cue, so nothing waits.
+        let mut first = None;
+        if pending.is_none() && titles.is_empty() {
+            if text.contains(" is ") || text.contains(" will be ") {
+                if let Some(head) = one_sentence(text).and_then(|said| title_before_order(said, &said.to_ascii_lowercase())) {
+                    titles.push((head.to_owned(), true));
+                }
+            }
+            if titles.is_empty() && hold.is_none() {
+                titles.extend(announced_title(text));
+            }
+            if titles.is_empty() {
+                first = title_then_call(text);
+            }
+            if !titles.is_empty() || first.is_some() {
+                hold = None;
+            }
+        }
+        let holding = hold.is_some();
         self.hold(hold, carry, text, now);
         if !titles.is_empty() {
             return title_queries(titles, text);
+        }
+        if let Some(title) = first {
+            return vec![title];
         }
         let found = match pending {
             // The "hymn" that ends "45, sorry, hymn" is the correction's, not a new call.
@@ -799,7 +1174,11 @@ impl SongSpotter {
                     .or_else(|| Some(hymn_value(&tokens, not_this_one_then(&tokens)?)?.0));
                 number.map_or(Vec::new(), |number| vec![card(number, text)])
             }
-            None => Vec::new(),
+            None if holding => Vec::new(),
+            None => {
+                let led = self.led_in.is_some_and(|at| now.duration_since(at) < HOLD_LATE);
+                cueless_title(text, led).into_iter().collect()
+            }
         };
         found.into_iter().map(|query| if late { into_card(query) } else { query }).collect()
     }
@@ -875,6 +1254,9 @@ impl SongSpotter {
         text: &str,
         (now, silent): (Instant, bool),
     ) -> Vec<SongQuery> {
+        if let Some(found) = digits_go_on(number, text, &snippet) {
+            return found;
+        }
         let tokens = tokenize(text);
         // "Hymn 300, and" then "20": the "and" that ended the held fragment opens this one.
         let linked = ends_on(&carry, "and");
@@ -1011,7 +1393,9 @@ impl SongSpotter {
             // A fix is read for the call before the number it replaces.
             let queued = tokens.iter().position(|t| t.kind == Kind::Number(number));
             let call = fixed.map(|(first, _)| first).or(queued).or(at);
-            let refused = self.refused(text, &tokens, call);
+            let refused = self.refused(text, &tokens, call)
+                || misheard_hymnal(&tokens, call)
+                || misheard_before(&self.last_text, &tokens);
             // A fix with fewer digits stays a card, so nothing is held to queue it.
             if hedged && !cut {
                 let (kind, carry) = (PendingKind::Held(number), after.to_string());
@@ -1065,15 +1449,10 @@ impl SongSpotter {
     ) -> Vec<SongQuery> {
         // "Hymn number" then "2" then "1 2": 212 a digit at a time, so the 2
         // was only its first digit.
-        let spoken = tokenize(text);
-        if (1..=9).contains(&number)
-            && spoken.iter().any(single_digit)
-            && spoken.iter().all(|token| {
-                single_digit(token) || matches!(token.kind, Kind::Comma | Kind::Stop)
-            })
-        {
-            return Vec::new();
+        if let Some(found) = digits_go_on(number, text, &snippet) {
+            return found;
         }
+        let spoken = tokenize(text);
         // "Hymn 300" then "and" then "twenty": the "and" only joins, so the hold goes on.
         let bare_and = text.trim().trim_end_matches([',', '.']).eq_ignore_ascii_case("and");
         if number % 100 == 0 && bare_and {
@@ -1120,7 +1499,7 @@ impl SongSpotter {
         }
         // "four hundred and" then "please stand": the number was never finished, so nothing
         // shows for it, as when its rest doesn't come in time.
-        let unfinished = snippet.trim_end().ends_with(" and");
+        let unfinished = ends_on(&snippet, "and");
         let found = self.with_number(number, snippet, text, now);
         // "hymn 4" then "56" may be 456 cut in two, so the 4 is only a card. So is a number
         // the next fragment refuses or puts in the past: "Hymn 300" / "we won't sing it". A
@@ -1336,6 +1715,10 @@ impl SongSpotter {
                     return vec![SongQuery::HymnCard { number, snippet }];
                 }
                 return vec![SongQuery::HymnNumber { number, snippet }];
+            }
+            // "Take your hymn books." then "We are singing 357." calls the number in a sentence.
+            if let Some(number) = number_after_call(&tokens, text) {
+                return vec![SongQuery::HymnNumber { number, snippet: state.snippet }];
             }
         }
         let title = match state.kind {
@@ -1619,7 +2002,8 @@ fn open_number(number: i32, text: &str) -> Option<String> {
         ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
     let mut words = text.split_whitespace().rev();
     let mut last = words.next()?;
-    if last.eq_ignore_ascii_case("and") && number % 100 == 0 {
+    // "Hymn four hundred and." is no 400: the stop is the pause before the rest.
+    if last.trim_end_matches(['.', ',']).eq_ignore_ascii_case("and") && number % 100 == 0 {
         last = words.next()?;
     }
     let said_twice = text
@@ -1680,6 +2064,61 @@ fn read_pending_number(tokens: &[Token<'_>], text: &str) -> Option<i32> {
     alone.then_some(number)
 }
 
+/// The one number in `tokens` when it is called in a sentence of its own, as in "we are
+/// singing 357", "let's go to 100" or "our first song is 300". Only a hymn word in the fragment
+/// before makes this a hymn, and the number has to end its clause, so "we are singing in 5
+/// minutes" and "share 2 things" stay talk.
+fn number_after_call(tokens: &[Token<'_>], text: &str) -> Option<i32> {
+    let at = tokens.iter().position(Token::is_number)?;
+    let (number, end) = hymn_value(tokens, at)?;
+    if tokens[end..].iter().any(Token::is_number) || !(1..=1500).contains(&number) {
+        return None;
+    }
+    let before = &text[..tokens[at].start];
+    let said = sentence_tail(before);
+    if negated(said) || announces_later(text) {
+        return None;
+    }
+    let mut words = last_words(said, 6);
+    let last = words.next()?;
+    // "Point number 1" and "Sabbath school lesson number 4" number something else.
+    let labelled = last_words(last_sentence(before), 2).nth(1).is_some_and(|word| !is_any(word, NUMBER_LEADS));
+    let called = is_any(last, &["sing", "singing"])
+        || is_any(last, &["number", "no"]) && !labelled
+        || turns_to(said)
+        || is_any(last, &["is", "be"])
+            && words.any(|word| is_any(word, &["song", "hymn", "one", "selection"]));
+    if !called {
+        return None;
+    }
+    // Ends its clause, or only says when or who: "357, please" or "108 this morning".
+    let rest = &tokens[end..];
+    let ends = match rest.first().map(|token| token.kind) {
+        None | Some(Kind::Stop | Kind::Comma) => true,
+        _ => {
+            let words: Vec<_> = rest
+                .iter()
+                .take_while(|token| token.kind != Kind::Stop && token.kind != Kind::Comma)
+                .collect();
+            words.len() <= 3
+                && words.iter().all(|token| {
+                    token.is_any(&[
+                        "this", "morning", "evening", "afternoon", "today", "tonight", "now",
+                        "please", "together", "everyone", "everybody", "church", "brethren",
+                    ])
+                })
+        }
+    };
+    ends.then_some(number)
+}
+
+/// Words that can come straight before "number" when it calls a hymn: "we are singing number
+/// 45", "okay, number 45". Any other word says what is numbered: "point number 1".
+const NUMBER_LEADS: &[&str] = &[
+    "to", "at", "sing", "singing", "is", "be", "hymn", "song", "please", "now", "so", "okay",
+    "ok", "and", "then", "with", "go", "turn",
+];
+
 /// "hymn 300 and twenty" is 320 said in two steps, so 300 alone is no hymn. `number` is the
 /// round hundred at `at`. Gives the sum when "and" and a number under a hundred follow it, or
 /// the hundred and true when they count something: "hymn 100 and 1 people came" is a card.
@@ -1709,8 +2148,29 @@ fn number_follows(tokens: &[Token<'_>]) -> bool {
     consume_number_at(tokens, skip).is_some()
 }
 
-fn homophone_is_licensed(before: &str, is_pm: bool) -> bool {
+fn homophone_is_licensed(before: &str, after: &str, is_pm: bool) -> bool {
     let mut previous = last_words(before, 3);
+    if !is_pm {
+        // "Open your hymn books to him 54": the books say which "him" it is.
+        let books = |word: &str| is_any(word, &["hymnal", "hymnals", "hymnbook", "hymnbooks"]);
+        let mut near = last_words(sentence_tail(before), 5).peekable();
+        while let Some(word) = near.next() {
+            let hymn_book = is_any(word, &["book", "books"])
+                && near.peek().is_some_and(|hymn| hymn.eq_ignore_ascii_case("hymn"));
+            if books(word) || hymn_book {
+                return true;
+            }
+        }
+        // "Him number 72" opens its sentence, where "give him number 5" or "belongs to him
+        // number one" goes to a person.
+        let numbered = after.split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case("number"));
+        let opens = last_words(sentence_tail(before), 1)
+            .next()
+            .is_none_or(|word| is_any(word, &["open", "sing", "singing"]));
+        if numbered && opens {
+            return true;
+        }
+    }
     // "sing to him" is worship, not a hymn number.
     if !is_pm {
         let mut words = last_words(before, 2);
@@ -1727,7 +2187,66 @@ fn homophone_is_licensed(before: &str, is_pm: bool) -> bool {
     {
         return false;
     }
-    previous.any(|word| is_any(word, &["open", "turn", "sing", "singing"]))
+    // "Turn with me to him 459": a few small words can stand between the turn and the "to".
+    if !is_pm && turns_to(sentence_tail(before)) {
+        return true;
+    }
+    // "Let us stand for him 225.": standing is a call too, but only with the number said
+    // straight after and ending the sentence, as "stand for him one more time" and "rise
+    // for him 1, 2, 3, rise!" are worship.
+    let number_ends = || {
+        let tokens = tokenize(after);
+        hymn_value(&tokens, 0)
+            .is_some_and(|(_, end)| tokens.get(end).is_none_or(|token| token.kind == Kind::Stop))
+    };
+    previous.any(|word| {
+        is_any(word, &["open", "turn", "sing", "singing"])
+            || is_any(word, &["stand", "rise"]) && !is_pm && number_ends()
+    })
+}
+
+/// Hymnals named by their letters, which also name a church or a class.
+const SHORT_NAMES: &[&str] = &["mhb", "sda", "pcg", "nch"];
+
+/// A hymnal's letters as a clause of their own: "MHB 432.", "MHB 527, let's stand.", "So, SDA
+/// number 28." or "MHB." then the number. The letters open their clause and the number ends it.
+fn said_alone(before: &str, tail: &[Token]) -> bool {
+    let lead = before.trim_end();
+    let opens = lead.is_empty() || lead.ends_with(['.', '!', '?', ',', ':']);
+    let ends = |end: usize| tail.get(end).is_none_or(|token| matches!(token.kind, Kind::Stop | Kind::Comma));
+    let at = usize::from(tail.first().is_some_and(|token| token.is_any(&["number", "no"])));
+    opens && (ends(0) || hymn_value(tail, at).is_some_and(|(_, end)| ends(end)))
+}
+
+/// Whether `before` ends on the hymn it is about to name: "Our opening hymn is" or "the closing
+/// song". "The hymn writer was" goes on about something else.
+fn names_a_hymn(before: &str) -> bool {
+    let mut words = last_words(last_sentence(before), 5);
+    let hymn = |word: &str| is_any(word, &["hymn", "song", "selection"]);
+    words.next().is_some_and(|last| hymn(last) || is_any(last, &["is", "be"]) && words.any(hymn))
+}
+
+/// Whether `before` ends in a turn or open to, as in "turn with me to" or "let us all turn to".
+fn turns_to(before: &str) -> bool {
+    const BETWEEN: &[&str] =
+        &["with", "me", "us", "all", "please", "kindly", "now", "again", "together", "quickly"];
+    let mut words = last_words(before, 6);
+    if !words.next().is_some_and(|word| word.eq_ignore_ascii_case("to")) {
+        return false;
+    }
+    words
+        .find(|word| !is_any(word, BETWEEN))
+        .is_some_and(|word| is_any(word, &["turn", "open", "go", "flip"]))
+}
+
+/// The words of `before` after its last full stop or question mark.
+fn sentence_tail_keep_comma(before: &str) -> &str {
+    before.rfind(['.', '?', '!']).map_or(before, |at| &before[at + 1..])
+}
+
+/// The words of `before` after its last full stop, question mark or comma.
+fn sentence_tail(before: &str) -> &str {
+    before.rfind(['.', '?', '!', ',']).map_or(before, |at| &before[at + 1..])
 }
 
 /// What follows the Bible book `text` starts with, as in "2 Corinthians".
@@ -1744,6 +2263,15 @@ fn after_opening_book(text: &str) -> Option<&str> {
 /// Whether `text` starts with a Bible book, as in "2 Corinthians".
 fn names_a_book(text: &str) -> bool {
     after_opening_book(text).is_some()
+}
+
+/// Whether `text` sends people to a Bible book, as in "Turn to Isaiah" or "we're in
+/// Proverbs". "Dare to Be a Daniel" names a book with no such word before it.
+fn points_to_a_book(text: &str) -> bool {
+    BookMatcher::shared().find_books(text).into_iter().any(|found| {
+        let before = text[..found.start].split_whitespace().next_back().unwrap_or("");
+        is_any(before, &["to", "in", "into", "from", "open", "turn"])
+    })
 }
 
 /// Whether `text` opens with a Bible reference, as in "John 3 16". A book
@@ -1791,27 +2319,28 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     while start < 3 && tokens.get(start).is_some_and(lead_word) {
         start += 1;
     }
+    start = past_fillers(tokens, start);
     let lead = start;
     while start < lead + 3
         && tokens.get(start).is_some_and(|token| {
             token.is_any(&["number", "no", "is", "will", "be"])
+                // "Open your hymnals to song number 145".
+                || token.is_word("song")
+                    && tokens.get(start + 1).is_some_and(|next| next.is_any(&["number", "no"]))
                 || start > lead && matches!(token.kind, Kind::Colon | Kind::Other)
         })
     {
         let period_after_no = tokens[start].is_word("no")
-            && tokens
-                .get(start + 1)
-                .is_some_and(|token| token.kind == Kind::Stop);
+            && tokens.get(start + 1).is_some_and(|token| token.kind == Kind::Stop);
         start += 1 + usize::from(period_after_no);
     }
+    let start = past_fillers(tokens, start);
     let Some((value, end)) = hymn_value(tokens, start) else {
         return Reading::Nothing;
     };
-    // "Hymn number 2, 1, 2." is 212 said a digit at a time, and 2 is not it.
-    if value < 10
-        && tokens.get(end).is_some_and(|token| token.kind == Kind::Comma)
-        && tokens.get(end + 1).is_some_and(single_digit)
-    {
+    let end = past_repeat(tokens, end, value);
+    // "Hymn number 3, 4." or "2, 1, 2, 3" is read a digit at a time, but not as any hymn.
+    if value < 10 && digit_at(tokens, end + number_joint(tokens, end)).is_some() {
         return Reading::Nothing;
     }
     // "hymn 45, not 45 but 46" refuses the call, so 45 stands for nothing.
@@ -1847,7 +2376,7 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
             Reading::Nothing if cancels(tokens, end, run) => return Reading::Nothing,
             _ => {}
         }
-    } else if later_numbers(tokens, text, end, value).1 {
+    } else if later_numbers(tokens, text, end, value).1 || number_goes_on(tokens, end) {
         return Reading::Doubt;
     }
     // "hymn 145 verse 3" picks a verse, where "hymn 3 verses long" counts them.
@@ -1867,6 +2396,25 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     } else {
         Reading::Nothing
     }
+}
+
+/// Where a hymn number said again after a comma ends, digit by digit or whole: "hymn 145, one
+/// four five", "hymn 60, six zero". Any other number leaves `end` as it is.
+fn past_repeat(tokens: &[Token<'_>], end: usize, value: i32) -> usize {
+    if value < 10 || tokens.get(end).is_none_or(|token| token.kind != Kind::Comma) {
+        return end;
+    }
+    if let Some((_, after)) = hymn_value(tokens, end + 1).filter(|&(again, _)| again == value) {
+        return after;
+    }
+    let (mut said, mut last) = (0, end);
+    let mut at = end + 1;
+    while let Some(digit) = digit_at(tokens, at).filter(|_| said <= value) {
+        said = said * 10 + digit;
+        last = at + 1;
+        at = last + number_joint(tokens, last);
+    }
+    if said == value { last } else { end }
 }
 
 /// Words that say what the number after them is, so it is no second hymn.
@@ -1892,7 +2440,7 @@ fn later_numbers(tokens: &[Token<'_>], text: &str, end: usize, value: i32) -> (V
             && !counts_after_fix(&tokens[at..], after - at)
             && !names_a_book(&text[tokens[at].start..]);
         let said = gap.iter().filter(|token| matches!(token.kind, Kind::Word(_))).count();
-        let explained = explained_gap(gap, false);
+        let explained = explained_gap(past_call_words(gap), false);
         if new && said > 0 && explained && !hedge_follows(tokens, after) {
             found.push(next);
             (from, last) = (after, next);
@@ -1952,11 +2500,179 @@ fn counts_after_fix(tokens: &[Token<'_>], end: usize) -> bool {
             || word.len() > 3 && word.ends_with('s') && !word.ends_with("ss"))
 }
 
+/// A one-digit number whose next fragment is only more digits, as in "hymn number five,"
+/// then "six, two.": the digits are one number, or no hymn when they make none. Without a
+/// stop after them, more digits may still come, so they are no hymn either.
+fn digits_go_on(number: i32, text: &str, snippet: &str) -> Option<Vec<SongQuery>> {
+    let spoken = tokenize(text);
+    let digit = |token: &Token<'_>| single_digit(token) || token.is_any(ZERO_WORDS);
+    if !(1..=9).contains(&number)
+        || !spoken.iter().any(single_digit)
+        || !spoken
+            .iter()
+            .all(|token| digit(token) || matches!(token.kind, Kind::Comma | Kind::Stop))
+    {
+        return None;
+    }
+    let joined = format!("{number}, {text}");
+    let tokens = tokenize(&joined);
+    let run = digit_run(&tokens, 0).filter(|&(_, end)| {
+        end < tokens.len() && tokens[end..].iter().all(|token| token.kind == Kind::Stop)
+    });
+    let snippet = snippet.to_owned();
+    let found = run.map(|(number, _)| SongQuery::HymnNumber { number, snippet });
+    Some(found.into_iter().collect())
+}
+
+/// Past a filler and its commas at `at`, as in "hymn, uh, 45" or "hymn number, um, 256".
+fn past_fillers(tokens: &[Token<'_>], at: usize) -> usize {
+    const FILLERS: &[&str] = &["uh", "um", "er", "erm", "ah", "eh", "hmm"];
+    let skip = |token: &Token<'_>| token.kind == Kind::Comma || token.is_any(FILLERS);
+    let end = at + tokens[at.min(tokens.len())..].iter().take_while(|t| skip(t)).count();
+    if tokens[at.min(end)..end].iter().any(|token| token.is_any(FILLERS)) {
+        end
+    } else {
+        at
+    }
+}
+
 /// One digit, as in "1" or "one", the way a number is read out a digit at a time.
 fn single_digit(token: &Token<'_>) -> bool {
+    !token.is_any(&ZERO_WORDS[3..]) && digit_value(token, None).is_some()
+}
+
+/// The digit at `at` in a number read out a digit at a time, with what follows it to say
+/// whether an "oh" is a zero.
+fn digit_at(tokens: &[Token<'_>], at: usize) -> Option<i32> {
+    let next = tokens.get(at + 1 + number_joint(tokens, at + 1));
+    digit_value(tokens.get(at)?, next)
+}
+
+/// Words for zero when a number is read out a digit at a time, as in "one oh five" or
+/// "three nought nine". "oh" and "o" only count with a digit, another zero or the end of
+/// the sentence after them, so "hymn 3, oh what a joy" keeps its cry.
+const ZERO_WORDS: &[&str] = &["zero", "nought", "naught", "oh", "o"];
+
+/// The value of a digit token, as in "3", "three" or "nought". `next` is the token after
+/// it, which says whether an "oh" is a zero.
+fn digit_value(token: &Token<'_>, next: Option<&Token<'_>>) -> Option<i32> {
     const WORDS: &[&str] =
-        &["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-    matches!(token.kind, Kind::Number(0..=9)) || token.is_any(WORDS)
+        &["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    match token.kind {
+        // "0244" is a phone number, not a 2.
+        Kind::Number(n @ 0..=9) if token.end - token.start == 1 => Some(n),
+        Kind::Word(word) => {
+            if token.is_any(&ZERO_WORDS[..3]) {
+                return Some(0);
+            }
+            if token.is_any(ZERO_WORDS) {
+                let ends = |next: &Token<'_>| next.kind == Kind::Stop || next.is_any(ZERO_WORDS);
+                return next.is_none_or(|next| single_digit(next) || ends(next)).then_some(0);
+            }
+            let at = WORDS.iter().position(|w| w.eq_ignore_ascii_case(word))?;
+            i32::try_from(at + 1).ok()
+        }
+        _ => None,
+    }
+}
+
+/// How many tokens join two parts of one number at `at`: a comma, or a dash with no space
+/// round it, as in "4-1-9" or "two-fifty".
+fn number_joint(tokens: &[Token<'_>], at: usize) -> usize {
+    let Some(token) = tokens.get(at) else {
+        return 0;
+    };
+    let glued = token.kind == Kind::Dash
+        && at > 0
+        && tokens[at - 1].end == token.start
+        && tokens.get(at + 1).is_some_and(|next| next.start == token.end);
+    usize::from(token.kind == Kind::Comma || glued)
+}
+
+/// A number read out a digit at a time: "3, 3, 0", "4-1-9", "one oh five", or "two double
+/// five" with a digit said twice. Exactly three digits, the first not zero, or "double"
+/// and one digit. Four or more are a phone number or a count, so none.
+fn digit_run(tokens: &[Token<'_>], start: usize) -> Option<(i32, usize)> {
+    let (mut value, mut count, mut end) = (0, 0, start);
+    while count <= 3 {
+        let at = if count == 0 { start } else { end + number_joint(tokens, end) };
+        let times = match tokens.get(at) {
+            Some(token) if token.is_word("double") => 2,
+            Some(token) if token.is_word("triple") => 3,
+            _ => 1,
+        };
+        let at = at + usize::from(times > 1);
+        let Some(digit) = digit_at(tokens, at) else {
+            break;
+        };
+        for _ in 0..times {
+            value = value * 10 + digit;
+        }
+        count += times;
+        end = at + 1;
+    }
+    // "Hymn double four." is 44, where "hymn double four" may go on as "double four five".
+    let doubled = count == 2 && tokens[start].is_word("double") && end < tokens.len();
+    (count == 3 && value >= 100 || doubled && value >= 10).then_some((value, end))
+}
+
+/// A hundred said with its tens in digits or after a pause: "4 hundred and 9", "four
+/// hundred, eighty two" or "four hundred and... eighty two". After a bare comma the tens
+/// have to be ten or more, so "a hundred, two of us" stays a hundred.
+fn spoken_hundreds(tokens: &[Token<'_>], start: usize) -> Option<(i32, usize)> {
+    let said_hundred = |at: usize| tokens.get(at).is_some_and(|token| token.is_word("hundred"));
+    let (hundreds, at) = match tokens.get(start)?.kind {
+        Kind::Number(n @ 1..=9) if said_hundred(start + 1) => (n * 100, start + 2),
+        _ => match consume_number_at(tokens, start)? {
+            (value, end) if value % 100 == 0 && said_hundred(end - 1) => (value, end),
+            _ => return None,
+        },
+    };
+    let and = tokens.get(at).is_some_and(|token| token.is_word("and"));
+    let mut next = at + usize::from(and);
+    let mut paused = false;
+    while tokens.get(next).is_some_and(|token| {
+        token.kind == Kind::Comma && !paused || and && token.kind == Kind::Stop
+    }) {
+        paused = true;
+        next += 1;
+    }
+    let tail = match tokens.get(next).map(|token| token.kind) {
+        Some(Kind::Number(n)) if and && (1..100).contains(&n) => Some((n, next + 1)),
+        Some(Kind::Word(_)) => consume_number_at(tokens, next).filter(|&(n, _)| n < 100),
+        _ => None,
+    };
+    // "three hundred and 2 more announcements" counts the 2.
+    match tail.filter(|&(_, end)| !counts_after_fix(tokens, end)) {
+        Some((tens, end)) if and || tens >= 10 => Some((hundreds + tens, end)),
+        _ => Some((hundreds, at)),
+    }
+}
+
+/// Whether more of a number comes straight after the one read up to `end`, as in "hymn
+/// two-forty-forty" or "hymn three, fifteen". What was meant is unclear, so the reading is
+/// never trusted. A number that counts something is talk: "hymn 45, one of my favourites".
+fn number_goes_on(tokens: &[Token<'_>], end: usize) -> bool {
+    let joint = number_joint(tokens, end);
+    let at = end + joint;
+    let Some(next) = tokens.get(at) else {
+        return false;
+    };
+    let more = match next.kind {
+        // "1,000" is one number written with a comma.
+        Kind::Number(_) if joint == 1 && next.start == tokens[end].end => return true,
+        // Digits after a comma are read by `later_numbers`, and right after it by the caller.
+        Kind::Number(_) => joint == 1 && tokens[end].kind == Kind::Dash,
+        Kind::Word(_) => {
+            next.is_number() || digit_at(tokens, at).is_some() || next.is_any(&["double", "triple"])
+        }
+        _ => false,
+    };
+    if !more {
+        return false;
+    }
+    let after = hymn_value(tokens, at).map_or(at + 1, |(_, after)| after);
+    !counts_after_fix(tokens, after) && !tokens.get(after).is_some_and(|token| token.is_word("of"))
 }
 
 /// A hymn number in the next fragment that corrects the one just sent, as in
@@ -2083,9 +2799,31 @@ fn correction_number(text: &str) -> Option<i32> {
     number_after_fix(&tokens[said..], text)
 }
 
+/// The number at `start` however it is said: a digit at a time, a pair as in "two fifty"
+/// (250), with "hundred" in it, or plain.
 fn hymn_value(tokens: &[Token<'_>], start: usize) -> Option<(i32, usize)> {
-    // "two fifty" and "one oh five" after a hymn word are 250 and 105.
-    grouped_hundreds(tokens, start).or_else(|| consume_number_at(tokens, start))
+    digit_run(tokens, start)
+        .or_else(|| grouped_hundreds(tokens, start))
+        .or_else(|| grouped_with_dash(tokens, start))
+        .or_else(|| spoken_hundreds(tokens, start))
+        .or_else(|| consume_number_at(tokens, start))
+}
+
+/// "two-fifty" or "three-sixty-five": a pair said as one word.
+fn grouped_with_dash(tokens: &[Token<'_>], start: usize) -> Option<(i32, usize)> {
+    let hundreds = tokens
+        .get(start)
+        .and_then(|token| digit_value(token, None))
+        .filter(|&n| n > 0)?;
+    if !matches!(tokens[start].kind, Kind::Word(_))
+        || tokens.get(start + 1)?.kind != Kind::Dash
+        || number_joint(tokens, start + 1) == 0
+    {
+        return None;
+    }
+    let (tens, end) =
+        consume_number_at(tokens, start + 2).filter(|&(n, _)| (10..100).contains(&n))?;
+    Some((hundreds * 100 + tens, end))
 }
 
 fn cue_is_incomplete(text: &str) -> bool {
@@ -2133,7 +2871,7 @@ fn opens_with_bare_number(tokens: &[Token<'_>]) -> bool {
 fn said(query: &SongQuery) -> Option<i32> {
     match query {
         SongQuery::HymnNumber { number, .. } | SongQuery::HymnCard { number, .. } => Some(*number),
-        SongQuery::Title(_) => None,
+        SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
     }
 }
 
@@ -2160,6 +2898,7 @@ fn into_card(query: SongQuery) -> SongQuery {
     match query {
         SongQuery::HymnNumber { number, snippet } => SongQuery::HymnCard { number, snippet },
         SongQuery::Title(title) => SongQuery::Title(TitleCandidate { cued: false, ..title }),
+        SongQuery::HymnCode { code, snippet, .. } => SongQuery::HymnCode { code, snippet, sure: false },
         card @ SongQuery::HymnCard { .. } => card,
     }
 }
@@ -2233,8 +2972,12 @@ fn tidy_titles(found: Vec<SongQuery>) -> Vec<SongQuery> {
                 _ => 0,
             };
             let rest = &words[skipped..];
-            let junk = rest.iter().all(|word| {
-                NO_TITLE.contains(&word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()))
+            let plain = |word: &&str| word.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+            // "Three hymn fifteen" and "three hymns" count hymns. They name none.
+            let counts = rest.iter().any(|word| matches!(plain(word).as_str(), "hymn" | "hymns"));
+            let junk = rest.iter().map(plain).all(|word| {
+                NO_TITLE.contains(&word.as_str())
+                    || counts && (word == "hymns" || parse_spoken_number(&word).is_some())
             });
             if junk {
                 return None;
@@ -2257,6 +3000,7 @@ fn title_query(text: String, cued: bool, snippet: String) -> SongQuery {
         text,
         cued,
         snippet,
+        whole: false,
     })
 }
 
@@ -2388,6 +3132,25 @@ fn read_title(text: &str, pending: bool, capital: bool) -> Option<String> {
     }) {
         words.pop();
     }
+    // "As Saints of Old for us": who it is sung for is no part of the title. "Abide with Me"
+    // and "God Himself Is With Us" keep their "with".
+    if let [_, _, .., to, whom] = words[..] {
+        let lower = |word: &str| word.starts_with(char::is_lowercase);
+        if lower(to) && lower(whom) && to == "for" && is_any(whom, &["us", "you", "me", "them", "all"]) {
+            words.truncate(words.len() - 2);
+        }
+    }
+    // "Amazing Grace with me" asks the room to join, where "Abide with me" and "Jesus Walk
+    // With Me" keep theirs: only a lowercase "with" after a title in title case goes.
+    if let [ref head @ .., "with", whom] = words[..] {
+        let capitals = head.iter().filter(|word| word.starts_with(char::is_uppercase)).count();
+        if capitals >= 2
+            && head.iter().all(|word| capital_or_short(word))
+            && matches!(whom, "me" | "us" | "everyone" | "everybody")
+        {
+            words.truncate(words.len() - 2);
+        }
+    }
     // "the second and third stanzas" is talk about the song, not a title.
     if words.iter().any(|word| song_part(word)) {
         return None;
@@ -2510,6 +3273,539 @@ fn cannot_start_title(words: &[&str], capital: bool, no_title: bool) -> bool {
                 || is_any(lead, &["it"])
                     && words.get(1).is_some_and(|word| is_any(word, AFTER_IT))))
         || words.iter().take(3).any(|word| is_any(word, &["page", "pages"]))
+}
+
+/// Words between who sings and the cue: "Papa Kofi, please give us", "Brother Yaw is going to
+/// give us".
+const BEFORE_CUE_HELPERS: &[&str] = &["please", "kindly", "now", "also", "is", "going", "to", "about", "gonna", "will", "shall"];
+
+/// Whether the clause before a cue ends on who sings: a singer word ("the youth"), a title
+/// ("Brother", "Sister,") or a name ("Brother Kwame", "Mama Esi,"), past any helper words.
+fn names_singer(before: &str) -> bool {
+    let clause = sentence_tail_keep_comma(before);
+    let last = clause
+        .split_whitespace()
+        .rev()
+        .map(|word| word.trim_end_matches(','))
+        .find(|word| !word.is_empty() && !is_any(word, BEFORE_CUE_HELPERS));
+    let Some(last) = last else {
+        return false;
+    };
+    let name = last.starts_with(char::is_uppercase)
+        && last.chars().all(char::is_alphabetic)
+        && !is_any(last, NOT_NAMES);
+    is_any(last, SINGERS) || is_any(last, SINGER_TITLES) || name
+}
+
+/// Whether a singer is named in the clause before "to render": "the youth choir is going to".
+fn singer_in_clause(before: &str) -> bool {
+    last_words(sentence_tail(before), 6).any(|word| is_any(word, SINGERS) || is_any(word, SINGER_TITLES))
+}
+
+/// "Give us Blessed Assurance." opening its sentence asks for a song, where "Give us Thy
+/// peace" and "give us this day" pray.
+fn opens_call(before: &str, after: &str) -> bool {
+    let first = after.split_whitespace().next().unwrap_or("");
+    sentence_tail_keep_comma(before).trim().is_empty()
+        && first.starts_with(char::is_uppercase)
+        && !is_any(first.trim_end_matches([',', '.']), &["thy", "thine", "your", "our", "this", "that", "us", "me"])
+}
+
+/// Whether "give us" asks for time: "Five minutes", "a moment", "One Second".
+fn gives_time(after: &str) -> bool {
+    const SPANS: &[&str] = &["minute", "minutes", "second", "seconds", "moment", "moments", "hour", "hours", "break", "chance"];
+    after.split_whitespace().take(3).any(|word| is_any(word.trim_end_matches([',', '.']), SPANS))
+}
+
+/// What follows a few words about the song, as in "that old song, Softly and Tenderly" or
+/// "the hymn of the month: Great Is Thy Faithfulness". The words have to name a song and the
+/// title after them has to start with a capital, so "that old song, Brother Kwame" and "that
+/// classic, you know the one" name no title.
+fn described_title(after: &str) -> Option<&str> {
+    const OPENS: &[&str] =
+        &["that", "the", "our", "this", "my", "a", "an", "one", "another", "his", "her", "their"];
+    const SONG_NOUNS: &[&str] = &[
+        "song", "hymn", "chorus", "classic", "favourite", "favorite", "anthem", "tune",
+        "selection", "number", "piece",
+    ];
+    let at = after.find([',', ':'])?;
+    let words: Vec<&str> = after[..at].split_whitespace().collect();
+    let plain = |word: &&str| word.chars().all(|ch| ch.is_lowercase() || ch == '\'' || ch == '-');
+    if words.is_empty()
+        || words.len() > 6
+        || !is_any(words[0], OPENS)
+        || !words.iter().all(plain)
+        || !words.iter().any(|word| is_any(word, SONG_NOUNS))
+    {
+        return None;
+    }
+    let rest = &after[at + 1..];
+    let first = rest.split(|ch: char| !(ch.is_alphanumeric() || ch == '\'')).find(|w| !w.is_empty())?;
+    // "O" opens many titles, where "Brother" or "church" speaks to someone.
+    let speaks_to = is_any(first, SINGER_TITLES)
+        || is_any(first, SINGERS)
+        || !first.eq_ignore_ascii_case("o") && is_any(first, ADDRESS_WORDS);
+    (first.starts_with(char::is_uppercase) && !speaks_to && !names_no_song_part(rest)).then_some(rest)
+}
+
+/// Whether what follows "open with" or "praise God with" is a part of the service, a Bible
+/// passage or a person, not a song: "Let's open with Prayer", "start with Psalm 23".
+fn names_no_song_part(after: &str) -> bool {
+    let rest = after.trim_start().trim_start_matches(['"', '“', '‘']);
+    let rest = ["the ", "The ", "our ", "Our ", "a ", "A "]
+        .iter()
+        .find_map(|lead| rest.strip_prefix(lead))
+        .unwrap_or(rest);
+    let first = rest.split(|ch: char| !(ch.is_alphanumeric() || ch == '\'')).next().unwrap_or("");
+    names_a_book(rest) || is_any(first, SERVICE_PARTS) || is_any(first, SINGER_TITLES)
+}
+
+/// Lowercase words longer than three letters that a title may hold: "Turn Your Eyes Upon".
+const TITLE_SMALL_WORDS: &[&str] = &["with", "from", "upon", "unto", "into", "over", "thee", "thou", "than", "that", "through"];
+
+/// Words a title in title case keeps lowercase: "Standing on the Promises".
+const LOWER_IN_TITLES: &[&str] = &["a", "an", "the", "and", "or", "but", "nor", "of", "on", "in", "to", "at", "by", "for", "as"];
+
+/// The words of `text` when it reads as a title: two to ten words, the first and every long
+/// one capitalised, no digits.
+fn title_words(text: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(|ch: char| matches!(ch, ',' | '"' | '“' | '”' | '‘' | '’')))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let shaped = (2..=10).contains(&words.len())
+        && words[0].starts_with(char::is_uppercase)
+        && words.iter().all(|word| {
+            word.chars().all(|ch| ch.is_alphabetic() || matches!(ch, '\'' | '’' | '-'))
+                && (capital_or_short(word) || is_any(word, TITLE_SMALL_WORDS))
+        });
+    shaped.then_some(words)
+}
+
+/// Whether a short title-case line is someone spoken to, as in a prayer: "Almighty Father",
+/// "Dear Lord", "Gracious God".
+fn addresses_god(words: &[&str]) -> bool {
+    const CALLED: &[&str] = &["father", "lord", "god", "jesus", "king", "saviour", "savior", "spirit", "christ"];
+    const OPENS: &[&str] = &["dear", "o", "oh", "heavenly", "gracious", "almighty", "mighty", "lord", "father", "abba"];
+    words.len() <= 3 && (is_any(words[0], OPENS) || words.len() == 2 && is_any(words[1], CALLED))
+}
+
+/// Endings that call the room to sing the title said before them: "Rock of Ages, let's
+/// stand", "Shall We Gather at the River, all together".
+const CALLS_AFTER_TITLE: &[&str] = &[
+    ", let's stand", ", let us stand", ", let's all stand", ", let us all stand", ", let's rise",
+    ", let us rise", ", let us all rise", ", please stand", ", please rise", ", all together",
+    ", altogether", ", together", ", everybody", ", everyone", ", everybody sing",
+    ", everyone sing", ", all of us", ", with me", ", let's sing", ", let us sing",
+    ", let us all sing", ", let's all sing",
+];
+
+/// Where a service names a song by its place: "Before the sermon, Sweet Hour of Prayer".
+const SERVICE_SLOTS: &[&str] = &["before", "after", "for", "during"];
+
+/// A title said with no cue before it. A call after it ("Rock of Ages, let's stand", "It Is
+/// Well is our next song") or a singer or a place in the service before it ("Children's choir,
+/// Jesus Loves Me") makes it a call. A fragment that is all one title ("Be Thou My Vision.") is
+/// only a guess: the app takes it when it is a title or first line word for word.
+fn cueless_title(text: &str, led: bool) -> Option<SongQuery> {
+    let title = title_shape(text, led)?;
+    // "Wait upon the Lord." and "Instead, Hosanna." put a call off or swap it, read elsewhere.
+    // "Will Your Anchor Hold." only ends on a wait word. Checked last: most talk never gets here.
+    let tokens = tokenize(text);
+    let opens_wait = tokens.iter().find(|token| matches!(token.kind, Kind::Word(_)))
+        .is_some_and(|first| first.is_any(&["wait", "hold", "hang", "stop", "pause"]));
+    match puts_off(&tokens) {
+        Some(PutOff::Wait) if !opens_wait => Some(title),
+        Some(_) => None,
+        None => Some(title),
+    }
+}
+
+/// Whether `text` calls the room to worship and nothing else, as in "Let's all stand.",
+/// "Clap your hands, church." or "Everybody.", so a title may come next on its own.
+fn leads_in(text: &str) -> bool {
+    const TOGETHER: &[&str] = &["all", "together", "now", "come", "on", "let's", "let’s", "let", "us", "please", "again", "and"];
+    const POSTURE: &[&str] = &[
+        "stand", "rise", "clap", "lift", "raise", "kneel", "bow", "sing", "join", "dance", "wave",
+    ];
+    // "Let us stand for the reading of God's word" leads to scripture, "bow for prayer" to a prayer.
+    const NOT_SONG: &[&str] =
+        &["read", "reading", "word", "scripture", "bible", "gospel", "pray", "prayer", "praying"];
+    if text.contains(['?', ':']) || text.contains(|ch: char| ch.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = text
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() || words.len() > 8 || words.iter().any(|word| is_any(word, NOT_SONG)) {
+        return false;
+    }
+    let spoken_to = |word: &&str| is_any(word, ADDRESS_WORDS) && !word.eq_ignore_ascii_case("o");
+    let rest: Vec<&str> =
+        words.iter().copied().skip_while(|word| is_any(word, TOGETHER) || spoken_to(word)).collect();
+    let Some(&verb) = rest.first() else {
+        // "Everybody." or "All together now." A preacher cries "Together, church!" mid-sermon.
+        return !text.trim_end().ends_with('!');
+    };
+    let after = |set: &[&str]| rest[1..].iter().any(|word| is_any(word, set));
+    // "Everyone, on your feet."
+    let posture = words.windows(3).any(|run| {
+        run[0].eq_ignore_ascii_case("on") && is_any(run[1], &["your", "our"]) && is_any(run[2], &["feet", "knees"])
+    });
+    posture
+        || is_any(verb, POSTURE)
+        || verb.eq_ignore_ascii_case("go") && after(&["down", "knees"])
+        || verb.eq_ignore_ascii_case("get") && after(&["up"])
+}
+
+/// A sentence said alone that may be a title in sentence case, as Whisper writes one: "'Tis so
+/// sweet to trust in Jesus." The words before it called the room to worship.
+fn plain_title_words(sentence: &str) -> Option<Vec<&str>> {
+    let words: Vec<&str> = sentence
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', ';']))
+        .collect();
+    let word_like = |word: &&str| !word.is_empty() && word.chars().all(|ch| ch.is_alphabetic() || ch == '\'' || ch == '’');
+    let first = words.first()?.trim_start_matches(['\'', '’']);
+    ((2..=8).contains(&words.len()) && first.starts_with(char::is_uppercase) && words.iter().all(word_like))
+        .then_some(words)
+}
+
+fn title_shape(text: &str, led: bool) -> Option<SongQuery> {
+    let sentence = one_sentence(text)?;
+    let snippet = || snippet_window(text);
+    // ASCII only, so offsets in `lower` stay offsets in `sentence` ("ẞ" lowercases shorter).
+    let lower = sentence.to_ascii_lowercase();
+    if CALLS_AFTER_TITLE.iter().any(|call| lower.ends_with(call)) {
+        return title_then_call(text);
+    }
+    // "The special number this morning is Lead Me to Calvary."
+    if let Some(title) = title_after_order(sentence, &lower) {
+        return Some(title_query(title, true, snippet()));
+    }
+    // "Children's choir, Jesus Loves Me." or "Before the sermon, Sweet Hour of Prayer."
+    if let Some((label, rest)) = sentence.split_once(", ") {
+        let label: Vec<&str> = label.split_whitespace().collect();
+        let last = label.last().map_or("", |word| word.trim_matches(|ch: char| !ch.is_alphabetic()));
+        let first = label.first().copied().unwrap_or("");
+        let slot = is_any(first, SERVICE_SLOTS)
+            && label.len() <= 4
+            && label.iter().skip(1).all(|word| word.starts_with(char::is_lowercase));
+        let singer = label.len() <= 4 && (is_any(last, SINGERS) || is_any(first, SINGER_TITLES));
+        let words = title_words(rest).unwrap_or_default();
+        let call = !words.is_empty()
+            && (slot || singer)
+            && !is_any(words[0], GREETINGS)
+            && !names_no_song_part(rest)
+            && !addresses_god(&words);
+        if call {
+            return Some(title_query(words.join(" "), true, snippet()));
+        }
+    }
+    // "Be Thou My Vision." on its own, said as a whole sentence.
+    if !text.trim_end().ends_with(['.', '!']) {
+        return None;
+    }
+    // A title said alone reads in title case: after the first word, every word but the small
+    // ones has a capital. "Cry out to the Son of David", "We'll end with the
+    // Benediction" and "The Word was with God, and the Word was God" are talk. Right after a
+    // call to worship ("Let's all stand."), sentence case is how Whisper writes a title.
+    let (words, lower) = match title_words(sentence) {
+        Some(words) => {
+            let main: Vec<&&str> = words[1..]
+                .iter()
+                .filter(|word| !is_any(word, LOWER_IN_TITLES) && !is_any(word, TITLE_SMALL_WORDS))
+                .collect();
+            let lower = main.iter().filter(|word| !word.starts_with(char::is_uppercase)).count();
+            (words, lower)
+        }
+        None => (if led { plain_title_words(sentence)? } else { return None }, 0),
+    };
+    let lower = if led { 0 } else { lower };
+    let talk = lower > 0
+        || is_any(words[0], GREETINGS)
+        || is_any(words[0], SINGER_TITLES)
+        || words.iter().any(|word| is_any(word, ADDRESS_WORDS) && !word.eq_ignore_ascii_case("o"))
+        || addresses_god(&words)
+        || names_a_book(sentence)
+        || points_to_a_book(sentence)
+        || is_any(&words.join(" "), EXCLAIMED);
+    if talk {
+        return None;
+    }
+    match title_query(sentence.to_owned(), false, snippet()) {
+        SongQuery::Title(title) => Some(SongQuery::Title(TitleCandidate { whole: true, ..title })),
+        other => Some(other),
+    }
+}
+
+/// What a preacher calls out on its own, a song title or not: "Praise the Lord!" alone is
+/// no call for the song.
+const EXCLAIMED: &[&str] = &[
+    "praise the lord", "praise god", "praise jesus", "praise him", "thank you jesus",
+    "thank you lord", "glory to god", "glory be to god", "bless the lord", "jesus is lord",
+    "god is good", "god is great", "god is love", "to god be the glory", "the lord is good",
+    "he is lord", "he is risen", "jesus saves", "holy holy holy", "worthy is the lamb",
+];
+
+/// Words that say which song: "our next song", "the closing hymn".
+const ORDER_WORDS: &[&str] = &["next", "closing", "opening", "first", "last", "final", "special", "theme", "response", "offertory"];
+/// Words that say when: "our song this morning", "the special number for today".
+const WHEN_WORDS: &[&str] = &["today", "for", "this", "the", "morning", "evening", "afternoon", "tonight", "now", "service", "sunday"];
+
+/// The title after "Our next selection is" or "The special number this morning will be", with
+/// `lower` the sentence in lowercase. A "number" or an "item" needs an order word, so "the
+/// number is" stays a count.
+fn title_after_order(sentence: &str, lower: &str) -> Option<String> {
+    let (at, len) = lower.find(" is ").map(|at| (at, 4)).or_else(|| lower.find(" will be ").map(|at| (at, 9)))?;
+    let head: Vec<&str> = lower[..at].split_whitespace().collect();
+    let (lead, rest) = head.split_first()?;
+    let noun = rest.iter().position(|word| is_any(word, &["song", "hymn", "selection", "number", "item", "piece"]))?;
+    let ordered = rest[..noun].iter().all(|word| is_any(word, ORDER_WORDS));
+    let plain = is_any(rest[noun], &["song", "hymn", "selection"]) || noun > 0;
+    let fits = is_any(lead, &["our", "the"])
+        && ordered
+        && plain
+        && rest[noun + 1..].len() <= 5
+        && rest[noun + 1..].iter().all(|word| is_any(word, WHEN_WORDS));
+    if !fits {
+        return None;
+    }
+    let tail = &sentence[at + len..];
+    let words = title_words(tail)?;
+    let talk = is_any(words[0], GREETINGS) || names_no_song_part(tail) || addresses_god(&words);
+    (!talk).then(|| words.join(" "))
+}
+
+/// A title said before a call to sing it: "Rock of Ages, let's stand", "Joy to the World, let
+/// us sing". A head that opens or ends on who sings, as "Children of the Heavenly King" does,
+/// may be the room spoken to ("Children of God, let's stand"), so only a title word for word
+/// takes it, as a card.
+fn title_then_call(text: &str) -> Option<SongQuery> {
+    let sentence = one_sentence(text)?;
+    let lower = sentence.to_ascii_lowercase();
+    let cut = CALLS_AFTER_TITLE.iter().find_map(|call| lower.strip_suffix(call))?;
+    let head = &sentence[..cut.len()];
+    let words = title_words(head)?;
+    let greets = is_any(words[0], GREETINGS)
+        || words.iter().any(|word| is_any(word, ADDRESS_WORDS))
+        || names_no_song_part(head)
+        || addresses_god(&words);
+    if greets {
+        return None;
+    }
+    let spoken_to = [words[0], words[words.len() - 1]].iter().any(|word| is_any(word, SINGERS) || is_any(word, SINGER_TITLES));
+    match title_query(words.join(" "), !spoken_to, snippet_window(text)) {
+        SongQuery::Title(title) => Some(SongQuery::Title(TitleCandidate { whole: spoken_to, ..title })),
+        other => Some(other),
+    }
+}
+
+/// Verbs that announce a song, with the words they need before the title: "the choir will now
+/// minister Balm in Gilead", "Youth, give us Stand Up for Jesus", "Sister Ama will take us
+/// through What a Friend". `None` stands for a word that names God, as in "let's worship the
+/// King with Crown Him".
+const ANNOUNCING_VERBS: &[(&[&str], &[Option<&str>])] = &[
+    (&["sing", "singing"], &[]),
+    (&["minister", "ministering", "render", "rendering", "perform", "performing"], &[]),
+    (&["present", "presenting"], &[]),
+    (&["give", "giving"], &[Some("us")]),
+    (&["lead", "leading"], &[Some("us"), Some("in")]),
+    (&["take", "taking", "carry", "carrying"], &[Some("us"), Some("through")]),
+    (&["usher", "ushering"], &[Some("us"), Some("in"), Some("with")]),
+    (&["bless", "blessing"], &[Some("us"), Some("with")]),
+    (
+        &[
+            "worship", "worshipping", "worshiping", "praise", "praising", "glorify", "glorifying",
+            "magnify", "magnifying", "exalt", "exalting", "honour", "honouring", "honor",
+            "honoring", "adore", "adoring", "extol", "extolling", "bless", "blessing",
+        ],
+        &[None, Some("with")],
+    ),
+];
+
+/// How many words name God at `words[at..]`, as in "God", "the Lord" or "the King".
+fn names_god_at(words: &[&str], at: usize) -> usize {
+    let word = |i: usize| words.get(at + i).copied().unwrap_or("");
+    let lead = usize::from(is_any(word(0), &["the", "our", "his"]));
+    if is_any(word(lead), &["god", "lord", "king", "jesus", "christ", "him", "saviour", "savior"])
+        || lead == 1 && word(1).eq_ignore_ascii_case("name")
+    {
+        return lead + 1;
+    }
+    0
+}
+
+/// Whether `words` say who the song is for or who sings it, so the verb after them calls a
+/// song: "let's", "we'll be", "Children," or "the choir will".
+fn opens_announcement(clause: &str, words: &[&str], ing: bool) -> bool {
+    const SOON: &[&str] = &["now", "all", "please", "kindly", "together", "also", "again", "just", "then"];
+    let mut words = words.to_vec();
+    while words.last().is_some_and(|word| is_any(word, SOON)) {
+        words.pop();
+    }
+    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+    let lower: Vec<&str> = lower.iter().map(String::as_str).collect();
+    let ends = |tail: &[&str]| lower.ends_with(tail);
+    // "Children, sing" or "Mummies, please lead us in": a group spoken to.
+    if clause.trim_end().ends_with(',') || lower.is_empty() {
+        let head = clause.trim_end().trim_end_matches(',');
+        let spoken: Vec<&str> = head.split_whitespace().collect();
+        let groups = &["mummies", "mothers", "fathers", "daddies", "kids", "youths", "adults", "ladies"];
+        return clause.trim_end().ends_with(',')
+            && (1..=3).contains(&spoken.len())
+            && spoken.last().is_some_and(|last| {
+                let last = last.trim_matches(|ch: char| !ch.is_alphanumeric());
+                !last.eq_ignore_ascii_case("o")
+                    && (is_any(last, ADDRESS_WORDS) || is_any(last, SINGERS) || is_any(last, groups))
+                    || names_singer(head)
+            });
+    }
+    if !ing && (ends(&["let's"]) || ends(&["let’s"]) || ends(&["let", "us"])) {
+        return true;
+    }
+    let will = if ing {
+        ["we'll be", "we will be", "we shall be", "we are", "we're", "we’re", "we’ll be"]
+            .iter()
+            .any(|lead| ends(&lead.split(' ').collect::<Vec<_>>()))
+    } else {
+        ["we'll", "we’ll", "we will", "we shall", "we are going to", "we're going to"]
+            .iter()
+            .any(|lead| ends(&lead.split(' ').collect::<Vec<_>>()))
+    };
+    if will {
+        return true;
+    }
+    // "The youth will", "Sister Ama is going to" or "the choir is" with an -ing verb.
+    let modal: &[&[&str]] = if ing {
+        &[&["is"], &["are"], &["will", "be"]]
+    } else {
+        &[&["will"], &["shall"], &["is", "going", "to"], &["are", "going", "to"], &["is", "about", "to"], &["are", "about", "to"]]
+    };
+    modal.iter().any(|modal| {
+        ends(modal) && {
+            let subject = &words[..words.len() - modal.len()];
+            !subject.is_empty() && names_singer(&subject.join(" "))
+        }
+    })
+}
+
+/// A title called with a verb other than a cue, as in "the choir will now minister Balm in
+/// Gilead", "Children, sing This Little Light of Mine" or "let us glorify God with Rock of
+/// Ages". Who calls it has to be clear and the title has to start with a capital, so "the
+/// elders will lead us in prayer" and "we praise God with the Holy Spirit" are talk.
+fn announced_title(text: &str) -> Option<(String, bool)> {
+    let sentence = one_sentence(text)?;
+    let spans: Vec<(usize, &str)> = sentence
+        .split_whitespace()
+        .map(|word| (word.as_ptr() as usize - sentence.as_ptr() as usize, word))
+        .collect();
+    let words: Vec<&str> = spans
+        .iter()
+        .map(|(_, word)| word.trim_matches(|ch: char| !(ch.is_alphanumeric() || ch == '\'' || ch == '’')))
+        .collect();
+    for (verb, word) in words.iter().enumerate().take(12) {
+        let Some((_, needs)) = ANNOUNCING_VERBS.iter().find(|(verbs, _)| is_any(word, verbs)) else {
+            continue;
+        };
+        // The verb can't end a clause: "sing," leaves the title to another reader.
+        if spans[verb].1.ends_with([',', ':']) {
+            continue;
+        }
+        let mut at = verb + 1;
+        let fits = needs.iter().all(|need| {
+            if let Some(need) = need {
+                at += 1;
+                words.get(at - 1).is_some_and(|word| word.eq_ignore_ascii_case(need))
+            } else {
+                let god = names_god_at(&words, at);
+                at += god;
+                god > 0
+            }
+        });
+        if !fits || at >= words.len() {
+            continue;
+        }
+        let before = &sentence[..spans[verb].0];
+        let ing = word.to_lowercase().ends_with("ing");
+        let clause = sentence_tail_keep_comma(before);
+        let said: Vec<&str> = clause.split_whitespace().collect();
+        let tail_from = clause.rfind(',').map_or(0, |comma| comma + 1);
+        let after_comma: Vec<&str> = clause[tail_from..].split_whitespace().collect();
+        let opens = if after_comma.len() < said.len() && after_comma.iter().all(|word| {
+            is_any(word, &["now", "all", "please", "kindly", "together", "also", "again", "just"])
+        }) {
+            // "Youth, please give us": the address is the whole clause before the comma.
+            opens_announcement(&clause[..tail_from], &[], ing)
+        } else {
+            opens_announcement(clause, &said, ing)
+        };
+        if !opens {
+            return None;
+        }
+        let rest = &sentence[spans[at].0..];
+        let first = rest.trim_start_matches(['"', '“', '‘']);
+        if !first.starts_with(char::is_uppercase) || names_no_song_part(rest) || gives_time(rest) {
+            return None;
+        }
+        let title = read_title(rest, false, true)?;
+        let cued = !negated(before) && !announces_later(text);
+        return Some((title, cued));
+    }
+    None
+}
+
+/// The fragment when it is one plain sentence, with its full stop taken off.
+fn one_sentence(text: &str) -> Option<&str> {
+    let said = text.trim();
+    // "Joy to the World!" may close on one "!".
+    let said = said.strip_suffix('!').unwrap_or(said);
+    if said.contains(['?', '!', ';', ':']) {
+        return None;
+    }
+    let sentence = said.trim_end_matches(['.', '…']).trim_end();
+    (!sentence.is_empty() && !sentence.contains('.')).then_some(sentence)
+}
+
+/// The words before "is our next song" or "will be the closing hymn" when they read as a
+/// title, with `lower` the sentence in lowercase.
+fn title_before_order<'a>(sentence: &'a str, lower: &str) -> Option<&'a str> {
+    // "Great Is Thy Faithfulness will be the opening song" has an "is" of its own.
+    let splits = lower.match_indices(" is ").map(|(at, _)| (at, 4))
+        .chain(lower.match_indices(" will be ").map(|(at, _)| (at, 9)));
+    let at = splits.filter(|&(at, len)| names_order(&lower[at + len..])).map(|(at, _)| at).min()?;
+    let head = &sentence[..at];
+    let words: Vec<&str> = head.split_whitespace().collect();
+    let lead = words.first()?;
+    // "It Is Well" and "What a Friend We Have in Jesus" open on a word talk opens on too:
+    // said in title case they are titles, where "what we need" is talk.
+    let titled = title_words(head).is_some();
+    let talk = words.len() < 2
+        || words.len() > TITLE_MAX_WORDS
+        || head.contains(',') && !titled
+        || head.bytes().any(|byte| byte.is_ascii_digit())
+        || !titled && (is_any(lead, NOT_TITLE_START) || is_any(lead, NOT_NAMES))
+        // "The Lord is our song" names no title.
+        || words.iter().all(|word| is_any(word, NOT_NAMES))
+        || is_any(lead, GREETINGS)
+        || is_any(lead, &["my", "your", "his", "her", "their", "our", "a", "an"])
+        || words.iter().any(|word| is_any(word, &["song", "songs", "hymn", "hymns"]))
+        || names_no_song_part(head);
+    (!talk).then_some(head)
+}
+
+/// Whether `order` (lowercase) is "our next song" or "the closing hymn for this morning".
+fn names_order(order: &str) -> bool {
+    let order: Vec<&str> = order.split_whitespace().collect();
+    let Some(song) = order.iter().position(|word| is_any(word, &["song", "hymn"])) else {
+        return false;
+    };
+    order.first().is_some_and(|first| is_any(first, &["our", "the"]))
+        && (1..=3).contains(&song)
+        && order[1..song].iter().all(|word| is_any(word, ORDER_WORDS))
+        && order[song + 1..].iter().all(|word| is_any(word, WHEN_WORDS))
 }
 
 fn capital_or_short(word: &str) -> bool {
@@ -2987,7 +4283,7 @@ fn not_this_one_then(tokens: &[Token<'_>]) -> Option<usize> {
 /// Whether a spelled number is left open on "and" ("four hundred and"), which is no 400 yet:
 /// the next fragment finishes it, up to the same 20 s a pending number lasts.
 fn open_and(state: &PendingHymn) -> bool {
-    matches!(state.kind, PendingKind::Open(_)) && state.snippet.trim_end().ends_with(" and")
+    matches!(state.kind, PendingKind::Open(_)) && ends_on(&state.snippet, "and")
 }
 
 /// Whether `text` ends on "on second thought", so what it names is not final.
@@ -3264,7 +4560,7 @@ fn number_after_cue(tail: &[Token], text: &str, homophone: bool, called: bool) -
 fn hymn_word(
     before: &str,
     (text, tail): (&str, &[Token]),
-    homophone: bool,
+    (homophone, book, books): (bool, bool, bool),
     (numbers, joined): (&mut Vec<i32>, &mut Vec<i32>),
     (hold, carry): (&mut Option<PendingKind>, &mut String),
 ) {
@@ -3296,6 +4592,11 @@ fn hymn_word(
             .and_then(|end| hymn_value(&tail[end..], retracts(&tail[end..], number)?))
             .map_or(number, |(other, _)| other);
         let end = end.unwrap_or(0);
+        // "Hymn 45 verse 3 says it so well" quotes the hymn. A card keeps it one press away.
+        if opens_in_hymn(before) || quotes_a_verse(&tail[end..]) && (!called || only_supposed(before)) {
+            joined.push(number);
+            return;
+        }
         // "hymn 120, let me check, hymn 121": the first was only a thought.
         if !homophone && !numbers.is_empty() && !numbers.contains(&number) && unconnected(before) {
             numbers.clear();
@@ -3311,25 +4612,100 @@ fn hymn_word(
             later.retain(|&other| other != sum - number);
             joined.extend(later);
         }
-    } else if let Some(number) = number_before_hymn_books(before, tail) {
-        if !numbers.contains(&number) {
-            numbers.push(number);
+    } else if let Some((number, page)) = number_before_hymn_books(before, tail, book)
+        .or_else(|| Some((number_after_frame(tail, text, called).filter(|_| !homophone)?, false)))
+    {
+        // "Hymn 12 on page 250 in your hymnals" already has its number.
+        let known = page && !(numbers.is_empty() && joined.is_empty());
+        let found = if page { joined } else { numbers };
+        if !known && !found.contains(&number) {
+            found.push(number);
         }
     } else if let Some((number, _)) = hymn_number_from(tail, text, 0).filter(|&(_, end)| {
         // "Hymn 72, hold on." is put off: a card, where a take-back shows nothing.
         hedge_follows(tail, end) && puts_off(&tail[end..]) == Some(PutOff::Wait)
     }) {
         joined.push(number);
-    } else if !last_words(before, 1).any(|word| is_any(word, NOT_A_CALL))
+    } else if !hymn_is_talked_of(before)
         && !call_to_sing(before, "").1
         && !points_back(before, "", true)
         && !talks_about(before, called)
         && calls_for_number(tail)
+        && (!books || opens_the_books(before))
     {
         // "that old hymn." waits for nothing.
         *hold = Some(hymn_hold(before, hold.as_ref()));
         carry.clear();
     }
+}
+
+/// Whether the words after a hymn number tell what it or one of its verses says: "verse 3
+/// says" or ", it says". "Hymn 200, the one that says" names the hymn and quotes nothing.
+fn quotes_a_verse(after: &[Token<'_>]) -> bool {
+    const SAYS: &[&str] = &["says", "said", "tells", "talks", "speaks", "reminds"];
+    let mut at = after.iter().take_while(|token| token.kind == Kind::Comma).count();
+    let is = |at: usize, words: &[&str]| after.get(at).is_some_and(|token| token.is_any(words));
+    let verse = is(at, &["verse", "stanza"]) && after.get(at + 1).is_some_and(Token::is_number);
+    if verse {
+        at += 2;
+        if is(at, SAYS) || is(at, &["is", "was", "has"]) {
+            return true;
+        }
+        at += usize::from(after.get(at).is_some_and(|token| token.kind == Kind::Comma));
+    }
+    at += usize::from(is(at, &["and", "where", "as"]));
+    if is(at, &["the"]) {
+        at += 1;
+        is(at, &["writer", "author", "hymn", "hymnist", "songwriter", "composer", "poet"])
+            && is(at + 1, SAYS)
+    } else {
+        is(at, &["it", "he", "she", "they"]) && (is(at + 1, SAYS) || is(at + 1, &["say"]))
+    }
+}
+
+/// Whether `before` opens its sentence with "in", so "In hymn 200 the writer says" is talk.
+fn opens_in_hymn(before: &str) -> bool {
+    let mut words = last_words(last_sentence(before), 4);
+    words.next().is_some_and(|word| is_any(word, &["in"]))
+        && words.all(|word| word.is_empty() || is_any(word, &["and", "now", "as", "like", "but", "so"]))
+}
+
+/// Whether "if you turn to" or "when you open to" ends `before`, which asks nobody to turn.
+fn only_supposed(before: &str) -> bool {
+    let said = last_sentence(before).to_ascii_lowercase();
+    said.contains("if you ") || said.contains("when you ")
+}
+
+/// "Song number 145." or "Song 145." in a clause of its own, as a call names a hymn by its
+/// number. The flag says the room was called too, as in "Take your song books, song number
+/// 145." or "Song number 145, let's stand." With no call, or under 10, the number may be a place
+/// on a list, so it is a card.
+fn song_number(before: &str, tail: &[Token<'_>], text: &str) -> Option<(i32, bool)> {
+    const LEADS: &[&str] = &[
+        "please", "now", "okay", "ok", "alright", "and", "so", "then", "let", "let's", "let’s",
+        "us", "we", "we'll", "we’ll", "will", "to", "do", "have", "with", "all", "everybody",
+        "everyone", "church",
+    ];
+    const ENDS: &[&str] = &["please", "now", "today", "tonight", "together", "everyone", "everybody"];
+    let labelled = tail.first()?.is_any(&["number", "no"]);
+    if !labelled && !tail[0].is_number() {
+        return None;
+    }
+    let (number, end) = hymn_number_at(tail, text)?;
+    let clause = before.rsplit(['.', '?', '!', ',', ';', ':']).next().unwrap_or_default();
+    let plain = clause.split_whitespace().all(|word| is_any(word, LEADS) || is_any(word, CALL_WORDS));
+    let rest = &tail[end..];
+    let stops = |token: &Token<'_>| matches!(token.kind, Kind::Stop | Kind::Comma);
+    let ends = rest.iter().take_while(|token| !stops(token)).all(|token| token.is_any(ENDS))
+        || rest.first().is_some_and(|token| leads_in(&text[token.start..]));
+    let listed = rest.first().is_some_and(|token| token.kind == Kind::Comma) && number_follows(&rest[1..]);
+    if !plain || !ends || listed || !labelled && number < 10 {
+        return None;
+    }
+    let after = rest.iter().find(|token| stops(token)).map_or("", |stop| &text[stop.start + 1..]);
+    let after = after.split(['.', '?', '!']).next().unwrap_or_default();
+    let called = last_words(before, 6).any(|word| is_any(word, CALL_WORDS)) || leads_in(after);
+    Some((number, called && number >= 10))
 }
 
 /// Where "not 72," ends at the start of `tail`, when it takes back the hymn `number`.
@@ -3346,6 +4722,15 @@ fn retracts(tail: &[Token<'_>], number: i32) -> Option<usize> {
     (said == number).then(|| skip(after))
 }
 
+/// The words between two numbers without the ones that finish the first call, so "hymn 300
+/// first and then hymn 301" and "hymn 300 please and hymn 301" call for both.
+fn past_call_words<'a, 'b>(gap: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    let call = |token: &&Token<'_>| {
+        token.kind == Kind::Comma || token.is_any(&["first", "now", "please", "today", "tonight"])
+    };
+    &gap[gap.iter().take_while(call).count()..]
+}
+
 /// Whether `before` ends on a hymn number and then a few words that only
 /// aside, as in "hymn 120, let me check,". A connector or a full stop does not
 /// count: those say how two calls join, or that the first was complete.
@@ -3354,7 +4739,7 @@ fn unconnected(before: &str) -> bool {
     let Some(last) = tokens.iter().rposition(|token| matches!(token.kind, Kind::Number(_))) else {
         return false;
     };
-    let gap = &tokens[last + 1..];
+    let gap = past_call_words(&tokens[last + 1..]);
     let words = gap.iter().filter(|token| matches!(token.kind, Kind::Word(_))).count();
     (1..=GAP_WORDS).contains(&words)
         && !gap.iter().any(|token| token.kind == Kind::Stop)
@@ -3368,24 +4753,72 @@ fn talks_about(before: &str, called: bool) -> bool {
         .is_some_and(|word| is_any(word, TALK_BEFORE) || is_any(word, &["for"]) && !called)
 }
 
-/// "Number 12 in your hymn books": the number comes first and the hymn word
-/// after it, with `tail` holding at most the word "books".
-fn number_before_hymn_books(before: &str, tail: &[Token]) -> Option<i32> {
-    if tail.first().is_some_and(|token| !token.is_any(&["book", "books"])) {
+/// "Number 12 in your hymn books" or "turn to 530 in the Ga hymnal": the number comes
+/// first and the hymn word after it. `tail` holds at most "books", or the end of the clause
+/// when the hymn word is itself a book (`book`), as in "in your hymnals." A name of up to
+/// two words may stand before the hymn word. The flag says the number was a page's, which is
+/// rarely the hymn's own number, so it can only be a card.
+fn number_before_hymn_books(before: &str, tail: &[Token], book: bool) -> Option<(i32, bool)> {
+    let ends = match tail.first() {
+        None => book,
+        Some(token) if token.is_any(&["book", "books"]) => true,
+        Some(token) => book && (matches!(token.kind, Kind::Stop | Kind::Comma) || token.is_word("please")),
+    };
+    if !ends {
         return None;
     }
-    let mut words = last_words(before, 4);
-    let (your, within) = (words.next()?, words.next()?);
-    let (said, lead) = (words.next()?, words.next()?);
+    let words: Vec<&str> = last_words(before, 7).collect();
+    let your = words.iter().take(3).position(|word| is_any(word, &["your", "our", "the", "my"]))?;
+    let name = words[..your].iter().all(|word| word.chars().all(char::is_alphabetic));
+    let (within, said, lead) = (words.get(your + 1)?, words.get(your + 2)?, words.get(your + 3)?);
     let number = said
         .parse::<i32>()
         .ok()
         .or_else(|| parse_spoken_number(said))
         .filter(|number| (1..=999).contains(number))?;
-    (is_any(your, &["your", "our", "the"])
+    // "Turn to 530 in your hymnals", where "from 3 to 40 in our hymn books" counts.
+    let turned = is_any(lead, &["to"])
+        && words.get(your + 4).is_some_and(|word| is_any(word, &["turn", "go", "open", "flip"]));
+    (name
         && is_any(within, &["in", "from"])
-        && is_any(lead, &["number", "no"]))
-    .then_some(number)
+        && (is_any(lead, &["number", "no", "page", "hymn", "song"]) || turned))
+        .then(|| (number, is_any(lead, &["page"])))
+}
+
+/// Words that make "hymn ... is 12" talk about something other than which hymn it is:
+/// "the hymn we sang is 300 years old", "the hymn writer is 80".
+const NOT_A_FRAME: &[&str] = &[
+    "we", "i", "you", "he", "she", "they", "it", "that", "which", "who", "writer", "writers",
+    "author", "composer", "practice", "rehearsal", "book", "books", "sheet", "sheets", "board",
+    "list", "count", "number", "numbers", "sang", "sung",
+];
+
+/// "Our hymn of praise is 12" or "the hymn for the offertory will be 340": a short "of" or
+/// "for" phrase, or a time of day, between the hymn word and "is" or "will be" its number.
+fn number_after_frame(tail: &[Token], text: &str, called: bool) -> Option<i32> {
+    if !tail.first()?.is_any(&["of", "for", "this", "today", "tonight"]) {
+        return None;
+    }
+    let at = tail.iter().take(6).position(|token| token.is_any(&["is", "will"]))?;
+    let plain = tail[..at]
+        .iter()
+        .all(|token| matches!(token.kind, Kind::Word(_)) && !token.is_any(NOT_A_FRAME));
+    plain.then(|| number_after_cue(&tail[at..], text, false, called)).flatten()
+}
+
+/// "Him 300." said on its own is "hymn 300": it opens its sentence and the number ends it,
+/// where "give him 300" and "Him 3 times" don't. A call to the room may follow a comma, as in
+/// "Him 17, all stand."
+fn him_alone(before: &str, from: &str) -> bool {
+    let said = from.get(3..).unwrap_or_default().trim();
+    let number = match said.split_once(',') {
+        Some((number, rest)) if leads_in(rest) => number.trim(),
+        _ => said.trim_end_matches(['.', '!']),
+    };
+    from.starts_with('H')
+        && sentence_tail_keep_comma(before).trim().is_empty()
+        && (number.parse::<i32>().is_ok_and(|n| (1..=999).contains(&n))
+            || parse_spoken_number(number).is_some())
 }
 
 /// Whether "after the hymn" or "during the opening hymn" ends `before`.
@@ -3393,6 +4826,29 @@ fn follows_time_word(before: &str) -> bool {
     last_words(before, 4)
         .find(|word| !is_any(word, HYMN_WORDS))
         .is_some_and(|word| is_any(word, TIME_WORDS))
+}
+
+/// Whether a hymn word after `before` is talk, as in "that old hymn". "Take a hymnal" asks for
+/// one, so it still waits for the number.
+fn hymn_is_talked_of(before: &str) -> bool {
+    let mut words = last_words(before, 3);
+    let last = words.next().unwrap_or("");
+    is_any(last, NOT_A_CALL)
+        && !(is_any(last, &["a", "an"])
+            && words.any(|word| is_any(word, &["take", "grab", "get", "pick", "bring"])))
+}
+
+/// Whether the hymn books said after `before` are being opened, so a number is coming: "Take
+/// your hymn books" or "Hymnals, please". "Put away your hymn books" and "thank you for
+/// holding your hymnals" call for none.
+fn opens_the_books(before: &str) -> bool {
+    const OPENS: &[&str] = &[
+        "take", "open", "turn", "get", "grab", "pick", "bring", "find", "reach", "use", "sing",
+        "singing", "let's", "let", "go",
+    ];
+    let said = last_sentence(before);
+    let mut words = last_words(said, 6).filter(|word| !word.is_empty()).peekable();
+    words.peek().is_none() || words.any(|word| is_any(word, OPENS))
 }
 
 /// Whether what follows a hymn word is only a call that still wants its
@@ -3417,13 +4873,17 @@ fn hymn_hold(before: &str, hold: Option<&PendingKind>) -> PendingKind {
     PendingKind::Number { allow_title }
 }
 
-/// A number straight after a call to sing, as in "let us sing number 245".
+/// A number straight after a call to sing, as in "let us sing number 245" or "let us sing
+/// song number 245".
 /// A bare one must stand alone, so "let's sing 2 songs" and "let's sing
 /// 10,000 Reasons" aren't hymns.
 fn number_after_singing(tail: &[Token], text: &str) -> Option<i32> {
     match tail.first()?.kind {
         Kind::Word(_) if tail[0].is_any(&["number", "no"]) => {
             number_after_cue(tail, text, false, true)
+        }
+        Kind::Word(_) if tail[0].is_word("song") && tail.get(1)?.is_any(&["number", "no"]) => {
+            number_after_cue(&tail[1..], text, false, true)
         }
         Kind::Number(_)
             if !text[tail[0].start..].split_whitespace().next().is_some_and(is_grouped_number) =>
@@ -3485,8 +4945,22 @@ mod tests {
                 text: "Amazing Grace".to_string(),
                 cued: true,
                 snippet: "ñññ let's sing Amazing Grace.".to_string(),
+                whole: false,
             })]
         );
+    }
+
+    #[test]
+    fn a_letter_that_lowercases_to_another_length_does_not_panic() {
+        // "ẞ" lowercases to the shorter "ß", so an offset found in a lowercased copy lands one
+        // byte early in the sentence, here inside the "é".
+        for text in [
+            "ẞ Great Is Thy Faithfulnessé will be the opening song.",
+            "ẞ Rock of Agesé is our opening song.",
+            "ẞ Rock of Agesé, let's sing.",
+        ] {
+            let _ = spot(text);
+        }
     }
 
     #[test]
@@ -3538,7 +5012,7 @@ mod tests {
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some((*number, true)),
                 SongQuery::HymnCard { number, .. } => Some((*number, false)),
-                SongQuery::Title(_) => None,
+                SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -3752,7 +5226,7 @@ mod tests {
     fn title(text: &str) -> Option<String> {
         spot(text).into_iter().find_map(|query| match query {
             SongQuery::Title(title) => Some(title.text),
-            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
         })
     }
 
@@ -3784,6 +5258,7 @@ mod tests {
                 text: "Amazing Grace".to_string(),
                 cued: true,
                 snippet: "let's sing Amazing Grace. Then we pray".to_string(),
+                whole: false,
             })]
         );
     }
@@ -3820,8 +5295,124 @@ mod tests {
                 text: "Holy Holy Holy".to_string(),
                 cued: true,
                 snippet: "we stand and sing Holy Holy Holy.".to_string(),
+                whole: false,
             })]
         );
+    }
+
+    /// The cues read a title the hymnals lack, so the installed title or first line in the
+    /// same words is meant. A call to sing makes the title sure, never a first line or a slip.
+    #[test]
+    fn an_installed_title_takes_the_place_of_a_title_the_hymnals_lack() {
+        let index = Arc::new(
+            TitleIndex::new(["Lead Me to Calvary", "Lead Them, My God, to Thee", "Hover O'er Me, Holy Spirit"])
+                .with_first_lines(["King of my life, I crown thee now,"]),
+        );
+        let heard = |fragments: &[&str]| {
+            let mut s = SongSpotter::new();
+            s.set_titles(index.clone());
+            let t0 = Instant::now();
+            let mut out = Vec::new();
+            for (at, text) in fragments.iter().enumerate() {
+                out = s.spot_at(text, t0 + Duration::from_secs(2 * at as u64));
+            }
+            out.iter()
+                .map(|q| match q {
+                    SongQuery::Title(t) => format!("{}{}", t.text, if t.cued { "" } else { "?" }),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heard(&["Let us sing King Of My Life, I Crown Thee Now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["let us sing king of my life, i crown thee now."]), ["King of my life, I crown thee now?"]);
+        assert_eq!(heard(&["Our closing hymn is Lead them, my", "God, to thee."]), ["Lead Them, My God, to Thee"]);
+        assert_eq!(heard(&["Let us sing Hover Over Me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
+        assert_eq!(heard(&["Hover over", "me, Holy Spirit."]), ["Hover O'er Me, Holy Spirit?"]);
+    }
+
+    #[test]
+    fn an_installed_title_is_heard_with_no_cue_and_answers_a_waiting_hymn_word() {
+        let titles = [
+            "Lift High the Cross",
+            "Blessed Assurance",
+            "It Is Well With My Soul",
+        ];
+        let index = Arc::new(TitleIndex::new(titles));
+        let heard = |fragments: &[&str]| {
+            let mut s = SongSpotter::new();
+            s.set_titles(index.clone());
+            let t0 = Instant::now();
+            let mut out = Vec::new();
+            for (at, text) in fragments.iter().enumerate() {
+                out = s.spot_at(text, t0 + Duration::from_secs(2 * at as u64));
+            }
+            (
+                out.iter()
+                    .map(|q| match q {
+                        SongQuery::Title(t) => {
+                            format!("{}{}", t.text, if t.cued { "" } else { "?" })
+                        }
+                        other => format!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>(),
+                s.pending.is_some(),
+            )
+        };
+        assert_eq!(
+            heard(&["Processional hymn, Lift High the Cross."]),
+            (vec!["Lift High the Cross".into()], false)
+        );
+        assert_eq!(
+            heard(&["The choir will now sing.", "Blessed Assurance."]),
+            (vec!["Blessed Assurance".into()], false)
+        );
+        // Part of a longer name, talk about the past or a question: nothing.
+        assert_eq!(
+            heard(&["Then Blessed Assurance Comes Home, a novel."]).0,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            heard(&["We sang It Is Well With My Soul at her funeral."]).0,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            heard(&["Can it be well with my soul tonight?"]).0,
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_hymnal_named_alone_goes_with_the_number_next() {
+        let key = |s: &SongSpotter| s.named_hymnal().map(|named| named.key.into_owned());
+        let mut s = SongSpotter::new();
+        let t0 = Instant::now();
+        assert_eq!(s.spot_at("Our Methodist hymnal.", t0), vec![]);
+        let out = s.spot_at("Hymn 820.", t0 + Duration::from_secs(2));
+        assert!(
+            matches!(out[..], [SongQuery::HymnNumber { number: 820, .. }]),
+            "{out:?}"
+        );
+        assert_eq!(key(&s).as_deref(), Some("mhb"));
+        // A hymnal named this time wins, and the one named before lasts one call.
+        s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(4));
+        s.spot_at("Sankey hymn 12.", t0 + Duration::from_secs(6));
+        assert_eq!(key(&s).as_deref(), Some("sankey"));
+        s.spot_at("Hymn 13.", t0 + Duration::from_secs(8));
+        assert_eq!(key(&s), None);
+        // Long after, the hymn word no longer waits, and its hymnal goes with it.
+        s.spot_at("Our Methodist hymnal.", t0 + Duration::from_secs(10));
+        s.spot_at("Hymn 14.", t0 + Duration::from_secs(40));
+        assert_eq!(key(&s), None);
+    }
+
+    #[test]
+    fn a_church_twi_book_named_before_its_number_cues_it() {
+        for (text, want) in [("PCG Twi 12, let us sing.", "pcg-twi"), ("SDA Twi 41.", "sda-twi")] {
+            let mut s = SongSpotter::new();
+            let out = s.spot(text);
+            assert!(matches!(out[..], [SongQuery::HymnNumber { .. }]), "{text}: {out:?}");
+            assert_eq!(s.named_hymnal().map(|named| named.key.into_owned()).as_deref(), Some(want), "{text}");
+        }
     }
 
     #[test]
@@ -3829,6 +5420,19 @@ mod tests {
         let out = spot("from the hymnal 415");
         assert_eq!(out.len(), 1);
         assert!(matches!(out[0], SongQuery::HymnNumber { number: 415, .. }));
+    }
+
+    #[test]
+    fn a_hymnal_named_by_its_letters_cues_the_number() {
+        let key = |s: &SongSpotter| s.named_hymnal().map(|named| named.key.into_owned());
+        for (text, number, hymnal) in [
+            ("Turn to NCH 45.", 45, "nch"),
+            ("Ancient and Modern 165.", 165, "ancient-and-modern"),
+        ] {
+            let mut s = SongSpotter::new();
+            assert_eq!(numbers_after(&mut s, text), [number], "{text}");
+            assert_eq!(key(&s).as_deref(), Some(hymnal), "{text}");
+        }
     }
 
     // Holding a hymn word across fragments.
@@ -4028,7 +5632,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::Title(title) => Some(title.text),
-                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -4061,7 +5665,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::Title(title) => Some((title.text, title.cued)),
-                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -4317,6 +5921,40 @@ mod tests {
     }
 
     #[test]
+    fn a_hymnals_letters_in_talk_call_no_number() {
+        for text in [
+            "The SDA 28 Fundamental Beliefs.",
+            "The PCG 195 anniversary.",
+            "Welcome to SDA 101.",
+            "I have been SDA 30 years.",
+            "Our NCH 2024 conference.",
+            "The hymn writer was SDA 30 years.",
+            "Welcome to SDA 101, everyone.",
+        ] {
+            assert_eq!(numbers(text), Vec::<i32>::new(), "{text}");
+        }
+        assert_eq!(numbers("MHB 432."), [432]);
+        assert_eq!(numbers("So, SDA number 28."), [28]);
+        assert_eq!(numbers("Our opening hymn is MHB 432."), [432]);
+        assert_eq!(numbers("MHB 527, let's stand."), [527]);
+    }
+
+    #[test]
+    fn hymn_books_put_away_wait_for_no_number() {
+        for (lead, next) in [
+            ("Put away your hymn books.", "Point number 1."),
+            ("Put away your hymn books.", "My first point, number 1, is faith."),
+            ("Thank you for holding your hymn books.", "Sabbath school lesson number 4."),
+            ("Take your hymn books.", "Point number 1."),
+        ] {
+            let out = run(&[(lead, 0), (next, 2)]);
+            assert!(out.iter().all(Vec::is_empty), "{lead} | {next}: {out:?}");
+        }
+        let out = run(&[("Take your hymn books.", 0), ("We are singing number 357.", 2)]);
+        assert!(matches!(out[1][..], [SongQuery::HymnNumber { number: 357, .. }]), "{out:?}");
+    }
+
+    #[test]
     fn a_new_cue_does_not_drop_a_number_already_coming() {
         let mut s = SongSpotter::new();
         assert_eq!(s.spot("MHB"), vec![]);
@@ -4386,7 +6024,7 @@ mod tests {
             .into_iter()
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some(number),
-                SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -4394,7 +6032,7 @@ mod tests {
     fn cued_title(text: &str) -> Option<(String, bool)> {
         spot(text).into_iter().find_map(|query| match query {
             SongQuery::Title(title) => Some((title.text, title.cued)),
-            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } => None,
+            SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
         })
     }
 
@@ -4537,7 +6175,7 @@ mod tests {
                 .flat_map(|text| spotter.spot(text))
                 .filter_map(|query| match query {
                     SongQuery::HymnNumber { number, .. } => Some(number),
-                    SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                    SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -4572,10 +6210,32 @@ mod tests {
                     SongQuery::HymnCard { number, .. } => format!("card hymn {number}"),
                     SongQuery::Title(t) if t.cued => format!("title {}", t.text),
                     SongQuery::Title(t) => format!("card {}", t.text),
+                    SongQuery::HymnCode { code, .. } => format!("code {code}"),
                 });
             }
         }
         out
+    }
+
+    /// A number said straight before the hymn word is a misheard word, as "Three hymn 15" for
+    /// "Twi hymn 15", so the hymnal is in doubt and the number is only a card.
+    #[test]
+    fn a_number_straight_before_the_hymn_word_is_a_card() {
+        for text in ["Three hymn 15.", "three hymn 15", "Three Hymn 15.", "Three hymn number 15.", "Three hymn fifteen."] {
+            assert_eq!(spotted(text), ["card hymn 15"], "{text}");
+        }
+        // The pause may fall after the misheard word. A stop makes it a word of its own.
+        for text in ["Three || hymn 15.", "Let us sing three || hymn fifteen."] {
+            assert_eq!(spotted(text), ["card hymn 15"], "{text}");
+        }
+        for text in ["Three. || Hymn 15.", "Turn to Psalm 23 || hymn 15.", "Verse three || hymn 15."] {
+            assert_eq!(spotted(text), ["hymn 15"], "{text}");
+        }
+        assert_eq!(spotted("Let us sing three hymn fifteen."), ["card hymn 15"], "and no title");
+        assert_eq!(spotted("Let us sing three hymns."), Vec::<String>::new());
+        for text in ["Hymn 15.", "Verse three, hymn 15.", "Let us sing hymn 15."] {
+            assert_eq!(spotted(text), ["hymn 15"], "{text}");
+        }
     }
 
     #[test]
@@ -4955,6 +6615,91 @@ mod tests {
         assert_eq!(spotted("Let us sing Amazing Grace. || Please stand."), ["title Amazing Grace"]);
     }
 
+    /// What `text` gives, in short: "sure 145", "card 145" or "title".
+    fn numbers_in(text: &str) -> Vec<String> {
+        spot(text)
+            .into_iter()
+            .map(|query| match query {
+                SongQuery::HymnNumber { number, .. } => format!("sure {number}"),
+                SongQuery::HymnCard { number, .. } => format!("card {number}"),
+                _ => "other".to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_song_number_said_on_its_own_is_heard() {
+        for (text, want) in [
+            ("Please take your song books, song number 145.", "sure 145"),
+            ("Please, song number 145, let's stand.", "sure 145"),
+            ("Now song number 210, everybody.", "sure 210"),
+            ("Turn to song number 145.", "sure 145"),
+            ("Let's take song number 145.", "sure 145"),
+            ("Our next song is song number 145.", "sure 145"),
+            // With no call, or under ten, it may be a place on a list.
+            ("Song number 145.", "card 145"),
+            ("Song number one hundred and forty five.", "card 145"),
+            ("Song 145.", "card 145"),
+            ("Song number 5.", "card 5"),
+            ("Let us sing song number 5.", "card 5"),
+            ("Next Sunday, song number 145.", "card 145"),
+        ] {
+            assert_eq!(numbers_in(text), [want], "{text}");
+        }
+        for text in [
+            "Song number 12 on the list is my favourite.",
+            "Song number 3 was too loud.",
+            "We have done song number 12 already.",
+            "The song number 145 people came forward.",
+            "My song number 20 on the album.",
+            "We sang song number 145 last week.",
+            "Song 2 verse 3 says I am sick of love.",
+            "Song of Solomon chapter 2.",
+            "Song 12, 14 and 20 were nice.",
+            "That song has 12 verses.",
+            "Song 2.",
+        ] {
+            assert_eq!(numbers_in(text), [""; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_hymn_quoted_and_not_called_is_a_card() {
+        for (text, want) in [
+            ("If you look at hymn 200, it says when peace like a river.", "card 200"),
+            ("If you turn to hymn 200, it says when peace like a river.", "card 200"),
+            ("Hymn 200, the writer says when peace like a river.", "card 200"),
+            ("Hymn 200 verse 2, it says, though Satan should buffet.", "card 200"),
+            ("In hymn 200, Horatio Spafford says when peace like a river.", "card 200"),
+            ("Turn to hymn 200, it says when peace like a river.", "sure 200"),
+            ("Hymn 200, the one that says when peace like a river.", "sure 200"),
+            ("Let us sing hymn 200, it is well with my soul.", "sure 200"),
+            ("Join me in hymn 200.", "sure 200"),
+        ] {
+            assert_eq!(numbers_in(text), [want], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_sends_people_to_a_book_or_quotes_a_verse_is_no_title() {
+        for said in [
+            "Turn to Isaiah.",
+            "We're in Isaiah.",
+            "Go to Proverbs.",
+            "Open to Second Corinthians.",
+            "The Word was with God, and the Word was God.",
+        ] {
+            assert_eq!(spotted(said), Vec::<String>::new(), "{said}");
+        }
+        for (said, title) in [
+            ("Dare to Be a Daniel.", "Dare to Be a Daniel"),
+            ("Abide with Me.", "Abide with Me"),
+            ("Be Thou My Vision.", "Be Thou My Vision"),
+        ] {
+            assert_eq!(spotted(said), [format!("card {title}")], "{said}");
+        }
+    }
+
     #[test]
     fn a_capital_no_or_not_can_open_a_title() {
         for (said, title) in [
@@ -4984,8 +6729,16 @@ mod tests {
 
     #[test]
     fn digit_by_digit_speech_is_never_read_as_its_first_digit() {
-        for said in ["Hymn number 2, 1, 2.", "Hymn number 3, 4."] {
-            assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
+        // Three digits read out one at a time are the number. Two, or four, are too unsure.
+        for (said, want) in [
+            ("Hymn number 2, 1, 2.", vec![212]),
+            ("Hymn number three, three, zero.", vec![330]),
+            ("Hymn 4 0 6, let us stand", vec![406]),
+            ("Hymn number 3, 4.", vec![]),
+            ("Hymn number 2, 1, 2, 3.", vec![]),
+            ("Hymn number 0, 1, 2.", vec![]),
+        ] {
+            assert_eq!(numbers(said), want, "{said}");
         }
         let mut spotter = SongSpotter::new();
         let mut found = Vec::new();
@@ -4994,6 +6747,110 @@ mod tests {
         }
         assert!(found.iter().all(|number| *number != 2), "{found:?}");
         assert_eq!(numbers("Hymn number 212"), [212]);
+    }
+
+    #[test]
+    fn digits_read_out_across_fragments_are_one_number() {
+        let said = |fragments: &[&str]| {
+            let mut spotter = SongSpotter::new();
+            let found: Vec<i32> =
+                fragments.iter().flat_map(|text| numbers_after(&mut spotter, text)).collect();
+            found
+        };
+        assert_eq!(said(&["Hymn number five,", "six, two."]), [562]);
+        assert_eq!(said(&["Hymn number 2,", "1, 2."]), [212]);
+        assert_eq!(said(&["Hymn number...", "2", "1 2."]), [212]);
+        assert_eq!(said(&["Hymn, uh,", "45."]), [45]);
+        for fragments in [
+            &["Hymn number...", "2", "1 2"][..],
+            &["Hymn number five,", "six, two, three."],
+            &["Hymn 5,", "2, 3 verses only."],
+            &["Hymn number 2,", "1, 2, go!"],
+            &["Hymn double four", "five."],
+        ] {
+            assert_eq!(said(fragments), Vec::<i32>::new(), "{fragments:?}");
+        }
+    }
+
+    #[test]
+    fn a_hymn_number_is_read_however_its_digits_are_said() {
+        for (said, want) in [
+            ("Hymn three, nought, nine.", 309),
+            ("Hymn five nought two.", 502),
+            ("Hymn six o five.", 605),
+            ("Hymn one-oh-one.", 101),
+            ("Hymn 4-1-9.", 419),
+            ("Hymn 6, 2, 1, let us stand.", 621),
+            ("Hymn two double five.", 255),
+            ("Hymn number double one four.", 114),
+            ("Hymn two-fifty.", 250),
+            ("Hymn three-sixty-five, please.", 365),
+            ("Hymn 4 hundred and 9.", 409),
+            ("Hymn four hundred, eighty two.", 482),
+            ("Hymn one, oh, oh.", 100),
+            ("Hymn five double oh.", 500),
+            ("Hymn double four.", 44),
+            ("Hymn, uh, 45.", 45),
+            ("Hymn number, um, two, five, six.", 256),
+            // Said again after a comma, digit by digit or whole.
+            ("Hymn 60, six zero.", 60),
+            ("Hymn number 145, one four five.", 145),
+            ("Let us sing hymn 145, one four five, please.", 145),
+            ("Hymn 245, two hundred and forty five.", 245),
+        ] {
+            assert_eq!(numbers(said), [want], "{said}");
+        }
+    }
+
+    #[test]
+    fn hymns_with_a_number_after_a_call_is_one_hymn() {
+        assert_eq!(numbers("We will sing hymns number 44."), [44]);
+        assert_eq!(numbers("Let us turn to hymns 312."), [312]);
+        for said in [
+            "We sang hymns 2 times this morning.",
+            "Hymns 1 to 50 are about worship.",
+            "The choir knows 300 hymns.",
+            "We sing hymns, 3 of them every week.",
+        ] {
+            assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_goes_on_past_its_reading_is_never_sure() {
+        for said in [
+            "Hymn three, nought, nought, nine.",
+            "Hymn one two three four.",
+            "Hymn 6-2-1-4.",
+            "Hymn three, fifteen.",
+            "Hymn two-forty-forty.",
+            "Hymn 1,000.",
+            "Hymn one oh",
+            "Hymn double oh.",
+        ] {
+            assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
+        }
+        // A number after the comma that counts something, or a cry, is talk about the hymn.
+        assert_eq!(numbers("Hymn 45, one of my favourites."), [45]);
+        assert_eq!(numbers("Hymn 3, oh what a joy."), [3]);
+    }
+
+    #[test]
+    fn him_with_a_number_said_straight_after_a_call_to_stand_is_a_hymn() {
+        assert_eq!(numbers("Let us stand for him two, two, five."), [225]);
+        assert_eq!(numbers("Let's all rise for him 503."), [503]);
+        for said in [
+            "Let us stand for him two minutes in silence.",
+            "Stand for him, 1, 2, 3!",
+            "Let us sing to him, 1, 2, 3, go!",
+            "Let us kneel before him 5 minutes.",
+            "Rise for him, a hundred people stood.",
+            "Let us stand for him one more time.",
+            "Rise for him 1, 2, 3, rise!",
+            "We stand for him 7 days a week.",
+        ] {
+            assert_eq!(numbers(said), Vec::<i32>::new(), "{said}");
+        }
     }
 
     #[test]
@@ -5426,6 +7283,42 @@ mod tests {
     }
 
     #[test]
+    fn a_number_that_may_not_be_the_hymns_own_is_only_a_card() {
+        for (said, want) in [
+            ("Turn to page 250 in your hymnals.", "card hymn 250"),
+            ("It is on page 250 in your hymn books.", "card hymn 250"),
+            ("Let us sing song number 5.", "card hymn 5"),
+            // The verse is quoted, not called.
+            ("Hymn 45 verse 3 says it so well.", "card hymn 45"),
+            ("Hymn 45, verse 3 is my favourite.", "card hymn 45"),
+            ("Turn to number 250 in your hymnals.", "hymn 250"),
+            ("Hymn 12 on page 250 in your hymnals.", "hymn 12"),
+            ("Let us sing number 145.", "hymn 145"),
+            ("We will sing song number 145 now.", "hymn 145"),
+            ("Open your hymnals to song number 145.", "hymn 145"),
+            ("Let us sing song number two hundred and. || six.", "hymn 206"),
+            ("Let us sing hymn 45, verse 3 is the last.", "hymn 45"),
+            ("Hymn 45 verse 3.", "hymn 45"),
+        ] {
+            assert_eq!(spotted(said), [want], "{said}");
+        }
+        for said in ["We will not sing song number 145.", "The choir sang song number 5."] {
+            assert!(spotted(said).is_empty(), "{said}: {:?}", spotted(said));
+        }
+    }
+
+    #[test]
+    fn hymns_listed_for_another_day_are_only_cards() {
+        for said in [
+            "We will be singing hymn 300 and hymn 301 next Sunday.",
+            "Hymn 300 and hymn 301 tomorrow.",
+        ] {
+            assert_eq!(spotted(said), ["card hymn 300", "card hymn 301"], "{said}");
+        }
+        assert_eq!(spotted("Let us sing hymn 300 and hymn 301."), ["hymn 300", "hymn 301"]);
+    }
+
+    #[test]
     fn a_count_of_stanzas_after_a_hymn_number_is_not_a_hymn() {
         for said in [
             "turn to hymn 245 in your hymnals, 3 stanzas",
@@ -5536,7 +7429,7 @@ mod tests {
             .flat_map(|text| spotter.spot(text))
             .filter_map(|query| match query {
                 SongQuery::HymnNumber { number, .. } => Some(number),
-                SongQuery::HymnCard { .. } | SongQuery::Title(_) => None,
+                SongQuery::HymnCard { .. } | SongQuery::Title(_) | SongQuery::HymnCode { .. } => None,
             })
             .collect()
     }
@@ -5628,6 +7521,14 @@ mod tests {
             assert_eq!(all_numbers(&[&text]), [121], "{text}");
         }
         assert_eq!(all_numbers(&["hymn 120, then hymn 121"]), [120, 121]);
+        for said in [
+            "Let us sing hymn 300 first and then hymn 301.",
+            "Hymn 300 please and hymn 301.",
+            "Hymn 300 today, and hymn 301.",
+            "Let us sing hymn 300 now then hymn 301.",
+        ] {
+            assert_eq!(all_numbers(&[said]), [300, 301], "{said}");
+        }
     }
 
     fn shown_as_cards(fragments: &[&str], at: &[u64]) -> (Vec<i32>, Vec<i32>) {
@@ -5639,7 +7540,7 @@ mod tests {
                 match query {
                     SongQuery::HymnNumber { number, .. } => queued.push(number),
                     SongQuery::HymnCard { number, .. } => cards.push(number),
-                    SongQuery::Title(_) => {}
+                    SongQuery::Title(_) | SongQuery::HymnCode { .. } => {}
                 }
             }
         }
@@ -5689,6 +7590,33 @@ mod tests {
     fn a_call_to_sing_now_beats_a_past_tense_tail() {
         assert_eq!(all_numbers(&["Let's sing hymn 72 that we sang last week"]), [72]);
         assert_eq!(all_numbers(&["Hymn 72 we sang last week"]), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn a_hymn_sung_every_week_is_a_card() {
+        for (said, number) in [
+            ("Every Sunday we sing hymn 5.", 5),
+            ("Every morning I sing hymn 20.", 20),
+            ("The choir, they sing hymn 20.", 20),
+            ("We sing hymn 45, we pray, we go home.", 45),
+            ("We sing hymn 1, hymn 2, we do praise and worship for one hour.", 2),
+        ] {
+            let found = spot(said);
+            assert!(
+                matches!(found[..], [SongQuery::HymnCard { number: n, .. }] if n == number),
+                "{said}: {found:?}"
+            );
+        }
+        for said in [
+            "Now we sing hymn 20.",
+            "This morning we sing hymn 20.",
+            "Every one stand, we sing hymn 20.",
+            "Let all the people sing hymn 20.",
+            "We sing hymn 20, we stand to sing.",
+            "We sing hymn 20, we do verses 1 and 3.",
+        ] {
+            assert_eq!(numbers(said), [20], "{said}");
+        }
     }
 
     #[test]
@@ -6181,6 +8109,7 @@ mod tests {
                     SongQuery::HymnCard { number, .. } => format!("card hymn {number}"),
                     SongQuery::Title(t) if t.cued => format!("title {}", t.text),
                     SongQuery::Title(t) => format!("card {}", t.text),
+                    SongQuery::HymnCode { code, .. } => format!("code {code}"),
                 });
             }
         }
@@ -6735,5 +8664,165 @@ mod tests {
         }
         let got = cued(&["Let's sing Amazing Grace", "we won't sing the last verse"]);
         assert!(got.iter().any(|(_, cued)| *cued), "{got:?}");
+    }
+
+    #[test]
+    fn a_hymn_number_after_a_turn_to_him_with_me_is_a_hymn() {
+        assert_eq!(numbers("Turn with me to him 459."), [459]);
+        assert_eq!(numbers("Open with me to him 100."), [100]);
+        assert_eq!(numbers("Let us all turn to him 300."), [300]);
+        for talk in [
+            "Turn to him in prayer for 2 minutes.",
+            "Turn with me to him who loved us 2000 years ago.",
+            "Open your heart to him 1 more time.",
+            "Turn to him 7 days a week.",
+            "Give him 5 cedis.",
+        ] {
+            assert_eq!(numbers(talk), Vec::<i32>::new(), "{talk}");
+        }
+    }
+
+    #[test]
+    fn a_number_called_in_the_fragment_after_a_hymn_book_is_a_hymn() {
+        for (books, call, number) in [
+            ("Brethren, kindly take your hymn book.", "We are singing 357.", 357),
+            ("Please take your hymnals.", "We'll be singing 462.", 462),
+            ("Brothers and sisters, reach for your hymn books.", "Let's go to 100.", 100),
+            ("Kindly pick up the SDA hymnal.", "We are singing 108 this morning.", 108),
+            ("Get your hymn books ready.", "Our first song is 300.", 300),
+            ("Everybody take a hymnal.", "Turn to 250.", 250),
+        ] {
+            assert_eq!(numbers_by_fragment(&[books, call]), [(1, number)], "{books} / {call}");
+        }
+        for (books, talk) in [
+            ("Take your hymn books.", "We have 3 visitors today."),
+            ("Please take your hymnals.", "I want to share 2 things with you."),
+            ("Take your hymnals.", "We are singing in 5 minutes."),
+            ("Take your hymn books.", "Read with me John 3:16."),
+            ("Open your hymnals.", "We are on page 12 of the bulletin."),
+            ("My grandmother kept her hymn book for 40 years.", "She sang 3 songs every morning."),
+        ] {
+            assert_eq!(spotted(&format!("{books} || {talk}")), Vec::<String>::new(), "{books} / {talk}");
+        }
+    }
+
+    #[test]
+    fn a_title_announced_with_another_verb_than_sing_is_a_call() {
+        for (said, title) in [
+            ("The choir will now minister Balm in Gilead.", "Balm in Gilead"),
+            ("Let's worship the King with Crown Him With Many Crowns.", "Crown Him With Many Crowns"),
+            ("The praise team will now lead us in Great Is Thy Faithfulness.", "Great Is Thy Faithfulness"),
+            ("The youth will bless us with Blessed Assurance.", "Blessed Assurance"),
+            ("We'll be praising God with Rock of Ages this morning.", "Rock of Ages"),
+            ("Sister Ama will take us through What a Friend We Have in Jesus.", "What a Friend We Have in Jesus"),
+            ("The choir will usher us in with Standing on the Promises.", "Standing on the Promises"),
+            ("Let us glorify God with Rock of Ages.", "Rock of Ages"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "The Lord will bless us with peace in this new year.",
+            "Let's worship the King with our whole heart.",
+            "The elders will now lead us in prayer.",
+            "The choir will minister to the sick after service.",
+            "We praise God with the Holy Spirit in our midst.",
+            "Pastor will take us through Romans this quarter.",
+            "God has blessed us with Jesus Christ His Son.",
+            "Moses will lead us into the Promised Land.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+    }
+
+    #[test]
+    fn a_group_spoken_to_before_the_call_is_a_singer() {
+        for (said, title) in [
+            ("Children, sing This Little Light of Mine.", "This Little Light of Mine"),
+            ("Youth, give us Stand Up, Stand Up for Jesus.", "Stand Up Stand Up for Jesus"),
+            ("Everybody, sing Amazing Grace.", "Amazing Grace"),
+            ("Everybody, sing Amazing Grace with me.", "Amazing Grace"),
+            ("Let's sing Blessed Assurance with us.", "Blessed Assurance"),
+            ("Mummies, lead us in What a Friend We Have in Jesus.", "What a Friend We Have in Jesus"),
+            ("Church, sing It Is Well With My Soul.", "It Is Well With My Soul"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "Children, sing to the Lord a new song.",
+            "Everybody, give us a clap offering.",
+            "Youth, give us your attention for a moment.",
+            "Church, sing it like you mean it.",
+            "Mummies, lead us in the closing prayer.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+        for (said, title) in [("Let's sing Abide with me.", "Abide with me"), ("Let's sing Jesus Walk With Me.", "Jesus Walk With Me")] {
+            assert_eq!(titles(&[said]), [title], "{said}");
+        }
+        assert_eq!(titles(&["Church, sing it with me."]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_few_words_about_the_song_can_stand_between_the_call_and_its_title() {
+        for (said, title) in [
+            ("Let's sing that old song, Softly and Tenderly.", "Softly and Tenderly"),
+            ("Let's sing that old hymn, The Old Rugged Cross.", "The Old Rugged Cross"),
+            ("We'll sing the hymn of the month, Great Is Thy Faithfulness.", "Great Is Thy Faithfulness"),
+            ("Choir, give us that classic, Blessed Assurance.", "Blessed Assurance"),
+            ("Let's sing our theme song, To God Be the Glory.", "To God Be the Glory"),
+            ("Let us sing that beautiful hymn, It Is Well With My Soul.", "It Is Well With My Soul"),
+        ] {
+            assert_eq!(cued(&[said]), [(title.to_string(), true)], "{said}");
+        }
+        for talk in [
+            "Let's sing that old song again.",
+            "Let's sing that old song, Brother Kwame.",
+            "Give us that classic, you know the one.",
+            "Let's sing that song, Pastor Mensah, before you preach.",
+        ] {
+            assert_eq!(titles(&[talk]), Vec::<String>::new(), "{talk}");
+        }
+    }
+
+    fn whole_titles(fragments: &[&str]) -> Vec<(String, bool, bool)> {
+        let mut spotter = SongSpotter::new();
+        fragments
+            .iter()
+            .flat_map(|text| spotter.spot(text))
+            .filter_map(|query| match query {
+                SongQuery::Title(title) => Some((title.text, title.cued, title.whole)),
+                SongQuery::HymnNumber { .. } | SongQuery::HymnCard { .. } | SongQuery::HymnCode { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_title_said_alone_after_a_call_to_worship_is_a_guess() {
+        for (lead, said, title) in [
+            ("Everybody.", "'Tis so sweet to trust in Jesus.", "'Tis so sweet to trust in Jesus"),
+            ("Clap your hands, church.", "Power in the blood.", "Power in the blood"),
+            ("Let's go down on our knees.", "Fill my cup, Lord.", "Fill my cup, Lord"),
+            ("Let's all stand.", "Great is thy faithfulness.", "Great is thy faithfulness"),
+            ("Lift your voices, church.", "What a friend we have in Jesus.", "What a friend we have in Jesus"),
+            ("All together now.", "Rock of ages.", "Rock of ages"),
+            ("Everyone, on your feet.", "Standing on the promises.", "Standing on the promises"),
+        ] {
+            assert_eq!(whole_titles(&[lead, said]), [(title.to_string(), false, true)], "{lead} / {said}");
+        }
+        for talk in [
+            &["The prophet wrote in Lamentations,", "Great is thy faithfulness."][..],
+            &["How is your soul today?", "It is well."],
+            &["When I was little my mother told me one thing.", "Jesus loves me."],
+            &["Amazing grace!"],
+            &["And the children sang,", "Jesus loves me."],
+            &["Rock of ages."],
+            &["Somebody say amen.", "Great is thy faithfulness."],
+            &["Together, church!", "One thing alone may not look good."],
+            &["Let us stand for the reading of God's word.", "The Lord is my shepherd."],
+            &["Let's bow our heads for prayer.", "Lord, we thank you."],
+            &["Let's all stand.", "We will read from Psalm 23."],
+        ] {
+            assert_eq!(titles(talk), Vec::<String>::new(), "{talk:?}");
+        }
     }
 }

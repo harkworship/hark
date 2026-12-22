@@ -83,6 +83,9 @@ pub fn bible_keyterms() -> Vec<String> {
         "sing hymn",
         "chorus",
         "stanza",
+        // "Twi hymnal" as a phrase, so a lone "tree" is not pulled toward it.
+        "Twi hymnal",
+        "Nkekaho",
     ];
     terms.extend(worship.iter().map(ToString::to_string));
 
@@ -168,7 +171,7 @@ mod tests {
     #[test]
     fn worship_terms_survive_the_100_term_cap() {
         let terms = bible_keyterms();
-        for needed in ["hymn", "hymnal", "hymn number"] {
+        for needed in ["hymn", "hymnal", "hymn number", "Twi hymnal", "Nkekaho"] {
             let pos = terms
                 .iter()
                 .position(|t| t == needed)

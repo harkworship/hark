@@ -134,9 +134,11 @@ Hark listens for hymns as well as verses. There are two ways it catches one.
 
 **Hymn numbers.** Someone says "hymn 250", "hymn number two hundred and fifty" or "our opening hymn is 86". The hymn word has to be there, because a bare number is never a hymn ("point number two" is just a sermon point). If the speaker pauses after "turn to hymn", Hark waits a few seconds for the number. Speech to text often writes "him" or "hem" for "hymn", so those count too, but only right after "open", "turn" or "sing" ("open to him 51" counts, "I said to him 50 times" doesn't).
 
-A number only means something in one hymnal, so Hark looks numbers up in the church's chosen hymnal. That's the SDA Hymnal unless the operator picks another one in Settings.
+A number only means something in one hymnal, so Hark looks numbers up in the church's chosen hymnal, which is the SDA Hymnal. A hymnal named with the number wins: "Twi hymn 41" or "MHB 432".
 
-**Song titles.** Someone says "let's sing How Great Thou Art". Hark only looks for a title right after a singing cue like that, and checks it against song titles and first lines across every hymnal in the library. Title-like words on their own are never treated as a song.
+Every hymnal has an on/off switch in Manage hymnals (Library > Songs). A hymnal that's off is left out of song lists, searches, the phone's Search and what Hark hears, but songs already in the schedule, Preview or on screen keep working. If the chosen hymnal is off, numbers go to another edition of it that's still on (SDA Hymnal (Twi) for the SDA Hymnal), or else the first hymnal still on. The island says so, and that hymnal's row reads "Hymn numbers go here". When a hymn is called that Hark can't show, the island says why, once: its hymnal is off and where to turn it on, Hark doesn't have that hymnal, or Hark's copy has no such number. If the song library can't be read at all, Hark warns once and keeps listening for verses.
+
+**Song titles.** Someone says "let's sing How Great Thou Art", "our next hymn is Amazing Grace", or "The choir will sing." and then the title as a sentence of its own. Hark checks what it heard against song titles and first lines across every hymnal that's turned on, and forgives a small slip in a long title ("Give to our God a mortal praise"). A first line, a title heard through a slip, and a title without a call to sing, a hymn announced or a singer named just before it come up as suggestions, because hymn titles are sentences preachers say ("Jesus paid it all."). A title said on its own doesn't set off a quoted-verse search either.
 
 How sure Hark is decides what it's allowed to do:
 
