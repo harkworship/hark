@@ -1026,7 +1026,8 @@ impl SongSpotter {
                         };
                         let bare = matches!(tail[0].kind, Kind::Number(_));
                         // "Song number 5" may be the fifth on the list.
-                        let card = tail[0].is_word("song") || bare && (number < 10 || second);
+                        let listed = bare || tail[0].is_word("song");
+                        let card = listed && number < 10 || bare && second;
                         if !numbers.contains(&number) && !joined.contains(&number) {
                             if card { &mut joined } else { &mut numbers }.push(number);
                         }
@@ -2299,6 +2300,9 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     while start < lead + 3
         && tokens.get(start).is_some_and(|token| {
             token.is_any(&["number", "no", "is", "will", "be"])
+                // "Open your hymnals to song number 145".
+                || token.is_word("song")
+                    && tokens.get(start + 1).is_some_and(|next| next.is_any(&["number", "no"]))
                 || start > lead && matches!(token.kind, Kind::Colon | Kind::Other)
         })
     {
@@ -2392,7 +2396,7 @@ fn later_numbers(tokens: &[Token<'_>], text: &str, end: usize, value: i32) -> (V
             && !counts_after_fix(&tokens[at..], after - at)
             && !names_a_book(&text[tokens[at].start..]);
         let said = gap.iter().filter(|token| matches!(token.kind, Kind::Word(_))).count();
-        let explained = explained_gap(gap, false);
+        let explained = explained_gap(past_call_words(gap), false);
         if new && said > 0 && explained && !hedge_follows(tokens, after) {
             found.push(next);
             (from, last) = (after, next);
@@ -4615,6 +4619,15 @@ fn retracts(tail: &[Token<'_>], number: i32) -> Option<usize> {
     (said == number).then(|| skip(after))
 }
 
+/// The words between two numbers without the ones that finish the first call, so "hymn 300
+/// first and then hymn 301" and "hymn 300 please and hymn 301" call for both.
+fn past_call_words<'a, 'b>(gap: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    let call = |token: &&Token<'_>| {
+        token.kind == Kind::Comma || token.is_any(&["first", "now", "please", "today", "tonight"])
+    };
+    &gap[gap.iter().take_while(call).count()..]
+}
+
 /// Whether `before` ends on a hymn number and then a few words that only
 /// aside, as in "hymn 120, let me check,". A connector or a full stop does not
 /// count: those say how two calls join, or that the first was complete.
@@ -4623,7 +4636,7 @@ fn unconnected(before: &str) -> bool {
     let Some(last) = tokens.iter().rposition(|token| matches!(token.kind, Kind::Number(_))) else {
         return false;
     };
-    let gap = &tokens[last + 1..];
+    let gap = past_call_words(&tokens[last + 1..]);
     let words = gap.iter().filter(|token| matches!(token.kind, Kind::Word(_))).count();
     (1..=GAP_WORDS).contains(&words)
         && !gap.iter().any(|token| token.kind == Kind::Stop)
@@ -7102,13 +7115,15 @@ mod tests {
             ("Turn to page 250 in your hymnals.", "card hymn 250"),
             ("It is on page 250 in your hymn books.", "card hymn 250"),
             ("Let us sing song number 5.", "card hymn 5"),
-            ("We will sing song number 145 now.", "card hymn 145"),
             // The verse is quoted, not called.
             ("Hymn 45 verse 3 says it so well.", "card hymn 45"),
             ("Hymn 45, verse 3 is my favourite.", "card hymn 45"),
             ("Turn to number 250 in your hymnals.", "hymn 250"),
             ("Hymn 12 on page 250 in your hymnals.", "hymn 12"),
             ("Let us sing number 145.", "hymn 145"),
+            ("We will sing song number 145 now.", "hymn 145"),
+            ("Open your hymnals to song number 145.", "hymn 145"),
+            ("Let us sing song number two hundred and. || six.", "hymn 206"),
             ("Let us sing hymn 45, verse 3 is the last.", "hymn 45"),
             ("Hymn 45 verse 3.", "hymn 45"),
         ] {
@@ -7333,6 +7348,14 @@ mod tests {
             assert_eq!(all_numbers(&[&text]), [121], "{text}");
         }
         assert_eq!(all_numbers(&["hymn 120, then hymn 121"]), [120, 121]);
+        for said in [
+            "Let us sing hymn 300 first and then hymn 301.",
+            "Hymn 300 please and hymn 301.",
+            "Hymn 300 today, and hymn 301.",
+            "Let us sing hymn 300 now then hymn 301.",
+        ] {
+            assert_eq!(all_numbers(&[said]), [300, 301], "{said}");
+        }
     }
 
     fn shown_as_cards(fragments: &[&str], at: &[u64]) -> (Vec<i32>, Vec<i32>) {

@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::{FILLER, SUNG};
+use super::{refuses, FILLER, SUNG};
 use crate::direct::parser::{
     among, clause, consume_number_at, lowered, negated, tokenize, Kind, Token, CORRECTION_WORDS,
 };
@@ -231,7 +231,9 @@ fn judge(text: &str, tokens: &[Token<'_>], (start, end): (usize, usize), before:
     let sure = form == Form::Named
         || !road && (cued(lead_clause) || cued(rest) || (opens && cued(before)));
     if sure {
-        return Some(true);
+        // "We'll sing N31 on Sunday" is another day's song: a card.
+        let after = tokens.get(end - 1).map_or("", |token| &text[token.end..]);
+        return Some(!refuses(lead, after));
     }
     // With no cue, only a code said almost alone is a card: "N 31." or "Number N31." So is one
     // said straight after "go to", as in "Let us go to N 15.", since "go" is no song word.
@@ -309,6 +311,20 @@ mod tests {
             ("Our hymn is N forty two.", "N42 sure"),
         ] {
             assert_eq!(heard(&[text]), [want], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_code_for_another_day_is_a_card() {
+        for text in [
+            "We'll sing N31 on Sunday.",
+            "We'll sing N31 and N32 next Sunday.",
+            "Let us turn to Nkekaho 31 on Wednesday.",
+        ] {
+            assert_eq!(heard(&[text]), ["N31 card"], "{text}");
+        }
+        for text in ["Let us sing N31 today.", "Let us sing N31 this morning."] {
+            assert_eq!(heard(&[text]), ["N31 sure"], "{text}");
         }
     }
 
