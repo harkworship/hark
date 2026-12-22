@@ -1,4 +1,9 @@
-use super::*;
+use super::address::{parse_address, Address};
+use super::after_item::{negates_after, says_no_after};
+use super::clauses::clause_words;
+use super::holds::{ends_on, trails_off};
+use super::later::{defers, defers_item, opens_deferred};
+use super::tokens::tokenize;
 
 #[test]
 fn a_time_phrase_after_a_bare_clause_or_two_opens_a_deferral() {
