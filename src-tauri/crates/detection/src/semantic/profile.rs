@@ -86,12 +86,47 @@ pub fn find_model_file(model_dir: &Path) -> Option<std::path::PathBuf> {
         .find(|p| p.exists())
 }
 
+/// How each vector in `verses.bin` is stored. Manifests written before this
+/// field existed omit it and load as `F32`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorFormat {
+    #[default]
+    F32,
+    /// Per-vector symmetric int8: a little-endian `f32` scale
+    /// (`max_abs / 127.0`) followed by `dim` signed `i8` values.
+    I8,
+}
+
+/// Appends one `f32` vector in [`VectorFormat::I8`] layout: a little-endian
+/// `f32` scale followed by `vec.len()` signed `i8` values.
+pub fn encode_i8_vector(vec: &[f32], out: &mut Vec<u8>) {
+    let max_abs = vec.iter().fold(0.0f32, |m, &x| m.max(x.abs()));
+    let scale = max_abs / 127.0;
+    out.extend_from_slice(&scale.to_le_bytes());
+    if max_abs > 0.0 {
+        let inv = 127.0 / max_abs;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "value is clamped to [-127.0, 127.0] before casting to i8"
+        )]
+        out.extend(vec.iter().map(|&x| {
+            let q = (x * inv).round().clamp(-127.0, 127.0) as i8;
+            q.to_ne_bytes()[0]
+        }));
+    } else {
+        out.resize(out.len() + vec.len(), 0);
+    }
+}
+
 /// The metadata the precompute binary writes beside the vectors.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexManifest {
     pub profile: EmbeddingProfile,
     pub dimension: usize,
     pub count: usize,
+    #[serde(default)]
+    pub format: VectorFormat,
 }
 
 impl IndexManifest {
@@ -183,5 +218,16 @@ mod tests {
     fn manifest_path_appends_json() {
         let p = IndexManifest::path_for(Path::new("embeddings/kjv.bin"));
         assert_eq!(p, Path::new("embeddings/kjv.bin.json"));
+    }
+
+    #[test]
+    fn manifest_defaults_to_f32_when_format_omitted() {
+        let legacy = r#"{"profile":{"model":"embeddinggemma-300m","pooling":"model"},"dimension":768,"count":31102}"#;
+        let parsed: IndexManifest = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.format, VectorFormat::F32);
+
+        let i8_json = r#"{"profile":{"model":"embeddinggemma-300m","pooling":"model"},"dimension":768,"count":31102,"format":"i8"}"#;
+        let parsed_i8: IndexManifest = serde_json::from_str(i8_json).unwrap();
+        assert_eq!(parsed_i8.format, VectorFormat::I8);
     }
 }

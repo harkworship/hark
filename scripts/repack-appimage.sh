@@ -128,6 +128,11 @@ if [ -z "$tool" ]; then
   exit 1
 fi
 
+# --appimage-extract keeps the AppImage's file modes, and some come out
+# owner-only. Newer appimagetool refuses those because other users couldn't
+# run the result.
+chmod -R a+rX "$root"
+
 repacked="${work}/repacked.AppImage"
 echo "Repacking with ${tool}..."
 ARCH="${ARCH:-$(uname -m)}" "$tool" --no-appstream "$root" "$repacked"

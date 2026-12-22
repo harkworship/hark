@@ -30,13 +30,19 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 
+[profile.release]
+# Strip local symbol/string tables (~17 MB on Linux/macOS) and enable thin LTO
+# for smaller, slightly faster release binaries without full-LTO compile times.
+strip = "symbols"
+lto = "thin"
+
 [package]
 name = "hark"
 version = "0.1.0"
 description = "Hark, presentation software for church services"
 authors = ["hijackermills"]
 license = "MIT"
-repository = "https://github.com/hijacker-mills/hark"
+repository = "https://github.com/harkworship/hark"
 edition = "2021"
 rust-version = "1.77.2"
 

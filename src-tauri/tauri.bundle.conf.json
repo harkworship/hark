@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "bun scripts/stage-ndi-bundle.ts && bun scripts/collect-licenses.ts && bun run build"
+    "beforeBuildCommand": "bun scripts/check-starter.ts && bun scripts/stage-ndi-bundle.ts && bun scripts/collect-licenses.ts && bun run build"
   },
   "bundle": {
     "resources": {
@@ -16,6 +16,9 @@
       "../licenses/": "licenses/"
     },
     "macOS": {
+      "minimumSystemVersion": "13.4",
+      "entitlements": "entitlements.plist",
+      "infoPlist": "Info.plist",
       "frameworks": [
         "../sdk/ndi/macos/libndi.dylib"
       ]

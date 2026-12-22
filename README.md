@@ -34,7 +34,7 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
-The installer comes with the King James Version, the SDA Hymnal and about 200 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
+The installer comes with the King James Version, the SDA Hymnal and 173 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
 
 ## Building from source
 
@@ -111,6 +111,14 @@ bun run tauri build -- --features gpu-whisper
 
 The NDI SDK isn't in this repo, because NDI's licence doesn't allow it. `bun run download:ndi-sdk linux` (or `windows`, `macos`, or nothing for all three) fetches it from NDI's download server into `sdk/ndi/` once you accept NDI's SDK licence. It needs curl, 7z, cpio and innoextract. Without the SDK, Hark runs and says NDI isn't available. Installer builds need it and stop if it's missing. Installers ship the NDI runtime with NDI's licence, its notices and `EULA-NDI.txt`, so users don't install NDI themselves. NDI® is a registered trademark of Vizrt NDI AB.
 
+### Release builds
+
+After reviewing the NDI SDK licence, a maintainer who accepts it can set the repository variable `NDI_ACCEPT_LICENSE=yes`. Configure the release token and Apple credentials listed in [.github/workflows/release.yml](.github/workflows/release.yml).
+
+Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version and runs tests. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
+
+Once all five installers pass the build checks, the workflow creates a draft in [harkworship/hark-releases](https://github.com/harkworship/hark-releases) with SHA-256 checksums. Test those downloads on clean machines and rehearse with all three outputs before publishing.
+
 ## Working on Hark
 
 ```bash
@@ -149,6 +157,6 @@ Hark's code is MIT licensed. See [LICENSE](LICENSE).
 
 Hark ships things other people made, each under its own terms: the EmbeddingGemma model (Gemma Terms of Use, see [NOTICE](NOTICE)), the NDI runtime, Bible text, hymns, fonts and open source libraries. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists them all. Installers carry the same files, plus every dependency's licence text, which `bun run collect:licenses` writes to `licenses/dependencies.txt`.
 
-Some hymns in the SDA Hymnal are still in copyright, and we're asking the publishers for permission. Showing a copyrighted hymn or song in a service usually needs a licence such as CCLI or OneLicense, the same as with any presentation software.
+Hark has permission to redistribute the SDA Hymnal in the installer. Showing a copyrighted hymn or song in a service usually needs a licence such as CCLI or OneLicense, the same as with any presentation software.
 
 Hark started as a fork of [Rhema](https://github.com/openbezal/rhema) by OpenBezal, which is also MIT licensed. Their copyright notice stays in the LICENSE file.

@@ -103,7 +103,7 @@ fn load_pipeline(model_dir: &Path, embed_dir: &Path) -> (DetectionPipeline, f64,
         manifest.profile.same_space(embedder.profile()) && manifest.dimension == dim,
         "vectors do not match the model"
     );
-    let index = HnswVectorIndex::load(&bin, &ids, dim).expect("load index");
+    let index = HnswVectorIndex::load(&bin, &ids, dim, manifest.format).expect("load index");
     println!(
         "model on {}, {} vectors, {dim} dims",
         embedder.device_label(),
