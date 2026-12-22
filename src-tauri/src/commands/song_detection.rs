@@ -510,6 +510,10 @@ fn code_song(
     let installed = read(db.list_hymnals(), HYMNALS_FAILED, unread);
     if hits.is_empty() {
         let installed = installed.ok_or(None)?;
+        // The hymnal that has the code may only be turned off, whatever its name or pack.
+        if let Some(slug) = read(db.off_hymnal_with_code(code), "Code search failed, skipping codes", unread).ok_or(None)? {
+            return Err(Some(HymnalMissing::coded(&hymnal_name(&installed, slug), code, Lacks::Off)));
+        }
         let (hymnal, lacks) = match book_on(db, hark_detection::code_hymnal(), number_hymnal, &installed) {
             Ok(slug) => (hymnal_name(&installed, slug), Lacks::Song),
             Err(lacking) => lacking,
@@ -1327,6 +1331,26 @@ mod tests {
             assert!(results.is_empty());
             assert_eq!(missing, Some(HymnalMissing::coded("SDA Hymnal (Twi)", "N31", Lacks::Song)));
             assert_eq!(resolve_queries(&db, "sda", None, &code("N31", false), &mut cd).missing, None);
+            drop(db);
+        }
+
+        /// The codes sit in a hymnal of their own, so the Twi hymnal being on says nothing.
+        #[test]
+        fn a_code_whose_hymnal_is_off_says_so() {
+            let (db, _b, _u) = make_db();
+            install_twi(&db, "sda-twi", "SDA Hymnal (Twi)", "sda", &[song(41, "Sda Twi", "sda twi")]);
+            let meta = hark_bible::NewHymnal {
+                name: "Nkekaho (SDA Twi)".to_string(),
+                language: "tw".to_string(),
+                family: None,
+                license: String::new(),
+            };
+            db.create_user_hymnal("sda-twi-nkekaho", meta, &[coded("N31 \u{b7} Thirty One")]).unwrap();
+            db.set_hymnals_off(&["sda-twi-nkekaho".to_string()]);
+            let mut cd = SongCooldown::new();
+            let mut missing = |said: &str| resolve_queries(&db, "sda", None, &code(said, true), &mut cd).missing;
+            assert_eq!(missing("N31"), Some(HymnalMissing::coded("Nkekaho (SDA Twi)", "N31", Lacks::Off)));
+            assert_eq!(missing("N40"), Some(HymnalMissing::coded("SDA Hymnal (Twi)", "N40", Lacks::Song)));
             drop(db);
         }
 

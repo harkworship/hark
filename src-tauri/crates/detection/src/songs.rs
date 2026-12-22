@@ -19,6 +19,7 @@ use crate::direct::parser::{
 use crate::direct::detector::{first_sentence, last_sentence, points_back};
 use crate::hymnal_names::{hymnal_named, HymnalName};
 
+mod calls;
 mod codes;
 mod known_titles;
 pub use codes::plain_title;
@@ -1014,6 +1015,15 @@ impl SongSpotter {
                         && after.contains([',', '.']);
                     let cued = cued && !back && !replaced && !swapped;
                     let cued = cued && !negated(&said()) && !announces_later(&said());
+                    // "Our marriage must begin with Trust and Obey", "In heaven we will sing" and
+                    // "Our hearts are lifted as we sing" are a sermon's words: a card.
+                    let cued = cued
+                        && !calls::far_off(&said())
+                        && (!calls::LEADS.contains(&phrase)
+                            || calls::leads_service(&with_carry(before, self.carry.before())))
+                        && (phrase != "as we sing" || {
+                            calls::asks_while_singing(&with_carry(before, self.carry.before()), after)
+                        });
                     // "let us sing number 245" or "let us sing 245."
                     if let Some(number) = number_after_singing(tail, text).filter(|_| !titles_only) {
                         // Only a hymn word gives a second number its own cue, and "sing 2"
@@ -1047,7 +1057,9 @@ impl SongSpotter {
                         let next = next
                             .and_then(|rest| rest.trim_start().strip_prefix("and then "))
                             .and_then(|rest| read_title(rest, false, capital));
-                        let cued = cued && !names_no_song(&text[..end], &title);
+                        // "Let us sing Amazing Grace with our lives" is no call to sing it.
+                        let past = after.find(&title).map_or("", |at| &after[at + title.len()..]);
+                        let cued = cued && !names_no_song(&text[..end], &title) && !calls::runs_on(past);
                         let (found, hold, carry) = (&mut titles, &mut hold, &mut carry);
                         title_after_cue(title, after, (capital, cued), found, hold, carry);
                         let new = next.filter(|next| !titles.iter().any(|(t, _)| t == next));
@@ -2326,6 +2338,7 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     let Some((value, end)) = hymn_value(tokens, start) else {
         return Reading::Nothing;
     };
+    let end = past_repeat(tokens, end, value);
     // "Hymn number 3, 4." or "2, 1, 2, 3" is read a digit at a time, but not as any hymn.
     if value < 10 && digit_at(tokens, end + number_joint(tokens, end)).is_some() {
         return Reading::Nothing;
@@ -2383,6 +2396,25 @@ fn read_hymn_number(tokens: &[Token<'_>], text: &str, fixes: usize) -> Reading {
     } else {
         Reading::Nothing
     }
+}
+
+/// Where a hymn number said again after a comma ends, digit by digit or whole: "hymn 145, one
+/// four five", "hymn 60, six zero". Any other number leaves `end` as it is.
+fn past_repeat(tokens: &[Token<'_>], end: usize, value: i32) -> usize {
+    if value < 10 || tokens.get(end).is_none_or(|token| token.kind != Kind::Comma) {
+        return end;
+    }
+    if let Some((_, after)) = hymn_value(tokens, end + 1).filter(|&(again, _)| again == value) {
+        return after;
+    }
+    let (mut said, mut last) = (0, end);
+    let mut at = end + 1;
+    while let Some(digit) = digit_at(tokens, at).filter(|_| said <= value) {
+        said = said * 10 + digit;
+        last = at + 1;
+        at = last + number_joint(tokens, last);
+    }
+    if said == value { last } else { end }
 }
 
 /// Words that say what the number after them is, so it is no second hymn.
@@ -6760,6 +6792,11 @@ mod tests {
             ("Hymn double four.", 44),
             ("Hymn, uh, 45.", 45),
             ("Hymn number, um, two, five, six.", 256),
+            // Said again after a comma, digit by digit or whole.
+            ("Hymn 60, six zero.", 60),
+            ("Hymn number 145, one four five.", 145),
+            ("Let us sing hymn 145, one four five, please.", 145),
+            ("Hymn 245, two hundred and forty five.", 245),
         ] {
             assert_eq!(numbers(said), [want], "{said}");
         }

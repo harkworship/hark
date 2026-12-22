@@ -637,6 +637,21 @@ impl BibleDb {
     /// so N3 never finds N31. `main` comes before `userdb`. Hymnals that are off are left out.
     pub fn songs_by_code(&self, code: &str) -> Result<Vec<SongSummary>, BibleError> {
         let off = self.hymnals_off();
+        let mut found = self.coded_songs(code)?;
+        found.retain(|song| !off.slugs.contains(&song.hymnal_slug));
+        Ok(found)
+    }
+
+    /// The slug of a hymnal that is off and has a song under `code`, to say why
+    /// [`BibleDb::songs_by_code`] found nothing.
+    pub fn off_hymnal_with_code(&self, code: &str) -> Result<Option<String>, BibleError> {
+        let off = self.hymnals_off();
+        let found = self.coded_songs(code)?;
+        Ok(found.into_iter().map(|song| song.hymnal_slug).find(|slug| off.slugs.contains(slug)))
+    }
+
+    /// The songs under `code` in every hymnal, on or off.
+    fn coded_songs(&self, code: &str) -> Result<Vec<SongSummary>, BibleError> {
         let conn = self.point_conn();
         let mut found = Vec::new();
         for db in ["main", USER_DB_SCHEMA] {
@@ -647,10 +662,7 @@ impl BibleDb {
             let mut stmt = conn.prepare_cached(&sql)?;
             let rows = stmt.query_map(rusqlite::params![code], map_summary)?;
             for song in rows {
-                let song = song?;
-                if !off.slugs.contains(&song.hymnal_slug) {
-                    found.push(song);
-                }
+                found.push(song?);
             }
         }
         Ok(found)
@@ -2088,8 +2100,10 @@ mod integration {
         let coded = NewSong { number: None, title: "N3 \u{b7} Three".into(), sections: Vec::new() };
         db.create_user_hymnal("nk", meta, &[coded]).unwrap();
         assert_eq!(db.songs_by_code("N3").unwrap().len(), 1);
+        assert_eq!(db.off_hymnal_with_code("N3").unwrap(), None);
         off(&db, &["nk"]);
         assert_eq!(db.songs_by_code("N3").unwrap(), NO_SONGS);
+        assert_eq!(db.off_hymnal_with_code("N3").unwrap().as_deref(), Some("nk"));
         assert_eq!(db.search_songs("N3", None, 8).unwrap(), NO_SONGS);
     }
 

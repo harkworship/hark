@@ -48,6 +48,12 @@ const ROAD: &[&str] = &[
     "driving",
 ];
 
+/// Words that make "N14" a place to sit, stand or go: "row N 14", "Gate number N3".
+const PLACES: &[&str] = &[
+    "row", "seat", "gate", "block", "room", "line", "bus", "route", "section", "table", "building", "flat",
+    "house", "lane", "plot", "zone", "terminal", "platform", "exit", "aisle", "floor",
+];
+
 /// Words that can come before the number after the Nkekaho is named: "Nkekaho number 31".
 const NUMBER_WORDS: &[&str] = &["number", "no"];
 
@@ -158,10 +164,12 @@ fn answered(tokens: &[Token<'_>]) -> Option<Code> {
 fn code_at(tokens: &[Token<'_>], at: usize) -> Option<(&'static str, i32, usize, Form)> {
     let Kind::Word(word) = tokens[at].kind else { return None };
     let (prefix, from, form) = if is_nkekaho(word) {
-        let from = if tokens.get(at + 1).is_some_and(|token| token.is_any(NUMBER_WORDS)) {
-            past_stop(tokens, at + 1)
+        // "The Nkekaho, number 18" pauses after the name.
+        let next = at + 1 + usize::from(tokens.get(at + 1).is_some_and(|token| token.kind == Kind::Comma));
+        let from = if tokens.get(next).is_some_and(|token| token.is_any(NUMBER_WORDS)) {
+            past_stop(tokens, next)
         } else {
-            at + 1
+            next
         };
         ("N", from, Form::Named)
     } else if word.eq_ignore_ascii_case("n") || word.eq_ignore_ascii_case("sdn") {
@@ -208,6 +216,11 @@ fn judge(text: &str, tokens: &[Token<'_>], (start, end): (usize, usize), before:
     // "30 n 31" and "John 3 n 16" use "n" for "and".
     let prior = tokens[..first].iter().rev().find(|token| token.kind != Kind::Comma);
     if form == Form::Letters && prior.is_some_and(Token::is_number) {
+        return None;
+    }
+    // "Row N 14" and "gate number N3" are places.
+    let named = tokens[..first].iter().rev().find(|token| !token.is_any(NUMBER_WORDS));
+    if form == Form::Letters && named.is_some_and(|token| token.is_any(PLACES)) {
         return None;
     }
     if !ends_call(tokens, end) {
@@ -377,6 +390,7 @@ mod tests {
     #[test]
     fn a_code_takes_a_number_named_in_the_fragment_before() {
         assert_eq!(heard(&["Let's all sing from Nkekaho.", "Number twenty."]), ["N20 sure"]);
+        assert_eq!(heard(&["Let us sing from the Nkekaho, number 18."]), ["N18 sure"]);
         assert_eq!(heard(&["Turn your hymn books to.", "NG 2."]), ["NG2 sure"]);
         // Only the very next fragment answers it.
         assert!(heard(&["Let's all sing from Nkekaho.", "Amen.", "Twenty."]).iter().all(|got| !got.starts_with('N')));
@@ -400,6 +414,9 @@ mod tests {
             "Route N 8 is closed.",
             "Book N12 tickets online.",
             "The N50 bus to Kumasi.",
+            "I am standing in row N 14, and we sing every week.",
+            "Seat N 12, please stand and sing.",
+            "Gate number N3, please open it.",
             "We sang N 5 at the wedding.",
             "Let's not sing N 5.",
             "Sing the Nkekaho more.",

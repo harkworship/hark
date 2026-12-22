@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use super::calls::{asks_while_singing, far_off, room_speaks, runs_on};
 use super::codes::plain_title;
 
 /// A title or first line as matched, the text as installed, and whether it is a first line.
@@ -172,7 +173,8 @@ pub(super) struct Heard {
     /// The installed title or first line, as the hymnal writes it.
     pub title: String,
     pub sure: bool,
-    /// A first line, or a title heard through a slip, which a call to sing never makes sure.
+    /// A first line, a title heard through a slip, or one whose sentence runs on past it, which
+    /// a call to sing never makes sure.
     pub weak: bool,
 }
 
@@ -345,7 +347,8 @@ fn runs(index: &TitleIndex, text: &str, before: &str, from: usize) -> Vec<Heard>
         let crosses = from == 0 || all[at].start < from && all[end - 1].end > from;
         if crosses {
             if let Some(sure) = level(text, &all, &keys, at, end, before) {
-                found.push(Heard { title: entry.text.clone(), sure: sure && !entry.first_line, weak: entry.first_line });
+                let weak = entry.first_line || runs_on(&text[all[end - 1].end..]);
+                found.push(Heard { title: entry.text.clone(), sure: sure && !weak, weak });
             }
         }
         at = end;
@@ -433,8 +436,6 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     if in_name {
         return music.then_some(false);
     }
-    // "Rock of Ages of old" goes on past the title.
-    let goes_on = next_glued && next.is_some_and(|n| n.text.eq_ignore_ascii_case("of"));
     let rest = &text[final_.end..];
     let stop = rest.find(['.', '!', '?']);
     let asked = stop.is_some_and(|stop| rest[stop..].starts_with('?'));
@@ -456,12 +457,12 @@ fn level(text: &str, all: &[Word], keys: &[String], at: usize, end: usize, befor
     // Judas. Jesus paid it all."
     let lead = &text[opened..first.start];
     let in_call = lead.contains(char::is_alphanumeric)
-        && (calls_to_sing(lead) || announces(lead) || singer_sings(lead));
+        && (calls_to_sing(lead, rest) || announces(lead) || singer_sings(lead));
     let after_call = !lead.contains(char::is_alphanumeric) && {
         let said = sentence_before(text, first.start, before);
-        calls_to_sing(said) || announces(said) || singer_sings(said) || names_singer(said)
+        calls_to_sing(said, rest) || announces(said) || singer_sings(said) || names_singer(said)
     };
-    let sure_ok = of_songs && !goes_on && !asked && !owned && (in_call || after_call);
+    let sure_ok = of_songs && !asked && !owned && (in_call || after_call);
     match casing(&all[at..end], opens_sentence) {
         Casing::Title { .. } if sure_ok => Some(true),
         // A title in other casing is sure only as its own sentence, after the call.
@@ -487,12 +488,12 @@ fn sentence_before<'a>(text: &'a str, at: usize, before: &'a str) -> &'a str {
 
 /// Whether `sentence` ends on a call to sing: "So let's sing", "Let us all stand and sing",
 /// "We will now sing together", "Please stand as we sing the hymn", "As we pray, sing softly".
-/// "The angels sing day and night" only says "sing".
-fn calls_to_sing(sentence: &str) -> bool {
-    const CALLS: [&[&str]; 10] = [
-        &["let's"], &["let", "us"], &["we", "will"], &["we'll"], &["we", "shall"], &["as", "we"], &["while", "we"],
-        &["so", "we"], &["now", "we"], &["please"],
-    ];
+/// "The angels sing day and night" only says "sing", and "In heaven we will sing" and "The devil
+/// is a liar, so we sing" preach. `after` is what follows the title.
+fn calls_to_sing(sentence: &str, after: &str) -> bool {
+    const CALLS: [&[&str]; 3] = [&["let's"], &["let", "us"], &["please"]];
+    const WE: [&[&str]; 5] = [&["we", "will"], &["we'll"], &["we", "shall"], &["so", "we"], &["now", "we"]];
+    const WHILE: [&[&str]; 2] = [&["as", "we"], &["while", "we"]];
     const BETWEEN: [&[&str]; 4] = [&["stand", "and"], &["rise", "and"], &["all"], &["now"]];
     const ENDS: &[&str] =
         &["together", "along", "the", "hymn", "song", "softly", "quietly", "gently", "joyfully", "heartily", "loudly"];
@@ -503,11 +504,14 @@ fn calls_to_sing(sentence: &str) -> bool {
         }
         keys
     };
-    // "As we pray, sing softly": a clause that opens on "sing" asks for it.
-    if sentence.contains(',') && keys_of(sentence.rsplit(',').next().unwrap_or_default()) == ["sing"] {
-        return true;
+    if far_off(sentence) {
+        return false;
     }
+    // "As we pray, sing softly": a clause that opens on "sing" asks for it.
     let keys = keys_of(sentence);
+    if sentence.contains(',') && keys_of(sentence.rsplit(',').next().unwrap_or_default()) == ["sing"] {
+        return !keys.iter().any(|word| refuses(word));
+    }
     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     if keys.ends_with(&["join", "me", "in", "singing"]) {
         return true;
@@ -516,7 +520,12 @@ fn calls_to_sing(sentence: &str) -> bool {
     while let Some(rest) = BETWEEN.iter().find_map(|skip| lead.strip_suffix(*skip)) {
         lead = rest;
     }
-    lead.is_empty() && keys.len() > 1 || CALLS.iter().any(|call| lead.ends_with(call))
+    if WHILE.iter().any(|call| lead.ends_with(call)) {
+        return asks_while_singing(&lead[..lead.len() - 2].join(" "), after);
+    }
+    lead.is_empty() && keys.len() > 1
+        || CALLS.iter().any(|call| lead.ends_with(call))
+        || WE.iter().any(|call| lead.strip_suffix(*call).is_some_and(room_speaks))
 }
 
 /// Whether `sentence` ends on the next song in the order of service: "Our next hymn is", "The
@@ -713,7 +722,6 @@ mod tests {
             ("", "The title of that hymn is It Is Well With My Soul."),
             ("", "Fanny Crosby, the blind hymn writer, gave us Blessed Assurance."),
             ("", "We all know the chorus of How Great Thou Art."),
-            ("Our marriage song.", "Our marriage must begin with Trust and Obey."),
             ("Thank you, choir.", "My sermon title is It Is Well."),
             ("The choir blessed us this morning.", "Amazing Grace is not cheap grace."),
             ("I love to sing.", "Count Your Blessings is my topic this morning."),
