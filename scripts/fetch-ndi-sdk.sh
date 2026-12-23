@@ -112,7 +112,8 @@ if [ "$want_linux" = yes ]; then
 fi
 
 if [ "$want_windows" = yes ]; then
-  innoextract -q -d "$WORK/windows" -I app/Bin/x64 "$WORK/windows.exe" > /dev/null
+  # A folder's name alone: innoextract on Windows wants "\" in a longer path, and "/" elsewhere.
+  innoextract -q -d "$WORK/windows" -I x64 "$WORK/windows.exe" > /dev/null
   mkdir -p "$DEST/windows"
   cp "$WORK/windows/app/Bin/x64/Processing.NDI.Lib.x64.dll" "$DEST/windows/"
 fi
