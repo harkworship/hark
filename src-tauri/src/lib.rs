@@ -194,7 +194,6 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::decks::decks_write,
         commands::decks::media_from_data_urls,
         commands::decks::media_from_library,
-        commands::decks::media_inline,
         commands::decks::media_sweep,
         commands::decks::unused_media,
         commands::presentations::import_pptx,

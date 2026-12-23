@@ -58,23 +58,6 @@ export function mediaRefsIn(value: unknown, out = new Set<string>()): Set<string
 }
 
 /**
- * Put each stored picture back into `value` as a data URL, for a file that has
- * to carry its pictures with it. A ref whose file is gone stays a ref. `value`
- * is not changed.
- */
-export async function inlineMedia<T>(value: T): Promise<T> {
-  const refs = [...mediaRefsIn(value)]
-  if (refs.length === 0) return value
-  const urls = await invoke<(string | null)[]>("media_inline", { refs })
-  const map = new Map<string, string>()
-  refs.forEach((ref, i) => {
-    const url = urls[i]
-    if (url) map.set(ref, url)
-  })
-  return map.size === 0 ? value : replace(value, map)
-}
-
-/**
  * Copy media library pictures, given their paths, into the deck picture store
  * so a deck can carry them. Each answer is the ref, or null where Hark
  * couldn't store that picture.

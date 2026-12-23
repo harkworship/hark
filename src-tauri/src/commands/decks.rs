@@ -162,24 +162,6 @@ pub async fn media_from_library(app: AppHandle, names: Vec<String>) -> Result<Ve
     .await
 }
 
-/// Read stored pictures back as data URLs, for a file that has to carry them.
-/// The answer at each place is null for a ref whose file is missing.
-#[tauri::command]
-pub async fn media_inline(app: AppHandle, refs: Vec<String>) -> Result<Vec<Option<String>>, String> {
-    let root = root(&app)?;
-    blocking(move || {
-        Ok(refs
-            .iter()
-            .map(|r| {
-                decks::inline_data_url(&root, r)
-                    .map_err(|e| log::warn!("[decks] a picture was not read: {e}"))
-                    .ok()
-            })
-            .collect())
-    })
-    .await
-}
-
 /// Remove deck pictures nothing names and nothing recent made. Returns how many went.
 #[tauri::command]
 pub async fn media_sweep(app: AppHandle) -> Result<usize, String> {

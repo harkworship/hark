@@ -21,30 +21,9 @@ export const KIT_IDS: readonly KitId[] = Object.keys(KITS) as KitId[]
 
 export const isKitId = (v: unknown): v is KitId => typeof v === "string" && Object.hasOwn(KITS, v)
 
-export const getKit = (id: KitId): Kit => KITS[id]
-
 /** Every frame of a role, the plain one first. */
 export const framesOf = (kit: Kit, role: FrameRole): Frame[] =>
   kit.frames.filter((f) => f.role === role)
 
 export const frameById = (kit: Kit, id: string): Frame | undefined =>
   kit.frames.find((f) => f.id === id)
-
-/**
- * Roles a deck may use. The lower and side thirds are for a camera feed and
- * are not offered to the Builder.
- */
-export const DECK_ROLES: readonly FrameRole[] = [
-  "title",
-  "title-2",
-  "notes-bg",
-  "blank-bg",
-  "point",
-  "point-sub",
-  "scripture",
-  "scripture-long",
-  "statement",
-  "lyrics",
-  "announcement",
-  "closing",
-]

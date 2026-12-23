@@ -161,20 +161,6 @@ fn ext_for_mime(mime: &str) -> Option<&'static str> {
     })
 }
 
-fn mime_for_ext(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "png" => "image/png",
-        "jpg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "tiff" => "image/tiff",
-        "avif" => "image/avif",
-        _ => return None,
-    })
-}
-
 pub(crate) fn percent_decode(text: &str) -> Vec<u8> {
     let b = text.as_bytes();
     let hex = |c: u8| char::from(c).to_digit(16);
@@ -219,19 +205,6 @@ pub fn parse_data_url(url: &str) -> Result<(&'static str, Vec<u8>)> {
 pub fn put_data_url(root: &Path, url: &str) -> Result<String> {
     let (ext, bytes) = parse_data_url(url)?;
     put_media(root, &bytes, ext)
-}
-
-/// Read a stored picture back as a base64 data URL, for a file that has to carry its pictures.
-pub fn inline_data_url(root: &Path, media_ref: &str) -> Result<String> {
-    let bad = || DeckError::BadMedia(media_ref.to_owned());
-    if !crate::refs::is_media_ref(media_ref) {
-        return Err(bad());
-    }
-    let ext = media_ref.rsplit('.').next().unwrap_or_default();
-    let mime = mime_for_ext(ext).ok_or_else(bad)?;
-    let bytes = fs::read(root.join(media_ref)).map_err(|e| DeckError::io(format!("read {media_ref}"), e))?;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(format!("data:{mime};base64,{b64}"))
 }
 
 #[cfg(test)]
@@ -305,14 +278,5 @@ mod tests {
         let a = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
         let b = put_data_url(dir.path(), "data:image/png;base64,aGk=").unwrap();
         assert_eq!(a, b);
-    }
-
-    #[test]
-    fn inlines_a_stored_picture_and_refuses_other_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let r = put_media(dir.path(), b"hi", "png").unwrap();
-        assert_eq!(inline_data_url(dir.path(), &r).unwrap(), "data:image/png;base64,aGk=");
-        assert!(inline_data_url(dir.path(), "deck-media/../x.png").is_err());
-        assert!(inline_data_url(dir.path(), "media/0123456789abcdef.png").is_err());
     }
 }

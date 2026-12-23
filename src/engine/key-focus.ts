@@ -113,17 +113,6 @@ export function focusHoldsKeys(): boolean {
 }
 
 /**
- * Whether focus dropped to the page because the control Tab last moved to
- * left it, with no click since. Work that finishes later, after the operator
- * may have tabbed on, reads this as well as what focusHoldsKeys said at the
- * start.
- */
-export function tabbedAway(): boolean {
-  const active = document.activeElement
-  return (!active || active === document.body) && tabbedTo !== null && !tabbedTo.isConnected
-}
-
-/**
  * The control the operator pressed is going away, such as Reset, an Undo or a
  * field that closes. Put focus on `to`, which stays, so it does not drop to
  * the page where Space is Take. If the keys were theirs where focus was, as

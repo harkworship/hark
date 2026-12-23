@@ -462,12 +462,6 @@ const restyleAll = () => {
   markInUse()
 }
 
-/** The look a summary deck has now: its own pick, else Settings, else Notes. */
-export function deckThemeId(presentationId: string | null | undefined): string | null {
-  const info = presentationId ? useSummaryDeck.getState().decks[presentationId] : undefined
-  return deckTheme(info?.themeId ?? null)?.id ?? null
-}
-
 /** Pick a look for one deck. Nothing reaches the room: the next point shown uses it. */
 function setDeckTheme(presentationId: string, themeId: string | null): void {
   const info = useSummaryDeck.getState().decks[presentationId]

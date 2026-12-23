@@ -1,5 +1,5 @@
 /** Loads something a setup step shows, and says when that failed. */
-import { useState, useCallback, useEffect } from "react"
+import { useState, useCallback, useEffect, useRef } from "react"
 
 type Load = "loading" | "failed" | "done"
 
@@ -9,14 +9,19 @@ type Load = "loading" | "failed" | "done"
  */
 export function useLoad(have: boolean, load: () => Promise<boolean>): [Load, () => void] {
   const [state, setState] = useState<Load>(have ? "done" : "loading")
-  const run = useCallback(() => {
-    setState("loading")
+  const ask = useCallback(() => {
     void load().then((ok) => setState(ok ? "done" : "failed"))
   }, [load])
   // Once, when the step opens.
+  const opened = useRef(false)
   useEffect(() => {
-    if (!have) run()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  return [have ? "done" : state, run]
+    if (opened.current) return
+    opened.current = true
+    if (!have) ask()
+  }, [have, ask])
+  const again = useCallback(() => {
+    setState("loading")
+    ask()
+  }, [ask])
+  return [have ? "done" : state, again]
 }
