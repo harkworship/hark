@@ -1,5 +1,5 @@
 /** Keeps a deck's place while its slides change in the Studio. */
-import type { ScheduleItem, Presentation } from "@/types"
+import type { ScheduleItem, Presentation, Slide } from "@/types"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -123,7 +123,7 @@ export function startDeckFollow(): () => void {
           ? { cuedItem: cued.item, cuedIndex: cued.index }
           : { cuedItem: null, cuedIndex: 0 })),
     })
-    if (live && st.liveItem) rekeyProgramSource(st.liveItem, st.liveSlideIndex, live)
+    if (live) rekeyProgramSource(live)
     if (!cued) return
     // Preview follows the cue only while it still shows the cued slide.
     const bs = useBroadcastStore.getState()
@@ -139,30 +139,18 @@ export function startDeckFollow(): () => void {
  * A deck edit changes the live item's content revision and the live slide's
  * index, so the key Program kept no longer names what is on air. Re-key it
  * while the same slide is still on air, or Program would read as stale and the
- * row and tile would lose their red. Black's held key follows when it named
- * the old live slide.
+ * row and tile would lose their red. Black's held key follows the slide it
+ * holds the same way.
  */
-function rekeyProgramSource(
-  before: ScheduleItem,
-  beforeIndex: number,
-  live: { item: ScheduleItem; index: number; gap: LiveGap | null },
-) {
+function rekeyProgramSource(live: { item: ScheduleItem; index: number; gap: LiveGap | null }) {
+  if (live.gap) return
   const bs = useBroadcastStore.getState()
-  const oldKey = programSourceKey(before, beforeIndex)
-  const newKey = programSourceKey(live.item, live.index)
-  if (oldKey === newKey) return
+  const key = programSourceKey(live.item, live.index)
+  const slideId = deckSlideId(live.item, live.index)
+  const stale = (source: string | null, slide: Slide | null) =>
+    source !== key && !!source?.startsWith(`${live.item.id}|`) && slide?.id === slideId
   const patch: { programSource?: string; preBlackSource?: string } = {}
-  const onAirId = bs.programSlide?.id
-  if (
-    !live.gap &&
-    bs.programSource?.startsWith(`${live.item.id}|`) &&
-    onAirId !== undefined &&
-    onAirId === deckSlideId(live.item, live.index)
-  ) {
-    patch.programSource = newKey
-  }
-  if (bs.programSource === null && bs.preBlackSource === oldKey && !live.gap) {
-    patch.preBlackSource = newKey
-  }
+  if (stale(bs.programSource, bs.programSlide)) patch.programSource = key
+  if (stale(bs.preBlackSource, bs.preBlackSlide)) patch.preBlackSource = key
   if (Object.keys(patch).length > 0) useBroadcastStore.setState(patch)
 }
