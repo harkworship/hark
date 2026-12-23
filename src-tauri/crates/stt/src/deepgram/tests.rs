@@ -169,7 +169,7 @@ async fn stop_sends_the_tail_and_passes_on_the_last_words() {
 
     let started = Instant::now();
     provider.await.unwrap().unwrap();
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < STOP_SOCKET_WAIT, "the stop waited for more after the last words");
     let said = collect(&mut heard);
     assert_eq!(finals(&said), ["the last words"]);
     // The final covered all of it, so nothing is said to be lost.
@@ -426,7 +426,8 @@ async fn a_rest_failure_reaches_the_operator_without_a_second_notice() {
     .await
     .unwrap();
     // Let the REST retry run once more: the notice for it does not come again.
-    time::sleep(Duration::from_millis(100)).await;
+    let seen = rest_calls.load(Ordering::Relaxed);
+    reaches(&rest_calls, seen + 2).await;
     drop(audio);
     provider.await.unwrap().unwrap();
     said.extend(collect(&mut heard));
@@ -1036,6 +1037,17 @@ fn story(events: &[TranscriptEvent]) -> Vec<&'static str> {
         .collect()
 }
 
+/// Waits until a server has counted `least` calls.
+async fn reaches(calls: &AtomicUsize, least: usize) {
+    time::timeout(Duration::from_secs(30), async {
+        while calls.load(Ordering::Relaxed) < least {
+            time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{} calls came, not {least}", calls.load(Ordering::Relaxed)));
+}
+
 async fn until(
     heard: &mut mpsc::Receiver<TranscriptEvent>,
     said: &mut Vec<TranscriptEvent>,
@@ -1129,14 +1141,7 @@ async fn rest_falling_over_30_seconds_behind_twice_is_told_both_times() {
         // REST comes back and drains what was held, so the next fall is a new loss.
         let before = answered.load(Ordering::Relaxed);
         up.store(true, Ordering::Relaxed);
-        time::timeout(Duration::from_secs(10), async {
-            while answered.load(Ordering::Relaxed) < before + 5 {
-                time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("REST never caught up");
-        time::sleep(Duration::from_millis(50)).await;
+        reaches(&answered, before + 5).await;
     }
     assert_eq!(lost, 2);
     drop(audio);
@@ -1365,20 +1370,15 @@ async fn rest_failing_every_other_call_is_one_error_and_one_late_per_real_outage
     until(&mut heard, &mut said, |said| story(said).contains(&"error")).await;
     // Plenty more calls, half of them failing.
     let seen = calls.load(Ordering::Relaxed);
-    time::timeout(Duration::from_secs(10), async {
-        while calls.load(Ordering::Relaxed) < seen + 10 {
-            time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("REST was not called again");
+    reaches(&calls, seen + 10).await;
     said.extend(collect(&mut heard));
     assert_eq!(story(&said), ["late", "error"], "{said:?}");
     // REST then stays good, which is the one recovery.
     flapping.store(false, Ordering::Relaxed);
     until(&mut heard, &mut said, |said| story(said).iter().filter(|s| **s == "late").count() >= 2)
         .await;
-    time::sleep(Duration::from_millis(100)).await;
+    let seen = calls.load(Ordering::Relaxed);
+    reaches(&calls, seen + 5).await;
     said.extend(collect(&mut heard));
     assert_eq!(story(&said), ["late", "error", "late"], "{said:?}");
     feeder.abort();
@@ -1485,6 +1485,7 @@ async fn a_403_upgrade_and_a_rest_call_still_out_at_the_window_end_wait_for_rest
     let result = time::timeout(Duration::from_secs(10), provider).await.expect("the start hung");
     feeder.abort();
     let Err(SttError::Refused(message)) = result else { panic!("{result:?}") };
+    // A slow computer only makes this longer, so it cannot fail there.
     assert!(started.elapsed() >= Duration::from_millis(550), "judged before REST gave up");
     assert!(!message.contains("keeps trying"), "{message}");
     assert_eq!(message, Trouble::Offline.start_message());
@@ -1720,14 +1721,21 @@ async fn read_pcm_request(socket: &mut TcpStream, first_sample: [u8; 2]) {
 async fn a_stop_during_a_start_that_never_connected_says_it_could_not_reach_deepgram() {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
-    blocked_socket(websocket);
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let counted = dropped.clone();
+    tokio::spawn(async move {
+        while websocket.accept().await.is_ok() {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }
+    });
     let (audio, capture) = mpsc::channel(64);
     let (events, mut heard) = mpsc::channel(32);
     let provider = tokio::spawn(async move {
         run(request, &dead_rest(), capture, &events, QUICK).await
     });
     feed(&audio, 50, 0.25).await;
-    time::sleep(Duration::from_millis(50)).await;
+    // The second try means the first is known to have failed.
+    reaches(&dropped, 2).await;
     drop(audio);
     time::timeout(Duration::from_secs(8), provider).await.unwrap().unwrap().unwrap();
     let said = collect(&mut heard);
@@ -2142,7 +2150,7 @@ async fn stop_refused_holding(frames: Vec<AudioFrame>) -> Option<String> {
     }
     let started = Instant::now();
     session.finish_on_rest(None).await;
-    assert!(started.elapsed() < Duration::from_secs(2), "a refused call is not a wait");
+    assert!(started.elapsed() < STOP_REST_WAIT, "a refused call is not a wait");
     collect(&mut heard).into_iter().find_map(|event| match event {
         TranscriptEvent::Missed(message) => Some(message),
         _ => None,

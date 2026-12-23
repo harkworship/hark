@@ -281,13 +281,14 @@ fn a_delete_waits_for_a_running_render_of_the_same_deck() {
         })
     };
 
-    // The delete blocks while the render holds the deck.
+    // The delete blocks while the render holds the deck. A slow computer can only hide a
+    // fault here, never fail good code.
     assert!(deleted.recv_timeout(Duration::from_millis(300)).is_err());
     assert!(dir.join("source.pptx").exists());
 
     release.send(()).unwrap();
     assert!(render.join().unwrap().is_ok());
-    deleted.recv_timeout(Duration::from_secs(5)).unwrap();
+    deleted.recv_timeout(Duration::from_secs(60)).unwrap();
     delete.join().unwrap();
     assert!(!dir.exists());
 }
@@ -310,6 +311,7 @@ fn two_renders_of_one_deck_never_overlap() {
                     if busy.swap(true, Ordering::SeqCst) {
                         overlapped.store(true, Ordering::SeqCst);
                     }
+                    // Room for an overlap to show. It cannot fail good code.
                     std::thread::sleep(Duration::from_millis(50));
                     std::fs::write(out.join("slide001.png"), b"png").unwrap();
                     busy.store(false, Ordering::SeqCst);
@@ -339,6 +341,7 @@ fn exports_of_different_decks_never_overlap() {
                     if busy.swap(true, Ordering::SeqCst) {
                         overlapped.store(true, Ordering::SeqCst);
                     }
+                    // Room for an overlap to show. It cannot fail good code.
                     std::thread::sleep(Duration::from_millis(50));
                     std::fs::write(out.join("slide001.png"), b"png").unwrap();
                     busy.store(false, Ordering::SeqCst);
@@ -390,7 +393,10 @@ fn a_deck_id_that_is_not_one_folder_name_touches_nothing() {
     assert!(!root.join("d").exists());
 }
 
-/// A command that waits about 30 seconds.
+/// Far longer than any computer needs to notice a time limit and close the command.
+const SLOW_SECONDS: u64 = 120;
+
+/// A command that waits [`SLOW_SECONDS`].
 fn slow_command() -> std::process::Command {
     if cfg!(windows) {
         let mut c = std::process::Command::new("powershell");
@@ -398,12 +404,12 @@ fn slow_command() -> std::process::Command {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Start-Sleep -Seconds 30",
+            &format!("Start-Sleep -Seconds {SLOW_SECONDS}"),
         ]);
         c
     } else {
         let mut c = std::process::Command::new("sleep");
-        c.arg("30");
+        c.arg(SLOW_SECONDS.to_string());
         c
     }
 }
@@ -436,7 +442,8 @@ fn an_export_that_runs_too_long_is_killed_cleaned_up_and_fails() {
     assert_eq!(cleanups, 1);
     assert!(err.starts_with("PowerPoint did not finish"), "{err}");
     assert!(err.ends_with("closed PowerPoint."), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // Any less than its own length means it was closed, not waited for.
+    assert!(started.elapsed() < Duration::from_secs(SLOW_SECONDS));
 }
 
 #[test]
