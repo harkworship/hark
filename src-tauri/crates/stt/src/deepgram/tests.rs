@@ -330,7 +330,6 @@ async fn no_credit_ends_the_session_once_with_a_plain_message() {
         message,
         "Deepgram has no credit left. Add credit at deepgram.com, or switch to Whisper in Settings."
     );
-    time::sleep(Duration::from_millis(100)).await;
     assert_eq!(tries.load(Ordering::Relaxed), 1);
 }
 
@@ -639,9 +638,13 @@ async fn a_socket_whose_peer_never_answers_pings_is_replaced() {
 async fn a_socket_whose_peer_answers_pings_stays_up() {
     let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let request = ws_request(&websocket);
+    let (pinged, mut pings) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut socket = accept_async(websocket.accept().await.unwrap().0).await.unwrap();
         while let Some(Ok(message)) = socket.next().await {
+            if message.is_ping() {
+                let _ = pinged.send(());
+            }
             if matches!(&message, Message::Text(text) if text.contains("CloseStream")) {
                 break;
             }
@@ -654,8 +657,12 @@ async fn a_socket_whose_peer_answers_pings_stays_up() {
         run(request, &dead_rest(), capture, &events, BEATING).await
     });
     assert!(matches!(heard.recv().await, Some(TranscriptEvent::Connected)));
-    // Six heartbeats go by.
-    time::sleep(Duration::from_millis(1_200)).await;
+    let six = async {
+        for _ in 0..6 {
+            pings.recv().await.expect("the socket stays up");
+        }
+    };
+    time::timeout(Duration::from_secs(30), six).await.expect("six heartbeats");
     drop(audio);
     provider.await.unwrap().unwrap();
     let rest = collect(&mut heard);

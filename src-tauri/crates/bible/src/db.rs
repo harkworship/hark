@@ -613,7 +613,9 @@ mod pool_tests {
                     }
                 });
                 // Each thread is in the queue before the next one starts.
+                let asked = std::time::Instant::now();
                 while queued() == before {
+                    assert!(asked.elapsed().as_secs() < 30, "thread {n} never joined the queue");
                     std::thread::yield_now();
                 }
             }

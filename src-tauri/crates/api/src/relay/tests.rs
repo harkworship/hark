@@ -324,6 +324,12 @@ async fn say(ws: &mut Ws, value: Value) {
         .unwrap();
 }
 
+/// Wait for Hark to close the link, after which it reads nothing more from it.
+async fn ended(ws: &mut Ws) {
+    let rest = async { while ws.next().await.is_some_and(|m| m.is_ok()) {} };
+    tokio::time::timeout(Duration::from_secs(5), rest).await.expect("the link closes");
+}
+
 async fn until(what: &str, mut ok: impl FnMut() -> bool) {
     for _ in 0..200 {
         if ok() {
@@ -1199,7 +1205,7 @@ async fn no_command_runs_once_stop_has_returned() {
     let _ = ws
         .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } , "key_hash": sha256_hex(&hub.key()) }).to_string().into()))
         .await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    ended(&mut ws).await;
     assert_eq!(
         sink.0.lock().unwrap().len(),
         ran,
@@ -1219,7 +1225,7 @@ async fn stopping_the_phone_server_ends_the_link_too() {
     let _ = ws
         .send(Message::Text(json!({ "type": "control", "id": 2, "role": null, "body": { "command": "show" } , "key_hash": sha256_hex(&hub.key()) }).to_string().into()))
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    ended(&mut ws).await;
     assert!(sink.0.lock().unwrap().is_empty());
     link.stop().await;
     assert!(

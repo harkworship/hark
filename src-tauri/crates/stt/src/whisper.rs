@@ -1371,13 +1371,15 @@ mod tests {
         let (audio_tx, audio_rx) = mpsc::channel(1);
         let (tx, _heard) = mpsc::channel(16);
         let task = tokio::spawn(provider.start(audio_rx, tx));
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // This end opens once the worker has opened the other, so the load has begun.
+        let model = path.clone();
+        let opened = tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(model));
+        let writer = tokio::time::timeout(LOAD_LIMIT, opened).await.expect("the worker loads the model").unwrap();
         task.abort();
         let _ = task.await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
         let kept = slot.try_take().is_none();
-        // Let the load fail: a writer that closes at once gives an empty model.
-        drop(std::fs::OpenOptions::new().write(true).open(&path));
+        // Let the load fail: a writer that closes with nothing written gives an empty model.
+        drop(writer);
         let freed = async {
             loop {
                 if let Some(guard) = slot.try_take() {
