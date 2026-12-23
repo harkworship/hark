@@ -384,7 +384,7 @@ const MIN_TRIM = 0.1
 const CROSSED_IN = "Set In before the Out point."
 const CROSSED_OUT = "Set Out after the In point."
 const TRIM_BUTTON =
-  "rounded border border-control-line px-1.5 py-0.5 text-2xs text-text-3 hover:text-text"
+  "h-6 rounded border border-control-line px-1.5 text-2xs text-text-3 hover:text-text"
 /**
  * A trim handle. Each can be grabbed from further out than its dot, but only
  * on the side away from the other handle, so two close together stay apart.

@@ -313,13 +313,15 @@ A reader refuses a file that goes over any of these (`src-tauri/crates/decks/src
 | `manifest.json` | 4 MB |
 | `deck.json` | 64 MB |
 | `deck.json`, media and fonts together, unpacked | 8 GB |
+| Slides | 2,000 |
+| Elements on a slide | 5,000 |
 | A version 2 JSON file | 512 MB |
 
 It also refuses an entry that unpacks to more than its header says, and a font entry that doesn't start like a font.
 
 Entry names never become paths. A reader only takes `media/` and `fonts/` entries named `<16 hex>.<ext>` with a type Hark knows, ignores every other name, and files each one under the hash of the bytes it read. If two entries have the same name, the first one counts.
 
-There is no limit yet on slides, elements per slide or picture pixels. The converter has its own limits for a `.pptx` (see [Pipeline](#pipeline)).
+Slides and elements aren't counted in a version 2 file, and there is no limit yet on picture pixels. The converter has its own limits for a `.pptx` (see [Pipeline](#pipeline)).
 
 ## Part 2: How decks are kept in the app
 

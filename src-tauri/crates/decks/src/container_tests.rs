@@ -384,6 +384,24 @@ fn too_many_entries_are_refused() {
 }
 
 #[test]
+fn more_slides_or_elements_than_the_app_could_draw_are_refused() {
+    let open = |slides: usize, elements: usize| {
+        let slide = serde_json::json!({ "id": "s", "elements": vec![serde_json::json!({}); elements] });
+        let mut all = vec![serde_json::json!({ "id": "s", "elements": [] }); slides - 1];
+        all.push(slide);
+        let mut entries = basics(3);
+        entries.retain(|e| e.0 != "deck.json");
+        let deck = serde_json::json!({ "version": 3, "slides": all }).to_string();
+        entries.push(("deck.json", deck.into_bytes(), false));
+        let root = tempfile::tempdir().unwrap();
+        import_bytes(root.path(), &build_zip(&entries)).map(drop).map_err(|e| e.to_string())
+    };
+    assert_eq!(open(2_000, 5_000), Ok(()));
+    assert!(open(2_001, 0).unwrap_err().contains("too many slides"));
+    assert!(open(3, 5_001).unwrap_err().contains("too much on it"));
+}
+
+#[test]
 fn files_outside_the_app_data_folder_are_never_read() {
     let s = source();
     let outside = tempfile::tempdir().unwrap();

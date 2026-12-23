@@ -958,7 +958,9 @@ fn read_all(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::J
 }
 
 /// Run `command` and collect its output. When it runs longer than `limit`,
-/// kill it, call `on_timeout` and return an error that ends with its note.
+/// kill it, call `on_timeout` and return an error that ends with its note. A
+/// computer that doesn't allow PowerShell can't use PowerPoint, so an import
+/// falls back.
 #[cfg(any(target_os = "windows", test))]
 fn output_within(
     mut command: std::process::Command,
@@ -972,7 +974,10 @@ fn output_within(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| not_run(&e))?;
+        .map_err(|e| {
+            log::warn!("[PPTX] PowerShell didn't run: {e}");
+            UNAVAILABLE.to_string()
+        })?;
     let stdout = read_all(child.stdout.take());
     let stderr = read_all(child.stderr.take());
     let status = wait_within(child, limit, on_timeout)?;

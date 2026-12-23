@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { songActions } from "@/search/songs"
+import { errorText } from "@/lib/error-text"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
 import { cn, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
@@ -30,6 +31,8 @@ import {
 import { RemoveAsk, type Removal } from "./remove-ask"
 import { AddHymnalRows } from "@/components/settings/add-packs"
 import { Loader } from "@/components/ui/loader"
+
+const NOT_IMPORTED = "Couldn't import that hymnal"
 
 /** Turns a file stem like "open-hymnal-project" into "Open Hymnal Project". */
 function stemToTitle(stem: string): string {
@@ -367,12 +370,12 @@ export function ManageHymnalsDialog({
   }, [])
 
   /** Run one change to the hymnals. The dialog's buttons wait while it runs. */
-  const run = async (work: () => Promise<void>) => {
+  const run = async (work: () => Promise<void>, failed: string) => {
     setBusy(true)
     try {
       await work()
     } catch (err) {
-      notify.error(String(err))
+      notify.error(failed, { detail: errorText(err) })
     } finally {
       setBusy(false)
     }
@@ -382,7 +385,7 @@ export function ManageHymnalsDialog({
     setRemoval({
       name,
       body: `Its ${songCount === 1 ? "1 song goes" : `${songCount} songs go`} with it, and you can't undo this. Songs already in the schedule or on screen stay.`,
-      remove: () => void run(() => deleteHymnal(slug, name)),
+      remove: () => void run(() => deleteHymnal(slug, name), `Couldn't delete "${name}"`),
       // The bin leaves with its row, so after a delete focus waits on the dialog.
       back: (gone) => (gone ? loadedFor.current : bin)?.focus(),
     })
@@ -428,7 +431,9 @@ export function ManageHymnalsDialog({
                 renaming={hymnal.slug === renaming}
                 onRenaming={(on) => setRenaming(on ? hymnal.slug : null)}
                 onSwitch={switchHymnal}
-                onRename={(slug, name) => run(() => renameHymnal(slug, name))}
+                onRename={(slug, name) =>
+                  run(() => renameHymnal(slug, name), "Couldn't rename that hymnal")
+                }
                 onDelete={askDelete}
               />
             ))
@@ -447,9 +452,13 @@ export function ManageHymnalsDialog({
             pending={pending}
             busy={busy}
             onPendingChange={setPending}
-            onImportOpenLyrics={(path, name) => run(() => importOpenLyrics(path, name))}
-            onImportJson={(path) => run(() => importHarkHymnal(path))}
-            onImportTxtFolder={(path, name) => run(() => importHarkHymnal(path, name))}
+            onImportOpenLyrics={(path, name) =>
+              run(() => importOpenLyrics(path, name), NOT_IMPORTED)
+            }
+            onImportJson={(path) => run(() => importHarkHymnal(path), NOT_IMPORTED)}
+            onImportTxtFolder={(path, name) =>
+              run(() => importHarkHymnal(path, name), NOT_IMPORTED)
+            }
           />
         </div>
         <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />

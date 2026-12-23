@@ -453,6 +453,15 @@ fn an_export_that_runs_too_long_is_killed_cleaned_up_and_fails() {
     assert!(started.elapsed() < Duration::from_secs(SLOW_SECONDS));
 }
 
+/// A church computer can refuse PowerShell. The import then goes on with
+/// Hark's own converter, as it does without PowerPoint.
+#[test]
+fn a_computer_without_powershell_falls_back_like_one_without_powerpoint() {
+    let missing = std::process::Command::new("hark-has-no-such-program");
+    let err = output_within(missing, Duration::from_secs(30), String::new).unwrap_err();
+    assert_eq!(err, UNAVAILABLE);
+}
+
 #[test]
 fn an_export_that_finishes_returns_its_output_without_cleanup() {
     let mut cleanups = 0;
