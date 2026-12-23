@@ -1,0 +1,164 @@
+/** The strip of the hymn's slides under the stage. */
+import { useBroadcastStore } from "@/stores"
+import { useThemeUi } from "../studio-ui"
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
+import { isChorusSlide, slideDeps } from "@/lib/song-style"
+import { showSlide, onStage } from "../actions"
+import { cn } from "@/lib/utils"
+import { LiveThumb } from "../thumb"
+
+const subscribeStage = (onChange: () => void) => {
+  const a = useBroadcastStore.subscribe(onChange)
+  const b = useThemeUi.subscribe(onChange)
+  return () => {
+    a()
+    b()
+  }
+}
+
+/** A page of the strip each way. */
+function scrollStrip(list: HTMLElement, dir: 1 | -1) {
+  list.scrollBy?.({ left: dir * Math.max(120, list.clientWidth * 0.8), behavior: "smooth" })
+}
+
+/**
+ * Keep the strip's arrows and the picked slide in step with the scroll. The
+ * arrows change through the DOM, so scrolling never renders React.
+ */
+function startStrip(node: HTMLDivElement): () => void {
+  const list = node.querySelector<HTMLElement>("[data-strip-list]")
+  const prev = node.querySelector<HTMLButtonElement>("[data-strip-prev]")
+  const next = node.querySelector<HTMLButtonElement>("[data-strip-next]")
+  if (!list || !prev || !next) return () => {}
+  const update = () => {
+    const max = list.scrollWidth - list.clientWidth
+    const scrolls = max > 1
+    prev.hidden = !scrolls
+    next.hidden = !scrolls
+    prev.disabled = list.scrollLeft <= 1
+    next.disabled = list.scrollLeft >= max - 1
+  }
+  const ro = new ResizeObserver(update)
+  ro.observe(list)
+  list.addEventListener("scroll", update, { passive: true })
+  const unUi = useThemeUi.subscribe((s, p) => {
+    if (s.sample === p.sample && s.samples === p.samples) return
+    const picked = list.querySelectorAll<HTMLElement>("[data-slide]")[s.sample]
+    picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    update()
+  })
+  update()
+  return () => {
+    ro.disconnect()
+    list.removeEventListener("scroll", update)
+    unUi()
+  }
+}
+
+const stripRef = (node: HTMLDivElement | null) => (node ? startStrip(node) : undefined)
+
+const ARROW =
+  "flex size-9 shrink-0 items-center justify-center rounded-full bg-control text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
+
+/**
+ * The hymn's slides, in the order the output shows them, each drawn with the
+ * theme on show. A thumb redraws only when something it shows changed.
+ */
+export function PageStrip() {
+  const samples = useThemeUi((s) => s.samples)
+  const sample = useThemeUi((s) => s.sample)
+  const results = useThemeUi((s) => s.readability)
+  return (
+    <div ref={stripRef} className="flex min-w-0 flex-1 items-center gap-2">
+      <button
+        type="button"
+        data-strip-prev
+        aria-label="Earlier slides"
+        className={ARROW}
+        onClick={(e) => {
+          const list =
+            e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-strip-list]")
+          if (list) scrollStrip(list, -1)
+        }}
+      >
+        <ChevronLeftIcon aria-hidden className="size-4" />
+      </button>
+      <div
+        data-strip-list
+        className="flex min-w-0 flex-1 items-start gap-2 overflow-x-auto py-1 [scrollbar-width:thin]"
+        role="group"
+        aria-label="Slides"
+      >
+        {samples.map((s, i) => {
+          const bad = results[i] && !results[i].ok
+          const chorus = isChorusSlide(s.verse)
+          const on = sample === i
+          return (
+            <button
+              key={s.id}
+              type="button"
+              data-slide
+              aria-pressed={on}
+              aria-label={`Slide ${s.name}${bad ? ", hard to read" : ""}`}
+              onClick={() => showSlide(i)}
+              className="flex shrink-0 flex-col items-center gap-1.5 rounded-tile p-1 outline-none hover:bg-control focus-visible:shadow-focus"
+            >
+              <span
+                className={cn(
+                  "relative overflow-hidden rounded ring-1 ring-hairline",
+                  on && "ring-2 ring-chalk",
+                )}
+              >
+                <LiveThumb
+                  verse={s.verse}
+                  width={STRIP_THUMB}
+                  current={onStage}
+                  subscribe={subscribeStage}
+                  depsOf={slideDeps}
+                />
+                {chorus && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1 left-1 rounded bg-black/80 px-1.5 text-2xs leading-4 font-medium text-white"
+                  >
+                    Chorus
+                  </span>
+                )}
+                {bad && (
+                  <span
+                    aria-hidden
+                    className="absolute top-1 right-1 size-2 rounded-full bg-warning ring-1 ring-ink"
+                  />
+                )}
+              </span>
+              <span
+                className={cn(
+                  "text-xs leading-4 font-medium whitespace-nowrap",
+                  on ? "text-text" : "text-text-2",
+                )}
+              >
+                {s.name}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <button
+        type="button"
+        data-strip-next
+        aria-label="Later slides"
+        className={ARROW}
+        onClick={(e) => {
+          const list =
+            e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-strip-list]")
+          if (list) scrollStrip(list, 1)
+        }}
+      >
+        <ChevronRightIcon aria-hidden className="size-4" />
+      </button>
+    </div>
+  )
+}
+
+/** Width of a strip thumb. 16:9, so 68 high. */
+const STRIP_THUMB = 120
