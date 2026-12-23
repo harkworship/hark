@@ -1356,6 +1356,78 @@ describe("SlidesStudio", () => {
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
     })
+
+    describe("with more slides than fit", () => {
+      const list = () => get("group", /^Slides\./)
+      const arrow = (way: "left" | "right") => {
+        const b = document.querySelector<HTMLElement>(`[aria-label="Scroll slides ${way}"]`)
+        return !!b && !b.hidden
+      }
+      /** jsdom lays nothing out: 132 px slides, 14 apart, in 600 px less 40 for each arrow. */
+      const PAD = 8
+      const room = () => 600 - (arrow("left") ? 40 : 0) - (arrow("right") ? 40 : 0)
+      const edgesOf = (i: number) => ({ left: PAD + i * 146, right: PAD + i * 146 + 132 })
+      const inView = (i: number) =>
+        edgesOf(i).left >= list().scrollLeft && edgesOf(i).right <= list().scrollLeft + room()
+
+      let layout: { mockRestore: () => void }[]
+      beforeEach(() => {
+        const scrolls = vi.spyOn(Element.prototype, "scrollIntoView")
+        layout = [
+          scrolls,
+          vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(room),
+          vi
+            .spyOn(Element.prototype, "scrollWidth", "get")
+            .mockImplementation(() => edgesOf(order().length - 1).right + PAD),
+        ]
+        scrolls.mockImplementation(function (this: Element) {
+          const id = this.closest<HTMLElement>("[data-strip-slide]")?.dataset.stripSlide
+          if (!id) return
+          const { left, right } = edgesOf(order().indexOf(id))
+          const pad = list().classList.contains("scroll-px-2") ? PAD : 0
+          const was = list().scrollLeft
+          if (left - pad < was) list().scrollLeft = left - pad
+          else if (right + pad > was + room()) list().scrollLeft = right + pad - room()
+          if (list().scrollLeft !== was) list().dispatchEvent(new Event("scroll"))
+        })
+      })
+      afterEach(() => layout.forEach((spy) => spy.mockRestore()))
+
+      it("brings an added slide into view and shows the way back", () => {
+        expect(arrow("left") || arrow("right")).toBe(false)
+        act(() => ps().setActiveSlide(order()[2]!))
+        for (let i = 3; i < 8; i++) {
+          click(get("button", "Add slide"))
+          expect(ps().activeSlideId).toBe(order()[i])
+          expect(inView(i)).toBe(true)
+        }
+        expect(arrow("left")).toBe(true)
+        expect(arrow("right")).toBe(false)
+      })
+
+      it("shows the arrow for slides added out of view", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+        expect(arrow("right")).toBe(true)
+      })
+
+      it("shows the whole last slide on End, and the first on Home", async () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        const first = get("button", /^Slide 1,/)
+        act(() => first.focus())
+        key(first, "End")
+        await frames()
+        expect(inView(5)).toBe(true)
+        expect(arrow("right")).toBe(false)
+        key(get("button", /^Slide 6,/), "Home")
+        await frames()
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+      })
+    })
   })
 
   describe("a font picked for a selection across paragraphs", () => {

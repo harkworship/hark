@@ -1,4 +1,5 @@
 /** The strip of the hymn's slides under the stage. */
+import { useLayoutEffect, useRef } from "react"
 import { useBroadcastStore } from "@/stores"
 import { useThemeUi } from "../studio-ui"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
@@ -21,41 +22,30 @@ function scrollStrip(list: HTMLElement, dir: 1 | -1) {
   list.scrollBy?.({ left: dir * Math.max(120, list.clientWidth * 0.8), behavior: "smooth" })
 }
 
-/**
- * Keep the strip's arrows and the picked slide in step with the scroll. The
- * arrows change through the DOM, so scrolling never renders React.
- */
-function startStrip(node: HTMLDivElement): () => void {
-  const list = node.querySelector<HTMLElement>("[data-strip-list]")
-  const prev = node.querySelector<HTMLButtonElement>("[data-strip-prev]")
-  const next = node.querySelector<HTMLButtonElement>("[data-strip-next]")
-  if (!list || !prev || !next) return () => {}
-  const update = () => {
-    const max = list.scrollWidth - list.clientWidth
-    const scrolls = max > 1
-    prev.hidden = !scrolls
-    next.hidden = !scrolls
-    prev.disabled = list.scrollLeft <= 1
-    next.disabled = list.scrollLeft >= max - 1
-  }
+/** Set the strip's arrows through the DOM, so scrolling never renders React. */
+function showArrows(list: HTMLElement) {
+  const prev = list.parentElement?.querySelector<HTMLButtonElement>("[data-strip-prev]")
+  const next = list.parentElement?.querySelector<HTMLButtonElement>("[data-strip-next]")
+  if (!prev || !next) return
+  const max = list.scrollWidth - list.clientWidth
+  const scrolls = max > 1
+  prev.hidden = !scrolls
+  next.hidden = !scrolls
+  prev.disabled = list.scrollLeft <= 1
+  next.disabled = list.scrollLeft >= max - 1
+}
+
+/** Keep the arrows in step with the strip's scroll and width. */
+function watchStrip(list: HTMLElement): () => void {
+  const update = () => showArrows(list)
   const ro = new ResizeObserver(update)
   ro.observe(list)
   list.addEventListener("scroll", update, { passive: true })
-  const unUi = useThemeUi.subscribe((s, p) => {
-    if (s.sample === p.sample && s.samples === p.samples) return
-    const picked = list.querySelectorAll<HTMLElement>("[data-slide]")[s.sample]
-    picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-    update()
-  })
-  update()
   return () => {
     ro.disconnect()
     list.removeEventListener("scroll", update)
-    unUi()
   }
 }
-
-const stripRef = (node: HTMLDivElement | null) => (node ? startStrip(node) : undefined)
 
 const ARROW =
   "flex size-9 shrink-0 items-center justify-center rounded-full bg-control text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:opacity-40"
@@ -68,8 +58,18 @@ export function PageStrip() {
   const samples = useThemeUi((s) => s.samples)
   const sample = useThemeUi((s) => s.sample)
   const results = useThemeUi((s) => s.readability)
+  const listRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => (listRef.current ? watchStrip(listRef.current) : undefined), [])
+  // Once the new tiles are in the page: the picked one shows and the arrows fit them.
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const picked = list.querySelectorAll<HTMLElement>("[data-slide]")[sample]
+    picked?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    showArrows(list)
+  }, [samples, sample])
   return (
-    <div ref={stripRef} className="flex min-w-0 flex-1 items-center gap-2">
+    <div className="flex min-w-0 flex-1 items-center gap-2">
       <button
         type="button"
         data-strip-prev
@@ -84,6 +84,7 @@ export function PageStrip() {
         <ChevronLeftIcon aria-hidden className="size-4" />
       </button>
       <div
+        ref={listRef}
         data-strip-list
         className="flex min-w-0 flex-1 items-start gap-2 overflow-x-auto py-1 [scrollbar-width:thin]"
         role="group"

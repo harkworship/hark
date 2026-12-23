@@ -54,7 +54,7 @@ import {
 } from "./tiles"
 import { BUNDLED_FONTS } from "./fonts"
 import { colourLuminance, contrastRatio } from "@/lib/readability"
-import { HOVER_DELAY_MS, setPhoto } from "./actions"
+import { HOVER_DELAY_MS, setPhoto, showHymn } from "./actions"
 import { pass } from "@/test/clock"
 
 declare global {
@@ -334,6 +334,31 @@ describe("Song theme studio", () => {
     expect(slideButtons()).toHaveLength(3)
     // A refrain is a chorus.
     expect(slideButtons()[1].textContent).toContain("Chorus")
+  })
+
+  it("shows the strip's arrows as soon as a longer hymn is drawn", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    // jsdom lays nothing out: tiles 128 px wide, in 600 px.
+    const layout = [
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600),
+      vi
+        .spyOn(Element.prototype, "scrollWidth", "get")
+        .mockImplementation(() => slideButtons().length * 128),
+    ]
+    try {
+      open()
+      await settle()
+      expect(slideButtons()).toHaveLength(3)
+      const later = document.querySelector<HTMLElement>('[aria-label="Later slides"]')!
+      expect(later.hidden).toBe(true)
+      act(() => showHymn({ ...HYMN, sections: Array(9).fill(HYMN.sections[0]) }))
+      expect(slideButtons()).toHaveLength(9)
+      expect(later.hidden).toBe(false)
+      act(() => showHymn(HYMN))
+      expect(later.hidden).toBe(true)
+    } finally {
+      layout.forEach((spy) => spy.mockRestore())
+    }
   })
 
   it("reads the first hymn of the chosen hymnal when none is open", async () => {
