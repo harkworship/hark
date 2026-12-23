@@ -24,7 +24,7 @@ How to stay inside them:
 - **Keep work off the UI thread.** Search indexing and the NDI ticker already run in workers (`src/lib/*.worker.ts`). Heavy parsing, imports and model work belong in Rust or a worker, never in a React render or a click handler.
 - **Send less over IPC.** Events carry what changed, not the whole state. Don't push frames, big arrays or base64 images per tick when a path or an id would do. Throttle meters and progress to what a person can see.
 - **No continuous animation.** Nothing repaints when nothing changed: no looping CSS animations, shimmer, blur on moving layers or `requestAnimationFrame` loops left running. They peg weak integrated GPUs and steal frames from the projector.
-- **Rust stays lean.** No blocking on the async runtime or the main thread, no cloning big buffers per frame, reuse allocations in hot loops (audio, frames, embeddings). Release builds are what operators run, so measure in release.
+- **Rust stays lean.** No blocking on the async runtime or the main thread (use `spawn_blocking`, or `block_in_place` when the data is borrowed), no cloning big buffers per frame, reuse allocations in hot loops (audio, frames, embeddings). Release builds are what operators run, so measure in release.
 - **Files stay light.** Saved formats like `.harkpres` stay small and quick to open. No pretty-printed base64, no duplicated media, no rendering slides to images to avoid real work.
 - **Clean up after yourself.** Every listener, timer, worker, object URL, audio stream and video element has an owner that stops it. A start without a matching stop leaks for the whole service.
 

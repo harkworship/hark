@@ -8,23 +8,25 @@ use tauri::State;
 use crate::state::lock_or_recover;
 use hark_broadcast::ndi::{NdiAlphaMode, NdiRuntime, NdiSessionInfo, NdiStartRequest};
 
-// Starting NDI loads its library, and all three wait for a frame that is going out. On the
-// main thread that held every window still.
+/// Work with NDI. Starting it loads its library, sending compresses the picture, and each
+/// waits for a frame that is going out. So nothing here runs on the main thread, where it held
+/// every window still, and the worker it does run on passes its other tasks on first.
+fn with_ndi<T>(runtime: &Mutex<NdiRuntime>, work: impl FnOnce(&mut NdiRuntime) -> T) -> T {
+    tokio::task::block_in_place(|| work(&mut lock_or_recover(runtime)))
+}
+
 #[tauri::command(async)]
 pub fn start_ndi(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
     request: NdiStartRequest,
 ) -> Result<NdiSessionInfo, String> {
-    let mut runtime = lock_or_recover(&runtime);
-    runtime
-        .start(output_id, request)
-        .map_err(|e| e.to_string())
+    with_ndi(&runtime, |ndi| ndi.start(output_id, request)).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
 pub fn stop_ndi(output_id: String, runtime: State<'_, Mutex<NdiRuntime>>) {
-    lock_or_recover(&runtime).stop(&output_id);
+    with_ndi(&runtime, |ndi| ndi.stop(&output_id));
 }
 
 #[derive(Serialize)]
@@ -43,8 +45,7 @@ pub fn get_ndi_status(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
 ) -> Option<NdiStatusResponse> {
-    let runtime = lock_or_recover(&runtime);
-    runtime.current_info(&output_id).map(|info| NdiStatusResponse {
+    with_ndi(&runtime, |ndi| ndi.current_info(&output_id)).map(|info| NdiStatusResponse {
         active: true,
         width: info.width,
         height: info.height,
@@ -57,9 +58,7 @@ pub fn get_ndi_status(
 /// a `Uint8Array` from JS, instead of base64 JSON so 1080p frames don't choke
 /// the bridge. `outputId`, `width` and `height` come in request headers.
 ///
-/// Async so Tauri runs it on its worker pool. NDI compresses the frame inside
-/// the send call, and on the main thread that held up the windows and capped
-/// the feed near 22 fps.
+/// On the main thread the send held up the windows and capped the feed near 22 fps.
 #[tauri::command]
 pub async fn push_ndi_frame(
     request: tauri::ipc::Request<'_>,
@@ -84,9 +83,7 @@ pub async fn push_ndi_frame(
         return Err("push_ndi_frame: expected a raw byte frame body".to_string());
     };
 
-    let mut runtime = lock_or_recover(&runtime);
-    runtime
-        .send_frame_rgba(&output_id, width, height, bytes)
+    with_ndi(&runtime, |ndi| ndi.send_frame_rgba(&output_id, width, height, bytes))
         .map_err(|e| e.to_string())
 }
 
@@ -96,8 +93,7 @@ pub async fn repeat_ndi_frame(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
 ) -> Result<(), String> {
-    let mut runtime = lock_or_recover(&runtime);
-    runtime.repeat_frame(&output_id).map_err(|e| e.to_string())
+    with_ndi(&runtime, |ndi| ndi.repeat_frame(&output_id)).map_err(|e| e.to_string())
 }
 
 /// Open NDI's site in the default browser. The URL is fixed here so the
