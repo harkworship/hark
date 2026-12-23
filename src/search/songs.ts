@@ -133,6 +133,15 @@ export function sayOneLanguage(song: Song) {
 /** The newest song asked for. An earlier one that arrives late is dropped. */
 let opening = 0
 
+/** Show `song` in the Songs tab now. A song still on its way won't open over it. */
+export function showSong(song: Song | null) {
+  opening++
+  useSongStore.getState().setSelectedSong(song)
+}
+
+/** Go back to the list of songs. */
+export const closeSong = () => showSong(null)
+
 /**
  * Open a song with its sections for presentation. `setSelectedSong` clears
  * any stale family sibling. We don't wait for the hymn's other language, so
