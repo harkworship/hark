@@ -17,3 +17,10 @@ export function cn(...inputs: ClassValue[]) {
  */
 export const REVEAL_IN_ROW =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+
+/**
+ * Leaves what is inside a box undrawn until the box scrolls near the view, for
+ * long lists. The box needs a size of its own, and it clips anything inside
+ * that sticks out, so keep rings and markers on the box or outside it.
+ */
+export const SKIP_OUT_OF_VIEW = "[content-visibility:auto]"

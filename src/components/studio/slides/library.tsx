@@ -21,7 +21,8 @@ import {
   Volume2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { VideoThumb } from "@/components/ui/video-thumb"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type {
@@ -35,7 +36,6 @@ import { notify } from "@/engine/notify"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { presentationThemes } from "@/lib/summary-theme"
 import { flattenForDisplay } from "@/lib/flatten-slide"
-import { playable } from "@/lib/playable"
 import { reflowSlideElements } from "@/lib/screen-geometry"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -121,7 +121,7 @@ function TemplateTile({
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={preview} className="size-full" />
+        <ScaledSlideView slide={preview} className={cn("size-full", SKIP_OUT_OF_VIEW)} />
       </button>
       <div className="mt-1.5 text-compact text-text-2">{t.name}</div>
       <Tip label="Add as a new slide">
@@ -303,12 +303,7 @@ function MediaGrid({
               className="size-full object-cover"
             />
           ) : (
-            <video
-              src={playable(m.src)}
-              muted
-              preload="metadata"
-              className="size-full object-cover"
-            />
+            <VideoThumb src={m.src} className="size-full object-cover" />
           )}
           {m.kind === "video" && (
             <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-xs text-text">
@@ -371,7 +366,7 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={slide} className="absolute inset-0" />
+        <ScaledSlideView slide={slide} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
       </span>
       <span className="mt-1 block truncate text-compact text-text-2">{theme.name}</span>
     </button>

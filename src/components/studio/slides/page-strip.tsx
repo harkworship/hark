@@ -14,7 +14,7 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide, SlideMaster } from "@/types/presentation"
@@ -38,7 +38,7 @@ export const SlideThumb = memo(function SlideThumb({
   size?: { w: number; h: number }
 }) {
   const flat = useMemo(() => flattenForDisplay(slide, master, size), [slide, master, size])
-  return <ScaledSlideView slide={flat} className="absolute inset-0" />
+  return <ScaledSlideView slide={flat} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
 })
 
 /** The small "Fade" style mark on a slide with its own transition. */
@@ -65,7 +65,13 @@ export function HiddenBadge() {
 }
 
 /** The "…" on a slide, with the shared slide menu. */
-export function SlideMenuButton({ slideId, className }: { slideId: string; className?: string }) {
+export const SlideMenuButton = memo(function SlideMenuButton({
+  slideId,
+  className,
+}: {
+  slideId: string
+  className?: string
+}) {
   const spec = useCallback((): MenuSpec => slideMenu(slideId), [slideId])
   const [open, setOpen] = useState(false)
   return (
@@ -91,7 +97,7 @@ export function SlideMenuButton({ slideId, className }: { slideId: string; class
       }
     />
   )
-}
+})
 
 /** − Fit + with a menu of fixed sizes on the middle label. */
 export function ZoomControl({
@@ -182,7 +188,7 @@ export function CanvasZoom() {
   )
 }
 
-function StripThumb({
+const StripThumb = memo(function StripThumb({
   slide,
   index,
   master,
@@ -253,7 +259,7 @@ function StripThumb({
       </div>
     </div>
   )
-}
+})
 
 /** Thumbnails of every slide, Add slide, Master, Grid view and zoom. */
 export function PageStrip() {

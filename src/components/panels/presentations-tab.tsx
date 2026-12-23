@@ -27,7 +27,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -475,7 +475,7 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
     [first, presentation.master, presentation.size],
   )
   return slide ? (
-    <ScaledSlideView slide={slide} />
+    <ScaledSlideView slide={slide} className={SKIP_OUT_OF_VIEW} />
   ) : (
     <div className="flex h-full items-center justify-center text-xs text-text-3">Empty</div>
   )

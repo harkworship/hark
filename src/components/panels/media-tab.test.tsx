@@ -91,6 +91,32 @@ describe("a media tile that won't show", () => {
   })
 })
 
+describe("a video tile", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("loads its picture once it scrolls into view, and keeps it", async () => {
+    const watchers: ((near: boolean) => void)[] = []
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(seen: (entries: { isIntersecting: boolean }[]) => void) {
+          watchers.push((near) => seen([{ isIntersecting: near }]))
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    await act(async () => root.render(<MediaTab />))
+    const video = host.querySelector("video")!
+    act(() => watchers[0]?.(false))
+    expect(video.getAttribute("src")).toBeNull()
+    act(() => watchers[0]?.(true))
+    expect(video.getAttribute("src")).toBe(clip.src)
+    act(() => watchers[0]?.(false))
+    expect(video.getAttribute("src")).toBe(clip.src)
+  })
+})
+
 describe("a double-click on a media tile", () => {
   const button = (name: string) =>
     [...host.querySelectorAll("button")].find((b) => b.title === name)!

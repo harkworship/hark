@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react"
+import { memo, useMemo, useRef, useState } from "react"
 import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { startDrag } from "@/lib/dragged"
-import { cn } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
@@ -414,19 +414,26 @@ function SongList({
   if (results.length === 0) {
     return browsed ? <NoSongs typed={query.trim()} onClear={onClear} onImport={onImport} /> : null
   }
+  // With all hymnals selected, show which hymnal each result is from.
+  return <SongRows songs={results} showHymnal={selectedHymnal === null} />
+}
+
+/** The rows, up to 2,000 of them, so a typed letter leaves them alone until the search answers. */
+const SongRows = memo(function SongRows({
+  songs,
+  showHymnal,
+}: {
+  songs: SongSummary[]
+  showHymnal: boolean
+}) {
   return (
     <div className="flex flex-col p-2">
-      {results.map((song) => (
-        // With all hymnals selected, show which hymnal each result is from.
-        <SongRow
-          key={`${song.hymnalSlug}:${song.id}`}
-          song={song}
-          showHymnal={selectedHymnal === null}
-        />
+      {songs.map((song) => (
+        <SongRow key={`${song.hymnalSlug}:${song.id}`} song={song} showHymnal={showHymnal} />
       ))}
     </div>
   )
-}
+})
 
 function NoSongs({
   typed,
@@ -468,7 +475,14 @@ function SongRow({ song, showHymnal }: { song: SongSummary; showHymnal: boolean 
       draggable
       onDragStart={(e) => startDrag(e, { kind: "song", hymnal: song.hymnalSlug, id: song.id })}
       onClick={() => void openSong(song.hymnalSlug, song.id)}
-      className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
+      className={cn(
+        "flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover",
+        SKIP_OUT_OF_VIEW,
+        // How tall the words of a row not drawn yet are, so the scroll bar is right.
+        showHymnal
+          ? "[contain-intrinsic-height:auto_36px]"
+          : "[contain-intrinsic-height:auto_20px]",
+      )}
     >
       <span className="w-8 shrink-0 text-right text-sm font-semibold text-action tabular-nums">
         {song.number ?? "-"}
