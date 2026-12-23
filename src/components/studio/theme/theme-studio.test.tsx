@@ -263,7 +263,7 @@ function typeInto(el: HTMLInputElement, value: string) {
 }
 
 /** Put a 4:3 video behind the words. jsdom can't decode it, so its size is set by hand. */
-function useVideo(): HTMLVideoElement {
+function useVideo(w = 1440, h = 1080): HTMLVideoElement {
   act(() =>
     bs().updateDraft({
       background: {
@@ -274,7 +274,7 @@ function useVideo(): HTMLVideoElement {
     }),
   )
   const video = document.querySelector<HTMLVideoElement>("[data-theme-video]")!
-  Object.defineProperties(video, { videoWidth: { value: 1440 }, videoHeight: { value: 1080 } })
+  Object.defineProperties(video, { videoWidth: { value: w }, videoHeight: { value: h } })
   return video
 }
 
@@ -1661,6 +1661,21 @@ describe("Theme Studio", () => {
 
       key(mover, "Escape")
       expect(all("application", "Move the photo")).toHaveLength(0)
+    })
+
+    it("follows the pointer on a 4:3 screen, where a wide photo moves sideways", () => {
+      useVideo(1920, 1080)
+      act(() => themeUi.set({ previewShape: { width: 1440, height: 1080 }, zoom: 0.5 }))
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the photo")
+      pointer(mover, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 124, clientY: 124 })
+      pointer(window, "pointerup", { clientX: 124, clientY: 124 })
+      // 24 px on the half-size stage is 48 of the 480 the photo has past the frame.
+      expect(d().background.focus?.x).toBeCloseTo(0.4)
+      expect(d().background.focus?.y).toBe(0.5)
     })
 
     it("puts the photo back when Esc cancels a drag", () => {
