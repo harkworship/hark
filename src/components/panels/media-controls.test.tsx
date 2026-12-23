@@ -284,6 +284,8 @@ describe("media controls scrubber", () => {
       expect(host.querySelector<HTMLElement>('[title="Drag to set the start"]')!.style.left).toBe(
         `${(25 / 120) * 100}%`,
       )
+      expect(start.getAttribute("aria-valuetext")).toBe("0:25")
+      expect(start.getAttribute("aria-valuenow")).toBe("25")
       expect(onPatch).not.toHaveBeenCalled()
       key(start, "keyup", "ArrowRight")
       expect(onPatch).toHaveBeenCalledTimes(1)

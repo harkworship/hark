@@ -404,6 +404,7 @@ interface HeldHandle {
  * it, so a drag never moves focus here and Space after one still takes.
  */
 function TrimSlider({
+  ref,
   label,
   time,
   min,
@@ -411,6 +412,7 @@ function TrimSlider({
   onKeyDown,
   onRelease,
 }: {
+  ref: React.Ref<HTMLDivElement>
   label: string
   time: number
   min: number
@@ -421,6 +423,7 @@ function TrimSlider({
 }) {
   return (
     <div
+      ref={ref}
       role="slider"
       tabIndex={0}
       aria-label={label}
@@ -438,9 +441,9 @@ function TrimSlider({
 
 /**
  * Trim editor for a video. A hidden video loads metadata for the duration, so
- * it works before the clip goes live. Two handles set the in and out
- * points, by dragging or with the arrows, and "Set In/Out" take them from the live playhead. Clearing the trim
- * removes both points and plays the full clip.
+ * it works before the clip goes live. Two handles set the in and out points,
+ * by dragging or with the arrows, and Set In and Set Out take them from the
+ * live playhead. Clearing the trim removes both points and plays the full clip.
  */
 function TrimControls({
   media,
@@ -456,6 +459,8 @@ function TrimControls({
   const rangeRef = useRef<HTMLDivElement>(null)
   const inHandleRef = useRef<HTMLDivElement>(null)
   const outHandleRef = useRef<HTMLDivElement>(null)
+  const inSliderRef = useRef<HTMLDivElement>(null)
+  const outSliderRef = useRef<HTMLDivElement>(null)
   const timesRef = useRef<HTMLSpanElement>(null)
   // The handle being dragged and where it has been dragged to. Lives outside
   // React state so a drag moves the elements without rendering.
@@ -473,7 +478,10 @@ function TrimControls({
   const baseOut = media.outPoint ?? duration
   const hasTrim = media.inPoint != null || media.outPoint != null
 
-  /** Put the handles, the range and the times at these points. */
+  /**
+   * Put the handles, the range and the times at these points, and what a
+   * screen reader says of the handles.
+   */
   const paint = (inT: number, outT: number) => {
     const inF = clamp01(inT / duration)
     const outF = clamp01(outT / duration)
@@ -484,6 +492,14 @@ function TrimControls({
     if (inHandleRef.current) inHandleRef.current.style.left = `${inF * 100}%`
     if (outHandleRef.current) outHandleRef.current.style.left = `${outF * 100}%`
     if (timesRef.current) timesRef.current.textContent = `${fmtTime(inT)} – ${fmtTime(outT)}`
+    const spoken = [
+      [inSliderRef.current, inT],
+      [outSliderRef.current, outT],
+    ] as const
+    for (const [slider, t] of spoken) {
+      slider?.setAttribute("aria-valuenow", `${Math.round(t)}`)
+      slider?.setAttribute("aria-valuetext", fmtTime(t))
+    }
   }
 
   /** Take a held handle to a time, as far as the clip and the other handle allow. */
@@ -595,6 +611,7 @@ function TrimControls({
             style={{ left: `${inFrac * 100}%` }}
           >
             <TrimSlider
+              ref={inSliderRef}
               label="Trim start"
               time={baseIn}
               min={0}
@@ -614,6 +631,7 @@ function TrimControls({
             style={{ left: `${outFrac * 100}%` }}
           >
             <TrimSlider
+              ref={outSliderRef}
               label="Trim end"
               time={baseOut}
               min={baseIn}
