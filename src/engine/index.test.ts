@@ -24,7 +24,7 @@ vi.mock("./tauri", () => ({
 vi.mock("./deck-render", () => ({ refreshRenderedDeck: () => {} }))
 vi.mock("./heard-shown", () => ({ startHeardShown: () => () => {} }))
 vi.mock("./unhandled", () => ({ startUnhandledWatch: () => () => {} }))
-vi.mock("./notify", () => ({ notify: {} }))
+vi.mock("./notify", () => ({ notify: { error: vi.fn(), clear: vi.fn() } }))
 
 const detectionOff = vi.fn()
 

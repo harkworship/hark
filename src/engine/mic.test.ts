@@ -703,6 +703,28 @@ describe("mic watch", () => {
     })
   })
 
+  it("says once when Mic boost didn't reach the mic, and takes it back when it does", async () => {
+    vi.mocked(notify.error).mockClear()
+    vi.mocked(notify.clear).mockClear()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    cleanups.push(startMicWatch())
+    await tick()
+    failing.set("set_mic_gain", "no answer")
+    useSettingsStore.setState({ gain: 1.4 })
+    useSettingsStore.setState({ gain: 1.7 })
+    await tick()
+    // Only for the boost the slider shows now.
+    expect(vi.mocked(notify.error).mock.calls).toEqual([
+      ["Mic boost didn't take effect", expect.objectContaining({ id: "mic-boost" })],
+    ])
+
+    failing.clear()
+    useSettingsStore.setState({ gain: 1.8 })
+    await tick()
+    expect(notify.clear).toHaveBeenLastCalledWith("mic-boost")
+    vi.mocked(console.error).mockRestore()
+  })
+
   it("says when the mic check can't open the mic, and tries again", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {

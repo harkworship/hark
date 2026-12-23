@@ -88,6 +88,38 @@ describe("output visibility", () => {
     expect(useOutputStore.getState().shownAs.live).toEqual({ chosen: true, unconfirmed: false })
   })
 
+  it("asks again when the backend couldn't say whether a screen is open", async () => {
+    vi.useFakeTimers()
+    const stop = startOutputEvents()
+    refusals.get("live_output_is_open")!("busy")
+    await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    replies.get("live_output_is_open")!(true)
+    await vi.advanceTimersByTimeAsync(0)
+    replies.get("live_output_shown_on")!(null)
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+    vi.useRealTimers()
+
+    expect(useOutputStore.getState().outputOpen).toBe(true)
+  })
+
+  it("gives up asking after a while, and logs it once", async () => {
+    vi.useFakeTimers()
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    const stop = startOutputEvents()
+    for (let n = 0; n < 40; n++) {
+      refusals.get("live_output_is_open")!("busy")
+      await vi.advanceTimersByTimeAsync(PENDING_WAIT_MS)
+    }
+    const asks = asked.filter((a) => a.cmd === "live_output_is_open").length
+    stop()
+    vi.useRealTimers()
+
+    expect(asks).toBe(20)
+    expect(logged).toHaveBeenCalledTimes(1)
+    logged.mockRestore()
+  })
+
   it("keeps apart where a show sent the window and where it was read back", async () => {
     const stop = startOutputEvents()
     replies.get("live_output_is_open")!(true)
@@ -469,7 +501,7 @@ describe("pressing Show again while a show is out", () => {
 })
 
 describe("a screen window that can't keep up", () => {
-  const trouble = (screen: "live" | "stage", what: "content" | "ndi" | "media") =>
+  const trouble = (screen: "live" | "stage", what: "content" | "ndi" | "media" | "hide") =>
     handlers.get("screen-trouble")!({ payload: { screen, what } })
   const said = () => island.get().errors.map((e) => e.title)
   let stop: () => void
@@ -509,6 +541,15 @@ describe("a screen window that can't keep up", () => {
     expect(island.get().errors.map((e) => e.detail)).toContain(
       "Its file may have moved, or it can't be played. Show something else, or add the file again.",
     )
+  })
+
+  it("says a screen stayed up after Esc, until it hides", () => {
+    trouble("live", "hide")
+    trouble("live", "hide")
+    expect(said()).toEqual(["The room screen didn't hide"])
+    expect(island.get().errors[0].detail).toBe("Press Esc there again, or hide it under Screens.")
+    handlers.get("screen-hidden")!({ payload: "live" })
+    expect(said()).toEqual([])
   })
 
   it("speaks up about NDI only for a feed that is in use", () => {

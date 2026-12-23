@@ -304,7 +304,8 @@ const PENDING_ASKS = 20
  * was last shown. After this window reloads, that is how the screen watch
  * knows which display to watch, and whether the window was read back there.
  * A read-back still running is asked about again until it ends, so the
- * watch hears how it ended.
+ * watch hears how it ended. An ask that fails is made again too, or a screen
+ * that is up could be taken for hidden.
  */
 function refresh() {
   for (const screen of ["live", "stage"] as const) ask(screen, changes[screen], PENDING_ASKS)
@@ -326,7 +327,11 @@ function ask(screen: Screen, asked: number, left: number) {
         setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
       }
     })
-    .catch(() => {})
+    .catch((e: unknown) => {
+      if (asked !== changes[screen]) return
+      if (left > 1) setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
+      else console.error(`[outputs] could not ask whether ${screen} is open`, e)
+    })
 }
 
 /**
@@ -387,6 +392,13 @@ function sayTrouble({ screen, what }: ScreenTrouble) {
     })
     return
   }
+  if (what === "hide") {
+    notify.error(`The ${live ? "room" : "stage"} screen didn't hide`, {
+      id: `hide-${screen}`,
+      detail: "Press Esc there again, or hide it under Screens.",
+    })
+    return
+  }
   if (!inUse(useNdiFeeds.getState()[live ? "audience" : "stage"])) return
   notify.error(`${live ? "" : "Stage "}NDI may not be getting the picture`, {
     id: `ndi-picture-${screen}`,
@@ -399,6 +411,7 @@ export function startOutputEvents(): () => void {
   const off = on<Screen>(HIDDEN, (screen) => {
     hides[screen]++
     setOpen(screen, false)
+    notify.clear(`hide-${screen}`)
   })
   const offTrouble = on<ScreenTrouble>(SCREEN_TROUBLE, sayTrouble)
   refresh()
