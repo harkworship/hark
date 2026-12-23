@@ -1304,6 +1304,56 @@ fn a_lost_picture_the_slides_share_is_reported_once() {
     }
 }
 
+#[test]
+fn a_drawing_hark_can_only_partly_draw_is_reported_once() {
+    use crate::emf::tests::{emf, ints, rec};
+    // Record 120 is a kind Hark doesn't draw.
+    let part = emf(&[rec(120, &[0; 8]), rec(43, &ints(&[0, 0, 5, 5]))]);
+    let whole = emf(&[rec(43, &ints(&[0, 0, 5, 5]))]);
+    let own = |file: &str| {
+        let fill = picture_fill(r#"r:embed="rId2""#);
+        let background = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let shape = TITLE.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
+        let body = format!("{}{shape}", pic_xml(8, "rId2", 0));
+        let xml = slide(&body, "").replace("<p:cSld>", &background);
+        let target = format!("../media/{file}.emf");
+        let deck = deck_with(
+            &[(xml, vec![("rId2", "image", target.as_str())])],
+            &[("ppt/media/part.emf", part.clone()), ("ppt/media/whole.emf", whole.clone())],
+            "",
+        );
+        run(&deck).unwrap()
+    };
+    assert_eq!(codes(&own("whole"), 0), [""; 0]);
+    let deck = own("part");
+    // The background, the picture and the shape's fill.
+    assert_eq!(codes(&deck, 0), ["picture-partial"; 3]);
+    let of: Vec<_> = deck["report"]["slides"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "picture-partial")
+        .map(|i| i["elementId"].clone())
+        .collect();
+    let elements = &deck["slides"][0]["elements"];
+    assert_eq!(of, [Value::Null, elements[0]["id"].clone(), elements[1]["id"].clone()]);
+
+    // One on the layout is said once for all its slides.
+    let master = ("rId1", "slideMaster", "../slideMasters/slideMaster1.xml");
+    let files = [
+        ("ppt/slideLayouts/slideLayout1.xml", layout_with(&pic_xml(8, "rId2", 0)).into_bytes()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            rels(&[master, ("rId2", "image", "../media/part.emf")]),
+        ),
+        ("ppt/media/part.emf", part),
+    ];
+    let slides = [(slide(BODY, ""), vec![]), (slide(BODY, ""), vec![])];
+    let deck = run(&deck_with(&slides, &files, "")).unwrap();
+    assert_eq!(codes(&deck, 0), ["picture-partial"]);
+    assert_eq!(codes(&deck, 1), [""; 0]);
+}
+
 /// A master whose lists are marked with a picture.
 fn master_with_picture_bullets() -> String {
     master_with("").replace(

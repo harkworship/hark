@@ -3,18 +3,18 @@ use base64::Engine;
 use super::bitmap::{decode_dib, packed_bits_offset};
 use super::*;
 
-fn rec(ty: u32, body: &[u8]) -> Vec<u8> {
+pub(crate) fn rec(ty: u32, body: &[u8]) -> Vec<u8> {
     let mut v = ty.to_le_bytes().to_vec();
     v.extend(((body.len() + 8) as u32).to_le_bytes());
     v.extend_from_slice(body);
     v
 }
 
-fn ints(vals: &[i32]) -> Vec<u8> {
+pub(crate) fn ints(vals: &[i32]) -> Vec<u8> {
     vals.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn emf(records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn emf(records: &[Vec<u8>]) -> Vec<u8> {
     let mut h = ints(&[0, 0, 199, 99, 0, 0, 5000, 2500]);
     h.extend(0x464d_4520u32.to_le_bytes());
     h.extend(ints(&[0x10000, 0, 1, 0, 0]));

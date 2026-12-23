@@ -162,4 +162,4 @@ fn flip_back(r: &mut Renderer, org: (f64, f64), ext: (f64, f64)) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
