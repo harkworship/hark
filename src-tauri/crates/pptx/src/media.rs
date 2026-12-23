@@ -126,7 +126,8 @@ pub(crate) fn hex16(d: &[u8]) -> String {
 pub(crate) fn write_hashed(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<String> {
     let name = format!("{}.{ext}", hash16(bytes));
     let target = dir.join(&name);
-    if target.exists() {
+    // One cut short, by a full disk or a power cut, is written again.
+    if std::fs::metadata(&target).is_ok_and(|m| m.len() == bytes.len() as u64) {
         return Ok(name);
     }
     std::fs::create_dir_all(dir)?;

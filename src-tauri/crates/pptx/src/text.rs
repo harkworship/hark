@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::color::{color_child, Rgba};
 use crate::ctx::{n1, num, put, Obj, UsedFont, Walker};
+use crate::pkg::{Picture, Rels};
 use crate::style::{Bu, Lvl, Spc, StyleEnv};
 use crate::xml::XmlNode;
 
@@ -17,8 +18,9 @@ pub(crate) enum PhKind {
 
 pub(crate) struct BodySpec<'a> {
     pub kind: PhKind,
-    /// `a:lstStyle` nodes from the master placeholder down to the slide shape.
-    pub lists: Vec<&'a XmlNode>,
+    /// `a:lstStyle` nodes of the master's placeholder, then the layout's, each with the
+    /// relationships of its part.
+    pub lists: Vec<(&'a XmlNode, &'a Rels)>,
     /// `a:bodyPr` nodes from the master placeholder down to the slide shape.
     pub body_prs: Vec<&'a XmlNode>,
     /// Defaults from the shape style or table style, below any list style.
@@ -87,12 +89,12 @@ fn hyperlink(w: &Walker, rpr: &XmlNode) -> Option<Value> {
     let h = rpr.child("a:hlinkClick")?;
     let id = h.attr("r:id").filter(|s| !s.is_empty());
     if h.attr("action").is_some_and(|a| a.contains("hlinksldjump")) {
-        let target = w.rels.path(id?)?;
+        let target = w.rels().path(id?)?;
         let idx = w.deck.slide_paths.iter().position(|p| p == target)?;
         return Some(json!({ "slide": idx }));
     }
     let id = id?;
-    let url = w.rels.external_target(id)?;
+    let url = w.rels().external_target(id)?;
     if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
         Some(json!({ "url": url }))
     } else {
@@ -107,7 +109,7 @@ fn read_paragraph(w: &Walker, env: &StyleEnv, chain: &[Lvl; 9], p: &XmlNode) -> 
         .map_or(0, |v| (v.max(0.0) as usize).min(8));
     let mut lvl = chain[level].clone();
     if let Some(n) = ppr {
-        lvl.over(&env.ppr(n));
+        lvl.over(&env.ppr(n, w.rels()));
     }
     let mut runs = Vec::new();
     // Breaks and tabs with no style of their own, which take the text around them.
@@ -217,8 +219,8 @@ fn body_attr<'a>(spec: &BodySpec<'a>, name: &str) -> Option<&'a str> {
 /// the master placeholder down to the box.
 fn style_chain(w: &Walker, env: &StyleEnv, spec: &BodySpec) -> [Lvl; 9] {
     let mut chain: [Lvl; 9] = Default::default();
-    if let Some(d) = &w.deck.default_text {
-        env.apply_list(&mut chain, d);
+    if let Some((d, rels)) = w.deck.default_text {
+        env.apply_list(&mut chain, d, rels);
     }
     let style_name = match spec.kind {
         PhKind::Title => Some("p:titleStyle"),
@@ -226,19 +228,19 @@ fn style_chain(w: &Walker, env: &StyleEnv, spec: &BodySpec) -> [Lvl; 9] {
         PhKind::Other => Some("p:otherStyle"),
         PhKind::None => None,
     };
-    if let (Some(name), Some(tx)) = (style_name, w.inherit.tx_styles) {
-        if let Some(s) = tx.child(name) {
-            env.apply_list(&mut chain, s);
+    if let (Some(name), Some(master)) = (style_name, w.inherit.master) {
+        if let Some(s) = master.xml.path(&["p:txStyles", name]) {
+            env.apply_list(&mut chain, s, &master.rels);
         }
     }
     for lvl in &mut chain {
         lvl.over(&spec.base);
     }
-    for l in &spec.lists {
-        env.apply_list(&mut chain, l);
+    for (l, rels) in &spec.lists {
+        env.apply_list(&mut chain, l, rels);
     }
     if let Some(l) = spec.tx_body.and_then(|tx| tx.child("a:lstStyle")) {
-        env.apply_list(&mut chain, l);
+        env.apply_list(&mut chain, l, w.rels());
     }
     chain
 }
@@ -441,7 +443,7 @@ fn put_layout(po: &mut Obj, scale: &Scale, p: &ParaR, of_box: &BoxLook) {
     }
 }
 
-/// The bullet, number or picture in front of a paragraph.
+/// The bullet, number or picture in front of a paragraph. None when its picture is lost.
 fn put_bullet(w: &Walker, po: &mut Obj, lvl: &Lvl) {
     let mut b = Obj::new();
     let list = match &lvl.bu {
@@ -462,8 +464,8 @@ fn put_bullet(w: &Walker, po: &mut Obj, lvl: &Lvl) {
             }
             "number"
         }
-        Some(Bu::Blip(id)) => {
-            let Some(path) = w.rels.path(id) else {
+        Some(Bu::Blip(picture)) => {
+            let Some(path) = w.held(picture) else {
                 return;
             };
             put(&mut b, "image", w.deck.media.image(path, None, 64.0, 64.0));
@@ -591,6 +593,7 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
 
     let mut texts: Vec<String> = Vec::with_capacity(paras.len());
     let mut out_paras: Vec<Value> = Vec::with_capacity(paras.len());
+    let mut lost: Vec<&Picture> = Vec::new();
     for p in &paras {
         let mut po = Obj::new();
         put(&mut po, "runs", runs_json(w, &scale, p, &of_box.look));
@@ -598,9 +601,22 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
         let text: String = p.runs.iter().map(|r| r.text.as_str()).collect();
         if !text.trim().is_empty() {
             put_bullet(w, &mut po, &p.lvl);
+            if let Some(Bu::Blip(picture)) = &p.lvl.bu {
+                if w.held(picture).is_none() && !lost.contains(&picture) {
+                    lost.push(picture);
+                }
+            }
         }
         texts.push(text);
         out_paras.push(Value::Object(po));
+    }
+
+    // One line for the whole list, not one for each point.
+    for picture in lost {
+        w.lost_picture(
+            picture,
+            "The picture used as a bullet is missing from the deck, so it was left out.",
+        );
     }
 
     let mut body = Obj::new();
@@ -631,7 +647,7 @@ pub(crate) mod tests {
     use crate::color::tests::cx;
     use crate::ctx::DeckCx;
     use crate::media::MediaTable;
-    use crate::pkg::{Package, Rels};
+    use crate::pkg::Package;
     use crate::table::TableStyles;
     use crate::xml::parse_xml;
 
@@ -668,12 +684,13 @@ pub(crate) mod tests {
             .iter()
             .map(|s| parse_xml(s.as_bytes()).unwrap())
             .collect();
+        let rels = Rels::default();
         with_walker(|w| {
             build_body(
                 w,
                 &BodySpec {
                     kind: PhKind::Body,
-                    lists: lists.iter().collect(),
+                    lists: lists.iter().map(|l| (l, &rels)).collect(),
                     body_prs: bps.iter().collect(),
                     base: Lvl::default(),
                     tx_body: Some(&tx),

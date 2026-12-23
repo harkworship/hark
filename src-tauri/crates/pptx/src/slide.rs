@@ -38,9 +38,9 @@ pub(crate) struct SlideOut {
 /// A part of the file and what it links to. Empty when the file doesn't have it.
 #[derive(Default)]
 pub(crate) struct Part {
-    path: String,
-    xml: XmlNode,
-    rels: Rels,
+    pub path: String,
+    pub xml: XmlNode,
+    pub rels: Rels,
 }
 
 impl Part {
@@ -53,7 +53,7 @@ impl Part {
         })
     }
 
-    fn shapes(&self) -> Option<&XmlNode> {
+    pub(crate) fn shapes(&self) -> Option<&XmlNode> {
         self.xml.path(&["p:cSld", "p:spTree"])
     }
 
@@ -251,9 +251,9 @@ pub(crate) fn convert_slide(
 
     let mut w = Walker::new(deck, &color, &slide.rels, index as u64 + 1, index + 1);
     w.inherit = Inherit {
-        layout: Some(&layout.xml),
-        master: Some(&master.xml),
-        tx_styles: master.xml.child("p:txStyles"),
+        layout: Some(layout),
+        master: Some(master),
+        theme: Some(theme),
     };
     // The slide takes the first id, before anything on it.
     let slide_id = w.ids.next();

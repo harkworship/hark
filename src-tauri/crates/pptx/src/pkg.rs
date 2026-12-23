@@ -203,17 +203,31 @@ pub(crate) fn rels_path_for(part: &str) -> String {
     }
 }
 
+/// What one part of the file links to, by the ids used inside that part. The same id means
+/// something else in the next part, so an id is only ever looked up in the part it's written in.
 #[derive(Default)]
 pub(crate) struct Rels {
     by_id: HashMap<String, (String, String)>,
     external: HashSet<String>,
-    dir: String,
+    /// The part these belong to.
+    part: String,
+}
+
+/// A picture as one part of the file names it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Picture {
+    /// Where it is in the package. `None` when the part doesn't say.
+    pub path: Option<String>,
+    /// The part that names it, and the id it uses.
+    pub part: String,
+    pub id: String,
 }
 
 impl Rels {
     pub(crate) fn load(pkg: &Package, part: &str) -> Rels {
+        let dir = split_path(part).0;
         let mut rels = Rels {
-            dir: split_path(part).0.to_string(),
+            part: part.to_string(),
             ..Rels::default()
         };
         let Some(root) = pkg.read_xml(&rels_path_for(part)) else {
@@ -228,7 +242,7 @@ impl Rels {
                 rels.external.insert(id.to_string());
                 rels.by_id.insert(id.to_string(), (ty, target.to_string()));
             } else {
-                let path = pkg.entry_for(resolve_rel(&rels.dir, target));
+                let path = pkg.entry_for(resolve_rel(dir, target));
                 rels.by_id.insert(id.to_string(), (ty, path));
             }
         }
@@ -241,6 +255,19 @@ impl Rels {
             return None;
         }
         self.by_id.get(id).map(|(_, p)| p.as_str())
+    }
+
+    pub(crate) fn part(&self) -> &str {
+        &self.part
+    }
+
+    /// The picture this part calls `id`.
+    pub(crate) fn picture(&self, id: &str) -> Picture {
+        Picture {
+            path: self.path(id).map(str::to_string),
+            part: self.part.clone(),
+            id: id.to_string(),
+        }
     }
 
     /// First internal target whose type ends with `suffix`.
