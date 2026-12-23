@@ -11,7 +11,8 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { fieldClass, Input } from "@/components/ui/input"
+import { RenameField } from "@/components/ui/rename-field"
 import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -26,6 +27,7 @@ import {
   renameHymnal,
   switchHymnal,
 } from "./hymnal-actions"
+import { RemoveAsk, type Removal } from "./remove-ask"
 import { AddHymnalRows } from "@/components/settings/add-packs"
 import { Loader } from "@/components/ui/loader"
 
@@ -43,60 +45,31 @@ function pathStem(filePath: string): string {
   return base.replace(/\.[^.]*$/, "")
 }
 
-function RenameField({
+/** The field for a hymnal's new name, with buttons for what Enter and Esc do in it. */
+function HymnalName({
   name,
-  onCommit,
-  onCancel,
+  onRename,
+  onDone,
 }: {
   name: string
-  onCommit: (name: string) => void
-  onCancel: () => void
+  onRename: (name: string) => void
+  onDone: () => void
 }) {
-  const [value, setValue] = useState(name)
-  const cancelledRef = useRef(false)
-
-  const commit = useCallback(
-    (val: string) => {
-      if (cancelledRef.current) return
-      const trimmed = val.trim()
-      if (trimmed && trimmed !== name) onCommit(trimmed)
-      else onCancel()
-    },
-    [name, onCommit, onCancel],
-  )
-
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Input
-        autoFocus
-        aria-label="Hymnal name"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation()
-          if (e.key === "Enter") {
-            cancelledRef.current = false
-            commit(value)
-          } else if (e.key === "Escape") {
-            cancelledRef.current = true
-            onCancel()
-          }
-        }}
-        onFocus={(e) => {
-          cancelledRef.current = false
-          e.currentTarget.select()
-        }}
-        className="h-6 min-w-0 flex-1 text-xs"
+      <RenameField
+        name={name}
+        onRename={onRename}
+        onDone={onDone}
+        className={cn(fieldClass, "h-6 flex-1 text-xs")}
       />
       <Button
         variant="ghost"
         size="icon-xs"
         title="Confirm rename"
         className={TALL_HIT}
-        onClick={() => {
-          cancelledRef.current = false
-          commit(value)
-        }}
+        // Leaving the field is what saves.
+        onClick={(e) => e.currentTarget.focus()}
       >
         <CheckIcon className="size-3" />
       </Button>
@@ -105,10 +78,9 @@ function RenameField({
         size="icon-xs"
         title="Cancel"
         className={TALL_HIT}
-        onClick={() => {
-          cancelledRef.current = true
-          onCancel()
-        }}
+        // The press must not take focus from the field, or that would save.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onDone}
       >
         <XIcon className="size-3" />
       </Button>
@@ -189,39 +161,19 @@ function HymnalRow({
   onRenaming: (on: boolean) => void
   onSwitch: (slug: string, on: boolean) => void
   onRename: (slug: string, name: string) => Promise<void>
-  onDelete: (slug: string, name: string) => void
+  /** Ask before deleting it. `bin` is the button pressed. */
+  onDelete: (hymnal: HymnalInfo, bin: HTMLElement) => void
 }) {
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // The delete confirmation resets after 3 seconds.
-  const startConfirmTimer = useCallback(() => {
-    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
-    confirmTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000)
-  }, [])
-
-  // Drop the pending reset when the row goes.
-  const dropTimer = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return
-    return () => {
-      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
-    }
-  }, [])
-
   return (
     <div
-      ref={dropTimer}
       data-hymnal={hymnal.slug}
       className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2"
     >
       {renaming ? (
-        <RenameField
+        <HymnalName
           name={hymnal.name}
-          onCommit={(name) => {
-            onRenaming(false)
-            void onRename(hymnal.slug, name)
-          }}
-          onCancel={() => onRenaming(false)}
+          onRename={(name) => void onRename(hymnal.slug, name)}
+          onDone={() => onRenaming(false)}
         />
       ) : (
         <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>
@@ -251,43 +203,21 @@ function HymnalRow({
               title="Rename"
               className={TALL_HIT}
               disabled={busy}
-              onClick={() => {
-                setConfirmDelete(false)
-                onRenaming(true)
-              }}
+              onClick={() => onRenaming(true)}
             >
               <PencilIcon className="size-3" />
             </Button>
 
-            {confirmDelete ? (
-              <Button
-                variant="destructive"
-                size="xs"
-                className={cn(TALL_HIT, "h-6 gap-1 text-2xs")}
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDelete(false)
-                  onDelete(hymnal.slug, hymnal.name)
-                }}
-              >
-                <Trash2Icon className="size-3" />
-                Confirm
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                title="Delete hymnal"
-                className={TALL_HIT}
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDelete(true)
-                  startConfirmTimer()
-                }}
-              >
-                <Trash2Icon className="size-3" />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              title="Delete hymnal"
+              className={TALL_HIT}
+              disabled={busy}
+              onClick={(e) => onDelete(hymnal, e.currentTarget)}
+            >
+              <Trash2Icon className="size-3" />
+            </Button>
           </div>
         )
       )}
@@ -425,6 +355,7 @@ export function ManageHymnalsDialog({
   const [pending, setPending] = useState<PendingImport>(null)
   /** The slug of the hymnal being renamed. */
   const [renaming, setRenaming] = useState<string | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
 
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
@@ -446,6 +377,15 @@ export function ManageHymnalsDialog({
       setBusy(false)
     }
   }
+
+  const askDelete = ({ slug, name, songCount }: HymnalInfo, bin: HTMLElement) =>
+    setRemoval({
+      name,
+      body: `Its ${songCount === 1 ? "1 song goes" : `${songCount} songs go`} with it, and you can't undo this. Songs already in the schedule or on screen stay.`,
+      remove: () => void run(() => deleteHymnal(slug, name)),
+      // The bin leaves with its row, so after a delete focus waits on the dialog.
+      back: (gone) => (gone ? loadedFor.current : bin)?.focus(),
+    })
 
   return (
     <Dialog
@@ -489,7 +429,7 @@ export function ManageHymnalsDialog({
                 onRenaming={(on) => setRenaming(on ? hymnal.slug : null)}
                 onSwitch={switchHymnal}
                 onRename={(slug, name) => run(() => renameHymnal(slug, name))}
-                onDelete={(slug, name) => void run(() => deleteHymnal(slug, name))}
+                onDelete={askDelete}
               />
             ))
           )}
@@ -512,6 +452,7 @@ export function ManageHymnalsDialog({
             onImportTxtFolder={(path, name) => run(() => importHarkHymnal(path, name))}
           />
         </div>
+        <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
       </DialogContent>
     </Dialog>
   )

@@ -1,16 +1,13 @@
 /** One picture or video in the library, as a tile or as a row. */
-import { memo, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
+import { memo } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ROOM_OFF_WHY, RoomOffTag } from "@/components/ui/monitor"
 import { CardName } from "@/components/ui/rename-field"
 import { VideoThumb } from "@/components/ui/video-thumb"
-import { pressesRow } from "@/engine/key-focus"
-import { unlessOnControl } from "@/lib/double-click"
-import { startDrag } from "@/lib/dragged"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
-import { ROW_HELP } from "./row-list"
+import { rowButtonProps, rowProps } from "./library-rows"
 
 /** Why a tile shows no picture: the file is gone, or it is there and won't play. */
 export type Broken = "missing" | "unplayable"
@@ -42,21 +39,16 @@ interface ItemProps {
   tabStop: boolean
 }
 
-/** What a tile and a row have in common: how the item is dragged, clicked and reached. */
-const itemProps = ({ media, acts, isLive, roomOff, tabStop }: ItemProps) => ({
-  "data-row": media.id,
+const mediaProps = ({ media, acts, isLive, roomOff, tabStop }: ItemProps) => ({
+  ...rowProps({
+    id: media.id,
+    name: media.name,
+    tabStop,
+    drag: { kind: "media", media },
+    cue: () => acts.cue(media),
+    show: () => acts.show(media),
+  }),
   "data-live": (isLive && !roomOff) || undefined,
-  role: "group",
-  "aria-label": media.name,
-  "aria-description": ROW_HELP,
-  tabIndex: tabStop ? 0 : -1,
-  draggable: true,
-  onDragStart: (e: DragEvent) => startDrag(e, { kind: "media", media }),
-  onClick: () => acts.cue(media),
-  onDoubleClick: unlessOnControl(() => acts.show(media)),
-  onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
-    if (pressesRow(e)) acts.cue(media)
-  },
 })
 
 /** Image or muted video thumbnail. Videos get a film badge. */
@@ -156,13 +148,8 @@ function ActionButtons({
   noName?: boolean
   className?: string
 }) {
-  const on = (act: (media: MediaItem, row: HTMLElement) => void) => ({
-    tabIndex: tabStop ? undefined : -1,
-    onClick: (e: MouseEvent<HTMLElement>) => {
-      e.stopPropagation()
-      act(media, e.currentTarget.closest<HTMLElement>("[data-row]")!)
-    },
-  })
+  const on = (act: (media: MediaItem, row: HTMLElement) => void) =>
+    rowButtonProps(tabStop, (row) => act(media, row))
   return (
     <>
       <Button
@@ -206,7 +193,7 @@ export const MediaTile = memo(function MediaTile({
   const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
   return (
     <div
-      {...itemProps(props)}
+      {...mediaProps(props)}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors outline-none focus-visible:shadow-focus",
         !isLive
@@ -262,7 +249,7 @@ export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { 
   const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
   return (
     <div
-      {...itemProps(props)}
+      {...mediaProps(props)}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         !isLive

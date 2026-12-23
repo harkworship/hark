@@ -235,9 +235,10 @@ describe("the media library from the keyboard", () => {
     act(() => void tile(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
   /** Lay the tiles out in rows of `columns`, which jsdom doesn't. */
   const columns = (columns: number) =>
-    ["a", "b", "c", "d", "e"].forEach((id, i) =>
-      Object.defineProperty(tile(id), "offsetTop", { value: Math.floor(i / columns) * 90 }),
-    )
+    ["a", "b", "c", "d", "e"].forEach((id, i) => {
+      Object.defineProperty(tile(id), "offsetTop", { value: Math.floor(i / columns) * 90 })
+      Object.defineProperty(tile(id), "offsetLeft", { value: (i % columns) * 160 })
+    })
 
   beforeEach(async () => {
     mountEnv()

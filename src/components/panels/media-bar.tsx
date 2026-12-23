@@ -2,9 +2,9 @@
 import { useMemo, type RefObject } from "react"
 import { ImagePlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import type { MediaItem } from "@/types"
-import { VIEWS, type MediaFilter, type MediaSort, type useMediaLook } from "./media-look"
+import { SORTS, VIEWS, type MediaFilter, type MediaSort, type useMediaLook } from "./media-look"
 
 const FILTERS: { value: MediaFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -48,6 +48,7 @@ export function MediaBar({
             aria-pressed={filter === f.value}
             onClick={() => onFilter(f.value)}
             className={cn(
+              TALL_HIT,
               "rounded-md border px-2 py-1 text-2xs font-medium transition-colors",
               filter === f.value
                 ? "border-sel-edge bg-sel text-sel-text"
@@ -68,16 +69,22 @@ export function MediaBar({
       </div>
 
       <div className="flex items-center gap-2">
-        <select
-          value={sort}
-          onChange={(e) => setSort(e.target.value as MediaSort)}
-          title="Sort"
-          className="h-7 rounded-md border border-control-line bg-control px-1.5 text-2xs text-text hover:border-field-edge"
-        >
-          <option value="newest">Newest</option>
-          <option value="name">Name</option>
-          <option value="type">Type</option>
-        </select>
+        {/* The list is taller than the box drawn around it, so it can be
+            pressed over 36 px like the buttons beside it. */}
+        <span className="flex h-7 items-center rounded-md border border-control-line bg-control hover:border-field-edge has-focus-visible:shadow-focus">
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as MediaSort)}
+            title="Sort"
+            className="h-9 shrink-0 rounded-md bg-transparent px-1.5 text-2xs text-text outline-none *:bg-control focus-visible:shadow-none"
+          >
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </span>
         <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">
           {VIEWS.map(({ value, label, Icon }) => (
             <button
@@ -86,6 +93,7 @@ export function MediaBar({
               aria-pressed={view === value}
               onClick={() => setView(value)}
               className={cn(
+                TALL_HIT,
                 "flex size-6 items-center justify-center rounded transition-colors",
                 view === value ? "bg-sel text-sel-text" : "text-text-3 hover:text-text",
               )}
@@ -94,7 +102,12 @@ export function MediaBar({
             </button>
           ))}
         </div>
-        <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs" onClick={onImport}>
+        <Button
+          variant="outline"
+          size="sm"
+          className={cn(TALL_HIT, "h-7 gap-1.5 text-xs")}
+          onClick={onImport}
+        >
           <ImagePlusIcon className="size-3.5" />
           Import
         </Button>

@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+const found = vi.hoisted(() => ({ rows: [] as unknown[] }))
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     if (cmd === "list_hymnals")
@@ -16,7 +18,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           songCount: 2,
         },
       ])
-    if (cmd === "list_songs" || cmd === "search_songs") return Promise.resolve([])
+    if (cmd === "search_songs") return Promise.resolve(found.rows)
+    if (cmd === "list_songs") return Promise.resolve([])
     return Promise.resolve(null)
   },
 }))
@@ -26,6 +29,8 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
+import { type } from "@/components/panels/builder/test-helpers"
+import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startSongs } from "@/engine/songs"
 import { songActions } from "@/search/songs"
@@ -269,6 +274,61 @@ describe("songs tab", () => {
     await act(async () => toggle("EN").click())
     expect(stanza().textContent).toContain("line a")
     expect(stanza().className).not.toContain("border-live")
+  })
+
+  it("leaves the open song and shows what it found when the operator types", async () => {
+    vi.useFakeTimers()
+    found.rows = [
+      { id: 8, number: 8, title: "Found Hymn", collection: "SDA Hymnal", hymnalSlug: "sda" },
+    ]
+    try {
+      await act(async () => root.render(<SongsTab />))
+      const field = document.querySelector("input")!
+      field.focus()
+      type(field, "found")
+      expect(useSongStore.getState().selectedSong).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      expect(document.body.textContent).toContain("Found Hymn")
+      expect(document.activeElement).toBe(field)
+    } finally {
+      found.rows = []
+      vi.useRealTimers()
+    }
+  })
+
+  it("adds the open song again in another language, says so and leaves Preview alone", async () => {
+    island.reset()
+    await act(async () => root.render(<SongsTab />))
+    const add = (label: string) =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === label)!
+    await act(async () => add("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({
+      title: "Added to the schedule",
+      detail: "Test Hymn",
+    })
+
+    await act(async () => scheduleActions.cueSong({ ...SONG, id: 8, title: "Another" }, 1))
+    const preview = useBroadcastStore.getState().preview
+    await act(async () => useSongStore.getState().setDisplayMode("both"))
+    await act(async () => add("Add again").click())
+    const { items, cuedItem } = useScheduleStore.getState()
+    // An item in one language names no mode.
+    expect(items.map((i) => i.kind === "song" && i.displayMode)).toEqual([undefined, "both"])
+    expect(cuedItem).toMatchObject({ songId: 8 })
+    expect(useBroadcastStore.getState().preview).toBe(preview)
+  })
+
+  it("adds one copy on a double click", async () => {
+    await act(async () => root.render(<SongsTab />))
+    const add = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "Add to schedule",
+    )!
+    for (const detail of [1, 2])
+      await act(async () =>
+        add.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail })),
+      )
+    expect(useScheduleStore.getState().items).toHaveLength(1)
   })
 
   it("names the Back button and says which language is on", async () => {
