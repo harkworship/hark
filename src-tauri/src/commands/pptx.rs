@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use hark_decks::disk_reason;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use self::powerpoint::{export_slides, open_document};
 use super::upload::{in_place, Upload};
@@ -60,7 +60,7 @@ pub struct RenderedDeck {
     slide_count: usize,
 }
 
-fn pptx_root(app: &AppHandle) -> Result<PathBuf, String> {
+fn pptx_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_local_data_dir()
@@ -257,7 +257,7 @@ fn with_deck_lock<T>(id: &str, work: impl FnOnce() -> T) -> T {
 /// Import and render a `.pptx` from a path. Copies it into a new deck folder,
 /// then exports its slides.
 #[tauri::command]
-pub async fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, String> {
+pub async fn render_pptx<R: Runtime>(app: AppHandle<R>, path: String) -> Result<RenderedDeck, String> {
     let root = pptx_root(&app)?;
     blocking(move || {
         import_into(
@@ -298,7 +298,10 @@ where
 /// Import and render a `.pptx` dropped from the OS.
 #[tauri::command(async)]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
-pub fn render_pptx_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<RenderedDeck, String> {
+pub fn render_pptx_bytes<R: Runtime>(
+    app: AppHandle<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<RenderedDeck, String> {
     let file = Upload::of(&request)?;
     let root = pptx_root(&app)?;
     in_place("The import stopped unexpectedly. Try again.", || {
@@ -348,8 +351,8 @@ where
 /// Null keeps every finished render, for when the frontend does not know what
 /// the saved files name.
 #[tauri::command]
-pub async fn rerender_pptx(
-    app: AppHandle,
+pub async fn rerender_pptx<R: Runtime>(
+    app: AppHandle<R>,
     id: String,
     keep: Option<Vec<String>>,
 ) -> Result<RenderedDeck, String> {
@@ -360,7 +363,7 @@ pub async fn rerender_pptx(
 /// Open a deck's kept `source.pptx` in PowerPoint for editing, then watch the
 /// file so the deck refreshes as soon as PowerPoint saves.
 #[tauri::command]
-pub async fn open_in_powerpoint(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn open_in_powerpoint<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
     let source = deck_dir(&pptx_root(&app)?, &id)?.join("source.pptx");
     blocking(move || {
         if !source.exists() {
@@ -385,7 +388,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 /// stops changing, PowerPoint has finished saving, so emit `pptx-changed` and
 /// the frontend re-renders. The thread exits once the file is gone, which
 /// means the deck was deleted.
-fn spawn_watcher(app: AppHandle, id: String, source: PathBuf) {
+fn spawn_watcher<R: Runtime>(app: AppHandle<R>, id: String, source: PathBuf) {
     let watching = WATCHING.get_or_init(|| Mutex::new(HashSet::new()));
     if !watching.lock().unwrap().insert(id.clone()) {
         return; // already watching this deck
@@ -440,8 +443,8 @@ static BOOT_CLEANUP: AtomicBool = AtomicBool::new(false);
 /// It removes folders, so it runs off the main thread like the other
 /// commands that delete.
 #[tauri::command]
-pub async fn cleanup_pptx(
-    app: AppHandle,
+pub async fn cleanup_pptx<R: Runtime>(
+    app: AppHandle<R>,
     keep_ids: Option<Vec<String>>,
     keep_renders: Option<HashMap<String, Vec<String>>>,
 ) -> Result<bool, String> {
@@ -576,7 +579,7 @@ fn delete_in(root: &Path, id: &str) -> Result<(), String> {
 
 /// Delete a deck's folder, with its source and rendered frames.
 #[tauri::command]
-pub async fn delete_pptx(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn delete_pptx<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
     let root = pptx_root(&app)?;
     blocking(move || delete_in(&root, &id)).await
 }

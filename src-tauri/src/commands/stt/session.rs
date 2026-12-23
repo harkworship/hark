@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use hark_stt::TranscriptEvent;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::state::{ActiveTranslation, AppState};
 
@@ -154,8 +154,8 @@ pub(super) fn provider_status(
 }
 
 /// Emit an event tagged with the session it came from.
-pub(super) fn emit_tagged<S: serde::Serialize + Clone>(
-    app: &AppHandle,
+pub(super) fn emit_tagged<S: serde::Serialize + Clone, R: Runtime>(
+    app: &AppHandle<R>,
     event: &str,
     session: u64,
     data: S,
@@ -178,8 +178,8 @@ pub(super) fn obeys_commands(test: Option<bool>, practice: Option<bool>) -> bool
 /// Emit a detection result, tagged with its session, only while that session
 /// is still running. Each session has its own flag, so a lookup that finishes
 /// after a stop stays quiet even when a new session has already started.
-pub(super) fn emit_if_live<S: serde::Serialize + Clone>(
-    app: &AppHandle,
+pub(super) fn emit_if_live<S: serde::Serialize + Clone, R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     event: &str,
     data: S,
@@ -204,9 +204,9 @@ impl ToldOnce {
     }
 
     /// `what` broke with `e`: tell the operator with `event`, unless this session has.
-    pub(super) fn failed(
+    pub(super) fn failed<R: Runtime>(
         &self,
-        app: &AppHandle,
+        app: &AppHandle<R>,
         live: &Live,
         event: &str,
         what: &str,
@@ -222,8 +222,8 @@ impl ToldOnce {
 }
 
 /// The Bible couldn't be read for something the speaker asked for.
-pub(super) fn bible_read_failed(
-    app: &AppHandle,
+pub(super) fn bible_read_failed<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     what: &str,
     e: &dyn std::fmt::Display,

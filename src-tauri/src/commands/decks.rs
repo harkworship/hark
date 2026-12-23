@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use hark_decks as decks;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 const SWEEP_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const LEGACY_LIBRARY: &str = "presentations-library.json";
 
 /// The app's local data folder. Decks live in `decks/` and their pictures in `deck-media/`.
-pub fn root(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
 }
 
@@ -33,7 +33,7 @@ where
 
 /// The app's local data folder, which holds `deck-media/`.
 #[tauri::command]
-pub fn media_root(app: AppHandle) -> Result<String, String> {
+pub fn media_root<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
     Ok(root(&app)?.to_string_lossy().into_owned())
 }
 
@@ -51,7 +51,7 @@ pub struct DecksOpened {
 /// Load the decks. The first time, the old single-file library is moved into
 /// deck folders first. The old file is renamed only once every deck is written.
 #[tauri::command]
-pub async fn decks_open(app: AppHandle) -> Result<DecksOpened, String> {
+pub async fn decks_open<R: Runtime>(app: AppHandle<R>) -> Result<DecksOpened, String> {
     let root = root(&app)?;
     let legacy = tauri_plugin_store::resolve_store_path(&app, LEGACY_LIBRARY).map_err(|e| e.to_string())?;
     blocking(move || {
@@ -102,8 +102,8 @@ pub struct DecksWritten {
 /// Write the decks that changed, remove the ones that were deleted and keep
 /// the library in `order`. Resolves once all of it is on disk.
 #[tauri::command]
-pub async fn decks_write(
-    app: AppHandle,
+pub async fn decks_write<R: Runtime>(
+    app: AppHandle<R>,
     saves: Vec<DeckSave>,
     deletes: Vec<String>,
     order: Vec<String>,
@@ -127,7 +127,10 @@ pub async fn decks_write(
 /// Store each data URL as a picture file. The answer at each place is the ref,
 /// or null for a URL Hark can't store, which the caller leaves as it is.
 #[tauri::command]
-pub async fn media_from_data_urls(app: AppHandle, urls: Vec<String>) -> Result<Vec<Option<String>>, String> {
+pub async fn media_from_data_urls<R: Runtime>(
+    app: AppHandle<R>,
+    urls: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
     let root = root(&app)?;
     blocking(move || {
         Ok(urls
@@ -146,7 +149,10 @@ pub async fn media_from_data_urls(app: AppHandle, urls: Vec<String>) -> Result<V
 /// use. The answer at each place is the ref, or null for a file Hark couldn't
 /// store.
 #[tauri::command]
-pub async fn media_from_library(app: AppHandle, names: Vec<String>) -> Result<Vec<Option<String>>, String> {
+pub async fn media_from_library<R: Runtime>(
+    app: AppHandle<R>,
+    names: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
     let root = root(&app)?;
     let library = root.join("media");
     blocking(move || {
@@ -164,7 +170,7 @@ pub async fn media_from_library(app: AppHandle, names: Vec<String>) -> Result<Ve
 
 /// Remove deck pictures nothing names and nothing recent made. Returns how many went.
 #[tauri::command]
-pub async fn media_sweep(app: AppHandle) -> Result<usize, String> {
+pub async fn media_sweep<R: Runtime>(app: AppHandle<R>) -> Result<usize, String> {
     let root = root(&app)?;
     let extra = roaming(&app, &root);
     let shown = super::live_output::shown_text(&app);
@@ -174,7 +180,7 @@ pub async fn media_sweep(app: AppHandle) -> Result<usize, String> {
 /// Which of these files, removed from the media library, nothing saved or on
 /// screen names, so they can be deleted.
 #[tauri::command]
-pub async fn unused_media(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn unused_media<R: Runtime>(app: AppHandle<R>, paths: Vec<String>) -> Result<Vec<String>, String> {
     let root = root(&app)?;
     let extra = roaming(&app, &root);
     let shown = super::live_output::shown_text(&app);
@@ -182,6 +188,6 @@ pub async fn unused_media(app: AppHandle, paths: Vec<String>) -> Result<Vec<Stri
 }
 
 /// The store plugin keeps schedules and themes in the roaming folder on Windows.
-fn roaming(app: &AppHandle, root: &Path) -> Vec<PathBuf> {
+fn roaming<R: Runtime>(app: &AppHandle<R>, root: &Path) -> Vec<PathBuf> {
     app.path().app_data_dir().into_iter().filter(|d| d != root).collect()
 }

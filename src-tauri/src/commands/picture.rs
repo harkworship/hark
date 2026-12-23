@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hark_api::{Hub, PictureUpdate};
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tokio::sync::watch;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 
@@ -101,7 +101,7 @@ impl Stage for Hub {
 }
 
 /// The capturer for this system's webview.
-pub fn screen_capturer(app: AppHandle) -> Arc<dyn Capturer> {
+pub fn screen_capturer<R: Runtime>(app: AppHandle<R>) -> Arc<dyn Capturer> {
     Arc::new(platform::Screen::new(app))
 }
 

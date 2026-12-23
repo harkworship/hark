@@ -15,7 +15,7 @@ use hark_notes::{
     base_url, AccountReply, CloudClient, CloudError, Status, SummaryReply, SummaryRequest,
     TokenStore,
 };
-use tauri::State;
+use tauri::{Runtime, State};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -185,8 +185,8 @@ fn plain_file_name(name: &str) -> bool {
 /// goes to `alt` instead, unless `overwrite` says this sermon owns the file.
 /// Returns the path it wrote.
 #[tauri::command]
-pub async fn summary_write_file(
-    window: tauri::Window,
+pub async fn summary_write_file<R: Runtime>(
+    window: tauri::Window<R>,
     folder: String,
     name: String,
     alt: String,

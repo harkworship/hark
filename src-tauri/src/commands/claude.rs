@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use hark_claude::{DesignError, DesignEvent, DesignRequest};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tokio::task::AbortHandle;
 
 use super::upload::{in_place, Upload};
@@ -55,7 +55,7 @@ const NOTES_FOLDER: &str = "notes-drop";
 /// last few are kept, so Try again on an earlier job still reads its own file
 /// and nothing piles up.
 #[tauri::command(async)]
-pub fn stash_notes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub fn stash_notes<R: Runtime>(app: AppHandle<R>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let file = Upload::of(&request)?;
     let file_name = std::path::Path::new(&file.name)
         .file_name()
@@ -119,8 +119,8 @@ fn prune_drops(dir: &std::path::Path, keep: usize) {
 /// Ask for a design plan. Returns the plan's JSON text. Progress and token
 /// use go to `on_event`, and a failure is `{ kind, retryAfter? }`.
 #[tauri::command]
-pub async fn claude_design(
-    app: AppHandle,
+pub async fn claude_design<R: Runtime>(
+    app: AppHandle<R>,
     jobs: State<'_, DesignJobs>,
     job_id: String,
     request: DesignRequest,

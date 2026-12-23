@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use hark_stt::TranscriptEvent;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::direct::emit_direct;
 use super::hymns::emit_songs;
@@ -69,7 +69,7 @@ pub(super) fn ask_release(
 
 /// Whether the detector or the song spotter holds something for this session. With nothing
 /// held, a tick costs two locks and an Option check each.
-pub(super) fn anything_held(app: &AppHandle, live: &Live) -> bool {
+pub(super) fn anything_held<R: Runtime>(app: &AppHandle<R>, live: &Live) -> bool {
     use crate::commands::song_detection::SessionSpotter;
     use hark_detection::DirectDetector;
 
@@ -94,7 +94,7 @@ fn let_go<T>(active: &AtomicBool, held: impl FnOnce() -> Vec<T>) -> Vec<T> {
 /// Let go of an item held for a speaker who trailed off, once the hold window has passed with
 /// no new fragment. It runs on the detect worker, after every fragment queued before it, and
 /// goes out through the same emit path a fragment uses.
-pub(super) fn release_held(app: &AppHandle, live: &Live) {
+pub(super) fn release_held<R: Runtime>(app: &AppHandle<R>, live: &Live) {
     use crate::commands::song_detection::SessionSpotter;
     use hark_detection::DirectDetector;
 

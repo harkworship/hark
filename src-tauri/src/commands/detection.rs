@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use hark_bible::BibleDb;
 use hark_detection::{MergedDetection, SemanticDetector};
@@ -215,8 +215,8 @@ impl MeaningSearch {
 /// Bible the caller will file the results under. The active one is used when it
 /// is missing.
 #[tauri::command]
-pub async fn semantic_search(
-    app: AppHandle,
+pub async fn semantic_search<R: Runtime>(
+    app: AppHandle<R>,
     worker: State<'_, MeaningSearch>,
     query: String,
     limit: Option<usize>,

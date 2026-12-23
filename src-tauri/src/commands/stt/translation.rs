@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use hark_bible::BibleError;
 use hark_stt::TranscriptEvent;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::session::{bible_read_failed, emit_if_live, emit_tagged, Live};
 use crate::events::EVENT_BIBLE_MISSING;
@@ -115,8 +115,8 @@ fn apply_translation_switch(
 /// still add to words that aren't `finished`, and `said` keeps one command from switching twice.
 /// The command only counts for the session that heard it (see [`switch_translation`]), and its
 /// event carries that session.
-pub(super) fn check_translation_command(
-    app: &AppHandle,
+pub(super) fn check_translation_command<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     said: &mut Asked,
     transcript: &str,

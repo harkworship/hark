@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::meaning::truncate_safe;
 use super::session::{emit_if_live, Live};
@@ -15,7 +15,7 @@ use crate::state::{lock_or_recover, AppState};
 /// Each lock is let go before the next is taken, and `AppState` is held only to
 /// take the DB out of it. The cooldown belongs to one session: a lookup from a
 /// session that has stopped and been replaced returns without touching it.
-pub(super) fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
+pub(super) fn run_song_detection<R: Runtime>(app: &AppHandle<R>, live: &Live, transcript: &str) {
     use crate::commands::song_detection::SessionSpotter;
 
     let t0 = std::time::Instant::now();
@@ -45,8 +45,8 @@ pub(super) fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str)
 /// Every installed song title and first line, for the spotter to hear one said with no cue. `None` while the
 /// DB isn't open, so the next fragment asks again. A failed read gives none and tells the
 /// operator, and the spotter hears cued titles only, as before.
-fn installed_titles(
-    app: &AppHandle,
+fn installed_titles<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
 ) -> Option<Arc<hark_detection::songs::TitleIndex>> {
     let app_managed: State<'_, Mutex<AppState>> = app.state();
@@ -78,8 +78,8 @@ fn installed_titles(
 
 /// Resolve spotted queries and emit them. Fragments and the hold-release tick
 /// both come through here.
-pub(super) fn emit_songs(
-    app: &AppHandle,
+pub(super) fn emit_songs<R: Runtime>(
+    app: &AppHandle<R>,
     live: &Live,
     queries: &[hark_detection::SongQuery],
     named: Option<&hark_detection::HymnalName>,
@@ -171,7 +171,12 @@ pub(super) fn emit_songs(
 /// Whether a sentence is only an installed song title or first line that no verse says word for
 /// word. "Amazing grace." then opens the song card alone, not a loose quote card above it, while
 /// "Great is thy faithfulness." is still searched. A failed phrase read searches as before.
-pub(super) fn names_song_only(app: &AppHandle, live: &Live, sentence: &str, said: &str) -> bool {
+pub(super) fn names_song_only<R: Runtime>(
+    app: &AppHandle<R>,
+    live: &Live,
+    sentence: &str,
+    said: &str,
+) -> bool {
     use crate::commands::song_detection::SessionSpotter;
 
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();

@@ -134,7 +134,7 @@ pub fn run() {
 
 /// Everything the windows can ask Rust to do.
 #[expect(clippy::too_many_lines, reason = "a list, one command a line")]
-fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+fn commands_for_the_windows<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     route_on_arrival(tauri::generate_handler![
         commands::saved_data::check_saved_file,
         commands::saved_data::keep_saved_copy,

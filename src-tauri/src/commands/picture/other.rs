@@ -1,18 +1,18 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 
 use super::{CaptureError, CaptureFuture, Capturer};
 
-pub struct Screen {
-    _app: AppHandle,
+pub struct Screen<R: Runtime> {
+    _app: AppHandle<R>,
 }
 
-impl Screen {
-    pub fn new(app: AppHandle) -> Self {
+impl<R: Runtime> Screen<R> {
+    pub fn new(app: AppHandle<R>) -> Self {
         Self { _app: app }
     }
 }
 
-impl Capturer for Screen {
+impl<R: Runtime> Capturer for Screen<R> {
     fn capture(&self) -> CaptureFuture<'_> {
         Box::pin(async { Err(CaptureError::Unsupported) })
     }

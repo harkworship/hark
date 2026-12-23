@@ -6,18 +6,18 @@
 
 use std::path::{Path, PathBuf};
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 /// The Booth canvas, `--mono-canvas` under `[data-mode="booth"]` in index.css.
 const BOOTH_CANVAS: tauri::window::Color = tauri::window::Color(0x2a, 0x2a, 0x2a, 0xff);
 
-fn mode_file(app: &AppHandle) -> Option<PathBuf> {
+fn mode_file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_local_data_dir().ok().map(|dir| dir.join("window-mode"))
 }
 
 /// Keep the page's mode for the next start. Writes only when it changed.
 #[tauri::command]
-pub fn remember_window_mode(app: AppHandle, booth: bool) -> Result<(), String> {
+pub fn remember_window_mode<R: Runtime>(app: AppHandle<R>, booth: bool) -> Result<(), String> {
     let path = mode_file(&app).ok_or("No data folder for the window mode")?;
     write_mode(&path, booth).map_err(|e| format!("Could not save the window mode: {e}"))
 }
@@ -38,7 +38,7 @@ fn is_booth(path: &Path) -> bool {
 }
 
 /// Run from setup, before the event loop paints the main window for the first time.
-pub fn paint_main_window(app: &AppHandle) {
+pub fn paint_main_window<R: Runtime>(app: &AppHandle<R>) {
     if !mode_file(app).is_some_and(|p| is_booth(&p)) {
         return;
     }

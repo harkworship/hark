@@ -10,7 +10,7 @@ use hark_detection::semantic::profile::{find_model_file, EmbeddingProfile, Index
 use hark_detection::{
     Acceleration, DetectionError, FlatVectorIndex, OnnxEmbedder, SemanticDetector,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::commands::saved_data::read_saved_value;
 use crate::state::{lock_or_recover, AppState};
@@ -35,7 +35,7 @@ struct Verses {
 /// a blank window for as long as the model took (seconds on `DirectML` or an old
 /// CPU). Until it lands, detection uses the direct matcher and meaning search
 /// reports it can't run.
-pub fn load(app: &AppHandle) {
+pub fn load<R: Runtime>(app: &AppHandle<R>) {
     let acceleration = saved_acceleration(app);
     let Some(files) = find_files(app) else {
         log::info!("Embedding model not found in models/embedding (needs the ONNX file, tokenizer.json and hark-embedding.json). Semantic search disabled. Run 'bun run download:model' to download.");
@@ -58,7 +58,7 @@ pub fn load(app: &AppHandle) {
 /// would open an unreadable file as an empty store, keep it registered, and write
 /// it over the file at exit. The frontend's `check_saved_file` then reports the
 /// file and keeps a copy.
-fn saved_acceleration(app: &AppHandle) -> Acceleration {
+fn saved_acceleration<R: Runtime>(app: &AppHandle<R>) -> Acceleration {
     let choice = read_saved_value(app, "settings.json", "aiAcceleration")
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_else(|| "auto".to_string());
@@ -74,7 +74,7 @@ fn saved_acceleration(app: &AppHandle) -> Acceleration {
 
 /// `models/embedding` holds the ONNX file (4-bit first, see `MODEL_FILES`),
 /// `tokenizer.json` and `hark-embedding.json`.
-fn find_files(app: &AppHandle) -> Option<Files> {
+fn find_files<R: Runtime>(app: &AppHandle<R>) -> Option<Files> {
     let installed = app.path().resource_dir().ok();
     let find = |name: &str| find_resource(installed.as_deref(), name);
 
@@ -100,7 +100,7 @@ fn find_resource(installed: Option<&Path>, name: &str) -> Option<PathBuf> {
 /// Load the model and the verse vectors, then swap them in for the detector
 /// that finds nothing. It is locked only for the swap, so detection keeps
 /// running while the files load.
-fn load_files(app: &AppHandle, files: Files, acceleration: Acceleration) {
+fn load_files<R: Runtime>(app: &AppHandle<R>, files: Files, acceleration: Acceleration) {
     log::info!("Embedding model file: {}", files.model.display());
     let embedder = match files.profile.and_then(|profile| {
         OnnxEmbedder::load_with_acceleration(&files.model, &files.tokenizer, profile, acceleration)

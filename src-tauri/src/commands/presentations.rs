@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use tauri::{AppHandle, Runtime};
 
 use super::upload::{in_place, Upload};
 
@@ -125,7 +126,7 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
 }
 
 /// Convert the file in `bytes`, then tell the windows if any fonts arrived.
-fn import(app: &tauri::AppHandle, name: &str, bytes: &[u8]) -> Result<String, String> {
+fn import<R: Runtime>(app: &AppHandle<R>, name: &str, bytes: &[u8]) -> Result<String, String> {
     use tauri::Emitter;
     let root = super::decks::root(app)?;
     let system = super::harkpres::system_faces();
@@ -156,7 +157,7 @@ fn read_deck(path: &Path, most: u64) -> Result<Vec<u8>, String> {
 
 /// Import the `.pptx` at `path` as an editable deck.
 #[tauri::command]
-pub async fn import_pptx(app: tauri::AppHandle, path: String) -> Result<String, String> {
+pub async fn import_pptx<R: Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
     super::decks::blocking(move || {
         let bytes = read_deck(Path::new(&path), hark_pptx::MAX_COMPRESSED)?;
         import(&app, &file_name(&path), &bytes)
@@ -167,7 +168,10 @@ pub async fn import_pptx(app: tauri::AppHandle, path: String) -> Result<String, 
 /// Import a dropped `.pptx` as an editable deck.
 #[tauri::command(async)]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
-pub fn import_pptx_bytes(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub fn import_pptx_bytes<R: Runtime>(
+    app: AppHandle<R>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
     let file = Upload::of(&request)?;
     in_place("The import stopped unexpectedly. Try again.", || import(&app, &file.name, file.bytes))
 }

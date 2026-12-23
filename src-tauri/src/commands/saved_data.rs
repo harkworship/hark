@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_store::StoreExt;
 
 /// Check that a saved data file parses before tauri-plugin-store opens it.
@@ -15,12 +15,12 @@ use tauri_plugin_store::StoreExt;
 /// and the error tells the frontend not to open the store, so nothing saves
 /// over it. A missing or empty file is fine: the store starts empty as normal.
 #[tauri::command(async)]
-pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
+pub fn check_saved_file<R: Runtime>(app: AppHandle<R>, name: String) -> Result<(), String> {
     check_file(&store_path(&app, &name)?, now_ms())
 }
 
 /// Where a store file lives. Only plain names from the app's own stores, never a path.
-fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+fn store_path<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("Not a saved data file name: {name}"));
     }
@@ -32,7 +32,7 @@ fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 /// `<file>.corrupt`, as for a file that does not parse. A missing file needs
 /// no copy.
 #[tauri::command(async)]
-pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
+pub fn keep_saved_copy<R: Runtime>(app: AppHandle<R>, name: String) -> Result<(), String> {
     copy_file(&store_path(&app, &name)?, now_ms())
 }
 
@@ -85,8 +85,8 @@ pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String)
 /// again. `order` must be a whole number: a fraction can be read back one step
 /// high, which looks like a higher save.
 #[tauri::command]
-pub fn set_saved_value(
-    app: AppHandle,
+pub fn set_saved_value<R: Runtime>(
+    app: AppHandle<R>,
     order_state: State<'_, SaveOrder>,
     name: String,
     key: String,
@@ -119,7 +119,7 @@ fn copy_file(path: &Path, now: u128) -> Result<(), String> {
 /// Read one key from a saved data file without the store plugin, for code
 /// that runs before the frontend has checked the file. A missing or
 /// unreadable file gives `None` and is left as it is.
-pub fn read_saved_value(app: &AppHandle, name: &str, key: &str) -> Option<serde_json::Value> {
+pub fn read_saved_value<R: Runtime>(app: &AppHandle<R>, name: &str, key: &str) -> Option<serde_json::Value> {
     let path = tauri_plugin_store::resolve_store_path(app, name).ok()?;
     read_key(&path, key)
 }

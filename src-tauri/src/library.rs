@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hark_bible::{BibleDb, BibleError};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::state::{lock_or_recover, AppState};
 
@@ -31,7 +31,7 @@ struct Opened {
 }
 
 /// Open the library and keep it in `AppState`, with any fault beside it.
-pub fn load(app: &AppHandle) {
+pub fn load<R: Runtime>(app: &AppHandle<R>) {
     let bundled = bundled_path(app);
     let additions = additions_path(app);
     let opened = open(&bundled, additions.as_deref());
@@ -49,7 +49,7 @@ pub fn load(app: &AppHandle) {
 }
 
 /// `hark.db` among the installed files, or in the source tree for a dev build.
-fn bundled_path(app: &AppHandle) -> PathBuf {
+fn bundled_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     app.path()
         .resource_dir()
         .map(|dir| dir.join("hark.db"))
@@ -59,7 +59,7 @@ fn bundled_path(app: &AppHandle) -> PathBuf {
 }
 
 /// Where the operator's own Bibles and hymnals are kept, with its folder made.
-fn additions_path(app: &AppHandle) -> Option<PathBuf> {
+fn additions_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let dir = app
         .path()
         .app_local_data_dir()

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hark_audio::{AudioConfig, AudioFrame};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Runtime};
 
 use super::loss::{pause_before_retry, pump, tell_at_stop, Dropped, Pumped, Reading};
 use super::session::{emit_tagged, Live, Tagged};
@@ -56,8 +56,8 @@ impl MicWatch {
 
 /// One session's audio thread. It opens the mic, emits `audio_level`, and passes the
 /// frames on to the STT provider.
-pub(super) struct FanOut {
-    pub(super) app: AppHandle,
+pub(super) struct FanOut<R: Runtime> {
+    pub(super) app: AppHandle<R>,
     pub(super) live: Live,
     pub(super) device_id: Option<String>,
     pub(super) mic_gain: hark_audio::Gain,
@@ -65,7 +65,7 @@ pub(super) struct FanOut {
     pub(super) audio_tx: tokio::sync::mpsc::Sender<AudioFrame>,
 }
 
-impl FanOut {
+impl<R: Runtime> FanOut<R> {
     /// Runs until `stop_transcription` clears the session's flag. It rebuilds the
     /// capture each time the device is lost and comes back.
     pub(super) fn run(self) {
