@@ -78,7 +78,7 @@ describe("importing media", () => {
   it("says so when the file picker won't open", async () => {
     open.mockRejectedValue("no portal")
     await act(() => media.importFiles())
-    expect(error()).toMatchObject({ tone: "error", title: "Couldn't open the file picker" })
+    expect(error()).toMatchObject({ tone: "error", title: "Hark couldn't open the file picker" })
   })
 
   it("names the file being copied once an import is slow, and not before", async () => {

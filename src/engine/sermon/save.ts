@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { notify } from "../notify"
 import { folderInWords, baseName } from "@/lib/sermon-export"
-import { open } from "@tauri-apps/plugin-dialog"
+import { pickFolder } from "../pick"
 import {
   sermonState,
   pointsOf,
@@ -103,17 +103,7 @@ async function saveIntoFolder(e: Ended, chosen?: string): Promise<boolean> {
 
 /** Pick another folder for summaries, keep it in Settings and save there. */
 async function chooseFolder(e: Ended): Promise<void> {
-  let picked: string | null = null
-  try {
-    const answer = await open({
-      directory: true,
-      multiple: false,
-      defaultPath: useSettingsStore.getState().summaryFolder || undefined,
-    })
-    picked = typeof answer === "string" && answer ? answer : null
-  } catch (err) {
-    console.error("[sermon] folder pick failed", err)
-  }
+  const picked = await pickFolder(useSettingsStore.getState().summaryFolder)
   if (!picked) {
     showOffer(e, !covers(e))
     return

@@ -23,12 +23,12 @@ import {
 import { slidesForItem } from "@/lib/schedule-slides"
 import { SLIDE_W, SLIDE_H } from "@/types/presentation"
 import {
-  errorText,
   exportPresentation,
   importHarkpresFiles,
   importHarkpresPaths,
   reportExport,
 } from "@/lib/presentation-files"
+import { errorText } from "@/lib/error-text"
 import type { Presentation, ScheduleItem, Slide } from "@/types"
 import { fileToBase64 } from "@/lib/file-base64"
 

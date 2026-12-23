@@ -1,12 +1,12 @@
 import { useCallback } from "react"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
-import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
+import { pickFiles } from "@/engine/pick"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { ImportedMediaFile, MediaItem } from "@/types"
 import { fileToBase64 } from "@/lib/file-base64"
-import { errorText } from "@/lib/presentation-files"
+import { errorText } from "@/lib/error-text"
 
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
@@ -113,22 +113,13 @@ export function useMedia() {
 
   /** Open a file picker, copy the chosen files into the library, store them. */
   const importFiles = useCallback(async () => {
-    let selected: string[] | null
-    try {
-      selected = await open({
-        multiple: true,
-        filters: [
-          { name: "Media", extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
-          { name: "Images", extensions: IMAGE_EXTS },
-          { name: "Videos", extensions: VIDEO_EXTS },
-        ],
-      })
-    } catch (err) {
-      notify.error("Couldn't open the file picker", { id: "media-import", detail: errorText(err) })
-      return
-    }
-    if (!selected) return
-    await importPaths(selected)
+    await importPaths(
+      await pickFiles([
+        { name: "Media", extensions: [...IMAGE_EXTS, ...VIDEO_EXTS] },
+        { name: "Images", extensions: IMAGE_EXTS },
+        { name: "Videos", extensions: VIDEO_EXTS },
+      ]),
+    )
   }, [importPaths])
 
   /** Import files dropped from the OS. They have no path, so send the bytes. */
