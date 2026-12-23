@@ -22,8 +22,8 @@ export function neighborWithSlides(
   dir: 1 | -1,
 ): { item: ScheduleItem; slides: ScheduleSlide[] } | null {
   for (let i = from + dir; i >= 0 && i < items.length; i += dir) {
-    const slides = liveSlidesOf(items[i])
-    if (slides.length > 0) return { item: items[i], slides }
+    const slides = liveSlidesOf(items[i]!)
+    if (slides.length > 0) return { item: items[i]!, slides }
   }
   return null
 }

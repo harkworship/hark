@@ -237,7 +237,7 @@ export function themeGradientCss(g: SlideGradient): string {
 /** Use a gradient, in the editor's terms, as the background. */
 export function setBackgroundGradient(g: SlideGradient, record = true): void {
   setBackground(
-    { type: "gradient", gradient: themeGradient(g), color: g.stops[g.stops.length - 1].color },
+    { type: "gradient", gradient: themeGradient(g), color: g.stops[g.stops.length - 1]!.color },
     record,
   )
 }
@@ -1033,7 +1033,7 @@ export function rebuildHymn(): void {
   const { hymn, samples, sample } = themeUi.get()
   if (!hymn) return
   const next = hymnSlides(hymn.song, hymn.sample, draft(), previewSize())
-  if (next.length === samples.length && next.every((s, i) => s.id === samples[i].id)) return
+  if (next.length === samples.length && next.every((s, i) => s.id === samples[i]!.id)) return
   const was = samples[sample]
   const same = next.findIndex((s) => s.id === was?.id)
   const section = next.findIndex((s) => s.section === was?.section)

@@ -518,7 +518,7 @@ function rovingKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   // step past them to the next one that does.
   const d = e.key === "ArrowRight" ? 1 : -1
   for (let n = 1; n < items.length; n++) {
-    const next = items[(((i + d * n) % items.length) + items.length) % items.length]
+    const next = items[(((i + d * n) % items.length) + items.length) % items.length]!
     next.focus()
     if (document.activeElement === next) return
   }

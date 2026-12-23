@@ -190,7 +190,7 @@ function ScreensRail({
               : null
     if (to === null) return
     e.preventDefault()
-    onChoose(TABS[to])
+    onChoose(TABS[to]!)
     e.currentTarget.querySelector<HTMLElement>(`#screens-tab-${TABS[to]}`)?.focus()
   }
 

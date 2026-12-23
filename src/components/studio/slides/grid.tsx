@@ -35,7 +35,7 @@ export function SlideGrid() {
   const size = usePresentationStore((s) => s.draft?.size)
   const activeSlideId = usePresentationStore((s) => s.activeSlideId)
   const [zoomAt, setZoomAt] = useState(COLUMNS.indexOf(FIT))
-  const cols = COLUMNS[zoomAt]
+  const cols = COLUMNS[zoomAt]!
   const picks = useGridPicks(slides, cols)
   const { drag, gap, handlers } = useGridDrag(slides, picks)
   if (!master) return null
@@ -87,7 +87,7 @@ export function SlideGrid() {
         </span>
       </div>
       <div className="flex h-[76px] shrink-0 items-center gap-6 px-6">
-        <Button variant="secondary" onClick={() => openSlide(current ?? slides[0].id)}>
+        <Button variant="secondary" onClick={() => openSlide(current ?? slides[0]!.id)}>
           <ChevronLeftIcon /> Back to slide
         </Button>
         <div className="min-w-0 flex-1">

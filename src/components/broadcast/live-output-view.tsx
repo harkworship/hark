@@ -224,7 +224,7 @@ export function LiveOutputView() {
     const ro =
       node && typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(([entry]) => {
-            updateSize(entry.contentRect.width, entry.contentRect.height)
+            updateSize(entry!.contentRect.width, entry!.contentRect.height)
           })
         : null
     if (node) ro?.observe(node)

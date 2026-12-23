@@ -75,7 +75,7 @@ export const slideEdits: Part<SlidesState> = (set, get) => ({
     const firstGone = draft.slides.findIndex((x) => gone.has(x.id))
     const nextActive =
       activeSlideId && gone.has(activeSlideId)
-        ? slides[Math.min(firstGone, slides.length - 1)].id
+        ? slides[Math.min(firstGone, slides.length - 1)]!.id
         : activeSlideId
     set({ draft: { ...draft, slides }, activeSlideId: nextActive, selectedIds: [] })
   },

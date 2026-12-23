@@ -364,7 +364,7 @@ export const act = {
     const cur = els.findIndex((e) => e.id === ids()[0])
     const next =
       cur === -1 ? (back ? els.length - 1 : 0) : (cur + (back ? -1 : 1) + els.length) % els.length
-    ps().setSelection([els[next].id])
+    ps().setSelection([els[next]!.id])
   },
   /** Open the crop for the selected photo. */
   startCrop(natural?: { w: number; h: number }) {
@@ -476,8 +476,8 @@ export function runCanvasCommand(cmd: CanvasCommand, repeat = false): boolean {
     case "edit": {
       const sel = selectedElements()
       if (sel.length !== 1) return false
-      if (sel[0].type === "text") editText(sel[0].id)
-      else if (sel[0].type === "image") act.startCrop()
+      if (sel[0]!.type === "text") editText(sel[0]!.id)
+      else if (sel[0]!.type === "image") act.startCrop()
       else return false
       return true
     }

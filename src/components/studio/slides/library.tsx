@@ -481,7 +481,7 @@ function BackgroundTab() {
   const gradientBackground = (g: SlideGradient): Partial<SlideBackground> => ({
     type: "gradient",
     gradient: g,
-    color: g.stops[0].color,
+    color: g.stops[0]!.color,
   })
   const images = items.filter((m) => m.kind === "image")
   const videos = items.filter((m) => m.kind === "video")
@@ -542,7 +542,7 @@ function BackgroundTab() {
               )}
               style={slideBackgroundStyle({
                 type: "gradient",
-                color: g.stops[0].color,
+                color: g.stops[0]!.color,
                 gradient: g,
               })}
             />

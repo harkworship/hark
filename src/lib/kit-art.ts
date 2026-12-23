@@ -50,8 +50,8 @@ export function kitArtRef(kit: KitId, name: string): KitArtRef {
 export function isKitArtRef(src: string | null | undefined): src is KitArtRef {
   if (!src) return false
   const m = KIT_REF.exec(src)
-  if (!m || !Object.hasOwn(KIT_ART, m[1])) return false
-  return (KIT_ART[m[1] as KitId] as readonly string[]).includes(m[2])
+  if (!m || !Object.hasOwn(KIT_ART, m[1]!)) return false
+  return (KIT_ART[m[1] as KitId] as readonly string[]).includes(m[2]!)
 }
 
 /** The URL of a kit picture, served from the app's own files in every window. */

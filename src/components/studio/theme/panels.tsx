@@ -483,7 +483,7 @@ function ColourPanel() {
           on={bg.type === "solid"}
           onClick={() => {
             if (bg.type !== "solid")
-              setBackground({ type: "solid", color: gradient?.stops[0].color ?? bg.color })
+              setBackground({ type: "solid", color: gradient?.stops[0]!.color ?? bg.color })
           }}
         >
           Solid

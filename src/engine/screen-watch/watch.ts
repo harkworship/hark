@@ -138,7 +138,7 @@ function begin(run: Run, screen: Screen, monitors: Display[], found: Shown): voi
   // The backend's display is as it was at the show, and may have moved since.
   // The pick's rule finds it.
   const at = indexOfShown(monitors, screen, shown, display)
-  const now = at === -1 ? display : monitors[at]
+  const now = at === -1 ? display : monitors[at]!
   const w = watch(monitors, now, at === -1 ? index : at, isChoice(screen, monitors, at))
   run.watched[screen] = w
   // A choice whose name was shared at the pick is never found by that name,
@@ -173,11 +173,11 @@ function check(run: Run, screen: Screen, monitors: Display[], w: Watched): void 
     // Another display came or went before this one in the list, or it moved in
     // the layout and the window with it. The watch follows it there, so a
     // display that takes its old place isn't taken for it.
-    w.place = placeOf(monitors[at])
-    if (w.keep) setQuietly(run, screen, at, monitors[at])
-    outputs.follow(screen, monitors[at])
+    w.place = placeOf(monitors[at]!)
+    if (w.keep) setQuietly(run, screen, at, monitors[at]!)
+    outputs.follow(screen, monitors[at]!)
   } else if (!w.failed) {
-    void back(run, screen, monitors[at], w.label)
+    void back(run, screen, monitors[at]!, w.label)
   }
 }
 

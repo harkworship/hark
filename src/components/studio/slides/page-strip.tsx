@@ -175,8 +175,8 @@ export function CanvasZoom() {
       label={zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
       onOut={() => studioUi.set({ zoom: stepZoom(cur, -1) })}
       onIn={() => studioUi.set({ zoom: stepZoom(cur, 1) })}
-      canOut={cur > ZOOM_STEPS[0] + 0.001}
-      canIn={cur < ZOOM_STEPS[ZOOM_STEPS.length - 1] - 0.001}
+      canOut={cur > ZOOM_STEPS[0]! + 0.001}
+      canIn={cur < ZOOM_STEPS[ZOOM_STEPS.length - 1]! - 0.001}
       menu={menu}
     />
   )
@@ -318,7 +318,7 @@ export function PageStrip() {
       }
     } else if (e.key === "Home" || e.key === "End") {
       e.preventDefault()
-      const next = e.key === "Home" ? slides[0] : slides[slides.length - 1]
+      const next = e.key === "Home" ? slides[0]! : slides[slides.length - 1]!
       ps().setActiveSlide(next.id)
       focusSlide(next.id)
     }

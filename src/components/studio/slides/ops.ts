@@ -104,14 +104,14 @@ export function restackEls(els: SlideElement[], ids: string[], move: StackMove):
   const next = [...order]
   if (move === "forward") {
     for (let i = next.length - 2; i >= 0; i--) {
-      if (want.has(next[i].id) && !want.has(next[i + 1].id)) {
-        ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
+      if (want.has(next[i]!.id) && !want.has(next[i + 1]!.id)) {
+        ;[next[i], next[i + 1]] = [next[i + 1]!, next[i]!]
       }
     }
   } else {
     for (let i = 1; i < next.length; i++) {
-      if (want.has(next[i].id) && !want.has(next[i - 1].id)) {
-        ;[next[i], next[i - 1]] = [next[i - 1], next[i]]
+      if (want.has(next[i]!.id) && !want.has(next[i - 1]!.id)) {
+        ;[next[i], next[i - 1]] = [next[i - 1]!, next[i]!]
       }
     }
   }
@@ -124,7 +124,7 @@ export function moveLayer(els: SlideElement[], id: string, toTopIndex: number): 
   const from = topFirst.findIndex((e) => e.id === id)
   if (from === -1) return els
   const [moved] = topFirst.splice(from, 1)
-  topFirst.splice(Math.max(0, Math.min(toTopIndex, topFirst.length)), 0, moved)
+  topFirst.splice(Math.max(0, Math.min(toTopIndex, topFirst.length)), 0, moved!)
   return renumber(els, topFirst.reverse())
 }
 
@@ -307,6 +307,6 @@ export function slideTitle(elements: SlideElement[]): string {
   // The biggest text near the top usually names the slide.
   const best = [...texts].sort((a, b) => b.fontSize - a.fontSize)[0] ?? texts[0]
   if (!best) return "Untitled"
-  const line = best.text.trim().split("\n")[0]
+  const line = best.text.trim().split("\n")[0]!
   return line.length > 24 ? `${line.slice(0, 23)}…` : line
 }

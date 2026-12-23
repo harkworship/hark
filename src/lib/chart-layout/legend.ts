@@ -17,11 +17,11 @@ function legendRows(items: LegendItem[], width: number, size: number): LegendIte
   let used = 0
   for (const item of items) {
     const iw = itemW(item, size)
-    if (used + iw > width && rows[rows.length - 1].length > 0) {
+    if (used + iw > width && rows[rows.length - 1]!.length > 0) {
       rows.push([])
       used = 0
     }
-    rows[rows.length - 1].push(item)
+    rows[rows.length - 1]!.push(item)
     used += iw
   }
   return rows

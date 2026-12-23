@@ -61,7 +61,7 @@ export const themeLibrary: Part<ThemesState> = (set, get) => ({
         // A deleted default goes back to the first built-in, so new decks still get a master.
         defaultPresentationThemeId:
           state.defaultPresentationThemeId === id
-            ? BUILTIN_PRESENTATION_THEMES[0].id
+            ? BUILTIN_PRESENTATION_THEMES[0]!.id
             : state.defaultPresentationThemeId,
       }
     }),

@@ -89,7 +89,7 @@ export function programShows(
 
 const sameSegments = (a: VerseSegment[] | undefined, b: VerseSegment[] | undefined) =>
   (a?.length ?? 0) === (b?.length ?? 0) &&
-  (a ?? []).every((x, i) => x.verseNumber === b![i].verseNumber && x.text === b![i].text)
+  (a ?? []).every((x, i) => x.verseNumber === b![i]!.verseNumber && x.text === b![i]!.text)
 
 /**
  * Whether Program's frame holds this slide's words, slide render and media. A

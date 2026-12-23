@@ -177,7 +177,7 @@ export function slideTargets(slideId: string): string[] {
 export function slideMenuTitle(slideId: string): string {
   const slides = usePresentationStore.getState().draft?.slides ?? []
   const i = slides.findIndex((x) => x.id === slideId)
-  return i === -1 ? "Slide" : `Slide ${i + 1} · ${slideTitle(slides[i].elements)}`
+  return i === -1 ? "Slide" : `Slide ${i + 1} · ${slideTitle(slides[i]!.elements)}`
 }
 
 /** One menu for a slide, shared by the grid and the page strip. */

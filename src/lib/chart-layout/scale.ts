@@ -65,15 +65,15 @@ export function stackSeries(
       const raw = series[c]
       if (raw === null || raw === undefined || !Number.isFinite(raw)) return
       if (mode === "none") {
-        out[s][c] = { lo: Math.min(0, raw), hi: Math.max(0, raw), end: raw }
+        out[s]![c] = { lo: Math.min(0, raw), hi: Math.max(0, raw), end: raw }
         return
       }
       const v = raw / total
       if (v >= 0) {
-        out[s][c] = { lo: pos, hi: pos + v, end: pos + v }
+        out[s]![c] = { lo: pos, hi: pos + v, end: pos + v }
         pos += v
       } else {
-        out[s][c] = { lo: neg + v, hi: neg, end: neg + v }
+        out[s]![c] = { lo: neg + v, hi: neg, end: neg + v }
         neg += v
       }
     })

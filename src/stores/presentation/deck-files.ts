@@ -234,7 +234,7 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
       }
     }
     if (failed.size > 0) {
-      const first = written.failed[0]
+      const first = written.failed[0]!
       throw new Error(
         `${failed.size} of ${toSave.length + deletes.length} presentations could not be written (${first.error})`,
       )

@@ -117,13 +117,13 @@ export const bibleActions = {
   },
   /** Cue verses into Preview: one as a verse, several as one passage. */
   selectVerses: (verses: Verse[], reference: string, source?: ScheduleSource) => {
-    if (verses.length === 1) return bibleActions.selectVerse(verses[0], source)
+    if (verses.length === 1) return bibleActions.selectVerse(verses[0]!, source)
     useBibleStore.getState().selectVerse(verses[0] ?? null)
     scheduleActions.cuePassage(verses, reference, source)
   },
   /** Put verses on screen now, one as a verse, several as one passage. */
   showVerses: (verses: Verse[], reference: string) => {
-    if (verses.length === 1) return bibleActions.showVerse(verses[0])
+    if (verses.length === 1) return bibleActions.showVerse(verses[0]!)
     if (!verses[0]) return
     useBibleStore.getState().selectVerse(verses[0])
     scheduleActions.showPassage(verses, reference)

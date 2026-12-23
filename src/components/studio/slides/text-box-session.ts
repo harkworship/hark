@@ -260,7 +260,7 @@ function boxHistory(
         ahead.push(now())
         put(state)
       } else if (usePresentationStore.getState().past.length > 0) {
-        if (ahead.length > 0) put(ahead[0])
+        if (ahead.length > 0) put(ahead[0]!)
         undo()
       }
     },

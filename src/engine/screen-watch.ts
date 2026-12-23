@@ -80,11 +80,11 @@ export async function pickScreen(screen: Screen, key: string): Promise<boolean> 
     })
     return false
   }
-  const [at] = matches
+  const [at] = matches as [number]
   // Whether its name is its own is fixed now, at the pick, and saved with it.
   return chooseScreen(screen, at, {
-    ...monitors[at],
-    nameUnique: nameIsOwn(monitors, monitors[at]),
+    ...monitors[at]!,
+    nameUnique: nameIsOwn(monitors, monitors[at]!),
   })
 }
 

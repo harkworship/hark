@@ -73,11 +73,11 @@ export function findDisplay(
   w: Pick<Watched, "name" | "place" | "twins" | "lookalikes">,
 ) {
   const exact = monitors.findIndex((m) => m.name === w.name && placeOf(m) === w.place)
-  if (exact !== -1 && lookalikesOf(monitors, monitors[exact]) < w.lookalikes) return -1
+  if (exact !== -1 && lookalikesOf(monitors, monitors[exact]!) < w.lookalikes) return -1
   if (exact !== -1 || !isOwnName(w.name) || w.twins !== 1) return exact
   const size = w.place.split(" ")[1]
   const same = monitors.filter((m) => m.name === w.name && sizeOf(m) === size)
-  return same.length === 1 ? monitors.indexOf(same[0]) : -1
+  return same.length === 1 ? monitors.indexOf(same[0]!) : -1
 }
 
 /**

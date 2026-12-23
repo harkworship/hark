@@ -37,7 +37,7 @@ export function repaginatedTarget(
 ): number | null {
   const shown = frame && wordSpan(frame)
   const first = slides.findIndex(({ render }) => wordSpan(render))
-  if (!shown || first < 0 || wordSpan(slides[first].render)?.item !== shown.item) return null
+  if (!shown || first < 0 || wordSpan(slides[first]!.render)?.item !== shown.item) return null
   const at = slides[index] && wordSpan(slides[index].render)
   if (at && sameSpan(at, shown)) return null
   if (delta > 0) {
@@ -56,7 +56,7 @@ export function repaginatedTarget(
     return next >= 0 ? next : slides.length
   }
   for (let i = slides.length - 1; i >= 0; i--) {
-    const span = wordSpan(slides[i].render)
+    const span = wordSpan(slides[i]!.render)
     if (span && (span.start < shown.start || span.start2 < shown.start2)) return i
   }
   // Back from the first words: a hymn's title slide, or past the start.

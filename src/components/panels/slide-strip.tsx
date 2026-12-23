@@ -552,7 +552,7 @@ function chapterParts(chapter: Verse[], side: Side): Part[] {
  */
 function chapterAt(chapter: Verse[], verse: Verse, inFrame: boolean): number {
   const at = chapter.findIndex((v) => v.verse === verse.verse)
-  return inFrame && at >= 0 && chapter[at].text === verse.text ? at : -1
+  return inFrame && at >= 0 && chapter[at]!.text === verse.text ? at : -1
 }
 
 /** A part's words on one line: a song's first line, a passage's text. */
@@ -573,8 +573,8 @@ function nameOf(item: ScheduleItem): string {
 /** The header's title. A verse read on through its chapter goes by the chapter. */
 function titleOf(item: ScheduleItem, chapter: Verse[] | null): string {
   if (chapter && item.kind === "scripture") {
-    const book = item.reference.match(/^(.*\S)\s+\d+:\d+/)?.[1] ?? item.verses[0].book_name
-    return `${book} ${item.verses[0].chapter}`
+    const book = item.reference.match(/^(.*\S)\s+\d+:\d+/)?.[1] ?? item.verses[0]!.book_name
+    return `${book} ${item.verses[0]!.chapter}`
   }
   return nameOf(item)
 }
@@ -607,11 +607,11 @@ function placeOf(
   if (item.kind === "presentation") return summaryLabel(slides[at]?.slide?.id) ?? `Slide ${of}`
   if (item.kind === "song") {
     // "Verse 2 of 4" while every part is a verse, else the label and the count.
-    const label = slides[at].label
+    const label = slides[at]!.label
     const allVerses = slides.every((s, i) => s.label === `Verse ${i + 1}`)
     return allVerses ? `Verse ${of}` : `${label} · ${of}`
   }
-  const first = slides[at].render.segments.find((s) => s.verseNumber)?.verseNumber
+  const first = slides[at]!.render.segments.find((s) => s.verseNumber)?.verseNumber
   return first ? `Verse ${first} · ${of}` : of
 }
 

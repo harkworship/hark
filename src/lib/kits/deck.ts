@@ -182,7 +182,7 @@ export function kitSlide(
   const long = (words.verse?.length ?? 0) > LONG_VERSE_CHARS
   const cands = candidatesFor(kit, role, long)
   if (!cands.length) return []
-  let frame = options.rotation ? options.rotation.next(cands) : cands[0]
+  let frame = options.rotation ? options.rotation.next(cands) : cands[0]!
   if ((role === "title" || role === "title-2") && words.title) {
     frame = chooseTitleFrame(kit, words.title.replace(/\*/g, ""), frame, { meter: options.meter })
   }
@@ -192,11 +192,11 @@ export function kitSlide(
     // A heading shrunk well below its design size reads as a smaller, less
     // important point than the one before it. A wider frame often keeps it.
     let best = made
-    let bestKept = keptSize(frame, made[0])
+    let bestKept = keptSize(frame, made[0]!)
     for (const f of bestKept < SHRUNK ? cands : []) {
       if (f === frame) continue
       const other = slidesFrom(kit, f, contentFor(f, words), options)
-      const k = other.length === 1 ? keptSize(f, other[0]) : 0
+      const k = other.length === 1 ? keptSize(f, other[0]!) : 0
       if (k > bestKept) [best, bestKept] = [other, k]
     }
     return best
@@ -291,7 +291,7 @@ export function pictureSlide(
   const meter = options.meter ?? defaultMeter
   const paper = frameById(kit, "notes-bg")?.background
   const paperColour = paper && paper.kind === "art" ? paper.fallback : "#FFFFFF"
-  const line = kit.fonts.line
+  const line = kit.fonts.line!
   const ink =
     kit.frames
       .flatMap((f) => f.layers)
@@ -435,7 +435,7 @@ export function kitMaster(kit: Kit): Presentation["master"] {
   return {
     background: { type: "solid", color: colour },
     elements: [],
-    textDefaults: { fontFamily: kit.fonts.line.family },
+    textDefaults: { fontFamily: kit.fonts.line!.family },
     shapeDefaults: {},
   }
 }

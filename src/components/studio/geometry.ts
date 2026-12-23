@@ -392,8 +392,8 @@ export function distribute<T extends RotBox & { id: string }>(
   const pos = axis === "x" ? "x" : "y"
   const size = axis === "x" ? "w" : "h"
   const sorted = items.map((it) => ({ it, a: aabb(it) })).sort((p, q) => p.a[pos] - q.a[pos])
-  const first = sorted[0].a
-  const last = sorted[sorted.length - 1].a
+  const first = sorted[0]!.a
+  const last = sorted[sorted.length - 1]!.a
   const span = last[pos] + last[size] - first[pos]
   const used = sorted.reduce((sum, p) => sum + p.a[size], 0)
   const gap = (span - used) / (sorted.length - 1)

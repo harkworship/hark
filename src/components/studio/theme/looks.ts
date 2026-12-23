@@ -27,7 +27,7 @@ const SANS = "Inter Variable"
 const GEIST = "Geist Variable"
 const CONDENSED = "Barlow Condensed"
 
-const base = BUILTIN_THEMES[0]
+const base = BUILTIN_THEMES[0]!
 
 function preset(id: string, name: string, patch: Partial<BroadcastTheme>): BroadcastTheme {
   return { ...base, id: `look-${id}`, name, builtin: true, ...patch }

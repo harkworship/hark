@@ -1288,7 +1288,7 @@ describe("SlidesStudio", () => {
       // The stage reports its size late, so the page is not there when Esc lands.
       const late: (() => void)[] = []
       globalThis.ResizeObserver = class extends SizedObserver {
-        observe(target: Element) {
+        override observe(target: Element) {
           late.push(() => super.observe(target))
         }
       } as unknown as typeof ResizeObserver

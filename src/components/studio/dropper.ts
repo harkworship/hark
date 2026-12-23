@@ -61,6 +61,9 @@ export function sampleSlideAt(x: number, y: number): Sample {
   return sampler ? sampler(x, y) : null
 }
 
+/** One pixel as a canvas gives it. */
+type Rgba = [number, number, number, number]
+
 const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0")
 
 /** `rgb()` or `rgba()` as the browser computes it, as hex. Null when it is see-through. */
@@ -76,7 +79,7 @@ export function cssColour(css: string): { hex: string; alpha: number } | null {
   if (!m) return null
   const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : Number(m[4])
   if (a === 0) return null
-  return { hex: `#${hex2(+m[1])}${hex2(+m[2])}${hex2(+m[3])}`, alpha: a }
+  return { hex: `#${hex2(+m[1]!)}${hex2(+m[2]!)}${hex2(+m[3]!)}`, alpha: a }
 }
 
 /** `top` laid over `below` at opacity `a`, as the screen shows it. */
@@ -204,7 +207,7 @@ function dotHex(source: CanvasImageSource, u: number, v: number, filter = "none"
   if (own) dot.filter = wanted
   try {
     dot.drawImage(source, Math.floor(u), Math.floor(v), 1, 1, 0, 0, 1, 1)
-    const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data
+    const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data as unknown as Rgba
     if (A === 0) return null
     return `#${hex2(hand(R))}${hex2(hand(G))}${hex2(hand(B))}${A === 255 ? "" : hex2(A)}`
   } catch {
@@ -271,8 +274,8 @@ function copyOfVideo(src: string): HTMLVideoElement {
   const i = clips.findIndex((c) => c.src === src)
   if (i >= 0) {
     const [c] = clips.splice(i, 1)
-    clips.push(c)
-    return c.video
+    clips.push(c!)
+    return c!.video
   }
   while (clips.length >= MAX_CLIPS) drop(clips.shift()!.video)
   const video = document.createElement("video")
@@ -360,7 +363,7 @@ export function canvasHexAt(
     // A canvas that drew a picture from another origin can't be read.
     return false
   }
-  const [R, G, B, A] = px
+  const [R, G, B, A] = px as unknown as Rgba
   const below = A < 255 && under ? under() : null
   // What shows through can't be read, so neither can the mix.
   if (below === false) return false

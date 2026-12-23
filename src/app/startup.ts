@@ -55,7 +55,7 @@ export async function loadSavedData(): Promise<string[]> {
   const failed: string[] = []
   results.forEach((result, i) => {
     if (result.status === "fulfilled") return
-    const name = PARTS[i][0]
+    const name = PARTS[i]![0]
     console.error(`[startup] ${name} did not load`, result.reason)
     failed.push(name)
   })

@@ -75,8 +75,8 @@ export function songSlideRules(theme: BroadcastTheme | null | undefined): SongSl
 /** A section's lines, without blank lines at the start or end. */
 function linesOf(text: string): string[] {
   const lines = text.split("\n")
-  while (lines.length && !lines[0].trim()) lines.shift()
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+  while (lines.length && !lines[0]!.trim()) lines.shift()
+  while (lines.length && !lines[lines.length - 1]!.trim()) lines.pop()
   return lines
 }
 
@@ -226,7 +226,7 @@ function evenParts(
     parts.push({
       key: `:${part}`,
       mine: lines.join("\n"),
-      theirs: theirs?.[part].join("\n") ?? null,
+      theirs: theirs?.[part]!.join("\n") ?? null,
     })
   })
   return parts
@@ -250,14 +250,14 @@ function cutLine(
     const key = `${part.key}/${i}`
     return theirs ? { ...part, key, theirs: text } : { ...part, key, mine: text }
   }
-  const longest = words.reduce((a, word, i) => (word.length > words[a].length ? i : a), 0)
+  const longest = words.reduce((a, word, i) => (word.length > words[a]!.length ? i : a), 0)
   if (n < 2 || !fitsPart(piece(longest, longest + 1, 0))) return null
   // Each piece takes as many words as fit. More words never fit where fewer
   // don't, so no cut has fewer pieces, and it costs about one measurement a
   // word, however long the line.
   const greedy = [0]
-  while (greedy[greedy.length - 1] < n) {
-    const from = greedy[greedy.length - 1]
+  while (greedy[greedy.length - 1]! < n) {
+    const from = greedy[greedy.length - 1]!
     let to = from + 1
     while (to < n && fitsPart(piece(from, to + 1, 0))) to++
     greedy.push(to)
@@ -265,29 +265,29 @@ function cutLine(
   const fewest = greedy.length - 1
   // No piece needs more words than the most greedy took, since the greedy
   // pieces are already a cut that short. It keeps the search small.
-  const most = Math.max(...greedy.slice(1).map((to, i) => to - greedy[i]))
+  const most = Math.max(...greedy.slice(1).map((to, i) => to - greedy[i]!))
   // Characters up to each word, so pieces come out close in drawn length.
   const at = [0]
-  for (const word of words) at.push(at[at.length - 1] + word.length + 1)
+  for (const word of words) at.push(at[at.length - 1]! + word.length + 1)
   // Pieces as even as that count, or one more, allows. Past that the greedy
   // pieces stand, since trying every count froze Hark on a long line.
   for (const count of [fewest, fewest + 1]) {
     if (count < 2 || count > n) continue
-    const even = at[n] / count
+    const even = at[n]! / count
     for (const breaks of [true, false]) {
       const cuts = cheapestCuts(n, count, most, (from, to) => {
-        const off = (at[to] - at[from] - even) / even
-        return UNEVEN * off * off + (breaks && to < n ? breakCost(words[to - 1]) : 0)
+        const off = (at[to]! - at[from]! - even) / even
+        return UNEVEN * off * off + (breaks && to < n ? breakCost(words[to - 1]!) : 0)
       })
       // The longest piece is the likeliest to run over, so it's tried first.
-      const order = cuts.slice(1).map((to, i) => ({ i, size: at[to] - at[cuts[i]] }))
+      const order = cuts.slice(1).map((to, i) => ({ i, size: at[to]! - at[cuts[i]!]! }))
       order.sort((a, b) => b.size - a.size)
-      if (order.every(({ i }) => fitsPart(piece(cuts[i], cuts[i + 1], i)))) {
-        return cuts.slice(1).map((to, i) => piece(cuts[i], to, i))
+      if (order.every(({ i }) => fitsPart(piece(cuts[i]!, cuts[i + 1]!, i)))) {
+        return cuts.slice(1).map((to, i) => piece(cuts[i]!, to, i))
       }
     }
   }
-  return greedy.slice(1).map((to, i) => piece(greedy[i], to, i))
+  return greedy.slice(1).map((to, i) => piece(greedy[i]!, to, i))
 }
 
 /** What a part shows, labelled `label`. */

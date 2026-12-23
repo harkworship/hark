@@ -120,8 +120,8 @@ export function cheapestCuts(
     for (let i = 0; i < count; i++) {
       if (best[i] === Infinity) continue
       for (let to = i + 1; to <= Math.min(count, i + most); to++) {
-        const c = best[i] + cost(i, to)
-        if (c < next[to]) {
+        const c = best[i]! + cost(i, to)
+        if (c < next[to]!) {
           next[to] = c
           back[to] = i
         }
@@ -131,7 +131,7 @@ export function cheapestCuts(
     best = next
   }
   const cuts = [count]
-  for (let p = parts - 1; p >= 0; p--) cuts.unshift(from[p][cuts[0]])
+  for (let p = parts - 1; p >= 0; p--) cuts.unshift(from[p]![cuts[0]!]!)
   return cuts
 }
 
@@ -167,11 +167,11 @@ function splitVerse(
   // Words on each drawn line. The first line also holds the verse number
   // when it shows, which is not one of the verse's words.
   const perLine = measure([seg], fontSize).map((line) => wordsOf(line).length)
-  perLine[0] -= perLine.reduce((sum, n) => sum + n, 0) - words.length
+  perLine[0]! -= perLine.reduce((sum, n) => sum + n, 0) - words.length
   const counts = perLine.filter((n) => n > 0)
   if (counts.reduce((sum, n) => sum + n, 0) !== words.length) return [page(0, words.length)]
   const ends = [0]
-  for (const n of counts) ends.push(ends[ends.length - 1] + n)
+  for (const n of counts) ends.push(ends[ends.length - 1]! + n)
 
   const lines = counts.length
   const most = mostLines(fontSize, cfg)
@@ -181,9 +181,9 @@ function splitVerse(
   const even = lines / parts
   const cuts = cheapestCuts(lines, parts, most, (from, to) => {
     const off = (to - from - even) / even
-    return UNEVEN * off * off + (to < lines ? breakCost(words[ends[to] - 1]) : 0)
+    return UNEVEN * off * off + (to < lines ? breakCost(words[ends[to]! - 1]!) : 0)
   })
-  const pages = cuts.slice(1).map((to, c) => page(ends[cuts[c]], ends[to]))
+  const pages = cuts.slice(1).map((to, c) => page(ends[cuts[c]!]!, ends[to]!))
   if (fontSize < cfg.targetFontSize) {
     for (const p of pages) p.textScale = fontSize / cfg.targetFontSize
   }

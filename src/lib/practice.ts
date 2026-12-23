@@ -70,7 +70,7 @@ export interface Practice {
 export const START: Practice = {
   preview: { at: 0, part: 0 },
   movedAt: null,
-  screen: { item: SCHEDULE[1], part: 0 },
+  screen: { item: SCHEDULE[1]!, part: 0 },
   blank: false,
   tried: new Set(),
   said: "",
@@ -99,12 +99,12 @@ const TILE_OF: Partial<Record<PracticeKey, Tile>> = {
 
 /** The part in Preview, by name, or null when Preview is empty. */
 export function previewPart(p: Practice): string | null {
-  return p.preview ? SCHEDULE[p.preview.at].parts[p.preview.part] : null
+  return p.preview ? SCHEDULE[p.preview.at]!.parts[p.preview.part]! : null
 }
 
 /** The part on the practice screen, by name, or null when there is none. */
 export function screenPart(p: Practice): string | null {
-  return p.screen ? p.screen.item.parts[p.screen.part] : null
+  return p.screen ? p.screen.item.parts[p.screen.part]! : null
 }
 
 function clamp(n: number, hi: number): number {
@@ -133,7 +133,7 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
       const at = cued.at + 1
       const shown = {
         ...next,
-        screen: { item: SCHEDULE[cued.at], part: cued.part },
+        screen: { item: SCHEDULE[cued.at]!, part: cued.part },
         blank: false,
         movedAt: now,
       }
@@ -143,7 +143,7 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
       return {
         ...shown,
         preview: { at, part: 0 },
-        said: `${name} is on the practice screen. ${SCHEDULE[at].title} is cued in Preview.`,
+        said: `${name} is on the practice screen. ${SCHEDULE[at]!.title} is cued in Preview.`,
       }
     }
     case "blank":
@@ -162,7 +162,7 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
     case "prevSlide":
     case "nextSlide": {
       if (!cued) return { ...next, said: "Preview is empty." }
-      const item = SCHEDULE[cued.at]
+      const item = SCHEDULE[cued.at]!
       const part = clamp(cued.part + (key === "nextSlide" ? 1 : -1), item.parts.length - 1)
       return {
         ...next,
@@ -200,7 +200,7 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
         ...next,
         preview: { at, part: 0 },
         movedAt: null,
-        said: `${SCHEDULE[at].title} is cued in Preview.`,
+        said: `${SCHEDULE[at]!.title} is cued in Preview.`,
       }
     }
     case "findSong":

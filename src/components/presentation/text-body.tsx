@@ -217,7 +217,7 @@ export function TextContent({ el, build }: { el: TextBody; build?: ParagraphBuil
                   textIndent: hang || undefined,
                 }}
               >
-                {!empty && <BulletMark p={p} body={el} number={numbers[pi]} />}
+                {!empty && <BulletMark p={p} body={el} number={numbers[pi] ?? null} />}
                 {spans}
               </Para>
             )

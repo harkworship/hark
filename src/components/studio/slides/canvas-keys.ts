@@ -41,7 +41,7 @@ export function onCanvasKey(e: ReactKeyboardEvent, { elements, selectedIds, sing
       return
     }
     e.preventDefault()
-    usePresentationStore.getState().setSelection(withGroups(currentElements(), stops[next]))
+    usePresentationStore.getState().setSelection(withGroups(currentElements(), stops[next]!))
     return
   }
   if (cmd.kind === "edit") {

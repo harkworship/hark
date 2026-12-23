@@ -18,7 +18,7 @@ export const themeDesigner: Part<DesignerState> = (set, get) => ({
         ? structuredClone(
             (
               BUILTIN_SUMMARY_THEMES.find((t) => t.id === SUMMARY_NEW_FROM) ??
-              BUILTIN_SUMMARY_THEMES[0]
+              BUILTIN_SUMMARY_THEMES[0]!
             ).master,
           )
         : defaultMaster()

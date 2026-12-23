@@ -42,7 +42,7 @@ function spanOf(frame: VerseRenderData | null, item: ScheduleItem): WordSpan | u
 function slideShowing(slides: readonly ScheduleSlide[], span: WordSpan): number {
   let holds = -1
   for (let i = 0; i < slides.length; i++) {
-    const at = wordSpan(slides[i].render)
+    const at = wordSpan(slides[i]!.render)
     if (!at) continue
     if (sameSpan(at, span)) return i
     const first =

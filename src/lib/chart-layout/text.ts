@@ -16,12 +16,12 @@ export function formatValue(v: number, format?: string): string {
   const [, prefix, digits, percent, suffix] = m
   const scaled = percent ? v * 100 : v
   // toFixed throws past 100 places; nobody reads more than a few.
-  const places = Math.min(20, digits.split(".")[1]?.length ?? 0)
+  const places = Math.min(20, digits!.split(".")[1]?.length ?? 0)
   const fixed = Math.abs(scaled).toFixed(places)
   const [whole, frac] = fixed.split(".")
-  const body = digits.includes(",") ? whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : whole
+  const body = digits!.includes(",") ? whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : whole
   const sign = scaled < 0 && Number(fixed) !== 0 ? "-" : ""
-  return `${sign}${literal(prefix)}${body}${frac ? `.${frac}` : ""}${percent}${literal(suffix)}`
+  return `${sign}${literal(prefix!)}${body}${frac ? `.${frac}` : ""}${percent}${literal(suffix!)}`
 }
 
 /** About how wide the text is. There is no DOM here to measure it with. */
@@ -30,7 +30,7 @@ export const textWidth = (text: string, size: number) => text.length * size * 0.
 const isLight = (hex: string) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex)
   if (!m) return false
-  const n = parseInt(m[1], 16)
+  const n = parseInt(m[1]!, 16)
   const lum = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)
   return lum > 150
 }
@@ -38,7 +38,7 @@ const isLight = (hex: string) => {
 /** One colour per slice. The first is the series colour, the rest come from the Office palette. */
 export function sliceColors(base: string, count: number): string[] {
   const rest = PALETTE.filter((c) => c.toLowerCase() !== base.toLowerCase())
-  return Array.from({ length: count }, (_, i) => (i === 0 ? base : rest[(i - 1) % rest.length]))
+  return Array.from({ length: count }, (_, i) => (i === 0 ? base : rest[(i - 1) % rest.length]!))
 }
 
 /** Black or white, whichever reads on `color`. */

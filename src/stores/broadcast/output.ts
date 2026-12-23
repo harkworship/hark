@@ -17,7 +17,7 @@ export function pickThemeForKind(
   kind: ThemeKind | null,
 ): BroadcastTheme {
   const id = kind === "song" ? songThemeId : scriptureThemeId
-  return themes.find((t) => t.id === id) ?? themes[0]
+  return themes.find((t) => t.id === id) ?? themes[0]!
 }
 
 /** Whether edits to the open theme show in the room as they are made: it is the one On screen uses. */

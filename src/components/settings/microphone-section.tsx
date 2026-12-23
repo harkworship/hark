@@ -430,7 +430,7 @@ function MicBoost() {
           max={100}
           step={1}
           value={[percent]}
-          onValueChange={([v]) => setGain((v / 100) * 2)}
+          onValueChange={([v]) => setGain((v! / 100) * 2)}
         />
       </div>
       <div className="flex justify-between text-compact text-text-2">

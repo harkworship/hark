@@ -39,7 +39,7 @@ function layoutBars(el: ChartInput, out: ChartLayout, plot: Plot, segs: Segments
   const barW = plot.catW / (n + 1.5)
   el.series.forEach((s, si) => {
     const offset = ((stacked ? 0 : si) - (n - 1) / 2) * barW
-    segs[si].forEach((seg, ci) => {
+    segs[si]!.forEach((seg, ci) => {
       if (!seg) return
       const from = horizontal ? px(seg.lo, values) : py(seg.hi, values)
       const to = horizontal ? px(seg.hi, values) : py(seg.lo, values)
@@ -78,11 +78,11 @@ function layoutLines(el: ChartInput, out: ChartLayout, plot: Plot, segs: Segment
   el.series.forEach((s, si) => {
     let d = ""
     const dots: ChartMark[] = []
-    segs[si].forEach((seg, ci) => {
+    segs[si]!.forEach((seg, ci) => {
       if (!seg) return
       const x = plot.catCentre(ci)
       const y = plot.py(seg.end, plot.values)
-      d += `${segs[si][ci - 1] ? "L" : "M"}${round(x, 2)} ${round(y, 2)} `
+      d += `${segs[si]![ci - 1] ? "L" : "M"}${round(x, 2)} ${round(y, 2)} `
       dots.push({ kind: "dot", x, y, r: size * 0.25, color: s.color })
       if (s.labels) out.dataLabels.push(valueLabel(el, s.values[ci], { x, y: y - size * 0.8 }))
     })
@@ -98,7 +98,7 @@ function layoutAreas(el: ChartInput, out: ChartLayout, plot: Plot, segs: Segment
   el.series.forEach((s, si) => {
     const top: string[] = []
     const bottom: string[] = []
-    segs[si].forEach((seg, ci) => {
+    segs[si]!.forEach((seg, ci) => {
       if (!seg) return
       const x = round(plot.catCentre(ci), 2)
       top.push(`${x} ${round(py(seg.hi, values), 2)}`)

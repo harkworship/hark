@@ -30,7 +30,7 @@ export function MicStep() {
   ]
   const lost = missing !== null && value === missing
   const noMics = listed && devices.length === 0 && failed === null && value === DEFAULT
-  const chosen = cards.find((c) => c.id === value) ?? cards[0]
+  const chosen = cards.find((c) => c.id === value) ?? cards[0]!
   return (
     <Layout
       n={1}

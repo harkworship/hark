@@ -16,7 +16,7 @@ export function nearestKept(
 ): string | null {
   if (id === null) return null
   for (let i = order.indexOf(id); i >= 0 && i < order.length; i += dir) {
-    if (keep.has(order[i])) return order[i]
+    if (keep.has(order[i]!)) return order[i]!
   }
   return keep.has(id) ? id : null
 }

@@ -21,7 +21,7 @@ function moveInGrid(event: KeyboardEvent<HTMLDivElement>) {
   const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
   const at = items.findIndex((item) => item === document.activeElement)
   if (at < 0) return
-  const columns = items.slice(1).filter((item) => item.offsetTop === items[1].offsetTop).length
+  const columns = items.slice(1).filter((item) => item.offsetTop === items[1]!.offsetTop).length
   const step = {
     ArrowDown: at === 0 ? 1 : columns,
     ArrowUp: -columns,
@@ -31,7 +31,7 @@ function moveInGrid(event: KeyboardEvent<HTMLDivElement>) {
   if (!step) return
   event.preventDefault()
   event.stopPropagation()
-  items[Math.max(0, Math.min(items.length - 1, at + step))].focus()
+  items[Math.max(0, Math.min(items.length - 1, at + step))]!.focus()
 }
 
 export function BuilderOptions({ disabled }: { disabled: boolean }) {

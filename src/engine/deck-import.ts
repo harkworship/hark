@@ -132,7 +132,7 @@ const presentations = (n: number) => `${n} presentation${n === 1 ? "" : "s"}`
 function report(imported: Imported[], failed: { name: string; why: string }[]) {
   const total = imported.length + failed.length
   if (total === 1 && failed.length === 1) {
-    notify.error(`Couldn't import ${failed[0].name}`, { detail: failed[0].why })
+    notify.error(`Couldn't import ${failed[0]!.name}`, { detail: failed[0]!.why })
     return
   }
   const leftOut = imported.flatMap(({ deck, leftOut: note }) =>
@@ -149,7 +149,7 @@ function report(imported: Imported[], failed: { name: string; why: string }[]) {
     notify.warn(`Imported ${presentations(total)}`, { detail: leftOut.join(" ") })
   } else {
     // A mix came in more than one way, so no one line is true of all of it.
-    const { how } = imported[0]
+    const { how } = imported[0]!
     const same = imported.every((i) => i.how === how)
     notify.success(`Imported ${presentations(total)}`, { detail: same ? how : undefined })
   }

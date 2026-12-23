@@ -24,8 +24,8 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
   addScripture: (verses, reference, opts) =>
     set((state) => {
       if (verses.length === 0) return state
-      const first = verses[0]
-      const last = verses[verses.length - 1]
+      const first = verses[0]!
+      const last = verses[verses.length - 1]!
       const dup = state.items.some(
         (i) =>
           i.kind === "scripture" &&
@@ -185,13 +185,13 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
       if (idx === -1) idx = state.items.findIndex((i) => matches(i, false))
       if (idx === -1) return state
 
-      const item = state.items[idx]
+      const item = state.items[idx]!
       if (item.kind !== "scripture" || !item.verses[0]) return state
 
       found = true
       const items = [...state.items]
       // The book-only match may be another chapter: "Romans 8", then "Romans 12:1".
-      items[idx] = {
+      items[idx]! = {
         ...item,
         verses,
         reference,

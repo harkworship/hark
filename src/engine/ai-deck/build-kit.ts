@@ -112,7 +112,7 @@ function* briefSteps(plan: BuilderPlan, opts: BriefOptions): Generator<void, Pre
   const base: KitOptions = { rotation, newId, series: plan.series, meter: opts.meter }
   const slides: Slide[] = []
   const add = (made: Slide[], notes: string) => {
-    if (notes && made.length) made[0] = { ...made[0], notes: [notes, ...(made[0].notes ?? [])] }
+    if (notes && made.length) made[0] = { ...made[0]!, notes: [notes, ...(made[0]!.notes ?? [])] }
     slides.push(...made)
   }
 

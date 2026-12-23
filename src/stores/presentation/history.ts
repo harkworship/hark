@@ -48,7 +48,7 @@ export const history: Part<HistoryState> = (set, get) => ({
   undo: () => {
     const { past, future, draft, activeSlideId } = get()
     if (past.length === 0 || !draft) return
-    const prev = past[past.length - 1]
+    const prev = past[past.length - 1]!
     activeAt.set(draft, activeSlideId)
     themeAt.set(draft, get().activeThemeId)
     set({
@@ -64,7 +64,7 @@ export const history: Part<HistoryState> = (set, get) => ({
   redo: () => {
     const { past, future, draft, activeSlideId } = get()
     if (future.length === 0 || !draft) return
-    const next = future[0]
+    const next = future[0]!
     activeAt.set(draft, activeSlideId)
     themeAt.set(draft, get().activeThemeId)
     set({

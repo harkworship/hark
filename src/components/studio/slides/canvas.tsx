@@ -59,7 +59,7 @@ function useStage(slideSize: { w: number; h: number }, zoom: number | null) {
     (node: HTMLDivElement | null) => {
       if (!node) return
       const ro = new ResizeObserver(([entry]) => {
-        const { width, height } = entry.contentRect
+        const { width, height } = entry!.contentRect
         setSize({ w: width, h: height })
         const fit = Math.min((width - PAD * 2) / slideSize.w, (height - PAD * 2) / slideSize.h)
         if (fit > 0) studioUi.set({ fitScale: fit })
@@ -201,7 +201,7 @@ export function SlidesCanvas() {
     () => elements.filter((e) => selectedIds.includes(e.id)),
     [elements, selectedIds],
   )
-  const single = selected.length === 1 ? selected[0] : null
+  const single = selected.length === 1 ? selected[0]! : null
   const frame: (RotBox & { multi: boolean }) | null = single
     ? { ...boxOf(single), multi: false }
     : selected.length > 1

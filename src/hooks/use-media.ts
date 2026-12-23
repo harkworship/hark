@@ -92,9 +92,9 @@ async function addEach<T>(
   if (added.length > 0) useMediaStore.getState().addItems(added)
   if (failed.length === 0) return
   const one = failed.length === 1
-  notify.error(`Couldn't import ${one ? failed[0].name : `${failed.length} files`}`, {
+  notify.error(`Couldn't import ${one ? failed[0]!.name : `${failed.length} files`}`, {
     id: "media-import",
-    detail: one ? failed[0].why : `${failed.map((f) => f.name).join(", ")}. ${failed[0].why}`,
+    detail: one ? failed[0]!.why : `${failed.map((f) => f.name).join(", ")}. ${failed[0]!.why}`,
   })
 }
 

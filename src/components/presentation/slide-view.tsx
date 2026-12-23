@@ -542,7 +542,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
     const node = ref.current
     if (!node) return
     const ro = new ResizeObserver((entries) => {
-      const { width, height } = entries[0].contentRect
+      const { width, height } = entries[0]!.contentRect
       if (width > 0 && height > 0) {
         setScale(Math.min(width / slideW, height / slideH))
       }

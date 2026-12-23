@@ -286,7 +286,7 @@ export function ringBox(parts: Box[]): Box | null {
   const bottom = Math.max(...parts.map((r) => r.top + r.height))
   const union = { left, top, width: right - left, height: bottom - top }
   const covered = parts.reduce((sum, r) => sum + r.width * r.height, 0)
-  return union.width * union.height > covered * 1.25 ? parts[0] : union
+  return union.width * union.height > covered * 1.25 ? parts[0]! : union
 }
 
 export interface Placement {

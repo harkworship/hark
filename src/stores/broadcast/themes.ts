@@ -4,8 +4,8 @@ import type { Part, ThemesState } from "./state"
 
 export const themeLibrary: Part<ThemesState> = (set, get) => ({
   themes: [...BUILTIN_THEMES],
-  scriptureThemeId: BUILTIN_THEMES[0].id,
-  songThemeId: BUILTIN_THEMES[0].id,
+  scriptureThemeId: BUILTIN_THEMES[0]!.id,
+  songThemeId: BUILTIN_THEMES[0]!.id,
   saveTheme: (theme) =>
     set((s) => ({
       themes: s.themes.some((t) => t.id === theme.id)
@@ -16,7 +16,7 @@ export const themeLibrary: Part<ThemesState> = (set, get) => ({
     const s = get()
     if (!s.themes.some((t) => t.id === id && !t.builtin)) return
     // A default that goes with the theme falls back to the first built-in.
-    const fallback = BUILTIN_THEMES[0].id
+    const fallback = BUILTIN_THEMES[0]!.id
     set({
       themes: s.themes.filter((t) => t.id !== id),
       ...(s.scriptureThemeId === id && { scriptureThemeId: fallback }),

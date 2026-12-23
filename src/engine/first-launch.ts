@@ -300,7 +300,7 @@ function firstHeard(): DetectionResult | null {
   if (heard.length === 0) return null
   // The earliest batch with words, strongest first. A hit without them, which
   // Show could only give as a reference, counts only while there's no other.
-  const batches = [...new Set(heard.map((d) => heardAt[d.verse_ref]))].sort((a, b) => a - b)
+  const batches = [...new Set(heard.map((d) => heardAt[d.verse_ref]!))].sort((a, b) => a - b)
   for (const at of batches) {
     const hit = heard.find((d) => heardAt[d.verse_ref] === at && d.verse_text)
     if (hit) return hit

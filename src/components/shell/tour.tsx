@@ -22,7 +22,7 @@ export function Tour() {
   const steps = useTour((s) => s.steps)
   const at = useTour((s) => s.at)
   if (!steps) return null
-  const step = steps[at]
+  const step = steps[at]!
   return (
     <>
       <p role="status" className="sr-only">

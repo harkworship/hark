@@ -81,7 +81,7 @@ const ROLE_NAMES: Record<string, string> = {
 function roleName(id: string, s: ReturnType<typeof themeUi.get>): string {
   if (s.mode === "song" && id === "verse") return chorusOnShow(s) ? "Chorus text" : "Verse text"
   if (s.mode === "song" && id === "reference") return "Title"
-  return ROLE_NAMES[id]
+  return ROLE_NAMES[id]!
 }
 
 type HitId = "verse" | "reference" | "label" | "logo"
@@ -830,7 +830,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
     (node: HTMLDivElement | null) => {
       if (!node) return
       const ro = new ResizeObserver(([entry]) => {
-        const { width, height } = entry.contentRect
+        const { width, height } = entry!.contentRect
         setSize({ w: width, h: height })
         const fit = Math.min((width - PAD * 2) / resW, (height - PAD * 2 - row) / resH)
         if (fit > 0) themeUi.set({ fitScale: fit })

@@ -311,7 +311,7 @@ function dropCurrent() {
   const heard = state.heard.filter(rest)
   if (heard.length === 0) return keepOnly(heard, {})
   const page = Math.min(state.heard.slice(0, state.page).filter(rest).length, heard.length - 1)
-  keepOnly(heard, { page, hidesAt: keepHeard(), said: onCard(heard[page], page, heard.length) })
+  keepOnly(heard, { page, hidesAt: keepHeard(), said: onCard(heard[page]!, page, heard.length) })
 }
 
 /**
@@ -323,8 +323,8 @@ function expire() {
   const shown = onScreen(state)
   const heard = state.heard.filter((h) => h.key !== shown && fresh(h))
   if (heard.length === 0) return keepOnly(heard, {})
-  until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, now + MIN_SHOWN_MS)
-  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
+  until = Math.max((heardAt.get(heard[0]!.key) ?? 0) + HEARD_MS, now + MIN_SHOWN_MS)
+  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0]!, 0, heard.length) })
 }
 
 function heardWord(item: Heard): string {
@@ -394,8 +394,8 @@ function resume(now: number) {
   const at = heard.findIndex((h) => h.key === onScreen(state))
   if (at !== -1) return keepOnly(heard, { page: at, hidesAt: arm() })
   // The item on screen was stale. Move to the newest of the rest.
-  until = Math.max((heardAt.get(heard[0].key) ?? 0) + HEARD_MS, clock() + MIN_SHOWN_MS)
-  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0], 0, heard.length) })
+  until = Math.max((heardAt.get(heard[0]!.key) ?? 0) + HEARD_MS, clock() + MIN_SHOWN_MS)
+  keepOnly(heard, { page: 0, hidesAt: arm(), said: onCard(heard[0]!, 0, heard.length) })
 }
 
 export const island = {
@@ -437,7 +437,7 @@ export const island = {
       0,
       heard.findIndex((h) => h.key === shown),
     )
-    const front = heard[page]
+    const front = heard[page]!
     // A new card, or the item on screen heard again, starts its time over.
     const hidesAt = shown === undefined || shown === item.key ? keepHeard() : arm()
     const said =

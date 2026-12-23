@@ -77,15 +77,16 @@ export function ContextToolbar() {
   const crop = useStudioUi((s) => s.crop)
   const editing = useStudioUi((s) => s.editingTextId)
 
+  const first = sel[0]
   let bar: ReactNode
   if (crop) bar = <CropBar />
-  else if (sel.length === 0) bar = <SlideBar />
+  else if (!first) bar = <SlideBar />
   else if (sel.length > 1) bar = <MultiBar sel={sel} />
-  else if (sel[0].locked) bar = <LockedBar />
-  else if (sel[0].type === "text") bar = <TextBar el={sel[0]} editing={editing === sel[0].id} />
-  else if (sel[0].type === "image") bar = <ImageBar el={sel[0]} />
-  else if (sel[0].type === "shape") bar = <ShapeBar el={sel[0]} />
-  else if (sel[0].type === "video") bar = <VideoBar el={sel[0]} />
+  else if (first.locked) bar = <LockedBar />
+  else if (first.type === "text") bar = <TextBar el={first} editing={editing === first.id} />
+  else if (first.type === "image") bar = <ImageBar el={first} />
+  else if (first.type === "shape") bar = <ShapeBar el={first} />
+  else if (first.type === "video") bar = <VideoBar el={first} />
   else bar = <SlideBar />
 
   return (
@@ -393,7 +394,7 @@ function TextBar({ el, editing }: { el: TextElement; editing: boolean }) {
 
 /** Alignment, lists and spacing: the paragraph settings, folded into one popover. */
 function ParagraphPopover({ el }: { el: TextElement }) {
-  const align = ALIGN.find((a) => a.id === el.align) ?? ALIGN[0]
+  const align = ALIGN.find((a) => a.id === el.align) ?? ALIGN[0]!
   const list = el.list ?? "none"
   return (
     <StudioPopover
@@ -473,7 +474,7 @@ export function FontPicker({
   const q = query.trim().toLowerCase()
   const matches = q ? fonts.filter((f) => f.toLowerCase().includes(q)) : fonts
   const shown = matches.slice(0, FONT_LIMIT)
-  const name = (f: string) => f.split(",")[0].replace(/["']/g, "")
+  const name = (f: string) => f.split(",")[0]!.replace(/["']/g, "")
 
   return (
     <StudioPopover
@@ -628,7 +629,7 @@ function CropBar() {
     const rect = clampRect({ ...crop.rect, w, h }, crop.full)
     studioUi.set({ crop: { ...crop, rect: ratio ? fitRatio(rect, ratio, crop.full) : rect } })
   }
-  const shape = CROP_RATIOS.find((r) => r.id === crop.ratio) ?? CROP_RATIOS[0]
+  const shape = CROP_RATIOS.find((r) => r.id === crop.ratio) ?? CROP_RATIOS[0]!
   const shapes: MenuSpec = CROP_RATIOS.map((r) => ({
     label: r.label,
     checked: crop.ratio === r.id,

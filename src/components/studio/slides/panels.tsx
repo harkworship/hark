@@ -389,7 +389,7 @@ function PositionPanel({ sel }: { sel: SlideElement[] }) {
   const one = sel.length === 1 ? sel[0] : null
   const locked = sel.every((e) => e.locked)
   const [keepRatio, setKeepRatio] = useState(true)
-  const opacity = sel[0].opacity
+  const opacity = sel[0]!.opacity
 
   const setBox = (key: "x" | "y" | "w" | "h", v: number) => {
     if (!one) return
@@ -570,7 +570,7 @@ function ColourPanel() {
     if (target === "background") {
       if (bg)
         ps().setSlideBackground(
-          { ...bg, type: "gradient", gradient: g, color: g.stops[0].color },
+          { ...bg, type: "gradient", gradient: g, color: g.stops[0]!.color },
           history,
         )
       return
@@ -578,7 +578,7 @@ function ColourPanel() {
     patchSelected(
       (e) =>
         e.type === "shape"
-          ? { fillType: "gradient", fillGradient: g, fill: g.stops[0].color }
+          ? { fillType: "gradient", fillGradient: g, fill: g.stops[0]!.color }
           : null,
       history,
     )
@@ -614,7 +614,7 @@ function ColourPanel() {
           <Chip
             on={!gradient}
             onClick={() => {
-              if (gradient) onChange(gradient.stops[0].color, "once")
+              if (gradient) onChange(gradient.stops[0]!.color, "once")
             }}
           >
             Solid
@@ -673,7 +673,7 @@ function presetOf(a: ElementAnimation | undefined): string {
 
 function AnimatePanel({ sel }: { sel: SlideElement[] }) {
   const all = useCurrentElements()
-  const a = sel[0].animation
+  const a = sel[0]!.animation
   const cur = presetOf(a)
   const animated = all.filter((e) => e.animation && e.animation.type !== "none").length
 

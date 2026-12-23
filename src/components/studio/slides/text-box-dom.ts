@@ -38,7 +38,7 @@ export function stylesAt(
   for (let n = at instanceof HTMLElement ? at : at.parentElement; n && n !== box; ) {
     const size = parseFloat(n.style.fontSize)
     if (out.fontSize === null && size > 0) out.fontSize = Math.round(size)
-    const family = n.style.fontFamily.split(",")[0].replace(/['"]/g, "").trim()
+    const family = n.style.fontFamily.split(",")[0]!.replace(/['"]/g, "").trim()
     if (out.fontFamily === null && family) out.fontFamily = family
     if (out.color === null && n.style.color) out.color = rgbToHex(n.style.color)
     n = n.parentElement
@@ -153,15 +153,15 @@ export function insertPlain(box: HTMLElement, range: Range, text: string): void 
   const blockOf = (n: Node) => blocks.find((b) => b.contains(n))
   // A range on the box itself, as select-all makes, moves its ends into the
   // paragraphs, so the text lands in one.
-  const last = blocks[blocks.length - 1]
+  const last = blocks[blocks.length - 1]!
   if (range.endContainer === box) {
     const i = range.endOffset
-    if (i > 0) range.setEnd(blocks[i - 1], blocks[i - 1].childNodes.length)
-    else range.setEnd(blocks[0], 0)
+    if (i > 0) range.setEnd(blocks[i - 1]!, blocks[i - 1]!.childNodes.length)
+    else range.setEnd(blocks[0]!, 0)
   }
   if (range.startContainer === box) {
     const i = range.startOffset
-    if (i < blocks.length) range.setStart(blocks[i], 0)
+    if (i < blocks.length) range.setStart(blocks[i]!, 0)
     else range.setStart(last, last.childNodes.length)
   }
   const from = blockOf(range.startContainer)
@@ -178,7 +178,7 @@ export function insertPlain(box: HTMLElement, range: Range, text: string): void 
   range.setStart(joinAt, joinOffset)
   range.collapse(true)
   const lines = text.replace(/\r\n?/g, "\n").split("\n")
-  const first = document.createTextNode(lines[0])
+  const first = document.createTextNode(lines[0]!)
   range.insertNode(first)
   let end = first
   let block = from
@@ -237,7 +237,7 @@ export function offsetOf(box: HTMLElement, c: Node, o: number): number {
   const blocks = blocksOf(box)
   let at = 0
   for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i]
+    const b = blocks[i]!
     if (c === box && b !== box) {
       if (o <= i) return at
     } else if (b.contains(c)) {
@@ -256,7 +256,7 @@ export function pointAt(box: HTMLElement, n: number): [Node, number] {
   const blocks = blocksOf(box)
   let at = 0
   for (let i = 0; i < blocks.length; i++) {
-    const b = blocks[i]
+    const b = blocks[i]!
     const len = (b.textContent ?? "").length
     if (n <= at + len || i === blocks.length - 1) {
       let k = Math.min(Math.max(0, n - at), len)
@@ -346,8 +346,8 @@ export function underlineRange(box: HTMLElement, r: Range): void {
     t.before(span)
     span.append(t)
   }
-  r.setStart(picked[0], 0)
-  r.setEnd(picked[picked.length - 1], picked[picked.length - 1].length)
+  r.setStart(picked[0]!, 0)
+  r.setEnd(picked[picked.length - 1]!, picked[picked.length - 1]!.length)
 }
 
 /** Clear `prop` from every run in the box, unwrapping a run left with no style of its own. */
@@ -423,7 +423,7 @@ export function styleRange(box: HTMLElement, r: Range, prop: RunCss, value: stri
   box.normalize()
   if (spans.length === 0) return null
   const after = document.createRange()
-  after.setStart(spans[0], 0)
-  after.setEnd(spans[spans.length - 1], spans[spans.length - 1].childNodes.length)
+  after.setStart(spans[0]!, 0)
+  after.setEnd(spans[spans.length - 1]!, spans[spans.length - 1]!.childNodes.length)
   return after
 }

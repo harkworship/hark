@@ -113,7 +113,7 @@ export function markParagraphs(root: HTMLElement, el: TextElement): void {
   const numbers = autoNumbers(paras)
   let legacy = 0
   blocks.forEach((block, i) => {
-    const p = paras[i]
+    const p = paras[i]!
     const list = p.list ?? el.list ?? "none"
     const vars: Record<string, string> = {}
     let mark: string | null = null
@@ -126,7 +126,7 @@ export function markParagraphs(root: HTMLElement, el: TextElement): void {
             ? "•"
             : b.char
       // As on the slide, an empty line and a bullet with no character draw nothing.
-      if (p.runs[0].text && label) {
+      if (p.runs[0]!.text && label) {
         mark = label
         const cs = getComputedStyle(firstText(block)?.parentElement ?? block)
         const size = parseFloat(cs.fontSize)
@@ -167,7 +167,7 @@ export function rgbToHex(rgb: string): string | null {
   if (rgb.startsWith("#")) return rgb
   const m = rgb.match(/rgba?\(([^)]+)\)/)
   if (!m) return null
-  const parts = m[1].split(",").map((s) => s.trim())
+  const parts = m[1]!.split(",").map((s) => s.trim())
   const hex = (n: number) => Math.round(n).toString(16).padStart(2, "0")
   let out = `#${hex(Number(parts[0]))}${hex(Number(parts[1]))}${hex(Number(parts[2]))}`
   if (parts[3] != null) {

@@ -100,7 +100,7 @@ const LOOK_CHIPS: { id: LookFeel | "all"; label: string }[] = [
 
 /** The slide a look tile shows: a verse, or a hymn's first slide in the Song designer. */
 const tileVerse = (s: ReturnType<typeof themeUi.get>) =>
-  s.mode === "song" ? s.samples[0].verse : SAMPLES[0].verse
+  s.mode === "song" ? s.samples[0]!.verse : SAMPLES[0]!.verse
 
 function LookTile({
   look,

@@ -338,7 +338,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
         )
       : schedule.findDuplicateScripture(book, chapter, ...verses.map((v) => v.verse))
     if (dupIdx !== -1) {
-      const existing = schedule.items[dupIdx]
+      const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
       if (newest && !chapterOnly) schedule.setActiveItem(existing.id)
       continue
@@ -354,7 +354,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
     const schedule = useScheduleStore.getState()
     const dupIdx = schedule.findDuplicateScripture(d.book_number, d.chapter, d.verse)
     if (dupIdx !== -1) {
-      const existing = schedule.items[dupIdx]
+      const existing = schedule.items[dupIdx]!
       schedule.flashItem(existing.id)
       if (newest) schedule.setActiveItem(existing.id)
       continue
@@ -419,7 +419,7 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   const newest = batch === heard
 
   // Auto-queueable songs are numbers and exactly cued titles.
-  const top = sorted[0]
+  const top = sorted[0]!
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
   if (!topSong && newest && !isMaybe(top.confidence) && !songOnAir(top))
     sayUnread(top.number === null ? top.title : `Hymn ${top.number}`, "song")

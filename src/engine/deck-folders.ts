@@ -112,5 +112,5 @@ function deckFrame(src: string): { id: string; folder: string } | null {
     // Not URL-encoded. Read it as it is.
   }
   const m = /[\\/]pptx[\\/]([^\\/]+)[\\/](?:(r\d+)[\\/])?slide\d+\.png/.exec(text)
-  return m ? { id: m[1], folder: m[2] ?? "" } : null
+  return m ? { id: m[1]!, folder: m[2] ?? "" } : null
 }

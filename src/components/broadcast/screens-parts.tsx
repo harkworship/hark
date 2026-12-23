@@ -74,7 +74,7 @@ export function DisplayPicker({
       : missing
         ? `${missing} not found`
         : index >= 0
-          ? `${displayName(monitors[index], index, monitors.length)} · ${screenSize(monitors[index].size)}`
+          ? `${displayName(monitors[index]!, index, monitors.length)} · ${screenSize(monitors[index]!.size)}`
           : "Choose a display"
   const trouble = monitors.length === 0 || !!missing
   return (

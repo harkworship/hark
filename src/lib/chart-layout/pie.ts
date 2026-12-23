@@ -23,11 +23,11 @@ export function layoutPie(el: ChartInput, out: ChartLayout, box: Box, colors: st
   const r0 = el.kind === "doughnut" ? r1 * 0.55 : 0
   pieAngles(series.values).forEach((a, i) => {
     if (a.end <= a.start) return
-    out.marks.push({ kind: "slice", d: arc(cx, cy, r0, r1, a.start, a.end), color: colors[i] })
+    out.marks.push({ kind: "slice", d: arc(cx, cy, r0, r1, a.start, a.end), color: colors[i]! })
     if (!series.labels) return
     const mid = (a.start + a.end) / 2
     const r = (r0 + r1) / 2
     const at = { x: cx + r * Math.cos(mid), y: cy + r * Math.sin(mid) }
-    out.dataLabels.push(valueLabel(el, series.values[i], { ...at, color: inkOn(colors[i]) }))
+    out.dataLabels.push(valueLabel(el, series.values[i], { ...at, color: inkOn(colors[i]!) }))
   })
 }

@@ -79,7 +79,7 @@ export function effectKindOf(
 export function withAlpha(color: string, alpha: number): string {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())
   if (!m) return color
-  let h = m[1]
+  let h = m[1]!
   if (h.length === 3) h = [...h].map((c) => c + c).join("")
   const n = parseInt(h, 16)
   const a = Math.round(Math.max(0, Math.min(1, alpha)) * 1000) / 1000

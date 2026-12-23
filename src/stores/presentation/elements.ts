@@ -60,7 +60,7 @@ export const elementEdits: Part<ElementsState> = (set, get) => ({
   },
   patchElements: (patches, history = true) => {
     get().commitElements(
-      (els) => els.map((e) => (patches[e.id] ? applyElementPatch(e, patches[e.id]) : e)),
+      (els) => els.map((e) => (patches[e.id] ? applyElementPatch(e, patches[e.id]!) : e)),
       history,
     )
   },

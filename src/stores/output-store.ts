@@ -131,7 +131,7 @@ export function secondaryDisplay(
   if (!display) return null
   return {
     monitorIndex: index,
-    monitor: { ...display, nameUnique: nameIsOwn(monitors, monitors[index]) },
+    monitor: { ...display, nameUnique: nameIsOwn(monitors, monitors[index]!) },
   }
 }
 

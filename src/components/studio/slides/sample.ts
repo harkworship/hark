@@ -201,10 +201,10 @@ export function sampleSlide(x: number, y: number): Sample {
 
   const from = (start: number): Sample => {
     for (let i = start; i < above.length; i++) {
-      const item = itemOf(above[i], on)
+      const item = itemOf(above[i]!, on)
       if (!item || read.has(item.node)) continue
       const { el, node } = item
-      const paint = straightened(el, node, x, y, (ux, uy) => itemPaint(el, node, above[i], ux, uy))
+      const paint = straightened(el, node, x, y, (ux, uy) => itemPaint(el, node, above[i]!, ux, uy))
       // An item Hark can't read stops the look, so it never gives the colour behind it.
       if (paint === false) return false
       if (paint === null) continue

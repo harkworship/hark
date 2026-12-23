@@ -20,7 +20,7 @@ import { useScheduleStore } from "./store"
  * opens such an item into its chapter, and stepping reads on through it.
  */
 export function singleVerse(item: ScheduleItem | null): Verse | null {
-  return item?.kind === "scripture" && item.verses.length === 1 ? item.verses[0] : null
+  return item?.kind === "scripture" && item.verses.length === 1 ? item.verses[0]! : null
 }
 
 /** Whether two verses are the same verse with the same words. */
