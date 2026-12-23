@@ -1,5 +1,6 @@
 /** The card for what Hark just heard. */
 import { useIsland, island, HEARD_MS } from "@/engine/island"
+import { useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, ArrowUpRightIcon } from "lucide-react"
@@ -10,6 +11,7 @@ export function HeardCard({ below }: { below: boolean }) {
   const heard = useIsland((s) => s.heard)
   const page = useIsland((s) => s.page)
   const hidesAt = useIsland((s) => s.hidesAt)
+  const showKey = useKeyLabel("showHeard")
   const item = heard[page]
   if (!item) return null
   const word = item.maybe ? "Maybe" : "Heard"
@@ -79,9 +81,7 @@ export function HeardCard({ below }: { below: boolean }) {
         <Button size="sm" onClick={() => void island.showHeard()}>
           <ArrowUpRightIcon />
           Show
-          <kbd className="font-sans text-xs font-semibold" aria-label="Shift Enter">
-            ⇧↵
-          </kbd>
+          <kbd className="font-sans text-xs font-semibold">{showKey}</kbd>
         </Button>
       </div>
     </div>
