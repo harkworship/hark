@@ -14,6 +14,12 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
+// Windows only starts a program that can show its newer dialogs when a manifest asks for
+// them. tauri-build gives one to the app but not to the tests.
+#[cfg(all(test, target_env = "msvc"))]
+#[link(name = "resource", kind = "dylib")]
+extern "C" {}
+
 /// Send `set_active_translation` to its own handler and every other command to
 /// `handler`. A Bible switch takes its number as the request arrives, because
 /// an async command runs only once its task does, and a later switch's task
