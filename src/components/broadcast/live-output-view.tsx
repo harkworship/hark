@@ -119,7 +119,7 @@ export function LiveOutputView() {
   const ndiVersionRef = useRef(0)
   /** See-through NDI: the verse goes out keyed, with no theme background. */
   const seeThroughRef = useRef(false)
-  const [forNdi] = useState(() => ndiDrawing("live"))
+  const [ndi] = useState(() => ndiDrawing("live"))
 
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
@@ -143,7 +143,7 @@ export function LiveOutputView() {
     if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
 
-  const redrawNdi = useCallback(() => forNdi(() => drawNdi(payloadRef.current)), [drawNdi, forNdi])
+  const redrawNdi = useCallback(() => ndi.run(() => drawNdi(payloadRef.current)), [drawNdi, ndi])
 
   const apply = useCallback(
     (p: LivePayload | null) => {
@@ -162,7 +162,7 @@ export function LiveOutputView() {
       } else {
         setPayload(p)
       }
-      forNdi(() => {
+      ndi.run(() => {
         if (p?.theme) {
           ensureThemeImages(p.theme, imageCacheRef.current, redrawNdi)
           ensureThemeFonts(p.theme, redrawNdi)
@@ -170,7 +170,7 @@ export function LiveOutputView() {
         drawNdi(p)
       })
     },
-    [drawNdi, forNdi, redrawNdi],
+    [drawNdi, ndi, redrawNdi],
   )
 
   useEffect(
@@ -209,6 +209,7 @@ export function LiveOutputView() {
     canvas: ndiCanvasRef,
     version: ndiVersionRef,
     seeThrough: seeThroughRef,
+    drawing: ndi,
     redraw: redrawNdi,
   })
 

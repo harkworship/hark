@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { reportListenFailures } from "@/engine/tauri"
-import { ASK_MS, followState, isOwnName } from "./screens"
+import { ASK_MS, followState, isOwnName, keepAsking } from "./screens"
 
 const order: string[] = []
 let fire: (payload: string) => void = () => {}
@@ -73,6 +73,29 @@ describe("followState", () => {
     await vi.advanceTimersByTimeAsync(ASK_MS * 3)
     expect(order).toEqual([])
     expect(apply).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps trying to put up what failed when it can't listen, and says so once", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    listenFails = true
+    const failed = vi.fn()
+    const apply = vi.fn((_value: string | null) => {})
+    apply.mockImplementationOnce(() => {
+      throw new Error("bad theme")
+    })
+    apply.mockImplementationOnce(() => {
+      throw new Error("bad theme")
+    })
+    const stop = reportListenFailures(failed, () => followState<string>("changed", "get", apply))
+    await vi.advanceTimersByTimeAsync(0)
+    for (let n = 0; n < 4; n++) {
+      answer("slide")
+      await vi.advanceTimersByTimeAsync(ASK_MS)
+    }
+    expect(apply).toHaveBeenCalledTimes(3)
+    expect(failed).toHaveBeenCalledTimes(1)
+    stop()
   })
 
   it("reports a first read that fails, so an empty screen has a reason", async () => {
@@ -215,4 +238,14 @@ describe("isOwnName", () => {
   it.each(OWN_NAMES)("counts %s as the display's own name", (name) => {
     expect(isOwnName(name)).toBe(true)
   })
+})
+
+it("goes on asking after an ask that throws", async () => {
+  vi.useFakeTimers()
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  const ask = vi.fn(() => Promise.reject(new Error("broken")))
+  const stop = keepAsking(ask)
+  await vi.advanceTimersByTimeAsync(ASK_MS * 2)
+  expect(ask).toHaveBeenCalledTimes(3)
+  stop()
 })
