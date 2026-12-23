@@ -106,6 +106,8 @@ impl MediaTable {
 pub(crate) struct Resolved {
     pub rel: String,
     pub natural: Option<(u32, u32)>,
+    /// A drawing Hark couldn't draw every part of.
+    pub partial: bool,
 }
 
 static TMP: AtomicU64 = AtomicU64::new(0);
@@ -198,6 +200,7 @@ pub(crate) fn process(
         let file = Resolved {
             rel: format!("{prefix}/{name}"),
             natural: ready.natural,
+            partial: ready.partial,
         };
         Ok(Ok((file, ready.bytes.len() as u64)))
     };
@@ -231,6 +234,7 @@ fn prepare(pkg: &Package, req: &Req) -> Result<Prepared, String> {
             bytes,
             ext: store_ext(&req.path),
             natural: None,
+            partial: false,
         });
     }
     // A decoder bug on one odd picture loses that picture, not the deck.
@@ -242,6 +246,7 @@ struct Prepared {
     bytes: Vec<u8>,
     ext: String,
     natural: Option<(u32, u32)>,
+    partial: bool,
 }
 
 fn dims(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -272,10 +277,10 @@ fn kept_ext(ext: &str) -> Option<&'static str> {
 /// largest use needs.
 fn prepare_image(bytes: &[u8], path: &str, req: &Req) -> Result<Prepared, String> {
     let ext = ext_of(path);
-    let svg = match ext.as_str() {
+    let (svg, complete) = match ext.as_str() {
         // A compressed SVG can't be checked, and is rare enough to skip.
         "svgz" => return Err("compressed SVG isn't supported".into()),
-        "svg" => clean_svg(bytes)?,
+        "svg" => (clean_svg(bytes)?, true),
         "emf" | "wmf" => metafile_svg(bytes, ext == "wmf").ok_or("metafile can't be drawn")?,
         _ => return prepare_bitmap(bytes, &ext, req),
     };
@@ -283,17 +288,18 @@ fn prepare_image(bytes: &[u8], path: &str, req: &Req) -> Result<Prepared, String
         bytes: svg,
         ext: "svg".into(),
         natural: None,
+        partial: !complete,
     })
 }
 
-/// An SVG drawn from an EMF or WMF file. Records the drawer skips are left out of it.
-fn metafile_svg(bytes: &[u8], is_wmf: bool) -> Option<Vec<u8>> {
+/// An SVG drawn from an EMF or WMF file, and whether every part of it was drawn.
+fn metafile_svg(bytes: &[u8], is_wmf: bool) -> Option<(Vec<u8>, bool)> {
     let drawn = if is_wmf {
         wmf_to_svg(bytes)
     } else {
         emf_to_svg(bytes)
     }?;
-    Some(drawn.svg.into_bytes())
+    Some((drawn.svg.into_bytes(), drawn.complete))
 }
 
 fn prepare_bitmap(bytes: &[u8], ext: &str, req: &Req) -> Result<Prepared, String> {
@@ -306,6 +312,7 @@ fn prepare_bitmap(bytes: &[u8], ext: &str, req: &Req) -> Result<Prepared, String
             bytes: bytes.to_vec(),
             ext: ext.into(),
             natural: Some((w, h)),
+            partial: false,
         })
     };
     if ext == "gif" && is_animated_gif(bytes) {
@@ -345,6 +352,7 @@ fn prepare_bitmap(bytes: &[u8], ext: &str, req: &Req) -> Result<Prepared, String
             bytes: encoded,
             ext: new_ext.into(),
             natural: Some((img.width(), img.height())),
+            partial: false,
         }),
     }
 }

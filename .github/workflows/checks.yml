@@ -37,6 +37,32 @@ jobs:
       - run: bun run build
       - run: bun run test run
 
+  relay:
+    name: Phone relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/javascript
+      - run: bun install --frozen-lockfile
+      - run: bun run types
+      - run: bun run typecheck
+      # Runs on this machine only, with no Cloudflare account. The limits the
+      # test waits out are minutes long in production, so they're cut here.
+      - name: Test against a local relay
+        run: |
+          bun run dev --port 8787 --var HARK_SILENT_MS:12000 --var HARK_GONE_MS:8000 \
+            --var HARK_DELETE_MS:15000 --var HARK_MISS_WINDOW_MS:30000 &
+          curl --retry 60 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:8787/api/v1/health
+          bun run test
+
   rust-lint:
     name: Rust lint
     runs-on: ubuntu-24.04

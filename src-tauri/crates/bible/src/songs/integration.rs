@@ -288,6 +288,26 @@ fn a_search_with_an_apostrophe_finds_songs_instead_of_failing() {
 }
 
 #[test]
+fn a_search_in_capitals_reads_and_or_and_not_as_words() {
+    let (db, _b, u) = fixture();
+    seed_song(
+        &Connection::open(u.path()).unwrap(),
+        3,
+        "user-test",
+        30,
+        "My Imported Hymns",
+        "Trust and obey or not near",
+        &[(0, "Verse 1", "verse", "Trust and obey or not near")],
+    );
+    for query in ["TRUST AND OBEY", "OBEY OR", "NOT NEAR", "AND", "NEAR"] {
+        let hits = db.search_songs(query, None, 5).expect(query);
+        let numbers: Vec<_> = hits.iter().map(|s| s.number).collect();
+        assert_eq!(numbers, [Some(30)], "{query}");
+    }
+    drop(db);
+}
+
+#[test]
 fn title_phrase_search_finds_titles_holding_the_words_in_order() {
     let (db, _b, _u) = fixture();
     let titles = |query: &str| {

@@ -50,6 +50,25 @@ impl Finisher<'_> {
         if let Some(name) = self.sections.get(&id) {
             slide.insert("section".into(), Value::from(name.clone()));
         }
+        // The background has no element to name, so it is looked at apart.
+        let mut partial = Vec::new();
+        for part in ["background", "elements"] {
+            if let Some(v) = slide.get(part) {
+                partly_drawn(v, None, self.stored, &mut partial);
+            }
+        }
+        // One element can use the same drawing several times.
+        partial.dedup();
+        issues.extend(partial.into_iter().map(|element| Issue {
+            code: "picture-partial".into(),
+            detail: "Hark couldn't draw every part of a picture, so it may look different."
+                .into(),
+            shared: match &element {
+                Some(id) => out.shared.get(id).cloned(),
+                None => out.background_from.clone(),
+            },
+            element,
+        }));
         let mut slide = Value::Object(slide);
         let mut lost = Vec::new();
         resolve(&mut slide, self.stored, &mut lost);
@@ -128,6 +147,22 @@ impl Lost {
                 _ => "picture",
             },
         }
+    }
+}
+
+/// The id of every element in `v` with a drawing Hark couldn't finish, or `of` for one
+/// outside any element.
+fn partly_drawn(v: &Value, of: Option<&str>, stored: &Stored, out: &mut Vec<Option<String>>) {
+    match v {
+        Value::Array(items) => items.iter().for_each(|v| partly_drawn(v, of, stored, out)),
+        Value::Object(o) => {
+            let of = o.get("id").and_then(Value::as_str).or(of);
+            o.values().for_each(|v| partly_drawn(v, of, stored, out));
+        }
+        Value::String(key) if matches!(stored.get(key), Some(Ok(file)) if file.partial) => {
+            out.push(of.map(str::to_string));
+        }
+        _ => {}
     }
 }
 

@@ -2,17 +2,17 @@ use super::*;
 
 #[test]
 fn fts_query_adds_prefix_wildcards() {
-    assert_eq!(build_song_fts_query("amazing gra"), "amazing* gra*");
+    assert_eq!(build_song_fts_query("amazing gra"), "\"amazing\"* \"gra\"*");
 }
 
 #[test]
 fn fts_query_strips_special_chars() {
-    assert_eq!(build_song_fts_query("holy, holy*"), "holy* holy*");
+    assert_eq!(build_song_fts_query("holy, holy*"), "\"holy\"* \"holy\"*");
 }
 
 #[test]
-fn fts_query_quotes_words_with_an_apostrophe() {
-    assert_eq!(build_song_fts_query("Jesus' name"), "\"Jesus'\"* name*");
+fn fts_query_quotes_every_word() {
+    assert_eq!(build_song_fts_query("Jesus' NAME"), "\"Jesus'\"* \"NAME\"*");
 }
 
 #[test]

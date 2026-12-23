@@ -182,6 +182,25 @@ async fn root_serves_the_phone_remote() {
     assert!(resp.contains("/api/v1/control"));
 }
 
+/// The ones the relay puts on the same page, in `relay/src/index.ts`.
+#[tokio::test]
+async fn the_phone_page_is_kept_to_itself_as_on_the_relay() {
+    let result = start(Arc::new(MockSink::new()), new_shared_status()).await;
+    let resp = raw_http_request(result.bound_port, "GET", "/", None).await;
+    let head = resp.split("\r\n\r\n").next().unwrap_or_default();
+    for line in [
+        "content-type: text/html; charset=utf-8",
+        "cache-control: no-store",
+        "referrer-policy: no-referrer",
+        "x-content-type-options: nosniff",
+        "content-security-policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+         img-src 'self' data: blob:; font-src data:; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ] {
+        assert!(head.lines().any(|sent| sent == line), "{line} is missing from {head}");
+    }
+}
+
 #[tokio::test]
 async fn status_endpoint_returns_the_snapshot_for_the_callers_role() {
     let status = new_shared_status();

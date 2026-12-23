@@ -1,6 +1,6 @@
 //! What a `p:graphicFrame` holds: a table, a chart, an embedded object or a diagram.
 
-use crate::chart::chart_element;
+use crate::chart::{chart_element, NOT_DRAWN};
 use crate::color::Rgba;
 use crate::ctx::{Obj, Walker};
 use crate::pkg::Rels;
@@ -61,9 +61,11 @@ impl Walker<'_> {
             .and_then(|c| c.attr("r:id"))
             .and_then(|id| self.rels().path(id))
             .and_then(|part| self.deck.pkg.read(part))
+            .ok_or(NOT_DRAWN)
             .and_then(|xml| chart_element(&xml, &|n| color.resolve(n, None).map(Rgba::hex)));
-        let Some(mut fields) = fields else {
-            return self.leave_out("Hark can't draw this chart yet, so it was left out.");
+        let mut fields = match fields {
+            Ok(fields) => fields,
+            Err(why) => return self.leave_out(why),
         };
         if fields.remove("flag").is_some() {
             self.issue(

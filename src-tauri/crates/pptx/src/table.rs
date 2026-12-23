@@ -237,12 +237,15 @@ fn cell_body_pr(tc_pr: Option<&XmlNode>) -> XmlNode {
     bp
 }
 
-/// How many columns and rows a merged cell covers, if more than its own.
-fn cell_span(tc: &XmlNode) -> Option<Value> {
-    let count = |name: &str| tc.attr_f(name).map_or(1, |v| v.max(1.0) as usize);
+/// How many columns and rows a merged cell covers, if more than its own. Never past
+/// the edge of the table, whatever the file says.
+fn cell_span(tc: &XmlNode, grid: &Grid, at: Spot) -> Option<Value> {
     let mut span = Obj::new();
-    for (key, name) in [("cols", "gridSpan"), ("rows", "rowSpan")] {
-        let n = count(name);
+    for (key, name, left) in [
+        ("cols", "gridSpan", grid.cols - at.col),
+        ("rows", "rowSpan", grid.rows - at.row),
+    ] {
+        let n = tc.attr_f(name).map_or(1, |v| v as usize).min(left);
         if n > 1 {
             put(&mut span, key, n);
         }
@@ -394,7 +397,7 @@ impl Walker<'_> {
         if !borders.is_empty() {
             put(&mut cell, "borders", Value::Object(borders));
         }
-        if let Some(span) = cell_span(tc) {
+        if let Some(span) = cell_span(tc, grid, at) {
             put(&mut cell, "span", span);
         }
         Value::Object(cell)
@@ -569,6 +572,19 @@ mod tests {
             assert_eq!(t["cells"][0][0]["span"]["cols"], 2);
             assert!(t["cells"][0][1].is_null());
             assert_eq!(t["cells"][0][0]["text"]["inset"]["l"], 14.4);
+        });
+    }
+
+    #[test]
+    fn a_merged_cell_never_covers_more_than_the_table_has() {
+        let cell = r#"<a:tc gridSpan="900000000" rowSpan="900000000"><a:txBody><a:bodyPr/><a:p/></a:txBody></a:tc>"#;
+        let rows = format!(r#"<a:tr h="635000">{cell}{cell}</a:tr><a:tr h="635000">{cell}{cell}</a:tr>"#);
+        with_walker(|w| {
+            let (t, _, _) = w.table(&table_xml("", &rows)).unwrap();
+            assert_eq!(t["cells"][0][0]["span"], json!({"cols": 2, "rows": 2}));
+            assert_eq!(t["cells"][0][1]["span"], json!({"rows": 2}));
+            assert_eq!(t["cells"][1][0]["span"], json!({"cols": 2}));
+            assert!(t["cells"][1][1].get("span").is_none());
         });
     }
 

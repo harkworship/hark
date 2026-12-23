@@ -514,6 +514,40 @@ fn reader_limits_refuse_bad_files() {
 }
 
 #[test]
+fn a_locked_or_old_powerpoint_file_says_how_to_save_it() {
+    // PowerPoint 97 to 2003 files, and any file with a password, start like this.
+    let old = [&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1][..], &[0; 504]].concat();
+    let said = run(&old).unwrap_err().to_string();
+    assert!(said.contains("password") && said.contains(".pptx"), "{said}");
+    // Even with a whole deck inside it, as an old file with an embedded one has.
+    let holding = [old, deck_with(&[(slide(TITLE, ""), vec![])], &[], "")].concat();
+    assert_eq!(run(&holding).unwrap_err().to_string(), said);
+}
+
+#[test]
+fn a_slide_the_deck_lists_but_cannot_find_stays_as_a_blank_one() {
+    let slides = [(slide(TITLE, ""), vec![]), (slide(TITLE, ""), vec![]), (slide(TITLE, ""), vec![])];
+    let listing = |items: &[Rel]| {
+        let part = ("ppt/_rels/presentation.xml.rels", rels(items));
+        run(&deck_with(&slides, &[part], ""))
+    };
+    let deck = listing(&[
+        ("rId1", "slide", "slides/slide1.xml"),
+        ("rId3", "slide", "slides/slide3.xml"),
+    ])
+    .unwrap();
+    let shown: Vec<_> = deck["slides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["elements"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(shown, [1, 0, 1]);
+    assert_eq!(codes(&deck, 1), ["slide-failed"]);
+    assert!(matches!(listing(&[]), Err(ConvertError::NoSlides)));
+}
+
+#[test]
 fn a_paragraph_smaller_than_its_box_carries_its_own_size() {
     let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
       <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></a:xfrm></p:spPr>
@@ -803,6 +837,34 @@ fn a_chart_hark_cant_draw_is_shown_as_its_picture() {
         assert_eq!((&el["type"], &el["what"]), (&"preview".into(), &"other".into()), "{el}");
         let issues = deck["report"]["slides"][0]["issues"].to_string();
         assert!(issues.contains("its picture is shown instead"), "{issues}");
+    }
+}
+
+/// A line chart whose series say how many points they have, and give none.
+fn chart_claiming(series: usize, points: usize) -> Vec<u8> {
+    let one = format!(
+        r#"<c:ser><c:val><c:numRef><c:numCache><c:ptCount val="{points}"/></c:numCache></c:numRef></c:val></c:ser>"#
+    );
+    let chart = format!(
+        r#"<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart>{}</c:lineChart></c:plotArea></c:chart></c:chartSpace>"#,
+        one.repeat(series)
+    );
+    let frame = object_frame("drawingml/2006/chart", r#"<c:chart xmlns:c="c" r:id="rId2"/>"#);
+    deck_with(
+        &[(slide(&frame, ""), vec![("rId2", "chart", "../charts/chart1.xml")])],
+        &[("ppt/charts/chart1.xml", chart.into_bytes())],
+        "",
+    )
+}
+
+#[test]
+fn a_chart_with_too_many_points_is_left_out() {
+    assert_eq!(shown_and_codes(&chart_claiming(5, 3_000)), (1, vec![]));
+    for (series, points) in [(40, 1_000), (1, usize::MAX)] {
+        let deck = chart_claiming(series, points);
+        assert_eq!(shown_and_codes(&deck), (0, vec!["object-dropped".to_string()]));
+        let issues = run(&deck).unwrap()["report"]["slides"][0]["issues"].to_string();
+        assert!(issues.contains("chart too big to show"), "{issues}");
     }
 }
 
@@ -1268,6 +1330,56 @@ fn a_lost_picture_the_slides_share_is_reported_once() {
         assert_eq!(codes(&deck, 0), ["image-missing"], "{part}");
         assert_eq!(codes(&deck, 1), [""; 0], "{part}");
     }
+}
+
+#[test]
+fn a_drawing_hark_can_only_partly_draw_is_reported_once() {
+    use crate::emf::tests::{emf, ints, rec};
+    // Record 120 is a kind Hark doesn't draw.
+    let part = emf(&[rec(120, &[0; 8]), rec(43, &ints(&[0, 0, 5, 5]))]);
+    let whole = emf(&[rec(43, &ints(&[0, 0, 5, 5]))]);
+    let own = |file: &str| {
+        let fill = picture_fill(r#"r:embed="rId2""#);
+        let background = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let shape = TITLE.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
+        let body = format!("{}{shape}", pic_xml(8, "rId2", 0));
+        let xml = slide(&body, "").replace("<p:cSld>", &background);
+        let target = format!("../media/{file}.emf");
+        let deck = deck_with(
+            &[(xml, vec![("rId2", "image", target.as_str())])],
+            &[("ppt/media/part.emf", part.clone()), ("ppt/media/whole.emf", whole.clone())],
+            "",
+        );
+        run(&deck).unwrap()
+    };
+    assert_eq!(codes(&own("whole"), 0), [""; 0]);
+    let deck = own("part");
+    // The background, the picture and the shape's fill.
+    assert_eq!(codes(&deck, 0), ["picture-partial"; 3]);
+    let of: Vec<_> = deck["report"]["slides"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["code"] == "picture-partial")
+        .map(|i| i["elementId"].clone())
+        .collect();
+    let elements = &deck["slides"][0]["elements"];
+    assert_eq!(of, [Value::Null, elements[0]["id"].clone(), elements[1]["id"].clone()]);
+
+    // One on the layout is said once for all its slides.
+    let master = ("rId1", "slideMaster", "../slideMasters/slideMaster1.xml");
+    let files = [
+        ("ppt/slideLayouts/slideLayout1.xml", layout_with(&pic_xml(8, "rId2", 0)).into_bytes()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            rels(&[master, ("rId2", "image", "../media/part.emf")]),
+        ),
+        ("ppt/media/part.emf", part),
+    ];
+    let slides = [(slide(BODY, ""), vec![]), (slide(BODY, ""), vec![])];
+    let deck = run(&deck_with(&slides, &files, "")).unwrap();
+    assert_eq!(codes(&deck, 0), ["picture-partial"]);
+    assert_eq!(codes(&deck, 1), [""; 0]);
 }
 
 /// A master whose lists are marked with a picture.

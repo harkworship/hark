@@ -894,20 +894,26 @@ async function main() {
   await h7.opened
   h7.hello()
   await sleep(500)
+  // The misses above were at least 16 s ago. Let their window pass, or it could end
+  // part way through this one and start the count again.
+  await sleep(15000)
   const CODE7 = (await askCode(h7.ws)).code
   await sleep(300)
   let tripped = -1
-  for (let i = 0; i < 250 && tripped < 0; i++)
-    if (
-      (
-        await post(
+  // Ten at a time, so they all land inside one miss window on a busy machine too.
+  for (let i = 0; i < 250 && tripped < 0; i += 10) {
+    const answers = await Promise.all(
+      Array.from({ length: 10 }, (_, k) =>
+        post(
           "/api/v1/pair",
           { code: "000001" },
-          { "cf-connecting-ip": `10.${i >> 8}.${i & 255}.1` },
-        )
-      )[0] === 429
+          { "cf-connecting-ip": `10.${(i + k) >> 8}.${(i + k) & 255}.1` },
+        ),
+      ),
     )
-      tripped = i
+    const first = answers.findIndex(([status]) => status === 429)
+    if (first >= 0) tripped = i + first
+  }
   check(
     "many addresses, one wrong code each -> 429 after about 100 misses",
     tripped > 50 && tripped <= 110,

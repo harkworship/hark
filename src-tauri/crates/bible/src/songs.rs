@@ -74,7 +74,7 @@ pub struct SongSummary {
 }
 
 /// Build an FTS5 prefix query from free text, so `"amazing gra"` becomes
-/// `amazing* gra*`. Strips FTS5 syntax characters so user input can't produce a
+/// `"amazing"* "gra"*`. Strips FTS5 syntax characters so user input can't produce a
 /// malformed match expression.
 fn build_song_fts_query(input: &str) -> String {
     input
@@ -85,8 +85,9 @@ fn build_song_fts_query(input: &str) -> String {
                 .collect::<String>()
         })
         .filter(|w| !w.is_empty())
-        // FTS5 takes an apostrophe only inside quotes: "jesus'"* matches "Jesus'".
-        .map(|w| if w.contains('\'') { format!("\"{w}\"*") } else { format!("{w}*") })
+        // Quoted, since FTS5 reads a bare AND, OR, NOT or NEAR as an instruction and
+        // takes an apostrophe only inside quotes: "jesus'"* matches "Jesus'".
+        .map(|w| format!("\"{w}\"*"))
         .collect::<Vec<_>>()
         .join(" ")
 }

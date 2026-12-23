@@ -4,7 +4,7 @@
     clippy::many_single_char_names,
     reason = "sizes and colours are worked out as floats and stored as whole numbers, and the maths uses the usual short names"
 )]
-//! Converts a PowerPoint deck into Hark's version 3 presentation JSON.
+//! Converts a PowerPoint deck into Hark's version 2 presentation JSON.
 //!
 //! Nothing here keeps the .pptx. Pictures and video go to the media folder under
 //! their content hash, and the returned JSON only names those files. The fonts a
@@ -66,6 +66,8 @@ const PRESENTATION_VERSION: u32 = 2;
 pub enum ConvertError {
     #[error("This file isn't a PowerPoint deck.")]
     NotPowerPoint,
+    #[error("This file has a password or is in PowerPoint's old format. In PowerPoint, save it as an ordinary .pptx without a password, then import that.")]
+    LockedOrOld,
     #[error("This deck is too large to open.")]
     TooLarge,
     #[error("This deck has file names Hark won't open, so it was refused.")]
@@ -211,29 +213,35 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
 
 /// A slide as the main part lists it.
 struct Listed {
+    /// Empty when the file doesn't say where the slide is. It still takes its place, as
+    /// a blank slide the report names.
     path: String,
     id: u32,
 }
 
 fn slide_list(main: &MainPart) -> Result<Vec<Listed>, ConvertError> {
-    let listed = |s: &XmlNode| {
-        Some(Listed {
-            path: main.rels.path(s.attr("r:id")?)?.to_string(),
-            id: s.attr_f("id").unwrap_or(0.0) as u32,
-        })
+    let listed = |s: &XmlNode| Listed {
+        path: s
+            .attr("r:id")
+            .and_then(|id| main.rels.path(id))
+            .unwrap_or_default()
+            .to_string(),
+        id: s.attr_f("id").unwrap_or(0.0) as u32,
     };
     let list: Vec<Listed> = main
         .xml
         .child("p:sldIdLst")
         .into_iter()
         .flat_map(|l| l.children_named("p:sldId"))
-        .filter_map(listed)
+        .map(listed)
         .collect();
-    match list.len() {
-        0 => Err(ConvertError::NoSlides),
-        n if n > MAX_SLIDES => Err(ConvertError::TooLarge),
-        _ => Ok(list),
+    if list.iter().all(|s| s.path.is_empty()) {
+        return Err(ConvertError::NoSlides);
     }
+    if list.len() > MAX_SLIDES {
+        return Err(ConvertError::TooLarge);
+    }
+    Ok(list)
 }
 
 /// What every slide shares.

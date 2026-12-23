@@ -36,10 +36,10 @@ That's only the starting layout. Desks let the operator build any layout they li
 From left to right:
 
 - **Hark mark.** The rays logo. In Light mode the rays are shaded darker so they read on the grey canvas. In Booth they're unchanged.
-- **Service name and place.** "Church Service" over "Main Hall · Nov 15".
+- **Name and date.** "Hark" over today's date. A window under 1280 px wide leaves them out.
 - **Desk button.** Shows the active desk, like "Main". It opens the desk menu with thumbnails, Alt+1 to Alt+9 shortcuts, Edit layout (Alt+E), New desk and Manage desks.
 - **The island**, centred. See the next section.
-- **Blank screen, Screens and the Settings gear**, on the right.
+- **More, Remote, Blank screen, Screens and the Settings gear**, on the right. More holds the countdown, the theme designer and the Light or Booth switch. Remote shows while the phone server runs, with how many phones are connected. Blank screen reads "Show screens" while the room is blanked.
 
 In edit mode the right side becomes Blank screen, Add piece and Done. Blank screen stays there in every mode so the operator can clear the room in a hurry.
 
@@ -49,11 +49,11 @@ The island is a black pill at the top centre. It's Hark's only way of getting th
 
 At rest it has three parts:
 
-- On the left, the mic level and what Hark is doing ("Listening").
+- On the left, the mic level and what Hark is doing ("Listening"). Pressing it stops or starts listening. Beside it is the Sermon button, with its timer while a sermon runs.
 - In the middle, the on-air pill, red with what the room is showing ("On air · John 3:16").
 - On the right, the service clock.
 
-The on-air pill stays in exactly the same place in every state, so the operator's eye always knows where to look. The left and right groups have equal widths to keep it centred.
+The island is as wide as what it holds, and sits centred in the top bar. In a narrow window it gives up its words first. The Sermon button and what's on air go last.
 
 | State | What it shows |
 |---|---|
@@ -61,14 +61,14 @@ The on-air pill stays in exactly the same place in every state, so the operator'
 | Listening | The normal resting state. |
 | On air | Something is in the room. |
 | Blank | The room screens are blanked. |
-| Heard | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a two-line quote, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
+| Heard | Hark heard a verse, a hymn number or a song title. The island opens into a card under the status row: reference, a pager when there are several, a countdown, a quote of up to three lines, and Not now, Preview and Show (Shift+Enter). For a hymn, the reference reads "Hymn 250" and the quote holds the title and first line. See [Hymns and songs](#hymns-and-songs). |
 | Shown | Brief confirmation after Show. |
 | Problem | Amber, never red. For example "Not hearing", with "Nothing heard since 10:44", a Glacier "Fix mic" button and a Hide pill. |
-| Problem collapsed | After Hide, a thin amber strip with Details and Fix mic stays until the problem is fixed. |
+| Problem collapsed | After Hide, the status row names the problem in amber, with a Details button, until it's fixed. |
 | Notice | A short message that doesn't need action. |
 | Editing | "Editing Main" with Undo. Listening and the clock stay visible. |
 
-When the island opens (Heard or Problem), it covers the Live captions strip and nothing else. The other pieces don't move.
+When the island opens (Heard or Problem), it drops down over the pieces below it and dims the rest of the window. The pieces don't move.
 
 ## Pieces
 
@@ -77,24 +77,23 @@ Every part of the main screen is a piece: a black rounded card with a title in B
 The standard pieces:
 
 - **Schedule.** The running order of the service: slides, scripture, hymns, notes, videos. The selected item is solid white.
-- **Transcript.** What the preacher has said, with verse references in Glacier. The Sermon toggle lives here.
+- **Transcript.** What the preacher has said, with verse references in Glacier. Its ··· menu starts and stops listening and Sermon mode, like the buttons in the island.
 - **Live captions.** One line of what Hark is hearing right now.
 - **Preview.** What's queued up next. Its Show button (Enter) is the main Glacier action on the screen. Nothing goes to the room without passing through here, apart from Show on a heard verse.
 - **On screen.** What the room sees right now, with a red outline and an "On air" chip. The footer has Clear slide. Use the On screen list in Slides or the Up and Down keys to step what the room sees.
-- **Search.** One field (Ctrl K, or Cmd K on a Mac) with tabs for Book, Context, Songs, Media and Presentations. See [Finding things](#finding-things).
+- **Search.** One field that opens the finder. A taller piece shows the library's Slides, Songs and Media under it. See [Finding things](#finding-things).
 - **Slides.** Two lists side by side. In Preview (white dot) lists the parts of the cued item, with the held part outlined in white. On screen (red dot) lists the parts of the live item, with the part the room sees outlined in red. A part is a slide, a stanza, a page of a passage, or a verse: a single verse opens into its chapter, so the operator can read on. A click on the left cues that part and a double-click shows it. A click on the right puts that part on screen at once. When only one side has anything, its list fills the piece.
-- **Heard today.** Every verse Hark has heard, newest first, with the verse text, the time and the translation. Rows show "On air", "Shown", or a Show button.
+- **Heard today.** Every verse and song Hark has heard, newest first, with the words, the time and the translation or hymnal. Rows show "On air", "Shown", or a Show button.
 
-Extra pieces from the Add piece tray: Notes, Sermon timer, Song library, Media, Bible, Stage display and Sermon summary.
+Extra pieces from the Add piece tray: Sermon timer and Sermon summary.
 
 A piece can be in one of these modes:
 
 - Default.
 - Edit, with content dimmed to 40%, a bin icon and corner resize handles.
 - Resizing.
-- Held, while the room is blanked. Items show "Held" and "Show instead".
 
-Each piece also has Regular and Compact sizes. A narrow piece drops secondary details first and keeps the main content. Text never goes below 13 px.
+Each piece also has Regular and Compact sizes. A narrow piece drops secondary details first and keeps the main content.
 
 ## Getting something on screen
 
@@ -104,15 +103,15 @@ The normal path is the same for everything:
 2. Check it in Preview.
 3. Press Show or Enter. It moves to On screen, and the island's on-air pill updates. Preview moves on to the next schedule item, or empties when what was shown is not in the schedule.
 
-Heard verses have a shortcut. When the Heard island opens, Show (Shift+Enter) puts the verse straight in the room, Preview queues it, and Not now dismisses it. While the Heard card is open, Preview's own Show reads "Show Next ↵" so the two never get mixed up.
+Heard verses have a shortcut. When the Heard island opens, Show (Shift+Enter) puts the verse straight in the room, Preview queues it, and Not now dismisses it. Enter still shows what's in Preview while the card is open.
 
 If automatic showing is on (Settings, Verse detection), a sure verse or hymn can go straight to the room. Hark waits at least 2.5 seconds between automatic changes. During the wait, the next verse in a reading can queue up. Other matches wait on the heard card. It's off by default, and the settings page warns in amber when it's on.
 
 A passage said aloud ("Romans 8, 1 to 11") comes up as one card titled with the passage, quoting its first verse. Preview and Show take the whole passage, and the schedule gets it as one item. Verses of one chapter said close together ("Matthew 5:3, 5 and 9") make one passage too. A range said past the end of the chapter stops at its last verse. A chapter said without a verse ("Psalm 23") comes up titled with the chapter, and Preview and Show work on its verse 1. It never goes on screen by itself, even with automatic showing on, and a verse heard next refines its schedule item instead of adding another. While a passage is on screen, a verse read from inside it opens no card, since the operator can page to it; with automatic showing on, the passage moves to the page holding that verse.
 
-Blank screen (B by default) hides the room screen without losing what was on air. Blank also pauses automatic showing, even if the screen was already empty. Hark still offers heard items on the card. Press B again to resume and bring back any held item. Show instead replaces what's held, whether you show from Preview, a Heard card or Heard today.
+Blank screen (B by default) hides the room screen without losing what was on air. Blank also pauses automatic showing, even if the screen was already empty. Hark still offers heard items on the card. While it's hidden, the On screen list in Slides says what B brings back ("Screen is blank. B brings John 3:16 back."). Press B again to resume and bring back that item. Showing something else, from Preview, a Heard card or Heard today, replaces it.
 
-Keyboard, from the Help page:
+These are the keys as Hark ships them (Cmd in place of Ctrl on a Mac). Settings, Shortcuts changes most of them. Space and Enter, Alt+1 to Alt+9 and Escape are fixed.
 
 | Action | Keys |
 |---|---|
@@ -124,8 +123,13 @@ Keyboard, from the Help page:
 | Blank screen | B |
 | Show a heard verse | Shift+Enter |
 | Show the top of Heard today | Alt+Enter (Option on a Mac) |
+| Start or end the sermon | Alt+S |
+| Find a hymn or song | Ctrl+K |
+| Open the Bible | Ctrl+J |
+| Open the library | Ctrl+L |
 | Switch desk | Alt+1 to Alt+9 (Option on a Mac) |
-| Edit layout | Alt+E |
+| Edit the desk, or save the edit | Alt+E |
+| Drop desk changes while editing | Escape |
 | Show all shortcuts | ? |
 
 ## Hymns and songs
@@ -155,31 +159,30 @@ On screen it uses the same Heard pattern as verses:
 
 - **The island.** The reference reads "Hymn 250" with the hymnal's short name beside it. The quote holds the title on the first line and the hymn's first line under it. A title match that's only a suggestion says "Maybe" instead of "Heard". Show puts verse 1 in the room, and Preview queues it.
 - **Heard today.** Hymns and verses share one list, newest first. A hymn row shows the number, the title, the time and the hymnal.
-- **Transcript.** The spoken words that matched ("hymn 250") are in Glacier, like verse references.
 
 Once a hymn is up, the operator steps through its verses with Up and Down or the On screen side of Slides. Stepping stops at the last part, and Slides says what Enter shows next. Hark doesn't follow along with the singing.
 
 ## Finding things
 
-Search opens a modal over the live screen. Each tab ends with something going to Preview or the schedule.
+Three windows open over the live screen. Each ends with something going to Preview or the schedule, and the buttons name what they send ("Send Verse 1 to Preview").
 
-- **Book.** A step-by-step Bible picker in a fixed 1040 x 760 window. All 66 books show at once in a 7-column grid under Old and New headings. Next come chapter tiles, then verse tiles with a preview. Shift-click picks a range, which shows as a chip like "Verses 16–18".
-- **Context.** Find a verse by what it says ("the one about the lost sheep"). Results are ranked.
-- **Songs.** Works like Spotlight on a Mac. Results show the first line, scope chips narrow the search, and buttons name exactly what they send ("Send Verse 1 to Preview").
-- **Media.** Images and videos in a grid or list. A selected video gets a playhead, trim handles and Add to schedule. Dropping files on the window imports them.
-- **Presentations.** A list of decks. Opening one shows its slides and "Add all 6 slides to schedule". A quiet Edit deck action opens the slide designer.
+- **The finder** (Ctrl+K). Works like Spotlight on a Mac, with one field and chips for All, Songs, Bible, Media and Slides. Ctrl+K opens it on Songs, and pressing it again moves between Songs and All. The Search piece opens it on All. Bible also finds a verse by what it says ("the one about the lost sheep"), and All looks for the words as typed. Enter sends the row to Preview and Ctrl+Enter adds it to the schedule. Tab opens a song to tick the verses to send.
+- **The Bible picker** (Ctrl+J). Type a reference, or pick the book, then the chapter, then the verse. All 66 books show at once in a 7-column grid under Old Testament and New Testament. Shift picks a range of verses. The translation is chosen here too.
+- **The library** (Ctrl+L). Slides has the presentations, with Start blank, Import PowerPoint and Export, and opens one in the slide designer. Songs has a hymnal at a time, Manage hymnals, and each song's verses. Media has images and videos in a grid or list. Files dropped on Slides or Media are imported.
+
+A video is trimmed, looped and fitted once it's in Preview, with the controls in Slides.
 
 ## Sermon summaries
 
-The Sermon toggle in the Transcript piece turns on listening and summarising. Summaries are written by Hark Cloud, so it needs a free Hark Cloud account. Without one, turning Sermon on opens a dialog with a Sign in button. Sign-in happens in the browser, and the sign-in and the summaries both live in Rust, so the webview never holds a token. If the account is signed out later, the island says so and the summary keeps its last version. Without a church, the free hour is 60 minutes of speech a month. A church's owner can invite an email, and the invite waits in Settings under Hark Cloud until it is accepted. The plan belongs to the church, so its owners and operators share one allowance, and a computer in several churches picks which one it uses. Settings reads the account when it opens and shows what is left; if Hark Cloud can't be reached it keeps the last account and says Offline, and if Hark Cloud answers with a problem it keeps the account and says what the problem was. When the time runs out, the island says when it comes back.
+The Sermon button in the island (Alt+S) turns on listening, the summary and the timer. Summaries are written by Hark Cloud, so they need a free Hark Cloud account. Without one, the island offers Sign in, or the timer on its own. Sign-in happens in the browser, and the sign-in and the summaries both live in Rust, so the webview never holds a token. If the account is signed out later, the island says so and the summary keeps its last version. Without a church, the free hour is 60 minutes of speech a month. A church's owner can invite an email, and the invite waits in Settings under Hark Cloud until it is accepted. The plan belongs to the church, so its owners and operators share one allowance, and a computer in several churches picks which one it uses. Settings reads the account when it opens and shows what is left; if Hark Cloud can't be reached it keeps the last account and says Offline, and if Hark Cloud answers with a problem it keeps the account and says what the problem was. When the time runs out, the island says when it comes back.
 
-While the preacher speaks, the Sermon summary piece rewrites the points about once a minute. Each point can be edited or dropped, and dropped points can be brought back with Undo. A point the operator edits keeps their wording ("Your wording") through later rewrites.
+While the preacher speaks, the Sermon summary piece rewrites the points about once a minute. Each point can be edited or dropped, and Bring back dropped points undoes the drops. A point the operator edits keeps their wording ("Your wording") through later rewrites.
 
-The points go to Preview as slides ("Send 2 points to Preview"), then to the room with Show like anything else. Once a summary is on air, Hark doesn't change the room on its own. If it rewrites a point that's already on screen, the point gets a "New wording" chip. The operator then chooses "Use new wording for point 3" or "Discard new wording", and the room stays on its current slide either way.
+Cue in Preview sends the points to Preview as slides, then they go to the room with Show like anything else. Add to schedule keeps them for later. A point that's rewritten while it's in Preview changes there and is marked "New wording". Once a summary is on air, Hark doesn't change the room on its own. If a point the room can see is rewritten, the On screen piece says "Older wording" and the room keeps the old words until the operator shows the summary again.
 
 If a rewrite fails, an amber line says "Couldn't rewrite just now. Your points are unchanged." with a Try again button.
 
-The room sees one point per slide: a full paragraph, left-aligned, about 64 px.
+The room sees one point per slide, in the summary theme picked in Settings under Hark Cloud. A long point runs over more than one slide.
 
 When listening stops with points in hand, usually at the end of the service, the island offers "Sermon summary is ready" with a Save button. Listening again within 10 minutes carries on the same summary, as after a dropped connection. Listening again after that starts a new summary, and the island offers again to save the old points, since the piece no longer shows them. Save summary in the piece does the same at any time. The file is Markdown or plain text, picked in the save dialog, and holds the date, the words heard, the points and the title Hark Cloud gave the sermon. If the write fails, the island says so for 20 seconds, with Save to try again.
 
@@ -205,7 +208,7 @@ A red dot means on air, white means on, grey means off and amber means something
 
 Set up screens is a window with Main, Stage and NDI down the left and the chosen one beside it: its switch, its picture, its display, and for Main the transition for video, pictures and slides and the default scripture and song themes. Scripture and songs come in with their own theme's transition. Identify screens puts a number on the stage display and on Main, but leaves Main alone while the room can see it.
 
-The Theme library uses a split button such as "Use on Main for scripture". Its menu names what each choice replaces.
+The default scripture and song themes can also be set from the theme designer, with "Use for Scripture" and "Use for all hymns" in a theme's menu.
 
 What the room sees:
 
@@ -218,25 +221,26 @@ What the room sees:
 Settings opens over the live screen with a list of pages down the left. The selected page is solid white.
 
 - **Microphone.** Mic choice, a live meter with a target zone ("Speech should land here"), mic boost and Test mic. Fix mic on the island lands on a step-by-step version of this page.
-- **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it).
-- **Service keys.** The Deepgram key. A rejected new key never knocks out the working one.
-- **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default) and the 2.5 second delay. Automatic showing covers sure hymn matches too.
-- **Hymns and songs.** Turn hymn listening on or off, choose which hymnal numbers come from, and choose whether sure matches are added to the schedule.
-- **Bible version.** Installed Bibles and the one in use.
+- **Speech to text.** Deepgram (online, needs a key) or Whisper (offline, no key, a one-time 874 MB download, and only quick enough on a fast computer; Hark checks the speed before offering it). Whether transcripts are kept is set here too.
+- **Bible version.** Installed Bibles, the one in use, and more to download.
+- **Verse detection.** Automatic showing, the confidence slider (80% is the recommended default), the 2.5 second delay, and whether heard verses and hymns are added to the schedule. Automatic showing covers sure hymn matches too.
+- **Words on screen.** Keep words large moves long text to the next slide instead of shrinking it, and a slider sets the word size from the theme's own to twice as big.
 - **Remote control.** The phone server switch, the relay switch for mobile data and guest Wi-Fi, a QR and 6-digit code with New code and Disconnect all, how many phones are connected by role, and what the preacher may do. Control pads and scripts sit in a row below with their own switch and the recent commands. See [remote-control.md](remote-control.md).
 - **Video feed.** NDI picture size, frame rate and background.
-- **Hark Cloud.** The Hark Cloud mark and name, then the sign-in, the plan, the church's summary time left this month, invites and which church this computer uses.
-- **Help.** Keyboard shortcuts and About.
+- **Hark Cloud.** The Hark Cloud mark and name, then the sign-in, the plan, the church's summary time left this month, invites and which church this computer uses. The summary's own settings are here: on or off, its theme, and a folder to save summaries to.
+- **Service keys.** The Deepgram key. A rejected new key never knocks out the working one.
+- **Shortcuts.** Change or reset a key. A key that's already taken offers a swap.
+- **Help.** The tour, the version and the licences.
 
-Smaller dialogs follow the same style: Manage hymnals, Countdown, the Deepgram key prompt, the six-step tour and the shortcuts overlay.
+Smaller dialogs follow the same style: Manage hymnals, Countdown, the Deepgram key prompt, the six-stop tour and the shortcuts overlay.
 
 ## First run, empty and error states
 
-- **First launch.** A welcome, then five steps: choose a microphone, choose how Hark hears (on this computer or with a Deepgram key), see the Bibles and hymnals it has, practise the keys on a practice screen, and say a verse to try it. Nothing in setup reaches a real output. Opening Hark goes straight into a six-stop tour, which is also in Help.
+- **First launch.** A welcome, then five steps: choose a microphone, choose how Hark hears (on this computer or with a Deepgram key), see the Bibles and hymnals it has, practise the keys on a practice screen, and say a verse to try it. Nothing in setup reaches a real output. Opening Hark goes straight into a six-stop tour, or offers it if something else is open. It's also in Help.
 - **Empty service.** Each piece says what to do next ("Add item" is the one Glacier action).
-- **Empty library and no results.** Import hymnal, Add song and Clear search, depending on the case.
-- **Something went wrong.** A calm amber screen with Reload Hark and Copy details. It tells the operator to press Start listening again after reloading.
-- **Screen lost.** When a screen is unplugged mid-service, the island turns amber and an alert offers Choose screen. The last slide sent shows dimmed with "may not be showing".
+- **Empty library and no results.** Import hymnal or Clear search, depending on the case.
+- **Something went wrong.** A calm card with an amber icon, Reload Hark and Copy details. It tells the operator to press Start listening again after reloading.
+- **Screen lost.** When a screen is unplugged mid-service, the island turns amber and a card offers Choose screen. It shows the last slide sent.
 
 ## Studio: slides, themes and songs
 
@@ -268,7 +272,7 @@ Colour has strict jobs:
 | Amber | Something's wrong | Errors and warnings, told apart by icon (circle or triangle) and wording. |
 | Greys | Everything else | Delete is a plain button with a bin icon, never red. |
 
-Type is Barlow Condensed for piece titles and big numbers, Inter for the interface, and Source Serif 4 for scripture in the room. Text is 13 px at the smallest, and body text on operator screens is 14 px. Hit targets are at least 36 px. Everything that opens can be closed with Escape and used from the keyboard with visible focus.
+Type is Barlow Condensed for piece titles and big numbers, Inter for the interface, and Source Serif 4 for scripture in the room. Body text on operator screens is 14 px, small labels are 13 px, and the smallest details are 11 px. Hit targets are at least 36 px. Everything that opens can be closed with Escape and used from the keyboard with visible focus.
 
 There are two themes:
 

@@ -5,6 +5,7 @@ use crate::search::{Found, Hit, HitKind, SearchError, SearchKind, SearchProvider
 use crate::status::new_shared_status;
 use std::sync::Mutex;
 use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::WebSocketStream;
 
 #[test]
@@ -1007,6 +1008,7 @@ async fn a_lost_link_is_retried_and_reported() {
         matches!(hub.relay_state(), RelayState::Connected { .. })
     })
     .await;
+    let host = hub.host();
     drop(ws);
     until("failed", || {
         matches!(hub.relay_state(), RelayState::Failed { .. })
@@ -1016,6 +1018,8 @@ async fn a_lost_link_is_retried_and_reported() {
     let mut ws = tokio::time::timeout(Duration::from_secs(5), connected(&listener, &hub))
         .await
         .expect("a retry");
+    // Under the same id, so the phones' links still work.
+    assert_eq!(hub.host(), host);
     assert_eq!(next_json(&mut ws).await["type"], "status");
     until("connected again", || {
         matches!(hub.relay_state(), RelayState::Connected { .. })
@@ -1038,12 +1042,49 @@ async fn a_lost_link_is_retried_and_reported() {
 }
 
 #[tokio::test]
+async fn a_host_id_the_relay_has_ended_is_replaced() {
+    let timing = Timing {
+        retry_after: |_| Duration::from_millis(1),
+        ..TIMING
+    };
+    // Ended for good, and in use with another token.
+    for code in [4005, 4001] {
+        let (hub, _, _) = hub();
+        let (listener, base) = relay_listener().await;
+        let mut link = start_with(hub.clone(), &base, timing).unwrap();
+        let mut refused = Vec::new();
+        for _ in 0..2 {
+            let mut ws = accept(&listener).await;
+            let hello = next_json(&mut ws).await;
+            refused.push((hello["host"].clone(), hello["token"].clone()));
+            let frame = CloseFrame { code: code.into(), reason: "".into() };
+            ws.close(Some(frame)).await.unwrap();
+        }
+        assert_ne!(refused[0].0, refused[1].0);
+        assert_ne!(refused[0].1, refused[1].1);
+        let _ws = connected(&listener, &hub).await;
+        until("connected", || {
+            matches!(hub.relay_state(), RelayState::Connected { .. })
+        })
+        .await;
+        let RelayState::Connected { url } = hub.relay_state() else {
+            unreachable!()
+        };
+        // The address and QR code go with the new id.
+        assert!(refused.iter().all(|(host, _)| *host != hub.host()));
+        assert!(url.contains(&format!("#host={}&", hub.host())), "{url}");
+        link.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn a_link_that_goes_silent_is_dropped_reported_and_retried() {
     let (hub, _, _) = hub();
     let (listener, base) = relay_listener().await;
     let timing = Timing {
         ping_every: Duration::from_millis(100),
         silent_after: Duration::from_millis(500),
+        ..TIMING
     };
     let mut link = start_with(hub.clone(), &base, timing).unwrap();
     // The fake relay is never read again, so nothing comes back, not even a pong.
@@ -1080,6 +1121,7 @@ async fn a_link_that_keeps_answering_is_not_dropped() {
     let timing = Timing {
         ping_every: Duration::from_millis(100),
         silent_after: Duration::from_millis(500),
+        ..TIMING
     };
     let mut link = start_with(hub.clone(), &base, timing).unwrap();
     let mut ws = connected(&listener, &hub).await;

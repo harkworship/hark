@@ -11,6 +11,9 @@ use crate::ConvertError;
 pub(crate) const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 pub(crate) const MAX_RATIO: u64 = 100;
+/// How a file starts when PowerPoint 97 to 2003 wrote it, or when it has a password:
+/// both are kept in an older container than a .pptx.
+const OLD_CONTAINER: [u8; 4] = [0xd0, 0xcf, 0x11, 0xe0];
 /// Ratio checks only apply above this size, so a tiny file that compresses well isn't refused.
 const RATIO_FLOOR: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 50_000;
@@ -44,6 +47,9 @@ impl<'b> Package<'b> {
         let compressed = bytes.len() as u64;
         if compressed > MAX_COMPRESSED {
             return Err(ConvertError::TooLarge);
+        }
+        if bytes.starts_with(&OLD_CONTAINER) {
+            return Err(ConvertError::LockedOrOld);
         }
         let mut archive =
             ZipArchive::new(Cursor::new(bytes)).map_err(|_| ConvertError::NotPowerPoint)?;
