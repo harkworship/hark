@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useBroadcastStore } from "@/stores"
 import { isKitEmpty, useBrandStore } from "@/stores/brand-store"
-import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
+import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { Chip, Helper, Section, StudioDrawer, StudioMenu, StudioPopover, Tip } from "../shell"
 import { SliderRow, SwitchRow } from "../fields"
 import { ColourPicker } from "../colour-picker"
@@ -52,7 +52,9 @@ import {
   editorGradient,
   setBackgroundGradient,
   themeGradientCss,
+  pickLogo,
   pickPhoto,
+  pickVideo,
   setPhoto,
   themeColours,
   draft,
@@ -385,7 +387,7 @@ function TextDrawer() {
             variant="outline"
             className="min-w-0 px-2"
             onClick={async () => {
-              const src = await pickThemeBackgroundImage()
+              const src = await pickLogo()
               if (src) {
                 placeLogo(src)
                 themeUi.set({ sel: "logo" })
@@ -481,6 +483,7 @@ function BackgroundDrawer() {
   const bg = useBroadcastStore((s) => s.draftTheme?.background)
   const uploads = useThemeUi((s) => s.uploads)
   const brandColours = useBrandStore((s) => s.colours)
+  const [adding, setAdding] = useState(false)
   if (!bg) return null
   const picture = bg.type === "image" || bg.type === "video"
   const gradient = bg.type === "gradient" && bg.gradient ? editorGradient(bg.gradient) : null
@@ -509,18 +512,15 @@ function BackgroundDrawer() {
           </Button>
           <Button
             variant="outline"
+            disabled={adding}
             onClick={async () => {
-              const path = await pickThemeBackgroundVideo()
-              if (!path) return
-              const { uploads: list } = themeUi.get()
-              themeUi.set({
-                uploads: [{ kind: "video" as const, src: path }, ...list].slice(0, 24),
-              })
-              setVideo(path)
+              setAdding(true)
+              const path = await pickVideo().finally(() => setAdding(false))
+              if (path) setVideo(path)
             }}
           >
             <FilmIcon />
-            Video
+            {adding ? "Adding…" : "Video"}
           </Button>
         </div>
         {photos.length > 0 && (

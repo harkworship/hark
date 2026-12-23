@@ -23,7 +23,6 @@ import { Switch } from "@/components/ui/switch"
 import { useBroadcastStore } from "@/stores"
 import { useBrandStore } from "@/stores/brand-store"
 import { WORD_SIZE_MIN, useSettingsStore } from "@/stores/settings-store"
-import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { makeEffect } from "@/lib/text-effects"
 import { LINES_PER_SLIDE, slideSettingsLine } from "@/lib/song-slides"
 import {
@@ -53,6 +52,7 @@ import {
   edit,
   hoverWith,
   logoOf,
+  pickLogo,
   placeLogo,
   resetChorus,
   setAdjust,
@@ -612,7 +612,7 @@ export function SongTextDrawer() {
             variant="outline"
             className="min-w-0 px-2"
             onClick={async () => {
-              const src = await pickThemeBackgroundImage()
+              const src = await pickLogo()
               if (src) {
                 placeLogo(src)
                 themeUi.set({ sel: "logo" })

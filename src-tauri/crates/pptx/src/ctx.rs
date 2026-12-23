@@ -24,6 +24,8 @@ pub(crate) struct Issue {
     pub code: String,
     pub element: Option<String>,
     pub detail: String,
+    /// Where it comes from, when that is a layout or master other slides show too.
+    pub shared: Option<String>,
 }
 
 /// Ids made of the deck's own prefix and eight base36 characters. Each unit (a
@@ -101,6 +103,8 @@ pub(crate) struct Walker<'a> {
     /// Shape id in the file to the element ids it became, for animations.
     pub spids: HashMap<String, Vec<String>>,
     pub elements: usize,
+    /// The ids of the layout's and master's objects, and which one each is.
+    pub shared: HashMap<String, String>,
     /// Set while walking a `SmartArt` drawing, so a diagram inside one is refused.
     pub in_diagram: bool,
 }
@@ -124,6 +128,7 @@ impl<'a> Walker<'a> {
             slide_no,
             spids: HashMap::new(),
             elements: 0,
+            shared: HashMap::new(),
             in_diagram: false,
         }
     }
@@ -133,7 +138,14 @@ impl<'a> Walker<'a> {
             code: code.to_string(),
             element: element.map(str::to_string),
             detail: detail.to_string(),
+            shared: None,
         });
+    }
+
+    /// Nothing for this object, and a line in the report so the operator hears of it.
+    pub(crate) fn leave_out(&mut self, why: &str) -> Option<Obj> {
+        self.issue("object-dropped", None, why);
+        None
     }
 
     pub(crate) fn px(&self, emu: f64) -> f64 {

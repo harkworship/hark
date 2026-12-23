@@ -333,7 +333,7 @@ impl Walker<'_> {
     }
 
     /// The cell's own fill, or the table style's.
-    fn cell_fill(&self, tc_pr: Option<&XmlNode>, parts: &[&XmlNode]) -> Option<String> {
+    fn cell_fill(&mut self, tc_pr: Option<&XmlNode>, parts: &[&XmlNode]) -> Option<String> {
         let own = tc_pr.and_then(|t| {
             t.children.iter().find(|c| {
                 matches!(
@@ -346,7 +346,13 @@ impl Walker<'_> {
             Some(f) => match self.paint_from(f, None) {
                 Paint::Solid(c) => Some(c.hex()),
                 Paint::Grad { first, .. } => Some(first.hex()),
-                _ => None,
+                Paint::Blip { .. } => {
+                    self.leave_out(
+                        "Hark can't show a picture behind a table cell, so it was left out.",
+                    );
+                    None
+                }
+                Paint::None => None,
             },
             None => self.style_fill(parts).filter(|s| !s.is_empty()),
         }
@@ -402,7 +408,10 @@ impl Walker<'_> {
 
     /// The table in a graphic frame, with its width and height in design px.
     pub(crate) fn table(&mut self, gf: &XmlNode) -> Option<(Obj, f64, f64)> {
-        let tbl = gf.descendant("a:tbl")?;
+        let Some(tbl) = gf.descendant("a:tbl") else {
+            self.leave_out("A table that isn't in the file was left out.");
+            return None;
+        };
         let pr = tbl.child("a:tblPr");
         let sizes = |nodes: &[&XmlNode], name: &str| -> Vec<f64> {
             nodes
@@ -412,23 +421,21 @@ impl Walker<'_> {
         };
         let trs: Vec<&XmlNode> = tbl.children_named("a:tr").collect();
         let grid_cols: Vec<&XmlNode> = tbl
-            .child("a:tblGrid")?
-            .children_named("a:gridCol")
+            .child("a:tblGrid")
+            .into_iter()
+            .flat_map(|g| g.children_named("a:gridCol"))
             .collect();
         if grid_cols.is_empty() || trs.is_empty() {
+            self.leave_out("A table with no rows or columns was left out.");
             return None;
         }
         let (cols, rows) = (sizes(&grid_cols, "w"), sizes(&trs, "h"));
         let grid = Grid::of(pr, trs.len(), cols.len());
         if grid.is_too_big() {
-            self.issue(
-                "object-dropped",
-                None,
-                &format!(
-                    "A table too big to show ({} rows by {} columns) was left out.",
-                    grid.rows, grid.cols
-                ),
-            );
+            self.leave_out(&format!(
+                "A table too big to show ({} rows by {} columns) was left out.",
+                grid.rows, grid.cols
+            ));
             return None;
         }
 

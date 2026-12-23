@@ -35,7 +35,7 @@ import {
 } from "@/lib/transition"
 import { measureReadability } from "@/lib/readability"
 import { collectThemeImageUrls, dropUnusedImages, ensureThemeImages } from "@/lib/theme-images"
-import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
+import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
 import { songDesignOf, type SongLetterCase } from "@/lib/song-style"
 import { documentColours } from "../colour"
 import type { ColourStep } from "../colour-picker"
@@ -306,14 +306,53 @@ export function colourEdit<T = string>(apply: (value: T) => void) {
   }
 }
 
-/** Pick a photo from disk, and keep it in this session's uploads. */
-export async function pickPhoto(): Promise<string | null> {
-  const src = await pickThemeBackgroundImage()
-  if (src) {
-    const { uploads } = themeUi.get()
-    themeUi.set({ uploads: [{ kind: "image" as const, src }, ...uploads].slice(0, 24) })
-  }
-  return src
+/**
+ * Pick a file for the theme that is open. A long video takes a while to copy,
+ * and by then another theme can be open, even the one on air. The file must
+ * not land on that one, so it is held back and `late` says where it went.
+ */
+async function forOpenTheme(
+  pick: () => Promise<string | null>,
+  late: { title: string; detail: string },
+): Promise<string | null> {
+  const id = bs().editingThemeId
+  const src = await pick()
+  if (!src || bs().editingThemeId === id) return src
+  notify.info(late.title, { id: "background-pick", detail: late.detail })
+  return null
+}
+
+/** Pick a file and keep it in this session's uploads, whichever theme is open by then. */
+function pickUpload(kind: "image" | "video"): Promise<string | null> {
+  return forOpenTheme(
+    async () => {
+      const src = await (kind === "video" ? pickThemeBackgroundVideo : pickThemeBackgroundImage)()
+      if (src) {
+        const { uploads } = themeUi.get()
+        themeUi.set({ uploads: [{ kind, src }, ...uploads].slice(0, 24) })
+      }
+      return src
+    },
+    {
+      title: `Your ${kind === "video" ? "video" : "photo"} is ready`,
+      detail:
+        "The theme you picked it for isn't open now. Find it in Background, under Your photos and videos.",
+    },
+  )
+}
+
+/** Pick a photo from disk for the open theme. */
+export const pickPhoto = () => pickUpload("image")
+
+/** Pick a video from disk for the open theme, and copy it into Hark. */
+export const pickVideo = () => pickUpload("video")
+
+/** Pick a logo from disk for the open theme. */
+export function pickLogo(): Promise<string | null> {
+  return forOpenTheme(pickThemeBackgroundImage, {
+    title: "The logo wasn't added",
+    detail: "The theme you picked it for isn't open now. Open it and add the logo again.",
+  })
 }
 
 /** Use a photo as the background, keeping its fit, filter and adjustments. A new photo starts centred. */
