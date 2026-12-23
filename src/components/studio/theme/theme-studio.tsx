@@ -177,6 +177,7 @@ function startStudio(mode: ThemeMode): () => void {
   })
   return () => {
     live = false
+    dropPicks()
     unDraft()
     unUi()
     unScreen()
@@ -784,6 +785,7 @@ function Stage({ kind }: { kind: ThemeMode }) {
  */
 function switchKind(to: DesignerTab) {
   leaveLook()
+  dropPicks()
   const s = bs()
   if (to === "presentation" || to === "summary") {
     s.discardDraft()

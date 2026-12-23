@@ -315,8 +315,9 @@ function followPicks(from: string | null, to: string | null) {
 }
 
 /**
- * The editor closed, so what was picked in it no longer lands by itself. The
- * same theme can be open again by then, and on air.
+ * The editor closed or went on to another kind of theme, so what was picked in
+ * it no longer lands by itself. The same theme can still be the draft, unseen,
+ * and on air.
  */
 export function dropPicks(): void {
   for (const pick of picks) pick.theme = "closed"
