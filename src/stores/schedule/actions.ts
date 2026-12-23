@@ -240,7 +240,9 @@ export const scheduleActions = {
       id: "video-next",
       detail: next
         ? "The next item isn't in Preview, so the last frame stays up. Cue it and press Enter."
-        : "There's no next item in the schedule. The last frame stays up until you Show something else.",
+        : at < 0 && s.items.length > 0
+          ? "It isn't in the schedule, so nothing comes after it. The last frame stays up until you Show something else."
+          : "There's no next item in the schedule. The last frame stays up until you Show something else.",
     })
   },
 }

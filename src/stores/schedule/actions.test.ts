@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { island } from "@/engine/island"
+import { notify } from "@/engine/notify"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { songDesignOf } from "@/lib/song-style"
@@ -287,6 +288,25 @@ describe("removing the row that is on screen", () => {
     expect(words("program")).toBe("hymn 1 verse 2")
     scheduleActions.prevSlide()
     expect(words("program")).toBe("hymn 1 verse 1")
+  })
+
+  it("holds a video's last frame, and says its row is gone, not that the rest are", () => {
+    const clip = { id: "m1", name: "Welcome", kind: "video", src: "/w.mp4" } as unknown as MediaItem
+    schedule().addMedia(clip)
+    schedule().addSong(hymn(1))
+    const [row] = schedule().items
+    scheduleActions.takeItem(row.id)
+    schedule().removeItem(row.id)
+    const said = vi.spyOn(notify, "info")
+    scheduleActions.liveNextItem()
+    expect(useBroadcastStore.getState().programMedia?.id).toBe("m1")
+    expect(said).toHaveBeenCalledWith(
+      "The video ended",
+      expect.objectContaining({
+        detail: expect.stringContaining("It isn't in the schedule"),
+      }),
+    )
+    said.mockRestore()
   })
 })
 
