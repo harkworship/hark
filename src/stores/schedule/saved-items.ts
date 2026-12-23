@@ -1,5 +1,5 @@
 /** Checks saved items, and brings old ones to the current shape. */
-import type { ScheduleItem, Verse } from "@/types"
+import type { ScheduleItem } from "@/types"
 import { isObject, arrayOf, isSlide, isMaster } from "@/lib/saved-shape"
 
 /**
@@ -7,24 +7,21 @@ import { isObject, arrayOf, isSlide, isMaster } from "@/lib/saved-shape"
  * before the passage model have a single `verse: Verse`, but the app needs
  * `verses: Verse[]`. Without this, `item.verses` is undefined, the first render
  * throws and the app white-screens. Migrating on hydrate also re-persists the
- * fixed shape, so the data heals itself.
+ * fixed shape, so the data heals itself. `isScheduleItem` decides which are sound.
  */
-export function migrateScheduleItems(items: readonly unknown[]): ScheduleItem[] {
+export function migrateScheduleItems(items: readonly unknown[]): unknown[] {
   return items.map((raw) => {
-    const item = raw as Record<string, unknown>
-    if (item?.kind === "scripture" && !Array.isArray(item.verses)) {
-      const legacyVerse = item.verse as Verse | undefined
-      const next = { ...item }
-      delete next.verse
-      next.verses = legacyVerse ? [legacyVerse] : []
-      return next as unknown as ScheduleItem
+    if (!isObject(raw)) return raw
+    if (raw.kind === "scripture" && !Array.isArray(raw.verses)) {
+      const { verse, ...item } = raw
+      return { ...item, verses: verse ? [verse] : [] }
     }
     // Back-fill hymnalSlug on legacy song items created before multi-hymnal
     // support. All built-in songs shipped before that feature were SDA Hymnal.
-    if (item?.kind === "song" && typeof item.hymnalSlug !== "string") {
-      return { ...item, hymnalSlug: "sda" } as unknown as ScheduleItem
+    if (raw.kind === "song" && typeof raw.hymnalSlug !== "string") {
+      return { ...raw, hymnalSlug: "sda" }
     }
-    return raw as ScheduleItem
+    return raw
   })
 }
 

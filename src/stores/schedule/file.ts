@@ -52,8 +52,10 @@ export function hydrateSchedule(): Promise<void> {
       // schedule is reported at startup and its file stays as it was.
       if (!Array.isArray(saved)) throw new Error("The saved schedule is not a list")
       const items = migrateScheduleItems(saved)
-      const bad = items.findIndex((item) => !isScheduleItem(item))
-      if (bad !== -1) throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      if (!items.every(isScheduleItem)) {
+        const bad = items.findIndex((item) => !isScheduleItem(item))
+        throw new Error(`Schedule item ${bad + 1} is not a valid item`)
+      }
       savedItems = items
       if (items.length > 0)
         useScheduleStore.setState({

@@ -26,10 +26,9 @@ import { hydrateBrandKit } from "@/stores/brand-store"
 import { songSlideRules } from "@/lib/song-slides"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
+import { bs } from "../actions/edit"
 import { makeStudioKey } from "../../slides/studio-keys"
 import { stepZoom } from "../../slides/studio-ui"
-
-export const bs = () => useBroadcastStore.getState()
 
 /**
  * The hymn the Song designer shows: the song open in the Songs panel, else

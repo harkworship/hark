@@ -39,7 +39,8 @@ import { cn } from "@/lib/utils"
 import { StudioTopBar, StudioRail } from "../../shell"
 import { ThemeDrawer } from "../drawers"
 import { ThemeSidePanel } from "../panels"
-import { bs, startStudio, onStudioKey } from "./session"
+import { bs } from "../actions/edit"
+import { startStudio, onStudioKey } from "./session"
 import { Stage } from "./stage-area"
 
 const SCRIPTURE_TABS: RailTab<ThemeTab>[] = [
