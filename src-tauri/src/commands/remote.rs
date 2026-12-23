@@ -617,7 +617,7 @@ mod osc_stop_tests {
     use hark_api::{start_osc_listener, CommandError, CommandSink, OscConfig, Source};
     use std::sync::{Arc, Mutex};
 
-    struct Quiet;
+    pub(super) struct Quiet;
     impl CommandSink for Quiet {
         fn emit(&self, _: &str, _: &str, _: Source) -> Result<(), CommandError> {
             Ok(())
@@ -729,10 +729,14 @@ mod start_tests {
 
 #[cfg(test)]
 mod address_tests {
+    use super::osc_stop_tests::Quiet;
     use super::{
-        by_adapter, first_private_ipv4, new_key, phone_url, pick_ip, qr_svg, InterfaceAddr, Role,
+        by_adapter, first_private_ipv4, get_remote_address, new_key, new_shared_status, phone_url,
+        pick_ip, qr_svg, start_http_server, HttpConfig, HttpRuntime, InterfaceAddr, Role,
     };
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::{Arc, Mutex};
+    use tauri::Manager;
 
     fn addr(up: bool, loopback: bool, ip: &str) -> InterfaceAddr {
         InterfaceAddr {
@@ -845,6 +849,27 @@ mod address_tests {
             phone_url("192.168.1.42", 8080, "abc123", Role::Preacher),
             "http://192.168.1.42:8080/#key=abc123&role=preacher"
         );
+    }
+
+    /// The preacher's link must never carry the operator's key.
+    #[test]
+    fn each_role_gets_a_link_with_its_own_key() {
+        let config = HttpConfig { port: 0, host: "127.0.0.1".into(), key: new_key(), search: None };
+        let start = start_http_server(config, Arc::new(Quiet), new_shared_status(), Arc::new(|_| {}));
+        let started = tauri::async_runtime::block_on(start).unwrap();
+        let (hub, port) = (started.handle.hub(), started.bound_port);
+        let mut runtime = HttpRuntime::new();
+        runtime.handle = Some(started.handle);
+        runtime.bound_port = Some(port);
+        let app = crate::test_app::hark();
+        app.manage(Mutex::new(runtime));
+
+        let got = get_remote_address(app.state());
+
+        // A computer on no network has no address, so no link.
+        let link = |role| got.ip.as_deref().map(|ip| phone_url(ip, port, &hub.key_for(role), role));
+        assert_eq!(got.phone_url, link(Role::Operator));
+        assert_eq!(got.preacher.unwrap().phone_url, link(Role::Preacher));
     }
 
     #[test]

@@ -209,14 +209,16 @@ async fn a_rejected_refresh_drops_the_tokens() {
 
 #[tokio::test]
 async fn a_refresh_that_fails_for_other_reasons_keeps_the_tokens() {
-    let stub = Stub::start(|_| api_error(500, "internal")).await;
-    let dir = TempDir::new();
-    seed(&dir, "a1", "r1", 5);
-    let c = client(&stub.url, &dir);
-    let err = c.summarize(&request()).await.unwrap_err();
-    assert_eq!(err.kind, Kind::Internal);
-    assert!(c.status().signed_in);
-    assert_eq!(stored(&dir).unwrap().refresh_token, "r1");
+    for (status, name, kind) in [(500, "internal", Kind::Internal), (429, "busy", Kind::Busy)] {
+        let stub = Stub::start(move |_| api_error(status, name)).await;
+        let dir = TempDir::new();
+        seed(&dir, "a1", "r1", 5);
+        let c = client(&stub.url, &dir);
+        let err = c.summarize(&request()).await.unwrap_err();
+        assert_eq!(err.kind, kind);
+        assert!(c.status().signed_in, "{status}");
+        assert_eq!(stored(&dir).unwrap().refresh_token, "r1");
+    }
 }
 
 #[tokio::test]

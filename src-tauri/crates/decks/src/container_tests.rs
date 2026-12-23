@@ -534,6 +534,23 @@ fn a_video_named_by_path_and_by_asset_url_goes_in_once() {
     assert_eq!(media.len(), 1, "{media:?}");
 }
 
+/// Windows writes the asset address its own way.
+#[test]
+fn a_video_named_only_by_an_asset_url_travels_on_every_system() {
+    for base in ["asset://localhost/", "http://asset.localhost/"] {
+        let s = source();
+        let video = s.dir.path().join("media/clip.webm");
+        fs::write(&video, b"not really a video").unwrap();
+        let url = format!("{base}{}", percent_encode(&video.to_string_lossy()));
+        let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+            { "type": "video", "src": url }] }] });
+        let out = tempfile::tempdir().unwrap();
+        let dest = out.path().join("d.harkpres");
+        export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &no_fonts).unwrap();
+        assert!(entry_names(&dest).iter().any(|name| name.ends_with(".webm")), "{base}");
+    }
+}
+
 #[test]
 fn a_slide_sound_travels_with_the_deck() {
     let s = source();

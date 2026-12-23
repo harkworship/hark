@@ -262,10 +262,11 @@ mod tests {
         let report = serde_json::json!({"slides": [
             {"issues": [{"code": "slide-failed"}]},
             {"issues": [{"code": "image-missing"}, {"code": "object-dropped"}, {"code": "transition-changed"}]},
+            {"issues": [{"code": "linked-media"}, {"code": "too-many-elements"}]},
         ]});
         assert_eq!(
             import_note(&report).as_deref(),
-            Some("1 slide couldn't be read and became blank. 2 pictures or objects were left out. Check the deck before the service.")
+            Some("1 slide couldn't be read and became blank. 4 pictures or objects were left out. Check the deck before the service.")
         );
         let guesses = serde_json::json!({"slides": [{"issues": [{"code": "wordart"}, {"code": "font-missing"}]}]});
         assert_eq!(import_note(&guesses), None);
