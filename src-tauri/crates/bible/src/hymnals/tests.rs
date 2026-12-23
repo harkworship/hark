@@ -584,6 +584,15 @@ fn rename_refuses_builtin_and_unknown_and_empty() {
     drop(db);
 }
 
+/// Waits until `count` writers have asked for the write lock since the database opened.
+fn wait_for_writers(db: &BibleDb, count: usize) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while db.writers.load(std::sync::atomic::Ordering::SeqCst) < count {
+        assert!(std::time::Instant::now() < end, "no writer asked for the lock");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn a_writer_waits_on_the_write_lock_instead_of_the_busy_timeout() {
     let (db, _b, _u) = fixture();
@@ -594,10 +603,10 @@ fn a_writer_waits_on_the_write_lock_instead_of_the_busy_timeout() {
             db.create_user_hymnal("user-queued", &sample_meta("Queued"), &[]).unwrap();
             tx.send(()).unwrap();
         });
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        wait_for_writers(&db, 2);
         assert!(rx.try_recv().is_err(), "the writer queues behind the lock");
         drop(lock);
-        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the writer ran");
+        rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the writer ran");
     });
 }
 
@@ -652,6 +661,9 @@ fn writes_wait_for_another_process_writing_the_user_db() {
                 "rename" => db.rename_user_hymnal("user-wait", "New name"),
                 _ => db.delete_user_hymnal("user-wait"),
             });
+            wait_for_writers(&db, 2);
+            // SQLite doesn't say when it starts to wait. A slow computer only makes this
+            // test check less, it can't make it fail.
             std::thread::sleep(std::time::Duration::from_millis(300));
             other.execute_batch("COMMIT;").unwrap();
             call.join().unwrap().unwrap_or_else(|e| panic!("{change}: {e}"));
@@ -676,7 +688,7 @@ fn rename_and_delete_check_the_hymnal_inside_the_write_lock() {
                 "rename" => db.rename_user_hymnal("user-race", "New name"),
                 _ => db.delete_user_hymnal("user-race"),
             });
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            wait_for_writers(&db, 3);
             tx.execute_batch(&format!(
                 "DELETE FROM {USER_DB_SCHEMA}.song_sections; \
                  DELETE FROM {USER_DB_SCHEMA}.songs; \

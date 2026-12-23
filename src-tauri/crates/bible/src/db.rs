@@ -226,6 +226,9 @@ pub struct BibleDb {
     /// Held by a hymnal write for its whole transaction, so writers queue here
     /// instead of timing out on `SQLite`'s own busy wait.
     write: Mutex<()>,
+    /// Writers that have asked for `write`, so a test knows when one stands in line.
+    #[cfg(test)]
+    pub(crate) writers: std::sync::atomic::AtomicUsize,
     /// The paths to open a replacement connection from. `None` for
     /// [`Self::open`], whose in-memory user database exists on one connection only.
     reopen: Option<(PathBuf, String)>,
@@ -327,6 +330,8 @@ impl BibleDb {
             pool: Mutex::new(Pool { free: conns, live: 0, long: 0, next_ticket: 0, serving: 0 }),
             freed: Condvar::new(),
             write: Mutex::new(()),
+            #[cfg(test)]
+            writers: std::sync::atomic::AtomicUsize::new(0),
             reopen,
             off: RwLock::default(),
         }
@@ -390,6 +395,8 @@ impl BibleDb {
     /// The write lock. Take it before [`Self::long_conn`] and keep it until
     /// the transaction ends.
     pub(crate) fn write_lock(&self) -> MutexGuard<'_, ()> {
+        #[cfg(test)]
+        self.writers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.write.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

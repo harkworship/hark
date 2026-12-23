@@ -242,19 +242,19 @@ async fn a_reply_that_trickles_on_past_the_total_limit_is_timed_out() {
 
 #[tokio::test]
 async fn dropping_the_job_stops_it() {
-    let (url, _) = serve(Stub {
-        head: SSE_HEAD.into(),
-        chunks: vec![],
-        gap: Duration::ZERO,
-        hang: true,
-    })
-    .await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/messages", listener.local_addr().unwrap());
     let job =
         tokio::spawn(
             async move { run(&url, "k", &body(), &Timeouts::default(), |_| {}).await },
         );
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (mut service, _) = listener.accept().await.unwrap();
+    assert!(service.read(&mut [0; 1024]).await.unwrap() > 0);
+    service.write_all(SSE_HEAD.as_bytes()).await.unwrap();
     job.abort();
+    // The service sees Hark hang up, so it stops writing a deck nobody waits for.
+    let hung_up = async { while matches!(service.read(&mut [0; 1024]).await, Ok(1..)) {} };
+    tokio::time::timeout(Duration::from_secs(60), hung_up).await.expect("the call goes on");
     assert!(job.await.unwrap_err().is_cancelled());
 }
 

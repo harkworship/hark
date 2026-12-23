@@ -686,8 +686,10 @@ async fn the_slot_stays_held_while_the_worker_runs_even_if_its_task_is_dropped()
     let task = tokio::spawn(provider.start(audio_rx, tx));
     // This end opens once the worker has opened the other, so the load has begun.
     let model = path.clone();
-    let opened = tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(model));
-    let writer = tokio::time::timeout(LOAD_LIMIT, opened).await.expect("the worker loads the model").unwrap();
+    let (opened, open) = tokio::sync::oneshot::channel();
+    // On its own thread, since the test couldn't end while the runtime waited for this.
+    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(model)));
+    let writer = tokio::time::timeout(LOAD_LIMIT, open).await.expect("the worker loads the model").unwrap();
     task.abort();
     let _ = task.await;
     let kept = slot.try_take().is_none();
