@@ -237,6 +237,23 @@ describe("a frame that doesn't reach the room screen", () => {
     expect(said()).toEqual([])
   })
 
+  it("never puts an older frame back when Try again is pressed as the next one goes out", async () => {
+    const { store, island } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    await settled()
+    const again = island.get().errors[0].action!.run
+
+    invokeMock.mockReset()
+    invokeMock.mockReturnValue(new Promise(() => {}))
+    store.clearProgram()
+    again()
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith(
+      "set_live_output",
+      expect.objectContaining({ payload: expect.objectContaining({ verse: null }) }),
+    )
+  })
+
   it("leaves a push made to show a hidden window to the message that has for it", async () => {
     const { store, said } = await stores()
     invokeMock.mockRejectedValue("the output is gone")
