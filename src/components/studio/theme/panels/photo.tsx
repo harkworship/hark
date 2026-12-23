@@ -38,19 +38,24 @@ export function FiltersPanel() {
                 }
                 className="flex flex-col gap-1.5 rounded-sm text-left outline-none focus-visible:shadow-focus"
               >
+                {/* The filter sits inside, or WebKit filters the ring away. */}
                 <span
                   aria-hidden
                   className={cn(
-                    "block aspect-video overflow-hidden rounded-sm bg-gradient-to-br from-[#3b4a6b] via-[#a9765a] to-[#e8d3a8]",
+                    "block aspect-video overflow-hidden rounded-sm",
                     type === n.id && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
                   )}
-                  style={{
-                    filter: n.id === "none" ? undefined : filterCss(n.id, 100),
-                    backgroundImage: photo ? `url("${photo}")` : undefined,
-                    backgroundSize: "cover",
-                    backgroundPosition: "center",
-                  }}
-                />
+                >
+                  <span
+                    className="block size-full bg-gradient-to-br from-[#3b4a6b] via-[#a9765a] to-[#e8d3a8]"
+                    style={{
+                      filter: n.id === "none" ? undefined : filterCss(n.id, 100),
+                      backgroundImage: photo ? `url("${photo}")` : undefined,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }}
+                  />
+                </span>
                 <span className="text-compact font-medium text-text">{n.label}</span>
               </button>
             ))}
