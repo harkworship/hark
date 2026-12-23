@@ -12,7 +12,9 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `bible` reads `hark.db` (SQLite): translations, cross references, hymnals and songs, plus search.
 - `broadcast` sends frames to NDI.
 - `api` runs the OSC and HTTP servers and the phone page.
-- `notes` holds sermon notes.
+- `notes` is the Hark Cloud client: sign-in and sermon summaries.
+- `decks` keeps deck files and their pictures, saves files safely and finds media nothing uses.
+- `pptx` turns PowerPoint files into Hark slides.
 - `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A release build bakes in the key from the `HARK_CLAUDE_KEY` environment variable. Without it the Builder says this copy was built without it.
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).

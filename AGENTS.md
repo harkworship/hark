@@ -18,7 +18,7 @@ Red (#FF3B30) only ever marks what the room can see. Glacier (#38D6FF) is for ac
 
 ### 3. Light and fast, on the worst laptop in the building
 
-Speed is a feature here, maybe the main one. A verse that shows up a second late is a verse the preacher has already moved past. Hark has to feel instant on an old i3 laptop with 8 GB of RAM, a 1366x768 screen and no internet, while Whisper, detection and three outputs run at the same time for 90 minutes. Whisper and the verse embeddings run locally. Deepgram and OpenRouter are optional, and when they fail Hark says so and keeps going.
+Speed is a feature here, maybe the main one. A verse that shows up a second late is a verse the preacher has already moved past. Hark has to feel instant on an old i3 laptop with 8 GB of RAM, a 1366x768 screen and no internet, while Whisper, detection and three outputs run at the same time for 90 minutes. Whisper and the verse embeddings run locally. Deepgram and Hark Cloud are optional, and when they fail Hark says so and keeps going.
 
 Every change is weighed by what it costs in milliseconds, megabytes and bundle size, and you should be able to say what it costs. Slow and heavy is a bug, even when it works. [Performance](documentation/agents/performance.md) has the budgets.
 
