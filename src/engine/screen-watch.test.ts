@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { monitors, held, show, follow, success, error } = vi.hoisted(() => ({
-  monitors: { list: [] as unknown[] },
+  monitors: { list: [] as unknown[], fails: false },
   /** The frame the backend holds: Program, as last sent, unless a test says. */
   held: { keys: JSON.stringify(["__black__", null]), kept: false },
   show: vi.fn<(screen: string, display?: unknown) => Promise<unknown>>(),
@@ -19,7 +19,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 vi.mock("@tauri-apps/api/window", () => ({
-  availableMonitors: () => Promise.resolve(monitors.list),
+  availableMonitors: () =>
+    monitors.fails ? Promise.reject(new Error("no list")) : Promise.resolve(monitors.list),
   primaryMonitor: () => Promise.resolve(monitors.list[0] ?? null),
 }))
 vi.mock("./outputs", () => ({
@@ -96,6 +97,7 @@ beforeEach(() => {
   success.mockClear()
   error.mockClear()
   monitors.list = [LAPTOP, PROJECTOR]
+  monitors.fails = false
   useOutputStore.setState({
     monitorIndex: 1,
     outputOpen: false,
@@ -141,6 +143,23 @@ describe("screen watch", () => {
       why: "missing",
       open: true,
     })
+  })
+
+  it("logs a display list it can't get once, and looks again until it can", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    await openScreen()
+    monitors.fails = true
+    await vi.advanceTimersByTimeAsync(WATCH_MS * 3)
+    expect(logged).toHaveBeenCalledTimes(1)
+
+    monitors.fails = false
+    monitors.list = [LAPTOP]
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(lost()).toMatchObject({ screen: "live" })
+    monitors.fails = true
+    await vi.advanceTimersByTimeAsync(WATCH_MS)
+    expect(logged).toHaveBeenCalledTimes(2)
+    logged.mockRestore()
   })
 
   it("says what On screen held for a lost stage screen too", async () => {

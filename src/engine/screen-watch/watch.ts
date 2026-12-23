@@ -215,8 +215,11 @@ export async function look(run: Run): Promise<void> {
       }
     }
     publish(run)
-  } catch {
+    run.blind = false
+  } catch (e) {
     // No display list this time. The next look tries again.
+    if (!run.blind) console.error("[screens] could not look for displays", e)
+    run.blind = true
   } finally {
     run.looking = false
   }
