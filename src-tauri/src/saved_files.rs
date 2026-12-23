@@ -175,17 +175,14 @@ mod tests {
     use serde_json::{json, Value};
     use std::io::Write;
     use std::path::{Path, PathBuf};
-    use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
-    use tauri::{webview::InvokeRequest, App, WebviewWindow, WebviewWindowBuilder};
+    use tauri::test::MockRuntime;
+    use tauri::{App, WebviewWindow};
 
-    /// Hark's own window and permissions, with nothing else of Hark running and no way to
-    /// reach the operator's folder.
+    use crate::test_app;
+
     fn hark() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
-        let mut context = tauri::generate_context!(test = true);
-        context.config_mut().identifier = "hark.test".into();
-        context.config_mut().app.windows.clear();
-        let app = mock_builder().plugin(plugin()).build(context).unwrap();
-        let main = WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let app = test_app::hark();
+        let main = test_app::window(&app, "main");
         (app, main)
     }
 
@@ -196,18 +193,8 @@ mod tests {
         dir
     }
 
-    /// Ask as the page does, through the same permissions.
     fn ask(main: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {
-        let request = InvokeRequest {
-            cmd: format!("plugin:store|{command}"),
-            callback: tauri::ipc::CallbackFn(0),
-            error: tauri::ipc::CallbackFn(1),
-            url: main.url().unwrap(),
-            body: InvokeBody::Json(body),
-            headers: tauri::http::HeaderMap::default(),
-            invoke_key: INVOKE_KEY.to_owned(),
-        };
-        get_ipc_response(main, request).map(|answer| answer.deserialize().unwrap())
+        test_app::ask(main, &format!("plugin:store|{command}"), body)
     }
 
     fn open(main: &WebviewWindow<MockRuntime>, file: &Path) -> Value {

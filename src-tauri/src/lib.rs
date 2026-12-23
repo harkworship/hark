@@ -9,6 +9,8 @@ mod memstats;
 mod quit;
 mod saved_files;
 mod state;
+#[cfg(test)]
+mod test_app;
 
 use std::sync::Mutex;
 
