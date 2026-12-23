@@ -161,16 +161,19 @@ export function StageDisplayView() {
           followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
             stageDataRef.current = d
             setStageData(d)
+            // The clock may have rested until now.
+            setNow(Date.now())
             drawStage()
           }),
         ]),
     )
   }, [drawStage])
 
-  // Refresh the clock and the NDI canvas every second.
+  // Refresh the clock and the NDI canvas every second. While the window is
+  // hidden nobody sees its clock, so only a running NDI feed is drawn.
   useEffect(() => {
     const t = setInterval(() => {
-      setNow(Date.now())
+      if (stageDataRef.current?.shown !== false) setNow(Date.now())
       drawStage()
     }, 1000)
     return () => clearInterval(t)

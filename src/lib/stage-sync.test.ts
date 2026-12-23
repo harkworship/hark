@@ -155,6 +155,19 @@ describe("a stage display that Hark couldn't reach", () => {
     expect(sent()).toHaveLength(before + 1)
   })
 
+  it("gets what it missed while it was closed as it opens", async () => {
+    useOutputStore.setState({ stageOpen: false })
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    up()
+    useOutputStore.setState({ stageOpen: true })
+    expect(stage()).toMatchObject({ message: "Two minutes left", shown: true })
+    await settled()
+    useOutputStore.setState({ stageOpen: false })
+    expect(stage().shown).toBe(false)
+  })
+
   it("is not mentioned while it is closed", async () => {
     useOutputStore.setState({ stageOpen: false })
     down()

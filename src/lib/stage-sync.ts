@@ -85,7 +85,7 @@ export function computeNext(): StageNext | null {
 
 let started = false
 
-/** Start pushing `{ next, message }` whenever the live cursor, the operator
+/** Start pushing the stage data whenever the live cursor, the operator
  *  message or a saved deck changes. Runs once in the control window. */
 export function initStageSync(): void {
   if (started) return
@@ -98,6 +98,7 @@ export function initStageSync(): void {
     const payload: StageData = {
       next: computeNext(),
       message: useStageStore.getState().message,
+      shown: useOutputStore.getState().stageOpen,
     }
     const key = JSON.stringify(payload)
     if (key === last) return
@@ -139,9 +140,14 @@ export function initStageSync(): void {
       push()
   })
   // Passages and hymns split for the main screen's shape, so a new shape can
-  // change the next slide.
+  // change the next slide. The stage window rests while it is hidden, so it
+  // hears when it opens and closes, and gets anything it missed while closed.
   useOutputStore.subscribe((state, prev) => {
-    if (stageKey(state.monitor?.size) !== stageKey(prev.monitor?.size)) push()
+    if (
+      state.stageOpen !== prev.stageOpen ||
+      stageKey(state.monitor?.size) !== stageKey(prev.monitor?.size)
+    )
+      push()
   })
   // So do Keep words large and Word size.
   useSettingsStore.subscribe((state, prev) => {

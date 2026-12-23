@@ -15,6 +15,8 @@ export interface StageNext {
 export interface StageData {
   next: StageNext | null
   message: string
+  /** The stage window is up. It can't tell this itself in every webview. */
+  shown: boolean
 }
 
 export interface LivePayload {
