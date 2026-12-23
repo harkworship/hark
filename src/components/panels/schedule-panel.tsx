@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
@@ -92,7 +93,8 @@ function followSchedule(box: HTMLDivElement | null) {
   }
 }
 
-function ScheduleRow({
+/** Memoised, since every Show and every row picked would draw the whole service again. */
+const ScheduleRow = memo(function ScheduleRow({
   item,
   index,
   isActive,
@@ -238,7 +240,7 @@ function ScheduleRow({
       </div>
     </div>
   )
-}
+})
 
 /**
  * The row's second line (Figma "Meta"): the kind, then one fact about it,
