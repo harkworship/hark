@@ -66,13 +66,18 @@ pub fn put_library_picture(root: &Path, library: &Path, name: &str) -> Result<St
     put_media(root, &bytes, &ext)
 }
 
+/// The file is there with all its bytes. One a crash cut short is written again.
+fn is_whole(path: &Path, len: u64) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == len)
+}
+
 /// Store `bytes` and return their ref, `deck-media/<hash>.<ext>`. A file that is
 /// already there is left alone.
 pub fn put_media(root: &Path, bytes: &[u8], ext: &str) -> Result<String> {
     let ext = clean_ext(ext)?;
     let name = format!("{}.{ext}", hash_bytes(bytes));
     let dest = media_dir(root).join(&name);
-    if !dest.is_file() {
+    if !is_whole(&dest, bytes.len() as u64) {
         write_atomic_via(&dest, &unique_tmp(&dest), bytes)?;
     }
     Ok(format!("{MEDIA_FOLDER}/{name}"))
@@ -127,7 +132,7 @@ pub(crate) fn put_stream(
     match copied {
         Ok((name, count)) => {
             let dest = dir.join(&name);
-            if dest.is_file() {
+            if is_whole(&dest, count) {
                 let _ = fs::remove_file(&tmp);
             } else if let Err(e) = fs::rename(&tmp, &dest) {
                 let _ = fs::remove_file(&tmp);
@@ -275,6 +280,23 @@ mod tests {
         let count = fs::read_dir(media_dir(dir.path())).unwrap().count();
         assert_eq!(count, 2);
         assert!(put_media(dir.path(), b"x", "../etc").is_err());
+    }
+
+    #[test]
+    fn a_picture_cut_short_on_the_disk_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let media_ref = put_media(root, b"a whole picture", "png").unwrap();
+        let path = root.join(&media_ref);
+
+        fs::write(&path, b"a wh").unwrap();
+        put_media(root, b"a whole picture", "png").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a whole picture");
+
+        fs::write(&path, b"a wh").unwrap();
+        put_stream(&media_dir(root), &mut &b"a whole picture"[..], "png", 100, &|_| true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"a whole picture");
+        assert_eq!(fs::read_dir(media_dir(root)).unwrap().count(), 1);
     }
 
     #[test]

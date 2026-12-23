@@ -72,9 +72,11 @@ fn drive_gone(e: &io::Error) -> bool {
     // connected.
     #[cfg(windows)]
     const FAULTS: &[i32] = &[21, 31, 55, 59, 64, 433, 1006, 1112, 1117, 1167];
-    // EIO, ENXIO and ENODEV, the same on Linux and macOS.
-    #[cfg(not(windows))]
-    const FAULTS: &[i32] = &[5, 6, 19];
+    // EIO, ENXIO and ENODEV, and EHOSTDOWN from a shared folder.
+    #[cfg(target_os = "macos")]
+    const FAULTS: &[i32] = &[5, 6, 19, 64];
+    #[cfg(not(any(windows, target_os = "macos")))]
+    const FAULTS: &[i32] = &[5, 6, 19, 112];
     matches!(
         e.kind(),
         // A shared folder on a computer that no longer answers.
@@ -143,8 +145,10 @@ mod tests {
         // Pulled out while reading or writing, then gone when the next file was asked for.
         #[cfg(windows)]
         let codes = [21, 31, 59, 64, 433, 1117, 1167];
-        #[cfg(not(windows))]
-        let codes = [5, 6, 19];
+        #[cfg(target_os = "macos")]
+        let codes = [5, 6, 19, 64];
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let codes = [5, 6, 19, 112];
         for code in codes {
             assert_eq!(
                 disk_reason(&io::Error::from_raw_os_error(code)),
