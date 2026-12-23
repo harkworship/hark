@@ -755,5 +755,6 @@ async fn port_conflict_returns_error() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let result = start_http_server(local_config(port), Arc::new(MockSink::new()), new_shared_status(), quiet()).await;
-    assert!(result.is_err());
+    let said = result.err().expect("the port is taken").to_string();
+    assert!(said.starts_with("This computer didn't let Hark use the network."), "{said}");
 }

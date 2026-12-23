@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+/// The operator reads these when listening ends on its own. The log gets the `Debug` text.
 #[non_exhaustive]
 #[derive(Error, Debug, Clone)]
 pub enum SttError {
@@ -35,12 +36,15 @@ pub enum SttError {
     #[error("parse error: {0}")]
     ParseError(String),
 
-    #[error("model not found: {0}")]
+    #[error("The speech model is gone from this computer. Download it in Settings > Speech, or use Deepgram.")]
     ModelNotFound(String),
 
-    #[error("{0}")]
+    #[error(
+        "Hark couldn't open the speech model. Close other programs and try again. If that doesn't \
+         help, remove the model in Settings > Speech and download it again."
+    )]
     ModelLoadFailed(String),
 
-    #[error("Whisper worker failed: {0}")]
+    #[error("Speech on this computer stopped unexpectedly. Start listening again.")]
     WorkerFailed(String),
 }

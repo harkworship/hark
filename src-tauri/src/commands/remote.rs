@@ -115,8 +115,8 @@ pub async fn start_osc(
     let sink = Arc::new(TauriSink { app, transport: Transport::Osc, generation });
     let result = match start_osc_listener(config.clone(), sink.clone()) {
         Ok(result) => result,
-        Err(e) if config.port != 0 => {
-            log::warn!("{e}. Trying a free port instead.");
+        Err(_) if config.port != 0 => {
+            log::warn!("Trying a free port instead.");
             start_osc_listener(OscConfig { port: 0, ..config }, sink).map_err(|e| e.to_string())?
         }
         Err(e) => return Err(e.to_string()),
@@ -265,8 +265,8 @@ pub async fn start_http(
     let sink = Arc::new(TauriSink { app, transport: Transport::Http, generation: start });
     let started = match start_http_server(config.clone(), sink.clone(), status.clone(), notify.clone()).await {
         Ok(result) => Ok(result),
-        Err(e) if config.port != 0 => {
-            log::warn!("{e}. Trying a free port instead.");
+        Err(_) if config.port != 0 => {
+            log::warn!("Trying a free port instead.");
             start_http_server(HttpConfig { port: 0, ..config }, sink, status, notify)
                 .await
                 .map_err(|e| e.to_string())

@@ -53,10 +53,8 @@ pub(super) fn deepgram_provider(api_key: String) -> Result<SttProvider, String> 
         api_key
     };
     if api_key.is_empty() {
-        return Err(
-            "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var."
-                .into(),
-        );
+        // The window opens its key prompt on the first four words (`start.ts`).
+        return Err("No Deepgram API key yet. Add it in Settings > Speech, or switch to Whisper.".into());
     }
     Ok(SttProvider::Deepgram(DeepgramClient::new(SttConfig {
         api_key,
@@ -92,7 +90,7 @@ pub(super) async fn run_provider(
     let ready: Result<SttProvider, String> = Ok(provider);
     let error = match ready {
         Ok(provider) => provider.start(audio_rx, event_tx).await.err().map(|e| {
-            log::error!("[STT-{name}] Provider failed: {e}");
+            log::error!("[STT-{name}] Provider failed: {e:?}");
             e.to_string()
         }),
         Err(message) => Some(message),

@@ -25,6 +25,12 @@ const BEATING: Pace = Pace { waits: 100, beat: 20, io: 1 };
 const IMPATIENT: Pace = Pace { waits: 100, beat: 1, io: 40 };
 
 #[test]
+fn a_key_that_no_request_can_carry_is_said_in_plain_words() {
+    let config = SttConfig { api_key: "abc\ndef".into(), ..SttConfig::default() };
+    assert_eq!(authorization(&config).unwrap_err().to_string(), BAD_KEY);
+}
+
+#[test]
 fn backoff_grows_then_stays_jittered_under_30_seconds() {
     let nominal = [500, 1_000, 2_000, 4_000, 8_000, 16_000, 24_000, 24_000];
     for (attempt, millis) in (0..).zip(nominal) {

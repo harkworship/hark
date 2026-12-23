@@ -104,9 +104,12 @@ impl DeepgramClient {
     }
 }
 
+/// The key holds something no request can carry, such as a line break.
+const BAD_KEY: &str = "That isn't a Deepgram API key. Copy it from Deepgram again and paste it in Settings.";
+
 pub(crate) fn authorization(config: &SttConfig) -> Result<HeaderValue, SttError> {
     let mut value = HeaderValue::from_str(&format!("Token {}", config.api_key))
-        .map_err(|_| SttError::ConnectionFailed("Invalid Deepgram API key".into()))?;
+        .map_err(|_| SttError::Refused(BAD_KEY.into()))?;
     value.set_sensitive(true);
     Ok(value)
 }

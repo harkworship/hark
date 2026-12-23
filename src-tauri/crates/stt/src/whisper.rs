@@ -391,9 +391,11 @@ impl Decoder<'_> {
         let result = self.state.full(params, samples);
         if let Err(error) = result {
             log::error!("[Whisper] Inference error: {error}");
-            let _ = self.events.blocking_send(TranscriptEvent::Error(format!(
-                "Whisper inference error: {error}"
-            )));
+            let _ = self.events.blocking_send(TranscriptEvent::Error(
+                "This computer couldn't turn some speech into words. If it keeps happening, \
+                 restart Hark or use Deepgram."
+                    .into(),
+            ));
             deliver(None, speech_final, self.events);
             return;
         }
