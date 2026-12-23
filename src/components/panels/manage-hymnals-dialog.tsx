@@ -165,6 +165,8 @@ function HymnalRow({
   busy,
   off,
   numbers,
+  renaming,
+  onRenaming,
   onSwitch,
   onRename,
   onDelete,
@@ -175,11 +177,13 @@ function HymnalRow({
   off: boolean
   /** Plain hymn numbers go to this hymnal. */
   numbers: boolean
+  /** Its name is being typed. */
+  renaming: boolean
+  onRenaming: (on: boolean) => void
   onSwitch: (slug: string, on: boolean) => void
   onRename: (slug: string, name: string) => Promise<void>
   onDelete: (slug: string, name: string) => void
 }) {
-  const [renaming, setRenaming] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -207,10 +211,10 @@ function HymnalRow({
         <RenameField
           name={hymnal.name}
           onCommit={(name) => {
-            setRenaming(false)
+            onRenaming(false)
             void onRename(hymnal.slug, name)
           }}
-          onCancel={() => setRenaming(false)}
+          onCancel={() => onRenaming(false)}
         />
       ) : (
         <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>
@@ -241,7 +245,7 @@ function HymnalRow({
               disabled={busy}
               onClick={() => {
                 setConfirmDelete(false)
-                setRenaming(true)
+                onRenaming(true)
               }}
             >
               <PencilIcon className="size-3" />
@@ -410,6 +414,8 @@ export function ManageHymnalsDialog({
   const numbersGoTo = numberHymnalOn(hymnals, numberHymnal, hymnalsOff)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
+  /** The slug of the hymnal being renamed. */
+  const [renaming, setRenaming] = useState<string | null>(null)
 
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
@@ -433,10 +439,23 @@ export function ManageHymnalsDialog({
   }
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
+    <Dialog
+      open={dialogOpen}
+      onOpenChange={(open) => {
+        setRenaming(null)
+        onOpenChange(open)
+      }}
+    >
       <DialogContent
         ref={loadOnOpen}
         className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden"
+        // Esc first backs out of a name being typed, then closes.
+        onEscapeKeyDown={(e) => {
+          if (renaming === null && !pending) return
+          e.preventDefault()
+          setRenaming(null)
+          setPending(null)
+        }}
       >
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
@@ -457,6 +476,8 @@ export function ManageHymnalsDialog({
                 busy={busy}
                 off={hymnalsOff.includes(hymnal.slug)}
                 numbers={hymnal.slug === numbersGoTo}
+                renaming={hymnal.slug === renaming}
+                onRenaming={(on) => setRenaming(on ? hymnal.slug : null)}
                 onSwitch={switchHymnal}
                 onRename={(slug, name) => run(() => renameHymnal(slug, name))}
                 onDelete={(slug, name) => void run(() => deleteHymnal(slug, name))}

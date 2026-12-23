@@ -100,6 +100,7 @@ describe("hymnal import notice", () => {
 
 describe("turning hymnals off and on", () => {
   let root: Root
+  const onOpenChange = vi.fn()
   const hymnal = (slug: string, name: string, builtin = true) => ({
     slug,
     name,
@@ -126,7 +127,9 @@ describe("turning hymnals off and on", () => {
     useSongStore.setState({ hymnals: [], selectedHymnal: null })
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))
-    await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={() => {}} />))
+    onOpenChange.mockReset()
+    open.mockReset().mockResolvedValue("/hymns.zip")
+    await act(async () => root.render(<ManageHymnalsDialog open onOpenChange={onOpenChange} />))
     await settle()
   })
 
@@ -222,5 +225,42 @@ describe("turning hymnals off and on", () => {
 
     expect(invoke).toHaveBeenCalledWith("delete_hymnal", { slug: "mine" })
     expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+  })
+
+  const esc = () =>
+    act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      )
+    })
+
+  it("Esc leaves a rename and keeps the dialog open, then closes it", async () => {
+    await act(async () =>
+      row("My Songs").querySelector<HTMLButtonElement>('[title="Rename"]')!.click(),
+    )
+    expect(document.activeElement).toBe(row("My Songs").querySelector("input"))
+
+    await esc()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(row("My Songs").querySelector("input")).toBeNull()
+    expect(row("My Songs").textContent).toContain("My Songs")
+    expect(invoke).not.toHaveBeenCalledWith("rename_hymnal", expect.anything())
+
+    await esc()
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it("Esc leaves the name asked for before an import and keeps the dialog open", async () => {
+    const zip = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("OpenLyrics"),
+    )!
+    await act(async () => zip.click())
+    await settle()
+    expect((document.activeElement as HTMLInputElement).value).toBe("Hymns")
+
+    await esc()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain("Hymnal name")
+    expect(invoke.mock.calls.filter(([cmd]) => String(cmd).startsWith("import"))).toEqual([])
   })
 })
