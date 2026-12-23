@@ -203,26 +203,23 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     return found
   },
 
-  updatePresentationItem: (presentationId, slides, title, live = false, size) => {
+  updatePresentationItem: (presentationId, slides, title, size) => {
     let found = false
     set((state) => {
       // A cued copy of this deck picks up the new slides, even a one-off cue
       // from the library that is outside the schedule. The live item is left
-      // alone unless `live` is set: it is what Program shows, and that
-      // changes only on Take.
+      // alone: it is what Program shows, and that changes only on Take.
       const sameDeck = (i: ScheduleItem | null) =>
         i?.kind === "presentation" && i.presentationId === presentationId
       const patch = size ? { slides, title, size } : { slides, title }
-      const liveItem =
-        live && sameDeck(state.liveItem) ? { ...state.liveItem!, ...patch } : state.liveItem
       const cuedItem = sameDeck(state.cuedItem) ? { ...state.cuedItem!, ...patch } : state.cuedItem
 
       const idx = state.items.findIndex(sameDeck)
-      if (idx === -1) return { liveItem, cuedItem }
+      if (idx === -1) return { cuedItem }
       found = true
       const items = [...state.items]
       items[idx] = { ...state.items[idx], ...patch } as ScheduleItem
-      return { items, liveItem, cuedItem }
+      return { items, cuedItem }
     })
     return found
   },

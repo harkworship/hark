@@ -249,7 +249,7 @@ export function syncSummaryDeck(
   if (fresh?.kind === "presentation" && !sameSlides(fresh.slides, slides)) {
     useScheduleStore
       .getState()
-      .updatePresentationItem(presentationId, slides, deck.title, false, deck.size)
+      .updatePresentationItem(presentationId, slides, deck.title, deck.size)
   }
 
   if (held) followPreview(presentationId, row.id, held, oldKeys, slides)

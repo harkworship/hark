@@ -6,7 +6,6 @@ export { useScheduleStore } from "./schedule/store"
 export {
   programSourceKey,
   programShowsItem,
-  holdForBlack,
   programShows,
   programHasSlide,
   previewHasSlide,

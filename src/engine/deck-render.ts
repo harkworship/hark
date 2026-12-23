@@ -1,17 +1,8 @@
 /** PowerPoint decks shown as pictures: rendering one again after a save, and taking one away. */
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
-import { slidesForItem } from "@/lib/schedule-slides"
 import { NO_BLACK_SNAPSHOT, useBroadcastStore } from "@/stores/broadcast-store"
 import { saveLibraryNow, savedSlidePaths, usePresentationStore } from "@/stores/presentation-store"
-import {
-  holdForBlack,
-  programShows,
-  programSourceKey,
-  saveScheduleNow,
-  scheduleActions,
-  useScheduleStore,
-  writtenScheduleItems,
-} from "@/stores/schedule-store"
+import { saveScheduleNow, useScheduleStore, writtenScheduleItems } from "@/stores/schedule-store"
 import type { Presentation, ScheduleItem, Slide } from "@/types"
 import { afterDeckCleanup } from "./deck-folders"
 import { notify } from "./notify"
@@ -53,28 +44,10 @@ function ofDeck(slide: Slide | null, deckId: string): slide is Slide {
   return slide !== null && slide.id.startsWith(`${deckId}-`)
 }
 
-/**
- * The new render of a slide that a monitor still shows. The slide's id names
- * its deck and index, so this works with no schedule row behind it. A slide
- * past the new last one moves to the last one. A schedule item's slides carry
- * its master and transition, so take them from the item when it holds this
- * deck.
- */
-function refreshedSlide(
-  old: Slide | null,
-  item: ScheduleItem | null,
-  deck: Presentation,
-): Slide | null {
-  if (!ofDeck(old, deck.id)) return null
-  const slides = isDeck(item, deck.id)
-    ? slidesForItem(item!).flatMap((s) => (s.slide ? [s.slide] : []))
-    : deck.slides
-  const index = Number(old.id.slice(deck.id.length + 1))
-  return (
-    slides.find((s) => s.id === old.id) ??
-    (Number.isInteger(index) ? slides[Math.min(index, slides.length - 1)] : undefined) ??
-    null
-  )
+/** Whether the room shows a slide of this deck, or Blank holds one to bring back. */
+function roomShowsDeck(deckId: string): boolean {
+  const b = useBroadcastStore.getState()
+  return ofDeck(b.programSlide, deckId) || ofDeck(b.preBlackSlide, deckId)
 }
 
 /**
@@ -195,7 +168,8 @@ const renderAgain = new Set<string>()
  * file. Calls that come during one render share the one after it. Each render
  * writes to a new folder and keeps the folders the deck still uses, so a
  * failed render leaves the deck, its schedule copies and every monitor on
- * the last good render.
+ * the last good render. A good one changes what the operator sees and never
+ * what the room does: PowerPoint saving a file is not a Show.
  */
 export function refreshRenderedDeck(id: string): Promise<void> {
   const running = rendering.get(id)
@@ -249,72 +223,17 @@ async function rerenderDeck(id: string): Promise<void> {
     source: { kind: "pptx", path: r.sourcePath, slidePaths: r.slidePaths, renderedAt: now },
     updatedAt: now,
   }
+  // `startDeckFollow` moves the schedule, the strip and Preview to the new
+  // slides. The room keeps the picture it has until the next Show.
+  const roomHas = roomShowsDeck(id)
   usePresentationStore.getState().upsert(updated)
-
-  // The live and cued items hold their own copy of the deck's slides. Swap
-  // the new ones in, then re-air the live slide from that copy, so the strip,
-  // Program and the next advance all use the new render.
-  const sched = useScheduleStore.getState()
-  const before = useBroadcastStore.getState()
-  const onAir =
-    isDeck(sched.liveItem, id) && programShows(before, sched.liveItem, sched.liveSlideIndex)
-  sched.updatePresentationItem(id, updated.slides, updated.title, true)
-  const { liveItem, cuedItem } = useScheduleStore.getState()
-  if (onAir) {
-    scheduleActions.selectSlide(Math.min(sched.liveSlideIndex, updated.slides.length - 1))
-  } else {
-    const live = refreshedSlide(before.programSlide, liveItem, updated)
-    if (live) {
-      before.setProgram(
-        before.program,
-        before.programMedia,
-        live,
-        before.programKind,
-        before.programSource,
-      )
-    }
-  }
-  // A shorter deck can drop the cued or live slide. Clamp both cursors to
-  // the last slide so Take and the strip still point at a real slide.
-  const last = updated.slides.length - 1
-  const slideAt = (item: ScheduleItem, index: number) => slidesForItem(item)[index]
-
-  // Black holds the live slide by a key that names the item's content, so
-  // re-hold it from the refreshed item.
-  const heldLive =
-    isDeck(sched.liveItem, id) &&
-    before.preBlackSource !== null &&
-    before.preBlackSource === programSourceKey(sched.liveItem!, sched.liveSlideIndex)
-  if (isDeck(liveItem, id) && sched.liveSlideIndex > last) {
-    useScheduleStore.getState().setLive(liveItem, last)
-  }
-  if (heldLive) {
-    const index = Math.min(sched.liveSlideIndex, last)
-    holdForBlack(liveItem!, index, index === sched.liveSlideIndex ? before.preBlackBuildStep : 0)
-  } else {
-    const blacked = refreshedSlide(before.preBlackSlide, liveItem, updated)
-    if (blacked) useBroadcastStore.setState({ preBlackSlide: blacked })
-  }
-
-  // Preview shows the cued slide. Re-cue it from the new render, clamped.
-  const cuedShown =
-    isDeck(sched.cuedItem, id) &&
-    before.previewSlide !== null &&
-    before.previewSlide.id === slideAt(sched.cuedItem!, sched.cuedIndex)?.slide?.id
-  if (isDeck(cuedItem, id)) {
-    const index = Math.min(sched.cuedIndex, last)
-    if (index !== sched.cuedIndex) useScheduleStore.getState().setCued(cuedItem, index)
-    if (cuedShown) {
-      const cued = slideAt(cuedItem!, index)
-      before.setPreview(cued.render, cued.media ?? null, cued.slide ?? null, before.previewKind)
-    }
-  } else {
-    const staged = refreshedSlide(before.previewSlide, cuedItem, updated)
-    if (staged) before.setPreview(before.preview, before.previewMedia, staged, before.previewKind)
-  }
 
   // Save the new paths now, so the files on disk name this render at once.
   void saveLibraryNow()
   void saveScheduleNow()
-  notify.success("Slides updated from PowerPoint")
+  notify.success("Slides updated from PowerPoint", {
+    detail: roomHas
+      ? "The room still sees the slide as it was. Click a slide under On screen to show the new ones."
+      : undefined,
+  })
 }

@@ -2,11 +2,10 @@
 import type { ScheduleItem, ScheduleSlide, MediaItem, Slide } from "@/types"
 import type { VerseRenderData, VerseSegment } from "@/types/broadcast"
 import { useBroadcastStore, isHeld } from "@/stores/broadcast-store"
-import { slidesForItem, wordSpan, sameSpan } from "@/lib/schedule-slides"
+import { wordSpan, sameSpan } from "@/lib/schedule-slides"
 import { formatBinding, resolveBindings } from "@/lib/hotkeys"
 import { useSettingsStore } from "@/stores/settings-store"
 import { notify } from "@/engine/notify"
-import { scriptureTheme, songTheme } from "./slides"
 import { useScheduleStore } from "./store"
 
 /**
@@ -63,23 +62,6 @@ export function programShowsItem(s: ProgramState, item: ScheduleItem | null): bo
 /** Whether Preview holds anything to take. An empty Preview never airs black. */
 export function hasPreview(s: ProgramState): boolean {
   return s.preview !== null || s.previewMedia !== null || s.previewSlide !== null
-}
-
-/**
- * Point Black's held frame at a slide of the live item. Black keeps the
- * slide and its source key to restore later. The key names the item's
- * content, so a refreshed item needs a new snapshot, or B restores the old
- * slide without its on-air mark.
- */
-export function holdForBlack(item: ScheduleItem, index: number, buildStep: number): void {
-  const held = slidesForItem(item, scriptureTheme(), songTheme())[index]
-  useBroadcastStore.setState({
-    preBlackProgram: held.render,
-    preBlackMedia: held.media ?? null,
-    preBlackSlide: held.slide ?? null,
-    preBlackSource: programSourceKey(item, index),
-    preBlackBuildStep: buildStep,
-  })
 }
 
 /**

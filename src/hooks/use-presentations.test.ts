@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, act } from "react"
 import { createRoot } from "react-dom/client"
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invokeMock, warnMock, successMock, infoMock, files } = vi.hoisted(() => {
   /** A saved data file. `save` copies what was `set` into `disk`. */
@@ -72,6 +72,7 @@ import {
   programHasSlide,
   hydrateSchedule,
   saveScheduleNow,
+  startDeckFollow,
 } from "@/stores/schedule-store"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -90,6 +91,13 @@ beforeAll(async () => {
   await saveLibraryNow()
   await saveScheduleNow()
 })
+
+// The engine keeps the schedule in step with the library, as in the app.
+let stopFollow: () => void
+beforeEach(() => {
+  stopFollow = startDeckFollow()
+})
+afterEach(() => stopFollow())
 
 beforeEach(() => {
   libraryFile.save.mockClear()
@@ -124,158 +132,129 @@ function seedDeck(slidePaths = paths): Presentation {
 
 const srcOf = (slide: Slide | null | undefined) => slide?.background.image?.src ?? ""
 
-describe("refreshRenderedDeck", () => {
-  it("keeps the live slide on air after a PowerPoint re-render", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-
-    await refreshRenderedDeck("deck")
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(bs.programSlide?.background.image?.src).not.toMatch(/\?v=1$/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-  })
-
-  it("moves the live deck's strip and next slide to the new render with Program", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-
-    await refreshRenderedDeck("deck")
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const strip = slidesForItem(liveItem!)
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(strip[liveSlideIndex].slide)).not.toMatch(/\?v=1$/)
-    expect(srcOf(bs.programSlide)).toBe(srcOf(strip[liveSlideIndex].slide))
-    expect(programHasSlide(bs, strip[liveSlideIndex])).toBe(true)
-
-    scheduleActions.nextSlide()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).not.toMatch(/\?v=1$/)
-  })
-
-  it("restores the new render after Black and stages it in Preview", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    useBroadcastStore.getState().toggleBlack()
-
-    await refreshRenderedDeck("deck")
-
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.previewSlide)).toMatch(/3\.png\?v=(?!1$)/)
-    bs.toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-  })
-})
-
-describe("refreshRenderedDeck on a shorter deck", () => {
-  const shrinkTo = (n: number) =>
+describe("a deck PowerPoint saved again while the room shows it", () => {
+  // Each render writes to a new folder, and the one after it deletes this one.
+  const next = ["/r2/1.png", "/r2/2.png", "/r2/3.png"]
+  const renderNext = (n = 3) =>
     invokeMock.mockImplementation(async (cmd: string) =>
       cmd === "rerender_pptx"
         ? {
             id: "deck",
             sourcePath: "/deck.pptx",
-            slidePaths: paths.slice(0, n),
+            slidePaths: next.slice(0, n),
             width: 1,
             height: 1,
           }
         : undefined,
     )
-
-  it("clamps the cue and keeps the held slide's on-air mark after Black", async () => {
+  const pushes = () => invokeMock.mock.calls.filter((c) => c[0] === "set_live_output").length
+  /** The deck on screen at slide `live`, with slide `cued` in Preview. */
+  function onAir(live: number, cued?: number) {
+    clearStage()
     const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
-    useBroadcastStore.getState().toggleBlack()
-    shrinkTo(2)
-
-    await refreshRenderedDeck("deck")
-
-    const { cuedItem, cuedIndex } = useScheduleStore.getState()
-    expect(cuedIndex).toBe(1)
-    expect(srcOf(useBroadcastStore.getState().previewSlide)).toMatch(/2\.png\?v=(?!1$)/)
-
-    useBroadcastStore.getState().toggleBlack()
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-
-    scheduleActions.commitLive()
-    const after = useScheduleStore.getState()
-    // The Studio airs a deck item as the library holds it, a copy with the
-    // shown slides, so this compares by value.
-    expect(after.liveItem).toEqual(cuedItem)
-    expect(programShows(useBroadcastStore.getState(), after.liveItem, 1)).toBe(true)
-  })
-
-  it("moves a held slide that was deleted to the new last slide", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 2)
-    scheduleActions.commitLive()
-    useBroadcastStore.getState().toggleBlack()
-    shrinkTo(2)
-
-    await refreshRenderedDeck("deck")
-    useBroadcastStore.getState().toggleBlack()
-
-    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
-    const bs = useBroadcastStore.getState()
-    expect(liveSlideIndex).toBe(1)
-    expect(srcOf(bs.programSlide)).toMatch(/2\.png\?v=(?!1$)/)
-    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
-  })
-})
-
-describe("refreshRenderedDeck into a new render folder", () => {
-  // Each render writes to a new folder, and the one after it deletes this one.
-  const next = ["/r2/1.png", "/r2/2.png", "/r2/3.png"]
-  const renderNext = () =>
-    invokeMock.mockImplementation(async (cmd: string) =>
-      cmd === "rerender_pptx"
-        ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: next, width: 1, height: 1 }
-        : undefined,
-    )
-
-  it("moves Program, Preview, the schedule copy and the library to the new folder", async () => {
-    const deck = seedDeck()
-    useScheduleStore.setState({ items: [] })
     useScheduleStore.getState().addPresentation(deck)
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
-    scheduleActions.cuePresentation(deck, 2)
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.takeItem(row.id)
+    if (live > 0) scheduleActions.selectSlide(live)
+    if (cued !== undefined) {
+      scheduleActions.selectItem(row.id)
+      scheduleActions.previewSlide(cued)
+    }
+    invokeMock.mockClear()
+    return row
+  }
+
+  it("leaves the room on the slide it has until the next Show", async () => {
+    onAir(1)
+    const before = useBroadcastStore.getState()
     renderNext()
 
     await refreshRenderedDeck("deck")
 
     const bs = useBroadcastStore.getState()
-    expect(srcOf(bs.programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png\?v=/)
-    expect(srcOf(bs.previewSlide)).toMatch(/^asset:\/\/\/r2\/3\.png\?v=/)
-    const item = useScheduleStore.getState().items[0]
-    expect(item.kind === "presentation" && item.slides.map(srcOf)).toEqual(
-      next.map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
-    )
+    expect(srcOf(bs.programSlide)).toBe("asset:///r/2.png?v=1")
+    expect(bs.programRev).toBe(before.programRev)
+    expect(pushes()).toBe(0)
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+  })
+
+  it("shows the new slides from the next step on, and from a click on the same slide", async () => {
+    onAir(1)
+    renderNext()
+    await refreshRenderedDeck("deck")
+
+    scheduleActions.selectSlide(1)
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/2\.png/)
+    scheduleActions.nextSlide()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/3\.png/)
+  })
+
+  it("moves Preview, the strip, the schedule copy and the library to the new slides", async () => {
+    onAir(1, 2)
+    renderNext()
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().previewSlide)).toMatch(/^asset:\/\/\/r2\/3\.png\?v=/)
+    const { items, liveItem } = useScheduleStore.getState()
+    const all = next.map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`)))
+    expect(slidesForItem(items[0]).map((x) => srcOf(x.slide))).toEqual(all)
+    expect(slidesForItem(liveItem!).map((x) => srcOf(x.slide))).toEqual(all)
     const lib = usePresentationStore.getState().items[0]
     expect(lib.source?.kind === "pptx" && lib.source.slidePaths).toEqual(next)
   })
 
-  it("moves the Black snapshot to the new folder", async () => {
-    const deck = seedDeck()
-    scheduleActions.cuePresentation(deck, 1)
-    scheduleActions.commitLive()
+  it("brings back the slide the room had when Blank is lifted", async () => {
+    onAir(1)
     useBroadcastStore.getState().toggleBlack()
     renderNext()
 
     await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
     useBroadcastStore.getState().toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/^asset:\/\/\/r2\/2\.png/)
+
+    const bs = useBroadcastStore.getState()
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    expect(srcOf(bs.programSlide)).toBe("asset:///r/2.png?v=1")
+    expect(programShows(bs, liveItem, liveSlideIndex)).toBe(true)
+  })
+
+  it("keeps a slide PowerPoint deleted up, and goes on from its place", async () => {
+    onAir(2)
+    renderNext(2)
+
+    await refreshRenderedDeck("deck")
+
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toBe("asset:///r/3.png?v=1")
+    scheduleActions.prevSlide()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/2\.png/)
+  })
+
+  it("empties Preview when PowerPoint deleted the slide in it", async () => {
+    onAir(0, 2)
+    renderNext(2)
+
+    await refreshRenderedDeck("deck")
+
+    expect(useScheduleStore.getState().cuedItem).toBeNull()
+    expect(useBroadcastStore.getState().previewSlide).toBeNull()
+    scheduleActions.commitLive()
+    expect(srcOf(useBroadcastStore.getState().programSlide)).toBe("asset:///r/1.png?v=1")
+  })
+
+  it("says the room still has the old slide, and says nothing of it when it hasn't", async () => {
+    onAir(1)
+    renderNext()
+    await refreshRenderedDeck("deck")
+    expect(successMock).toHaveBeenLastCalledWith("Slides updated from PowerPoint", {
+      detail: expect.stringContaining("The room still sees the slide as it was"),
+    })
+
+    useBroadcastStore.getState().clearProgram()
+    await refreshRenderedDeck("deck")
+    expect(successMock).toHaveBeenLastCalledWith("Slides updated from PowerPoint", {
+      detail: undefined,
+    })
   })
 })
 
@@ -546,46 +525,6 @@ describe("a re-render keeps the render folders the deck still uses", () => {
     expect(savedScheduleSrcs()).toEqual(
       frames("r2").map((p) => expect.stringMatching(new RegExp(`^asset://${p}\\?v=`))),
     )
-  })
-})
-
-describe("refreshRenderedDeck with no schedule row behind the screens", () => {
-  /** Put the deck's last slide live from its schedule row, then remove the row. */
-  function lastSlideLiveThenRowRemoved() {
-    clearStage()
-    const deck = seedDeck(frames("r1"))
-    useScheduleStore.getState().addPresentation(deck)
-    const row = useScheduleStore.getState().items[0]
-    scheduleActions.selectItem(row.id)
-    scheduleActions.commitLive()
-    scheduleActions.selectSlide(2)
-    return row
-  }
-
-  it("moves Program to the new last slide of a shorter deck", async () => {
-    const row = lastSlideLiveThenRowRemoved()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r1\/slide003\.png/)
-    useScheduleStore.getState().removeItem(row.id)
-    renderTo(frames("r2", 2))
-
-    await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(
-      /^asset:\/\/\/data\/pptx\/deck\/r2\/slide002\.png\?v=/,
-    )
-  })
-
-  it("moves the Black snapshot to the new last slide of a shorter deck", async () => {
-    const row = lastSlideLiveThenRowRemoved()
-    useBroadcastStore.getState().toggleBlack()
-    useScheduleStore.getState().removeItem(row.id)
-    renderTo(frames("r2", 2))
-
-    await refreshRenderedDeck("deck")
-
-    expect(srcOf(useBroadcastStore.getState().preBlackSlide)).toMatch(/r2\/slide002\.png\?v=/)
-    useBroadcastStore.getState().toggleBlack()
-    expect(srcOf(useBroadcastStore.getState().programSlide)).toMatch(/r2\/slide002\.png\?v=/)
   })
 })
 

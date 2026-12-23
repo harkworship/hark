@@ -85,16 +85,13 @@ export interface ScheduleState {
   updateEarlyRef: (verses: Verse[], reference: string) => boolean
   /**
    * Replace a presentation item's slides and title in place (summary
-   * re-present). The live item keeps its slides until the next Take, unless
-   * `live` is set, as after a PowerPoint re-render, where the same slides
-   * have new images and Program must follow. Returns false when no item
-   * carries that presentationId.
+   * re-present). The live item keeps its slides until the next Take. Returns
+   * false when no item carries that presentationId.
    */
   updatePresentationItem: (
     presentationId: string,
     slides: Slide[],
     title: string,
-    live?: boolean,
     size?: { w: number; h: number },
   ) => boolean
 }
