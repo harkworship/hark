@@ -569,6 +569,22 @@ describe("the Set up screens window", () => {
     expect(useOutputStore.getState().monitorIndex).toBe(1)
   })
 
+  it("says it is looking, with no warning, until the displays are first read", async () => {
+    useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
+    let answer!: (list: never) => void
+    vi.mocked(availableMonitors).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    )
+    await openScreens()
+    expect(roomPicker().textContent).toBe("Looking for screens")
+    expect(roomPicker().className).not.toContain("text-warning")
+
+    await act(async () => answer([] as never))
+    expect(roomPicker().textContent).toBe("No monitors detected")
+    expect(roomPicker().className).toContain("text-warning")
+    vi.mocked(availableMonitors).mockImplementation(() => Promise.resolve(monitors.list as never))
+  })
+
   it("says it couldn't read the displays, not that there are none, and reads them when asked", async () => {
     useOutputStore.setState({ outputOpen: false, monitorIndex: 1 })
     vi.mocked(availableMonitors).mockRejectedValue("no window system")

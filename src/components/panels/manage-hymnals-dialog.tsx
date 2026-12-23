@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useId, useRef, useState } from "react"
 import { notify } from "@/engine/notify"
 import { pickFile, pickFolder } from "@/engine/pick"
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
@@ -17,7 +17,7 @@ import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { songActions } from "@/search/songs"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
 import {
   deleteHymnal,
@@ -69,6 +69,7 @@ function RenameField({
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <Input
         autoFocus
+        aria-label="Hymnal name"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -91,6 +92,7 @@ function RenameField({
         variant="ghost"
         size="icon-xs"
         title="Confirm rename"
+        className={TALL_HIT}
         onClick={() => {
           cancelledRef.current = false
           commit(value)
@@ -102,6 +104,7 @@ function RenameField({
         variant="ghost"
         size="icon-xs"
         title="Cancel"
+        className={TALL_HIT}
         onClick={() => {
           cancelledRef.current = true
           onCancel()
@@ -127,6 +130,7 @@ function NamePrompt({
   onCancel: () => void
 }) {
   const [value, setValue] = useState(defaultValue)
+  const id = useId()
 
   const confirm = () => {
     const trimmed = value.trim()
@@ -135,8 +139,11 @@ function NamePrompt({
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-control/30 p-3">
-      <label className="text-xs font-medium text-text-3">{label}</label>
+      <label htmlFor={id} className="text-xs font-medium text-text-3">
+        {label}
+      </label>
       <Input
+        id={id}
         autoFocus
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -165,6 +172,8 @@ function HymnalRow({
   busy,
   off,
   numbers,
+  renaming,
+  onRenaming,
   onSwitch,
   onRename,
   onDelete,
@@ -175,11 +184,13 @@ function HymnalRow({
   off: boolean
   /** Plain hymn numbers go to this hymnal. */
   numbers: boolean
+  /** Its name is being typed. */
+  renaming: boolean
+  onRenaming: (on: boolean) => void
   onSwitch: (slug: string, on: boolean) => void
   onRename: (slug: string, name: string) => Promise<void>
   onDelete: (slug: string, name: string) => void
 }) {
-  const [renaming, setRenaming] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -207,10 +218,10 @@ function HymnalRow({
         <RenameField
           name={hymnal.name}
           onCommit={(name) => {
-            setRenaming(false)
+            onRenaming(false)
             void onRename(hymnal.slug, name)
           }}
-          onCancel={() => setRenaming(false)}
+          onCancel={() => onRenaming(false)}
         />
       ) : (
         <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>
@@ -238,10 +249,11 @@ function HymnalRow({
               variant="ghost"
               size="icon-xs"
               title="Rename"
+              className={TALL_HIT}
               disabled={busy}
               onClick={() => {
                 setConfirmDelete(false)
-                setRenaming(true)
+                onRenaming(true)
               }}
             >
               <PencilIcon className="size-3" />
@@ -251,7 +263,7 @@ function HymnalRow({
               <Button
                 variant="destructive"
                 size="xs"
-                className="h-6 gap-1 text-2xs"
+                className={cn(TALL_HIT, "h-6 gap-1 text-2xs")}
                 disabled={busy}
                 onClick={() => {
                   setConfirmDelete(false)
@@ -266,6 +278,7 @@ function HymnalRow({
                 variant="ghost"
                 size="icon-xs"
                 title="Delete hymnal"
+                className={TALL_HIT}
                 disabled={busy}
                 onClick={() => {
                   setConfirmDelete(true)
@@ -410,6 +423,8 @@ export function ManageHymnalsDialog({
   const numbersGoTo = numberHymnalOn(hymnals, numberHymnal, hymnalsOff)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingImport>(null)
+  /** The slug of the hymnal being renamed. */
+  const [renaming, setRenaming] = useState<string | null>(null)
 
   // The content mounts each time the dialog opens, so this loads the list
   // then. Radix can hand the same node to the ref again, so each node loads once.
@@ -433,10 +448,23 @@ export function ManageHymnalsDialog({
   }
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
+    <Dialog
+      open={dialogOpen}
+      onOpenChange={(open) => {
+        setRenaming(null)
+        onOpenChange(open)
+      }}
+    >
       <DialogContent
         ref={loadOnOpen}
         className="flex max-h-[80vh] max-w-lg flex-col gap-4 overflow-hidden"
+        // Esc first backs out of a name being typed, then closes.
+        onEscapeKeyDown={(e) => {
+          if (renaming === null && !pending) return
+          e.preventDefault()
+          setRenaming(null)
+          setPending(null)
+        }}
       >
         <DialogHeader>
           <DialogTitle>Manage hymnals</DialogTitle>
@@ -457,6 +485,8 @@ export function ManageHymnalsDialog({
                 busy={busy}
                 off={hymnalsOff.includes(hymnal.slug)}
                 numbers={hymnal.slug === numbersGoTo}
+                renaming={hymnal.slug === renaming}
+                onRenaming={(on) => setRenaming(on ? hymnal.slug : null)}
                 onSwitch={switchHymnal}
                 onRename={(slug, name) => run(() => renameHymnal(slug, name))}
                 onDelete={(slug, name) => void run(() => deleteHymnal(slug, name))}

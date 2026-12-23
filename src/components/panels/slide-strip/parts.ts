@@ -1,7 +1,7 @@
 /** The words that name a slide, a verse and their place. */
 import type { Verse, ScheduleSlide, ScheduleItem } from "@/types"
 import { scheduleActions } from "@/stores"
-import { slideTitle } from "@/components/studio/slides/ops"
+import { slideTitle } from "@/lib/slide-title"
 import { summaryLabel } from "@/engine/summary-deck"
 import type { Side, Part } from "./side"
 

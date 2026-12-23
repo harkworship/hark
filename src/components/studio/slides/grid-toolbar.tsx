@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { StudioMenu, type MenuSpec } from "../shell"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import { dropIndex } from "./slide-order"
 
 const ps = () => usePresentationStore.getState()

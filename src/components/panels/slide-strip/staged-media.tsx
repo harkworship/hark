@@ -20,7 +20,7 @@ export function StagedMedia({ stage }: { stage: "program" | "preview" }) {
       key={media.id}
       ref={roomyRef}
       data-live={stage === "program" || undefined}
-      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto"
     >
       <LiveMediaBar media={media} onPatch={onPatch} stage={stage} allControls={!roomy} />
       {roomy && (

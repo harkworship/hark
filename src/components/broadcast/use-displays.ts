@@ -13,6 +13,8 @@ import { displayLabel, loadDisplayLabels } from "@/lib/display-labels"
  */
 export function useDisplays() {
   const [monitors, setMonitors] = useState<Monitor[]>([])
+  // Until the first look is back, an empty list says nothing.
+  const [looking, setLooking] = useState(true)
   // The last look failed, which is not the same as no display being there.
   const [unread, setUnread] = useState(false)
   // The Program panel shares this, so both agree on the monitor and open state.
@@ -38,6 +40,7 @@ export function useDisplays() {
     if (request !== scan.current) return
     setMonitors(list ?? [])
     setUnread(list === null)
+    setLooking(false)
   }, [])
   const lookAgain = useCallback(() => {
     void fetchMonitors()
@@ -104,6 +107,7 @@ export function useDisplays() {
 
   const displays = {
     monitors,
+    looking,
     unread,
     lookAgain,
     pick,

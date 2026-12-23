@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -47,6 +47,7 @@ export function CountdownDialog({
   // A long video takes a while to copy. Going live meanwhile would leave it out.
   const [adding, setAdding] = useState(false)
   const pick = useRef(0)
+  const id = useId()
 
   const chooseVideo = async () => {
     const mine = ++pick.current
@@ -86,8 +87,11 @@ export function CountdownDialog({
 
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-3">
-            <label className="w-24 text-xs text-text-3">Minutes</label>
+            <label htmlFor={`${id}-minutes`} className="w-24 text-xs text-text-3">
+              Minutes
+            </label>
             <Input
+              id={`${id}-minutes`}
               type="number"
               min={0}
               max={MAX_MINUTES}
@@ -103,13 +107,21 @@ export function CountdownDialog({
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="w-24 shrink-0 text-xs text-text-3">Message</label>
-            <Input value={message} onChange={(e) => setMessage(e.target.value)} />
+            <label htmlFor={`${id}-message`} className="w-24 shrink-0 text-xs text-text-3">
+              Message
+            </label>
+            <Input
+              id={`${id}-message`}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-text-3">At zero</label>
-            <div className="flex items-center gap-1">
+            <span id={`${id}-zero`} className="text-xs text-text-3">
+              At zero
+            </span>
+            <div role="group" aria-labelledby={`${id}-zero`} className="flex items-center gap-1">
               {ON_ZERO.map((o) => (
                 <button
                   key={o.value}
@@ -131,14 +143,26 @@ export function CountdownDialog({
 
           {onZero === "message" && (
             <div className="flex items-center gap-3">
-              <label className="w-24 shrink-0 text-xs text-text-3">End message</label>
-              <Input value={endMessage} onChange={(e) => setEndMessage(e.target.value)} />
+              <label htmlFor={`${id}-end`} className="w-24 shrink-0 text-xs text-text-3">
+                End message
+              </label>
+              <Input
+                id={`${id}-end`}
+                value={endMessage}
+                onChange={(e) => setEndMessage(e.target.value)}
+              />
             </div>
           )}
 
           <div className="flex items-center gap-3">
-            <label className="w-24 shrink-0 text-xs text-text-3">Background</label>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span id={`${id}-background`} className="w-24 shrink-0 text-xs text-text-3">
+              Background
+            </span>
+            <div
+              role="group"
+              aria-labelledby={`${id}-background`}
+              className="flex min-w-0 flex-1 items-center gap-2"
+            >
               <Button
                 variant="outline"
                 size="sm"

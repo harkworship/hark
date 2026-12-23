@@ -3,9 +3,9 @@ import { useState } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
+import { VideoThumb } from "@/components/ui/video-thumb"
 import { unlessOnControl } from "@/lib/double-click"
 import { startDrag } from "@/lib/dragged"
-import { playable } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 
@@ -52,25 +52,15 @@ function MediaThumb({
         <img
           src={media.src}
           alt={media.name}
+          loading="lazy"
+          decoding="async"
           draggable={false}
           onError={onBroken}
           className={cn("h-full w-full object-cover", className)}
         />
       ) : (
-        <video
-          src={playable(media.src)}
-          draggable={false}
-          muted
-          playsInline
-          preload="metadata"
-          // Seek just past 0 so a real frame shows as the poster.
-          onLoadedMetadata={(e) => {
-            try {
-              e.currentTarget.currentTime = 0.1
-            } catch {
-              /* ignore */
-            }
-          }}
+        <VideoThumb
+          src={media.src}
           onError={onBroken}
           className={cn("h-full w-full object-cover", className)}
         />
@@ -81,6 +71,12 @@ function MediaThumb({
     </>
   )
 }
+
+/**
+ * A 20 px button. The space around it presses it too, and `className` says how
+ * far up and down: to the edge of a tile's name bar, or 36 px in a row.
+ */
+const ACTION = "relative size-5 shrink-0 after:absolute after:-inset-x-0.5"
 
 function ActionButtons({
   onAdd,
@@ -98,7 +94,7 @@ function ActionButtons({
       <Button
         variant="ghost"
         size="icon-xs"
-        className={cn("size-5 shrink-0", className)}
+        className={cn(ACTION, className)}
         title="Add to schedule"
         onClick={(e) => {
           e.stopPropagation()
@@ -111,7 +107,7 @@ function ActionButtons({
         <Button
           variant="ghost"
           size="icon-xs"
-          className={cn("size-5 shrink-0", className)}
+          className={cn(ACTION, className)}
           title="Rename"
           onClick={(e) => {
             e.stopPropagation()
@@ -124,7 +120,7 @@ function ActionButtons({
       <Button
         variant="ghost"
         size="icon-xs"
-        className={cn("size-5 shrink-0", className)}
+        className={cn(ACTION, className)}
         title="Remove from library"
         onClick={(e) => {
           e.stopPropagation()
@@ -176,7 +172,7 @@ export function MediaTile({
           <ActionButtons
             onAdd={onAdd}
             onRemove={onRemove}
-            className="bg-black/60 text-white hover:bg-black/80"
+            className="bg-black/60 text-white after:-inset-y-1 hover:bg-black/80"
           />
         </div>
       ) : (
@@ -192,7 +188,10 @@ export function MediaTile({
             onAdd={onAdd}
             onRename={() => setEditing(true)}
             onRemove={onRemove}
-            className={cn("text-white/80 hover:bg-white/20 hover:text-white", REVEAL_IN_ROW)}
+            className={cn(
+              "text-white/80 after:-inset-y-1 hover:bg-white/20 hover:text-white",
+              REVEAL_IN_ROW,
+            )}
           />
         </div>
       )}
@@ -255,7 +254,7 @@ export function MediaRow({
           onAdd={onAdd}
           onRename={() => setEditing(true)}
           onRemove={onRemove}
-          className="text-text-3 hover:text-text"
+          className="text-text-3 after:-inset-y-2 hover:text-text"
         />
       </div>
     </div>

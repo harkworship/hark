@@ -9,7 +9,7 @@ import {
   ScissorsIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { stickyPatch } from "@/lib/media-patch"
 import { playable } from "@/lib/playable"
 import { FrameControls } from "./frame-controls"
@@ -20,6 +20,7 @@ import {
   useProgramDuration,
   useProgramEnded,
   useProgramProgress,
+  type Progress,
 } from "@/engine/program-progress"
 import type { MediaItem } from "@/types"
 
@@ -83,7 +84,8 @@ export function MediaControls({
 
   return (
     <div className="flex flex-col gap-1.5">
-      {transport && <Scrubber media={media} apply={apply} />}
+      {/* Kept off the trim handles below, so missing one never seeks on air. */}
+      {transport && <Scrubber media={media} apply={apply} trackClassName="after:-bottom-[3px]" />}
 
       {isVideo && <TrimControls media={media} onCommit={commitTrim} live={live} />}
 
@@ -95,6 +97,7 @@ export function MediaControls({
               variant="outline"
               size="icon-xs"
               title="Restart from beginning"
+              className={TALL_HIT}
               onClick={() => apply({ restartToken: (media.restartToken ?? 0) + 1, paused: false })}
             >
               <RotateCcwIcon className="size-3.5" />
@@ -108,6 +111,7 @@ export function MediaControls({
               variant={media.loop ? "secondary" : "outline"}
               size="icon-xs"
               title={media.loop ? "Looping" : "Loop off"}
+              className={TALL_HIT}
               onClick={() => apply({ loop: !media.loop })}
             >
               <RepeatIcon className="size-3.5" />
@@ -116,6 +120,7 @@ export function MediaControls({
               variant="outline"
               size="icon-xs"
               title={media.mute ? "Muted" : "Audio on"}
+              className={TALL_HIT}
               onClick={() => apply({ mute: !media.mute })}
             >
               {media.mute ? (
@@ -199,6 +204,7 @@ function SegmentButton({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
+        TALL_HIT,
         "rounded border px-2 py-1 text-2xs font-medium transition-colors",
         pressed
           ? "border-sel-edge bg-sel text-sel-text"
@@ -237,35 +243,70 @@ export function PlayPauseButton({
             : { paused: !media.paused },
         )
       }
-      className={className}
+      className={cn(TALL_HIT, className)}
     >
       {showPlay ? <PlayIcon className="size-3.5" /> : <PauseIcon className="size-3.5" />}
     </Button>
   )
 }
 
-/** The playback bar for live video: the time, a track to click to seek, and the length. */
+/** How far one press of an arrow moves the live video, in seconds. */
+const SEEK_STEP = 5
+
+/**
+ * The playback bar for live video: the time, a track to click to seek, and the
+ * length. The arrows move it too once Tab reaches it.
+ */
 export function Scrubber({
   media,
   apply,
   timesClassName,
+  trackClassName,
 }: {
   media: MediaItem
   apply: (patch: Partial<MediaItem>) => void
   /** Classes for both times, so a narrow bar can hide them. */
   timesClassName?: string
+  /** Classes for the track, to change how far around it a click counts. */
+  trackClassName?: string
 }) {
-  const { currentTime, duration } = useProgramProgress()
+  const progress = useProgramProgress()
+  const { currentTime, duration } = progress
   const fraction = duration > 0 ? Math.min(1, currentTime / duration) : 0
 
   // The bar spans the whole file, but a seek lands inside the trim.
+  const seekTo = (time: number) => {
+    const end = Math.min(duration, media.outPoint ?? duration)
+    const seekTime = Math.min(end, Math.max(media.inPoint ?? 0, time))
+    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime })
+    return seekTime
+  }
   const seekFromClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (duration <= 0) return
     const rect = e.currentTarget.getBoundingClientRect()
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-    const end = Math.min(duration, media.outPoint ?? duration)
-    const seekTime = Math.min(end, Math.max(media.inPoint ?? 0, ratio * duration))
-    apply({ seekToken: (media.seekToken ?? 0) + 1, seekTime })
+    seekTo(clamp01((e.clientX - rect.left) / rect.width) * duration)
+  }
+
+  // Where the last key sent the video, and the progress it was pressed at.
+  // Until the video reports back, the next press counts on from there, and a
+  // held key waits, so it can't flood the screens with seeks.
+  const sent = useRef<{ at: Progress; to: number } | null>(null)
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const waiting = sent.current?.at === progress ? sent.current : null
+    const from = waiting?.to ?? currentTime
+    const to = {
+      ArrowLeft: from - SEEK_STEP,
+      ArrowDown: from - SEEK_STEP,
+      ArrowRight: from + SEEK_STEP,
+      ArrowUp: from + SEEK_STEP,
+      Home: 0,
+      End: duration,
+    }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    if (duration <= 0 || (e.repeat && waiting)) return
+    sent.current = { at: progress, to: seekTo(to) }
   }
 
   return (
@@ -275,12 +316,29 @@ export function Scrubber({
       </span>
       <div
         onClick={seekFromClick}
-        className="group relative h-1.5 flex-1 cursor-pointer rounded-full bg-control"
+        className={cn(
+          "group relative h-1.5 flex-1 cursor-pointer rounded-full bg-control after:absolute after:inset-x-0 after:-inset-y-[15px]",
+          trackClassName,
+        )}
         title="Click to seek"
       >
         <div
           className="absolute inset-y-0 left-0 rounded-full bg-action"
           style={{ width: `${fraction * 100}%` }}
+        />
+        {/* Clicks pass through it to the track, so they never move focus here
+            and Space after one still takes. */}
+        <div
+          role="slider"
+          tabIndex={0}
+          aria-label="Playback position"
+          aria-disabled={duration <= 0}
+          aria-valuemin={0}
+          aria-valuemax={Math.round(duration)}
+          aria-valuenow={Math.round(currentTime)}
+          aria-valuetext={`${fmtTime(currentTime)} of ${fmtTime(duration)}`}
+          onKeyDown={onKeyDown}
+          className="pointer-events-none absolute inset-0 rounded-full outline-none focus-visible:shadow-focus"
         />
       </div>
       <span className={cn("w-10 text-2xs text-text-3 tabular-nums", timesClassName)}>
@@ -307,6 +365,12 @@ const CROSSED_IN = "Set In before the Out point."
 const CROSSED_OUT = "Set Out after the In point."
 const TRIM_BUTTON =
   "rounded border border-control-line px-1.5 py-0.5 text-2xs text-text-3 hover:text-text"
+/**
+ * A trim handle. Each can be grabbed from further out than its dot, but only
+ * on the side away from the other handle, so two close together stay apart.
+ */
+const TRIM_HANDLE =
+  "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action after:absolute after:-top-2 after:-bottom-1"
 
 /**
  * Trim editor for a video. A hidden video loads metadata for the duration, so
@@ -331,7 +395,10 @@ function TrimControls({
   const timesRef = useRef<HTMLSpanElement>(null)
   // The handle being dragged and where it has been dragged to. Lives outside
   // React state so a drag moves the elements without rendering.
-  const dragRef = useRef<{ which: "in" | "out"; in: number; out: number } | null>(null)
+  // `grab` is how far from the handle's middle it was pressed, in px.
+  const dragRef = useRef<{ which: "in" | "out"; in: number; out: number; grab: number } | null>(
+    null,
+  )
   const [metaDuration, setMetaDuration] = useState(0)
   // Program's playhead belongs to another clip while this one is in Preview.
   const programDuration = useProgramDuration()
@@ -356,15 +423,17 @@ function TrimControls({
   }
 
   const startDrag = (which: "in" | "out") => (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = trackRef.current!.getBoundingClientRect()
+    const handle = clamp01((which === "in" ? baseIn : baseOut) / duration) * rect.width
     e.currentTarget.setPointerCapture(e.pointerId)
-    dragRef.current = { which, in: baseIn, out: baseOut }
+    dragRef.current = { which, in: baseIn, out: baseOut, grab: e.clientX - rect.left - handle }
   }
   const moveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current
     const el = trackRef.current
     if (!d || !el || duration <= 0) return
     const rect = el.getBoundingClientRect()
-    const t = clamp01((e.clientX - rect.left) / rect.width) * duration
+    const t = clamp01((e.clientX - d.grab - rect.left) / rect.width) * duration
     if (d.which === "in") d.in = Math.min(t, d.out - MIN_TRIM)
     else d.out = Math.max(t, d.in + MIN_TRIM)
     paint(d.in, d.out)
@@ -437,7 +506,7 @@ function TrimControls({
             onPointerUp={endDrag}
             onPointerCancel={cancelDrag}
             title="Drag to set the start"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action"
+            className={`${TRIM_HANDLE} after:right-0 after:-left-6`}
             style={{ left: `${inFrac * 100}%` }}
           />
           <div
@@ -447,7 +516,7 @@ function TrimControls({
             onPointerUp={endDrag}
             onPointerCancel={cancelDrag}
             title="Drag to set the end"
-            className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action"
+            className={`${TRIM_HANDLE} after:-right-6 after:left-0`}
             style={{ left: `${outFrac * 100}%` }}
           />
         </div>

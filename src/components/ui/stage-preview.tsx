@@ -50,12 +50,6 @@ interface StagePreviewProps {
   className?: string
 }
 
-/**
- * A 16:9 view of the Preview or Program stage. It shows media when there is
- * a media layer and the themed verse canvas otherwise, the same choice
- * `live-output-view` makes. The Program monitor also animates between frames
- * with {@link LayeredTransition}.
- */
 /** Operator monitors are silent: only the room window plays audio. */
 function muteTheme(theme: BroadcastTheme): BroadcastTheme {
   const video = theme.background.video
@@ -80,6 +74,12 @@ function muteSlide(slide: Slide | null): Slide | null {
   }
 }
 
+/**
+ * A 16:9 view of the Preview or Program stage. It shows media when there is
+ * a media layer and the themed verse canvas otherwise, the same choice
+ * `live-output-view` makes. The Program monitor also animates between frames
+ * with {@link LayeredTransition}.
+ */
 export function StagePreview({
   theme,
   verse,

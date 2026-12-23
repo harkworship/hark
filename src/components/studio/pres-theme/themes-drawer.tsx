@@ -6,7 +6,7 @@
 import { useMemo } from "react"
 import { PlusIcon, StarIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { cn } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { PresentationTheme } from "@/types"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -74,7 +74,7 @@ function Tile({
             open && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
           )}
         >
-          <ScaledSlideView slide={slide} className="absolute inset-0" />
+          <ScaledSlideView slide={slide} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
           {hard && (
             <span
               title="Hard to read on long points"

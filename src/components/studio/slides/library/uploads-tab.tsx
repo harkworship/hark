@@ -1,0 +1,97 @@
+/** The operator's own photos and videos, and the grid the Background tab shows them in too. */
+import { FilmIcon, UploadIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { VideoThumb } from "@/components/ui/video-thumb"
+import { useMedia } from "@/hooks/use-media"
+import type { MediaItem } from "@/types"
+import { Helper } from "../../shell"
+import { ps } from "../toolbars/panels-behind"
+
+function loadSize(src: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
+    img.onerror = () => resolve({ w: 0, h: 0 })
+    img.src = src
+  })
+}
+
+async function addMedia(m: MediaItem) {
+  if (m.kind === "video") {
+    ps().addVideo(m.src, m.path)
+    return
+  }
+  // The photo goes where the operator picked it, even if they move on while
+  // its size loads. It is dropped when that deck or slide is gone.
+  const { draft, masterMode, activeSlideId } = ps()
+  if (!draft) return
+  const { w, h } = await loadSize(m.src)
+  if (ps().draft?.id !== draft.id) return
+  ps().addImage(m.src, w, h, { masterMode, slideId: activeSlideId })
+}
+
+export function MediaGrid({
+  items,
+  onPick,
+  label,
+}: {
+  items: MediaItem[]
+  onPick: (m: MediaItem) => void
+  label: (m: MediaItem) => string
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {items.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          onClick={() => onPick(m)}
+          aria-label={label(m)}
+          className="relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus"
+        >
+          {m.kind === "image" ? (
+            <img
+              src={m.src}
+              alt=""
+              loading="lazy"
+              draggable={false}
+              className="size-full object-cover"
+            />
+          ) : (
+            <VideoThumb src={m.src} className="size-full object-cover" />
+          )}
+          {m.kind === "video" && (
+            <span className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-full bg-ink/80 px-2 py-0.5 text-xs text-text">
+              <FilmIcon className="size-3" aria-hidden /> Video
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function UploadsTab() {
+  const { items, importFiles } = useMedia()
+  return (
+    <>
+      <Button variant="secondary" className="w-full" onClick={() => void importFiles()}>
+        <UploadIcon />
+        Add your photos and videos
+      </Button>
+      {items.length === 0 ? (
+        <Helper>
+          Your media library is empty. Photos and videos you add show here and in the Media tab.
+        </Helper>
+      ) : (
+        <div className="mt-4">
+          <MediaGrid
+            items={items}
+            onPick={(m) => void addMedia(m)}
+            label={(m) => `Add ${m.name} to the slide`}
+          />
+        </div>
+      )}
+    </>
+  )
+}

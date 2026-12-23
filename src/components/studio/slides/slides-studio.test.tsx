@@ -3549,6 +3549,61 @@ describe("colour panel", () => {
     expect(slideBackground().gradient?.stops[0].position).toBe(30)
   })
 
+  describe("Update theme", () => {
+    const mine = () => ps().themes.find((t) => t.name === "Mine")!
+    /** Save the deck's look as a theme, change the look, then press Update theme. */
+    function update() {
+      island.reset()
+      act(() => {
+        ps().saveMasterAsTheme("Mine")
+        ps().setMasterMode(true)
+        ps().setSlideBackground({ type: "solid", color: "#123456", gradient: null, image: null })
+        ps().setMasterMode(false)
+        studioUi.openTab("background")
+      })
+      const before = mine()
+      click(get("button", "Update theme"))
+      expect(mine().master.background.color).toBe("#123456")
+      const { notice } = island.get()
+      expect(notice).toMatchObject({ title: "Updated Mine", action: { label: "Undo" } })
+      return { before, undo: () => act(() => notice!.action!.run()) }
+    }
+    afterEach(() => {
+      act(() => ps().deleteTheme(mine().id))
+    })
+
+    it("can be undone, which puts the old theme back", () => {
+      const { before, undo } = update()
+      undo()
+      expect(mine()).toEqual(before)
+      // The deck keeps its look, only the saved theme goes back.
+      expect(ps().draft!.master.background.color).toBe("#123456")
+    })
+
+    it("can still be undone once saving has moved the theme's pictures to files", () => {
+      const { before, undo } = update()
+      act(() => usePresentationStore.setState({ themes: ps().themes.map((t) => ({ ...t })) }))
+      undo()
+      expect(mine()).toEqual(before)
+    })
+
+    it("is not undone over a later change to the theme", () => {
+      const { undo } = update()
+      const later = { ...mine(), updatedAt: mine().updatedAt + 5000 }
+      act(() =>
+        usePresentationStore.setState({
+          themes: ps().themes.map((t) => (t.id === later.id ? later : t)),
+        }),
+      )
+      undo()
+      expect(mine()).toBe(later)
+      expect(island.get().notice).toMatchObject({
+        title: "Could not undo",
+        detail: "The theme has changed since.",
+      })
+    })
+  })
+
   it("opens Background on a saved gradient that leaves its stops out", () => {
     act(() =>
       ps().setSlideBackground({

@@ -2226,7 +2226,7 @@ describe("Theme Studio", () => {
       const mid = document.querySelector("[data-folds=mid]")!
       expect(wide.className).toContain("@min-[1200px]/stage:flex")
       expect(mid.className).toContain("@min-[648px]/stage:flex")
-      // Widths measured in Chromium (see toolbars.tsx). The top row has 16px
+      // Widths measured in Chromium (see toolbars/parts.tsx). The top row has 16px
       // padding each side and 12px gaps. Each fold point leaves room for its row.
       const at = (el: Element) => Number(/@min-\[(\d+)px\]\/stage:flex/.exec(el.className)![1])
       const WIDE_BAR = 855

@@ -268,6 +268,22 @@ describe("songs tab", () => {
     expect(stanza().className).not.toContain("border-live")
   })
 
+  it("names the Back button and says which language is on", async () => {
+    await act(async () => root.render(<SongsTab />))
+    const pressed = () =>
+      [...document.querySelectorAll('[aria-label="Display language"] button')].map((b) =>
+        b.getAttribute("aria-pressed"),
+      )
+    expect(pressed()).toEqual(["true", "false", "false"])
+    const both = document.querySelector<HTMLElement>('[aria-label="Display language"]')!
+    await act(async () => (both.lastElementChild as HTMLElement).click())
+    expect(pressed()).toEqual(["false", "false", "true"])
+    await act(async () =>
+      document.querySelector<HTMLElement>('[aria-label="Back to the songs"]')!.click(),
+    )
+    expect(useSongStore.getState().selectedSong).toBeNull()
+  })
+
   it("takes In preview off the stanza when Preview is cleared", async () => {
     await act(async () => root.render(<SongsTab />))
     const stanza = () =>

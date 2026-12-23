@@ -71,7 +71,13 @@ export function PhotoPicker({
                       on ? "ring-2 ring-sel" : "ring-1 ring-card-edge hover:ring-field-edge",
                     )}
                   >
-                    <img src={m.src} alt={m.name} className="size-full object-cover" />
+                    <img
+                      src={m.src}
+                      alt={m.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="size-full object-cover"
+                    />
                   </button>
                 </li>
               )

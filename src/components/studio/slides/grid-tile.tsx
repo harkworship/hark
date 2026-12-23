@@ -3,7 +3,7 @@ import type { MouseEvent } from "react"
 import { cn } from "@/lib/utils"
 import type { Slide, SlideMaster } from "@/types/presentation"
 import { openSlide } from "./actions"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import { HiddenBadge, SlideMenuButton, SlideThumb, TransitionMark } from "./page-strip"
 
 export function GridTile({

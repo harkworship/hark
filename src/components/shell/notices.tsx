@@ -45,6 +45,10 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
   )
 }
 
+/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
+export const FLOATING_NOTICES =
+  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
+
 /**
  * A dialog covers the island, notices and all, and its focus trap keeps Tab
  * from reaching them there. This slot shows the same notices inside the
@@ -56,10 +60,6 @@ export function Notices({ inDialog = false }: { inDialog?: boolean }) {
  * it never covers their form. The full-screen editors float it under their
  * toolbar with FLOATING_NOTICES.
  */
-/** Floats the slot over a full-screen editor, under its 56 px toolbar. */
-export const FLOATING_NOTICES =
-  "absolute top-16 left-1/2 max-h-[calc(100%-72px)] w-[min(640px,calc(100%-16px))] -translate-x-1/2 shadow-[0_8px_24px_#0000004d]"
-
 export function DialogNotices({ className }: { className?: string }) {
   const has = useIsland((s) => s.errors.length > 0 || s.notice !== null)
   if (!has) return null

@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react"
+import { memo, useEffect, useMemo, useState } from "react"
 import {
   ListPlusIcon,
   Trash2Icon,
@@ -16,6 +16,7 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react"
+import { loadLater } from "@/components/load-later"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { unlessOnControl } from "@/lib/double-click"
@@ -26,7 +27,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { cn, REVEAL_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -40,14 +41,14 @@ import type { Presentation } from "@/types"
 
 // The Hark Builder's parts load the first time the Slides tab shows them, so
 // the main window doesn't carry them for operators who never open it.
-const Composer = lazy(() =>
-  import("@/components/panels/builder/composer").then((m) => ({ default: m.Composer })),
+const Composer = loadLater(() =>
+  import("@/components/panels/builder/composer").then((m) => m.Composer),
 )
-const BuilderBar = lazy(() =>
-  import("@/components/panels/builder/builder-bar").then((m) => ({ default: m.BuilderBar })),
+const BuilderBar = loadLater(() =>
+  import("@/components/panels/builder/builder-bar").then((m) => m.BuilderBar),
 )
-const JobCard = lazy(() =>
-  import("@/components/panels/builder/job-card").then((m) => ({ default: m.JobCard })),
+const JobCard = loadLater(() =>
+  import("@/components/panels/builder/job-card").then((m) => m.JobCard),
 )
 
 type PresView = "large" | "medium" | "small" | "tiles" | "list"
@@ -239,17 +240,13 @@ export function PresentationsTab() {
       {drop && <DropOverlay {...drop} onDismiss={() => setDrop(null)} />}
 
       {empty ? (
-        <Suspense fallback={null}>
-          <Composer onStartBlank={createAndEdit} onImport={() => void importPptx()} />
-        </Suspense>
+        <Composer onStartBlank={createAndEdit} onImport={() => void importPptx()} />
       ) : (
         <>
           {/* The list keeps room for a row of decks. When the piece is too
               short for that, the bar, header and list scroll together. */}
           <div className="flex min-h-0 flex-auto flex-col overflow-y-auto">
-            <Suspense fallback={null}>
-              <BuilderBar />
-            </Suspense>
+            <BuilderBar />
             <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-3 pb-2">
               <h2 className="mr-auto text-compact font-semibold text-text">Your presentations</h2>
               <Button variant="outline" size="sm" className={PILL} onClick={createAndEdit}>
@@ -275,11 +272,7 @@ export function PresentationsTab() {
                 <div
                   className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}
                 >
-                  {jobShowing && (
-                    <Suspense fallback={null}>
-                      <JobCard wide />
-                    </Suspense>
-                  )}
+                  {jobShowing && <JobCard wide />}
                   {shown.map((p) => (
                     <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
                   ))}
@@ -288,11 +281,7 @@ export function PresentationsTab() {
             ) : (
               <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
                 <div className={cn("grid gap-2", GRID_COLS[view])}>
-                  {jobShowing && (
-                    <Suspense fallback={null}>
-                      <JobCard />
-                    </Suspense>
-                  )}
+                  {jobShowing && <JobCard />}
                   {shown.map((p) => (
                     <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
                   ))}
@@ -486,7 +475,7 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
     [first, presentation.master, presentation.size],
   )
   return slide ? (
-    <ScaledSlideView slide={slide} />
+    <ScaledSlideView slide={slide} className={SKIP_OUT_OF_VIEW} />
   ) : (
     <div className="flex h-full items-center justify-center text-xs text-text-3">Empty</div>
   )
@@ -516,7 +505,8 @@ function CardAction({
       variant="ghost"
       size="icon-xs"
       className={cn(
-        "size-5 shrink-0 focus-visible:opacity-100",
+        // Pressed over 36 px of height, in the space around it.
+        "relative size-5 shrink-0 after:absolute after:-inset-x-0.5 after:-inset-y-2 focus-visible:opacity-100",
         REVEAL_IN_ROW,
         selected && "text-sel-text hover:bg-sel-text/10 hover:text-sel-text",
         className,

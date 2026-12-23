@@ -2,7 +2,7 @@
 import type { ActionId } from "@/lib/hotkeys"
 import { scheduleActions } from "@/stores"
 import { useBindings } from "@/lib/hotkeys-live"
-import { cn } from "@/lib/utils"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { formatBinding } from "@/lib/hotkeys"
 import type { ReactNode, KeyboardEvent } from "react"
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon } from "lucide-react"
@@ -275,6 +275,7 @@ const PartRow = memo(function PartRow({
         onKeyDown={onKeyDown}
         className={cn(
           "flex h-7.5 w-full min-w-0 items-center gap-3 rounded-sm px-3 text-left text-sm leading-none outline-none focus-visible:shadow-focus",
+          SKIP_OUT_OF_VIEW,
           state === "on-screen"
             ? "inset-ring-2 inset-ring-live"
             : state === "in-preview"

@@ -17,3 +17,17 @@ export function cn(...inputs: ClassValue[]) {
  */
 export const REVEAL_IN_ROW =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+
+/**
+ * Lets a 24 px button be pressed over 36 px of height without looking any
+ * bigger. The extra is empty space around it, so use it where the nearest
+ * other control is at least 6 px above and below and 2 px to each side.
+ */
+export const TALL_HIT = "relative after:absolute after:-inset-x-0.5 after:-inset-y-1.5"
+
+/**
+ * Leaves what is inside a box undrawn until the box scrolls near the view, for
+ * long lists. The box needs a size of its own, and it clips anything inside
+ * that sticks out, so keep rings and markers on the box or outside it.
+ */
+export const SKIP_OUT_OF_VIEW = "[content-visibility:auto]"

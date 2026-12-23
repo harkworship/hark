@@ -8,6 +8,7 @@ import {
   ListIcon,
   PlusIcon,
 } from "lucide-react"
+import { Overlay } from "@/components/overlay"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -125,17 +126,24 @@ export function DeskButton() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <NewDeskDialog
-        open={dialog === "new"}
-        onOpenChange={(o) => setDialog(o ? "new" : null)}
+      <Overlay
+        name="Desk settings"
+        useOpen={() => dialog !== null}
+        close={() => setDialog(null)}
         onCloseAutoFocus={backToButton}
-      />
-      <ManageDesksDialog
-        open={dialog === "manage"}
-        onOpenChange={(o) => setDialog(o ? "manage" : null)}
-        onNew={() => setDialog("new")}
-        onCloseAutoFocus={backToButton}
-      />
+      >
+        <NewDeskDialog
+          open={dialog === "new"}
+          onOpenChange={(o) => setDialog(o ? "new" : null)}
+          onCloseAutoFocus={backToButton}
+        />
+        <ManageDesksDialog
+          open={dialog === "manage"}
+          onOpenChange={(o) => setDialog(o ? "manage" : null)}
+          onNew={() => setDialog("new")}
+          onCloseAutoFocus={backToButton}
+        />
+      </Overlay>
     </>
   )
 }

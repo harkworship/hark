@@ -30,7 +30,7 @@ How to stay inside them:
 
 How to measure:
 
-- Bundle: `npx vite build` prints chunk sizes. Compare against `main`. The build stops when a window goes over its limit in `scripts/bundle-limits.ts`.
+- Bundle: `npx vite build` prints chunk sizes. Compare against `main`. The build stops when the main window, an output or all of Hark together goes over its limit in `scripts/bundle-limits.ts`.
 - Frontend: a Chrome performance trace or the React Profiler on the flow you changed, with transcription events flowing, not on an idle page. Count renders per transcript word.
 - Memory: the app logs `[MEM]` lines with RSS every minute (`src-tauri/src/memstats.rs`). Run a long session and check the line stays flat.
 - Rust: time the hot path in a release build. A `cargo test` timing in debug means nothing.

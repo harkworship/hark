@@ -49,6 +49,7 @@ const LOOK_AGAIN = "__look-again"
 export function DisplayPicker({
   screen,
   monitors,
+  looking,
   unread,
   value,
   missing,
@@ -57,6 +58,8 @@ export function DisplayPicker({
 }: {
   screen: string
   monitors: DisplayInfo[]
+  /** The list hasn't been read yet, so an empty one is no trouble. */
+  looking: boolean
   /** The list couldn't be read, so it says nothing about what is plugged in. */
   unread: boolean
   value: string
@@ -66,17 +69,19 @@ export function DisplayPicker({
 }) {
   useDisplayLabels() // names the backend learns redraw the list
   const index = monitors.findIndex((m) => displayKey(m) === value)
-  const label =
-    monitors.length === 0
-      ? unread
-        ? "Couldn't read the displays"
-        : "No monitors detected"
-      : missing
-        ? `${missing} not found`
+  const none = monitors.length === 0 && !looking
+  const label = none
+    ? unread
+      ? "Couldn't read the displays"
+      : "No monitors detected"
+    : missing
+      ? `${missing} not found`
+      : looking
+        ? "Looking for screens"
         : index >= 0
           ? `${displayName(monitors[index]!, index, monitors.length)} · ${screenSize(monitors[index]!.size)}`
           : "Choose a display"
-  const trouble = monitors.length === 0 || !!missing
+  const trouble = none || !!missing
   return (
     <Select
       value={value}

@@ -30,6 +30,11 @@ export interface ThemesState {
   saveMasterAsTheme: (name: string) => void
   /** Overwrite an existing (custom) theme's master with the current draft's master. */
   overwriteTheme: (id: string) => void
+  /**
+   * Undo: put back a theme from before it was overwritten, if it hasn't been
+   * changed since. `after` is the theme the overwrite left.
+   */
+  restoreTheme: (before: PresentationTheme, after: PresentationTheme) => boolean
   /** Delete one of your themes. A theme in `inUseThemeIds` is kept. */
   deleteTheme: (id: string) => void
   /** Themes today's sermon summary deck is drawn with. The summary deck sets it. These can't be deleted. */
