@@ -51,7 +51,7 @@ interface MediaControlsProps {
   onPatch: (patch: Partial<MediaItem>) => void
   /**
    * Which stage holds the media. Preview has no playhead, so it drops the
-   * seek bar, play and restart, and trims by dragging alone.
+   * seek bar, play and restart, and trims by its handles alone.
    */
   stage?: "program" | "preview"
   /** Leave out the seek bar, play and restart, for a bar that already has them. */
@@ -110,25 +110,15 @@ export function MediaControls({
             <Button
               variant={media.loop ? "secondary" : "outline"}
               size="icon-xs"
+              aria-label="Loop"
+              aria-pressed={media.loop}
               title={media.loop ? "Looping" : "Loop off"}
               className={TALL_HIT}
               onClick={() => apply({ loop: !media.loop })}
             >
               <RepeatIcon className="size-3.5" />
             </Button>
-            <Button
-              variant="outline"
-              size="icon-xs"
-              title={media.mute ? "Muted" : "Audio on"}
-              className={TALL_HIT}
-              onClick={() => apply({ mute: !media.mute })}
-            >
-              {media.mute ? (
-                <VolumeXIcon className="size-3.5" />
-              ) : (
-                <Volume2Icon className="size-3.5" />
-              )}
-            </Button>
+            <MuteButton media={media} apply={apply} />
             <input
               type="range"
               min={0}
@@ -250,8 +240,47 @@ export function PlayPauseButton({
   )
 }
 
-/** How far one press of an arrow moves the live video, in seconds. */
+/** Turn a video's sound off or on. */
+export function MuteButton({
+  media,
+  apply,
+  className,
+}: {
+  media: MediaItem
+  apply: (patch: Partial<MediaItem>) => void
+  className?: string
+}) {
+  const Icon = media.mute ? VolumeXIcon : Volume2Icon
+  return (
+    <Button
+      variant="outline"
+      size="icon-xs"
+      aria-label="Mute"
+      aria-pressed={media.mute}
+      title={media.mute ? "Muted" : "Audio on"}
+      onClick={() => apply({ mute: !media.mute })}
+      className={cn(TALL_HIT, className)}
+    >
+      <Icon className="size-3.5" />
+    </Button>
+  )
+}
+
+/** How far one press of an arrow moves the live video or a trim handle, in seconds. */
 const SEEK_STEP = 5
+
+/** The time a slider's key asks for, before any limits. Undefined for keys a slider doesn't use. */
+function timeForKey(e: React.KeyboardEvent, from: number, duration: number): number | undefined {
+  if (e.altKey || e.ctrlKey || e.metaKey) return undefined
+  return {
+    ArrowLeft: from - SEEK_STEP,
+    ArrowDown: from - SEEK_STEP,
+    ArrowRight: from + SEEK_STEP,
+    ArrowUp: from + SEEK_STEP,
+    Home: 0,
+    End: duration,
+  }[e.key]
+}
 
 /**
  * The playback bar for live video: the time, a track to click to seek, and the
@@ -292,17 +321,8 @@ export function Scrubber({
   // held key waits, so it can't flood the screens with seeks.
   const sent = useRef<{ at: Progress; to: number } | null>(null)
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.altKey || e.ctrlKey || e.metaKey) return
     const waiting = sent.current?.at === progress ? sent.current : null
-    const from = waiting?.to ?? currentTime
-    const to = {
-      ArrowLeft: from - SEEK_STEP,
-      ArrowDown: from - SEEK_STEP,
-      ArrowRight: from + SEEK_STEP,
-      ArrowUp: from + SEEK_STEP,
-      Home: 0,
-      End: duration,
-    }[e.key]
+    const to = timeForKey(e, waiting?.to ?? currentTime, duration)
     if (to === undefined) return
     e.preventDefault()
     if (duration <= 0 || (e.repeat && waiting)) return
@@ -372,10 +392,54 @@ const TRIM_BUTTON =
 const TRIM_HANDLE =
   "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize touch-none rounded-full border border-surface bg-action after:absolute after:-top-2 after:-bottom-1"
 
+/** A trim handle being moved, and where the two points are while it is. */
+interface HeldHandle {
+  which: "in" | "out"
+  in: number
+  out: number
+}
+
+/**
+ * The keyboard's side of a trim handle. A press on the handle passes through
+ * it, so a drag never moves focus here and Space after one still takes.
+ */
+function TrimSlider({
+  label,
+  time,
+  min,
+  max,
+  onKeyDown,
+  onRelease,
+}: {
+  label: string
+  time: number
+  min: number
+  max: number
+  onKeyDown: (e: React.KeyboardEvent) => void
+  /** The key was let go, or focus left while it was down. */
+  onRelease: () => void
+}) {
+  return (
+    <div
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={Math.round(min)}
+      aria-valuemax={Math.round(max)}
+      aria-valuenow={Math.round(time)}
+      aria-valuetext={fmtTime(time)}
+      onKeyDown={onKeyDown}
+      onKeyUp={onRelease}
+      onBlur={onRelease}
+      className="pointer-events-none absolute -inset-px rounded-full outline-none focus-visible:shadow-focus"
+    />
+  )
+}
+
 /**
  * Trim editor for a video. A hidden video loads metadata for the duration, so
  * it works before the clip goes live. Two handles set the in and out
- * points, and "Set In/Out" take them from the live playhead. Clearing the trim
+ * points, by dragging or with the arrows, and "Set In/Out" take them from the live playhead. Clearing the trim
  * removes both points and plays the full clip.
  */
 function TrimControls({
@@ -396,9 +460,9 @@ function TrimControls({
   // The handle being dragged and where it has been dragged to. Lives outside
   // React state so a drag moves the elements without rendering.
   // `grab` is how far from the handle's middle it was pressed, in px.
-  const dragRef = useRef<{ which: "in" | "out"; in: number; out: number; grab: number } | null>(
-    null,
-  )
+  const dragRef = useRef<(HeldHandle & { grab: number }) | null>(null)
+  // The same for a handle an arrow key is moving, so a held key saves once too.
+  const keyRef = useRef<HeldHandle | null>(null)
   const [metaDuration, setMetaDuration] = useState(0)
   // Program's playhead belongs to another clip while this one is in Preview.
   const programDuration = useProgramDuration()
@@ -422,6 +486,20 @@ function TrimControls({
     if (timesRef.current) timesRef.current.textContent = `${fmtTime(inT)} – ${fmtTime(outT)}`
   }
 
+  /** Take a held handle to a time, as far as the clip and the other handle allow. */
+  const moveTo = (held: HeldHandle, t: number) => {
+    if (held.which === "in") held.in = Math.max(0, Math.min(t, held.out - MIN_TRIM))
+    else held.out = Math.min(duration, Math.max(t, held.in + MIN_TRIM))
+    paint(held.in, held.out)
+  }
+  const save = (held: HeldHandle) => {
+    const inPoint = held.in > 0.05 ? held.in : undefined
+    const outPoint = held.out < duration - 0.05 ? held.out : undefined
+    // Leave the elements where the saved trim will put them.
+    paint(inPoint ?? 0, outPoint ?? duration)
+    onCommit({ inPoint, outPoint })
+  }
+
   const startDrag = (which: "in" | "out") => (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = trackRef.current!.getBoundingClientRect()
     const handle = clamp01((which === "in" ? baseIn : baseOut) / duration) * rect.width
@@ -433,10 +511,7 @@ function TrimControls({
     const el = trackRef.current
     if (!d || !el || duration <= 0) return
     const rect = el.getBoundingClientRect()
-    const t = clamp01((e.clientX - d.grab - rect.left) / rect.width) * duration
-    if (d.which === "in") d.in = Math.min(t, d.out - MIN_TRIM)
-    else d.out = Math.max(t, d.in + MIN_TRIM)
-    paint(d.in, d.out)
+    moveTo(d, clamp01((e.clientX - d.grab - rect.left) / rect.width) * duration)
   }
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current
@@ -445,16 +520,26 @@ function TrimControls({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    const inPoint = d.in > 0.05 ? d.in : undefined
-    const outPoint = d.out < duration - 0.05 ? d.out : undefined
-    // Leave the elements where the saved trim will put them.
-    paint(inPoint ?? 0, outPoint ?? duration)
-    onCommit({ inPoint, outPoint })
+    save(d)
   }
   const cancelDrag = () => {
     if (!dragRef.current) return
     dragRef.current = null
     paint(baseIn, baseOut)
+  }
+
+  const moveByKey = (which: "in" | "out") => (e: React.KeyboardEvent) => {
+    const held = keyRef.current ?? { which, in: baseIn, out: baseOut }
+    const to = timeForKey(e, held[which], duration)
+    if (to === undefined) return
+    e.preventDefault()
+    keyRef.current = held
+    moveTo(held, to)
+  }
+  const releaseKey = () => {
+    const held = keyRef.current
+    keyRef.current = null
+    if (held) save(held)
   }
 
   // Read when the button is pressed, so the trim does not render per tick.
@@ -508,7 +593,16 @@ function TrimControls({
             title="Drag to set the start"
             className={`${TRIM_HANDLE} after:right-0 after:-left-6`}
             style={{ left: `${inFrac * 100}%` }}
-          />
+          >
+            <TrimSlider
+              label="Trim start"
+              time={baseIn}
+              min={0}
+              max={baseOut}
+              onKeyDown={moveByKey("in")}
+              onRelease={releaseKey}
+            />
+          </div>
           <div
             ref={outHandleRef}
             onPointerDown={startDrag("out")}
@@ -518,7 +612,16 @@ function TrimControls({
             title="Drag to set the end"
             className={`${TRIM_HANDLE} after:-right-6 after:left-0`}
             style={{ left: `${outFrac * 100}%` }}
-          />
+          >
+            <TrimSlider
+              label="Trim end"
+              time={baseOut}
+              min={baseIn}
+              max={duration}
+              onKeyDown={moveByKey("out")}
+              onRelease={releaseKey}
+            />
+          </div>
         </div>
       </div>
       <div className="flex items-center gap-1.5">
