@@ -61,6 +61,8 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
+  // The library starts with a sample deck.
+  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   const ps = usePresentationStore.getState()
   ps.openNew()
   ps.setTitle("Sunday")
@@ -74,7 +76,6 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   document.body.innerHTML = ""
-  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   resetJobs()
   draft.clear()
 })
