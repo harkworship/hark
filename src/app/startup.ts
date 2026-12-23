@@ -14,6 +14,7 @@ import { cleanupRenderedDecks } from "@/engine/deck-folders"
 import { initStageSync } from "@/lib/stage-sync"
 import { initMediaRoot } from "@/lib/media-root"
 import { initDeckFonts } from "@/lib/deck-fonts"
+import { notify } from "@/engine/notify"
 import { invoke } from "@tauri-apps/api/core"
 
 const BIBLE = "Bible translation"
@@ -47,6 +48,17 @@ interface SavedData {
   leftOut: { part: string; count: number }[]
 }
 
+/** Warn that slides may look different, before the room sees them in another font. */
+function warnMissingFonts(families: string[]): void {
+  const one = families.length === 1
+  notify.warn(
+    one ? `The font ${families[0]} didn't load` : `${families.length} deck fonts didn't load`,
+    {
+      detail: `${one ? "" : `${families.join(", ")}. `}Slides that use ${one ? "it" : "them"} may look different. Restart Hark to try again, or install the font${one ? "" : "s"} on this computer.`,
+    },
+  )
+}
+
 /**
  * Load every part of the saved data, then start the services that depend on
  * it. A part that fails does not stop the others and keeps its defaults.
@@ -60,7 +72,7 @@ export async function loadSavedData(): Promise<SavedData> {
   // Decks name their pictures by ref, so every window needs to know where they live.
   await initMediaRoot()
   // Fonts that came with decks. Text redraws by itself when each one loads.
-  initDeckFonts()
+  initDeckFonts(warnMissingFonts)
   const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
   const failed: string[] = []
   const leftOut: SavedData["leftOut"] = []

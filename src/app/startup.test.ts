@@ -136,6 +136,43 @@ beforeEach(() => {
 
 afterEach(() => void vi.useRealTimers())
 
+describe("a deck font that will not load", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** Start Hark with these deck fonts, none of which load. Returns the notice up afterwards. */
+  async function startWithout(...families: string[]) {
+    vi.stubGlobal("document", { fonts: { add: vi.fn(), delete: vi.fn() } })
+    vi.stubGlobal(
+      "FontFace",
+      class {
+        load = () => Promise.reject(new Error("damaged"))
+      },
+    )
+    mockInvoke.mockImplementation((cmd: string) =>
+      cmd === "deck_fonts"
+        ? Promise.resolve(
+            families.map((family) => ({ family, weight: 400, style: "normal", path: family })),
+          )
+        : backend(cmd),
+    )
+    await start()
+    const { island } = await import("@/engine/island")
+    await vi.advanceTimersByTimeAsync(3000)
+    return island.get().notice
+  }
+
+  it("is named to the operator", async () => {
+    const notice = await startWithout("Gotham")
+    expect(notice).toMatchObject({ tone: "warn", title: "The font Gotham didn't load" })
+  })
+
+  it("shares one warning with the others that failed", async () => {
+    const notice = await startWithout("Gotham", "Lato")
+    expect(notice).toMatchObject({ tone: "warn", title: "2 deck fonts didn't load" })
+    expect(notice?.detail).toContain("Gotham, Lato")
+  })
+})
+
 describe("loadSavedData", () => {
   it("names a schedule that did not load and still loads and starts the rest", async () => {
     broken.add("schedule.json")

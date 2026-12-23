@@ -97,4 +97,32 @@ describe("deck fonts", () => {
     vi.useRealTimers()
     logged.mockRestore()
   })
+
+  it("names each font that never loaded once, however many of its faces failed", async () => {
+    vi.useFakeTimers()
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    const onMissing = vi.fn()
+    const face = (family: string, weight: number) => ({
+      family,
+      weight,
+      style: "normal",
+      path: `/d/fonts/${family}-${weight}.ttf`,
+    })
+    const settle = () => vi.advanceTimersByTimeAsync(RETRY_MS * 20)
+
+    vi.mocked(invoke).mockResolvedValue([face("Lora", 400), face("Lora", 700), face("Lato", 400)])
+    failures = 100
+    await loadDeckFonts(onMissing)
+    expect(onMissing).not.toHaveBeenCalled()
+    await settle()
+    expect(onMissing.mock.calls).toEqual([[["Lora", "Lato"]]])
+
+    // An import later tries them all again and brings one more.
+    vi.mocked(invoke).mockResolvedValue([face("Lora", 400), face("Lato", 400), face("Gotham", 400)])
+    await loadDeckFonts(onMissing)
+    await settle()
+    expect(onMissing.mock.calls.slice(1)).toEqual([[["Gotham"]]])
+    vi.useRealTimers()
+    logged.mockRestore()
+  })
 })

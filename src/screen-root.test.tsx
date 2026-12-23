@@ -29,9 +29,10 @@ vi.mock("@/lib/ndi-capture", () => ({
   },
 }))
 vi.mock("@/lib/media-root", () => ({ initMediaRoot: () => Promise.resolve() }))
-vi.mock("@/lib/deck-fonts", () => ({ initDeckFonts: () => {} }))
+vi.mock("@/lib/deck-fonts", () => ({ initDeckFonts: vi.fn() }))
 
 import { invoke } from "@tauri-apps/api/core"
+import { initDeckFonts } from "@/lib/deck-fonts"
 import { ASK_MS } from "@/lib/screens"
 import { mountScreen } from "./screen-root"
 
@@ -148,6 +149,10 @@ it("tells the operator when a clip on the screen won't load or play", async () =
   events.emit.mockClear()
   window.dispatchEvent(new Event("error"))
   expect(events.emit).not.toHaveBeenCalled()
+})
+
+it("leaves a deck font that won't load for the main window to report", () => {
+  expect(vi.mocked(initDeckFonts).mock.lastCall).toEqual([])
 })
 
 it("sends the stream a clear picture while it can't draw, not the last slide", async () => {
