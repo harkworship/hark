@@ -187,6 +187,12 @@ jobs:
           test -f "${dir}/${ORT_INTEL_RELEASE}/libonnxruntime.a"
           echo "ORT_LIB_LOCATION=${dir}/${ORT_INTEL_RELEASE}" >> "$GITHUB_ENV"
 
+      - name: Fetch the AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          runtime="$(bash scripts/fetch-appimage-tools.sh)"
+          echo "$runtime" >> "$GITHUB_ENV"
+
       # sdk/ndi/macos/libndi.dylib is universal (~27 MB x86_64 + ~4 MB arm64).
       # Keep only the slice this single-arch Mac installer runs on.
       - name: Thin libndi.dylib to this Mac architecture
@@ -347,13 +353,18 @@ jobs:
           tag="$GITHUB_REF_NAME"
           version="${tag#v}"
           base="${version%%-*}"
-          if prior=$(gh release view "$tag" --repo "$RELEASES_REPO" --json isDraft,body); then
+          if prior=$(gh release view "$tag" --repo "$RELEASES_REPO" --json isDraft,body 2> why.txt); then
             jq -e --arg sha "$GITHUB_SHA" '.isDraft and (.body | contains($sha))' <<< "$prior" > /dev/null || {
               echo "::error::Refusing to change a published release or a draft from a different commit."
               exit 1
             }
             echo "Release ${tag} already exists on ${RELEASES_REPO}. New files will replace old ones."
             exit 0
+          elif [ "$(cat why.txt)" != "release not found" ]; then
+            # A lost connection or an expired token says nothing about whether
+            # there is a release already.
+            echo "::error::Couldn't look for an earlier release: $(cat why.txt)"
+            exit 1
           fi
           flags=(--draft --title "Hark ${version}")
           case "$tag" in *-*) flags+=(--prerelease) ;; esac
@@ -374,4 +385,13 @@ jobs:
       - name: Attach verified installers and checksums
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" files/* --repo "$RELEASES_REPO" --clobber
+        run: |
+          gh release upload "$GITHUB_REF_NAME" files/* --repo "$RELEASES_REPO" --clobber
+          # A draft with a file missing or cut short looks ready to publish.
+          (cd files && stat -c '%n %s' ./* | sed 's|^\./||' | sort) > sent.txt
+          gh release view "$GITHUB_REF_NAME" --repo "$RELEASES_REPO" --json assets \
+            --jq '.assets[] | "\(.name) \(.size)"' | sort > held.txt
+          diff sent.txt held.txt || {
+            echo "::error::The draft doesn't hold the files this run made. Don't publish it."
+            exit 1
+          }
