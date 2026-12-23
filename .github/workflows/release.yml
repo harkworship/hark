@@ -117,13 +117,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
+      - uses: ./.github/actions/javascript
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: 1.100.0
+      - uses: ./.github/actions/rust
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -163,7 +159,8 @@ jobs:
               tools="$(mktemp -d)"
               curl --retry 3 -fsSL https://constexpr.org/innoextract/files/innoextract-1.9-windows.zip -o "$tools/inno.zip"
               echo "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065  $tools/inno.zip" | sha256sum -c
-              unzip -q "$tools/inno.zip" innoextract.exe -d "$tools"
+              # Git's bash on the runner has no unzip. 7-Zip comes with the image.
+              (cd "$tools" && 7z x inno.zip innoextract.exe > /dev/null)
               export PATH="$tools:$PATH"
               ;;
             macOS)
@@ -282,6 +279,30 @@ jobs:
           done
           diff -qr sdk/ndi/bundle "$resources/ndi"
           test -s "$resources/ndi/libndi.so.6"
+
+      # Everything above can pass on a Hark that shows an empty window, so each
+      # one is installed and opened the way a church would.
+      - name: Open the AppImage and the Debian installer
+        if: runner.os == 'Linux'
+        run: |
+          bundle="$PWD/src-tauri/target/release/bundle"
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh "$bundle"/appimage/*.AppImage
+          sudo apt-get install -y --no-install-recommends "$bundle"/deb/*.deb
+          xvfb-run --auto-servernum bash scripts/ci-start-installed.sh /usr/bin/Hark
+
+      - name: Install and open the Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          MSYS_NO_PATHCONV=1 src-tauri/target/release/bundle/nsis/*-setup.exe /S
+          bash scripts/ci-start-installed.sh "$(cygpath "$LOCALAPPDATA")/Hark/Hark.exe"
+
+      - name: Open the Mac application from its disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" src-tauri/target/release/bundle/dmg/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/Hark.app" "$RUNNER_TEMP/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          bash scripts/ci-start-installed.sh "$RUNNER_TEMP/Hark.app/Contents/MacOS/Hark"
 
       - name: Save this platform's installers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
