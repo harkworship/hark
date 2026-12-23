@@ -171,6 +171,10 @@ fn remap_names(node: &mut XmlNode, decl: &mut Vec<(String, String)>) -> usize {
     mark
 }
 
+/// Elements and attributes one part may hold. A busy slide has a few thousand. A part made
+/// to do harm fits millions in a small file, and each takes far more memory than its text.
+const MAX_NODES: usize = 1_000_000;
+
 pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
     let mut reader = Reader::from_reader(bytes);
     let mut buf = Vec::new();
@@ -183,6 +187,14 @@ pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
 
     let mut decl: Vec<(String, String)> = Vec::new();
     let mut marks: Vec<usize> = Vec::new();
+    let mut left = MAX_NODES;
+    let mut take = |node: &XmlNode| match left.checked_sub(1 + node.attrs.len()) {
+        Some(rest) => {
+            left = rest;
+            Ok(())
+        }
+        None => Err("too many elements"),
+    };
     loop {
         match reader
             .read_event_into(&mut buf)
@@ -193,11 +205,13 @@ pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
                     return Err("XML nested too deeply".into());
                 }
                 let mut n = node_from(&e)?;
+                take(&n)?;
                 marks.push(remap_names(&mut n, &mut decl));
                 stack.push(n);
             }
             Event::Empty(e) => {
                 let mut node = node_from(&e)?;
+                take(&node)?;
                 let mark = remap_names(&mut node, &mut decl);
                 decl.truncate(mark);
                 if let Some(top) = stack.last_mut() {
@@ -267,6 +281,14 @@ mod tests {
         .unwrap();
         assert_eq!(x.text, "Jesus\u{2019} words <b> & deeds & more, Ɔkristoni");
         assert_eq!(x.attr("note"), Some("Bread & wine\n\u{2014} Luke 22"));
+    }
+
+    #[test]
+    fn a_part_that_would_fill_the_memory_is_refused() {
+        let with = |inside: &str, times: usize| format!("<a>{}</a>", inside.repeat(times));
+        assert_eq!(parse_xml(with("<b/>", 100_000).as_bytes()).unwrap().children[..].len(), 100_000);
+        assert!(parse_xml(with("<b/>", MAX_NODES).as_bytes()).is_err());
+        assert!(parse_xml(with(r#"<b c="" d="" e=""/>"#, MAX_NODES / 4).as_bytes()).is_err());
     }
 
     #[test]
