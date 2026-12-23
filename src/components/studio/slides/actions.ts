@@ -4,7 +4,7 @@
  * command behaves the same wherever it starts. Each one is a single undo step.
  */
 import { effectiveParagraphs, mergeRuns, RUN_STYLE_KEYS } from "@/lib/rich-text"
-import { usePresentationStore } from "@/stores/presentation-store"
+import { editableElements, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation, SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import type { CanvasCommand } from "../keys"
@@ -31,13 +31,8 @@ import { studioUi } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
 
-/** The elements being edited: the master's in master mode, else the active slide's. */
-export function currentElements(): SlideElement[] {
-  const s = ps()
-  if (!s.draft) return []
-  if (s.masterMode) return s.draft.master.elements
-  return s.draft.slides.find((x) => x.id === s.activeSlideId)?.elements ?? []
-}
+/** The elements being edited, either the master's or the active slide's. */
+export const currentElements = (): SlideElement[] => editableElements(ps())
 
 export function selectedElements(): SlideElement[] {
   const ids = new Set(ps().selectedIds)
