@@ -105,3 +105,52 @@ pub async fn repeat_ndi_frame(
 pub fn open_ndi_site() -> Result<(), String> {
     open::that_detached("https://ndi.video/").map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tauri::http::HeaderMap;
+    use tauri::ipc::InvokeBody;
+
+    use crate::test_app::{send, Hark};
+
+    /// Send a two by two picture to the main feed with these named values.
+    fn push(hark: &Hark, named: &[(&'static str, &str)], body: InvokeBody) -> String {
+        let mut headers = HeaderMap::new();
+        for (name, value) in named {
+            headers.insert(*name, value.parse().unwrap());
+        }
+        let why = send(&hark.main, "push_ndi_frame", body, headers).unwrap_err();
+        why.as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_feed_that_is_off_says_so_and_takes_no_picture() {
+        let hark = Hark::new();
+        for feed in ["main", "alt"] {
+            let named = json!({ "outputId": feed });
+            assert_eq!(hark.ask("get_ndi_status", named.clone()).unwrap(), json!(null));
+            assert_eq!(hark.ask("repeat_ndi_frame", named.clone()).unwrap_err(), "NDI session is not active");
+            hark.ask("stop_ndi", named).unwrap();
+        }
+        let whole = [("outputId", "main"), ("width", "2"), ("height", "2")];
+        assert_eq!(push(&hark, &whole, InvokeBody::Raw(vec![0; 16])), "NDI session is not active");
+    }
+
+    #[test]
+    fn a_picture_that_does_not_say_what_it_is_is_refused() {
+        let hark = Hark::new();
+        let picture = || InvokeBody::Raw(vec![0; 16]);
+        let whole = [("outputId", "main"), ("width", "2"), ("height", "2")];
+        for left_out in 0..whole.len() {
+            let mut named = whole.to_vec();
+            let (name, _) = named.remove(left_out);
+            assert_eq!(push(&hark, &named, picture()), format!("push_ndi_frame: missing header {name}"));
+        }
+        let mut odd = whole;
+        odd[2].1 = "-2";
+        assert_eq!(push(&hark, &odd, picture()), "push_ndi_frame: invalid height");
+        let named = InvokeBody::Json(json!({}));
+        assert_eq!(push(&hark, &whole, named), "push_ndi_frame: expected a raw byte frame body");
+    }
+}

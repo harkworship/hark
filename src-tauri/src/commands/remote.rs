@@ -893,3 +893,6 @@ mod address_tests {
         assert!(svg.contains("#000000"));
     }
 }
+
+#[cfg(test)]
+mod tests;

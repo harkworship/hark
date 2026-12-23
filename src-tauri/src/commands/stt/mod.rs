@@ -185,3 +185,6 @@ pub fn stop_transcription(
     }
     reply
 }
+
+#[cfg(test)]
+mod tests;

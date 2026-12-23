@@ -253,6 +253,8 @@ fn delete_in(dir: &Path, target: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -470,5 +472,22 @@ mod tests {
         assert!(!bytes_match_file(&f, b"abcd").unwrap());
         assert!(!bytes_match_file(&f, b"xyz").unwrap());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_dropped_file_and_a_picked_one_share_the_library_and_leave_it_alone_when_removed() {
+        let hark = crate::test_app::Hark::new();
+        let picked = hark.folder.join("Offering.PNG");
+        std::fs::write(&picked, b"hark").unwrap();
+        let from_disk = hark.ask("import_media", json!({ "paths": [picked] })).unwrap();
+        let dropped = hark.drop_file("import_media_bytes", "Offering.png", b"hark").unwrap();
+        assert_eq!(dropped, from_disk, "the same picture is kept once");
+        let video = hark.drop_file("import_media_bytes", "Welcome 100%.webm", b"hi").unwrap();
+        assert_eq!((&dropped[0]["kind"], &video[0]["kind"]), (&json!("image"), &json!("video")));
+
+        hark.ask("delete_media", json!({ "path": picked })).unwrap();
+        assert!(picked.exists(), "the operator's own file stays");
+        hark.ask("delete_media", json!({ "path": dropped[0]["path"] })).unwrap();
+        assert_eq!(names(&hark.folder.join("media")), ["Welcome 100%.webm"]);
     }
 }

@@ -66,4 +66,14 @@ mod tests {
         assert!(!is_booth(&path));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn the_next_start_finds_the_mode_the_page_left() {
+        let hark = crate::test_app::Hark::new();
+        let file = mode_file(hark.app.handle()).unwrap();
+        for booth in [true, false] {
+            hark.ask("remember_window_mode", serde_json::json!({ "booth": booth })).unwrap();
+            assert_eq!(is_booth(&file), booth);
+        }
+    }
 }

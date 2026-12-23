@@ -1,20 +1,32 @@
 //! Hark with its real permissions and plugins but no real windows, for tests that ask as
 //! a page does.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
+
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde_json::Value;
+use tauri::http::HeaderMap;
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
 use tauri::webview::InvokeRequest;
-use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Context, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
 const THROUGH: &str = "through";
+
+/// Hark's settings and permissions, without its windows. `identifier` names its data folder.
+fn context(identifier: &str) -> Context<MockRuntime> {
+    let mut context = tauri::generate_context!(test = true);
+    context.config_mut().identifier = identifier.into();
+    context.config_mut().app.windows.clear();
+    context
+}
 
 /// Nothing else of Hark runs, and there is no way to reach the operator's folder. Hark's own
 /// commands only answer that they were let through, but for the ones handled on arrival.
 pub fn hark() -> App<MockRuntime> {
-    let mut context = tauri::generate_context!(test = true);
-    context.config_mut().identifier = "hark.test".into();
-    context.config_mut().app.windows.clear();
     mock_builder()
         .plugin(crate::saved_files::plugin())
         .plugin(tauri_plugin_dialog::init())
@@ -23,8 +35,104 @@ pub fn hark() -> App<MockRuntime> {
             invoke.resolver.resolve(THROUGH);
             true
         })))
-        .build(context)
+        .build(context("hark.test"))
         .unwrap()
+}
+
+/// A folder for one test, gone when the test ends.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new() -> Self {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("hark-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl std::ops::Deref for Folder {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Hark with its own commands, as its main window sees it. Its files are in `folder`. No
+/// library is open, no microphone is on, and nothing in it goes online unasked.
+pub struct Hark {
+    pub app: App<MockRuntime>,
+    pub main: WebviewWindow<MockRuntime>,
+    // Last, so whatever holds a file in it is gone first.
+    pub folder: Folder,
+}
+
+impl Hark {
+    pub fn new() -> Self {
+        let folder = Folder::new();
+        // Tauri joins this to the operator's data folder. Joining a whole path gives that path.
+        let app = crate::with_state(mock_builder())
+            .plugin(crate::saved_files::plugin())
+            .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_fs::init())
+            .invoke_handler(crate::keep_screens_to_their_own(crate::commands_for_the_windows()))
+            .on_window_event(crate::commands::live_output::on_window_event)
+            .build(context(folder.to_str().unwrap()))
+            .unwrap();
+        assert_eq!(app.path().app_local_data_dir().unwrap(), *folder);
+        app.manage(crate::commands::cloud::CloudState::new(folder.join("cloud")));
+        let main = window(&app, "main");
+        Self { app, main, folder }
+    }
+
+    pub fn ask(&self, command: &str, body: Value) -> Result<Value, Value> {
+        ask(&self.main, command, body)
+    }
+
+    /// Drop a file on the window, as its page sends one (`sendFile`).
+    pub fn drop_file(&self, command: &str, name: &str, bytes: &[u8]) -> Result<Value, Value> {
+        let name = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+        let headers = HeaderMap::from_iter([("name".parse().unwrap(), name.parse().unwrap())]);
+        send(&self.main, command, InvokeBody::Raw(bytes.to_vec()), headers)
+    }
+
+    /// Every `event` from here on, as the page gets it.
+    pub fn listen(&self, event: &str) -> Events {
+        let (tx, rx) = channel();
+        self.app.listen_any(event, move |event| {
+            let _ = tx.send(serde_json::from_str(event.payload()).unwrap());
+        });
+        Events(rx)
+    }
+}
+
+impl Drop for Hark {
+    /// Closes the open files, so a save still to come has nothing to write and nowhere to.
+    fn drop(&mut self) {
+        self.app.cleanup_before_exit();
+    }
+}
+
+pub struct Events(Receiver<Value>);
+
+impl Events {
+    /// The next one. It may still be on its way from another thread.
+    pub fn next(&self) -> Value {
+        self.0.recv_timeout(Duration::from_secs(20)).expect("no such event came")
+    }
+
+    /// The ones that are here now.
+    pub fn so_far(&self) -> Vec<Value> {
+        self.0.try_iter().collect()
+    }
 }
 
 pub fn window(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
@@ -33,13 +141,23 @@ pub fn window(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime>
 
 /// Ask as the window's page does, through the same permissions.
 pub fn ask(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {
+    send(window, command, InvokeBody::Json(body), HeaderMap::default())
+}
+
+/// Ask with a file's bytes in place of named values.
+pub fn send(
+    window: &WebviewWindow<MockRuntime>,
+    command: &str,
+    body: InvokeBody,
+    headers: HeaderMap,
+) -> Result<Value, Value> {
     let request = InvokeRequest {
         cmd: command.into(),
         callback: CallbackFn(0),
         error: CallbackFn(1),
         url: window.url().unwrap(),
-        body: InvokeBody::Json(body),
-        headers: tauri::http::HeaderMap::default(),
+        body,
+        headers,
         invoke_key: INVOKE_KEY.to_owned(),
     };
     get_ipc_response(window, request).map(|answer| answer.deserialize().unwrap())

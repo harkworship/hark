@@ -123,3 +123,82 @@ pub async fn deck_fonts<R: Runtime>(app: AppHandle<R>) -> Result<Vec<DeckFont>, 
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+    use tauri::http::HeaderMap;
+    use tauri::ipc::InvokeBody;
+
+    use super::*;
+    use crate::test_app::{send, Hark};
+
+    const FACE: &[u8] = include_bytes!("../../crates/decks/tests/fixtures/HarkTestSans.ttf");
+
+    fn drop_in(hark: &Hark, file: InvokeBody) -> Result<Value, Value> {
+        send(&hark.main, "harkpres_import_bytes", file, HeaderMap::default())
+    }
+
+    /// A deck with one picture and one font, saved as a file by the computer it was made on.
+    fn shared_deck(hark: &Hark) -> (String, String) {
+        let fonts = decks::fonts_dir(&hark.folder);
+        std::fs::create_dir_all(&fonts).unwrap();
+        std::fs::write(fonts.join("sans.ttf"), FACE).unwrap();
+        let face = json!([{ "family": "Hark Test Sans", "weight": 400, "style": "normal", "file": "sans.ttf" }]);
+        std::fs::write(fonts.join("index.json"), face.to_string()).unwrap();
+        let picture = json!({ "urls": ["data:image/png;base64,aGk="] });
+        let stored = hark.ask("media_from_data_urls", picture).unwrap()[0].as_str().unwrap().to_owned();
+
+        let path = hark.folder.join("Sunday.harkpres").to_string_lossy().into_owned();
+        let gone = "deck-media/0123456789abcdef.png";
+        let words = json!({ "type": "text", "fontFamily": "Hark Test Sans" });
+        let pictures = [&*stored, gone].map(|src| json!({ "type": "image", "src": src }));
+        let slides = json!([{ "id": "s1", "elements": [words, pictures[0], pictures[1]] }]);
+        let deck = json!({ "id": "a", "title": "Sunday", "slides": slides }).to_string();
+        let report = hark.ask("harkpres_export", json!({ "path": path, "deck": deck })).unwrap();
+        assert_eq!(report, json!({ "fontsPacked": ["Hark Test Sans"], "fontsLeftOut": [], "missing": 1 }));
+        (path, stored)
+    }
+
+    #[test]
+    fn a_shared_deck_opens_with_its_picture_and_font_on_another_computer() {
+        let made_on = Hark::new();
+        let (path, picture) = shared_deck(&made_on);
+        let hark = Hark::new();
+        let fonts = hark.listen(FONTS_CHANGED);
+        let opened = hark.ask("harkpres_import", json!({ "path": path })).unwrap();
+        let deck: Value = serde_json::from_str(opened["deck"].as_str().unwrap()).unwrap();
+        assert_eq!(deck["slides"][0]["elements"][1]["src"], picture);
+        assert_eq!(std::fs::read(hark.folder.join(&picture)).unwrap(), b"hi");
+        assert_eq!((&opened["fonts"], &opened["newFonts"]), (&json!(["Hark Test Sans"]), &json!(1)));
+        assert_eq!(fonts.so_far().len(), 1, "the other windows load the font");
+
+        let kept = hark.ask("deck_fonts", json!({})).unwrap();
+        assert_eq!((&kept[0]["family"], &kept[0]["weight"], &kept[0]["style"]), (&json!("Hark Test Sans"), &json!(400), &json!("normal")));
+        assert_eq!(std::fs::read(kept[0]["path"].as_str().unwrap()).unwrap(), FACE);
+
+        // Dropped on the window it opens the same, and its font is already here.
+        let dropped = drop_in(&hark, InvokeBody::Raw(std::fs::read(&path).unwrap())).unwrap();
+        assert_eq!((&dropped["deck"], &dropped["newFonts"]), (&opened["deck"], &json!(0)));
+        assert!(fonts.so_far().is_empty());
+        drop(hark);
+        let hark = Hark::new();
+        let fonts = hark.listen(FONTS_CHANGED);
+        drop_in(&hark, InvokeBody::Raw(std::fs::read(&path).unwrap())).unwrap();
+        assert_eq!(fonts.so_far().len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_can_not_be_opened_says_why() {
+        let hark = Hark::new();
+        let not_a_deck = drop_in(&hark, InvokeBody::Raw(b"hello".to_vec())).unwrap_err();
+        assert_eq!(not_a_deck, decks::DeckError::NotADeck.to_string());
+        let empty_handed = drop_in(&hark, InvokeBody::Json(json!({}))).unwrap_err();
+        assert_eq!(empty_handed, "Hark didn't receive the file. Try dropping it again.");
+        let path = hark.folder.join("gone.harkpres");
+        let gone = hark.ask("harkpres_import", json!({ "path": path })).unwrap_err();
+        assert!(gone.as_str().unwrap().contains("gone.harkpres"), "{gone}");
+        let nowhere = hark.folder.join("no-folder").join("a.harkpres");
+        hark.ask("harkpres_export", json!({ "path": nowhere, "deck": "{}" })).unwrap_err();
+    }
+}

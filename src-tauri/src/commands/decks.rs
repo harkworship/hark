@@ -191,3 +191,6 @@ pub async fn unused_media<R: Runtime>(app: AppHandle<R>, paths: Vec<String>) -> 
 fn roaming<R: Runtime>(app: &AppHandle<R>, root: &Path) -> Vec<PathBuf> {
     app.path().app_data_dir().into_iter().filter(|d| d != root).collect()
 }
+
+#[cfg(test)]
+mod tests;

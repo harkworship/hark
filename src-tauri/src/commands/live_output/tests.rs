@@ -1,8 +1,11 @@
 use std::sync::atomic::AtomicU64;
 
+use serde_json::json;
+
 use super::displays::{is_own_name, match_display, Extent, Point};
 use super::showing::{read_back, HiddenMeanwhile, READ_BACK_TRIES};
 use super::*;
+use crate::test_app::{ask, window, Hark};
 
 fn display(name: Option<&str>, x: i32) -> Display {
     Display {
@@ -505,4 +508,102 @@ fn a_read_back_with_no_hide_gives_the_display() {
 fn the_read_back_keeps_none_when_the_system_never_says() {
     let new = display(Some("Epson"), 1920);
     assert_eq!(read_back(Some(&new), 3, || None, || {}), None);
+}
+
+/// What each screen shows is kept apart, and a screen that opens late asks for its own.
+#[test]
+fn each_screen_gets_what_was_sent_to_it() {
+    let hark = Hark::new();
+    let (verse, next) = (json!({ "verse": "John 3:16" }), json!({ "message": "Two minutes" }));
+    let (live, stage) = (hark.listen(LIVE_CHANGED_EVENT), hark.listen(STAGE_CHANGED_EVENT));
+    let (live_screen, stage_screen) = (window(&hark.app, LIVE_LABEL), window(&hark.app, STAGE_LABEL));
+    assert_eq!(ask(&live_screen, "get_live_output", json!({})).unwrap(), Value::Null);
+    assert_eq!(ask(&stage_screen, "get_stage_data", json!({})).unwrap(), Value::Null);
+
+    hark.ask("set_live_output", json!({ "payload": verse })).unwrap();
+    assert_eq!((live.so_far(), stage.so_far()), (vec![verse.clone()], vec![]));
+    hark.ask("set_stage_data", json!({ "payload": next })).unwrap();
+    assert_eq!((live.so_far(), stage.so_far()), (vec![], vec![next.clone()]));
+    for screen in [&live_screen, &stage_screen] {
+        assert_eq!(ask(screen, "get_live_output", json!({})).unwrap(), verse);
+        assert_eq!(ask(screen, "get_stage_data", json!({})).unwrap(), next);
+    }
+}
+
+/// The main window marks a screen off when it hears this, so the name has to be the right one.
+#[test]
+fn a_hidden_screen_is_announced_by_its_own_name() {
+    let hark = Hark::new();
+    let hidden = hark.listen(HIDDEN_EVENT);
+    for (command, label, name) in [
+        ("hide_live_output", LIVE_LABEL, "live"),
+        ("hide_stage_display", STAGE_LABEL, "stage"),
+    ] {
+        window(&hark.app, label);
+        let before = guard(label).hides.load(Ordering::SeqCst);
+        hark.ask(command, json!({})).unwrap();
+        assert_eq!(hidden.so_far(), [name]);
+        assert!(guard(label).hides.load(Ordering::SeqCst) > before, "{command} stops a show of its own screen");
+    }
+}
+
+#[test]
+fn a_screen_is_open_only_once_its_own_window_is() {
+    let hark = Hark::new();
+    let open = || ["live_output_is_open", "stage_display_is_open"].map(|which| hark.ask(which, json!({})).unwrap());
+    assert_eq!(open(), [false, false]);
+    window(&hark.app, STAGE_LABEL);
+    assert_eq!(open(), [false, true]);
+    window(&hark.app, LIVE_LABEL);
+    assert_eq!(open(), [true, true]);
+}
+
+#[test]
+fn each_screen_follows_its_own_display() {
+    let hark = Hark::new();
+    // No other test shows a screen meanwhile.
+    let _showing = lock_or_recover(guard(LIVE_LABEL).shows);
+    let on = || {
+        ["live_output_shown_on", "stage_display_shown_on"]
+            .map(|which| hark.ask(which, json!({})).unwrap()["display"]["position"]["x"].clone())
+    };
+    let follow = |command: &str, name: &str, from: i32, to: i32| {
+        let [from, to] = [from, to].map(|x| display(Some(name), x));
+        hark.ask(command, json!({ "from": from, "to": to })).unwrap();
+    };
+    let slots = [LIVE_LABEL, STAGE_LABEL].map(|label| &guard(label).shown_on);
+    *lock_or_recover(slots[0]) = Some(shown(&display(Some("Epson"), 1920), None));
+    *lock_or_recover(slots[1]) = Some(shown(&display(Some("Samsung"), 3840), None));
+    assert_eq!(on(), [Value::Null, Value::Null], "a hidden screen is on no display");
+
+    window(&hark.app, LIVE_LABEL);
+    window(&hark.app, STAGE_LABEL);
+    assert_eq!(on(), [1920, 3840]);
+    follow("live_output_follow", "Epson", 1920, 0);
+    assert_eq!(on(), [0, 3840]);
+    follow("stage_display_follow", "Samsung", 3840, 1920);
+    assert_eq!(on(), [0, 1920]);
+    for slot in slots {
+        *lock_or_recover(slot) = None;
+    }
+}
+
+#[test]
+fn a_screen_refused_the_others_display_says_which_one_has_it() {
+    let one = share_refusal(LIVE_LABEL, 1);
+    assert!(one.contains("Connect another display"), "{one}");
+    assert_eq!(share_refusal(STAGE_LABEL, 1), one);
+    let live = share_refusal(LIVE_LABEL, 2);
+    assert!(live.starts_with("Stage is already on that display."), "{live}");
+    let stage = share_refusal(STAGE_LABEL, 2);
+    assert!(stage.starts_with("Main is already on that display."), "{stage}");
+}
+
+/// Shown anyway it would go to the main display, which can be the operator's own.
+#[test]
+fn a_show_that_can_not_be_read_shows_nothing() {
+    let hark = Hark::new();
+    window(&hark.app, LIVE_LABEL);
+    let shown = hark.ask("show_live_output", json!({ "display": { "name": "Epson" } }));
+    assert!(shown.is_err(), "{shown:?}");
 }

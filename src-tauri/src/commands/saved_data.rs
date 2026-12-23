@@ -193,7 +193,10 @@ fn keep_copy(path: &Path, bytes: &[u8], now: u128) -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::*;
+    use crate::test_app::Hark;
 
     /// A fresh folder for one test.
     fn dir(name: &str) -> PathBuf {
@@ -330,5 +333,70 @@ mod tests {
         std::fs::write(&file, b"[]").unwrap();
         assert!(check_file(&file, 1).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Open a store by name, as the page does. Answers the id the page asks for it by.
+    fn open(hark: &Hark, name: &str) -> Value {
+        hark.ask("plugin:store|load", json!({ "path": name, "options": { "autoSave": false } })).unwrap()
+    }
+
+    fn set(hark: &Hark, name: &str, value: &str, order: f64) -> Result<Value, Value> {
+        hark.ask("set_saved_value", json!({ "name": name, "key": "saved", "value": value, "order": order }))
+    }
+
+    #[test]
+    fn each_file_keeps_its_own_newest_value() {
+        let hark = Hark::new();
+        let files = ["desks.json", "themes.json"].map(|name| (name, open(&hark, name)));
+        assert_eq!(set(&hark, "desks.json", "new", 20.0).unwrap(), 20.0);
+        assert_eq!(set(&hark, "desks.json", "late", 10.0).unwrap(), 20.0);
+        assert_eq!(set(&hark, "themes.json", "theirs", 5.0).unwrap(), 5.0);
+
+        for ((name, id), (value, order)) in files.iter().zip([("new", 20.0), ("theirs", 5.0)]) {
+            hark.ask("plugin:store|save", json!({ "rid": id })).unwrap();
+            assert_eq!(read_key(&hark.folder.join(name), "saved"), Some(json!(value)), "{name}");
+            let held = |key| hark.ask("saved_order", json!({ "name": name, "key": key })).unwrap();
+            assert_eq!((held("saved"), held("other")), (json!(order), json!(0.0)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_value_for_a_closed_file_or_with_no_order_is_refused() {
+        let hark = Hark::new();
+        assert_eq!(set(&hark, "desks.json", "lost", 1.0).unwrap_err(), "desks.json is not open");
+        open(&hark, "desks.json");
+        // The page's NaN and Infinity reach Hark as null.
+        let no_order = json!({ "name": "desks.json", "key": "saved", "value": 1, "order": null });
+        assert!(hark.ask("set_saved_value", no_order).is_err());
+        assert_eq!(hark.ask("saved_order", json!({ "name": "desks.json", "key": "saved" })).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused_with_a_copy_beside_it() {
+        let hark = Hark::new();
+        let check = |name| hark.ask("check_saved_file", json!({ "name": name }));
+        std::fs::write(hark.folder.join("schedule.json"), b"{\"items\":[").unwrap();
+        std::fs::write(hark.folder.join("themes.json"), b"{\"items\":[]}").unwrap();
+
+        let why = check("schedule.json").unwrap_err().to_string();
+        assert!(why.contains("schedule.json.corrupt"), "{why}");
+        assert_eq!(std::fs::read(hark.folder.join("schedule.json.corrupt")).unwrap(), b"{\"items\":[");
+        assert_eq!([check("themes.json"), check("new.json")], [Ok(Value::Null), Ok(Value::Null)]);
+        assert!(!hark.folder.join("themes.json.corrupt").exists());
+
+        hark.ask("keep_saved_copy", json!({ "name": "themes.json" })).unwrap();
+        assert_eq!(std::fs::read(hark.folder.join("themes.json.corrupt")).unwrap(), b"{\"items\":[]}");
+    }
+
+    #[test]
+    fn only_a_plain_name_reaches_a_file() {
+        let hark = Hark::new();
+        for name in ["", "../desks.json", "decks/index.json", "C:\\desks.json", ".hidden"] {
+            let refused = format!("Not a saved data file name: {name}");
+            for command in ["check_saved_file", "keep_saved_copy"] {
+                assert_eq!(hark.ask(command, json!({ "name": name })).unwrap_err(), refused, "{command}");
+            }
+            assert_eq!(set(&hark, name, "x", 1.0).unwrap_err(), refused);
+        }
     }
 }

@@ -1,0 +1,236 @@
+//! A listening session as the page sees it. No microphone opens and no speech model loads.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use hark_stt::{SttProvider, TranscriptEvent, WhisperProvider};
+use serde_json::{json, Value};
+use tauri::Manager;
+
+use super::listener::Listener;
+use super::provider::run_provider;
+use super::session::{reserve_session, Live, STOPPED_WHILE_STARTING};
+use crate::commands::whisper_model;
+use crate::state::{lock_or_recover, AppState};
+use crate::test_app::Hark;
+
+/// A session as `start_transcription` leaves it once the mic is open, with its audio flag.
+fn listening(hark: &Hark, session: u64) -> (Live, Arc<AtomicBool>) {
+    let state = hark.app.state::<Mutex<AppState>>();
+    let (active, audio) = reserve_session(&mut lock_or_recover(&state), session).unwrap();
+    (Live { active, session }, audio)
+}
+
+fn stop(hark: &Hark, session: Option<u64>) -> Value {
+    hark.ask("stop_transcription", json!({ "session": session })).unwrap()
+}
+
+/// `session` hears `events`, one after the other. `acts` is false for Test mic.
+fn hear(hark: &Hark, live: &Live, acts: bool, log: bool, events: Vec<TranscriptEvent>) {
+    let listener = Listener::new(hark.app.handle().clone(), live.clone(), acts, acts, log);
+    let (tx, rx) = tokio::sync::mpsc::channel(events.len());
+    for event in events {
+        tx.try_send(event).unwrap();
+    }
+    drop(tx);
+    tauri::async_runtime::block_on(listener.run(rx));
+}
+
+fn partial(words: &str) -> TranscriptEvent {
+    TranscriptEvent::Partial { transcript: words.into(), words: Vec::new() }
+}
+
+fn said(words: &str) -> TranscriptEvent {
+    TranscriptEvent::Final { transcript: words.into(), words: Vec::new(), confidence: 0.5, speech_final: true }
+}
+
+/// The references on the next cards, and the session that heard them.
+fn cards(events: &crate::test_app::Events) -> (Value, Vec<Value>) {
+    let heard = events.next();
+    let refs = heard["data"].as_array().unwrap().iter().map(|card| card["verse_ref"].clone()).collect();
+    (heard["session"].clone(), refs)
+}
+
+/// Open a library with John 3:16 and 3:17. It's gone with what this returns.
+fn open_library(hark: &Hark) -> hark_bible::testing::TempDb {
+    let (db, file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+    hark_bible::testing::add_john_verse(&file, 1, 3, 17, "For God sent not his Son");
+    lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
+    file
+}
+
+#[test]
+fn a_start_that_fails_or_comes_too_late_leaves_hark_ready_for_the_next() {
+    let hark = Hark::new();
+    // With a model here, a start would open this computer's microphone.
+    if whisper_model::find_model(hark.app.handle()).is_some() {
+        return;
+    }
+    let start = |session| {
+        let asked = json!({ "apiKey": "", "provider": "whisper", "session": session });
+        hark.ask("start_transcription", asked).unwrap_err()
+    };
+    let cannot = if whisper_model::processor_supported() { whisper_model::NO_MODEL } else { whisper_model::OLD_PROCESSOR };
+    for session in [1, 2] {
+        assert_eq!(start(session), cannot, "session {session}");
+    }
+    // The page gave up on 5 before Hark had even heard of it, so 3 to 5 are over.
+    stop(&hark, Some(5));
+    assert_eq!(start(4), STOPPED_WHILE_STARTING);
+    assert_eq!(start(5), STOPPED_WHILE_STARTING);
+    assert_eq!(start(6), cannot);
+
+    listening(&hark, 7);
+    assert_eq!(start(8), "Transcription is already running");
+}
+
+#[test]
+fn a_stop_ends_its_own_session_and_says_which_bible_is_on() {
+    let hark = Hark::new();
+    let state = hark.app.state::<Mutex<AppState>>();
+    lock_or_recover(&state).apply_switch(9, 3);
+    let bible = json!({ "translation_id": 3, "revision": 9 });
+    let (live, audio) = listening(&hark, 12);
+
+    assert_eq!(stop(&hark, Some(11)), bible);
+    assert!(live.active.load(Ordering::SeqCst), "a late stop for the session before ended this one");
+    assert_eq!(stop(&hark, Some(12)), bible);
+    assert!(!live.active.load(Ordering::SeqCst) && !audio.load(Ordering::SeqCst));
+    assert_eq!(stop(&hark, Some(12)), bible, "with nothing to stop");
+
+    // The page reloaded and counts from 1 again.
+    let (live, _audio) = listening(&hark, 13);
+    stop(&hark, None);
+    assert!(!live.active.load(Ordering::SeqCst));
+    listening(&hark, 1);
+}
+
+#[cfg(feature = "whisper")]
+#[test]
+fn a_session_that_ends_by_itself_says_so_and_a_stopped_one_does_not() {
+    let hark = Hark::new();
+    let state = hark.app.state::<Mutex<AppState>>();
+    lock_or_recover(&state).apply_switch(4, 2);
+    let ended = hark.listen("stt_ended");
+    let run = |live: Live, audio| {
+        // Whisper ends at once: there's no such model.
+        let provider = SttProvider::Whisper(WhisperProvider::new(PathBuf::from("no-model"), None, 1, false));
+        let (_mic, frames) = tokio::sync::mpsc::channel(1);
+        let (words, _heard) = tokio::sync::mpsc::channel(1);
+        let app = hark.app.handle().clone();
+        tauri::async_runtime::block_on(run_provider(app, live, audio, provider, frames, words));
+    };
+
+    let (live, audio) = listening(&hark, 1);
+    stop(&hark, Some(1));
+    run(live, audio);
+    assert_eq!(ended.so_far(), Vec::<Value>::new());
+
+    let (live, audio) = listening(&hark, 2);
+    run(live, audio.clone());
+    let told = ended.so_far();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["session"], 2);
+    assert!(told[0]["data"]["error"].is_string(), "{told:?}");
+    assert_eq!((&told[0]["data"]["translation_id"], &told[0]["data"]["revision"]), (&json!(2), &json!(4)));
+    assert!(!audio.load(Ordering::SeqCst), "the microphone was left on");
+    listening(&hark, 3);
+}
+
+#[test]
+fn the_page_hears_words_and_what_happens_to_the_speech_with_the_session_they_came_from() {
+    let hark = Hark::new();
+    let (live, _audio) = listening(&hark, 21);
+    let names = [
+        "transcript_partial", "transcript_final", "stt_missed", "stt_late", "stt_error", "stt_connected", "stt_disconnected",
+    ];
+    let heard = names.map(|name| hark.listen(name));
+    let events = vec![
+        TranscriptEvent::Connected,
+        partial(""),
+        partial("let us"),
+        said(""),
+        said("let us pray"),
+        TranscriptEvent::Missed("lost some".into()),
+        TranscriptEvent::Late("running late".into()),
+        TranscriptEvent::Error("the line broke".into()),
+        TranscriptEvent::Disconnected,
+    ];
+    hear(&hark, &live, true, false, events);
+
+    let words = |text: &str, is_final: bool, confidence: f64| {
+        json!({ "text": text, "is_final": is_final, "confidence": confidence })
+    };
+    let expected = [
+        words("let us", false, 0.0),
+        words("let us pray", true, 0.5),
+        json!("lost some"),
+        json!("running late"),
+        json!("the line broke"),
+        Value::Null,
+        Value::Null,
+    ];
+    for ((name, heard), data) in names.iter().zip(&heard).zip(expected) {
+        assert_eq!(heard.so_far(), [json!({ "session": 21, "data": data })], "{name}");
+    }
+}
+
+#[test]
+fn the_last_words_after_a_stop_are_only_written_down() {
+    let hark = Hark::new();
+    let _library = open_library(&hark);
+    let events = ["transcript_partial", "transcript_final", "stt_missed", "stt_error", "stt_disconnected"];
+    let heard = events.map(|name| hark.listen(name));
+    let found = hark.listen("verse_detections");
+
+    let (live, _audio) = listening(&hark, 31);
+    stop(&hark, Some(31));
+    let missed = TranscriptEvent::Missed("lost some".into());
+    let after = vec![
+        partial("John"),
+        said("John 3:16"),
+        missed,
+        TranscriptEvent::Error("closed".into()),
+        TranscriptEvent::Disconnected,
+    ];
+    hear(&hark, &live, true, false, after);
+    assert_eq!(heard.each_ref().map(|h| h.so_far().len()), [0, 1, 1, 0, 0]);
+
+    let (live, _audio) = listening(&hark, 32);
+    hear(&hark, &live, true, false, vec![said("John 3:17")]);
+    assert_eq!(cards(&found), (json!(32), vec![json!("John 3:17")]));
+}
+
+#[test]
+fn test_mic_shows_the_words_and_acts_on_none_of_them() {
+    let hark = Hark::new();
+    let _library = open_library(&hark);
+    let words = hark.listen("transcript_final");
+    let found = hark.listen("verse_detections");
+
+    let (live, _audio) = listening(&hark, 41);
+    hear(&hark, &live, false, false, vec![partial("John 3"), said("John 3:16")]);
+    assert_eq!(words.so_far().len(), 1);
+    stop(&hark, Some(41));
+
+    let (live, _audio) = listening(&hark, 42);
+    hear(&hark, &live, true, false, vec![said("John 3:16")]);
+    assert_eq!(cards(&found), (json!(42), vec![json!("John 3:16")]));
+}
+
+#[test]
+fn the_transcript_is_kept_on_disk_only_when_asked() {
+    let hark = Hark::new();
+    let kept = || std::fs::read_dir(hark.folder.join("transcripts")).map_or(Vec::new(), |files| files.flatten().collect());
+    let (live, _audio) = listening(&hark, 51);
+    hear(&hark, &live, false, false, vec![said("not kept")]);
+    assert!(kept().is_empty());
+
+    hear(&hark, &live, false, true, vec![partial("let"), said("let us pray"), said("amen")]);
+    let files = kept();
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(files[0].path()).unwrap();
+    let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(lines.iter().map(|l| &l["text"]).collect::<Vec<_>>(), ["let us pray", "amen"]);
+}

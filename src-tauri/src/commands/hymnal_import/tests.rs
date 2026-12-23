@@ -4,6 +4,11 @@ use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use serde_json::json;
+use tauri::Manager;
+
+use crate::test_app::Hark;
+
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// The metadata and songs of a Hark hymnal, without the reasons for skipped songs.
@@ -718,4 +723,70 @@ fn a_hymnal_pack_refuses_what_it_cant_trust() {
         .contains("Update Hark"));
     assert!(parse_hymnal_pack(br#"{"format":1,"hymnals":[]}"#, "nch").is_err());
     assert!(parse_hymnal_pack(b"<html>", "nch").is_err());
+}
+
+// ── The commands ─────────────────────────────────────────────────
+
+/// What `list_hymnals` says of the hymnal the operator added: its name and how many songs.
+fn added(hark: &Hark) -> Vec<(String, i64)> {
+    let listed = hark.ask("list_hymnals", json!({})).unwrap();
+    let added = listed.as_array().unwrap().iter().filter(|h| h["builtin"] == false);
+    added.map(|h| (h["name"].as_str().unwrap().to_owned(), h["songCount"].as_i64().unwrap())).collect()
+}
+
+#[test]
+fn each_kind_of_hymnal_comes_in_takes_a_new_name_and_goes() {
+    let (db, _bundled, _user) = hark_bible::testing::fixture();
+    let hark = Hark::new();
+    crate::state::lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db =
+        Some(std::sync::Arc::new(db));
+    let (json_file, folder) = (hark.folder.join("ours.json"), hark.folder.join("txt"));
+    let xml = hark.folder.join("song.xml");
+    let one = r#"{ "number": 1, "title": "Praise", "sections": [{ "text": "Praise him" }] }"#;
+    std::fs::write(&json_file, format!(r#"{{ "name": "Ours", "songs": [{one}, {{ "title": "Empty" }}] }}"#)).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("007.txt"), "7. Bright Morning\n\n1\nBright morning star\n").unwrap();
+    std::fs::write(&xml, FULL_OL).unwrap();
+
+    let ways = [
+        ("import_hark_hymnal", json!({ "path": json_file }), "Ours", 1),
+        ("import_hark_hymnal", json!({ "path": folder, "name": " Sunday " }), "Sunday", 0),
+        ("import_openlyrics", json!({ "path": xml, "name": " Choir " }), "Choir", 0),
+    ];
+    for (command, asked, name, skipped) in ways {
+        let done = hark.ask(command, asked).unwrap();
+        assert_eq!((&done["name"], &done["imported"], &done["skipped"]), (&json!(name), &json!(1), &json!(skipped)));
+        assert_eq!(done["errors"].as_array().unwrap().len(), skipped);
+        assert_eq!(added(&hark), [(name.to_owned(), 1)]);
+        hark.ask("rename_hymnal", json!({ "slug": done["slug"], "name": "Youth" })).unwrap();
+        assert_eq!(added(&hark), [("Youth".to_owned(), 1)]);
+        hark.ask("delete_hymnal", json!({ "slug": done["slug"] })).unwrap();
+        assert_eq!(added(&hark), []);
+    }
+    // Hark's own hymnal can be neither renamed nor deleted.
+    assert!(hark.ask("rename_hymnal", json!({ "slug": "sda", "name": "Youth" })).is_err());
+    assert!(hark.ask("delete_hymnal", json!({ "slug": "sda" })).is_err());
+}
+
+#[test]
+fn an_import_that_brings_nothing_adds_no_hymnal() {
+    let (db, _bundled, _user) = hark_bible::testing::fixture();
+    let hark = Hark::new();
+    crate::state::lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db =
+        Some(std::sync::Arc::new(db));
+    let empty = hark.folder.join("empty.json");
+    std::fs::write(&empty, r#"{ "name": "Ours", "songs": [{ "title": "No words" }] }"#).unwrap();
+    let gone = hark.folder.join("gone.xml");
+
+    let why = |command, asked| hark.ask(command, asked).unwrap_err().as_str().unwrap().to_owned();
+    let said = why("import_hark_hymnal", json!({ "path": empty }));
+    assert!(said.starts_with("no songs could be imported: No words"), "{said}");
+    let folder: &std::path::Path = &hark.folder;
+    let said = why("import_hark_hymnal", json!({ "path": folder }));
+    assert_eq!(said, "a hymnal name is required when importing a TXT folder");
+    let said = why("import_openlyrics", json!({ "path": gone, "name": "  " }));
+    assert_eq!(said, "hymnal name must not be empty");
+    let said = why("import_openlyrics", json!({ "path": gone, "name": "Choir" }));
+    assert!(said.contains("gone.xml"), "{said}");
+    assert_eq!(added(&hark), []);
 }
