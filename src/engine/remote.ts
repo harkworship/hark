@@ -181,17 +181,16 @@ const commands: Record<
     return null
   },
   theme: (p) => {
-    if (typeof p.name !== "string") return null
-    const name = p.name.toLowerCase()
+    const name = typeof p.name === "string" ? p.name.toLowerCase() : null
     const theme = broadcast().themes.find((t) => t.name.toLowerCase() === name)
-    if (theme) broadcast().setDefaultTheme("scripture", theme.id)
+    if (!theme) return "No scripture theme with that name"
+    broadcast().setDefaultTheme("scripture", theme.id)
     return null
   },
   // The store keeps it between 0.80 and 1.
   confidence: (p) => {
-    if (typeof p.value === "number" && Number.isFinite(p.value)) {
-      useSettingsStore.getState().setConfidenceThreshold(p.value)
-    }
+    if (typeof p.value !== "number" || !Number.isFinite(p.value)) return "That isn't a number"
+    useSettingsStore.getState().setConfidenceThreshold(p.value)
     return null
   },
   // True blanks, false brings the screen back, anything else toggles. A
