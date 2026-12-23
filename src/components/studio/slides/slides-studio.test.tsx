@@ -812,6 +812,38 @@ describe("SlidesStudio", () => {
         expect(saveLabel()).toBe("Not saved")
       })
 
+      it("a failed write says so only while it is the newest, and a later change is saved", async () => {
+        nudge()
+        const release = hold()
+        disk.fail = true
+        await wait(700)
+        key(canvas(), "ArrowRight")
+        await release()
+        // The write that failed is old news: a newer change is on its way.
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("Not saved")
+        disk.fail = false
+        key(canvas(), "ArrowRight")
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(shape().x)
+      })
+
+      it("saves an undo made after a save, like any other change", async () => {
+        const was = shape().x
+        nudge()
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        key(canvas(), "z", { ctrlKey: true })
+        expect(shape().x).toBe(was)
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+        expect(onDisk()!.slides[0].elements.find((e) => e.type === "shape")?.x).toBe(was)
+      })
+
       it("never saves a template on trial and saves once it is used", async () => {
         const before = els().map((e) => e.id)
         click(get("button", "Try Title on this slide"))
@@ -3679,6 +3711,56 @@ describe("SlidesStudio", () => {
       expect(document.activeElement?.getAttribute("data-layer")).toBeTruthy()
       act(() => ps().undo())
       expect(has()).toBe(true)
+    })
+
+    const row = (id: string) => document.querySelector<HTMLElement>(`[data-layer="${id}"]`)!
+
+    it("acts on the row's own item, whatever else is picked", () => {
+      act(() => addShape("circle"))
+      const [text, rect, circle] = els().map((e) => e.id)
+      act(() => ps().setSelection([text!, rect!]))
+      click(get("button", "Layers"))
+
+      const other = (verb: string) =>
+        [...row(circle!).closest("li")!.querySelectorAll<HTMLElement>("button")].find((b) =>
+          nameOf(b).startsWith(verb),
+        )!
+      click(other("Hide "))
+      click(other("Lock "))
+      expect(els().map((e) => [!!e.hidden, !!e.locked])).toEqual([
+        [false, false],
+        [false, false],
+        [true, true],
+      ])
+
+      // The square is one of two picked, but only its row was asked to go.
+      act(() => row(rect!).focus())
+      key(row(rect!), "Delete")
+      expect(els().map((e) => e.id)).toEqual([text, circle])
+    })
+
+    it("picks more rows with Shift, and lets go of one the same way", () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      click(row(text!))
+      click(row(rect!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([text, rect])
+      click(row(text!), { shiftKey: true })
+      expect(ps().selectedIds).toEqual([rect])
+    })
+
+    it("moves between rows with the arrows, and goes back to the canvas once the last is gone", async () => {
+      const [text, rect] = els().map((e) => e.id)
+      click(get("button", "Layers"))
+      act(() => row(rect!).focus())
+      key(row(rect!), "ArrowDown")
+      expect(document.activeElement).toBe(row(text!))
+      key(row(text!), "Delete")
+      expect(document.activeElement).toBe(row(rect!))
+      key(row(rect!), "Delete")
+      await frames()
+      expect(els()).toHaveLength(0)
+      expect(document.activeElement).toBe(canvas())
     })
   })
 
