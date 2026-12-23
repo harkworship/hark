@@ -1,14 +1,14 @@
 //! Finishing touches once every slide and file is read: file names in place of their
 //! placeholders, the lines of the report, and only the values the readers need.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use crate::ctx::{IdGen, Issue, Obj};
 use crate::fonts;
 use crate::media::Stored;
-use crate::slide::SlideOut;
+use crate::slide::{SlideOut, LOST_BACKGROUND};
 
 pub(crate) struct Finisher<'a> {
     pub id_prefix: &'a str,
@@ -19,6 +19,9 @@ pub(crate) struct Finisher<'a> {
     pub sections: HashMap<u32, String>,
     /// Fonts the file doesn't carry and no slide has reported yet.
     pub missing_fonts: Vec<String>,
+    /// What layouts and masters have had reported. Every slide shows the same one, so
+    /// it's reported once, on the first.
+    pub told: HashSet<String>,
 }
 
 impl Finisher<'_> {
@@ -39,6 +42,7 @@ impl Finisher<'_> {
                     code: "font-missing".into(),
                     element: None,
                     detail: format!("{family} isn't embedded in the file."),
+                    shared: None,
                 });
             }
             !used
@@ -50,11 +54,26 @@ impl Finisher<'_> {
         let mut lost = Vec::new();
         resolve(&mut slide, self.stored, &mut lost);
         fonts::add_generics(&mut slide, &self.generics);
-        issues.extend(lost.into_iter().map(|id| Issue {
-            code: "image-missing".into(),
-            element: Some(id),
-            detail: "A picture couldn't be read from the deck, so it was left out.".into(),
+        issues.extend(lost.into_iter().map(|element| {
+            let (detail, shared) = match &element {
+                Some(id) => (
+                    "A picture couldn't be read from the deck, so it was left out.",
+                    out.shared.get(id),
+                ),
+                None => (LOST_BACKGROUND, out.background_from.as_ref()),
+            };
+            Issue {
+                code: "image-missing".into(),
+                detail: detail.into(),
+                shared: shared.cloned(),
+                element,
+            }
         }));
+        issues.retain(|i| {
+            i.shared
+                .as_ref()
+                .is_none_or(|from| self.told.insert(from.clone()))
+        });
         (slide, issues.iter().map(issue_json).collect())
     }
 
@@ -74,8 +93,11 @@ impl Finisher<'_> {
                 code: "slide-failed".into(),
                 element: None,
                 detail: format!("{why} It was kept as a blank slide."),
+                shared: None,
             }],
             fonts: BTreeSet::new(),
+            shared: HashMap::new(),
+            background_from: None,
         }
     }
 }
@@ -89,15 +111,15 @@ fn issue_json(i: &Issue) -> Value {
 }
 
 /// Puts the name of each stored file where `v` has its placeholder. An item of a list
-/// that is nothing without its file goes when that file couldn't be read, and its id
-/// joins `lost`. Anything else loses just the picture.
-fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<String>) {
+/// that is nothing without its file goes when that file couldn't be read. Anything else
+/// loses just the picture. Either way its id joins `lost`, or `None` for the background.
+fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<Option<String>>) {
     match v {
         Value::Array(items) => {
             items.retain(|item| {
                 let gone = needs_a_lost_file(item, stored);
                 if gone {
-                    lost.extend(item["id"].as_str().map(str::to_string));
+                    lost.push(item["id"].as_str().map(str::to_string));
                 }
                 !gone
             });
@@ -115,7 +137,9 @@ fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<String>) {
                     None => resolve(c, stored, lost),
                 }
             }
-            drop_lost_fills(o);
+            if drop_lost_fill(o) {
+                lost.push(o.get("id").and_then(Value::as_str).map(str::to_string));
+            }
         }
         _ => {}
     }
@@ -143,18 +167,24 @@ fn note_natural_size(o: &mut Obj, stored: &Stored) {
 }
 
 /// A shape or background whose picture was lost keeps everything but the picture.
-fn drop_lost_fills(o: &mut Obj) {
-    let lost = |o: &Obj, key: &str| {
+/// Says whether this one had to.
+fn drop_lost_fill(o: &mut Obj) -> bool {
+    let lost = |key: &str| {
         o.get(key)
             .is_some_and(|v| v.get("src").is_some_and(Value::is_null))
     };
-    if lost(o, "imageFill") {
+    let (shape, background) = (
+        lost("imageFill"),
+        o.get("type").and_then(Value::as_str) == Some("image") && lost("image"),
+    );
+    if shape {
         o.remove("imageFill");
     }
-    if o.get("type").and_then(Value::as_str) == Some("image") && lost(o, "image") {
+    if background {
         o.insert("type".into(), Value::from("none"));
         o.remove("image");
     }
+    shape || background
 }
 
 /// Keeps deck.json sparse: drops null object values (nulls inside arrays mark

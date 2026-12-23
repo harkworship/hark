@@ -6,24 +6,32 @@ use crate::color::{color_child, ColorCx, Rgba};
 use crate::ctx::Walker;
 use crate::fill::Paint;
 use crate::pkg::Rels;
+use crate::slide::Part;
 use crate::xml::XmlNode;
+
+pub(crate) const LOST_BACKGROUND: &str =
+    "The background picture is missing from the deck, so it was left out.";
 
 fn solid(hex: &str) -> Value {
     json!({"type": "solid", "color": hex})
 }
 
 impl Walker<'_> {
-    /// The first background set on the slide, its layout or its master. Each comes
-    /// with its own relationships, and a theme background style (`p:bgRef` 1001 and
-    /// up) finds its picture through the theme's.
-    pub(super) fn bg_value(&mut self, roots: &[(&XmlNode, &Rels)], theme_rels: &Rels) -> Value {
-        for &(root, rels) in roots {
-            let bg = root.path(&["p:cSld", "p:bg"]);
-            if let Some(v) = bg.and_then(|bg| self.background(bg, rels, theme_rels)) {
-                return v;
+    /// The first background set in `parts`: the slide, its layout, then its master. With
+    /// it comes the part it's from. Each part has its own relationships, and a theme
+    /// background style (`p:bgRef` 1001 and up) finds its picture through the theme's.
+    pub(super) fn bg_value<'p>(
+        &mut self,
+        parts: [&'p Part; 3],
+        theme_rels: &Rels,
+    ) -> (Value, Option<&'p Part>) {
+        for part in parts {
+            let bg = part.xml.path(&["p:cSld", "p:bg"]);
+            if let Some(v) = bg.and_then(|bg| self.background(bg, &part.rels, theme_rels)) {
+                return (v, Some(part));
             }
         }
-        solid("#ffffff")
+        (solid("#ffffff"), None)
     }
 
     /// What one `p:bg` paints. `None` when it says nothing, so the next one is asked.
@@ -64,6 +72,7 @@ impl Walker<'_> {
             }
             Paint::Blip { embed, .. } => {
                 let Some(part) = rels.path(&embed) else {
+                    self.issue("image-missing", None, LOST_BACKGROUND);
                     return solid("#ffffff");
                 };
                 let duo = fill

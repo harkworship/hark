@@ -47,6 +47,7 @@ impl Walker<'_> {
             None => Some(Affine::IDENTITY),
         };
         let Some(placed) = placed else {
+            self.leave_out("A group Hark can't place was left out.");
             return;
         };
         let group = cx.group.clone().unwrap_or_else(|| self.ids.next());
@@ -113,11 +114,7 @@ impl Walker<'_> {
         };
         let Some(pick) = pick else {
             if choice.is_some() {
-                self.issue(
-                    "object-dropped",
-                    None,
-                    "An object Hark can't draw has no picture, so it was left out.",
-                );
+                self.leave_out("An object Hark can't draw has no picture, so it was left out.");
             }
             return;
         };

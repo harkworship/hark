@@ -417,7 +417,7 @@ impl Walker<'_> {
     }
 
     /// The shape's fill. A picture that isn't in the file leaves it see-through.
-    fn put_fill(&self, o: &mut Obj, paint: &Paint, geo: &Geo, f: &Frame) {
+    fn put_fill(&mut self, o: &mut Obj, paint: &Paint, geo: &Geo, f: &Frame) {
         let mut color = CLEAR.to_string();
         match paint {
             Paint::Solid(c) => {
@@ -444,6 +444,12 @@ impl Walker<'_> {
                         fill["flipY"] = json!(true);
                     }
                     put(o, "imageFill", fill);
+                } else {
+                    self.issue(
+                        "image-missing",
+                        None,
+                        "The picture inside a shape is missing from the deck, so it was left out.",
+                    );
                 }
             }
             Paint::None => {}
