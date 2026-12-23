@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
@@ -6,6 +6,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 import { chapterOf, forgetSongs, RETRY_MS, songOf } from "./data"
 import { answer, GRACE } from "./fixtures"
 
+beforeEach(() => {
+  invoke.mockReset()
+  forgetSongs()
+})
 afterEach(() => vi.restoreAllMocks())
 
 describe("search lookups", () => {

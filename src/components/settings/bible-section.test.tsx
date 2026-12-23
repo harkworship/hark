@@ -5,22 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 /** The picker's reply waits until the test releases it. */
 const reply = { release: () => {} }
+const LISTED = {
+  bibles: [
+    {
+      abbreviation: "BSB",
+      title: "Berean Standard Bible",
+      language: "en",
+      license: "Public domain",
+      bytes: 1_300_000,
+    },
+    { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
+  ],
+  hymnals: [],
+}
 /** What the list of Bibles to add answers, and what Hark was asked. */
 const packs = {
-  list: (): Promise<unknown> =>
-    Promise.resolve({
-      bibles: [
-        {
-          abbreviation: "BSB",
-          title: "Berean Standard Bible",
-          language: "en",
-          license: "Public domain",
-          bytes: 1_300_000,
-        },
-        { abbreviation: "ESV", title: "English Standard", language: "en", license: "", bytes: 1 },
-      ],
-      hymnals: [],
-    }),
+  list: (): Promise<unknown> => Promise.resolve(LISTED),
   calls: [] as [string, unknown][],
 }
 
@@ -77,6 +77,7 @@ describe("Settings Bible version", () => {
       translationRevision: 0,
     })
     packStore.reset()
+    packs.list = () => Promise.resolve(LISTED)
     packs.calls = []
     document.body.innerHTML = ""
     root = createRoot(document.body.appendChild(document.createElement("div")))

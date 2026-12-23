@@ -147,6 +147,7 @@ beforeEach(() => {
     sttProvider: "whisper",
   })
   useDetectionStore.setState({ detections: [], heardAt: {} })
+  useBibleStore.setState({ selectedVerse: null })
   useTranscriptStore.setState({ segments: [], currentPartial: "" })
   useBroadcastStore.setState({
     program: null,

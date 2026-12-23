@@ -18,7 +18,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { island } from "@/engine/island"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
-import { forgetChapters } from "@/lib/chapters"
 import { answer, BOOKS, rustBible, verse } from "@/search/fixtures"
 import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -47,7 +46,6 @@ beforeAll(() => {
 beforeEach(async () => {
   search.reset()
   island.reset()
-  forgetChapters()
   invoke.mockReset()
   invoke.mockImplementation(answer)
   useBibleStore.setState({
@@ -251,17 +249,18 @@ describe("Bible picker", () => {
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
     invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
-      if (cmd === "get_chapter" && args.chapter === 4) await gate
+      // The picker keeps the chapters it has read, so no other test opens this one.
+      if (cmd === "get_chapter" && args.bookNumber === 2 && args.chapter === 11) await gate
       return answer(cmd, args)
     })
-    await open("John 3")
-    await type("John 4")
+    await open("Exodus 10")
+    await type("Exodus 11")
     const step = document.querySelector<HTMLButtonElement>('ol[aria-label="Step"] button')!
     expect(step.getAttribute("aria-disabled")).toBe("true")
     step.focus()
     await act(async () => step.click())
     expect(document.activeElement).toBe(step)
-    expect(field().value).toBe("John 4")
+    expect(field().value).toBe("Exodus 11")
     await act(async () => release())
     await settle()
     await act(async () => step.click())
