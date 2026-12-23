@@ -1642,13 +1642,16 @@ describe("detection events", () => {
     stop()
   })
 
-  it("warns once a session when the songs can't be read", async () => {
+  it.each([
+    ["songs_unread", "Couldn't read the songs"],
+    ["quotes_unread", "Couldn't look up a quoted verse"],
+  ])("warns once a session on %s", async (event, title) => {
     const stop = startDetectionEvents()
     await transcription.start()
     const unread = () =>
-      handlers.get("songs_unread")!({ payload: { session: transcription.session(), data: null } })
+      handlers.get(event)!({ payload: { session: transcription.session(), data: null } })
     unread()
-    expect(island.get().notice).toMatchObject({ tone: "warn", title: "Couldn't read the songs" })
+    expect(island.get().notice).toMatchObject({ tone: "warn", title })
     island.reset()
     unread()
     expect(island.get().notice).toBeNull()
@@ -1656,7 +1659,7 @@ describe("detection events", () => {
     await transcription.stop()
     await transcription.start()
     unread()
-    expect(island.get().notice?.title).toBe("Couldn't read the songs")
+    expect(island.get().notice?.title).toBe(title)
     stop()
   })
 

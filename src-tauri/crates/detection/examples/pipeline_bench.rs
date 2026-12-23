@@ -140,7 +140,7 @@ fn semantic(
     let fts = b.db.search_verses_bm25_live(text, 10).unwrap_or_default();
     st.fts.push(ms(t));
     let t = Instant::now();
-    let raw = b.meaning.search(text).detections;
+    let raw = b.meaning.search(text).expect("search by meaning").detections;
     st.vector.push(ms(t));
     let t = Instant::now();
     let vector: Vec<Detection> = raw

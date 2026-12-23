@@ -509,6 +509,20 @@ export function handleSongsUnread(): void {
   })
 }
 
+let toldQuotes = 0
+
+/** The Bible couldn't be searched, so a verse quoted may not come up. Say so once a session. */
+export function handleQuotesUnread(): void {
+  const session = transcription.session()
+  if (practicing() || toldQuotes === session) return
+  toldQuotes = session
+  notify.warn("Couldn't look up a quoted verse", {
+    id: "quotes-unread",
+    detail:
+      "Verses quoted now may not come up, but references still do. Restart Hark after the service.",
+  })
+}
+
 /** Cancels the verse reading mode is holding until the cooldown ends. */
 let cancelHeld: (() => void) | undefined
 
@@ -628,6 +642,7 @@ export function startDetectionEvents(): () => void {
     }),
     onDetection<HymnalMissing>("song_hymnal_missing", handleHymnalMissing),
     onDetection<null>("songs_unread", handleSongsUnread),
+    onDetection<null>("quotes_unread", handleQuotesUnread),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }

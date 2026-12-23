@@ -10,13 +10,22 @@ use super::hymns::names_song_only;
 use super::session::{emit_if_live, Live};
 use crate::state::{lock_or_recover, AppState};
 
-/// Session that last logged a word search failure. There is no path from
-/// detection errors to the island, so this is a warn log, once per session.
-static LAST_WORD_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Session that last had a search for a quote fail, so each is reported once.
+static LAST_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// True the first time `session` fails, false for the repeats.
 fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
     last.swap(session, Ordering::Relaxed) != session
+}
+
+/// A search for a quoted verse broke. The log and the operator hear it once a session.
+fn quote_search_failed(app: &AppHandle, live: &Live, what: &str, e: &dyn std::fmt::Display) {
+    if first_failure_this_session(&LAST_FAIL_SESSION, live.session) {
+        log::warn!("[DET-SEMANTIC] {what} failed: {e}");
+        emit_if_live(app, live, crate::events::EVENT_QUOTES_UNREAD, ());
+    } else {
+        log::debug!("[DET-SEMANTIC] {what} failed: {e}");
+    }
 }
 
 /// Truncate `s` to at most `max_bytes` without splitting a UTF-8 character.
@@ -33,32 +42,12 @@ pub(super) fn truncate_safe(s: &str, max_bytes: usize) -> &str {
 
 pub(super) type SentQuotes = Arc<Mutex<hark_detection::early::SentQuotes>>;
 
-/// The live word search's rows. A failure is logged, at warn once per session.
-fn word_hits(
-    db: Option<Arc<hark_bible::BibleDb>>,
-    transcript: &str,
-    session: u64,
-) -> Vec<hark_bible::TieredBm25Result> {
-    match db.map(|db| db.search_verses_bm25_live(transcript, 10)) {
-        Some(Ok(rows)) => rows,
-        Some(Err(e)) if first_failure_this_session(&LAST_WORD_FAIL_SESSION, session) => {
-            log::warn!("[DET-SEMANTIC] Word search failed, using vectors only: {e}");
-            Vec::new()
-        }
-        Some(Err(e)) => {
-            log::debug!("[DET-SEMANTIC] Word search failed: {e}");
-            Vec::new()
-        }
-        None => Vec::new(),
-    }
-}
-
 /// Hybrid semantic detection, run once per complete sentence.
 ///
 /// 1. FTS5 phrase and AND tiers only. The OR tier matches almost any sentence,
 ///    so it's left out of the live path. Manual search still uses it.
-/// 2. Vector search when the ONNX model is loaded. Without the model it logs
-///    one line and continues with FTS5 alone.
+/// 2. Vector search when the ONNX model is loaded. Without the model it
+///    continues with FTS5 alone.
 /// 3. `hybrid::combine_semantic` is pure. It dedups, boosts candidates both
 ///    sources agree on, and derives confidence from the tier or BM25 score.
 /// 4. Verses the direct path emitted recently are dropped, since direct wins.
@@ -219,7 +208,7 @@ pub(super) fn run_early_quotes(
     let hits = finder.find(text, |run| match db.phrase_verses(run, 2) {
         Ok(verses) => Some(verses),
         Err(e) => {
-            log::debug!("[DET-EARLY] Phrase search failed: {e}");
+            quote_search_failed(app, live, "Phrase search", &e);
             None
         }
     });
@@ -295,20 +284,23 @@ fn search_quote(
     let fts = {
         let managed: State<'_, Mutex<AppState>> = app.state();
         let db = lock_or_recover(&managed).bible_db.clone();
-        word_hits(db, said, live.session)
-    };
+        db.map_or(Ok(Vec::new()), |db| db.search_verses_bm25_live(said, 10))
+    }
+    .unwrap_or_else(|e| {
+        quote_search_failed(app, live, "Word search", &e);
+        Vec::new()
+    });
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
     let hits = {
         let managed: State<'_, Mutex<SemanticDetector>> = app.state();
         let mut meaning = lock_or_recover(&managed);
-        if meaning.is_ready() {
-            meaning.search(said)
-        } else {
-            log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
-            hark_detection::VectorHits::default()
-        }
-    };
+        meaning.search(said)
+    }
+    .unwrap_or_else(|e| {
+        quote_search_failed(app, live, "Search by meaning", &e);
+        hark_detection::VectorHits::default()
+    });
     let field = hybrid::VectorField::of(&hits);
     let vector_raw = hits.detections;
 
@@ -363,7 +355,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_word_search_failure_is_reported_once_per_session() {
+    fn a_failed_search_is_reported_once_per_session() {
         let last = AtomicU64::new(u64::MAX);
         assert!(first_failure_this_session(&last, 3));
         assert!(!first_failure_this_session(&last, 3));
@@ -373,7 +365,7 @@ mod tests {
     #[test]
     fn an_apostrophe_sentence_finds_a_verse_but_stays_below_auto_queue() {
         let (db, _file) = hark_bible::testing::bible_with_words(&[(1, "KJV")]);
-        let rows = word_hits(Some(Arc::new(db)), "It's how God so loved the world", 1);
+        let rows = db.search_verses_bm25_live("It's how God so loved the world", 10).unwrap();
         assert!(!rows.is_empty(), "a contraction must not hide the verse");
         let said = "It's how God so loved the world";
         let out = hark_detection::hybrid::combine_semantic(said, &rows, vec![], 0);

@@ -60,13 +60,13 @@ impl SemanticDetector {
     ///
     /// Each `VerseRef` is a placeholder of zeros and an empty name. The
     /// caller resolves it from `verse_id`.
-    pub fn search(&mut self, text: &str) -> VectorHits {
+    pub fn search(&mut self, text: &str) -> Result<VectorHits, DetectionError> {
         if !self.is_ready() || text.split_whitespace().nth(MIN_WORDS - 1).is_none() {
-            return VectorHits::default();
+            return Ok(VectorHits::default());
         }
 
-        let Ok(embedding) = self.embedder.embed(text) else { return VectorHits::default() };
-        let Ok(results) = self.index.search(&embedding, CROWD_RANK) else { return VectorHits::default() };
+        let embedding = self.embedder.embed(text)?;
+        let results = self.index.search(&embedding, CROWD_RANK)?;
         let crowd = results.get(CROWD_RANK - 1).map(|r| r.similarity);
 
         let now = Self::timestamp_ms();
@@ -85,7 +85,7 @@ impl SemanticDetector {
         });
         detections.truncate(MAX_HITS);
 
-        VectorHits { detections, crowd }
+        Ok(VectorHits { detections, crowd })
     }
 
     /// Searches for `query` as typed in the search UI. Returns
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn test_stub_returns_empty() {
         let mut detector = SemanticDetector::stub();
-        let hits = detector.search("for God so loved the world");
+        let hits = detector.search("for God so loved the world").unwrap();
         assert!(hits.detections.is_empty());
     }
 
@@ -181,7 +181,7 @@ mod tests {
         assert!(detector.is_ready());
 
         let hits =
-            detector.search("for God so loved the world that he gave his only begotten son");
+            detector.search("for God so loved the world that he gave his only begotten son").unwrap();
 
         // The 0.20 result must be filtered out.
         assert_eq!(hits.detections.len(), 1);
@@ -193,7 +193,7 @@ mod tests {
         ));
 
         // Too few words to mean anything, so nothing is embedded.
-        assert!(detector.search("so loved the world").detections.is_empty());
+        assert!(detector.search("so loved the world").unwrap().detections.is_empty());
     }
 
     #[test]
@@ -202,17 +202,17 @@ mod tests {
             .map(|i: i32| SearchResult { verse_id: 2000 + i64::from(i), similarity: 0.80 - 0.02 * f64::from(i) })
             .collect();
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
-        let hits = detector.search("let not your heart be troubled, believe in God");
+        let hits = detector.search("let not your heart be troubled, believe in God").unwrap();
         assert_eq!(hits.detections.len(), 5);
         assert!((hits.crowd.unwrap() - 0.62).abs() < 1e-9);
 
         let results = vec![SearchResult { verse_id: 1001, similarity: 0.70 }];
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(FakeIndex { results }));
-        assert_eq!(detector.search("let not your heart be troubled, believe in God").crowd, None);
+        assert_eq!(detector.search("let not your heart be troubled, believe in God").unwrap().crowd, None);
     }
 
     #[test]
-    fn a_typed_search_that_breaks_says_so() {
+    fn a_search_that_breaks_says_so() {
         struct BrokenIndex;
         impl VectorIndex for BrokenIndex {
             fn search(&self, _query: &[f32], _k: usize) -> Result<Vec<SearchResult>, DetectionError> {
@@ -226,5 +226,6 @@ mod tests {
 
         let mut detector = SemanticDetector::new(Box::new(StubEmbedder::new(128)), Box::new(BrokenIndex));
         assert!(detector.search_query("the prodigal son", 10).is_err());
+        assert!(detector.search("let not your heart be troubled, believe in God").is_err());
     }
 }
