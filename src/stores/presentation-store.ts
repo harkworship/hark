@@ -5,6 +5,7 @@ export { blankPresentation, defaultMaster } from "./presentation/new-parts"
 export {
   flushPresentations,
   hydratePresentations,
+  libraryLoaded,
   libraryOnDisk,
   libraryReadFromDisk,
   savedSlidePaths,

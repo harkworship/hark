@@ -25,9 +25,15 @@ function themeDraftUnsaved(): boolean {
   )
 }
 
+/** What a leave should ask about. A quit doesn't ask about a library that never loaded. */
+function lost(what: keyof typeof ASK_ENDING) {
+  const { library, schedule, unloaded } = notWritten()
+  return { library: library && !(what === "quit" && unloaded), schedule }
+}
+
 /** What did not reach the disk, in the words the question uses. */
 function failedWhat(what: keyof typeof ASK_ENDING): string {
-  const { library, schedule } = notWritten()
+  const { library, schedule } = lost(what)
   const subject =
     library && schedule
       ? "this deck and the schedule"
@@ -57,7 +63,7 @@ const ASK_ENDING = {
 async function askLeave(what: keyof typeof ASK_ENDING): Promise<boolean> {
   try {
     const { ending, okLabel } = ASK_ENDING[what]
-    const { schedule, library } = notWritten()
+    const { schedule, library } = lost(what)
     return await ask(`Hark couldn't write ${failedWhat(what)} to disk. ${ending}`, {
       title: schedule && !library ? "The schedule didn't save" : "The deck didn't save",
       kind: "warning",
@@ -114,7 +120,8 @@ async function saveForQuit(): Promise<boolean> {
   if (saved === "stalled") {
     saved = await Promise.race([saving, askQuitWhileSaving().then((quit) => quit || saving)])
   }
-  if (!saved) return askLeave("quit")
+  const { library, schedule } = lost("quit")
+  if (!saved && (library || schedule)) return askLeave("quit")
   return !themeDraftUnsaved() || askQuitWithThemeDraft()
 }
 

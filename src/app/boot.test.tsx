@@ -10,9 +10,9 @@ const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, e
         order.push("stopAll")
         return Promise.resolve()
       }),
-      load: vi.fn((): Promise<string[]> => {
+      load: vi.fn((): Promise<{ failed: string[]; unopenedDecks: number }> => {
         order.push("load")
-        return Promise.resolve([])
+        return Promise.resolve({ failed: [], unopenedDecks: 0 })
       }),
       saveOnClose: vi.fn(() => Promise.resolve()),
       translations: vi.fn(() => Promise.resolve()),
@@ -41,7 +41,7 @@ vi.mock("@/engine", () => ({ startEngine: engine }))
 vi.mock("@/engine/notify", () => ({ notify: { error } }))
 vi.mock("@/engine/transcription", () => ({ transcription: { stopAll } }))
 vi.mock("@/components/studio/save-on-close", () => ({ saveOnClose }))
-vi.mock("@/app/startup", () => ({ loadSavedData: load, PRESENTATIONS: "presentations" }))
+vi.mock("@/app/startup", () => ({ loadSavedData: load }))
 vi.mock("@/lib/key-notice", () => ({ announceKeyChanges: vi.fn() }))
 vi.mock("@/app/library-notice", () => ({ announceLibraryFault: libraryFault }))
 vi.mock("@/stores/settings-store", () => ({
@@ -59,16 +59,16 @@ beforeEach(() => {
   vi.clearAllMocks()
   load.mockImplementation(() => {
     order.push("load")
-    return Promise.resolve([])
+    return Promise.resolve({ failed: [], unopenedDecks: 0 })
   })
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
-/** The next load reports these parts as not loaded. */
-function loads(failed: string[]) {
+/** The next load reports these parts as not loaded, and this many decks that didn't open. */
+function loads(failed: string[], unopenedDecks = 0) {
   load.mockImplementationOnce(() => {
     order.push("load")
-    return Promise.resolve(failed)
+    return Promise.resolve({ failed, unopenedDecks })
   })
 }
 
@@ -210,7 +210,7 @@ describe("boot", () => {
 
     expect(order).toEqual(["stopAll", "load", "render", "engine"])
     expect(error).toHaveBeenCalledWith("Hark did not finish loading saved data")
-    expect(saveOnClose).not.toHaveBeenCalled()
+    expect(saveOnClose).toHaveBeenCalledTimes(1)
   })
 
   it("still renders when the stop at boot rejects", async () => {
@@ -237,17 +237,31 @@ describe("boot", () => {
     expect(order).toEqual(["stopAll", "load", "render", "engine"])
   })
 
-  it("sets up no save on close when the presentations library did not load", async () => {
+  it("saves the rest on close when the presentations library did not load", async () => {
     loads(["presentations"])
     await boot(root)
 
-    expect(saveOnClose).not.toHaveBeenCalled()
+    expect(saveOnClose).toHaveBeenCalledTimes(1)
     expect(error).toHaveBeenCalledWith(
       "Some saved data did not load",
       expect.objectContaining({ detail: expect.stringContaining("Not loaded: presentations.") }),
     )
     expect(order).toEqual(["stopAll", "load", "render", "engine"])
   })
+
+  it.each([
+    [1, "1 presentation couldn't be opened", "It stays on disk as it is."],
+    [2, "2 presentations couldn't be opened", "They stay on disk as they are."],
+  ])(
+    "counts %i damaged decks, and doesn't say the others are missing",
+    async (n, title, detail) => {
+      loads([], n)
+      await boot(root)
+
+      expect(error.mock.calls).toEqual([[title, { detail }]])
+      expect(saveOnClose).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it("says which engine part did not start", async () => {
     await boot(root)

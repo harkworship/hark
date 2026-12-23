@@ -12,7 +12,7 @@ import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { announceKeyChanges } from "@/lib/key-notice"
 import { announceLibraryFault } from "@/app/library-notice"
-import { loadSavedData, PRESENTATIONS } from "@/app/startup"
+import { loadSavedData } from "@/app/startup"
 import { saveOnClose } from "@/components/studio/save-on-close"
 import { takeKeyNotice, useSettingsStore } from "@/stores/settings-store"
 
@@ -135,13 +135,10 @@ export function boot(root: Root): Promise<void> {
       console.error("[startup] saved data did not finish loading", e)
       return null
     })
-    .then((failed) => {
+    .then((loaded) => {
       // Only the main window holds the Studio, so only it waits to save on close.
-      // A library that did not load is never written this session, and the
-      // notice below says so, so a quit doesn't ask about it again.
-      if (failed && !failed.includes(PRESENTATIONS)) {
-        void saveOnClose(getCurrentWindow()).catch(console.error)
-      }
+      // The save leaves out a part that didn't load by itself.
+      void saveOnClose(getCurrentWindow()).catch(console.error)
       // Rendered synchronously, so the window paints before the engine starts.
       // A part that fails to start is reported on screen.
       flushSync(() =>
@@ -160,11 +157,17 @@ export function boot(root: Root): Promise<void> {
       hideBootScreen()
       // The finder and the Bible picker name translations by abbreviation.
       bibleActions.loadTranslations().catch(console.error)
-      if (!failed) {
+      if (!loaded) {
         notify.error("Hark did not finish loading saved data")
-      } else if (failed.length > 0) {
+      } else if (loaded.failed.length > 0) {
         notify.error("Some saved data did not load", {
-          detail: `Not loaded: ${failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
+          detail: `Not loaded: ${loaded.failed.join(", ")}. These start empty or at their defaults, and changes to them are not saved this session, so the saved copy is kept.`,
+        })
+      }
+      const decks = loaded?.unopenedDecks ?? 0
+      if (decks > 0) {
+        notify.error(`${decks} presentation${decks === 1 ? "" : "s"} couldn't be opened`, {
+          detail: decks === 1 ? "It stays on disk as it is." : "They stay on disk as they are.",
         })
       }
       void announceLibraryFault()
