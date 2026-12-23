@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 
 const { disk } = vi.hoisted(() => ({ disk: { get: vi.fn(), set: vi.fn(), save: vi.fn() } }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(undefined) }))
@@ -20,14 +21,35 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe("the themes file", () => {
+  /** Two themes the operator made. */
+  const customThemes = ["old", "songs"].map((id) => ({
+    ...BUILTIN_THEMES[1]!,
+    id,
+    name: id,
+    builtin: false,
+  }))
+
   it("uses the one theme an old file names for both scripture and songs", async () => {
-    const store = await open({ activeThemeId: "old" })
+    const store = await open({ customThemes, activeThemeId: "old" })
     expect(store()).toMatchObject({ scriptureThemeId: "old", songThemeId: "old" })
   })
 
   it("lets a theme chosen for one kind win over the old one", async () => {
-    const store = await open({ activeThemeId: "old", songThemeId: "songs" })
+    const store = await open({ customThemes, activeThemeId: "old", songThemeId: "songs" })
     expect(store()).toMatchObject({ scriptureThemeId: "old", songThemeId: "songs" })
+  })
+
+  it("uses the default for a chosen theme that isn't there any more", async () => {
+    const first = BUILTIN_THEMES[0]!.id
+    const chosen = BUILTIN_THEMES[2]!.id
+    const store = await open({ customThemes, scriptureThemeId: "gone", songThemeId: chosen })
+    expect(store()).toMatchObject({ scriptureThemeId: first, songThemeId: chosen })
+  })
+
+  it("uses the default when there are no themes of the operator's own either", async () => {
+    const store = await open({ scriptureThemeId: 4, activeThemeId: "gone" })
+    const first = BUILTIN_THEMES[0]!.id
+    expect(store()).toMatchObject({ scriptureThemeId: first, songThemeId: first })
   })
 
   it("is written once after a run of changes, whichever part of it changed", async () => {
