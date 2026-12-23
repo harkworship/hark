@@ -312,6 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_and_a_range_read_in_order_and_stop_where_asked() {
+        let (db, path) = bible("range");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO verses (translation_id, book_id, book_number, book_name, book_abbreviation, chapter, verse, text) VALUES \
+                 (1, 43, 43, 'John', 'Joh', 3, 18, 'He that believeth'), (1, 43, 43, 'John', 'Joh', 3, 15, 'That whosoever'), \
+                 (1, 43, 43, 'John', 'Joh', 3, 17, 'For God sent not'), (1, 43, 43, 'John', 'Joh', 4, 16, 'Jesus saith'), \
+                 (1, 1, 1, 'Genesis', 'Gen', 3, 16, 'Unto the woman');",
+        )
+        .unwrap();
+        drop(conn);
+        let numbers = |verses: Vec<crate::Verse>| verses.iter().map(|v| v.verse).collect::<Vec<_>>();
+        assert_eq!(numbers(db.get_chapter(1, 43, 3).unwrap()), [15, 16, 17, 18]);
+        assert_eq!(numbers(db.get_verse_range(1, 43, 3, 16, 17).unwrap()), [16, 17]);
+        assert_eq!(numbers(db.get_verse_range(1, 43, 3, 17, 99).unwrap()), [17, 18]);
+        assert!(db.get_verse_range(1, 43, 3, 17, 16).unwrap().is_empty());
+        // Each verse opens again by its own id.
+        for verse in db.get_chapter(1, 43, 3).unwrap() {
+            assert_eq!(db.get_verse_by_id(verse.id).unwrap().unwrap(), verse);
+        }
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn search_verses_load_in_bible_order() {
         let (db, path) = bible("verses");
         let verses = db.load_translation_verses_for_search(1).unwrap();

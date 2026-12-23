@@ -88,6 +88,10 @@ mod tests {
         let devices = listed(inputs.into_iter(), Some("Mixer")).unwrap();
         let shown: Vec<_> = devices.iter().map(|d| (d.name.as_str(), d.is_default)).collect();
         assert_eq!(shown, [("Built-in", false), ("Mixer", true)]);
+        assert_eq!((devices[1].sample_rate, devices[1].channels), (48_000, 2));
+
+        let unknown = listed([works("Mixer")].into_iter(), None).unwrap();
+        assert!(!unknown[0].is_default, "no default is known");
     }
 
     #[test]

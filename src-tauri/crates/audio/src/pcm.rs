@@ -254,6 +254,49 @@ mod tests {
         });
     }
 
+    /// The first sample of a frame made from `input` repeated, at the speech rate.
+    fn heard<T: Sample>(input: &[T], gain: f32) -> f32
+    where
+        f32: FromSample<T>,
+    {
+        let channels = u16::try_from(input.len()).unwrap();
+        let mut frames = Vec::new();
+        CapturePcm::new(SAMPLE_RATE, channels).process(&input.repeat(FRAME_SAMPLES), gain, |frame| frames.push(frame));
+        assert_eq!(frames.len(), 1);
+        frames[0].samples[0]
+    }
+
+    #[test]
+    fn every_channel_counts_and_no_input_leaves_the_range() {
+        for (input, gain, want) in [
+            (&[0.8, 0.0][..], 1.0, 0.4),
+            (&[0.0, 0.8], 1.0, 0.4),
+            (&[0.4, 0.0, 0.0, 0.4], 2.0, 0.4),
+            (&[0.9], 2.0, 1.0),
+            (&[-0.9], 2.0, -1.0),
+            (&[0.5], 0.0, 0.0),
+            (&[f32::NAN], 1.0, 0.0),
+            (&[f32::INFINITY], 1.0, 0.0),
+        ] {
+            assert!((heard(input, gain) - want).abs() < 1e-6, "{input:?} at {gain}");
+        }
+    }
+
+    /// Microphones that send whole numbers put silence at zero or in the middle of the range.
+    #[test]
+    fn silence_and_half_volume_sound_the_same_in_every_format() {
+        for (name, silence, half) in [
+            ("i16", heard(&[0_i16], 1.0), heard(&[i16::MAX / 2 + 1], 1.0)),
+            ("i32", heard(&[0_i32], 1.0), heard(&[i32::MAX / 2 + 1], 1.0)),
+            ("u8", heard(&[128_u8], 1.0), heard(&[192_u8], 1.0)),
+            ("u16", heard(&[1_u16 << 15], 1.0), heard(&[3_u16 << 14], 1.0)),
+            ("f64", heard(&[0.0_f64], 1.0), heard(&[0.5_f64], 1.0)),
+        ] {
+            assert!(silence.abs() < 1e-6, "{name}: {silence}");
+            assert!((half - 0.5).abs() < 1e-6, "{name}: {half}");
+        }
+    }
+
     #[test]
     #[ignore = "callback microbenchmark; run with --ignored --nocapture"]
     #[expect(clippy::cast_precision_loss, reason = "test range is below 1920")]

@@ -103,6 +103,44 @@ mod tests {
     use super::*;
     use crate::pcm::CapturePcm;
 
+    /// Frames of `ms` at `level`, given one after another; what started or ended, and how many were passed on.
+    fn run(vad: &mut Vad, parts: &[(u64, f32)]) -> (Vec<VadTransition>, usize) {
+        let (mut transitions, mut forwarded) = (Vec::new(), 0);
+        for &(ms, level) in parts {
+            for _ in 0..ms / FRAME_MS {
+                let frame = AudioFrame { samples: [level; crate::FRAME_SAMPLES], timestamp_ms: 0 };
+                transitions.extend(vad.process(frame, |_, _| forwarded += 1));
+            }
+        }
+        (transitions, forwarded)
+    }
+
+    #[test]
+    fn a_knock_is_not_speech_and_a_breath_does_not_end_it() {
+        use VadTransition::{SpeechEnded, SpeechStarted};
+        let mut vad = Vad::new(VadConfig::default());
+        let knocks = [(100, 0.05), (40, 0.0), (100, 0.05), (40, 0.0)];
+        assert_eq!(run(&mut vad, &knocks), (vec![], 0));
+        assert_eq!(run(&mut vad, &[(1_000, 0.0049)]), (vec![], 0), "too quiet to be a voice");
+
+        let (transitions, _) = run(&mut vad, &[(120, 0.0051), (740, 0.0), (20, 0.05), (740, 0.0)]);
+        assert_eq!(transitions, [SpeechStarted], "a pause shorter than the limit");
+        assert_eq!(run(&mut vad, &[(20, 0.0)]).0, [SpeechEnded]);
+    }
+
+    #[test]
+    fn a_new_start_forgets_the_speech_before_it() {
+        let mut vad = Vad::new(VadConfig::default());
+        run(&mut vad, &[(400, 0.05)]);
+        vad.reset();
+        assert_eq!(run(&mut vad, &[(1_000, 0.0)]), (vec![], 0), "still speaking after a reset");
+
+        run(&mut vad, &[(100, 0.05)]);
+        vad.reset();
+        let started = run(&mut vad, &[(120, 0.05)]);
+        assert_eq!(started, (vec![VadTransition::SpeechStarted], 6), "the old lead-in came along");
+    }
+
     #[test]
     fn attack_release_and_pre_roll_are_independent_of_callback_size() {
         let mut input = vec![0.0; 48 * 1_600];

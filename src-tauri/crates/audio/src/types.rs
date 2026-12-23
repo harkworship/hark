@@ -81,7 +81,11 @@ mod tests {
         assert!((capture_side.get() - 1.5).abs() < f32::EPSILON);
         gain.set(9.0);
         assert!((capture_side.get() - 2.0).abs() < f32::EPSILON);
-        gain.set(f32::NAN);
-        assert!((capture_side.get() - 1.0).abs() < f32::EPSILON);
+        gain.set(-1.0);
+        assert!(capture_side.get().abs() < f32::EPSILON);
+        for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            gain.set(broken);
+            assert!((capture_side.get() - 1.0).abs() < f32::EPSILON, "{broken}");
+        }
     }
 }
