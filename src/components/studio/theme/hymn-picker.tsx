@@ -3,7 +3,7 @@
  * searchable list of the operator's hymns from every loaded hymnal. Picking
  * one shows its slides on the stage and in the strip.
  */
-import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Popover } from "radix-ui"
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
@@ -55,6 +55,16 @@ export function HymnPicker() {
   // Only the hymn picked last may show.
   const picks = useRef(0)
   const listId = useId()
+
+  // Nothing still being read may answer once the Studio is closed.
+  useEffect(
+    () => () => {
+      picks.current++
+      ticket.current++
+      if (timer.current) clearTimeout(timer.current)
+    },
+    [],
+  )
 
   const load = (q: string) => {
     const mine = ++ticket.current

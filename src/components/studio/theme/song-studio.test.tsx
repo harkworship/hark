@@ -957,6 +957,28 @@ describe("Song theme studio hymns and slides", () => {
     expect(hymnName()).toBe("Amazing Grace")
   })
 
+  it.each([
+    ["can't be read", () => Promise.reject(new Error("database is locked"))],
+    ["is read", () => Promise.resolve()],
+  ])("lets go of a picked hymn that %s after the Studio closed", async (_, answer) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    let read = () => {}
+    const slow = new Promise<void>((done) => (read = done))
+    hymnal.read = () => slow.then(answer)
+    await pickHymn("Amazing Grace")
+    act(() => bs().setDesignerOpen(false))
+    await settle()
+    expect(picker()).toBeNull()
+    const shown = themeUi.get().hymn
+    read()
+    await settle()
+    expect(island.get().notice).toBeNull()
+    expect(themeUi.get().hymn).toBe(shown)
+  })
+
   it("drops the rows for old words at once, and a late answer for them", async () => {
     hymnal.songs = [HYMN, GRACE]
     open()
