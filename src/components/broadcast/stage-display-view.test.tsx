@@ -18,7 +18,16 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
   listen: () => Promise.resolve(() => {}),
 }))
-vi.mock("@/hooks/use-ndi-capture", () => ({ useNdiCapture: () => {} }))
+vi.mock("@/lib/ndi-status", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ndi-status")>()),
+  getNdiStatus: () => Promise.resolve({ active: true, width: 1920, height: 1080, fps: 30 }),
+}))
+vi.mock("@/lib/ndi-capture", () => ({
+  NdiCanvasCapturer: class {
+    start() {}
+    stop() {}
+  },
+}))
 
 import { StageDisplayView } from "./stage-display-view"
 

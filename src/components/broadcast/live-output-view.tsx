@@ -128,22 +128,25 @@ export function LiveOutputView() {
   // on an alpha feed. A see-through feed gets the words and their box without
   // the theme background, for keying over a camera. Slides and media are DOM,
   // so NDI only gets the verse layer.
-  const drawNdi = useCallback((p: LivePayload | null) => {
-    const canvas = ndiCanvasRef.current
-    if (!canvas) return
-    const ctx = canvas.getContext("2d")
-    if (!ctx) return
-    ndiVersionRef.current += 1
-    canvas.width = p?.theme?.resolution.width ?? 1920
-    canvas.height = p?.theme?.resolution.height ?? 1080
-    if (!isVerseLive(p) || !p?.theme) return
-    const result = renderVerse(ctx, p.theme, p.verse, {
-      scale: 1,
-      imageCache: imageCacheRef.current,
-      layer: seeThroughRef.current ? "foreground" : "all",
-    })
-    if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
-  }, [])
+  const drawNdi = useCallback(
+    (p: LivePayload | null) => {
+      const canvas = ndiCanvasRef.current
+      if (!canvas || !ndi.feedOn()) return
+      const ctx = canvas.getContext("2d")
+      if (!ctx) return
+      ndiVersionRef.current += 1
+      canvas.width = p?.theme?.resolution.width ?? 1920
+      canvas.height = p?.theme?.resolution.height ?? 1080
+      if (!isVerseLive(p) || !p?.theme) return
+      const result = renderVerse(ctx, p.theme, p.verse, {
+        scale: 1,
+        imageCache: imageCacheRef.current,
+        layer: seeThroughRef.current ? "foreground" : "all",
+      })
+      if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
+    },
+    [ndi],
+  )
 
   const redrawNdi = useCallback(() => ndi.run(() => drawNdi(payloadRef.current)), [drawNdi, ndi])
 

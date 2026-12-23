@@ -70,7 +70,7 @@ export function StageDisplayView() {
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const paintStage = useCallback(() => {
     const canvas = ndiCanvasRef.current
-    if (!canvas) return
+    if (!canvas || !ndi.feedOn()) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
     ndiVersionRef.current += 1
@@ -143,7 +143,7 @@ export function StageDisplayView() {
         ny += 66
       }
     }
-  }, [])
+  }, [ndi])
 
   const drawStage = useCallback(() => ndi.run(paintStage), [ndi, paintStage])
 

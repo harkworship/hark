@@ -153,11 +153,14 @@ export function tellOperator(trouble: ScreenTrouble, error: unknown) {
  * Runs the drawing a screen window does only for NDI. When that fails, the
  * stream is behind and the screen is not, so that is what the operator hears,
  * once until it works again or `feedStarted`: with no feed the main window
- * doesn't pass it on.
+ * doesn't pass it on. With no feed there is nobody to draw for, so what draws
+ * asks `feedOn` first.
  */
 export function ndiDrawing(screen: Screen) {
   let told = false
+  let on = false
   return {
+    feedOn: () => on,
     run: (draw: () => void) => {
       try {
         draw()
@@ -168,7 +171,11 @@ export function ndiDrawing(screen: Screen) {
       }
     },
     feedStarted: () => {
+      on = true
       told = false
+    },
+    feedStopped: () => {
+      on = false
     },
   }
 }

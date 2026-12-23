@@ -25,9 +25,15 @@ vi.mock("@/lib/screens", async (importOriginal) => ({
 }))
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
 vi.mock("@/lib/ndi-status", () => ({
-  getNdiStatus: vi.fn(() => Promise.resolve(null)),
+  getNdiStatus: vi.fn(() => Promise.resolve({ active: true, width: 1920, height: 1080, fps: 30 })),
   NDI_CONFIG_EVENT: "ndi-config-changed",
   NDI_OUTPUT_IDS: { audience: "audience" },
+}))
+vi.mock("@/lib/ndi-capture", () => ({
+  NdiCanvasCapturer: class {
+    start() {}
+    stop() {}
+  },
 }))
 
 import { SONG_LOOKS } from "@/components/studio/theme/song-looks"
@@ -112,7 +118,7 @@ describe("output canvases and web fonts", () => {
 
   it("paints the NDI mirror again once the face loads", async () => {
     live.payload = { theme: chalk, verse: TILE_ONE }
-    act(() => root.render(<LiveOutputView />))
+    await act(async () => root.render(<LiveOutputView />))
     expect(drawn.ndi).toBe(1)
     await fontsArrive()
     expect(drawn.ndi).toBe(2)

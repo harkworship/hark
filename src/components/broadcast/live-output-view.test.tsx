@@ -20,6 +20,14 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve()
   }),
 }))
+// Reads the canvas for the feed, over and over. What is drawn on it is tested here.
+vi.mock("@/lib/ndi-capture", () => ({
+  NdiCanvasCapturer: class {
+    running = false
+    start = () => (this.running = true)
+    stop = () => (this.running = false)
+  },
+}))
 
 import { MotionGlobalConfig } from "motion"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
@@ -54,6 +62,18 @@ const push = (payload: Record<string, unknown>) =>
       payload: { theme: BUILTIN_THEMES[0], verse: null, transition: crossfade, ...payload },
     }),
   )
+
+/** Turn the NDI feeds on or off, as the operator does under Screens. */
+const feeds = async (active: boolean) => {
+  vi.mocked(invoke).mockImplementation((command) =>
+    Promise.resolve(
+      command === "get_ndi_status"
+        ? { active, width: 1920, height: 1080, fps: 30, seeThrough: false }
+        : null,
+    ),
+  )
+  await act(async () => handlers.get("ndi-config-changed")!({ payload: null }))
+}
 
 /**
  * Put a frame up with nothing going out, as one on air for a while is. A cut
@@ -555,10 +575,38 @@ describe("a screen window that can't get what it should show", () => {
       })
       root = createRoot(host)
       await act(async () => root.render(view))
+      await feeds(true)
       push({ media: image("first"), backgroundKey: "first" })
       push({ media: image("next"), backgroundKey: "next" })
       expect(troubles("ndi")).toEqual([{ screen, what: "ndi" }])
       expect(troubles()).toEqual([])
     },
   )
+
+  it.each(views)("draws the %s picture for NDI only while a feed is on", async (_, view) => {
+    // The canvas a feed reads is the hidden one.
+    let drawn = 0
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      if (this.getAttribute("aria-hidden")) drawn++
+      return null
+    })
+    const change = () => push({ media: image("next"), backgroundKey: "next" })
+    root = createRoot(host)
+    await act(async () => root.render(view))
+    change()
+    expect(drawn).toBe(0)
+
+    await feeds(true)
+    // At once, not at the next change.
+    expect(drawn).toBe(1)
+    change()
+    expect(drawn).toBeGreaterThan(1)
+
+    await feeds(false)
+    drawn = 0
+    change()
+    expect(drawn).toBe(0)
+  })
 })

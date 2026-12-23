@@ -61,6 +61,7 @@ export function useNdiCapture(
       if (!open || mine !== latest) return
       if (!status?.active) {
         capturer.stop()
+        drawing.feedStopped()
         told = false
         return
       }
