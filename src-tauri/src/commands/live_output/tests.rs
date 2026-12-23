@@ -310,6 +310,13 @@ fn a_show_asked_before_a_hide_does_not_show() {
     assert!(!showed);
 }
 
+/// Each refuses a display the other covers, and it can only see that once the other is up.
+#[test]
+fn a_show_waits_for_a_show_on_the_other_screen() {
+    let _showing = lock_or_recover(&guard(LIVE_LABEL).shows);
+    assert!(guard(STAGE_LABEL).shows.try_lock().is_err());
+}
+
 #[test]
 fn a_hide_during_the_show_wins() {
     let hides = AtomicU64::new(0);

@@ -44,8 +44,10 @@ pub(super) fn confirm_shown(slot: &mut Option<Shown>, sent: &Display, on: Option
 pub(super) struct ShowGuard {
     /// Bumped by every hide.
     pub(super) hides: AtomicU64,
-    /// Shows run one at a time, so an older show can't hide a newer one.
-    pub(super) shows: Mutex<()>,
+    /// Shows run one at a time, over both screens. An older show can't hide a
+    /// newer one, and a show sees where the other screen went before it takes
+    /// a display. Only shows wait on it: a hide never does.
+    pub(super) shows: &'static Mutex<()>,
     /// Where the window was last shown. A control window that reloads
     /// while the screen stays up reads it to know what to watch.
     pub(super) shown_on: Mutex<Option<Shown>>,
@@ -55,11 +57,13 @@ impl ShowGuard {
     pub(super) const fn new() -> Self {
         Self {
             hides: AtomicU64::new(0),
-            shows: Mutex::new(()),
+            shows: &SHOWS,
             shown_on: Mutex::new(None),
         }
     }
 }
+
+static SHOWS: Mutex<()> = Mutex::new(());
 
 static LIVE_GUARD: ShowGuard = ShowGuard::new();
 
