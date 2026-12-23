@@ -142,6 +142,7 @@ beforeEach(() => {
   Object.assign(disk, { hold: null, fail: false })
   askMock.mockReset()
   studioUi.reset()
+  usePresentationStore.setState({ items: [] })
   openDeck()
   host = document.createElement("div")
   document.body.appendChild(host)

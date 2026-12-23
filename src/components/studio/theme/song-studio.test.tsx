@@ -97,7 +97,7 @@ beforeAll(() => {
   })) as unknown as typeof window.matchMedia
 })
 
-let root: Root
+let root: Root | undefined
 let host: HTMLElement
 
 /** Open the designer on the Song tab, the way the Themes button does. */
@@ -105,9 +105,10 @@ function open() {
   bs().setDesignerOpen(true)
   host = document.createElement("div")
   document.body.appendChild(host)
-  root = createRoot(host)
+  const shown = createRoot(host)
+  root = shown
   act(() =>
-    root.render(
+    shown.render(
       <TooltipProvider>
         <ThemeDesigner />
       </TooltipProvider>,
@@ -133,8 +134,12 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  act(() => root.unmount())
-  host.remove()
+  // The looks drawer's own tests never open the designer.
+  if (root) {
+    act(() => root?.unmount())
+    host.remove()
+    root = undefined
+  }
   bs().setDesignerOpen(false)
   vi.useRealTimers()
 })

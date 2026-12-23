@@ -121,8 +121,11 @@ async function fakeDecks(opened: { decks: unknown[]; skipped?: string[]; moved?:
 }
 
 describe("a deck library that failed to load", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules()
+    // The mock outlives the reset, with every write the other tests made.
+    const { invoke } = await import("@tauri-apps/api/core")
+    vi.mocked(invoke).mockReset()
   })
 
   it("is never written by a flush, so the disk keeps its saved copy", async () => {

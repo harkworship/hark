@@ -877,6 +877,8 @@ describe("slide strip with a deck edited in the Studio", () => {
     stopFollow()
     act(() => root.unmount())
     host.remove()
+    // An open Studio takes the arrow keys.
+    usePresentationStore.setState({ isEditorOpen: false })
   })
 
   const tiles = () => [
@@ -1497,8 +1499,6 @@ describe("slide strip media", () => {
     scheduleActions.clearCue()
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, liveSlideIndex: 0 })
-    // The deck tests above leave the Studio open, and it takes the arrow keys.
-    usePresentationStore.setState({ isEditorOpen: false })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 

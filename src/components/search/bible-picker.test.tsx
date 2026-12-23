@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { island } from "@/engine/island"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
+import { forgetChapters } from "@/lib/chapters"
 import { answer, BOOKS, rustBible, verse } from "@/search/fixtures"
 import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
@@ -46,6 +47,7 @@ beforeAll(() => {
 beforeEach(async () => {
   search.reset()
   island.reset()
+  forgetChapters()
   invoke.mockReset()
   invoke.mockImplementation(answer)
   useBibleStore.setState({

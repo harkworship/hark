@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BroadcastTheme } from "@/types/broadcast"
 
 const invokeMock = vi.fn()
@@ -15,13 +15,12 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   }),
 }))
 
-describe("broadcast store preview/program", () => {
-  beforeEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
-    vi.resetModules()
-  })
+beforeEach(() => {
+  invokeMock.mockReset().mockResolvedValue(undefined)
+  vi.resetModules()
+})
 
+describe("broadcast store preview/program", () => {
   it("take() copies preview → program and pushes it to the output window", async () => {
     const { useBroadcastStore } = await import("./broadcast-store")
     const theme = useBroadcastStore.getState().themes[0]
@@ -189,14 +188,6 @@ describe("broadcast store preview/program", () => {
 })
 
 describe("a frame that doesn't reach the room screen", () => {
-  beforeEach(() => {
-    vi.resetModules()
-  })
-  afterEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
-  })
-
   const stores = async () => {
     const { useBroadcastStore } = await import("./broadcast-store")
     const { island } = await import("@/engine/island")
@@ -281,8 +272,6 @@ describe("a frame that doesn't reach the room screen", () => {
 })
 
 describe("loading saved themes", () => {
-  beforeEach(() => vi.resetModules())
-
   /** Load the store over a disk holding `theme` saved in `format`. */
   async function loadSaved(theme: BroadcastTheme, format: number | undefined) {
     const { load } = await import("@tauri-apps/plugin-store")
@@ -308,14 +297,12 @@ describe("loading saved themes", () => {
 })
 
 describe("saving themes in the background", () => {
-  beforeEach(() => vi.resetModules())
-
   it("raises the save-failed notice when the debounced write fails", async () => {
     vi.useFakeTimers()
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { load } = await import("@tauri-apps/plugin-store")
+    const disk = await load("broadcast-themes.json")
     try {
-      const { load } = await import("@tauri-apps/plugin-store")
-      const disk = await load("broadcast-themes.json")
       vi.mocked(disk.save).mockRejectedValue(new Error("disk full"))
       const { island } = await import("@/engine/island")
       island.reset()
@@ -336,6 +323,7 @@ describe("saving themes in the background", () => {
       })
       expect(errors[0].detail).toContain("disk full")
     } finally {
+      vi.mocked(disk.save).mockReset()
       errorSpy.mockRestore()
       vi.useRealTimers()
     }
@@ -343,12 +331,6 @@ describe("saving themes in the background", () => {
 })
 
 describe("saving a copy of a built-in theme", () => {
-  beforeEach(() => {
-    invokeMock.mockReset()
-    invokeMock.mockResolvedValue(undefined)
-    vi.resetModules()
-  })
-
   it("keeps the default and stays off the room when the built-in was not the default", async () => {
     const { useBroadcastStore: store } = await import("./broadcast-store")
     const { BUILTIN_THEMES } = await import("@/lib/builtin-themes")

@@ -114,6 +114,8 @@ beforeEach(() => {
   disk.failFile = null
   disk.hold = null
   askMock.mockReset()
+  // A row whose deck is gone holds the library's write back, so none may stay.
+  useScheduleStore.setState({ items: [] })
   usePresentationStore.getState().openNew()
 })
 
@@ -186,9 +188,9 @@ describe("saveOnClose", () => {
   it("names the schedule when only the schedule write fails", async () => {
     disk.failFile = "schedule.json"
     askMock.mockResolvedValue(false)
-    const row = usePresentationStore.getState()
-    row.saveEditor()
-    useScheduleStore.getState().addPresentation(row.items[0])
+    const ps = usePresentationStore.getState
+    ps().saveEditor()
+    useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === ps().draft!.id)!)
     expect((await closeWindow()).destroyed).toBe(false)
     const [message, opts] = askMock.mock.calls.at(-1)!
     expect(message).toContain("the schedule")
@@ -354,9 +356,6 @@ describe("saveOnClose", () => {
     const ps = usePresentationStore.getState
     ps().saveEditor()
     const id = ps().draft!.id
-    // Rows left by earlier tests copy decks that are gone, which would make
-    // any library write wait. Leave only this deck's row.
-    useScheduleStore.setState({ items: [] })
     useScheduleStore.getState().addPresentation(ps().items.find((p) => p.id === id)!)
     expect(await flushPresentations()).toBe(true)
     expect(await saveLatest()).toBe(true)

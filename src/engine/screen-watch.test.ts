@@ -96,12 +96,7 @@ beforeEach(() => {
   success.mockClear()
   error.mockClear()
   monitors.list = [LAPTOP, PROJECTOR]
-  useOutputStore.setState({
-    monitorIndex: 1,
-    outputOpen: false,
-    stageMonitorIndex: 0,
-    stageOpen: false,
-  })
+  useOutputStore.setState({ ...useOutputStore.getInitialState(), monitorIndex: 1 }, true)
   useBroadcastStore.setState({
     program: { reference: "Psalm 23:1", segments: [] },
     programMedia: null,

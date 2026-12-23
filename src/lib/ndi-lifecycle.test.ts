@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest"
-import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { applyNdiOutput } from "./ndi-lifecycle"
 
 const invoke = vi.fn()
@@ -19,9 +19,18 @@ vi.mock("@/engine/notify", () => ({
   notify: { info: (...args: unknown[]) => info(...args) as unknown, warn: () => {} },
 }))
 
+beforeEach(() => {
+  invoke.mockReset().mockResolvedValue(undefined)
+  saved.mockReset()
+  info.mockReset()
+  useNdiFeeds.setState(useNdiFeeds.getInitialState(), true)
+  useNdiStore.setState(useNdiStore.getInitialState(), true)
+  // Hark says a feed is see-through once a run, so only the test about that starts one.
+  useNdiStore.getState().setOutput("audience", { alphaMode: "noneOpaque" })
+})
+
 describe("applyNdiOutput", () => {
   it("says once that the audience feed is see-through", async () => {
-    invoke.mockImplementation(() => Promise.resolve())
     const start = async (alphaMode: "noneOpaque" | "straightAlpha") => {
       useNdiStore.getState().setOutput("audience", { enabled: true, alphaMode })
       await applyNdiOutput("audience")
@@ -33,13 +42,10 @@ describe("applyNdiOutput", () => {
     expect(info).toHaveBeenCalledTimes(1)
     expect(info.mock.calls[0][0]).toBe("The NDI feed is see-through")
     expect(saved).toHaveBeenCalledTimes(1)
-    useNdiStore.getState().setOutput("audience", { enabled: false })
-    invoke.mockReset()
   })
 
   it("keeps the feed on when an earlier start fails after a later On started it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
     let failFirst: (error: string) => void = () => {}
     let starts = 0
     invoke.mockImplementation((cmd: string) => {
@@ -76,7 +82,6 @@ describe("applyNdiOutput", () => {
 
   it("says the feed is on when an Off fails after an earlier On started it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
     let finishStart: () => void = () => {}
     let native = false
     invoke.mockImplementation((cmd: string) => {
@@ -114,7 +119,6 @@ describe("applyNdiOutput", () => {
 
   it("asks the backend after a failed start, and says a feed it left running is on", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "start_ndi") return Promise.reject("lock poisoned")
       if (cmd === "get_ndi_status") return Promise.resolve({ active: true })
@@ -135,7 +139,6 @@ describe("applyNdiOutput", () => {
 
   it("falls back to the last confirmed state when the status cannot be read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    useNdiFeeds.setState({ audience: NDI_FEED_OFF })
     let finishStart: () => void = () => {}
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "start_ndi") return new Promise<void>((resolve) => (finishStart = resolve))
