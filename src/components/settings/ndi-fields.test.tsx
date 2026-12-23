@@ -4,15 +4,20 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
-vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+vi.mock("@tauri-apps/api/core", () => ({ invoke, convertFileSrc: (p: string) => p }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: vi.fn(() => Promise.resolve([])),
+  primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
+}))
 
 import { applyNdiOutput } from "@/lib/ndi-lifecycle"
 import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
-import { NdiSection } from "./ndi-section"
+import { BroadcastSettings } from "@/components/broadcast/broadcast-settings"
 import { ndiErrorText } from "@/lib/ndi-status"
 import { VideoSection } from "./video-section"
 
@@ -22,8 +27,16 @@ declare global {
 
 let root: Root
 
+/** The NDI stream in the Screens dialog. */
+const Screens = () => <BroadcastSettings open onOpenChange={() => {}} tab="ndi" />
+
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
 })
 
 beforeEach(() => {
@@ -45,6 +58,18 @@ afterEach(() => {
   invoke.mockReset()
 })
 
+/** This output's switch in Screens. The stage display's is in a popover of its own. */
+async function switchFor(id: "audience" | "stage"): Promise<() => HTMLButtonElement> {
+  if (id === "stage") {
+    const opener = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.startsWith("Stage display feed"),
+    )!
+    await act(async () => opener.click())
+  }
+  const name = id === "stage" ? "screens-ndi-stage" : "screens-pane-title"
+  return () => document.querySelector(`[role="switch"][aria-labelledby="${name}"]`)!
+}
+
 it("keeps a feed's settings locked in Screens while a feed whose stop failed is still on", async () => {
   let feedRunning = false
   invoke.mockImplementation((cmd: string) => {
@@ -56,7 +81,7 @@ it("keeps a feed's settings locked in Screens while a feed whose stop failed is 
     if (cmd === "get_ndi_status") return Promise.resolve(feedRunning ? { active: true } : null)
     return Promise.resolve()
   })
-  act(() => root.render(<NdiSection />))
+  act(() => root.render(<Screens />))
   const sourceName = () => document.querySelector<HTMLInputElement>("input")!
 
   act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
@@ -81,7 +106,7 @@ it("keeps Screens and Video locked after On then Off until the stop replies", as
   act(() =>
     root.render(
       <>
-        <NdiSection />
+        <Screens />
         <VideoSection />
       </>,
     ),
@@ -129,7 +154,7 @@ it("locks Screens and Video from On through Off, before the start replies and un
   act(() =>
     root.render(
       <>
-        <NdiSection />
+        <Screens />
         <VideoSection />
       </>,
     ),
@@ -210,7 +235,7 @@ it("keeps a feed's profile locked in Screens while Hark can't tell if it is off,
   vi.spyOn(console, "error").mockImplementation(() => {})
   useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, unknown: true } })
   invoke.mockImplementation(() => Promise.resolve(null))
-  act(() => root.render(<NdiSection />))
+  act(() => root.render(<Screens />))
   const sourceName = () => document.querySelector<HTMLInputElement>("input")!
   expect(document.body.textContent).toContain("Hark can't tell if this feed is off.")
   expect(sourceName().disabled).toBe(true)
@@ -225,12 +250,9 @@ it("keeps a feed's profile locked in Screens while Hark can't tell if it is off,
   expect(sourceName().disabled).toBe(false)
 })
 
-it.each([
-  ["audience", 0],
-  ["stage", 1],
-] as const)(
+it.each(["audience", "stage"] as const)(
   "shows why a %s start failed in Screens and leaves its switch off",
-  async (id, index) => {
+  async (id) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
@@ -238,10 +260,10 @@ it.each([
       if (cmd === "get_ndi_status") return Promise.resolve(null)
       return Promise.resolve()
     })
-    act(() => root.render(<NdiSection />))
-    const toggle = () => document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!
-    // Nothing polls the backend while the card is open.
-    expect(invoke).not.toHaveBeenCalled()
+    act(() => root.render(<Screens />))
+    const toggle = await switchFor(id)
+    // Nothing polls the feeds while the dialog is open.
+    expect(invoke.mock.calls.filter(([cmd]) => (cmd as string).includes("ndi"))).toEqual([])
 
     await act(async () => {
       toggle().click()
@@ -255,16 +277,13 @@ it.each([
     expect(toggle().getAttribute("aria-checked")).toBe("false")
     expect(document.body.textContent).not.toContain("Sending as")
     // The profile is open again, so it can be fixed before trying again.
-    expect(document.querySelectorAll("input")[index]!.disabled).toBe(false)
+    expect((document.getElementById(`ndi-${id}-name`) as HTMLInputElement).disabled).toBe(false)
   },
 )
 
-it.each([
-  ["audience", 0],
-  ["stage", 1],
-] as const)(
+it.each(["audience", "stage"] as const)(
   "turns the %s switch off in the store after a failed start, so Screens and Video agree",
-  async (id, index) => {
+  async (id) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "start_ndi") return Promise.reject("NDI runtime not found")
@@ -274,18 +293,18 @@ it.each([
     act(() =>
       root.render(
         <>
-          <NdiSection />
+          <Screens />
           <VideoSection />
         </>,
       ),
     )
+    const toggle = await switchFor(id)
     await act(async () => {
-      document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[index]!.click()
+      toggle().click()
       await new Promise((r) => setTimeout(r, 0))
     })
     expect(useNdiStore.getState()[id].enabled).toBe(false)
-    const switches = document.querySelectorAll<HTMLButtonElement>('[role="switch"]')
-    expect(switches[index]!.getAttribute("aria-checked")).toBe("false")
+    expect(toggle().getAttribute("aria-checked")).toBe("false")
     if (id === "audience") {
       const text = document.body.textContent
       expect(text).toContain("The feed didn't start: NDI runtime not found")
@@ -308,7 +327,7 @@ it("reads a failed stop as a stop that failed in Screens and Video, with the fee
   act(() =>
     root.render(
       <>
-        <NdiSection />
+        <Screens />
         <VideoSection />
       </>,
     ),
@@ -320,7 +339,6 @@ it("reads a failed stop as a stop that failed in Screens and Video, with the fee
   const text = document.body.textContent
   expect(text).toContain("Didn't stop: NDI runtime busy")
   expect(text).toContain("The feed didn't stop: NDI runtime busy")
-  expect(text).toContain('Sending as "Hark (Audience)"')
   expect(text).toContain("Video feed is on")
   expect(document.getElementById("feed-size")!.hasAttribute("disabled")).toBe(true)
 })

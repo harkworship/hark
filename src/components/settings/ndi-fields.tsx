@@ -2,48 +2,36 @@ import type { ReactNode } from "react"
 import { TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Switch } from "@/components/ui/switch"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { cn } from "@/lib/utils"
 import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { ndiErrorText } from "@/lib/ndi-status"
 import { NDI_BACKGROUNDS, ndiRates, NDI_SIZES } from "./ndi-options"
-import { Card, CardHead, Choice, Field } from "./parts"
+import { Choice, Field } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
 const RATES = ndiRates("fps")
 
 /** The one-line state of an output, with its error and the unknown-feed buttons. */
-export function NdiStatus({
-  id,
-  className,
-  compact = false,
-}: {
-  id: NdiOutputId
-  className?: string
-  compact?: boolean
-}) {
+export function NdiStatus({ id }: { id: NdiOutputId }) {
   return (
-    <div className={cn("flex flex-col gap-4 short:gap-3", className)}>
-      <NdiStatusLine id={id} compact={compact} />
+    <div className="flex flex-col gap-1.5">
+      <NdiStatusLine id={id} />
       <NdiTrouble id={id} />
     </div>
   )
 }
 
 /** The one-line state of an output: off, starting, sending and so on. */
-export function NdiStatusLine({ id, compact = false }: { id: NdiOutputId; compact?: boolean }) {
+function NdiStatusLine({ id }: { id: NdiOutputId }) {
   const { cfg, feed } = useNdiOutput(id)
   const { on, unknown, error, busy } = feed
   const stopping = !cfg.enabled && busy
   return (
     <p
       role="status"
-      className={cn(
-        "flex min-w-0 items-center gap-2 font-semibold text-text",
-        compact ? "text-compact" : "text-sm",
-      )}
+      className="flex min-w-0 items-center gap-2 text-compact font-semibold text-text"
     >
       <span
         aria-hidden
@@ -151,31 +139,6 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
   )
 }
 
-function OutputCard({ id, title, detail }: { id: NdiOutputId; title: string; detail: string }) {
-  const { cfg, toggle } = useNdiOutput(id)
-  return (
-    <Card aria-labelledby={`ndi-${id}-title`}>
-      <CardHead
-        id={`ndi-${id}-title`}
-        title={title}
-        detail={detail}
-        aside={
-          <Switch
-            aria-label={`Send ${title} as an NDI source`}
-            checked={cfg.enabled}
-            onCheckedChange={toggle}
-          />
-        }
-      />
-      <NdiStatus id={id} />
-      <div className="grid grid-cols-2 gap-4 short:gap-x-3 short:gap-y-2.5">
-        <NdiNameField id={id} />
-        <NdiPictureFields id={id} />
-      </div>
-    </Card>
-  )
-}
-
 /**
  * Hark couldn't read whether this feed runs, so it may still be on. Read it
  * again, or stop it without starting a new feed first.
@@ -205,30 +168,6 @@ function UnknownFeed({ id }: { id: NdiOutputId }) {
       >
         Stop
       </Button>
-    </div>
-  )
-}
-
-export function NdiSection() {
-  return (
-    <div className="[container-type:inline-size] flex flex-col gap-4 [container-name:ndi] short:gap-3">
-      <p className="text-sm text-text-2">
-        Send Hark's screens onto the network as NDI sources for OBS, vMix and other video software.
-      </p>
-      {/* Side by side when there is room, so both fit without a scrollbar. */}
-      <div className="grid gap-4 short:gap-3 [@container_ndi_(min-width:640px)]:grid-cols-2">
-        <OutputCard
-          id="audience"
-          title="Audience"
-          detail="The verse and lyrics graphics. Choose See-through to key them over camera video."
-        />
-        <OutputCard
-          id="stage"
-          title="Stage display"
-          detail="The confidence monitor: current, next, the clock and messages."
-        />
-      </div>
-      <p className="text-compact text-text-2">Slides, motion backgrounds and video are not sent.</p>
     </div>
   )
 }

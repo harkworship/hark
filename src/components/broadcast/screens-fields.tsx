@@ -20,7 +20,7 @@ import {
   NdiPictureFields,
   NdiStatus,
   NdiTrouble,
-} from "@/components/settings/ndi-section"
+} from "@/components/settings/ndi-fields"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { NdiCredit } from "@/components/broadcast/ndi-credit"
 import type { Displays } from "./use-displays"
@@ -237,7 +237,7 @@ export function NdiFields() {
             </span>
             <StageFeedSwitch />
           </div>
-          <NdiStatus id="stage" compact className="gap-1.5" />
+          <NdiStatus id="stage" />
           <div className="grid grid-cols-2 gap-3">
             <NdiNameField id="stage" />
             <NdiPictureFields id="stage" />
