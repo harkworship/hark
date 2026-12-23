@@ -1,8 +1,16 @@
+use super::openlyrics::*;
 use super::*;
-use std::io::Write;
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// The metadata and songs of a Hark hymnal, without the reasons for skipped songs.
+fn parse_hark_json(text: &str) -> Result<(HymnalMeta, Vec<NewSong>), String> {
+    let (meta, songs, _errors) = parse_hark_json_full(text)?;
+    Ok((meta, songs))
+}
 
 #[test]
 fn a_panic_gives_the_operator_the_callers_line() {
