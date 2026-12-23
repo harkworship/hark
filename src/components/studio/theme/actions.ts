@@ -17,6 +17,7 @@ export {
   setLayout,
   themeColours,
   setPhoto,
+  removePicture,
   setFilter,
   setFocus,
   darkenPhoto,

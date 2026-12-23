@@ -1663,6 +1663,23 @@ describe("Theme Studio", () => {
       expect(all("application", "Move the photo")).toHaveLength(0)
     })
 
+    it("takes the video off with Del, as its hint and menu say", () => {
+      useVideo()
+      pointer(slide(), "pointerdown")
+      expect(hints()).toContain("DelRemove video")
+      key(slide(), "Delete")
+      expect(d().background.type).toBe("solid")
+      expect(d().background.video ?? null).toBeNull()
+      expect(document.querySelector("[data-theme-video]")).toBeNull()
+
+      click(get("button", "Undo"))
+      expect(d().background.video?.path).toBe("/clip.mp4")
+      pointer(slide(), "pointerdown")
+      key(get("button", "More options"), "Enter")
+      click(get("menuitem", /^Remove video/))
+      expect(d().background.type).toBe("solid")
+    })
+
     it("follows the pointer on a 4:3 screen, where a wide photo moves sideways", () => {
       useVideo(1920, 1080)
       act(() => themeUi.set({ previewShape: { width: 1440, height: 1080 }, zoom: 0.5 }))

@@ -46,6 +46,7 @@ function useHints(): Hint[] {
   const song = useThemeUi((s) => s.mode === "song")
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
   if (menuOpen) return [["Esc", "Close"]]
+  const video = useBroadcastStore((s) => s.draftTheme?.background.type === "video")
   if (movePhoto)
     return [
       ["Drag", "Move the photo inside"],
@@ -79,7 +80,7 @@ function useHints(): Hint[] {
   if (sel === "background" && picture)
     return [
       ["Double-click", "Move the photo inside"],
-      ["Del", "Remove photo"],
+      ["Del", video ? "Remove video" : "Remove photo"],
       ["Esc", "Clear the pick"],
     ]
   if (sel === "background" || sel === "shade")

@@ -115,6 +115,13 @@ export function setPhoto(url: string) {
   }))
 }
 
+/** Take the photo or video off, with everything done to it. The colour behind it stays. */
+export function removePicture(): void {
+  const type = draft()?.background.type
+  if (type !== "image" && type !== "video") return
+  setBackground({ type: "solid", [type]: null, adjust: null, filter: null, focus: null })
+}
+
 /** Put a filter preset on the photo or video. "none" takes it off. */
 export function setFilter(filter: ThemeBackgroundFilter | null, record = true): void {
   setBackground({ filter: filter && filter.type !== "none" ? filter : null }, record)
