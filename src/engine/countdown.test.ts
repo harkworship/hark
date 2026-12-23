@@ -49,8 +49,8 @@ describe("countdown watch", () => {
     expect(isHeld(useBroadcastStore.getState())).toBe(false)
   })
 
-  it("leaves hold and message countdowns on screen", () => {
-    useBroadcastStore.setState({ programCountdown: countdown("hold", 1000) })
+  it.each(["hold", "message"] as const)("leaves a %s countdown on screen", (onZero) => {
+    useBroadcastStore.setState({ programCountdown: countdown(onZero, 1000) })
     vi.advanceTimersByTime(2000)
     expect(useBroadcastStore.getState().programCountdown).not.toBeNull()
   })

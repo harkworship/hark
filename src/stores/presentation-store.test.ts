@@ -91,6 +91,7 @@ async function fakeDecks(opened: { decks: unknown[]; skipped?: string[]; moved?:
   const { invoke } = await import("@tauri-apps/api/core")
   const writes: WriteCall[] = []
   let failIds: string[] = []
+  let indexError: string | null = null
   vi.mocked(invoke).mockImplementation((async (cmd: string, args?: unknown) => {
     if (cmd === "decks_open") {
       return {
@@ -106,12 +107,17 @@ async function fakeDecks(opened: { decks: unknown[]; skipped?: string[]; moved?:
         failed: [...call.saves.map((x) => x.id), ...call.deletes]
           .filter((id) => failIds.includes(id))
           .map((id) => ({ id, error: "disk full" })),
-        indexError: null,
+        indexError,
       }
     }
     return undefined
   }) as never)
-  return { writes, failWith: (ids: string[]) => (failIds = ids) }
+  return {
+    writes,
+    failWith: (ids: string[]) => (failIds = ids),
+    /** Decks save, but the list that names and orders them doesn't. */
+    failIndexWith: (error: string | null) => (indexError = error),
+  }
 }
 
 describe("a deck library that failed to load", () => {
@@ -234,6 +240,34 @@ describe("saving the deck library", () => {
     expect(await flushPresentations()).toBe(true)
     const last = disk.writes[disk.writes.length - 1]
     expect(last.saves.map((x) => x.id)).toEqual(["a"])
+  })
+
+  it("says so when the list of decks can't be written, and writes it again on the next save", async () => {
+    const disk = await fakeDecks({ decks: [deckOf("a"), deckOf("b"), deckOf("c")] })
+    const { hydratePresentations, flushPresentations, usePresentationStore } =
+      await import("./presentation-store")
+    await hydratePresentations()
+    const { island } = await import("@/engine/island")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    disk.failIndexWith("disk full")
+    usePresentationStore.setState((st) => ({
+      items: st.items
+        .filter((p) => p.id !== "b")
+        .map((p) => (p.id === "a" ? { ...p, title: "Edited" } : p))
+        .reverse(),
+    }))
+    expect(await flushPresentations()).toBe(false)
+    expect(island.get().errors).toMatchObject([
+      { title: "Could not save the presentations", detail: expect.stringContaining("disk full") },
+    ])
+
+    disk.failIndexWith(null)
+    expect(await flushPresentations()).toBe(true)
+    // The decks themselves were written, so only the list goes again.
+    const order = usePresentationStore.getState().items.map((p) => p.id)
+    expect(disk.writes).toHaveLength(2)
+    expect(disk.writes[1]).toEqual({ saves: [], deletes: [], order })
   })
 
   it("never writes or deletes a deck that did not load, and reports it", async () => {
