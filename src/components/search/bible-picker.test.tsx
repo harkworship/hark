@@ -1324,10 +1324,9 @@ describe("opening the picker from the Search piece's More menu", () => {
       (el) => el.textContent === "Choose a Bible verse",
     )!
     await act(async () => item.click())
-    await settle()
   }
 
-  it("puts the cursor in the Reference field every time, so typing is never lost", async () => {
+  beforeEach(() => {
     act(() =>
       root.render(
         <>
@@ -1336,8 +1335,28 @@ describe("opening the picker from the Search piece's More menu", () => {
         </>,
       ),
     )
+  })
+
+  it("leaves the first letters alone when the menu finishes closing", async () => {
+    // The menu's last step runs on a timer, held here until something is typed.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      await chooseFromMore()
+      await type("Jo")
+      field().setSelectionRange(2, 2)
+      await act(async () => void vi.runAllTimers())
+      expect(document.activeElement).toBe(field())
+      // Selected letters would be replaced by the next one typed.
+      expect([field().selectionStart, field().selectionEnd]).toEqual([2, 2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("puts the cursor in the Reference field every time, so typing is never lost", async () => {
     for (const time of ["first", "second", "third"]) {
       await chooseFromMore()
+      await settle()
       expect(field(), time).toBeTruthy()
       expect(document.activeElement, time).toBe(field())
       await act(async () => search.close())
