@@ -190,6 +190,22 @@ describe("turning hymnals off and on", () => {
     expect(island.get().notice).toMatchObject({ title: "Every hymnal is off" })
   })
 
+  it("says in plain words that a hymnal couldn't be deleted, with the reason under it", async () => {
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "delete_hymnal"
+        ? Promise.reject("database is locked")
+        : Promise.resolve(cmd === "list_hymnals" ? HYMNALS : cmd.endsWith("_songs") ? [] : null),
+    )
+    const bin = row("My Songs").querySelector<HTMLButtonElement>('[title="Delete hymnal"]')!
+    await act(async () => bin.click())
+    const remove = [...document.querySelectorAll("button")].find((b) => b.textContent === "Remove")!
+    await act(async () => remove.click())
+    await settle()
+    expect(island.get().errors).toMatchObject([
+      { title: `Couldn't delete "My Songs"`, detail: "database is locked" },
+    ])
+  })
+
   it("when Rust can't take the change, puts the switch back and says so", async () => {
     invoke.mockImplementation((cmd: string) =>
       cmd === "set_hymnals_off"
