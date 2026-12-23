@@ -1139,6 +1139,33 @@ describe("Theme Studio", () => {
       expect(bs().draftTheme?.name).toBe(BUILTIN_THEMES[1].name)
     })
 
+    it("a save that fails doesn't mark the other theme Not saved", async () => {
+      act(() => island.reset())
+      const settle = saveOut()
+      await written()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await settle(true)
+      await written()
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+      // The changes went when the other theme was opened, so the notice doesn't promise them.
+      const said = island.get().errors.at(-1)
+      expect(said?.title).toBe("Theme not saved")
+      expect(said?.detail).not.toContain("still here")
+      act(() => island.reset())
+    })
+
+    it("a theme opened after a failed save starts out clean", async () => {
+      const settle = saveOut()
+      await written()
+      await settle(true)
+      await written()
+      expect(get("status", /Not saved/)).toBeTruthy()
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      click(get("button", "Smaller"))
+      expect(get("status", /Unsaved changes/)).toBeTruthy()
+    })
+
     it("a save that fails puts back only its own theme", async () => {
       const mine: BroadcastTheme = { ...BUILTIN_THEMES[2], id: "mine", builtin: false }
       act(() => bs().saveTheme(mine))
@@ -1150,6 +1177,75 @@ describe("Theme Studio", () => {
       // The copy of the built-in is gone, and the delete made while the write was out stays.
       expect(bs().themes).toEqual(BUILTIN_THEMES)
     })
+  })
+
+  it("keeps an edit made while the save was out as unsaved, and the next save writes it", async () => {
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let land: () => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((r) => (land = r)))
+    click(saveButton())
+    await written()
+    click(get("button", "Smaller"))
+    const size = d().reference.fontSize
+    await act(async () => land())
+    await written()
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    expect(get("status", /All changes saved/)).toBeTruthy()
+  })
+
+  it("counts an undo after a save as a change, and saves that too", async () => {
+    const size = d().reference.fontSize
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    click(saveButton())
+    await written()
+    click(get("button", "Undo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+    click(saveButton())
+    await written()
+    expect(
+      bs()
+        .themes.filter((t) => !t.builtin)
+        .map((t) => t.reference.fontSize),
+    ).toEqual([size])
+    // Redo takes the saved look away again.
+    click(get("button", "Redo"))
+    expect(get("status", /Unsaved changes/)).toBeTruthy()
+  })
+
+  it("stays closed, with the themes as they were, when a save out at Don't save fails", async () => {
+    act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+    click(get("button", "Text"))
+    click(get("button", "Smaller"))
+    let refuse: (e: Error) => void = () => {}
+    disk.save.mockImplementationOnce(() => new Promise<void>((_, no) => (refuse = no)))
+    click(saveButton())
+    await written()
+    click(get("button", "Back"))
+    click(get("button", "Don't save"))
+    vi.mocked(invoke).mockClear()
+    await act(async () => refuse(new Error("No space left on device")))
+    await written()
+    // The room had the look that was never saved. It goes back with the default.
+    const sent = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "set_live_output")
+    expect(
+      sent.map(([, a]) => (a as { payload: { theme: BroadcastTheme } }).payload.theme.id),
+    ).toEqual([BUILTIN_THEMES[0].id])
+    expect(bs().isDesignerOpen).toBe(false)
+    expect(bs().themes).toEqual(BUILTIN_THEMES)
+    expect(bs().scriptureThemeId).toBe(BUILTIN_THEMES[0].id)
+    act(() => bs().setDesignerOpen(true))
+    expect(d()).toEqual({ ...BUILTIN_THEMES[0], updatedAt: d().updatedAt })
+    expect(get("status", /All changes saved/)).toBeTruthy()
+    act(() => island.reset())
   })
 
   it("leaves on Save and leave once the save already out lands, with no second write", async () => {

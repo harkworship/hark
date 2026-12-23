@@ -606,6 +606,27 @@ describe("Song theme studio", () => {
       expect(studio().textContent).toContain("Song theme · Used for all hymns")
     })
 
+    it("puts the hymn theme back when the disk refuses the save, then saves on a second press", async () => {
+      click(get("button", "Layouts"))
+      click(get("button", "Left aligned"))
+      disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+      click(saveButton())
+      await settle()
+      expect(bs().themes).toEqual(BUILTIN_THEMES)
+      expect(bs().songThemeId).toBe(BUILTIN_THEMES[1].id)
+      expect(studio().textContent).toContain("Not saved")
+      expect(d().song?.layout).toBe("left-aligned")
+      click(saveButton())
+      await settle()
+      expect(
+        bs()
+          .themes.filter((t) => !t.builtin)
+          .map((t) => t.id),
+      ).toEqual([bs().songThemeId])
+      expect(studio().textContent).toContain("All changes saved")
+      act(() => island.reset())
+    })
+
     it("never saves a look on trial", () => {
       click(lookTile("Bold"))
       key(stageCanvas(), "s", { ctrlKey: true })

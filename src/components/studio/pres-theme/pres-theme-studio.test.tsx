@@ -659,6 +659,21 @@ describe("Presentation theme Studio", () => {
       expect(isDirty()).toBe(false)
     })
 
+    it("a save that fails doesn't mark a theme opened meanwhile Not saved", async () => {
+      let release!: () => void
+      disk.hold = new Promise<void>((r) => (release = r))
+      disk.fail = true
+      addTextBox()
+      click(doneButton())
+      await written()
+      act(() => openTheme(ps().themes.find((t) => t.builtin && t.id !== open())!.id))
+      release()
+      await written()
+      expect(isDirty()).toBe(false)
+      addTextBox()
+      expect(bar().textContent).toContain("Unsaved changes")
+    })
+
     it("Delete removes the selected element and undo brings it back", () => {
       addTextBox()
       act(() => ps().setSelection([texts()[0].id]))
