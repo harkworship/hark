@@ -1,4 +1,5 @@
-//! Where to cut a batch of speech: at a quiet moment, not in the middle of a word.
+//! What the loudness of held speech tells: where a batch can be cut, how much of it is a voice,
+//! and whether the room is still quiet since the last batch.
 
 use std::collections::VecDeque;
 
@@ -67,4 +68,34 @@ pub(super) fn voiced<'a>(frames: impl Iterator<Item = &'a AudioFrame>, floor: f3
             level >= floor || level >= LOUD
         })
         .count()
+}
+
+/// How many voiced frames end a lull: 100 ms, shorter than a "no" and longer than a click.
+const STIR_FRAMES: usize = 5;
+
+/// The room since a batch that had no words in it. That batch says nothing of the speech after
+/// it, up to 5 s that has yet to go to REST, and what is said there may take back a verse that
+/// is held. So until its words are in, how loud it is has to do.
+pub(super) struct Lull {
+    floor: f32,
+    stirred: usize,
+}
+
+impl Lull {
+    /// `frames` are the wordless batch, its first `count`, and whatever waits behind it.
+    pub(super) fn after(frames: &VecDeque<AudioFrame>, count: usize) -> Self {
+        let mut lull = Self { floor: speech_floor(frames), stirred: 0 };
+        lull.hear(frames.iter().skip(count));
+        lull
+    }
+
+    /// Takes in the frames that came next. Tells whether someone may have started to speak.
+    pub(super) fn hear<'a>(&mut self, frames: impl Iterator<Item = &'a AudioFrame>) -> bool {
+        self.stirred += voiced(frames, self.floor);
+        self.over()
+    }
+
+    pub(super) fn over(&self) -> bool {
+        self.stirred >= STIR_FRAMES
+    }
 }

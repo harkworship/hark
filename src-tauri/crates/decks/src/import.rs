@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zip::result::ZipError;
 use zip::ZipArchive;
 
 use crate::container::{
@@ -79,15 +80,23 @@ fn damaged(e: impl std::fmt::Display) -> DeckError {
     DeckError::BadFile(e.to_string())
 }
 
+/// The file can't be what it should be, unless it was the drive that failed.
+fn not_a_deck(e: ZipError) -> DeckError {
+    match e {
+        ZipError::Io(e) if e.raw_os_error().is_some() => DeckError::read(e),
+        _ => DeckError::NotADeck,
+    }
+}
+
 fn read_small<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str, max: u64) -> Result<Vec<u8>> {
-    let entry = archive.by_name(name).map_err(|_| DeckError::NotADeck)?;
+    let entry = archive.by_name(name).map_err(not_a_deck)?;
     let declared = entry.size();
     if declared > max {
         return Err(damaged(format!("{name} is too large")));
     }
     // The header's size is a claim. Read one byte past it to catch a lie.
     let mut buf = Vec::new();
-    entry.take(declared + 1).read_to_end(&mut buf).map_err(damaged)?;
+    entry.take(declared + 1).read_to_end(&mut buf).map_err(DeckError::read)?;
     if buf.len() as u64 > declared {
         return Err(damaged(format!("{name} is bigger than it says")));
     }
@@ -161,16 +170,16 @@ fn looks_like_json(head: &[u8]) -> bool {
     head.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
 }
 
-fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported> {
+pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported> {
     let mut head = Vec::with_capacity(64);
-    reader.by_ref().take(64).read_to_end(&mut head).map_err(damaged)?;
-    reader.seek(SeekFrom::Start(0)).map_err(damaged)?;
+    reader.by_ref().take(64).read_to_end(&mut head).map_err(DeckError::read)?;
+    reader.seek(SeekFrom::Start(0)).map_err(DeckError::read)?;
     if looks_like_json(&head) {
         let mut text = String::new();
         reader
             .take(MAX_JSON_BYTES + 1)
             .read_to_string(&mut text)
-            .map_err(|_| DeckError::NotADeck)?;
+            .map_err(|e| not_a_deck(e.into()))?;
         if text.len() as u64 > MAX_JSON_BYTES {
             return Err(damaged("it is larger than Hark will open"));
         }
@@ -182,7 +191,7 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
         });
     }
 
-    let mut archive = ZipArchive::new(reader).map_err(|_| DeckError::NotADeck)?;
+    let mut archive = ZipArchive::new(reader).map_err(not_a_deck)?;
     if archive.len() > MAX_ENTRIES {
         return Err(damaged("it holds too many files"));
     }
@@ -205,7 +214,10 @@ fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Result<Imported>
     let mut media_names: HashMap<String, String> = HashMap::new();
     let mut font_names: HashMap<String, String> = HashMap::new();
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(damaged)?;
+        let mut entry = archive.by_index(i).map_err(|e| match e {
+            ZipError::Io(e) => DeckError::read(e),
+            e => damaged(e),
+        })?;
         if entry.is_dir() {
             continue;
         }

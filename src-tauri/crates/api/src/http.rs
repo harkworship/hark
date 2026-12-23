@@ -110,15 +110,15 @@ where
 {
     let bind_addr: SocketAddr = format!("{}:{}", config.host, config.port)
         .parse()
-        .map_err(|e| CommandError::Server(format!("Invalid bind address: {e}")))?;
+        .map_err(|e| CommandError::no_server(format_args!("HTTP has no address to listen on: {e}")))?;
 
     let hub = Hub::new(config.key, sink, status, notify, config.search);
 
     let app = router(hub.clone());
 
-    let listener = tokio::net::TcpListener::bind(bind_addr).await.map_err(|e| {
-        CommandError::Server(format!("Failed to bind HTTP on {bind_addr}: {e}"))
-    })?;
+    let listener = tokio::net::TcpListener::bind(bind_addr)
+        .await
+        .map_err(|e| CommandError::no_server(format_args!("HTTP can't listen on {bind_addr}: {e}")))?;
 
     let bound_port = listener.local_addr().map_or(config.port, |a| a.port());
 

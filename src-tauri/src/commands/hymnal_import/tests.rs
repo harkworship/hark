@@ -152,6 +152,23 @@ fn openlyrics_malformed_xml_is_err() {
     assert!(parse_openlyrics("<notasong/>").is_err());
 }
 
+/// A song whose one line sits inside `depth` tags of its own.
+fn nested_song(depth: usize) -> String {
+    format!(
+        "<song><properties><titles><title>Deep</title></titles></properties>\
+         <lyrics><verse name=\"v1\"><lines>{}hi{}</lines></verse></lyrics></song>",
+        "<tag>".repeat(depth),
+        "</tag>".repeat(depth),
+    )
+}
+
+#[test]
+fn openlyrics_with_tags_nested_without_end_is_refused_in_plain_words() {
+    assert_eq!(parse_openlyrics(&nested_song(20)).unwrap().sections[0].text, "hi");
+    let err = parse_openlyrics(&nested_song(200)).unwrap_err();
+    assert_eq!(err, "not a song Hark can read, its tags are nested too deep");
+}
+
 // ── Archive walker (zip and dir) ─────────────────────────────────
 
 /// A minimal valid `OpenLyrics` song with the given title and entry.

@@ -230,6 +230,28 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn a_save_that_waited_its_turn_writes_the_newest_values() {
+        let dir = folder("turn");
+        let file = dir.join("schedule.json");
+        let (app, main) = hark();
+        let id = open(&main, &file);
+        set(&main, &id, &json!(["old"]));
+        let files = app.state::<Files>();
+        let turn = lock(&files.writing);
+        let late = std::thread::spawn({
+            let (app, name) = (app.handle().clone(), file.to_str().unwrap().to_owned());
+            move || save(&app, &name)
+        });
+        // Only gives the late save time to reach the lock. Too short can hide a fault, never
+        // fail good code.
+        std::thread::sleep(Duration::from_millis(100));
+        set(&main, &id, &json!(["new"]));
+        drop(turn);
+        late.join().unwrap().unwrap();
+        assert_eq!(items(&file), json!(["new"]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn every_open_file_is_written_as_hark_ends() {
         let dir = folder("exit");
         let (schedule, themes) = (dir.join("schedule.json"), dir.join("themes.json"));

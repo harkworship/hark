@@ -291,16 +291,31 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         }
     }
 
+    stream(MODEL_URL, MODEL_BYTES, have, &jobs.cancel, part, |received| {
+        emit_progress(app, received, "download");
+    })
+    .await
+}
+
+/// Streams `url` into `part`, which already holds its first `have` bytes.
+async fn stream(
+    url: &str,
+    total: u64,
+    have: u64,
+    cancel: &AtomicBool,
+    part: &Path,
+    tell: impl Fn(u64),
+) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Hark couldn't start the download: {e}"))?;
-    let mut request = client.get(MODEL_URL);
+    let mut request = client.get(url);
     if have > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let mut response = unless_cancelled(&jobs.cancel, request.send())
+    let mut response = unless_cancelled(cancel, request.send())
         .await?
         .map_err(|e| broken(&e))?;
     let status = response.status();
@@ -322,9 +337,9 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
     let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
     let mut received = if resumed { have } else { 0 };
     let mut told = Instant::now();
-    emit_progress(app, received, "download");
+    tell(received);
 
-    while let Some(chunk) = unless_cancelled(&jobs.cancel, response.chunk())
+    while let Some(chunk) = unless_cancelled(cancel, response.chunk())
         .await?
         .map_err(|e| broken(&e))?
     {
@@ -334,14 +349,14 @@ async fn fetch(app: &AppHandle, jobs: &ModelJobs, dir: &Path, part: &Path) -> Re
         received += chunk.len() as u64;
         if told.elapsed() >= PROGRESS_EVERY {
             told = Instant::now();
-            emit_progress(app, received, "download");
+            tell(received);
         }
     }
     file.flush()
         .await
         .map_err(|e| format!("Hark couldn't save the download: {}", disk_reason(&e)))?;
-    emit_progress(app, received, "download");
-    if received != MODEL_BYTES {
+    tell(received);
+    if received != total {
         return Err(
             "The download stopped early. Press Download to pick up where it left off.".into(),
         );
@@ -401,7 +416,7 @@ pub fn cancel_whisper_download(jobs: State<'_, ModelJobs>) {
 
 /// Removes a downloaded model and any half-finished download. A model that
 /// came with Hark stays.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_whisper_model(
     app: AppHandle,
     jobs: State<'_, ModelJobs>,
@@ -610,6 +625,42 @@ mod tests {
         );
         assert_eq!(out, Err(CANCELLED.to_string()));
         assert!(started.elapsed() < CANCEL_POLL * 2, "a cancel waits one poll at most");
+    }
+
+    /// Downloads "abcdef" onto a part file holding "abc", from a server that gives `answer`.
+    async fn resume(name: &str, answer: &'static str) -> (Result<(), String>, String) {
+        use tokio::io::AsyncReadExt;
+
+        let part = std::env::temp_dir().join(format!("hark-whisper-{name}-{}", std::process::id()));
+        std::fs::write(&part, "abc").unwrap();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model", server.local_addr().unwrap());
+        let answering = async {
+            let (mut asked, _) = server.accept().await.unwrap();
+            let mut request = [0; 2048];
+            let read = asked.read(&mut request).await.unwrap();
+            asked.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&request[..read]).to_lowercase()
+        };
+        let cancel = AtomicBool::new(false);
+        let (done, request) = tokio::join!(stream(&url, 6, 3, &cancel, &part, |_| {}), answering);
+        assert!(request.contains("range: bytes=3-"), "{request}");
+        let held = std::fs::read_to_string(&part).unwrap();
+        std::fs::remove_file(&part).unwrap();
+        (done, held)
+    }
+
+    #[tokio::test]
+    async fn a_download_goes_on_from_what_the_server_sends() {
+        let rest = "HTTP/1.1 206 Partial Content\r\ncontent-length: 3\r\nconnection: close\r\n\r\ndef";
+        assert_eq!(resume("rest", rest).await, (Ok(()), "abcdef".into()));
+        // A server that doesn't do ranges sends the whole file, so what was there goes.
+        let whole = "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nabcdef";
+        assert_eq!(resume("whole", whole).await, (Ok(()), "abcdef".into()));
+        let short = "HTTP/1.1 206 Partial Content\r\ncontent-length: 1\r\nconnection: close\r\n\r\nd";
+        let (done, held) = resume("short", short).await;
+        assert!(done.unwrap_err().contains("stopped early"));
+        assert_eq!(held, "abcd", "kept for the next try");
     }
 
     #[tokio::test]

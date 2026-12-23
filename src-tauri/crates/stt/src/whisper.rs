@@ -23,8 +23,6 @@ use chunks::{Chunks, VOICE_RMS};
 use queue::{loading_gap, DecodeChunk, DecodeQueue, WorkQueue};
 pub use slot::{SlotGuard, WorkerSlot};
 
-/// A new session that waits for the old worker's slot tells that worker to stop
-/// decoding, since the speech said now matters more than the tail of the last session.
 /// Less than this much dropped speech is not worth a notice.
 const SKIPPED_NOTICE_SAMPLES: usize = 16_000 / 2;
 
@@ -391,9 +389,11 @@ impl Decoder<'_> {
         let result = self.state.full(params, samples);
         if let Err(error) = result {
             log::error!("[Whisper] Inference error: {error}");
-            let _ = self.events.blocking_send(TranscriptEvent::Error(format!(
-                "Whisper inference error: {error}"
-            )));
+            let _ = self.events.blocking_send(TranscriptEvent::Error(
+                "This computer couldn't turn some speech into words. If it keeps happening, \
+                 restart Hark or use Deepgram."
+                    .into(),
+            ));
             deliver(None, speech_final, self.events);
             return;
         }

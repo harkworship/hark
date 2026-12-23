@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager, State};
 
 use super::hymns::names_song_only;
 use super::session::{emit_if_live, Live};
+use crate::commands::detection::verse_results;
 use crate::state::{lock_or_recover, AppState};
 
 /// Session that last had a search for a quote fail, so each is reported once.
@@ -99,7 +100,7 @@ pub(super) fn run_semantic_detection(
     let lead_in = hark_detection::quote::after_lead_in(transcript)
         .filter(|q| *q != said && hybrid::search_after_lead_in(&combined));
     if let Some(quote) = lead_in {
-        log::info!(
+        log::debug!(
             "[DET-SEMANTIC] Also searching the quote after a lead-in: {:?}",
             truncate_safe(quote, 80)
         );
@@ -143,8 +144,9 @@ pub(super) fn run_semantic_detection(
         return;
     }
 
-    // 5. Look up verse text and emit. The guards drop before the emit.
-    let results = verse_results(app, &merged);
+    // 5. Look up verse text and emit.
+    let app_state: State<'_, Mutex<AppState>> = app.state();
+    let results = verse_results(&app_state, &merged);
     for r in &results {
         log::info!(
             "[DET-SEMANTIC] Found: {} ({:.0}% {}) auto_q={}",
@@ -169,19 +171,6 @@ fn drop_direct(app: &AppHandle, found: &mut Vec<hark_detection::Detection>) {
                 && r.verse_start == d.verse_ref.verse_start
         })
     });
-}
-
-/// Merged verses with their text, for the frontend.
-fn verse_results(
-    app: &AppHandle,
-    merged: &[hark_detection::MergedDetection],
-) -> Vec<crate::commands::detection::DetectionResult> {
-    let managed: State<'_, Mutex<AppState>> = app.state();
-    let app_state = lock_or_recover(&managed);
-    merged
-        .iter()
-        .map(|m| crate::commands::detection::to_result(&app_state, m))
-        .collect()
 }
 
 /// Quote cards from the words heard so far, before the sentence ends. Only the
@@ -260,7 +249,8 @@ pub(super) fn run_early_quotes(
     if merged.is_empty() {
         return;
     }
-    let results = verse_results(app, &merged);
+    let app_state: State<'_, Mutex<AppState>> = app.state();
+    let results = verse_results(&app_state, &merged);
     for r in &results {
         log::info!("[DET-EARLY] Found: {} ({:.0}%)", r.verse_ref, r.confidence * 100.0);
     }

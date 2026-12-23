@@ -57,6 +57,9 @@ async fn start_fails_when_the_model_fails_to_load_while_the_mic_is_open() {
         ),
         "{result:?}"
     );
+    // The reason is for the log. The operator reads what to do.
+    let said = result.unwrap_err().to_string();
+    assert!(said.contains("Settings > Speech") && !said.contains("Failed to load"), "{said}");
     assert!(rx.try_recv().is_err());
 }
 

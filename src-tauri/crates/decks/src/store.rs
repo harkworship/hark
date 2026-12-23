@@ -345,6 +345,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_deck_keeps_its_place_in_the_order() {
+        let dir = tempfile::tempdir().unwrap();
+        for id in ["c", "b", "a"] {
+            write_deck(dir.path(), id, &deck(id, id, 1)).unwrap();
+        }
+        let order = index(dir.path());
+        assert_eq!(order.len(), 3);
+        let file = decks_dir(dir.path()).join("b").join("deck.json");
+        fs::write(&file, "{oops").unwrap();
+        assert_eq!(load_all(dir.path()).unwrap().skipped, ["b"]);
+        assert_eq!(index(dir.path()), order);
+    }
+
+    #[test]
     fn a_first_save_cut_short_is_not_a_skipped_deck() {
         let dir = tempfile::tempdir().unwrap();
         write_deck(dir.path(), "a", &deck("a", "A", 1)).unwrap();

@@ -21,7 +21,10 @@ pub fn start_ndi(
     runtime: State<'_, Mutex<NdiRuntime>>,
     request: NdiStartRequest,
 ) -> Result<NdiSessionInfo, String> {
-    with_ndi(&runtime, |ndi| ndi.start(output_id, request)).map_err(|e| e.to_string())
+    with_ndi(&runtime, |ndi| ndi.start(output_id, request)).map_err(|e| {
+        log::warn!("NDI couldn't start: {e:?}");
+        e.to_string()
+    })
 }
 
 #[tauri::command(async)]

@@ -23,6 +23,8 @@ const MAX_BUNDLE_DEPTH: usize = 8;
 /// command in hand was slow. Half the fallback, so a busy laptop's slow but
 /// delivered wake doesn't trip it.
 const WAKE_LOST: Duration = Duration::from_millis(500);
+/// How long the listener waits after a failed read before it reads again.
+const AFTER_FAILURE: Duration = Duration::from_millis(100);
 
 /// Configuration for the OSC listener.
 #[derive(Debug, Clone)]
@@ -81,6 +83,48 @@ impl Drop for OscHandle {
     }
 }
 
+/// Run the commands in each packet until `active` clears. `pause` waits a moment after
+/// a failed read, so a broken socket isn't asked again at a full core's speed.
+fn listen<S: CommandSink>(
+    active: &AtomicBool,
+    sink: &S,
+    mut receive: impl FnMut(&mut [u8]) -> std::io::Result<usize>,
+    pause: impl Fn(),
+) {
+    let mut buf = [0u8; 4096];
+
+    while active.load(Ordering::SeqCst) {
+        let received = receive(&mut buf);
+        // A packet that lands as remote is turned off must not run.
+        if !active.load(Ordering::SeqCst) {
+            break;
+        }
+        let size = match received {
+            Ok(size) => size,
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(e) => {
+                log::debug!("OSC recv error: {e}");
+                pause();
+                continue;
+            }
+        };
+
+        let packet = match rosc::decoder::decode_udp(&buf[..size]) {
+            Ok((_rest, packet)) => packet,
+            Err(e) => {
+                log::debug!("OSC decode error: {e:?}");
+                continue;
+            }
+        };
+
+        handle_packet(&packet, sink, active, 0);
+    }
+}
+
 /// What a stop logs about its wake, if anything. A slow stop can also be a
 /// command the frontend was slow to take, so the note says both.
 fn wake_note(wake: SocketAddr, sent: &std::io::Result<usize>, took: Duration) -> Option<String> {
@@ -119,13 +163,12 @@ where
 {
     let bind_addr = format!("{}:{}", config.host, config.port);
 
-    let socket = UdpSocket::bind(&bind_addr).map_err(|e| {
-        CommandError::Server(format!("Failed to bind OSC on {bind_addr}: {e}"))
-    })?;
+    let socket = UdpSocket::bind(&bind_addr)
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't listen on {bind_addr}: {e}")))?;
 
-    let local = socket.local_addr().map_err(|e| {
-        CommandError::Server(format!("Failed to read the OSC address: {e}"))
-    })?;
+    let local = socket
+        .local_addr()
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't read its address: {e}")))?;
     let bound_port = local.port();
     // set_ip keeps a link-local IPv6 bind's scope id.
     let mut wake = local;
@@ -133,7 +176,7 @@ where
 
     socket
         .set_read_timeout(Some(READ_TIMEOUT))
-        .map_err(|e| CommandError::Server(format!("Failed to set read timeout: {e}")))?;
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't set its read timeout: {e}")))?;
 
     let active = Arc::new(AtomicBool::new(true));
     let thread_active = active.clone();
@@ -142,42 +185,15 @@ where
         .name("osc-listener".into())
         .spawn(move || {
             log::info!("OSC listener started on {local}");
-
-            let mut buf = [0u8; 4096];
-
-            while thread_active.load(Ordering::SeqCst) {
-                let received = socket.recv_from(&mut buf);
-                // A packet that lands as remote is turned off must not run.
-                if !thread_active.load(Ordering::SeqCst) {
-                    break;
-                }
-                let (size, _src) = match received {
-                    Ok(result) => result,
-                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
-                        || e.kind() == std::io::ErrorKind::TimedOut =>
-                    {
-                        continue;
-                    }
-                    Err(e) => {
-                        log::debug!("OSC recv error: {e}");
-                        continue;
-                    }
-                };
-
-                let packet = match rosc::decoder::decode_udp(&buf[..size]) {
-                    Ok((_rest, packet)) => packet,
-                    Err(e) => {
-                        log::debug!("OSC decode error: {e:?}");
-                        continue;
-                    }
-                };
-
-                handle_packet(&packet, &*sink, &thread_active, 0);
-            }
-
+            listen(
+                &thread_active,
+                &*sink,
+                |buf| socket.recv_from(buf).map(|(size, _from)| size),
+                || std::thread::sleep(AFTER_FAILURE),
+            );
             log::info!("OSC listener on {local} stopped");
         })
-        .map_err(|e| CommandError::Server(format!("Failed to spawn OSC thread: {e}")))?;
+        .map_err(|e| CommandError::no_server(format_args!("OSC can't start its thread: {e}")))?;
 
     Ok(OscStartResult {
         handle: OscHandle {
@@ -243,6 +259,8 @@ fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
 mod tests {
     use super::*;
     use rosc::OscType;
+    use std::cell::Cell;
+    use std::io::ErrorKind;
     use std::sync::Mutex;
 
     struct MockSink {
@@ -483,7 +501,27 @@ mod tests {
         };
 
         let result = start_osc_listener(config, sink);
-        assert!(result.is_err(), "Should fail when port is already in use");
+        let said = result.err().expect("Should fail when port is already in use").to_string();
+        assert!(said.starts_with("This computer didn't let Hark use the network."), "{said}");
+    }
+
+    #[test]
+    fn a_socket_that_keeps_failing_is_not_read_again_at_once() {
+        let active = AtomicBool::new(true);
+        let (reads, pauses) = (Cell::new(0), Cell::new(0));
+        listen(
+            &active,
+            &MockSink::new(),
+            |_| {
+                reads.set(reads.get() + 1);
+                active.store(reads.get() < 4, Ordering::SeqCst);
+                // Nothing sent in time is not a failure.
+                Err(if reads.get() == 1 { ErrorKind::TimedOut } else { ErrorKind::ConnectionReset }.into())
+            },
+            || pauses.set(pauses.get() + 1),
+        );
+        // The last read lands as the listener stops, so nothing waits for it.
+        assert_eq!((reads.get(), pauses.get()), (4, 2));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The queue direct detection reads, and letting go of what it held for a slow speaker.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use hark_stt::TranscriptEvent;
@@ -82,6 +82,15 @@ pub(super) fn anything_held(app: &AppHandle, live: &Live) -> bool {
     held
 }
 
+/// What `held` lets go of, or nothing once the session has stopped.
+fn let_go<T>(active: &AtomicBool, held: impl FnOnce() -> Vec<T>) -> Vec<T> {
+    if active.load(Ordering::SeqCst) {
+        held()
+    } else {
+        Vec::new()
+    }
+}
+
 /// Let go of an item held for a speaker who trailed off, once the hold window has passed with
 /// no new fragment. It runs on the detect worker, after every fragment queued before it, and
 /// goes out through the same emit path a fragment uses.
@@ -95,19 +104,11 @@ pub(super) fn release_held(app: &AppHandle, live: &Live) {
     let mut detector = lock_or_recover(&detector_state);
     // Checked under the lock, as a fragment's detection is, so a release from a stopped
     // session can't land in the next one.
-    let found = if live.active.load(Ordering::SeqCst) {
-        detector.release_held(now)
-    } else {
-        Vec::new()
-    };
+    let found = let_go(&live.active, || detector.release_held(now));
     drop(detector);
     let spotter_state: State<'_, Mutex<SessionSpotter>> = app.state();
     let mut spotter = lock_or_recover(&spotter_state);
-    let songs = if live.active.load(Ordering::SeqCst) {
-        spotter.release_held(live.session, now)
-    } else {
-        Vec::new()
-    };
+    let songs = let_go(&live.active, || spotter.release_held(live.session, now));
     let named = spotter.named_hymnal();
     drop(spotter);
     if found.is_empty() && songs.is_empty() {
@@ -211,6 +212,20 @@ mod tests {
         let mut events = whisper_chunk(end, back, text);
         events.push((back, TranscriptEvent::UtteranceEnd));
         events
+    }
+
+    #[test]
+    fn a_stopped_session_lets_nothing_go() {
+        let t0 = std::time::Instant::now();
+        let mut detector = hark_detection::DirectDetector::new();
+        detector.detect_at("Turn to John 3:16, church,", t0);
+        assert!(detector.is_holding());
+        let later = t0 + Duration::from_secs(10);
+        let active = AtomicBool::new(false);
+        assert!(let_go(&active, || detector.release_held(later)).is_empty());
+        assert!(detector.is_holding(), "nothing was taken from the detector");
+        active.store(true, Ordering::SeqCst);
+        assert_eq!(let_go(&active, || detector.release_held(later)).len(), 1);
     }
 
     #[test]

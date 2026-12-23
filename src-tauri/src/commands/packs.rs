@@ -199,11 +199,16 @@ async fn fetch_checked(
     bytes: u64,
     sha256: &str,
 ) -> Result<Vec<u8>, String> {
-    let body = download(app, key, name, url, bytes).await?;
+    let body = checked(download(app, key, name, url, bytes).await?, name, sha256)?;
+    emit(app, key, bytes, bytes, "install");
+    Ok(body)
+}
+
+/// The download, unless it isn't the file the list names.
+fn checked(body: Vec<u8>, name: &str, sha256: &str) -> Result<Vec<u8>, String> {
     if format!("{:x}", Sha256::digest(&body)) != sha256 {
         return Err(format!("{name} arrived damaged. Try again."));
     }
-    emit(app, key, bytes, bytes, "install");
     Ok(body)
 }
 
@@ -398,6 +403,13 @@ mod tests {
     use crate::commands::bible::switch_translation;
     use crate::state::testing::stuck_on_the_library;
     use std::sync::{mpsc, Arc};
+
+    #[test]
+    fn a_pack_that_is_not_the_file_on_the_list_is_refused() {
+        let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(checked(b"abc".to_vec(), "WEB", sha256).unwrap(), b"abc");
+        assert_eq!(checked(b"abd".to_vec(), "WEB", sha256).unwrap_err(), "WEB arrived damaged. Try again.");
+    }
 
     #[test]
     fn a_hymnal_pack_puts_back_a_deleted_language_and_leaves_the_rest() {

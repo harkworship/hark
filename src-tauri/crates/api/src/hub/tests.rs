@@ -395,6 +395,9 @@ fn keys_are_new_long_and_hashed_as_the_relay_expects() {
     );
 }
 
+/// How long a test waits before it calls something stuck, so a fault fails instead of hanging.
+const STUCK: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Holds each lookup until the test lets it go.
 struct Parked {
     started: tokio::sync::mpsc::UnboundedSender<()>,
@@ -408,7 +411,7 @@ impl crate::search::SearchProvider for Parked {
         _: &str,
     ) -> Result<crate::search::Found, crate::search::SearchError> {
         self.started.send(()).unwrap();
-        self.release.lock().unwrap().recv().unwrap();
+        self.release.lock().unwrap().recv_timeout(STUCK).unwrap();
         Ok(crate::search::Found::default())
     }
 }
@@ -430,7 +433,7 @@ async fn only_a_few_lookups_run_at_once_and_the_rest_are_told_to_wait() {
     for n in 0..SEARCHES_AT_ONCE {
         let hub = hub.clone();
         held.push(tokio::spawn(async move { hub.search(Some(Role::Operator), "songs", &format!("q{n}")).await }));
-        running.recv().await.unwrap();
+        tokio::time::timeout(STUCK, running.recv()).await.expect("a lookup never started").unwrap();
     }
     let refused = hub.search(Some(Role::Operator), "songs", "one more").await;
     assert_eq!((refused.status, refused.body), (429, json!({ "error": "busy" })));

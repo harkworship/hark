@@ -4,17 +4,20 @@
 //! still being transcribed. Otherwise the next fragment, which may be a refusal, is on its way.
 //!
 //! Deepgram sends `SpeechStarted`, `Partial`, `Final` and `UtteranceEnd`. The utterance end
-//! comes after the finals of the words before it, so it marks the room quiet. Whisper has no
-//! partials: its VAD sends `SpeechStarted` and, when speech stops, `UtteranceEnd`. Each buffer
-//! it sends to inference is announced with `Transcribing` first and closed with `Transcribed`
-//! after its `Final` (or with no `Final` when the text came back empty or inference failed),
-//! so the final for a speech that just ended is never still in flight when the room reads
+//! comes after the finals of the words before it, so it marks the room quiet. On its REST backup
+//! a batch that came back with no words gives the `UtteranceEnd`, and one with words the
+//! `SpeechStarted`, as does a voice loud enough to be speech that REST has yet to be asked about.
+//!
+//! Whisper has no partials: its VAD sends `SpeechStarted` and, when speech stops, `UtteranceEnd`.
+//! Each buffer it sends to inference is announced with `Transcribing` first and closed with
+//! `Transcribed` after its `Final` (or with no `Final` when the text came back empty or inference
+//! failed), so the final for a speech that just ended is never still in flight when the room reads
 //! quiet. `Unheard` says something was said that a hold never got the words of. Whisper sends
 //! it for a buffer that came back with no text or failed. Speech too short to fill a chunk is
 //! padded and decoded like any other, so it reaches here only as a `Transcribed` with or without
-//! a `Final`. A reconnect after a lost link marks `Unheard` as well, since what was said while it
-//! was down was never heard; a first connect marks nothing. The app notes `Unheard` too when a
-//! fragment is dropped for a full queue.
+//! a `Final`. A reconnect after a lost link marks `Unheard` as well, unless REST had caught up,
+//! since what was said while it was down was never heard; a first connect marks nothing. The app
+//! notes `Unheard` too when a fragment is dropped for a full queue.
 
 use std::time::{Duration, Instant};
 
@@ -40,7 +43,8 @@ pub struct Quiet {
     last_event: Option<Instant>,
     /// When speech last went unheard: an empty or failed chunk, a dropped fragment, a link gap.
     last_unheard: Option<Instant>,
-    /// The link is down, so nothing said can be heard and the room may not be quiet.
+    /// The link is down, so what is said may not be heard and the room may not be quiet. REST
+    /// ends it too, once it has answered for all that was said.
     deaf: bool,
 }
 
@@ -57,7 +61,10 @@ impl Quiet {
             TranscriptEvent::SpeechStarted | TranscriptEvent::Partial { .. } => {
                 self.speaking = true;
             }
-            TranscriptEvent::UtteranceEnd => self.speaking = false,
+            TranscriptEvent::UtteranceEnd => {
+                self.speaking = false;
+                self.deaf = false;
+            }
             TranscriptEvent::Transcribing => self.in_flight += 1,
             TranscriptEvent::Transcribed => self.in_flight = self.in_flight.saturating_sub(1),
             // Speech was dropped (an overflowed hold, a stop that ran out of time), so a
@@ -422,21 +429,22 @@ mod tests {
     }
 
     #[test]
-    fn rest_mode_is_not_quiet_while_a_request_is_out_or_the_last_chunk_had_words() {
+    fn on_rest_alone_only_a_batch_with_no_words_reads_as_quiet() {
         let mut quiet = Quiet::default();
-        // The chunk with "Turn to John 3:16, church," comes back at 5 s, as REST sends it.
+        // The socket never connects. "Turn to John 3:16, church," comes back at 5 s.
         feed(
             &mut quiet,
             &[
+                (1, TranscriptEvent::Disconnected),
                 (4, TranscriptEvent::Transcribing),
                 (5, TranscriptEvent::SpeechStarted),
                 (5, final_text()),
                 (5, TranscriptEvent::Transcribed),
-                // The next chunk goes out at 10 s and takes until 16 s to come back.
+                // The next batch goes out at 10 s and takes until 16 s to come back.
                 (10, TranscriptEvent::Transcribing),
             ],
         );
-        assert!(!quiet.is_quiet(at(8)), "the last chunk had words in it");
+        assert!(!quiet.is_quiet(at(8)), "the last batch had words in it");
         assert!(!quiet.is_quiet(at(14)), "a request is still out");
         feed(
             &mut quiet,
@@ -447,7 +455,7 @@ mod tests {
             ],
         );
         assert!(!quiet.is_quiet(at(20)), "the speech went on");
-        // A silent chunk ends it, and the grace passes.
+        // A batch with no words in it ends the speech, and the grace passes.
         feed(
             &mut quiet,
             &[
@@ -458,5 +466,8 @@ mod tests {
         );
         assert!(!quiet.is_quiet(at(25)));
         assert!(quiet.is_quiet(at(26)));
+        // REST heard what the socket could not, so its coming back leaves no gap.
+        quiet.note(&TranscriptEvent::Connected, at(30));
+        assert!(!quiet.unheard_within(at(30), Duration::from_secs(20)));
     }
 }

@@ -125,23 +125,25 @@ pub struct NdiSessionInfo {
     pub fps: f64,
 }
 
+/// Why a start failed is shown to the operator as it stands, except the missing library's
+/// two, which `ndiErrorText` in the window rewords. The log gets the `Debug` text.
 #[non_exhaustive]
 #[derive(Debug, Clone, Error)]
 pub enum NdiError {
-    #[error("NDI source name must not be empty")]
+    #[error("The feed needs a name. Type one under Source name.")]
     EmptySourceName,
     #[error("unable to locate NDI library at {0}")]
     LibraryNotFound(String),
     #[error("failed to load NDI library: {0}")]
     LibraryLoad(String),
-    #[error("failed to load symbol {symbol}: {message}")]
+    #[error("NDI on this computer is damaged or too old. Install Hark again, then try again.")]
     SymbolLoad {
         symbol: &'static str,
         message: String,
     },
-    #[error("NDI initialization failed")]
+    #[error("NDI can't run on this computer. Its processor may be too old for it.")]
     InitializeFailed,
-    #[error("failed to create NDI sender instance")]
+    #[error("NDI couldn't make this feed. Give it another name, or restart Hark, then try again.")]
     SenderCreateFailed,
     #[error("NDI session is not active")]
     SessionNotActive,
@@ -708,6 +710,18 @@ mod lookup_tests {
             err.starts_with("unable to locate NDI library at /nope/a, /nope/b"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_feed_that_cannot_start_says_so_in_plain_words() {
+        let symbol = NdiError::SymbolLoad { symbol: "NDIlib_destroy", message: "undefined symbol".into() };
+        for err in [NdiError::EmptySourceName, symbol, NdiError::InitializeFailed, NdiError::SenderCreateFailed] {
+            let said = err.to_string();
+            for term in ["symbol", "initialization", "instance", "NDIlib"] {
+                assert!(!said.contains(term), "{said}");
+            }
+            assert!(said.ends_with('.'), "{said}");
+        }
     }
 }
 

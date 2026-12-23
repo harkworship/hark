@@ -101,7 +101,7 @@ pub(crate) fn put_stream(
     (&mut *reader)
         .take(4)
         .read_to_end(&mut head)
-        .map_err(|e| DeckError::BadFile(e.to_string()))?;
+        .map_err(DeckError::read)?;
     if !head_ok(&head) {
         return Err(DeckError::BadFile("a file inside it is not what it says".into()));
     }
@@ -115,7 +115,7 @@ pub(crate) fn put_stream(
         out.write_all(&head).map_err(|e| DeckError::io("write a picture", e))?;
         let mut buf = vec![0u8; 256 * 1024];
         loop {
-            let n = reader.read(&mut buf).map_err(|e| DeckError::BadFile(e.to_string()))?;
+            let n = reader.read(&mut buf).map_err(DeckError::read)?;
             if n == 0 {
                 break;
             }

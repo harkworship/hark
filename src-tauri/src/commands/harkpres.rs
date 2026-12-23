@@ -3,6 +3,7 @@
 //! deck with a big video never stalls the app.
 
 use std::cell::OnceCell;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use hark_decks as decks;
@@ -78,14 +79,17 @@ pub async fn harkpres_import(app: AppHandle, path: String) -> Result<decks::Impo
 
 /// The same for a file dropped on the window, which has no path. The bytes
 /// arrive as the raw request body, not as base64 text.
-#[tauri::command]
-pub async fn harkpres_import_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<decks::Imported, String> {
+#[tauri::command(async)]
+#[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
+pub fn harkpres_import_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<decks::Imported, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Hark didn't receive the file. Try dropping it again.".to_owned());
     };
-    let bytes = bytes.clone();
     let root = root(&app)?;
-    let imported = blocking(move || decks::import_bytes(&root, &bytes).map_err(|e| e.to_string())).await?;
+    // Read where they are. A copy would hold a deck with a video in memory twice.
+    let work = || decks::import_bytes(&root, bytes).map_err(|e| e.to_string());
+    let imported = tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(work)))
+        .map_err(|_| "Hark's deck storage stopped unexpectedly. Try dropping the file again.")??;
     announce_fonts(&app, &imported);
     Ok(imported)
 }
