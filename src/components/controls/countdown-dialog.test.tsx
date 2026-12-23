@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/theme-designer-files", () => ({ pickThemeBackgroundVideo: vi.fn() }))
+
+import { pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
+import { useBroadcastStore } from "@/stores/broadcast-store"
+import { CountdownDialog } from "./countdown-dialog"
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+const startCountdown = vi.fn()
+
+const button = (name: string) =>
+  [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+const press = (name: string) => act(async () => button(name)!.click())
+
+/** Press Choose video, and hand back what ends the copy. */
+async function choose(): Promise<(path: string | null) => Promise<void>> {
+  let arrive!: (path: string | null) => void
+  vi.mocked(pickThemeBackgroundVideo).mockReturnValueOnce(new Promise((r) => (arrive = r)))
+  await press("Choose video")
+  return (path) => act(async () => arrive(path))
+}
+
+beforeEach(async () => {
+  startCountdown.mockClear()
+  useBroadcastStore.setState({ startCountdown })
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(<CountdownDialog open onOpenChange={() => {}} />))
+})
+afterEach(() => {
+  act(() => root.unmount())
+  document.body.replaceChildren()
+})
+
+it("waits for the video, so the countdown never goes live without it", async () => {
+  const arrive = await choose()
+  expect(button("Go live")!.disabled).toBe(true)
+  await arrive("/library/loop.mp4")
+  await press("Go live")
+  expect(startCountdown).toHaveBeenCalledWith(
+    expect.objectContaining({ backgroundVideoPath: "/library/loop.mp4" }),
+  )
+})
+
+it("can go live without a video that takes too long, which then stays off the next one", async () => {
+  const arrive = await choose()
+  await press("Skip video")
+  await press("Go live")
+  expect(startCountdown.mock.calls[0][0].backgroundVideoPath).toBeUndefined()
+  await arrive("/library/loop.mp4")
+  await press("Go live")
+  expect(startCountdown.mock.calls[1][0].backgroundVideoPath).toBeUndefined()
+})
+
+it("lets you go live again after a pick that was cancelled", async () => {
+  const arrive = await choose()
+  await arrive(null)
+  expect(button("Go live")!.disabled).toBe(false)
+})

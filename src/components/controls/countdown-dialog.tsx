@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -39,6 +39,24 @@ export function CountdownDialog({
   const [onZero, setOnZero] = useState<CountdownState["onZero"]>("black")
   const [endMessage, setEndMessage] = useState("Welcome!")
   const [bgPath, setBgPath] = useState<string | undefined>(undefined)
+  // A long video takes a while to copy. Going live meanwhile would leave it out.
+  const [adding, setAdding] = useState(false)
+  const pick = useRef(0)
+
+  const chooseVideo = async () => {
+    const mine = ++pick.current
+    setAdding(true)
+    const path = await pickThemeBackgroundVideo().finally(() => {
+      if (mine === pick.current) setAdding(false)
+    })
+    // A video that was skipped while it was copying stays off.
+    if (path && mine === pick.current) setBgPath(path)
+  }
+
+  const skipVideo = () => {
+    pick.current++
+    setAdding(false)
+  }
 
   const start = () => {
     const ms = Math.max(0, Math.round(minutes * 60_000))
@@ -116,16 +134,17 @@ export function CountdownDialog({
                 variant="outline"
                 size="sm"
                 className="h-7 text-xs"
-                onClick={() => {
-                  void (async () => {
-                    const path = await pickThemeBackgroundVideo()
-                    if (path) setBgPath(path)
-                  })()
-                }}
+                disabled={adding}
+                onClick={() => void chooseVideo()}
               >
-                {bgName ? "Change video" : "Choose video"}
+                {adding ? "Adding video…" : bgName ? "Change video" : "Choose video"}
               </Button>
-              {bgName && (
+              {adding && (
+                <button onClick={skipVideo} className="text-2xs text-text-3 hover:text-text">
+                  Skip video
+                </button>
+              )}
+              {bgName && !adding && (
                 <>
                   <span className="min-w-0 flex-1 truncate text-2xs text-text-3">{bgName}</span>
                   <button
@@ -144,7 +163,7 @@ export function CountdownDialog({
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button size="sm" onClick={start}>
+          <Button size="sm" onClick={start} disabled={adding}>
             Go live
           </Button>
         </DialogFooter>

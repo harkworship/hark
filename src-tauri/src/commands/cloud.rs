@@ -19,7 +19,7 @@ use tauri::State;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::state::off_main;
+use crate::state::{lock_or_recover, off_main};
 
 /// How long the browser has to come back before sign-in gives up.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -185,7 +185,7 @@ fn plain_file_name(name: &str) -> bool {
 /// goes to `alt` instead, unless `overwrite` says this sermon owns the file.
 /// Returns the path it wrote.
 #[tauri::command]
-pub fn summary_write_file(
+pub async fn summary_write_file(
     window: tauri::Window,
     folder: String,
     name: String,
@@ -197,8 +197,15 @@ pub fn summary_write_file(
     if window.label() != "main" {
         return Err("Only the main window saves summaries.".into());
     }
-    write_summary(&folder, &name, &alt, &text, overwrite)
+    off_main("Hark couldn't save it. Try again.", move || {
+        // One at a time, so two that overlap never both take a free name.
+        let _one = lock_or_recover(&SUMMARIES);
+        write_summary(&folder, &name, &alt, &text, overwrite)
+    })
+    .await
 }
+
+static SUMMARIES: Mutex<()> = Mutex::new(());
 
 fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: bool) -> Result<String, String> {
     let dir = std::path::Path::new(folder);
