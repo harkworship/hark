@@ -287,7 +287,7 @@ const PartRow = memo(function PartRow({
             aria-hidden
             className="relative h-4.5 w-8 shrink-0 overflow-hidden rounded-xs bg-[#050508] inset-ring-1 inset-ring-hairline"
           >
-            <ScaledSlideView slide={part.thumb} />
+            <ScaledSlideView slide={part.thumb} videos="still" />
           </span>
         )}
         <span

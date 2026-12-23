@@ -60,7 +60,7 @@ function draw(s: Slide, layer: SlideLayer) {
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
-  act(() => root!.render(<ScaledSlideView slide={s} layer={layer} />))
+  act(() => root!.render(<ScaledSlideView slide={s} videos="still" layer={layer} />))
   return host.firstElementChild as HTMLElement
 }
 

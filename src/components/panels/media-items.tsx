@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { unlessOnControl } from "@/lib/double-click"
 import { startDrag } from "@/lib/dragged"
-import { playable } from "@/lib/playable"
+import { playable, stillProps } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 
@@ -60,17 +60,7 @@ function MediaThumb({
         <video
           src={playable(media.src)}
           draggable={false}
-          muted
-          playsInline
-          preload="metadata"
-          // Seek just past 0 so a real frame shows as the poster.
-          onLoadedMetadata={(e) => {
-            try {
-              e.currentTarget.currentTime = 0.1
-            } catch {
-              /* ignore */
-            }
-          }}
+          {...stillProps}
           onError={onBroken}
           className={cn("h-full w-full object-cover", className)}
         />

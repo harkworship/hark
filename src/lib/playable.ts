@@ -51,3 +51,18 @@ export function loopProps(loop: boolean | undefined): {
   if (!loop || nativeLoopWorks()) return { loop: !!loop }
   return { loop: false, onEnded: replay }
 }
+
+/** The props of a video that only shows what it is: silent, not playing, on its first picture. */
+export const stillProps = {
+  muted: true,
+  playsInline: true,
+  preload: "metadata",
+  onLoadedMetadata: (e: SyntheticEvent<HTMLVideoElement>) => {
+    // Seek just past 0 so a real frame shows.
+    try {
+      e.currentTarget.currentTime = 0.1
+    } catch {
+      /* ignore */
+    }
+  },
+} as const

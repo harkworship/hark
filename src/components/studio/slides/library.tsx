@@ -121,7 +121,7 @@ function TemplateTile({
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={preview} className="size-full" />
+        <ScaledSlideView slide={preview} videos="still" className="size-full" />
       </button>
       <div className="mt-1.5 text-compact text-text-2">{t.name}</div>
       <Tip label="Add as a new slide">
@@ -371,7 +371,7 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={slide} className="absolute inset-0" />
+        <ScaledSlideView slide={slide} videos="still" className="absolute inset-0" />
       </span>
       <span className="mt-1 block truncate text-compact text-text-2">{theme.name}</span>
     </button>

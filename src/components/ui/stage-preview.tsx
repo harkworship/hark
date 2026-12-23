@@ -141,7 +141,7 @@ export function StagePreview({
   if (silentSlide) {
     return (
       <div className={cn(frameClass, className)} style={boxStyle}>
-        <ScaledSlideView slide={silentSlide} />
+        <ScaledSlideView slide={silentSlide} videos="play" />
       </div>
     )
   }
@@ -215,7 +215,7 @@ function stageFrame({
       background: (
         <div className="absolute inset-0 overflow-hidden">
           <BackgroundMotionLayer motion={slide.background.motion}>
-            <ScaledSlideView slide={slide} layer="background" />
+            <ScaledSlideView slide={slide} videos="play" layer="background" />
           </BackgroundMotionLayer>
         </div>
       ),
@@ -223,6 +223,7 @@ function stageFrame({
         <div className="absolute inset-0">
           <ScaledSlideView
             slide={slide}
+            videos="play"
             layer="foreground"
             animateBuilds
             buildDelaySeconds={buildStartDelaySeconds(transition)}

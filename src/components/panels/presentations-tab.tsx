@@ -486,7 +486,7 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
     [first, presentation.master, presentation.size],
   )
   return slide ? (
-    <ScaledSlideView slide={slide} />
+    <ScaledSlideView slide={slide} videos="still" />
   ) : (
     <div className="flex h-full items-center justify-center text-xs text-text-3">Empty</div>
   )
