@@ -36,8 +36,9 @@ import { draft } from "@/engine/ai-deck/draft"
 import { dragCarries, route, stashDropped, type DropKind } from "@/engine/ai-deck/drop"
 import { useJobStore } from "@/engine/ai-deck/job-store"
 import { usePresentations } from "@/hooks/use-presentations"
+import { addDeck } from "@/search/actions"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { scheduleActions } from "@/stores"
 import type { Presentation } from "@/types"
 import { RemoveAsk, type Removal } from "./remove-ask"
 
@@ -232,7 +233,7 @@ export function PresentationsTab() {
       present(p)
       scheduleActions.commitLive()
     },
-    onAdd: () => useScheduleStore.getState().addPresentation(p),
+    onAdd: () => addDeck(p),
     onEdit: () => edit(p.id),
     onEditPpt: () => editInPowerPoint(p),
     onRerender: () => void rerender(p),
@@ -321,7 +322,7 @@ export function PresentationsTab() {
             <ActionBar
               presentation={selected}
               onPreview={() => present(selected)}
-              onAdd={() => useScheduleStore.getState().addPresentation(selected)}
+              onAdd={() => addDeck(selected)}
               onEdit={() =>
                 selected.source?.kind === "pptx" ? editInPowerPoint(selected) : edit(selected.id)
               }

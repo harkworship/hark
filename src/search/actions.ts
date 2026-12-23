@@ -22,7 +22,8 @@ import type {
  * and says so on the island.
  */
 
-function added(title: string, before: number) {
+/** Say that something was added, or that the schedule, `before` rows long, had it already. */
+export function sayAdded(title: string, before: number) {
   const grew = useScheduleStore.getState().items.length > before
   island.notify({
     id: "search-added",
@@ -52,7 +53,7 @@ export function addVerses(verses: Verse[]) {
   const before = count()
   const reference = formatPassageReference(verses)
   useScheduleStore.getState().addScripture(verses, reference, { source: "manual", confidence: 1 })
-  added(reference, before)
+  sayAdded(reference, before)
 }
 
 /**
@@ -156,7 +157,7 @@ export async function addSong(
   const { displayMode } = useSongStore.getState()
   const before = count()
   useScheduleStore.getState().addSong(song, { displayMode, sibling, again })
-  added(song.title, before)
+  sayAdded(song.title, before)
   if (oneLanguage) sayOneLanguage(song)
 }
 
@@ -167,7 +168,7 @@ export function sendMedia(item: MediaItem) {
 export function addMedia(item: MediaItem) {
   const before = count()
   useScheduleStore.getState().addMedia(item)
-  added(item.name, before)
+  sayAdded(item.name, before)
 }
 
 export function sendDeck(deck: Presentation) {
@@ -177,7 +178,7 @@ export function sendDeck(deck: Presentation) {
 export function addDeck(deck: Presentation) {
   const before = count()
   useScheduleStore.getState().addPresentation(deck)
-  added(deck.title, before)
+  sayAdded(deck.title, before)
 }
 
 /** Whether a song is already in the schedule. */

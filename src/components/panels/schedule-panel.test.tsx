@@ -302,6 +302,7 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     const dataTransfer = {
       types,
       dropEffect: "copy",
+      files: types.includes("Files") ? [new File(["x"], "choir.jpg")] : [],
       getData: (type: string) => (type === "application/json" ? json : ""),
     }
     Object.defineProperty(e, "dataTransfer", { value: dataTransfer })
@@ -322,6 +323,28 @@ describe("drops on the schedule panel with the file drop guard on", () => {
       expect(dropOn(list, [type]).defaultPrevented).toBe(true)
       expect(useScheduleStore.getState().items).toHaveLength(1)
     }
+  })
+
+  it("says a file dropped there was not added, and where it goes", async () => {
+    island.reset()
+    await act(async () => root.render(<SchedulePanel />))
+    dropOn(document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!, ["Files"])
+    expect(island.get().errors.at(-1)).toMatchObject({
+      title: "Hark can't add choir.jpg to the schedule",
+    })
+    expect(island.get().errors.at(-1)!.detail).toMatch(/Media.*Slides/)
+  })
+
+  it("says so when something dragged from the Library is there already", async () => {
+    island.reset()
+    await act(async () => root.render(<SchedulePanel />))
+    const list = document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!
+    const json = JSON.stringify({ kind: "media", media })
+    dropOn(list, ["application/json"], json)
+    expect(island.get().notice?.title).toBe("Added to the schedule")
+    dropOn(list, ["application/json"], json)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
   })
 
   it("prevents a file or link dropped on the header, which takes no drops", async () => {

@@ -21,6 +21,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
+import { addDeck, addMedia, sayAdded } from "@/search/actions"
 import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -286,25 +287,42 @@ async function addDroppedSong(hymnal: string, id: number) {
   let why = "It isn't in the library any more."
   try {
     const song = await invoke<Song | null>("get_song", { hymnal, id })
-    if (song) return useScheduleStore.getState().addSong(song)
+    if (song) {
+      const { items, addSong } = useScheduleStore.getState()
+      addSong(song)
+      return sayAdded(song.title, items.length)
+    }
   } catch (e) {
     why = String(e)
   }
   notify.error("Couldn't add that song", { id: "song-load", detail: why })
 }
 
+/** Files go through the Library, which keeps its own copy of them. */
+function refuseFiles(files: File[]) {
+  const one = files.length === 1
+  notify.error(`Hark can't add ${one ? files[0]!.name : `${files.length} files`} to the schedule`, {
+    id: "schedule-files",
+    detail: `${one ? "" : `${files.map((f) => f.name).join(", ")}. `}Drop pictures and videos on Media in the Library, and .pptx or .harkpres decks on Slides. Then add them from there.`,
+  })
+}
+
 /** Something from the Library let go over the schedule. A row is placed by the row it lands on. */
 function addDropped(e: React.DragEvent) {
   const what = dragged(e)
-  if (!what) return
+  if (!what) {
+    const files = Array.from(e.dataTransfer.files ?? [])
+    if (files.length === 0) return
+    e.preventDefault()
+    return refuseFiles(files)
+  }
   e.preventDefault()
-  const { addMedia, addPresentation } = useScheduleStore.getState()
   if (what.kind === "media") addMedia(what.media)
   // The library list only has a summary, so the full song is fetched.
   if (what.kind === "song") void addDroppedSong(what.hymnal, what.id)
   if (what.kind === "presentation") {
     const deck = usePresentationStore.getState().items.find((i) => i.id === what.id)
-    if (deck) addPresentation(deck)
+    if (deck) addDeck(deck)
   }
 }
 

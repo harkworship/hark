@@ -5,7 +5,8 @@ import { ImagePlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { addMedia } from "@/search/actions"
+import { scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { useReachesRoom } from "@/stores/reaches-room"
@@ -110,7 +111,7 @@ function MediaList({
       present(media)
       scheduleActions.commitLive()
     },
-    onAdd: () => useScheduleStore.getState().addMedia(media),
+    onAdd: () => addMedia(media),
     onRename: (name: string) => useMediaStore.getState().renameItem(media.id, name),
     onRemove: () => askRemove(media),
     onBroken: () => markBroken(media),

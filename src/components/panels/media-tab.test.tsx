@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { island } from "@/engine/island"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
@@ -93,6 +94,24 @@ describe("a media tile that won't show", () => {
 })
 
 const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.title === name)!
+
+describe("Add to schedule", () => {
+  afterEach(() => useScheduleStore.setState({ items: [] }))
+
+  it("says it was added, and says so when it was there already", async () => {
+    island.reset()
+    await act(async () => root.render(<MediaTab />))
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({
+      title: "Added to the schedule",
+      detail: "Welcome loop",
+    })
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
+  })
+})
 
 describe("removing a file", () => {
   const question = () => document.querySelector('[role="alertdialog"]')

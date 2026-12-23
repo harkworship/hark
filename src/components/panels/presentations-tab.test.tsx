@@ -26,6 +26,7 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 import { invoke } from "@tauri-apps/api/core"
 import { draft, useDraft } from "@/engine/ai-deck/draft"
 import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
+import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -100,6 +101,29 @@ describe("PresentationsTab deck card", () => {
 
     await act(async () => edit.click())
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+  })
+})
+
+describe("Add to schedule", () => {
+  afterEach(() => useScheduleStore.setState({ items: [] }))
+
+  it("says it was added, and says so when it was there already", async () => {
+    island.reset()
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({ title: "Added to the schedule", detail: "Sunday" })
+
+    // The bar under the list adds the picked deck.
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    await click(card)
+    island.reset()
+    const add = [...host.querySelectorAll('[role="toolbar"] button')].find(
+      (b) => b.textContent === "Add to schedule",
+    )!
+    await click(add)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
   })
 })
 
