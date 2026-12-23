@@ -41,7 +41,8 @@ function SermonTime() {
 /**
  * One press starts Sermon: the mic, the summary and the timer. Pressed again it
  * ends the sermon. Glacier while Hark hears the sermon, white while Sermon is
- * on and it can't, plain while Sermon is off. It never shrinks.
+ * on and it can't, plain while Sermon is off. Its words and timer never shrink;
+ * short of room the row takes its icon away.
  */
 export function SermonButton() {
   const on = useSermonSummaryStore((s) => s.enabled)
@@ -69,12 +70,12 @@ export function SermonButton() {
       data-hearing={heard ? "" : undefined}
       onClick={() => sermon.toggle()}
       className={cn(
-        "flex h-9 w-43 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border-2 px-3 text-sm font-semibold whitespace-nowrap outline-none focus-visible:shadow-focus",
+        "flex h-9 w-43 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border-2 px-3 text-sm font-semibold whitespace-nowrap outline-none group-data-[snug]/row:w-36 focus-visible:shadow-focus",
         !on && "border-field-edge text-text hover:bg-white/8",
         on && (heard ? "border-action text-action" : "border-text text-text"),
       )}
     >
-      <Icon aria-hidden className="size-4.5 shrink-0" />
+      <Icon aria-hidden className="size-4.5 shrink-0 group-data-[snug]/row:hidden" />
       {resuming ? "Resume sermon" : "Sermon"}
       {!resuming && <SermonTime />}
     </button>
