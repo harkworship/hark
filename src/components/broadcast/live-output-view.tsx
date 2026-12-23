@@ -22,10 +22,10 @@ import {
 import {
   FRAME_APPLIED,
   followState,
-  hideSelf,
   MEDIA_ENDED,
   MEDIA_STARTED,
   type MediaEnded,
+  ndiDrawing,
   tellOperator,
   type MediaStarted,
 } from "@/lib/screens"
@@ -119,6 +119,7 @@ export function LiveOutputView() {
   const ndiVersionRef = useRef(0)
   /** See-through NDI: the verse goes out keyed, with no theme background. */
   const seeThroughRef = useRef(false)
+  const [forNdi] = useState(() => ndiDrawing("live"))
 
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
@@ -142,7 +143,7 @@ export function LiveOutputView() {
     if (!result) ctx.clearRect(0, 0, canvas.width, canvas.height)
   }, [])
 
-  const redrawNdi = useCallback(() => drawNdi(payloadRef.current), [drawNdi])
+  const redrawNdi = useCallback(() => forNdi(() => drawNdi(payloadRef.current)), [drawNdi, forNdi])
 
   const apply = useCallback(
     (p: LivePayload | null) => {
@@ -161,13 +162,15 @@ export function LiveOutputView() {
       } else {
         setPayload(p)
       }
-      if (p?.theme) {
-        ensureThemeImages(p.theme, imageCacheRef.current, redrawNdi)
-        ensureThemeFonts(p.theme, redrawNdi)
-      }
-      drawNdi(p)
+      forNdi(() => {
+        if (p?.theme) {
+          ensureThemeImages(p.theme, imageCacheRef.current, redrawNdi)
+          ensureThemeFonts(p.theme, redrawNdi)
+        }
+        drawNdi(p)
+      })
     },
-    [drawNdi, redrawNdi],
+    [drawNdi, forNdi, redrawNdi],
   )
 
   useEffect(
@@ -178,15 +181,6 @@ export function LiveOutputView() {
       ),
     [apply],
   )
-
-  // Esc hides the output, for when it covers the operator's only screen.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hideSelf("live")
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [])
 
   // Follow the projector window's real shape so verses and songs fill square
   // or 4:3 displays without letterboxing.

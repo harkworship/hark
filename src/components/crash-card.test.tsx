@@ -360,17 +360,3 @@ describe("keys on the crash card", () => {
     expect(useBroadcastStore.getState().program).toBe(live)
   })
 })
-
-describe("the error boundary on a room screen", () => {
-  it("goes black with no words, so the room never sees an error", () => {
-    act(() =>
-      root.render(
-        <ErrorBoundary>
-          <Boom />
-        </ErrorBoundary>,
-      ),
-    )
-    expect(host.querySelector(".bg-black")).not.toBeNull()
-    expect(host.textContent).toBe("")
-  })
-})

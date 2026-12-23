@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { reportListenFailures } from "@/engine/tauri"
-import { followState, isOwnName } from "./screens"
+import { ASK_MS, followState, isOwnName } from "./screens"
 
 const order: string[] = []
 let fire: (payload: string) => void = () => {}
@@ -32,16 +32,47 @@ const settle = () => new Promise<void>((r) => setTimeout(r, 0))
 beforeEach(() => {
   order.length = 0
   listenFails = false
+  return () => vi.useRealTimers()
 })
 
 describe("followState", () => {
-  it("reports a listener that fails to register", async () => {
+  it("asks over and over when it can't listen, and passes on only what changed", async () => {
+    vi.useFakeTimers()
     listenFails = true
     const failed = vi.fn()
-    reportListenFailures(failed, () => followState<string>("changed", "get", vi.fn()))
-    await settle()
+    const apply = vi.fn()
+    const stop = reportListenFailures(failed, () => followState<string>("changed", "get", apply))
+    await vi.advanceTimersByTimeAsync(0)
+    for (const value of ["first", "first", "second"]) {
+      answer(value)
+      await vi.advanceTimersByTimeAsync(ASK_MS)
+    }
+    expect(apply.mock.calls).toEqual([
+      ["first", false],
+      ["second", true],
+    ])
+    expect(failed).not.toHaveBeenCalled()
 
-    expect(failed).toHaveBeenCalledWith(new Error("Could not listen for changed: no event bus"))
+    // Said once however long it lasts, and again when it breaks after working.
+    const breaks = async () => {
+      for (let tries = 0; tries < 4; tries++) {
+        refuse("no answer")
+        await vi.advanceTimersByTimeAsync(ASK_MS)
+      }
+    }
+    await breaks()
+    expect(failed.mock.calls).toEqual([[new Error("Could not read get: no answer")]])
+    answer("second")
+    await vi.advanceTimersByTimeAsync(ASK_MS)
+    await breaks()
+    expect(failed).toHaveBeenCalledTimes(2)
+
+    order.length = 0
+    stop()
+    answer("late")
+    await vi.advanceTimersByTimeAsync(ASK_MS * 3)
+    expect(order).toEqual([])
+    expect(apply).toHaveBeenCalledTimes(2)
   })
 
   it("reports a first read that fails, so an empty screen has a reason", async () => {
