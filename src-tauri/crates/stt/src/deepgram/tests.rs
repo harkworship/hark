@@ -228,6 +228,7 @@ async fn a_reconnect_with_rest_in_flight_loses_and_repeats_nothing() {
                         if audio.len() == SECOND_BATCH * FRAME_SAMPLES * 2 {
                             let said = final_words("websocket speech", 0.0, 7.0);
                             socket.send(said).await.unwrap();
+                            socket.send(Message::Text(r#"{"type":"UtteranceEnd"}"#.into())).await.unwrap();
                         }
                     }
                     Message::Text(text) if text.contains("CloseStream") => break,
@@ -272,8 +273,7 @@ async fn a_reconnect_with_rest_in_flight_loses_and_repeats_nothing() {
         loop {
             let event = heard.recv().await.unwrap();
             quiet.note(&event, start);
-            let done = matches!(&event, TranscriptEvent::Final { transcript, .. }
-                if transcript == "websocket speech");
+            let done = matches!(event, TranscriptEvent::UtteranceEnd);
             seen.push(event);
             if done {
                 break;
@@ -296,6 +296,7 @@ async fn a_reconnect_with_rest_in_flight_loses_and_repeats_nothing() {
             counts,
             ["transcribing", "rest final", "transcribed", "transcribing", "transcribed"]
         );
+        assert_eq!(finals(&seen), ["rest speech", "websocket speech"]);
         assert!(quiet.is_quiet(start + Duration::from_secs(5)));
         hold_request.send(()).unwrap();
         drop(audio);
@@ -2609,4 +2610,104 @@ async fn a_body_cut_short_is_a_drop_and_a_stalled_body_is_a_timeout() {
     assert!(matches!(dropped, Err(SttError::Dropped(_))), "{dropped:?}");
     let slow = rest_at(stalled_at, Duration::from_millis(400)).transcribe(vec![0; 3_200]).await;
     assert!(matches!(slow, Err(SttError::TimedOut)), "{slow:?}");
+}
+
+/// A session on REST alone, its socket blocked. REST gives `answers` in turn, each once it is
+/// let go, and nothing after them.
+struct OnRest {
+    audio: mpsc::Sender<AudioFrame>,
+    heard: mpsc::Receiver<TranscriptEvent>,
+    answer: mpsc::Sender<()>,
+    said: Vec<TranscriptEvent>,
+    quiet: crate::Quiet,
+    start: std::time::Instant,
+}
+
+impl OnRest {
+    async fn answering(answers: &'static [&'static str]) -> Self {
+        let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let request = ws_request(&websocket);
+        let rest_addr = http.local_addr().unwrap();
+        blocked_socket(websocket);
+        let (answer, mut let_go) = mpsc::channel(8);
+        tokio::spawn(async move {
+            for words in answers {
+                let (mut stream, _) = http.accept().await.unwrap();
+                read_http(&mut stream).await;
+                let_go.recv().await;
+                respond(&mut stream, "200 OK", rest_answer(words)).await;
+            }
+            std::future::pending::<()>().await;
+        });
+        // One frame at a time, so a frame has been taken in once the next one is.
+        let (audio, capture) = mpsc::channel(1);
+        let (events, heard) = mpsc::channel(256);
+        tokio::spawn(async move {
+            let rest = rest_at(rest_addr, Duration::from_secs(30));
+            run(request, &rest, capture, &events, QUICK).await
+        });
+        Self {
+            audio,
+            heard,
+            answer,
+            said: Vec::new(),
+            quiet: crate::Quiet::default(),
+            start: std::time::Instant::now(),
+        }
+    }
+
+    /// Lets the next answer go and reads on to the end of it.
+    async fn answered(&mut self) {
+        self.answer.send(()).await.unwrap();
+        self.hear(|event| matches!(event, TranscriptEvent::Transcribed)).await;
+    }
+
+    async fn hear(&mut self, last: impl Fn(&TranscriptEvent) -> bool) {
+        until(&mut self.heard, &mut self.said, |said| said.last().is_some_and(&last)).await;
+        for event in self.said.drain(..) {
+            self.quiet.note(&event, self.start);
+        }
+    }
+
+    /// Whether the room would read quiet if nothing more were heard for `secs` seconds.
+    fn quiet_after(&self, secs: u64) -> bool {
+        self.quiet.is_quiet(self.start + Duration::from_secs(secs))
+    }
+}
+
+#[tokio::test]
+async fn a_pause_on_rest_alone_reads_as_a_quiet_room() {
+    let mut session = OnRest::answering(&["Turn to John 3:16, church,", "", "", "Now"]).await;
+    feed(&session.audio, REST_FRAMES, 0.25).await;
+    session.answered().await;
+    assert!(!session.quiet_after(10), "the last batch had words in it");
+    feed(&session.audio, REST_FRAMES, 0.0).await;
+    session.answered().await;
+    assert!(session.quiet_after(2));
+    // A silent batch out for a while is no reason to think someone is speaking, once it is back.
+    feed(&session.audio, REST_FRAMES, 0.0).await;
+    session.answered().await;
+    assert!(session.quiet_after(2));
+    // The voice alone ends the quiet, seconds before its words are back.
+    feed(&session.audio, 20, 0.25).await;
+    session.hear(|event| matches!(event, TranscriptEvent::SpeechStarted)).await;
+    assert!(!session.quiet_after(4));
+}
+
+#[tokio::test]
+async fn speech_that_waits_for_rest_keeps_the_room_from_reading_quiet() {
+    let mut session = OnRest::answering(&["Turn to John 3:16, church,", "", ""]).await;
+    feed(&session.audio, REST_FRAMES, 0.25).await;
+    session.answered().await;
+    // "No, sorry" is said while the silence before it is still out.
+    feed(&session.audio, REST_FRAMES, 0.0).await;
+    feed(&session.audio, 20, 0.25).await;
+    feed(&session.audio, 20, 0.0).await;
+    session.answered().await;
+    assert!(!session.quiet_after(4));
+    // It was a cough: the batch it went out in had no words either.
+    feed(&session.audio, REST_FRAMES, 0.0).await;
+    session.answered().await;
+    assert!(session.quiet_after(2));
 }

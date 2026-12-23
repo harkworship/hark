@@ -20,7 +20,7 @@ mod trouble;
 pub(crate) use heard::alternative_event;
 use held::Held;
 use link::Link;
-use quiet::{quiet_cut, speech_floor, voiced};
+use quiet::{quiet_cut, speech_floor, voiced, Lull};
 use socket::{connect_once, reconnect_delay, run_socket, ws_error, Socket};
 use trouble::Trouble;
 
@@ -282,6 +282,8 @@ impl Session<'_> {
         tokio::pin!(connecting);
         let mut on_rest: Option<(BoxFuture<'_, RestResult>, usize)> = None;
         let mut rest_after = Instant::now();
+        // Set while REST's last answer had no words and nobody has spoken since.
+        let mut lull: Option<Lull> = None;
         let verdict = self.pace.scale(REST_VERDICT);
 
         loop {
@@ -322,6 +324,10 @@ impl Session<'_> {
                         }
                         return Ok(None);
                     };
+                    if lull.as_mut().is_some_and(|lull| lull.hear(std::iter::once(&frame))) {
+                        lull = None;
+                        events.send(TranscriptEvent::SpeechStarted).await.map_err(send_error)?;
+                    }
                     if self.held.push(frame) {
                         self.link.dropped().await?;
                         if let Some((_, count)) = &mut on_rest {
@@ -339,12 +345,7 @@ impl Session<'_> {
                     self.link.rest_busy = false;
                     match result {
                         Ok(event) => {
-                            self.held.published(count);
-                            self.link.rest_answered(&self.held).await?;
-                            if let Some(event) = event {
-                                events.send(event).await.map_err(send_error)?;
-                                self.link.backup_works().await?;
-                            }
+                            lull = self.batch_answered(event, count).await?;
                             self.link.start_check(verdict).await?;
                         }
                         Err(error) => {
@@ -364,6 +365,32 @@ impl Session<'_> {
                 on_rest = Some((Box::pin(rest.transcribe(batch)), count));
             }
         }
+    }
+
+    /// REST answered for the first `count` held frames, with a final or with no words. It sends
+    /// no speech events, so its answer stands in for them. Gives the lull when nobody has spoken.
+    async fn batch_answered(
+        &mut self,
+        event: Option<TranscriptEvent>,
+        count: usize,
+    ) -> Result<Option<Lull>, SttError> {
+        let lull = event
+            .is_none()
+            .then(|| Lull::after(&self.held.frames, count))
+            .filter(|lull| !lull.over());
+        self.held.published(count);
+        self.link.rest_answered(&self.held).await?;
+        let room = if lull.is_some() {
+            TranscriptEvent::UtteranceEnd
+        } else {
+            TranscriptEvent::SpeechStarted
+        };
+        self.events.send(room).await.map_err(send_error)?;
+        if let Some(event) = event {
+            self.events.send(event).await.map_err(send_error)?;
+            self.link.backup_works().await?;
+        }
+        Ok(lull)
     }
 
     /// Listening stopped while the socket was down. A REST call already out is awaited first,
