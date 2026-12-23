@@ -1,0 +1,447 @@
+use std::sync::atomic::AtomicU64;
+
+use super::displays::{is_own_name, match_display, Extent, Point};
+use super::showing::{read_back, HiddenMeanwhile, READ_BACK_TRIES};
+use super::*;
+
+fn display(name: Option<&str>, x: i32) -> Display {
+    Display {
+        name: name.map(String::from),
+        position: Point { x, y: 0 },
+        size: Extent {
+            width: 1920,
+            height: 1080,
+        },
+    }
+}
+
+/// A pick as the Screens dialog saves it.
+fn pick(d: &Display, name_unique: bool) -> Pick {
+    Pick {
+        display: d.clone(),
+        name_unique,
+    }
+}
+
+#[test]
+fn a_pick_is_found_where_it_is_now() {
+    let projector = display(Some("Epson"), 1920);
+    let list = [display(Some("Built-in"), 0), projector.clone()];
+    assert_eq!(match_display(&list, &pick(&projector, false)), Ok(1));
+    // The laptop panel went: the projector is first in the list now.
+    assert_eq!(match_display(&list[1..], &pick(&projector, false)), Ok(0));
+}
+
+#[test]
+fn a_gone_display_is_refused() {
+    let list = [display(Some("Built-in"), 0), display(Some("Samsung"), 1920)];
+    let err = match_display(&list, &pick(&display(Some("Epson"), 1920), true)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+}
+
+#[test]
+fn two_matching_displays_are_refused() {
+    let twin = display(None, 0);
+    let list = [twin.clone(), twin.clone()];
+    let err = match_display(&list, &pick(&twin, false)).unwrap_err();
+    assert!(err.contains("Two displays"), "{err}");
+}
+
+#[test]
+fn a_display_with_a_name_of_its_own_is_found_after_it_moves_ports() {
+    let laptop = display(Some("Built-in"), 0);
+    let picked = display(Some("Epson"), 1920);
+    // It came back on another port, further right, in the same mode.
+    let moved = display(Some("Epson"), 3840);
+    let list = [laptop, display(Some("Samsung"), 1920), moved];
+    assert_eq!(match_display(&list, &pick(&picked, true)), Ok(2));
+}
+
+#[test]
+fn a_moved_display_of_another_size_is_refused() {
+    let picked = display(Some("Epson"), 1920);
+    let mut moved = display(Some("Epson"), 3840);
+    moved.size = Extent {
+        width: 1280,
+        height: 720,
+    };
+    let list = [display(Some("Built-in"), 0), moved];
+    let err = match_display(&list, &pick(&picked, true)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+}
+
+#[test]
+fn a_twin_left_after_the_picked_one_goes_is_refused() {
+    // Two projectors of one model were connected at the pick, so its
+    // name was not its own. The picked one is unplugged before Show.
+    let picked = display(Some("Epson"), 1920);
+    let other = display(Some("Epson"), 3840);
+    let list = [display(Some("Built-in"), 0), other];
+    let err = match_display(&list, &pick(&picked, false)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+    let err = choose_display(&list, Some(1), Some(&pick(&picked, false))).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+}
+
+/// The same table as the frontend's, in `screens.test.ts`.
+const SLOT_NAMES: [&str; 22] = [
+    "HDMI-1",
+    "HDMI-A-0",
+    "DP-2",
+    "DP-1-1",
+    "DP-1.2",
+    "eDP-1",
+    "eDP1",
+    "DVI-I-1",
+    "VGA-1",
+    "LVDS1",
+    "DisplayPort-0",
+    "Virtual-1",
+    "XWAYLAND0",
+    "USB-C-0",
+    "Composite-1",
+    "SVIDEO-1",
+    "HEADLESS-1",
+    "DUMMY0",
+    "Unknown-1",
+    "None-1",
+    "default",
+    "screen",
+];
+
+/// Names a display gives itself, as in the frontend's table.
+const OWN_NAMES: [&str; 11] = [
+    "Epson Projector",
+    "DELL U2415",
+    "LG HDR 4K",
+    "Built-in Retina Display",
+    "Monitor #41001",
+    "S24F350",
+    "0x08e2",
+    "HDMI",
+    "DP-",
+    "DP-1.",
+    "TV One",
+];
+
+#[test]
+fn x11_output_names_are_not_a_displays_own() {
+    for name in SLOT_NAMES {
+        assert!(!is_own_name(name), "{name}");
+    }
+    for name in OWN_NAMES {
+        assert!(is_own_name(name), "{name}");
+    }
+}
+
+#[test]
+fn an_x11_output_name_never_finds_a_moved_display() {
+    let was = display(Some("HDMI-1"), 1920);
+    let now = display(Some("HDMI-1"), 3840);
+    assert!(match_display(&[display(Some("eDP-1"), 0), now], &pick(&was, true)).is_err());
+}
+
+/// A checked show to `d` whose window was read back on `on`.
+fn shown(d: &Display, on: Option<Display>) -> Shown {
+    Shown {
+        display: d.clone(),
+        chosen: true,
+        checked: true,
+        pending: false,
+        on,
+    }
+}
+
+#[test]
+fn a_followed_move_is_kept() {
+    let was = display(Some("Epson"), 1920);
+    let now = display(Some("Epson"), 3840);
+    let mut slot = Some(shown(&was, Some(was.clone())));
+    assert!(follow_move(&mut slot, &was, now.clone()));
+    assert_eq!(slot, Some(shown(&now, Some(now.clone()))));
+}
+
+#[test]
+fn a_follow_from_an_older_display_loses_to_a_newer_show() {
+    let older = display(Some("Epson"), 1920);
+    let newer = shown(&display(Some("Samsung"), 3840), None);
+    let mut slot = Some(newer.clone());
+    assert!(!follow_move(&mut slot, &older, display(Some("Epson"), 0)));
+    assert_eq!(slot, Some(newer));
+    let mut none = None;
+    assert!(!follow_move(&mut none, &older, display(Some("Epson"), 0)));
+    assert_eq!(none, None);
+}
+
+#[test]
+fn a_failed_read_back_keeps_the_asked_display_apart_from_the_reported_one() {
+    // A move back to the projector that the system ignored: the window
+    // still reports the laptop.
+    let laptop = display(Some("Built-in"), 0);
+    let projector = display(Some("Epson"), 1920);
+    // While the read-back runs, the show isn't checked yet, and says
+    // the check is still to come.
+    let mut slot = Some(Shown {
+        checked: false,
+        pending: true,
+        ..shown(&projector, None)
+    });
+    assert_eq!(serde_json::to_value(&slot).unwrap()["pending"], true);
+    confirm_shown(&mut slot, &projector, Some(laptop.clone()), true);
+    assert_eq!(slot, Some(shown(&projector, Some(laptop))));
+    // The control window reads both, under these names.
+    let sent = serde_json::to_value(slot).unwrap();
+    assert_eq!(sent["display"]["name"], "Epson");
+    assert_eq!(sent["on"]["name"], "Built-in");
+    assert_eq!(
+        (sent["chosen"].clone(), sent["checked"].clone()),
+        (true.into(), true.into())
+    );
+}
+
+#[test]
+fn a_read_back_for_an_older_show_is_not_kept() {
+    let older = display(Some("Epson"), 1920);
+    let newer = shown(&display(Some("Samsung"), 3840), None);
+    let mut slot = Some(newer.clone());
+    confirm_shown(&mut slot, &older, Some(older.clone()), true);
+    assert_eq!(slot, Some(newer));
+}
+
+#[test]
+fn a_windows_slot_name_never_finds_a_moved_display() {
+    // Another monitor took the slot after the picked one was unplugged.
+    let picked = display(Some(r"\\.\DISPLAY2"), 1920);
+    let other = display(Some(r"\\.\DISPLAY2"), 3840);
+    let list = [display(Some(r"\\.\DISPLAY1"), 0), other];
+    let err = match_display(&list, &pick(&picked, true)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+    assert!(!is_own_name(r"\\.\display2"));
+    assert!(is_own_name("Monitor #41001"));
+}
+
+#[test]
+fn a_moved_display_is_refused_when_two_share_its_name() {
+    let list = [
+        display(Some("Built-in"), 0),
+        display(Some("Epson"), 3840),
+        display(Some("Epson"), 5760),
+    ];
+    let err = match_display(&list, &pick(&display(Some("Epson"), 1920), true)).unwrap_err();
+    assert!(err.contains("Two displays"), "{err}");
+}
+
+#[test]
+fn the_exact_display_wins_over_another_with_its_name() {
+    let picked = display(Some("Epson"), 1920);
+    let list = [display(Some("Epson"), 3840), picked.clone()];
+    assert_eq!(match_display(&list, &pick(&picked, false)), Ok(1));
+}
+
+#[test]
+fn a_nameless_display_that_moved_is_refused() {
+    let list = [display(Some("Built-in"), 0), display(None, 3840)];
+    let err = match_display(&list, &pick(&display(None, 1920), true)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+}
+
+#[test]
+fn a_pick_reads_the_flag_the_frontend_saves() {
+    let saved = serde_json::json!({
+        "name": "Epson",
+        "position": { "x": 1920, "y": 0 },
+        "size": { "width": 1920, "height": 1080 },
+        "nameUnique": true,
+    });
+    let p: Pick = serde_json::from_value(saved).unwrap();
+    assert!(p.name_unique);
+    assert_eq!(p.display, display(Some("Epson"), 1920));
+    // Settings saved before the flag was kept.
+    let old: Pick = serde_json::to_value(display(Some("Epson"), 1920))
+        .and_then(serde_json::from_value)
+        .unwrap();
+    assert!(!old.name_unique);
+}
+
+#[test]
+fn a_named_display_wins_over_its_old_index() {
+    let laptop = display(Some("Built-in"), 0);
+    let projector = display(Some("Epson"), 1920);
+    let tv = display(Some("Samsung"), 3840);
+    // Picked at index 1. The TV came in ahead of it since.
+    let list = [laptop, tv, projector.clone()];
+    assert_eq!(
+        choose_display(&list, Some(1), Some(&pick(&projector, true))),
+        Ok(Some(2))
+    );
+}
+
+#[test]
+fn a_named_display_that_is_gone_is_refused_not_replaced_by_its_index() {
+    let list = [display(Some("Built-in"), 0), display(Some("Samsung"), 1920)];
+    let gone = pick(&display(Some("Epson"), 1920), true);
+    let err = choose_display(&list, Some(1), Some(&gone)).unwrap_err();
+    assert!(err.contains("isn't connected"), "{err}");
+}
+
+#[test]
+fn settings_with_only_an_index_still_use_it() {
+    let list = [display(Some("Built-in"), 0), display(Some("Epson"), 1920)];
+    assert_eq!(choose_display(&list, Some(1), None), Ok(Some(1)));
+    assert_eq!(choose_display(&list, Some(5), None), Ok(None));
+}
+
+#[test]
+fn a_show_asked_before_a_hide_does_not_show() {
+    let hides = AtomicU64::new(0);
+    let asked = hides.load(Ordering::SeqCst);
+    hides.fetch_add(1, Ordering::SeqCst);
+    let mut showed = false;
+    let left = show_unless_hidden(
+        &hides,
+        asked,
+        || {
+            showed = true;
+            Ok(())
+        },
+        || {},
+    );
+    assert_eq!(left, Ok(false));
+    assert!(!showed);
+}
+
+#[test]
+fn a_hide_during_the_show_wins() {
+    let hides = AtomicU64::new(0);
+    let visible = std::cell::Cell::new(false);
+    let left = show_unless_hidden(
+        &hides,
+        0,
+        || {
+            visible.set(true);
+            // The hide comes in while the window is being shown.
+            hides.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+        || visible.set(false),
+    );
+    assert_eq!(left, Ok(false));
+    assert!(!visible.get());
+}
+
+#[test]
+fn a_show_with_no_hide_shows() {
+    let hides = AtomicU64::new(3);
+    let mut showed = false;
+    let left = show_unless_hidden(
+        &hides,
+        3,
+        || {
+            showed = true;
+            Ok(())
+        },
+        || {},
+    );
+    assert_eq!(left, Ok(true));
+    assert!(showed);
+}
+
+#[test]
+fn the_read_back_waits_for_a_queued_move() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let mut answers = vec![Some(old.clone()), Some(new.clone())].into_iter();
+    let mut waits = 0;
+    let on = read_back(Some(&new), 10, || answers.next().flatten(), || waits += 1);
+    assert_eq!(on, Some(new));
+    assert_eq!(waits, 1);
+}
+
+#[test]
+fn the_read_back_gives_up_with_the_last_answer() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let mut reads = 0;
+    let on = read_back(
+        Some(&new),
+        3,
+        || {
+            reads += 1;
+            Some(old.clone())
+        },
+        || {},
+    );
+    assert_eq!(on, Some(old));
+    assert_eq!(reads, 3);
+}
+
+#[test]
+fn a_plain_show_reads_nothing_and_never_waits() {
+    // A compositor that ignores the move never reports the new display.
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let (mut reads, mut waits) = (0, 0);
+    let on = read_back(
+        Some(&new),
+        read_back_tries(false),
+        || {
+            reads += 1;
+            Some(old.clone())
+        },
+        || waits += 1,
+    );
+    assert_eq!((on, reads, waits), (None, 0, 0));
+}
+
+#[test]
+fn a_show_that_is_checked_waits_for_the_read_back() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let mut waits = 0;
+    let on = read_back(
+        Some(&new),
+        read_back_tries(true),
+        || Some(old.clone()),
+        || waits += 1,
+    );
+    assert_eq!(on, Some(old));
+    assert_eq!(waits, READ_BACK_TRIES - 1);
+}
+
+#[test]
+fn a_hide_during_the_read_back_reports_the_window_hidden() {
+    let old = display(Some("Built-in"), 0);
+    let new = display(Some("Epson"), 1920);
+    let hides = AtomicU64::new(4);
+    let mut reads = 0;
+    // Esc on the screen hides it while the read-back waits.
+    let on = read_back_unless_hidden(
+        &hides,
+        4,
+        Some(&new),
+        3,
+        || {
+            reads += 1;
+            if reads == 2 {
+                hides.fetch_add(1, Ordering::SeqCst);
+            }
+            Some(old.clone())
+        },
+        || {},
+    );
+    assert_eq!(on, Err(HiddenMeanwhile));
+}
+
+#[test]
+fn a_read_back_with_no_hide_gives_the_display() {
+    let new = display(Some("Epson"), 1920);
+    let hides = AtomicU64::new(4);
+    let on = read_back_unless_hidden(&hides, 4, Some(&new), 3, || Some(new.clone()), || {});
+    assert_eq!(on, Ok(Some(new)));
+}
+
+#[test]
+fn the_read_back_keeps_none_when_the_system_never_says() {
+    let new = display(Some("Epson"), 1920);
+    assert_eq!(read_back(Some(&new), 3, || None, || {}), None);
+}
