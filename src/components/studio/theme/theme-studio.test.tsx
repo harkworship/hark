@@ -1230,7 +1230,8 @@ describe("Theme Studio", () => {
     expect(get("status", /Not saved/)).toBeTruthy()
   })
 
-  it("drops photos only the closed draft used, and keeps a saved theme's photo", async () => {
+  it.each(["Scripture", "Presentation"])("lets go of its photos when %s closes", async (kind) => {
+    themeUi.set({ uploads: [] })
     const pick = async (url: string) => {
       picked.image = url
       const replace = () => all("button", "Replace photo")[0] ?? all("button", "Photo")[0]
@@ -1248,20 +1249,26 @@ describe("Theme Studio", () => {
     await written()
     // Try a photo, then replace it. Neither is saved.
     await pick(OLD)
-    expect(stageImages.has(OLD)).toBe(true)
-    expect(readCache.has(OLD)).toBe(true)
-    await pick(PHOTO + "#last")
-    // The tile cache fills as tiles draw. Put the tried photos in it as they would be.
-    for (const url of [OLD, KEPT, PHOTO + "#last"]) tileImages.set(url, new Image())
-    click(get("button", "Back"))
-    click(get("button", "Don't save"))
-    expect(bs().isDesignerOpen).toBe(false)
-    for (const cache of [stageImages, tileImages, readCache]) {
-      expect(cache.has(OLD)).toBe(false)
-      expect(cache.has(PHOTO + "#last")).toBe(false)
+    await pick(PHOTO + "#another")
+    const { uploads } = themeUi.get()
+    themeUi.set({ uploads: [{ kind: "video", src: "/library/loop.mp4" }, ...uploads] })
+    // The tile cache fills as tiles draw. Put a photo in it as they would.
+    tileImages.set(KEPT, new Image())
+    const caches = [stageImages, tileImages, readCache]
+    for (const cache of caches) expect(cache.has(KEPT)).toBe(true)
+
+    if (kind !== "Scripture") {
+      key(get("button", /^Scripture$/), "Enter")
+      click(get("menuitem", kind))
+      click(get("button", "Don't save"))
     }
-    expect(stageImages.has(KEPT)).toBe(true)
-    expect(tileImages.has(KEPT)).toBe(true)
+    click(get("button", "Back"))
+    if (kind === "Scripture") click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    for (const cache of caches) expect(cache.size).toBe(0)
+    expect(themeUi.get().past).toEqual([])
+    // What costs nothing to keep stays on offer: a video's path, and a photo a saved theme holds.
+    expect(themeUi.get().uploads.map((u) => u.src)).toEqual(["/library/loop.mp4", KEPT])
   })
 
   it("asks before leaving with unsaved changes", () => {

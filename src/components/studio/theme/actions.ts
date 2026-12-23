@@ -23,7 +23,7 @@ export {
   darkenPhoto,
   hasPicture,
 } from "./actions/background"
-export { dropPicks, pickPhoto, pickVideo, pickLogo } from "./actions/uploads"
+export { dropPicks, pickPhoto, pickVideo, pickLogo, releasePhotos } from "./actions/uploads"
 export {
   setLayer,
   updateOverlay,
@@ -56,13 +56,7 @@ export {
   save,
   applyBrandKit,
 } from "./actions/files"
-export {
-  readCache,
-  trimReadCache,
-  measureAll,
-  scheduleMeasure,
-  cancelMeasure,
-} from "./actions/readability"
+export { readCache, measureAll, scheduleMeasure, cancelMeasure } from "./actions/readability"
 export type { SongPart } from "./actions/song"
 export {
   scheduleRebuild,

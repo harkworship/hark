@@ -1,6 +1,5 @@
 /** Measuring whether the words can be read. */
-import type { BroadcastTheme } from "@/types/broadcast"
-import { dropUnusedImages, ensureThemeImages, collectThemeImageUrls } from "@/lib/theme-images"
+import { ensureThemeImages, collectThemeImageUrls } from "@/lib/theme-images"
 import { themeUi } from "../studio-ui"
 import { measureReadability } from "@/lib/readability"
 import { shown } from "./edit"
@@ -9,11 +8,6 @@ import { shown } from "./edit"
 
 /** Images the readability check has loaded, shared across measurements. */
 export const readCache = new Map<string, HTMLImageElement>()
-
-/** Forget readability photos that no saved theme uses. */
-export function trimReadCache(themes: readonly BroadcastTheme[]): void {
-  dropUnusedImages(readCache, themes)
-}
 
 /** Measure every sample against the theme on show. */
 export function measureAll(): void {

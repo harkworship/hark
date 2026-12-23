@@ -88,12 +88,3 @@ export function brokenThemeImage(
     return img && isBroken(img)
   })
 }
-
-/** Drop cached images that no theme in `themes` uses. */
-export function dropUnusedImages(
-  cache: Map<string, HTMLImageElement>,
-  themes: readonly BroadcastTheme[],
-): void {
-  const used = new Set(themes.flatMap((t) => collectThemeImageUrls(t)))
-  for (const url of cache.keys()) if (!used.has(url)) cache.delete(url)
-}

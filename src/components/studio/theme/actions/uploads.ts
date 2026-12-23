@@ -1,7 +1,10 @@
 /** Pictures and videos picked for a theme, and forgetting the ones not kept. */
 import { notify } from "@/engine/notify"
 import { pickThemeBackgroundVideo, pickThemeBackgroundImage } from "@/lib/theme-designer-files"
+import { collectThemeImageUrls } from "@/lib/theme-images"
 import { themeUi } from "../studio-ui"
+import { stageImages, tileImages } from "../photo-caches"
+import { readCache } from "./readability"
 import { bs, draft } from "./edit"
 import type { Background } from "./background"
 import { sameBackdrop } from "./background"
@@ -107,5 +110,21 @@ export function pickLogo(): Promise<string | null> {
   return forOpenTheme(pickThemeBackgroundImage, {
     title: "The logo wasn't added",
     detail: "You left the theme before it was ready. Open the theme and add the logo again.",
+  })
+}
+
+/**
+ * The Studio closed, so its photos go: the ones its canvases loaded, those in
+ * the undo steps, and uploads no saved theme uses. Each is a whole file. An
+ * uploaded video is only a path, so it stays on offer.
+ */
+export function releasePhotos(): void {
+  for (const photos of [stageImages, tileImages, readCache]) photos.clear()
+  const saved = new Set(bs().themes.flatMap((t) => collectThemeImageUrls(t)))
+  const { uploads } = themeUi.get()
+  themeUi.set({
+    past: [],
+    future: [],
+    uploads: uploads.filter((u) => u.kind === "video" || saved.has(u.src)),
   })
 }

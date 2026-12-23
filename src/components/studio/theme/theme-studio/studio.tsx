@@ -16,7 +16,7 @@ import {
   save,
   isDirty,
   deleteTheme,
-  trimReadCache,
+  releasePhotos,
   askToLeave,
   undo,
   redo,
@@ -31,7 +31,6 @@ import { answerLeave } from "../../theme-session"
 import { useBroadcastStore } from "@/stores"
 import { isEditingOnScreen } from "@/stores/broadcast-store"
 import { useCallback } from "react"
-import { trimCanvasImages } from "../photo-caches"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
@@ -181,10 +180,7 @@ export function ThemeStudio({
   const leave = () => {
     leaveLook()
     bs().setDesignerOpen(false)
-    // The draft is gone, so photos only it used can go.
-    const { themes } = bs()
-    trimCanvasImages(themes)
-    trimReadCache(themes)
+    releasePhotos()
     usePresentationStore.getState().closeThemeDesigner()
   }
   const back = () => askToLeave(leave)
