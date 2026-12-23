@@ -16,7 +16,7 @@ Everything goes through Preview first. You pick an item from the schedule, a sea
 
 When Hark hears "John 3:16" or "turn to hymn 250", a card opens in the island at the top of the window. Shift+Enter shows it straight away, Preview queues it, and Not now dismisses it. Automatic showing is off by default and lives in Settings.
 
-The main window is made of pieces: Schedule, Transcript, Live captions, Preview, On screen, Search, Slides and Heard today. You can move, resize, add and remove them, and save arrangements as desks that you switch with Alt+1 to Alt+9.
+The main window is made of pieces: Schedule, Transcript, Live captions, Preview, On screen, Search, Slides, Heard today, Sermon timer and Sermon summary. You can move, resize, add and remove them, and save arrangements as desks that you switch with Alt+1 to Alt+9.
 
 B blanks the room without losing what was up. Press it again to bring the same item back.
 
@@ -27,14 +27,14 @@ B blanks the room without losing what was up. Press it again to bring the same i
 - Detect verses from direct references ("Romans 8:28"), from quoted text, and from paraphrase, using local embeddings over every KJV verse. Reading mode follows along once a chapter is announced ("next verse", "chapter 5").
 - Switch translation by voice ("read that in the ASV").
 - Catch hymn numbers in the church's chosen hymnal and song titles after a cue like "let's sing".
-- Search the Bible by reference or by full text, search songs by title or first line, and browse media and presentations.
+- Search the Bible by reference or by full text, search songs by number, title or words, and browse media and presentations.
 - Import PowerPoint decks and hymnals. [documentation/hymnal-import-format.md](documentation/hymnal-import-format.md) lists the hymnal formats.
 - Summarise the sermon into points you can edit and show as slides. This needs a free Hark Cloud account.
-- Send output to a second screen, a stage display and NDI at 24, 30 or 60 fps, with or without alpha.
+- Send output to a second screen, a stage display and NDI at 24, 25, 29.97, 30, 50, 59.94 or 60 fps, with or without alpha.
 - Design scripture and song themes with backgrounds, type, shadows and outlines.
 - Run from a phone with a 6-digit code, on the same Wi-Fi or through a relay from anywhere, with a pulpit view for the preacher. Stream Deck, TouchOSC and scripts work over OSC and HTTP. See [documentation/remote-control.md](documentation/remote-control.md).
 
-The installer comes with the King James Version, the SDA Hymnal and 173 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
+The installer comes with the King James Version, the SDA Hymnal and 173 public domain hymns. More Bibles (BSB, ASV, YLT, Reina-Valera, Darby French, Bíblia Livre, Elberfelder, Chinese Union) and hymnals (Presbyterian Hymnal in English and Twi, New Catholic Hymnal, Catholic Hymnal) are one press of Add away: Bibles in Settings > Bible version, hymnals in Manage hymnals in the Library. They come from [harkworship/hark-packs](https://github.com/harkworship/hark-packs).
 
 ## Building from source
 
