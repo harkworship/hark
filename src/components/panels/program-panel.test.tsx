@@ -316,6 +316,30 @@ describe("On screen piece", () => {
     expect(place()).toBe("")
   })
 
+  it("says the screen is blank, what is held and what brings it back", async () => {
+    scheduleActions.cueVerse(VERSE, "John 3:16")
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    const words = () =>
+      [...document.querySelectorAll('[data-slot="empty-state"] p')].map((p) => p.textContent)
+
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(words()).toEqual([
+      "Screen is blank",
+      "B brings John 3:16 back. Or take something from Preview to show it.",
+    ])
+    // A strip has no room for that, so its row says it. Nothing is wrong, so not in amber.
+    expect(place()).toBe("Screen is blank. B brings John 3:16 back.")
+    expect(controls().querySelector('[data-slot="program-place"]')!.className).not.toContain(
+      "text-warning",
+    )
+
+    await act(async () => useBroadcastStore.getState().toggleBlack())
+    expect(words()).toEqual([])
+    await act(async () => useBroadcastStore.getState().clearProgram())
+    expect(words()[0]).toBe("Nothing on screen")
+  })
+
   it("keeps Clear slide's name when a narrow row makes it a circle", async () => {
     // jsdom has no container queries, so this checks the classes.
     await act(async () => root.render(<ProgramPanel />))

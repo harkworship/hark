@@ -19,7 +19,7 @@ import type { SideView } from "./side"
 import { partsOf, chapterAt, chapterPage, placeOf, titleOf, nameOf, kindWord } from "./parts"
 import { useBindingLabel } from "./side"
 
-const EMPTY: Omit<SideView, "status" | "blankName"> = {
+const EMPTY: Omit<SideView, "status" | "blank"> = {
   kind: "none",
   item: null,
   parts: [],
@@ -90,7 +90,7 @@ export function usePreviewSide(): SideView {
   const parts = useMemo(() => partsOf(chapter, slides, "preview"), [chapter, slides])
 
   return useMemo(() => {
-    if (!item) return { ...EMPTY, status: "", blankName: null }
+    if (!item) return { ...EMPTY, status: "", blank: null }
     // A heard verse or song that waits in Preview, from the heard card. Only
     // that card cues with a source other than manual, and it never adds to
     // the schedule.
@@ -103,7 +103,7 @@ export function usePreviewSide(): SideView {
         title: item.media.name,
         place: item.media.kind === "image" ? "Image" : "Video",
         status: "",
-        blankName: null,
+        blank: null,
       }
     }
     const at = chapter
@@ -125,7 +125,7 @@ export function usePreviewSide(): SideView {
       heard,
       ending: missing,
       status: "",
-      blankName: null,
+      blank: null,
     }
   }, [item, cuedIndex, slides, parts, chapter, missing, inSchedule, mediaHeld, holdsPart])
 }
@@ -137,24 +137,31 @@ function useNextName(): string | null {
   return holds && cuedItem ? nameOf(cuedItem) : null
 }
 
+/** While the screen is blank, what brings back what: "B brings John 3:16 back." Null when it isn't. */
+export function useBlankNote(): string | null {
+  const liveItem = useScheduleStore((s) => s.liveItem)
+  const held = useBroadcastStore((s) => isHeld(s) && !isOnAir(s))
+  const name = useBroadcastStore((s) => {
+    if (s.preBlackCountdown) return "the countdown"
+    if (liveItem && s.preBlackSource?.startsWith(`${liveItem.id}|`)) return nameOf(liveItem)
+    return s.preBlackMedia?.name ?? s.preBlackProgram?.reference ?? null
+  })
+  const key = useBindingLabel("blank")
+  return held ? `${key} brings ${name ?? "it"} back.` : null
+}
+
 export function useScreenSide(): SideView {
   const liveItem = useScheduleStore((s) => s.liveItem)
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   const onAir = useBroadcastStore((s) => programShowsItem(s, liveItem))
   const programSlideId = useBroadcastStore((s) => s.programSlide?.id)
-  const held = useBroadcastStore((s) => isHeld(s) && !isOnAir(s))
-  const heldName = useBroadcastStore((s) => {
-    if (s.preBlackCountdown) return "the countdown"
-    if (liveItem && s.preBlackSource?.startsWith(`${liveItem.id}|`)) return nameOf(liveItem)
-    return s.preBlackMedia?.name ?? s.preBlackProgram?.reference ?? null
-  })
+  const blank = useBlankNote()
   const countdown = useBroadcastStore((s) => s.programCountdown !== null)
   const anything = useBroadcastStore(isOnAir)
   const mediaOnAir = useBroadcastStore((s) => s.programMedia !== null)
   const buildStep = useBroadcastStore((s) => s.programBuildStep)
   const programSlide = useBroadcastStore((s) => s.programSlide)
   const totalBuilds = useMemo(() => totalClickSteps(programSlide), [programSlide])
-  const blankKey = useBindingLabel("blank")
   const slides = useSlidesOf(liveItem)
   const { chapter, missing } = useChapter(liveItem)
   const next = useNextName()
@@ -177,19 +184,11 @@ export function useScreenSide(): SideView {
   )
 
   return useMemo(() => {
-    if (held) {
-      return {
-        ...EMPTY,
-        status: heldName
-          ? `Screen is blank. ${blankKey} brings ${heldName} back.`
-          : `Screen is blank. ${blankKey} brings it back.`,
-        blankName: heldName ?? "",
-      }
-    }
+    if (blank) return { ...EMPTY, status: `Screen is blank. ${blank}`, blank }
     const none = (status: string, busy = false): SideView => ({
       ...EMPTY,
       status,
-      blankName: null,
+      blank: null,
       busy,
     })
     if (!liveItem || !onAir) {
@@ -206,7 +205,7 @@ export function useScreenSide(): SideView {
         title: liveItem.media.name,
         place: liveItem.media.kind === "image" ? "Image" : "Video",
         status: "",
-        blankName: null,
+        blank: null,
       }
     }
     const at = chapter
@@ -232,11 +231,10 @@ export function useScreenSide(): SideView {
       ending:
         missing ?? (last ? `End of the ${kind}.${next ? ` Enter shows ${next}.` : ""}` : null),
       status: "",
-      blankName: null,
+      blank: null,
     }
   }, [
-    held,
-    heldName,
+    blank,
     liveItem,
     onAir,
     countdown,
@@ -251,6 +249,5 @@ export function useScreenSide(): SideView {
     totalBuilds,
     buildStep,
     next,
-    blankKey,
   ])
 }

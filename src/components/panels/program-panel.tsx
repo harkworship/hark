@@ -27,6 +27,7 @@ import { visibleSlides } from "@/lib/presentation-migrate"
 import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { transitionDurationSeconds } from "@/lib/transition"
+import { useBlankNote } from "./slide-strip/sides"
 import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
 
 /**
@@ -77,6 +78,7 @@ export function ProgramPanel() {
   // After this window reloads, Program starts empty while the room screen may
   // still show what was sent before. Clear slide clears that too.
   const retained = useOutputStore(roomShowsRetained) && !onAir
+  const blank = useBlankNote()
 
   // A multi-slide item counts its slides. A single verse names what is on
   // screen instead, as the reference bar over the monitor used to.
@@ -85,7 +87,9 @@ export function ProgramPanel() {
   const stale = useSummaryDeck((s) => s.stale)
   const staleText = stale && onAir ? staleNote(stale) : null
   // A strip has no room for the empty state that says this, so the row does.
-  const roomNote = staleText ?? (retained ? "Still on the room screen" : null)
+  const roomNote =
+    staleText ??
+    (retained ? "Still on the room screen" : blank ? `Screen is blank. ${blank}` : null)
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
   const placeLabel = onAir
@@ -161,6 +165,14 @@ export function ProgramPanel() {
                   compact
                   className="piece-strip:hidden"
                 />
+              ) : blank ? (
+                <EmptyState
+                  object="screen"
+                  title="Screen is blank"
+                  detail={`${blank} Or take something from Preview to show it.`}
+                  compact
+                  className="piece-strip:hidden"
+                />
               ) : (
                 <EmptyState
                   object="screen"
@@ -189,8 +201,8 @@ export function ProgramPanel() {
               // The operator reads why the room still has old words without hovering.
               staleText
                 ? "line-clamp-2 text-warning"
-                : retained
-                  ? "hidden text-warning piece-strip:line-clamp-2"
+                : roomNote
+                  ? cn("hidden piece-strip:line-clamp-2", retained ? "text-warning" : "text-text-2")
                   : "truncate text-text-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:line-clamp-2 [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:whitespace-normal",
               "empty:hidden [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:w-full [@container_piece_(140px<=height<=176px)_and_(min-width:161px)]:flex-none",
             )}

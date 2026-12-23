@@ -41,8 +41,8 @@ export interface SideView {
   ending: string | null
   /** What this side says about itself in the other side's header when alone. */
   status: string
-  /** The held item's name while the screen is blank, or null. */
-  blankName: string | null
+  /** While the screen is blank, what brings back what, or null. */
+  blank: string | null
   /** Something outside the lists is on screen, such as the countdown. */
   busy?: boolean
 }
