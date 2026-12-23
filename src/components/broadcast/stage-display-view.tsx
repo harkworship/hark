@@ -33,7 +33,7 @@ export function StageDisplayView() {
   /** See-through NDI: leave the canvas clear so only the words go out. */
   const seeThroughRef = useRef(false)
 
-  const [forNdi] = useState(() => ndiDrawing("stage"))
+  const [ndi] = useState(() => ndiDrawing("stage"))
 
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
   const paintStage = useCallback(() => {
@@ -112,7 +112,7 @@ export function StageDisplayView() {
     }
   }, [])
 
-  const drawStage = useCallback(() => forNdi(paintStage), [forNdi, paintStage])
+  const drawStage = useCallback(() => ndi.run(paintStage), [ndi, paintStage])
 
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
@@ -147,6 +147,7 @@ export function StageDisplayView() {
     canvas: ndiCanvasRef,
     version: ndiVersionRef,
     seeThrough: seeThroughRef,
+    drawing: ndi,
     redraw: drawStage,
   })
 

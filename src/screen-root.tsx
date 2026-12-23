@@ -1,30 +1,50 @@
-import { StrictMode, type ReactNode } from "react"
+import { createRef, StrictMode, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import "./index.css"
-import { BlackUntilNext } from "@/components/broadcast/black-until-next"
+import { BlackScreen } from "@/components/broadcast/black-screen"
 import { ErrorBoundary } from "@/components/error-boundary"
+import { all } from "@/engine/tauri"
 import { initMediaRoot } from "@/lib/media-root"
 import { initDeckFonts } from "@/lib/deck-fonts"
-import { hideSelf, tellOperator, type Screen } from "@/lib/screens"
+import { followState, hideSelf, tellOperator, type Screen } from "@/lib/screens"
+
+/** What brings a screen something new to draw, and the command that reads it. */
+const CONTENT: Record<Screen, [event: string, command: string][]> = {
+  live: [["live-output-changed", "get_live_output"]],
+  stage: [
+    ["live-output-changed", "get_live_output"],
+    ["stage-data-changed", "get_stage_data"],
+  ],
+}
 
 /**
  * Root for the fullscreen windows. They pull content from the backend, so
- * none of the control app's stores or engine load here. Returns how to take
- * it down again.
+ * none of the control app's stores or engine load here. A view that can't
+ * draw goes black until something new comes. Returns how to take it down again.
  */
 export function mountScreen(screen: Screen, view: ReactNode): () => void {
   const root = createRoot(document.getElementById("root")!)
+  const boundary = createRef<ErrorBoundary>()
   const render = () =>
     root.render(
       <StrictMode>
         <ErrorBoundary
-          fallback={(_error, _stack, retry) => <BlackUntilNext screen={screen} retry={retry} />}
+          ref={boundary}
+          fallback={() => <BlackScreen screen={screen} />}
           onError={(error) => tellOperator({ screen, what: "content" }, error)}
         >
           {view}
         </ErrorBoundary>
       </StrictMode>,
     )
+  // Followed from out here, before the view, so nothing new is missed while it can't draw.
+  const unfollow = all(
+    CONTENT[screen].map(([event, command]) =>
+      followState(event, command, (_, changed) => {
+        if (changed) boundary.current?.retry()
+      }),
+    ),
+  )
   // Esc hides the screen, for when it covers the operator's only one. It's
   // out here so it still works when the view can't draw.
   const onKey = (e: KeyboardEvent) => {
@@ -36,6 +56,7 @@ export function mountScreen(screen: Screen, view: ReactNode): () => void {
   initDeckFonts()
   void initMediaRoot().then(render, render)
   return () => {
+    unfollow()
     window.removeEventListener("keydown", onKey)
     root.unmount()
   }

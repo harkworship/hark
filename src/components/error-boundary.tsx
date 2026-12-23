@@ -28,8 +28,10 @@ export class ErrorBoundary extends Component<Props, State> {
     this.props.onError?.(error)
   }
 
-  /** Render the children again, as a fresh mount. */
-  retry = () => this.setState({ error: null, info: null })
+  /** Render the children again, as a fresh mount. Nothing happens when they are up. */
+  retry = () => {
+    if (this.state.error) this.setState({ error: null, info: null })
+  }
 
   render() {
     const { error, info } = this.state

@@ -151,18 +151,24 @@ export function tellOperator(trouble: ScreenTrouble, error: unknown) {
 /**
  * Runs the drawing a screen window does only for NDI. When that fails, the
  * stream is behind and the screen is not, so that is what the operator hears,
- * once until it works again.
+ * once until it works again or `feedStarted`: with no feed the main window
+ * doesn't pass it on.
  */
-export function ndiDrawing(screen: Screen): (draw: () => void) => void {
+export function ndiDrawing(screen: Screen) {
   let told = false
-  return (draw) => {
-    try {
-      draw()
+  return {
+    run: (draw: () => void) => {
+      try {
+        draw()
+        told = false
+      } catch (e) {
+        if (!told) tellOperator({ screen, what: "ndi" }, e)
+        told = true
+      }
+    },
+    feedStarted: () => {
       told = false
-    } catch (e) {
-      if (!told) tellOperator({ screen, what: "ndi" }, e)
-      told = true
-    }
+    },
   }
 }
 
@@ -174,7 +180,7 @@ export function keepAsking(ask: () => Promise<void>): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let on = true
   const next = async () => {
-    await ask()
+    await ask().catch((e: unknown) => console.error("[screens] could not ask", e))
     if (on) timer = setTimeout(next, ASK_MS)
   }
   void next()
@@ -198,6 +204,7 @@ export function hideSelf(screen: Screen) {
  * meantime, so a slow snapshot never overwrites newer content. A window that
  * can't listen keeps asking instead. A fetch that fails is tried once more
  * before it is reported. A value that `apply` can't put up is reported too.
+ * While asking, both are reported once until they work again.
  */
 export function followState<T>(
   event: string,
@@ -208,20 +215,29 @@ export function followState<T>(
   let disposed = false
   let told = false
   let stopAsking = () => {}
-  const failed = failureReporter()
+  const report = failureReporter()
+  const failed = (what: string, e: unknown) => {
+    if (!told) report(what, e)
+    told = true
+  }
+  /** Whether `apply` took it. */
   const put = (value: T | null, changed: boolean) => {
     try {
       apply(value, changed)
+      told = false
+      return true
     } catch (e) {
       failed(`show ${event}`, e)
+      return false
     }
   }
   const unlisten = listen<T>(event, (e) => {
     heard = true
+    told = false
     put(e.payload ?? null, true)
   })
   /** Hand what the backend has now to `take`, unless a change brought it first. */
-  const read = async (take: (value: T | null) => void, tries = 2): Promise<void> => {
+  const read = async (take: (value: T | null) => unknown, tries = 2): Promise<void> => {
     let value: T | null
     try {
       value = await invoke<T | null>(command)
@@ -229,12 +245,9 @@ export function followState<T>(
       // A change that came in meanwhile brought everything, so nothing is missing.
       if (heard || disposed) return
       if (tries > 1) return read(take, tries - 1)
-      if (!told) failed(`read ${command}`, e)
-      told = true
-      return
+      return failed(`read ${command}`, e)
     }
     if (heard || disposed) return
-    told = false
     take(value ?? null)
   }
   /** Read over and over, and put up only what is new. */
@@ -244,9 +257,8 @@ export function followState<T>(
     stopAsking = keepAsking(() =>
       read((value) => {
         const now = JSON.stringify(value)
-        if (now === last) return
-        put(value, last !== undefined)
-        last = now
+        if (now === last) told = false
+        else if (put(value, last !== undefined)) last = now
       }),
     )
   }
