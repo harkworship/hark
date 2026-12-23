@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use hark_bible::{NewSong, NewSongSection};
 use hark_decks::disk_reason;
 
-use super::{capitalize, file_label, song_sort_key, unread};
+use super::{capitalize, file_label, read_text, song_sort_key, unread};
 
 /// Words that start a non-stanza section, optionally followed by a number. The
 /// list is fixed so a short lyric line like "Alleluia!" is never read as a
@@ -195,7 +195,7 @@ pub(super) fn parse_txt_folder(dir: &Path) -> Result<(Vec<NewSong>, Vec<String>)
     let mut errors = Vec::new();
     for path in files {
         let label = file_label(&path);
-        let raw = match std::fs::read_to_string(&path) {
+        let raw = match read_text(&path) {
             Ok(s) => s,
             Err(e) => {
                 errors.push(format!("{label}: {}", disk_reason(&e)));

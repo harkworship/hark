@@ -156,6 +156,12 @@ fn file_label(path: &Path) -> String {
     )
 }
 
+/// The text of a hymnal file, without the byte order mark some editors put in front.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
+}
+
 /// What to say when a hymnal file or its folder can't be read.
 fn unread(path: &Path, e: &std::io::Error) -> String {
     format!("Hark couldn't read {}: {}", path.display(), disk_reason(e))
@@ -303,7 +309,7 @@ pub async fn import_hark_hymnal(
     } else {
         let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
             let p = Path::new(&path);
-            let text = std::fs::read_to_string(p).map_err(|e| unread(p, &e))?;
+            let text = read_text(p).map_err(|e| unread(p, &e))?;
             parse_hark_json_full(&text)
         })
         .await?;

@@ -115,9 +115,9 @@ The NDI SDK isn't in this repo, because NDI's licence doesn't allow it. `bun run
 
 After reviewing the NDI SDK licence, a maintainer who accepts it can set the repository variable `NDI_ACCEPT_LICENSE=yes`. Configure the release token and Apple credentials listed in [.github/workflows/release.yml](.github/workflows/release.yml).
 
-To find out whether all five installers still build, open the Release workflow on the Actions page and press Run workflow. It builds and checks them, keeps them on the run for 3 days and makes no release.
+To find out whether all five installers still build, open the Release workflow on the Actions page and press Run workflow. It builds and checks them, keeps them on the run for 3 days and makes no release. The same trial runs by itself each night that `main` has changed.
 
-Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version and runs tests. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
+Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version, runs the tests and looks for known security holes in the packages Hark uses. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
 
 Once all five installers pass the build checks, the workflow creates a draft in [harkworship/hark-releases](https://github.com/harkworship/hark-releases) with SHA-256 checksums. Test those downloads on clean machines and rehearse with all three outputs before publishing.
 

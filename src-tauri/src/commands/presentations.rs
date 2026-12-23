@@ -46,12 +46,25 @@ fn log_report(report: &Value) {
     }
 }
 
-/// What the operator should check after an import, when slides or objects
-/// were left out or a picture is only partly drawn. Guesses that keep the slide looking right, like a changed
-/// transition, stay in the log.
+/// Dates PowerPoint would have kept up to date, by the numbers of their slides.
+fn fixed_dates(slides: &[usize]) -> Option<String> {
+    let on = match slides {
+        [] => return None,
+        [n] => return Some(format!("A date on slide {n} won't update by itself.")),
+        [a, b] => format!("slides {a} and {b}"),
+        [a, b, c] => format!("slides {a}, {b} and {c}"),
+        more => format!("{} slides", more.len()),
+    };
+    Some(format!("Dates on {on} won't update by themselves."))
+}
+
+/// What the operator should check after an import: slides or objects that were left
+/// out, pictures and charts that lost some of their look, and dates that stay put.
+/// Guesses that keep the slide looking right, like a changed transition, stay in the log.
 fn import_note(report: &Value) -> Option<String> {
-    let (mut blank, mut left_out, mut partial) = (0usize, 0usize, false);
-    for slide in report["slides"].as_array().into_iter().flatten() {
+    let (mut blank, mut left_out, mut partial, mut charts) = (0usize, 0usize, false, 0usize);
+    let mut dated = Vec::new();
+    for (i, slide) in report["slides"].as_array().into_iter().flatten().enumerate() {
         for issue in slide["issues"].as_array().into_iter().flatten() {
             match issue["code"].as_str() {
                 Some("slide-failed") => blank += 1,
@@ -59,6 +72,8 @@ fn import_note(report: &Value) -> Option<String> {
                     left_out += 1;
                 }
                 Some("picture-partial") => partial = true,
+                Some("chart-partial") => charts += 1,
+                Some("date-fixed") if dated.last() != Some(&(i + 1)) => dated.push(i + 1),
                 _ => {}
             }
         }
@@ -76,6 +91,10 @@ fn import_note(report: &Value) -> Option<String> {
     if partial {
         parts.push("Some pictures may look different.".into());
     }
+    if charts > 0 {
+        parts.push(format!("{} may look different.", plural(charts, "chart", "charts")));
+    }
+    parts.extend(fixed_dates(&dated));
     (!parts.is_empty()).then(|| format!("{} Check the deck before the service.", parts.join(" ")))
 }
 
@@ -132,13 +151,20 @@ fn file_name(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The bytes of the `.pptx` at `path`. One longer than `most` is refused by its length,
+/// before any of it takes up memory.
+fn read_deck(path: &Path, most: u64) -> Result<Vec<u8>, String> {
+    let unread = |e: std::io::Error| format!("Hark couldn't read this file: {}", hark_decks::disk_reason(&e));
+    if std::fs::metadata(path).map_err(unread)?.len() > most {
+        return Err(hark_pptx::ConvertError::TooLarge.to_string());
+    }
+    std::fs::read(path).map_err(unread)
+}
+
 /// Import the `.pptx` at `path` as an editable deck.
 #[tauri::command]
 pub async fn import_pptx(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    import(&app, file_name(&path), move || {
-        std::fs::read(&path).map_err(|e| format!("Hark couldn't read this file: {}", hark_decks::disk_reason(&e)))
-    })
-    .await
+    import(&app, file_name(&path), move || read_deck(Path::new(&path), hark_pptx::MAX_COMPRESSED)).await
 }
 
 /// Import a dropped `.pptx` as an editable deck.
@@ -245,6 +271,41 @@ mod tests {
         assert_eq!(import_note(&guesses), None);
         let partial = serde_json::json!({"slides": [{"issues": [{"code": "picture-partial"}, {"code": "picture-partial"}]}]});
         assert_eq!(import_note(&partial).as_deref(), Some("Some pictures may look different. Check the deck before the service."));
+    }
+
+    #[test]
+    fn the_note_names_charts_that_lost_some_of_their_look() {
+        let deck = |charts: usize| {
+            let issues = vec![serde_json::json!({"code": "chart-partial"}); charts];
+            import_note(&serde_json::json!({"slides": [{"issues": issues}]})).unwrap()
+        };
+        assert_eq!(deck(1), "1 chart may look different. Check the deck before the service.");
+        assert_eq!(deck(2), "2 charts may look different. Check the deck before the service.");
+    }
+
+    #[test]
+    fn the_note_says_which_slides_have_a_date_that_stays_put() {
+        let deck = |dated: &[usize]| {
+            let date = serde_json::json!({"code": "date-fixed"});
+            let slides: Vec<_> = (1..=9)
+                .map(|n| serde_json::json!({"issues": if dated.contains(&n) { vec![&date, &date] } else { Vec::new() }}))
+                .collect();
+            import_note(&serde_json::json!({"slides": slides})).unwrap()
+        };
+        assert_eq!(deck(&[3]), "A date on slide 3 won't update by itself. Check the deck before the service.");
+        assert_eq!(deck(&[3, 5]), "Dates on slides 3 and 5 won't update by themselves. Check the deck before the service.");
+        assert_eq!(deck(&[1, 3, 5]), "Dates on slides 1, 3 and 5 won't update by themselves. Check the deck before the service.");
+        assert_eq!(deck(&[1, 2, 3, 4]), "Dates on 4 slides won't update by themselves. Check the deck before the service.");
+    }
+
+    #[test]
+    fn a_file_too_big_to_open_is_refused_by_its_length() {
+        let root = temp_root();
+        let path = root.join("Sunday.pptx");
+        std::fs::write(&path, b"hello").unwrap();
+        assert_eq!(read_deck(&path, 5).unwrap(), b"hello");
+        assert_eq!(read_deck(&path, 4).unwrap_err(), "This deck is too large to open.");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -257,6 +257,7 @@ pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
                     stack.last_mut().unwrap().children.push(node);
                 }
             }
+            Event::Eof if stack.len() > 1 => return Err("the XML is cut short".into()),
             Event::Eof => break,
             _ => {}
         }
@@ -325,6 +326,10 @@ mod tests {
             b"<a>one & two</a>",
             b"<a>one \xff two</a>",
             b"<a>one</b>",
+            // Cut short: the inner node must not stand in for the whole document.
+            b"<a><b/>",
+            b"<a><b><c/></b>",
+            b"<a>one",
         ] {
             assert!(parse_xml(bad).is_err(), "{}", String::from_utf8_lossy(bad));
         }

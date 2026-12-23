@@ -69,9 +69,9 @@ impl Walker<'_> {
         };
         if fields.remove("flag").is_some() {
             self.issue(
-                "chart-kind",
+                "chart-partial",
                 None,
-                "Hark drew this chart as the nearest kind it knows.",
+                "Hark drew this chart as near as it could. Some of its look is lost.",
             );
         }
         let mut o = self.base_obj("chart", frame, gf, cx, None);

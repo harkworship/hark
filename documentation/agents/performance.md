@@ -10,7 +10,7 @@ Hark is judged by how it feels at minute 85 of a service on a cheap laptop, not 
 | Key press or click to visible feedback    | under 100 ms                                                            |
 | Typing in Search                          | no dropped frames, results under 100 ms                                 |
 | Heard card after the words are spoken     | as fast as detection allows, never held up by the UI                    |
-| Output windows and NDI                    | steady at the chosen rate (24, 30 or 60 fps), no dropped frames         |
+| Output windows and NDI                    | steady at the chosen rate (24 to 60 fps), no dropped frames             |
 | Cold start to a usable main window        | under 3 s, with models loading after the window is up                   |
 | Idle, nothing listening                   | close to 0% CPU, no timers firing for nothing                           |
 | Memory over a 90-minute service           | flat. Growth is a leak                                                  |

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hark_bible::{NewSong, NewSongSection};
 
-use super::xml::{parse_xml, XmlNode};
+use super::xml::{parse_xml, xml_text, XmlNode};
 use super::{capitalize, file_label, song_sort_key, tidy_section_text, unread};
 
 /// The longest hymn is a few KB. A zip can claim to hold far more than its own size.
@@ -245,14 +245,13 @@ pub(super) fn parse_openlyrics_zip(
 }
 
 /// Parse one `OpenLyrics` file and push the song or the error into the lists.
-fn push_openlyrics(
+pub(super) fn push_openlyrics(
     label: &str,
     bytes: &[u8],
     songs: &mut Vec<NewSong>,
     errors: &mut Vec<String>,
 ) {
-    let text = String::from_utf8_lossy(bytes);
-    match parse_openlyrics(&text) {
+    match xml_text(bytes).and_then(|text| parse_openlyrics(&text)) {
         Ok(song) => songs.push(song),
         Err(e) => errors.push(format!("{label}: {e}")),
     }

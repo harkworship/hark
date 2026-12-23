@@ -45,15 +45,14 @@ function layoutBars(el: ChartInput, out: ChartLayout, plot: Plot, segs: Segments
       const to = horizontal ? px(seg.hi, values) : py(seg.lo, values)
       const mid = plot.catCentre(ci) + offset
       const length = Math.max(0, to - from)
+      const color = s.pointColors?.[ci] ?? s.color
       out.marks.push(
         horizontal
-          ? { kind: "rect", x: from, y: mid - barW / 2, w: length, h: barW, color: s.color }
-          : { kind: "rect", x: mid - barW / 2, y: from, w: barW, h: length, color: s.color },
+          ? { kind: "rect", x: from, y: mid - barW / 2, w: length, h: barW, color }
+          : { kind: "rect", x: mid - barW / 2, y: from, w: barW, h: length, color },
       )
       if (s.labels)
-        out.dataLabels.push(
-          barLabel(el, s.values[ci] ?? 0, { from, to, mid, color: s.color, stacked }),
-        )
+        out.dataLabels.push(barLabel(el, s.values[ci] ?? 0, { from, to, mid, color, stacked }))
     })
   })
 }

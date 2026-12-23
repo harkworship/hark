@@ -294,6 +294,64 @@ fn archive_sorts_none_number_last() {
     assert_eq!(songs[1].number, None);
 }
 
+// ── Encodings ────────────────────────────────────────────────────
+
+/// `ol_song` with its XML declaration, one byte per letter.
+fn latin1_song(declaration: &str, title: &str) -> Vec<u8> {
+    format!("{declaration}{}", ol_song(title, Some(1)))
+        .chars()
+        .map(|c| u8::try_from(c).unwrap())
+        .collect()
+}
+
+fn read_song(bytes: &[u8]) -> Result<String, String> {
+    let (mut songs, mut errors) = (Vec::new(), Vec::new());
+    push_openlyrics("song.xml", bytes, &mut songs, &mut errors);
+    songs.pop().map(|s| s.title).ok_or_else(|| errors.remove(0))
+}
+
+#[test]
+fn openlyrics_keeps_its_accents_in_the_encoding_it_names() {
+    for name in ["ISO-8859-1", "windows-1252"] {
+        let xml = latin1_song(&format!("<?xml version=\"1.0\" encoding=\"{name}\"?>"), "Écoute, Père");
+        assert_eq!(read_song(&xml).unwrap(), "Écoute, Père", "{name}");
+    }
+    let wide = format!("\u{feff}<?xml version=\"1.0\" encoding=\"UTF-16\"?>{}", ol_song("Écoute", None));
+    let wide: Vec<u8> = wide.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(read_song(&wide).unwrap(), "Écoute");
+    for plain in ["", "\u{feff}", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<?xml version=\"1.0\"?>"] {
+        assert_eq!(read_song(format!("{plain}{}", ol_song("Ɛyɛ", None)).as_bytes()).unwrap(), "Ɛyɛ");
+    }
+}
+
+#[test]
+fn openlyrics_with_letters_hark_cannot_read_is_left_out_and_told() {
+    let declared = ["", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<?xml version=\"1.0\" encoding=\"klingon\"?>"];
+    for declaration in declared {
+        let told = read_song(&latin1_song(declaration, "Écoute"));
+        assert_eq!(
+            told.unwrap_err(),
+            "song.xml: Hark can't read some of its letters. Save it as UTF-8, then import it again.",
+            "{declaration}"
+        );
+    }
+}
+
+/// Notepad and some exporters start a file with a mark nobody can see.
+#[test]
+fn a_byte_order_mark_is_not_part_of_a_hymn() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("praise.txt"), "\u{feff}001 – Praise to the Lord\n1\nA line\n").unwrap();
+    let (songs, _) = parse_txt_folder(&dir).unwrap();
+    assert_eq!((songs[0].number, songs[0].title.as_str()), (Some(1), "Praise to the Lord"));
+
+    let file = dir.join("hymnal.json");
+    std::fs::write(&file, "\u{feff}{\"name\": \"Our Hymnal\", \"songs\": []}").unwrap();
+    let (meta, ..) = parse_hark_json_full(&read_text(&file).unwrap()).unwrap();
+    assert_eq!(meta.name, "Our Hymnal");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // ── Hark JSON ────────────────────────────────────────────────────
 
 #[test]

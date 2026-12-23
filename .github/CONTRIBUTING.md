@@ -14,7 +14,7 @@ bun run tauri dev
 
 If you're only touching UI, you can skip most of `setup:all`. Verse detection, Bible search and the output windows need the database and embeddings, so build those before working on anything there. NDI's SDK isn't in git: without it NDI says it isn't available and the rest of Hark works. `bun run download:ndi-sdk linux` (or `windows`, `macos`) fetches it from NDI into `sdk/ndi/`, and installer builds need it.
 
-Open devtools in the app window with F12, or Cmd+Option+I on a Mac. For Rust logs, set `RUST_LOG`:
+Open devtools in the app window with Ctrl+Shift+I, or Cmd+Option+I on a Mac. For Rust logs, set `RUST_LOG`:
 
 ```sh
 RUST_LOG=hark_detection=debug,hark_stt=debug bun run tauri dev
@@ -48,7 +48,7 @@ Then use the app. Type checks don't catch a slide that renders wrong on the proj
 - Nothing reaches the room without the operator choosing it, unless they turned on automatic showing.
 - Red means on air. Don't use it for errors, deletes or anything else. Errors and warnings are amber.
 - Hark talks to the operator through the island. Don't add toasts or pop-up banners.
-- Use the Mono tokens in `src/index.css`, not raw colours. Text never goes below 13 px.
+- Use the Mono tokens in `src/index.css`, not raw colours. Text never goes below 11 px, and that is for the smallest details only: labels are 13 px and body text is 14 px.
 - Button labels say what they do: "Send Verse 1 to Preview", not "Send". Wording is British English.
 
 ## Code

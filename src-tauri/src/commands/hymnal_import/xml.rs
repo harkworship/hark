@@ -1,5 +1,8 @@
 //! A small XML tree that doesn't mind namespaces, over quick-xml.
 
+use std::borrow::Cow;
+
+use quick_xml::encoding::{decode, detect_encoding, DetectedEncoding};
 use quick_xml::escape::unescape;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -103,6 +106,20 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
         attrs.push((key, val));
     }
     Ok(XmlNode::element(name, attrs))
+}
+
+/// The text of an XML file. One that isn't UTF-8 or UTF-16 is read in the encoding its
+/// first line names. A guess would put the wrong letters on screen.
+pub(super) fn xml_text(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
+    let found = detect_encoding(bytes).unwrap_or(DetectedEncoding::AsciiCompatible);
+    let bytes = &bytes[found.bom_len()..];
+    let as_named = || match Reader::from_reader(bytes).read_event_into(&mut Vec::new()) {
+        Ok(Event::Decl(first)) => decode(bytes, first.encoder()?).ok(),
+        _ => None,
+    };
+    decode(bytes, found.encoding()).ok().or_else(as_named).ok_or_else(|| {
+        "Hark can't read some of its letters. Save it as UTF-8, then import it again.".to_string()
+    })
 }
 
 /// Tags inside tags a song may have. Real ones use a handful. The tree is read
