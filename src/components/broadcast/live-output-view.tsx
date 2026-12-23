@@ -12,6 +12,7 @@ import { adaptThemeToScreen, WIDE, type ScreenSize } from "@/lib/screen-geometry
 import { mediaStyle } from "@/lib/media-frame"
 import {
   atEnd,
+  loopFromOut,
   loopFromStart,
   nativeLoop,
   reachedOut,
@@ -37,7 +38,7 @@ import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition
 import { verseFrames } from "@/components/broadcast/verse-frames"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { playable } from "@/lib/playable"
+import { keepMoving, playable, playFrom } from "@/lib/playable"
 
 interface LivePayload {
   theme: BroadcastTheme
@@ -396,10 +397,10 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     if (take !== syncedTake.current) {
       syncedTake.current = take
       applied.current = null
-      v.currentTime = trimStart(media)
       // `ended` can stay true until the rewind lands, and syncVideo does not
       // play a player at its end.
-      if (!media.paused) void v.play().catch(() => {})
+      if (media.paused) v.currentTime = trimStart(media)
+      else playFrom(v, trimStart(media))
     }
     const seeked = media.seekToken !== undefined && media.seekToken !== applied.current?.seekToken
     const restarted =
@@ -409,7 +410,10 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     syncedRev.current = rev
     // A clip that held its last frame paused itself there. A seek back plays
     // it again unless the operator paused it.
-    if (seeked && !media.paused && v.paused) void v.play().catch(() => {})
+    if (seeked && !media.paused && v.paused) {
+      void v.play().catch(() => {})
+      keepMoving(v)
+    }
     // Resumed at its end or out-point, the player stays there with nothing
     // left to play, so this is its end. A seek or restart moves it, though
     // `ended` can stay true until that seek lands.
@@ -418,10 +422,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
     // Loop is on and this player stopped at its end, for example it got there
     // just before the Loop frame did. Wrap it, as the main window's copy does.
     // A clip the operator paused stays put until Play.
-    else if (media.loop && !media.paused && !resumed && !restarted && atEnd(v, media)) {
-      v.currentTime = trimStart(media)
-      void v.play().catch(() => {})
-    }
+    else if (!media.paused && !resumed && !restarted && atEnd(v, media)) loopFromStart(v, media)
   }, [media, take, rev])
 
   // Keep playback inside [inPoint, outPoint] and loop the trimmed segment by hand.
@@ -430,10 +431,7 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) {
-      v.currentTime = trimStart(media)
-      return
-    }
+    if (media.loop) return loopFromOut(v, media)
     const playing = !v.paused
     v.pause()
     if (media.outPoint != null && v.currentTime > media.outPoint) v.currentTime = media.outPoint

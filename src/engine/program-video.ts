@@ -8,19 +8,19 @@ import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
   atEnd,
+  loopFromOut,
   loopFromStart,
   nativeLoop,
   reachedOut,
   seekToStart,
   syncVideo,
-  trimStart,
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
 import { MEDIA_ENDED, MEDIA_STARTED, type MediaEnded, type MediaStarted } from "@/lib/screens"
 import { programEnded, setProgramEnded, setProgress } from "./program-progress"
 import { all, on } from "./tauri"
 import { mediaStyle } from "@/lib/media-frame"
-import { playable } from "@/lib/playable"
+import { keepMoving, playable } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 
@@ -189,7 +189,7 @@ function onTimeUpdate() {
   const v = video
   if (!v || !media) return
   if (reachedOut(v, media)) {
-    if (media.loop) v.currentTime = trimStart(media)
+    if (media.loop) loopFromOut(v, media)
     else {
       v.pause()
       reachEnd()
@@ -225,6 +225,7 @@ function onSeeking() {
   endEnding()
   if (video?.paused && media && !media.paused && hold === null) {
     void video.play().catch(() => {})
+    keepMoving(video)
   }
 }
 
@@ -301,10 +302,7 @@ function apply(next: MediaItem | null, outgoing: TransitionSpec | null = null) {
   sync(v, next)
   // Loop is on while this copy sits at its end. The output's player wraps
   // from its end too, so wrap this copy and the monitor follows the room.
-  if (next.loop && !next.paused && hold === null && atEnd(v, next)) {
-    v.currentTime = trimStart(next)
-    void v.play().catch(() => {})
-  }
+  if (!next.paused && hold === null && atEnd(v, next)) loopFromStart(v, next)
   if (!resumed) return
   // The players do not start a clip that played to its end again. So an end
   // that came while paused runs the end behavior now, once this store update

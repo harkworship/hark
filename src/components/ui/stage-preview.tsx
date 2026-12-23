@@ -9,7 +9,7 @@ import {
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
 import type { TransitionSpec } from "@/types/transition"
 import { mediaStyle } from "@/lib/media-frame"
-import { loopFromStart, nativeLoop, reachedOut, seekToStart, trimStart } from "@/lib/media-trim"
+import { loopFromOut, loopFromStart, nativeLoop, reachedOut, seekToStart } from "@/lib/media-trim"
 import { playable } from "@/lib/playable"
 import { useVideoSync } from "@/hooks/use-video-sync"
 import { buildStartDelaySeconds } from "@/lib/transition"
@@ -290,7 +290,7 @@ function PreviewVideo({ media }: { media: MediaItem }) {
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || !reachedOut(v, media)) return
-    if (media.loop) v.currentTime = trimStart(media)
+    if (media.loop) loopFromOut(v, media)
     else v.pause()
   }
 

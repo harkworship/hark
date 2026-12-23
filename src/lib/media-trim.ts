@@ -1,4 +1,4 @@
-import { nativeLoopWorks } from "@/lib/playable"
+import { keepMoving, nativeLoopWorks, playFrom } from "@/lib/playable"
 import type { MediaItem } from "@/types"
 
 /**
@@ -40,9 +40,14 @@ export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
  */
 export function loopFromStart(v: HTMLVideoElement, media: MediaItem): boolean {
   if (!media.loop) return false
-  v.currentTime = trimStart(media)
-  void v.play().catch(() => {})
+  playFrom(v, trimStart(media))
   return true
+}
+
+/** Wrap a looping clip at its out-point. A paused one goes back too, and stays paused. */
+export function loopFromOut(v: HTMLVideoElement, media: MediaItem): void {
+  v.currentTime = trimStart(media)
+  keepMoving(v)
 }
 
 /** True once playback has reached the out-point. */
@@ -97,14 +102,11 @@ export function syncVideo(
     // or restart moves it. `play()` there would start it again from 0 or play
     // trimmed footage. A looping clip goes back to its trim start.
     else if (!atEnd(v, media) || restart || seek) void v.play().catch(() => {})
-    else if (media.loop) {
-      v.currentTime = trimStart(media)
-      void v.play().catch(() => {})
-    }
+    else if (media.loop) playFrom(v, trimStart(media))
   }
   if (restart) {
-    v.currentTime = trimStart(media)
-    if (!media.paused) void v.play().catch(() => {})
+    if (media.paused) v.currentTime = trimStart(media)
+    else playFrom(v, trimStart(media))
   }
   if (seek) v.currentTime = media.seekTime ?? 0
   if (withVolume && (first || media.volume !== prev.volume)) {

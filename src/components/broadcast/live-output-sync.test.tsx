@@ -106,6 +106,7 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().clearProgram()
     useOutputStore.setState({ outputOpen: false })
     vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
   it("lands a seek made during the hold in both players", async () => {
@@ -411,6 +412,24 @@ describe("program video and output player together", () => {
     expect(output().loop).toBe(true)
     expect(engine().currentTime).toBe(0)
     expect(enginePlayed()).toBe(true)
+  })
+
+  it("frees both players when a loop leaves them standing still", async () => {
+    vi.useFakeTimers()
+    useBroadcastStore.getState().setProgram(null, clip({ loop: true }))
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause)
+    for (const v of [output(), engine()]) {
+      set(v, { paused: false })
+      v.dispatchEvent(new Event("ended"))
+      expect(v.currentTime).toBe(2)
+      pause.mockClear()
+      play().mockClear()
+      vi.advanceTimersByTime(1000)
+      expect(pause.mock.contexts).toContain(v)
+      expect(play().mock.contexts).toContain(v)
+    }
   })
 
   it("keeps a last frame the operator paused when Loop goes on", async () => {

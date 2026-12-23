@@ -55,6 +55,26 @@ describe("looping", () => {
     expect(v.currentTime).toBe(0)
     expect(v.play).toHaveBeenCalledOnce()
   })
+
+  it("frees a slide or countdown video that stands still after a loop", () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal("window", { __HARK_MEDIA__: "http://127.0.0.1:41234/tok" })
+      const v = {
+        currentTime: 19.9,
+        paused: false,
+        isConnected: true,
+        play: vi.fn(() => Promise.resolve()),
+        pause: vi.fn(),
+      }
+      loopProps(true).onEnded!({ currentTarget: v } as never)
+      vi.advanceTimersByTime(1000)
+      expect(v.pause).toHaveBeenCalledOnce()
+      expect(v.play).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 /** Every `.tsx` and `.ts` file under `src`, tests left out. */

@@ -36,12 +36,48 @@ export function nativeLoopWorks(): boolean {
   return typeof window === "undefined" || !window.__HARK_MEDIA__
 }
 
-/** Start a video that reached its end again from the top. */
-function replay(e: SyntheticEvent<HTMLVideoElement>) {
-  const v = e.currentTarget
-  v.currentTime = 0
-  void v.play().catch(() => {})
+/** How long a player sent back to its start gets to move, and how often it is freed. */
+const MOVE_MS = 1000
+const MOVE_TRIES = 5
+
+/** The next look at each player that was sent back. */
+const looks = new WeakMap<HTMLVideoElement, ReturnType<typeof setTimeout>>()
+
+/**
+ * Free a player that says it plays but stands still. WebKitGTK does this
+ * after about one in twenty seeks back from the end, with no event to tell,
+ * and only a pause and a play gets it going. So look once a second until the
+ * picture moves, a few times at most. A paused or removed player is let go.
+ */
+export function keepMoving(v: HTMLVideoElement): void {
+  clearTimeout(looks.get(v))
+  if (v.paused) return
+  let at = v.currentTime
+  let tries = 0
+  const look = () => {
+    if (v.paused || !v.isConnected) return
+    if (v.currentTime !== at) {
+      // The first look may only see the seek land, so it takes a second to be sure.
+      if (tries > 0) return
+      at = v.currentTime
+    } else {
+      v.pause()
+      void v.play().catch(() => {})
+    }
+    if (++tries <= MOVE_TRIES) looks.set(v, setTimeout(look, MOVE_MS))
+  }
+  looks.set(v, setTimeout(look, MOVE_MS))
 }
+
+/** Send a player that reached its end back to `start` and play it from there. */
+export function playFrom(v: HTMLVideoElement, start: number): void {
+  v.currentTime = start
+  void v.play().catch(() => {})
+  keepMoving(v)
+}
+
+/** Start a video that reached its end again from the top. */
+const replay = (e: SyntheticEvent<HTMLVideoElement>) => playFrom(e.currentTarget, 0)
 
 /** The `loop` props for a video background that loops the whole file and has no end behavior of its own. */
 export function loopProps(loop: boolean | undefined): {

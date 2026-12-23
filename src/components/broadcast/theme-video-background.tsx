@@ -2,7 +2,7 @@ import { useRef } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import type { BroadcastTheme } from "@/types"
 import { adjustOf, filterOf, focusOf, objectPosition, videoFilter } from "@/lib/background-adjust"
-import { nativeLoopWorks, playable } from "@/lib/playable"
+import { keepMoving, nativeLoopWorks, playable, playFrom } from "@/lib/playable"
 import { isLayerHidden } from "@/lib/verse-renderer"
 
 /**
@@ -36,15 +36,14 @@ export function ThemeVideoBackground({
   const onTimeUpdate = () => {
     const v = videoRef.current
     if (!v || video.outPoint == null || v.currentTime < video.outPoint) return
-    if (video.loop) v.currentTime = video.inPoint ?? 0
-    else v.pause()
+    if (!video.loop) return v.pause()
+    v.currentTime = video.inPoint ?? 0
+    keepMoving(v)
   }
 
   const onEnded = () => {
     const v = videoRef.current
-    if (!v || !video.loop) return
-    v.currentTime = video.inPoint ?? 0
-    void v.play().catch(() => {})
+    if (v && video.loop) playFrom(v, video.inPoint ?? 0)
   }
 
   const onLoadedMetadata = () => {
