@@ -102,7 +102,6 @@ export function NextTag() {
   return <Badge data-slot="monitor-tag">Next</Badge>
 }
 
-/** The "On air" tag on On screen (Tag Live). */
 /** Taken, but Main is off and the NDI feed isn't carrying it, so the room sees nothing. */
 export function RoomOffTag() {
   return (
@@ -116,6 +115,7 @@ export function RoomOffTag() {
   )
 }
 
+/** The "On air" tag on On screen (Tag Live). */
 export function OnAirTag() {
   return (
     <Badge data-slot="monitor-tag" variant="live">

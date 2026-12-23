@@ -511,7 +511,7 @@ export function openTextBox(node: HTMLElement, id: string): (() => void) | undef
 
   liveText.current = boxCommands(box)
   // The studio ends the edit when focus lands outside the box and its
-  // toolbars and panels. See endEditOnFocus in slides-studio.tsx.
+  // toolbars and panels. See endEditOnFocus in studio-keys.ts.
   const stopTyping = takeTyping(box)
   const stopPlain = takePlainText(box)
   document.addEventListener("selectionchange", selection.remember)

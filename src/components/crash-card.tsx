@@ -46,15 +46,15 @@ function lostLine({ name, why }: Pick<LostScreen, "name" | "why">): string {
   return `${name} was disconnected before this, ${sees}`
 }
 
-/**
- * What the control window shows when it hits a render error: a calm card with
- * Reload and the details to send on.
- */
 /** A ref callback that does not change, so a re-render does not pull focus back. */
 function focusOnce(el: HTMLElement | null) {
   el?.focus()
 }
 
+/**
+ * What the control window shows when it hits a render error: a calm card with
+ * Reload and the details to send on.
+ */
 export function CrashCard({
   error,
   componentStack,
