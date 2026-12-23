@@ -2,7 +2,7 @@ import { DeskView } from "@/components/desks/desk-view"
 import { FirstLaunch } from "@/components/shell/first-launch-gate"
 import { TopBar } from "@/components/shell/top-bar"
 import { Tour } from "@/components/shell/tour"
-import { useSetupCovers } from "@/lib/setup-covers"
+import { useSetupCovers } from "@/engine/setup-covers"
 
 /**
  * The main window: the top bar, which never moves, over the desk you are on.

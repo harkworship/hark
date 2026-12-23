@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
-import { setup } from "@/lib/first-launch"
+import { setup } from "@/engine/first-launch"
 import { search } from "@/search/store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"

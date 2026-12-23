@@ -4,7 +4,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { searchContextWithFuse } from "@/lib/context-search"
 import type { Book, MeaningReply, SemanticSearchResult, SongHit, Verse } from "@/types"
 import { booksFailed, booksOf, retryBooks } from "./data"
-import { bookLabel, pickerStep, referenceText, verseTextQuery } from "./reference"
+import { bookLabel, pickerStep, referenceText, verseTextQuery } from "@/lib/bible-reference"
 import { answerKey } from "./rows"
 
 /** What the finder looks through. */

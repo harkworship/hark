@@ -12,7 +12,7 @@ import {
 import { useBindings } from "@/lib/hotkeys-live"
 import { matchAction, formatBinding, type ActionId } from "@/lib/hotkeys"
 import { Button } from "@/components/ui/button"
-import { setup } from "@/lib/first-launch"
+import { setup } from "@/engine/first-launch"
 import { cn } from "@/lib/utils"
 import { CheckIcon } from "lucide-react"
 import { Layout, CARD, Glow } from "./layout"

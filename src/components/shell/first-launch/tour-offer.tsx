@@ -1,5 +1,5 @@
 /** The card that offers a tour once setup is done. */
-import { useTourBlocked } from "@/lib/tour"
+import { useTourBlocked } from "@/engine/tour"
 import { SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useSettingsStore } from "@/stores/settings-store"

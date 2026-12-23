@@ -1,5 +1,5 @@
 /** The card every setup step sits in, with its steps bar. */
-import { STAGES, setup, type SetupStage } from "@/lib/first-launch"
+import { STAGES, setup, type SetupStage } from "@/engine/first-launch"
 import { cn } from "@/lib/utils"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"

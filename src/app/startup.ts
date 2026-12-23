@@ -3,17 +3,14 @@ import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
 import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
 import { hydrateSchedule, savedScheduleItems } from "@/stores/schedule-store"
 import { deleteLeftovers, hydrateMedia } from "@/stores/media-store"
-import {
-  cleanupRenderedDecks,
-  hydratePresentations,
-  hydratePresentationThemes,
-} from "@/stores/presentation-store"
+import { hydratePresentations, hydratePresentationThemes } from "@/stores/presentation-store"
 import { hydrateSermonSummary } from "@/stores/sermon-summary-persist"
 import { hydrateNdi } from "@/stores/ndi-store"
 import { readNdiFeeds } from "@/lib/ndi-lifecycle"
 import { hydrateOutput } from "@/stores/output-store"
 import { hydrateSongPrefs } from "@/stores/song-store"
 import { hydrateDesks } from "@/desks/store"
+import { cleanupRenderedDecks } from "@/engine/deck-folders"
 import { initStageSync } from "@/lib/stage-sync"
 import { initMediaRoot } from "@/lib/media-root"
 import { initDeckFonts } from "@/lib/deck-fonts"

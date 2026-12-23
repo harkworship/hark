@@ -51,7 +51,7 @@ import type { Presentation, TextElement, TextParagraph } from "@/types/presentat
 import { fontStack } from "@/lib/font-stack"
 import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { effectiveParagraphs } from "@/lib/rich-text"
-import { saveOnClose } from "@/lib/save-on-close"
+import { saveOnClose } from "../save-on-close"
 import { liveText } from "./actions"
 import { ELEMENTS } from "./templates"
 import { toggleLockEls } from "./ops"

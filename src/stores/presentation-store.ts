@@ -5,9 +5,10 @@ export { blankPresentation, defaultMaster } from "./presentation/new-parts"
 export {
   flushPresentations,
   hydratePresentations,
+  libraryOnDisk,
+  libraryReadFromDisk,
   savedSlidePaths,
   saveLibraryNow,
   writeBeforeLibrary,
 } from "./presentation/deck-files"
 export { flushPresentationThemes, hydratePresentationThemes } from "./presentation/theme-file"
-export { afterDeckCleanup, cleanupRenderedDecks } from "./presentation/rendered-decks"

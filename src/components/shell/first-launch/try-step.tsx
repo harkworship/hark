@@ -1,7 +1,7 @@
 /** Setup: say a verse and see Hark find it. */
 import { useSettingsStore } from "@/stores/settings-store"
 import { useMicChoices } from "@/lib/mic-choices"
-import { useSetup, setup } from "@/lib/first-launch"
+import { useSetup, setup } from "@/engine/first-launch"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useState, useEffect } from "react"
 import { useSpeechModel } from "@/lib/speech-model"

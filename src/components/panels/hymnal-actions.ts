@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
 import { forgetSongs } from "@/search/data"
 

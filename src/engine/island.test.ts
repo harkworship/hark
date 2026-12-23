@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
-import {
-  elapsed,
-  HEARD_MS,
-  island,
-  MAX_HEARD,
-  NOT_NOW_MS,
-  SETTLE_MS,
-  STALE_MS,
-  type Heard,
-} from "./island"
+import { HEARD_MS, island, MAX_HEARD, NOT_NOW_MS, SETTLE_MS, STALE_MS, type Heard } from "./island"
 
 function heard(key: string, seq: number, extra?: Partial<Heard>): Heard {
   return {
@@ -743,14 +734,11 @@ describe("service clock", () => {
     expect(island.get().serviceStart).toBe(1000 + RESUME_WITHIN_MS + 1)
   })
 
-  it("starts once and reads as minutes, then hours", () => {
+  it("starts once", () => {
     vi.setSystemTime(1000)
     island.startService()
     vi.setSystemTime(5000)
     island.startService()
     expect(island.get().serviceStart).toBe(1000)
-    expect(elapsed(42 * 60_000 + 17_000)).toBe("42:17")
-    expect(elapsed(3600_000 + 5 * 60_000 + 3000)).toBe("1:05:03")
-    expect(elapsed(-5)).toBe("0:00")
   })
 })

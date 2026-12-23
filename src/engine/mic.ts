@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { create } from "zustand"
-import { useSetup } from "@/lib/first-launch"
+import { useSetup } from "@/engine/first-launch"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"

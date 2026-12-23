@@ -1,7 +1,5 @@
-import { useBroadcastStore, pickThemeForKind } from "@/stores/broadcast-store"
 import { useBibleStore } from "@/stores/bible-store"
-import type { VerseRenderData } from "@/types"
-import type { Verse } from "@/types"
+import type { Verse, VerseRenderData } from "@/types"
 
 export function toVerseRenderData(verse: Verse, translation: string): VerseRenderData {
   return {
@@ -34,25 +32,4 @@ export function translationAbbrev(id: number | undefined, saved?: string): strin
   if (saved) return saved
   const loaded = useBibleStore.getState().translations.length > 0
   return loaded && id !== undefined ? "" : currentTranslationAbbrev()
-}
-
-export const broadcastActions = {
-  /** Stage a verse into Preview. It goes live only on Take. */
-  stageVerse: (verse: Verse, translation?: string) =>
-    useBroadcastStore
-      .getState()
-      .setPreview(
-        toVerseRenderData(verse, translation ?? currentTranslationAbbrev()),
-        null,
-        null,
-        "scripture",
-      ),
-  setPreview: (item: VerseRenderData | null) =>
-    useBroadcastStore.getState().setPreview(item, null, null, "scripture"),
-  take: () => useBroadcastStore.getState().take(),
-  clearProgram: () => useBroadcastStore.getState().clearProgram(),
-  getActiveTheme: () => {
-    const s = useBroadcastStore.getState()
-    return pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.programKind)
-  },
 }

@@ -1,7 +1,7 @@
 import { island } from "@/engine/island"
 import { addVerses, sendVerses } from "@/search/actions"
 import { booksOf, chapterFailed, chapterOf, retryChapter } from "@/search/data"
-import { gridMove, pickLabel, pickerStep, referenceText } from "@/search/reference"
+import { gridMove, pickLabel, pickerStep, referenceText } from "@/lib/bible-reference"
 import { search } from "@/search/store"
 import type { Book, Verse } from "@/types"
 

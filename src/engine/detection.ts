@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { currentProgramRevision, isHeld, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -11,7 +11,7 @@ import {
 } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
-import { practicing } from "@/lib/first-launch"
+import { practicing } from "@/engine/first-launch"
 import type {
   DetectionResult,
   HymnalMissing,

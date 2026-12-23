@@ -1,6 +1,6 @@
 import type { ParsedReference } from "@/lib/reference-parser"
 import type { Book, MediaItem, Presentation, SongHit, Verse } from "@/types"
-import { bookLabel, readReference } from "./reference"
+import { bookLabel, readReference } from "@/lib/bible-reference"
 import type { Scope } from "./store"
 
 /** One line in the finder. */

@@ -28,7 +28,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { startKeymap } from "@/engine/keymap"
 import { startSongs } from "@/engine/songs"
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"

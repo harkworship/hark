@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useMediaStore } from "@/stores/media-store"
-import { draft, MAX_PHOTOS, useDraft, type DraftPhoto } from "@/lib/ai-deck/draft"
+import { draft, MAX_PHOTOS, useDraft, type DraftPhoto } from "@/engine/ai-deck/draft"
 import { cn } from "@/lib/utils"
 
 /** Pick photos from Your photos, the images in the Media library. */

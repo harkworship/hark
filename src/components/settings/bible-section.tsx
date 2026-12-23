@@ -10,7 +10,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { chooseTranslation } from "@/engine/translation"
-import { languageName, packs, usePacks } from "@/lib/packs"
+import { languageName, packs, usePacks } from "@/engine/packs"
 import { cn } from "@/lib/utils"
 import { useBibleStore } from "@/stores/bible-store"
 import { AddBibleRows } from "./add-packs"

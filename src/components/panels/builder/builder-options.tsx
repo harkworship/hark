@@ -7,7 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { draft, SLIDE_COUNTS, useDraft } from "@/lib/ai-deck/draft"
+import { draft, SLIDE_COUNTS, useDraft } from "@/engine/ai-deck/draft"
 import { KITS, KIT_IDS, type KitId } from "@/lib/kits"
 
 /** The pill that every control in the bar shares. */

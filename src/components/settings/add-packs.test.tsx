@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
-import { packs, usePacks } from "@/lib/packs"
+import { packs, usePacks } from "@/engine/packs"
 import { useSongStore } from "@/stores/song-store"
 import { AddHymnalRows } from "./add-packs"
 

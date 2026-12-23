@@ -29,7 +29,7 @@ import {
 } from "@/stores"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { programShowsItem } from "@/stores/schedule-store"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { summaryLabel } from "@/engine/summary-deck"
 import { chapterFailed, fetchChapter, onChapterLoaded } from "@/lib/chapters"
 import { formatBinding } from "@/lib/hotkeys"

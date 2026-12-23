@@ -78,7 +78,8 @@ import type { Presentation } from "@/types/presentation"
 import type { ScheduleItem } from "@/types/schedule"
 import { useBroadcastStore } from "@/stores"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { SAVE_STALL_MS, saveBeforeLeaving, saveLatest, saveOnClose } from "./save-on-close"
+import { saveLatest } from "@/lib/save-latest"
+import { SAVE_STALL_MS, saveBeforeLeaving, saveOnClose } from "./save-on-close"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
 

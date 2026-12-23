@@ -1,5 +1,5 @@
 import { HistoryIcon, ScrollTextIcon } from "lucide-react"
-import { elapsed } from "@/engine/island"
+import { clockText } from "@/lib/clock-text"
 import { sermon, showSummaryProblem, useResumeWindow } from "@/engine/sermon"
 import { useChipInput } from "@/hooks/use-summary-deck"
 import { sermonTimer, useSermonClock } from "@/engine/sermon-timer"
@@ -22,7 +22,7 @@ function SermonTime() {
   const bind = (el: HTMLElement | null) => {
     if (!el) return
     const paint = () => {
-      el.textContent = elapsed(sermonTimer.elapsed())
+      el.textContent = clockText(sermonTimer.elapsed())
     }
     paint()
     if (!running) return

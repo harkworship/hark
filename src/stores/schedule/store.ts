@@ -1,7 +1,7 @@
 /** The schedule store: its rows, its cursors and how rows change. */
 import { create } from "zustand"
 import type { ScheduleItem } from "@/types"
-import { knownTranslationAbbrev } from "@/hooks/use-broadcast"
+import { knownTranslationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import type { ScheduleState } from "./state"

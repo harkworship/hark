@@ -1,8 +1,8 @@
 /** First launch: the welcome or the current setup step, then the offer of a tour. */
 import { useSettingsStore } from "@/stores/settings-store"
-import { useSetup, tourOffer, setup } from "@/lib/first-launch"
-import { useTour } from "@/lib/tour"
-import { useSetupCovers } from "@/lib/setup-covers"
+import { useSetup, tourOffer, setup } from "@/engine/first-launch"
+import { useTour } from "@/engine/tour"
+import { useSetupCovers } from "@/engine/setup-covers"
 import { useRef, useEffect } from "react"
 import { default as markUrl } from "@/assets/brand/hark-mark.svg"
 import { Button } from "@/components/ui/button"

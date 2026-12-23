@@ -1,4 +1,4 @@
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 
 /**
  * The hymnal list and the first browse list, loaded once at startup. The

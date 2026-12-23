@@ -127,7 +127,7 @@ async function boot() {
   const schedules = await import("@/stores/schedule-store")
   await presentations.hydratePresentations()
   await schedules.hydrateSchedule()
-  const { refreshRenderedDeck } = await import("./use-presentations")
+  const { refreshRenderedDeck } = await import("./deck-render")
   return { refresh: refreshRenderedDeck, ...presentations, ...schedules }
 }
 
@@ -139,11 +139,11 @@ async function start(newProcess: boolean) {
   vi.resetModules()
   if (newProcess) for (const f of [library, schedule]) f.cache = { ...f.disk }
   firstCleanup = newProcess
-  const { loadSavedData } = await import("@/lib/startup")
+  const { loadSavedData } = await import("@/app/startup")
   await loadSavedData()
-  const presentations = await import("@/stores/presentation-store")
-  await presentations.afterDeckCleanup()
-  const { refreshRenderedDeck } = await import("./use-presentations")
+  const { afterDeckCleanup } = await import("./deck-folders")
+  await afterDeckCleanup()
+  const { refreshRenderedDeck } = await import("./deck-render")
   return { refresh: refreshRenderedDeck }
 }
 
@@ -318,7 +318,7 @@ describe("a re-render in a new session", () => {
     const { usePresentationStore } = await import("@/stores/presentation-store")
     // The operator imports the deck again in this session.
     usePresentationStore.getState().addItems([savedDeck("r1")])
-    const { refreshRenderedDeck } = await import("./use-presentations")
+    const { refreshRenderedDeck } = await import("./deck-render")
     renderTo("r2")
     await refreshRenderedDeck("deck")
 

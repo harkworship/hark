@@ -50,7 +50,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
-import { packs as packStore, usePacks } from "@/lib/packs"
+import { packs as packStore, usePacks } from "@/engine/packs"
 import { useBibleStore } from "@/stores/bible-store"
 import { BibleSection } from "./bible-section"
 

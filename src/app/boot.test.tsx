@@ -28,7 +28,7 @@ const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, e
   })
 
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }))
-vi.mock("@/App", () => ({ default: () => null }))
+vi.mock("@/app/App", () => ({ default: () => null }))
 vi.mock("@/components/crash-card", () => ({ CrashCard: () => null }))
 vi.mock("@/components/error-boundary", () => ({
   ErrorBoundary: ({ children }: { children: unknown }) => children,
@@ -36,14 +36,14 @@ vi.mock("@/components/error-boundary", () => ({
 vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: unknown }) => children,
 }))
-vi.mock("@/hooks/use-bible", () => ({ bibleActions: { loadTranslations: translations } }))
+vi.mock("@/search/bible", () => ({ bibleActions: { loadTranslations: translations } }))
 vi.mock("@/engine", () => ({ startEngine: engine }))
 vi.mock("@/engine/notify", () => ({ notify: { error } }))
 vi.mock("@/engine/transcription", () => ({ transcription: { stopAll } }))
-vi.mock("@/lib/save-on-close", () => ({ saveOnClose }))
-vi.mock("@/lib/startup", () => ({ loadSavedData: load, PRESENTATIONS: "presentations" }))
+vi.mock("@/components/studio/save-on-close", () => ({ saveOnClose }))
+vi.mock("@/app/startup", () => ({ loadSavedData: load, PRESENTATIONS: "presentations" }))
 vi.mock("@/lib/key-notice", () => ({ announceKeyChanges: vi.fn() }))
-vi.mock("@/lib/library-notice", () => ({ announceLibraryFault: libraryFault }))
+vi.mock("@/app/library-notice", () => ({ announceLibraryFault: libraryFault }))
 vi.mock("@/stores/settings-store", () => ({
   takeKeyNotice: () => null,
   useSettingsStore: { getState: () => ({ hotkeys: {} }) },

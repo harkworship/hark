@@ -1,9 +1,9 @@
 /** The ways out of setup: open Hark, start the tour, or finish from somewhere else. */
-import { tour } from "@/lib/tour"
+import { tour } from "@/engine/tour"
 import { useSettingsStore } from "@/stores/settings-store"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { flushSync } from "react-dom"
-import { setup, useSetup } from "@/lib/first-launch"
+import { setup, useSetup } from "@/engine/first-launch"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { focusHome } from "./focus"
 

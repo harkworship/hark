@@ -102,7 +102,7 @@ export interface ScheduleState {
 /**
  * Bilingual display options the caller passes when adding or cueing a song.
  * They come in as arguments so `schedule-store` never imports `song-store`,
- * which keeps the store imports acyclic. `use-songs.present` (cueSong) and the
+ * which keeps the store imports acyclic. `present` in `search/songs.ts` (cueSong) and the
  * songs-tab Add button (addSong) read `displayMode` and `familySibling` from
  * the song store and pass them here. Schedule-strip drag-drop leaves them out,
  * which means "primary".

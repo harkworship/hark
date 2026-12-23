@@ -4,7 +4,7 @@ import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
 const invoke = vi.hoisted(() => vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>())
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { scheduleActions } from "@/stores/schedule-store"

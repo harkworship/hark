@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 const summaryFlush = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
 vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: summaryFlush }))
 const saveLatest = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
-vi.mock("@/lib/save-on-close", () => ({ saveLatest }))
+vi.mock("@/lib/save-latest", () => ({ saveLatest }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
@@ -27,7 +27,7 @@ import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
-import { LOOP_WITHIN_MS, noteCrash, SAVE_WAIT_MS } from "@/lib/crash-recovery"
+import { LOOP_WITHIN_MS, noteCrash, SAVE_WAIT_MS } from "@/engine/crash-recovery"
 import { CrashCard } from "./crash-card"
 import { ErrorBoundary } from "./error-boundary"
 

@@ -83,11 +83,11 @@ import {
   setupShowing,
   tourOffer,
   useSetup,
-} from "@/lib/first-launch"
+} from "@/engine/first-launch"
 import { useServiceKeys } from "@/lib/service-keys"
 import { speechModel, useSpeechModel } from "@/lib/speech-model"
-import { useSetupCovers } from "@/lib/setup-covers"
-import { tour, useTour } from "@/lib/tour"
+import { useSetupCovers } from "@/engine/setup-covers"
+import { tour, useTour } from "@/engine/tour"
 import { useAudioStore } from "@/stores/audio-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useCloudStore } from "@/stores/cloud-store"

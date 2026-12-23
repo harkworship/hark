@@ -3,7 +3,7 @@ import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { chapterOf, retryChapter, useChapterFailed } from "@/search/data"
-import { bookLabel, rangeLabel, type PickerStep } from "@/search/reference"
+import { bookLabel, rangeLabel, type PickerStep } from "@/lib/bible-reference"
 import type { Book, Verse } from "@/types"
 import { Loader } from "@/components/ui/loader"
 

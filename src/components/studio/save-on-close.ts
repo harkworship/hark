@@ -5,28 +5,11 @@
  */
 import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
-import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
-import { flushSchedule, useScheduleStore } from "@/stores/schedule-store"
-import { flushNdi } from "@/stores/ndi-store"
-import { flushSettings } from "@/stores/settings-store"
-import { flushSermonSummary } from "@/stores/sermon-summary-persist"
+import { notWritten, saveLatest } from "@/lib/save-latest"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores"
-import { isDirty as sceneThemeDirty } from "@/components/studio/theme/actions"
-import { isDirty as presThemeDirty } from "@/components/studio/pres-theme/actions"
-
-/**
- * Fields such as the deck name commit when they lose focus. Blur the focused
- * one, so an edit still in it is in the deck before the write.
- */
-function commitFocusedField(): void {
-  const el = globalThis.document?.activeElement as HTMLElement | null | undefined
-  if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
-    el.blur()
-  }
-}
-
-/** What the last save could not write: the deck library, the schedule, or both. */
-let failed = { library: false, schedule: false }
+import { isDirty as sceneThemeDirty } from "./theme/actions"
+import { isDirty as presThemeDirty } from "./pres-theme/actions"
 
 /** True while a Scripture, Song or Presentation theme Studio holds changes that are not saved. */
 function themeDraftUnsaved(): boolean {
@@ -41,61 +24,9 @@ function themeDraftUnsaved(): boolean {
   )
 }
 
-/** The save running now. Done and a quit that overlap share it. */
-let saving: Promise<boolean> | null = null
-
-/**
- * Write the open deck, the library, the schedule and the sermon summary
- * draft, and go round again while edits land during the write. Resolves true
- * once nothing is newer than the disk, and false when a write fails. A field
- * can be typed in while the write runs, so it is committed again before the
- * check. A call while a save runs joins it, so two callers never publish the
- * same draft over each other.
- */
-export function saveLatest(): Promise<boolean> {
-  saving ??= saveLoop().finally(() => (saving = null))
-  return saving
-}
-
-async function saveLoop(): Promise<boolean> {
-  commitFocusedField()
-  let published: unknown = null
-  for (;;) {
-    const s = usePresentationStore.getState()
-    const draft = s.isEditorOpen ? s.draft : null
-    // Each draft revision goes into the library once.
-    if (draft && draft !== published) {
-      s.saveEditor()
-      published = draft
-    }
-    const items = usePresentationStore.getState().items
-    const rows = useScheduleStore.getState().items
-    // The summary draft, the settings and the NDI outputs are written too. A
-    // failed write tells the operator itself, and it does not hold the close
-    // back like a deck does.
-    const [library, schedule] = await Promise.all([
-      flushPresentations(),
-      flushSchedule(),
-      flushSermonSummary(),
-      flushSettings(),
-      flushNdi(),
-    ])
-    failed = { library: !library, schedule: !schedule }
-    if (!library || !schedule) return false
-    commitFocusedField()
-    const now = usePresentationStore.getState()
-    if (
-      (now.isEditorOpen ? now.draft : null) === draft &&
-      now.items === items &&
-      useScheduleStore.getState().items === rows
-    )
-      return true
-  }
-}
-
 /** What did not reach the disk, in the words the question uses. */
 function failedWhat(what: keyof typeof ASK_ENDING): string {
-  const { library, schedule } = failed
+  const { library, schedule } = notWritten()
   const subject =
     library && schedule
       ? "this deck and the schedule"
@@ -125,7 +56,7 @@ const ASK_ENDING = {
 async function askLeave(what: keyof typeof ASK_ENDING): Promise<boolean> {
   try {
     const { ending, okLabel } = ASK_ENDING[what]
-    const { schedule, library } = failed
+    const { schedule, library } = notWritten()
     return await ask(`Hark couldn't write ${failedWhat(what)} to disk. ${ending}`, {
       title: schedule && !library ? "The schedule didn't save" : "The deck didn't save",
       kind: "warning",

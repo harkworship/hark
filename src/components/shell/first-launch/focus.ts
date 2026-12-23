@@ -1,5 +1,5 @@
 /** Where the keyboard goes when a setup card opens or closes. */
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { flushSync } from "react-dom"
 
 /**

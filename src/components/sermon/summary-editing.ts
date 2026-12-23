@@ -4,7 +4,7 @@
  * Space is Take.
  */
 import { useRef, type RefObject } from "react"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import type { useSermonSummary } from "@/hooks/use-sermon-summary"
 import { closestPoint, type Editing, useSermonSummaryStore } from "@/stores/sermon-summary-store"

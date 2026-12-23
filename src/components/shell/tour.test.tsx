@@ -15,7 +15,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { startOutputEvents } from "@/engine/outputs"
-import { ARROW_HOLD_MS, placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/lib/tour"
+import { ARROW_HOLD_MS, placeCard, ringBox, tour, TOUR_STEPS, useTour } from "@/engine/tour"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import { useOutputStore } from "@/stores/output-store"

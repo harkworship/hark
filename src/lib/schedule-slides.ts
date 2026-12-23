@@ -1,6 +1,6 @@
 import type { ScheduleItem, ScheduleSlide, SongScheduleItem } from "@/types/schedule"
 import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
-import { translationAbbrev } from "@/hooks/use-broadcast"
+import { translationAbbrev } from "@/lib/verse-item"
 import type { Verse } from "@/types/bible"
 import { buildSongSlides, songSlideRules } from "@/lib/song-slides"
 import { outputSlides } from "@/lib/flatten-slide"

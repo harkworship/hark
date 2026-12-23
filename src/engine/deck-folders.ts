@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Presentation, Slide, ScheduleItem } from "@/types"
 import { scheduleFileRead } from "@/stores/schedule-store"
-import { libraryOnDisk, libraryReadFromDisk } from "./deck-files"
+import { libraryOnDisk, libraryReadFromDisk } from "@/stores/presentation-store"
 
 /** The boot cleanup of deck folders, once startup has called it. */
 let deckCleanup: Promise<void> = Promise.resolve()

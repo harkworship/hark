@@ -1,5 +1,5 @@
-import { setupShowing, useSetup } from "@/lib/first-launch"
-import { useTour } from "@/lib/tour"
+import { setupShowing, useSetup } from "@/engine/first-launch"
+import { useTour } from "@/engine/tour"
 import { useSettingsStore } from "@/stores/settings-store"
 
 /**

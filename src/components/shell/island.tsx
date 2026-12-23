@@ -17,12 +17,13 @@ import {
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { activeDesk, desks, useDesks } from "@/desks/store"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
-import { elapsed, HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
+import { HEARD_MS, island, useIsland, type Heard, type LostScreen } from "@/engine/island"
+import { clockText } from "@/lib/clock-text"
 import { retryScreen } from "@/engine/screen-watch"
 import { summaryPillFor, useSummaryDeck } from "@/engine/summary-deck"
 import { transcription } from "@/engine/transcription"
-import { useSetupCovers } from "@/lib/setup-covers"
+import { useSetupCovers } from "@/engine/setup-covers"
 import { cn } from "@/lib/utils"
 import { feedCarries, isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
@@ -624,7 +625,7 @@ function ServiceClock() {
   const bind = (el: HTMLElement | null) => {
     if (!el) return
     const paint = () => {
-      el.textContent = elapsed(Date.now() - start)
+      el.textContent = clockText(Date.now() - start)
     }
     paint()
     const timer = setInterval(paint, 1000)

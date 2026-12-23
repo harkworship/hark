@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Verse } from "@/types"
 import { useBibleStore } from "@/stores/bible-store"
-import { bibleActions } from "./use-bible"
+import { bibleActions } from "./bible"
 
 const pending = new Map<number, (v: Verse[]) => void>()
 

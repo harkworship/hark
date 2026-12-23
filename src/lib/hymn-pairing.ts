@@ -8,8 +8,8 @@ import type { VerseRenderData } from "@/types/broadcast"
  * `song` tells the output which section this is, so a chorus can take the
  * chorus style.
  *
- * This lives in a pure lib instead of `use-songs` so lib code like
- * `schedule-slides` never imports a hook.
+ * This lives in a pure lib instead of `search/songs.ts` so lib code like
+ * `schedule-slides` never imports from a step above.
  */
 export function sectionToRenderData(song: SongSummary, section: SongSection): VerseRenderData {
   const numberPart = song.number != null ? ` · #${song.number}` : ""

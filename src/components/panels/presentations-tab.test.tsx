@@ -24,8 +24,8 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 })
 
 import { invoke } from "@tauri-apps/api/core"
-import { draft, useDraft } from "@/lib/ai-deck/draft"
-import { resetJobs, useJobStore } from "@/lib/ai-deck/run"
+import { draft, useDraft } from "@/engine/ai-deck/draft"
+import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { menuItem, openMenu, settle } from "./builder/test-helpers"
