@@ -39,7 +39,15 @@ import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
 import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
-import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
+import {
+  HOVER_DELAY_MS,
+  isDirty,
+  openTheme,
+  playLength,
+  readCache,
+  setAdjust,
+  undo,
+} from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
 
 declare global {
@@ -445,6 +453,58 @@ describe("Theme Studio", () => {
       expect(isDirty()).toBe(false)
       expect(island.get().notice?.title).toBe("The logo wasn't added")
       act(() => island.reset())
+    })
+  })
+
+  describe("a video that arrives after more work on the same theme", () => {
+    /** Pick a video, do `meanwhile` while it copies, then let it arrive. */
+    const pickWhile = async (meanwhile: () => void | Promise<void>) => {
+      let arrive!: (file: string) => void
+      vi.mocked(pickThemeBackgroundVideo).mockReturnValueOnce(
+        new Promise((resolve) => (arrive = resolve)),
+      )
+      act(() => island.reset())
+      click(get("button", "Background"))
+      await act(async () => get("button", "Video").click())
+      await meanwhile()
+      await act(async () => arrive("/library/loop.mp4"))
+    }
+    afterEach(() => act(() => island.reset()))
+
+    it("lands on the copy a built-in was saved as", async () => {
+      await pickWhile(async () => {
+        act(() => bs().updateDraft({ name: "Harvest" }))
+        click(saveButton())
+        await written()
+        expect(d().builtin).toBe(false)
+      })
+      expect(d().name).toBe("Harvest")
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+      expect(island.get().notice).toBeNull()
+    })
+
+    it("lands on the built-in when that save fails", async () => {
+      disk.save.mockImplementationOnce(() => Promise.reject(new Error("No space left on device")))
+      await pickWhile(async () => {
+        act(() => bs().updateDraft({ name: "Harvest" }))
+        click(saveButton())
+        await written()
+        expect(d().builtin).toBe(true)
+      })
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+    })
+
+    it("leaves a background chosen since then alone, is kept, and says so", async () => {
+      await pickWhile(() => click(get("button", "Gradient Ember")))
+      expect(d().background.type).toBe("gradient")
+      expect(themeUi.get().uploads[0].src).toBe("/library/loop.mp4")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it("still lands when only the darkness changed", async () => {
+      await pickWhile(() => act(() => setAdjust({ darken: 40 })))
+      expect(d().background.type).toBe("video")
+      expect(d().background.adjust?.darken).toBe(40)
     })
   })
 
