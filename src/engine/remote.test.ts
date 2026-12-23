@@ -56,9 +56,23 @@ let previewRev = 0
 
 beforeEach(() => {
   mockInvoke.mockReset().mockResolvedValue(undefined)
-  // For a moment after a Show, Hark holds a second one of the Preview it moved
-  // on to. An earlier test's Show must not hold this one's.
-  useBroadcastStore.setState({ previewRev: (previewRev += 1000) })
+  useBroadcastStore.setState({
+    // For a moment after a Show, Hark holds a second one of the Preview it moved
+    // on to. An earlier test's Show must not hold this one's.
+    previewRev: (previewRev += 1000),
+    program: null,
+    programMedia: null,
+    programSlide: null,
+    programCountdown: null,
+    preview: null,
+    previewMedia: null,
+    previewSlide: null,
+    preBlackProgram: null,
+    preBlackMedia: null,
+    preBlackSlide: null,
+    preBlackCountdown: null,
+    preBlackSource: null,
+  })
 })
 
 /**
@@ -1319,20 +1333,6 @@ describe("remote v2", () => {
     })
     useRemoteStore.getState().clear()
     useSettingsDialogStore.setState({ isOpen: false, activeSection: "audio" })
-    useBroadcastStore.setState({
-      program: null,
-      programMedia: null,
-      programSlide: null,
-      programCountdown: null,
-      preview: null,
-      previewMedia: null,
-      previewSlide: null,
-      preBlackProgram: null,
-      preBlackMedia: null,
-      preBlackSlide: null,
-      preBlackCountdown: null,
-      preBlackSource: null,
-    })
     island.reset()
   })
 
