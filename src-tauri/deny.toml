@@ -8,7 +8,8 @@ ignore = [
 ]
 
 # Licences that let us ship Hark's installers. One that isn't here fails the
-# check, so somebody reads it before it goes in.
+# check, so somebody reads it before it goes in. scripts/check-licenses.ts holds
+# the npm packages to this list too.
 [licenses]
 allow = [
     "0BSD",

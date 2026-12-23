@@ -78,6 +78,8 @@ jobs:
     needs: news
     if: needs.news.outputs.build == 'true'
     uses: ./.github/workflows/dependencies.yml
+    with:
+      shipped-only: true
 
   preflight:
     name: Check release inputs

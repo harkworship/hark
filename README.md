@@ -117,7 +117,7 @@ After reviewing the NDI SDK licence, a maintainer who accepts it can set the rep
 
 To find out whether all five installers still build, open the Release workflow on the Actions page and press Run workflow. It builds and checks them, keeps them on the run for 3 days and makes no release. The same trial runs by itself each night that `main` has changed.
 
-Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version, runs the tests and looks for known security holes in the packages Hark uses. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
+Push a version tag such as `v0.1.0-rc.8` on the reviewed commit to build a candidate. The workflow checks the version, runs the tests and looks for known security holes and unread licences in the packages that ship. It verifies the pinned inputs against [scripts/bundle-inputs.txt](scripts/bundle-inputs.txt). Before packaging, Hark checks that the starter database contains both hymnals, a working search index and the KJV verse IDs the bundled model expects.
 
 Once all five installers pass the build checks, the workflow creates a draft in [harkworship/hark-releases](https://github.com/harkworship/hark-releases) with SHA-256 checksums. Test those downloads on clean machines and rehearse with all three outputs before publishing.
 

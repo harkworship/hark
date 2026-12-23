@@ -57,7 +57,7 @@ Then use the app. Type checks don't catch a slide that renders wrong on the proj
 - Keep work out of React effects when it doesn't belong to a component. Listening to Tauri events, timers and keyboard handling belong in plain modules or stores.
 - Read hot values such as the mic level with `store.subscribe` and write them to the DOM. Don't put them in React state.
 - Rust must pass clippy with warnings as errors. Match the formatting around your change and don't run `cargo fmt` on whole files: the code isn't rustfmt-clean yet, so it would bury your change. Follow the error handling and async patterns already in the workspace. Ask before adding a new runtime, error crate or serialisation library.
-- Every new dependency, JS or Rust, needs a reason in the pull request. A few lines of our own code usually beat a package. GitHub checks each one for known security holes, and the Rust ones for a licence we can ship ([deny.toml](../src-tauri/deny.toml)).
+- Every new dependency, JS or Rust, needs a reason in the pull request. A few lines of our own code usually beat a package. GitHub checks each one for known security holes, and the ones that ship for a licence we allow ([deny.toml](../src-tauri/deny.toml)).
 - Write comments only when the reason for the code isn't obvious from reading it.
 - `src-tauri/tauri.conf.json` and the Tauri command list are security boundaries. Read [SECURITY.md](SECURITY.md) before changing either.
 
