@@ -159,9 +159,10 @@ export function LiveOutputView() {
     const p = payloadRef.current
     if (!p?.theme || !isVerseLive(p)) return
     const broken = brokenThemeImage(p.theme, imageCacheRef.current)
-    if (broken && broken !== brokenRef.current)
-      tellOperator({ screen: "live", what: "media" }, broken)
+    // One being tried again isn't broken until that fails too, and was told already.
+    if (!broken || broken === brokenRef.current) return
     brokenRef.current = broken
+    tellOperator({ screen: "live", what: "media" }, broken)
   }, [])
 
   const themeImageCame = useCallback(() => {

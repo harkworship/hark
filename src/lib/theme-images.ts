@@ -18,12 +18,21 @@ export function collectThemeImageUrls(
   return urls
 }
 
+/** A picture that couldn't be loaded is tried again after this long, not on every draw. */
+export const RETRY_MS = 5_000
+
+/** When each picture that couldn't be loaded was given up on. */
+const failedAt = new WeakMap<HTMLImageElement, number>()
+
+const isBroken = (img: HTMLImageElement) => img.complete && img.naturalWidth === 0
+
 /**
  * Ensure every image a theme needs is loaded into `cache`. Calls `onReady`
  * when an image it still waits for finishes, including one another caller
  * started, so the caller can re-render. Passing the same `onReady` again
  * adds nothing. Returns true when everything is already loaded. Safe to call
- * on every render.
+ * on every render. One that failed a while ago is tried again, since its drive
+ * may be back.
  *
  * `readable` asks for Hark's own files (the `asset:` scheme) with crossOrigin,
  * so a canvas that draws them can still be read. WebKit won't read a canvas
@@ -40,8 +49,9 @@ export function ensureThemeImages(
   let allReady = true
   for (const url of collectThemeImageUrls(theme, layer)) {
     let img = cache.get(url)
+    if (img && isBroken(img) && Date.now() - (failedAt.get(img) ?? 0) >= RETRY_MS) img = undefined
     if (img?.complete) {
-      if (img.naturalWidth === 0) allReady = false
+      if (isBroken(img)) allReady = false
       continue
     }
     allReady = false
@@ -52,6 +62,8 @@ export function ensureThemeImages(
         img.crossOrigin = "anonymous"
       }
       cache.set(url, img)
+      const loading = img
+      img.addEventListener("error", () => failedAt.set(loading, Date.now()), { once: true })
     }
     if (onReady) {
       img.addEventListener("load", onReady, { once: true })
@@ -69,7 +81,7 @@ export function brokenThemeImage(
 ): string | undefined {
   return collectThemeImageUrls(theme).find((url) => {
     const img = cache.get(url)
-    return img?.complete && img.naturalWidth === 0
+    return img && isBroken(img)
   })
 }
 
