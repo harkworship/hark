@@ -55,6 +55,7 @@ function View() {
     () => content,
   )
   if (now === "bad") throw new Error("can't draw this")
+  if (now === "clip") return <video src="asset://localhost/gone.mp4" />
   return <p>{now}</p>
 }
 
@@ -128,6 +129,19 @@ it("comes back in a window that can't listen too", async () => {
   await show("John 3:17")
   await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
   expect(document.body.textContent).toBe("John 3:17")
+})
+
+it("tells the operator when a clip on the screen won't load or play", async () => {
+  await show("clip")
+  expect(events.emit).not.toHaveBeenCalled()
+
+  document.querySelector("video")!.dispatchEvent(new Event("error"))
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "media" }]])
+
+  // An error in a script comes to the window itself, and is not about a file.
+  events.emit.mockClear()
+  window.dispatchEvent(new Event("error"))
+  expect(events.emit).not.toHaveBeenCalled()
 })
 
 it("sends the stream a clear picture while it can't draw, not the last slide", async () => {

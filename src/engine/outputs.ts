@@ -379,6 +379,14 @@ function sayTrouble({ screen, what }: ScreenTrouble) {
     })
     return
   }
+  if (what === "media") {
+    notify.error(`A picture or video won't show on the ${live ? "room" : "stage"} screen`, {
+      id: `media-${screen}`,
+      detail:
+        "Its file may have moved, or it can't be played. Show something else, or add the file again.",
+    })
+    return
+  }
   if (!inUse(useNdiFeeds.getState()[live ? "audience" : "stage"])) return
   notify.error(`${live ? "" : "Stage "}NDI may not be getting the picture`, {
     id: `ndi-picture-${screen}`,

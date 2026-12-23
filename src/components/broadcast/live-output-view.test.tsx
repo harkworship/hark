@@ -456,7 +456,7 @@ describe("live output media", () => {
 })
 
 describe("a screen window that can't get what it should show", () => {
-  const troubles = (what: "content" | "ndi" = "content") =>
+  const troubles = (what: "content" | "media" | "ndi" = "content") =>
     emitted
       .filter((e) => e.event === "screen-trouble")
       .map((e) => e.payload)
@@ -468,6 +468,7 @@ describe("a screen window that can't get what it should show", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
   })
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
   })
 
@@ -486,6 +487,45 @@ describe("a screen window that can't get what it should show", () => {
       expect(host.textContent).not.toMatch(/no answer|error/i)
     },
   )
+
+  it("has the main window say so when a theme's own picture won't load", async () => {
+    const pictures: HTMLImageElement[] = []
+    vi.stubGlobal("Image", function () {
+      const img = document.createElement("img")
+      pictures.push(img)
+      return img
+    })
+    const [base] = BUILTIN_THEMES
+    const theme = {
+      ...base,
+      background: {
+        ...base.background,
+        type: "image",
+        image: { url: "asset://localhost/gone.jpg" },
+      },
+    }
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
+    root = createRoot(host)
+    await act(async () => root.render(<LiveOutputView />))
+    // A clip covers the theme, so its picture is not missed yet.
+    await act(async () => push({ theme, media: image("Baptism"), backgroundKey: "m" }))
+    expect(pictures).not.toHaveLength(0)
+
+    await act(async () =>
+      pictures.forEach((img) => {
+        Object.defineProperty(img, "complete", { value: true })
+        img.dispatchEvent(new Event("error"))
+      }),
+    )
+    expect(troubles("media")).toEqual([])
+
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "b" }))
+    expect(troubles("media")).toEqual([{ screen: "live", what: "media" }])
+
+    // The next verse in the same look is not news.
+    await act(async () => push({ theme, verse, backgroundKey: "a", foregroundKey: "c" }))
+    expect(troubles("media")).toHaveLength(1)
+  })
 
   it.each(views)("asks for changes when the %s screen can't listen for them", async (_, view) => {
     vi.useFakeTimers()
