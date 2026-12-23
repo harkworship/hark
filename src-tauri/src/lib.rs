@@ -90,7 +90,7 @@ pub fn run() {
     // WebKitGTK can't play video from asset:, so serve media on loopback.
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(media_http::plugin());
-    builder
+    with_state(builder)
         .on_menu_event(quit::on_menu_event)
         // The main window starts hidden and shows once the loader page has
         // loaded. Shown at once, WebView2 flashed its own dark surface before
@@ -104,6 +104,19 @@ pub fn run() {
         .plugin(saved_files::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .invoke_handler(keep_screens_to_their_own(commands_for_the_windows()))
+        .setup(|app| {
+            setup(app.handle());
+            Ok(())
+        })
+        .on_window_event(commands::live_output::on_window_event)
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+/// What the commands keep from one call to the next.
+fn with_state<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
         .manage(commands::saved_data::SaveOrder::default())
         .manage(quit::Quitting::default())
         .manage(commands::claude::DesignJobs::default())
@@ -122,14 +135,6 @@ pub fn run() {
         .manage(commands::detection::MeaningSearch::new())
         .manage(commands::whisper_model::ModelJobs::default())
         .manage(commands::packs::Packs::default())
-        .invoke_handler(keep_screens_to_their_own(commands_for_the_windows()))
-        .setup(|app| {
-            setup(app.handle());
-            Ok(())
-        })
-        .on_window_event(commands::live_output::on_window_event)
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
 }
 
 /// Everything the windows can ask Rust to do.
