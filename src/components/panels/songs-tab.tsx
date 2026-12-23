@@ -18,6 +18,7 @@ import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
+import { sayAdded, songIn } from "@/search/actions"
 import { openSong, presentSlide, songActions } from "@/search/songs"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { useSongStore } from "@/stores/song-store"
@@ -231,6 +232,7 @@ function OpenSong({ song }: { song: Song }) {
   const familySibling = useSongStore((s) => s.familySibling)
   const { slides, liveSectionIndex, previewSectionIndex } = useOpenSong(song)
   const roomOff = !useReachesRoom()
+  const again = useScheduleStore((s) => songIn(s.items, song))
   return (
     <>
       <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface px-3 py-2">
@@ -252,10 +254,11 @@ function OpenSong({ song }: { song: Song }) {
           variant="outline"
           size="sm"
           className="h-7 shrink-0 gap-1.5 text-xs"
-          onClick={() => addToSchedule(song)}
+          // The second press of a double click is a slip, not another copy.
+          onClick={(e) => e.detail < 2 && addToSchedule(song, again)}
         >
           <ListPlusIcon className="size-3.5" />
-          Add to schedule
+          {again ? "Add again" : "Add to schedule"}
         </Button>
       </div>
       <div className="flex flex-col gap-2 p-2">
@@ -389,20 +392,12 @@ function LanguageToggle({ song, sibling }: { song: Song; sibling: Song }) {
   )
 }
 
-/** Put the song in the schedule as it is shown here, and select it there. */
-function addToSchedule(song: Song) {
+/** Put the song in the schedule as it is shown here. `again` adds one more copy. */
+function addToSchedule(song: Song, again: boolean) {
   const { displayMode, familySibling } = useSongStore.getState()
-  useScheduleStore.getState().addSong(song, {
-    displayMode,
-    sibling: familySibling,
-  })
-  const added = useScheduleStore
-    .getState()
-    .items.find(
-      (i) =>
-        i.kind === "song" && i.songId === song.id && (i.hymnalSlug ?? "sda") === song.hymnalSlug,
-    )
-  if (added) scheduleActions.selectItem(added.id)
+  const { items, addSong } = useScheduleStore.getState()
+  addSong(song, { displayMode, sibling: familySibling, again })
+  sayAdded(song.title, items.length)
 }
 
 /** What the search found, or why there is nothing to show. */
