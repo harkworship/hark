@@ -7,7 +7,8 @@ use hark_bible::BibleError;
 use hark_stt::TranscriptEvent;
 use tauri::{AppHandle, Manager, State};
 
-use super::session::{bible_read_failed, emit_tagged, Live};
+use super::session::{bible_read_failed, emit_if_live, emit_tagged, Live};
+use crate::events::EVENT_BIBLE_MISSING;
 use crate::state::{lock_or_recover, number_switch, ActiveTranslation, AppState};
 
 /// A Bible switch the voice asked for, as the frontend hears it. `revision`
@@ -81,25 +82,33 @@ fn hear_switch(switches: &std::sync::mpsc::Sender<VoiceSwitch>, live: &Live, abb
     let _ = switches.send((number_switch(), live.clone(), abbrev));
 }
 
+/// What came of a spoken Bible switch.
+#[derive(Debug, PartialEq, Eq)]
+enum Switched {
+    To(ActiveTranslation),
+    /// The Bible asked for isn't on this computer.
+    NoSuchBible,
+    /// The session that heard it is over, or a newer switch went in first.
+    TooLate,
+}
+
 /// Make the translation with this abbreviation the active one as switch
-/// `revision`, waiting for `AppState` if it is busy. Returns what it put in
-/// force, or `None` if there is no such translation, the session that heard it
-/// is over, or a newer switch went in first. Fails if the translations can't be
-/// read. The database is read with the lock released.
+/// `revision`, waiting for `AppState` if it is busy. Fails if the translations
+/// can't be read. The database is read with the lock released.
 fn apply_translation_switch(
     state: &Mutex<AppState>,
     live: &Live,
     revision: u64,
     abbrev: &str,
-) -> Result<Option<ActiveTranslation>, BibleError> {
+) -> Result<Switched, BibleError> {
     let _change = crate::state::bible_change();
-    let Some(db) = lock_or_recover(state).bible_db.clone() else {
-        return Ok(None);
-    };
+    let db = crate::state::bible_db(state).map_err(BibleError::Internal)?;
     let mut translations = db.list_translations()?.into_iter();
-    Ok(translations
-        .find(|t| t.abbreviation == abbrev)
-        .and_then(|t| switch_translation(&mut lock_or_recover(state), live, revision, t.id)))
+    let Some(asked) = translations.find(|t| t.abbreviation == abbrev) else {
+        return Ok(Switched::NoSuchBible);
+    };
+    let switched = switch_translation(&mut lock_or_recover(state), live, revision, asked.id);
+    Ok(switched.map_or(Switched::TooLate, Switched::To))
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV". The provider may
@@ -129,7 +138,7 @@ pub(super) fn check_translation_command(
         start_switcher(move |revision, live, abbrev| {
             let managed: State<'_, Mutex<AppState>> = app.state();
             match apply_translation_switch(&managed, live, revision, abbrev) {
-                Ok(Some(translation)) => {
+                Ok(Switched::To(translation)) => {
                     log::info!(
                         "[STT] Voice command: switched to {abbrev} (id={})",
                         translation.translation_id
@@ -144,7 +153,13 @@ pub(super) fn check_translation_command(
                         },
                     );
                 }
-                Ok(None) => log::info!("[STT] Voice command for {abbrev} changed nothing"),
+                Ok(Switched::NoSuchBible) => {
+                    log::info!("[STT] Voice command for {abbrev}, which isn't on this computer");
+                    emit_if_live(&app, live, EVENT_BIBLE_MISSING, abbrev);
+                }
+                Ok(Switched::TooLate) => {
+                    log::info!("[STT] Voice command for {abbrev} came too late to change it");
+                }
                 Err(e) => bible_read_failed(&app, live, "Changing the Bible by voice", &e),
             }
         })
@@ -374,11 +389,11 @@ mod tests {
         let switches = start_switcher({
             let state = Arc::clone(&state);
             move |revision, live, abbrev| {
-                let _ = done_tx.send(
-                    apply_translation_switch(&state, live, revision, abbrev)
-                        .unwrap()
-                        .map(|w| w.translation_id),
-                );
+                let done = apply_translation_switch(&state, live, revision, abbrev).unwrap();
+                let _ = done_tx.send(match done {
+                    Switched::To(won) => Ok(won.translation_id),
+                    other => Err(other),
+                });
             }
         });
         // Something else, such as a search, holds AppState when the switch is heard.
@@ -388,7 +403,7 @@ mod tests {
         drop(busy);
         assert_eq!(
             done_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            Some(2)
+            Ok(2)
         );
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
         // Switches apply in the order they were heard.
@@ -398,23 +413,30 @@ mod tests {
         let got: Vec<_> = (0..3)
             .map(|_| done_rx.recv_timeout(Duration::from_secs(5)).unwrap())
             .collect();
-        assert_eq!(got, [Some(1), Some(2), None]);
+        assert_eq!(got, [Ok(1), Ok(2), Err(Switched::NoSuchBible)]);
         assert_eq!(state.lock().unwrap().active_translation_id, 2);
+        // A Bible that is here, asked for as the session ends, isn't called missing.
+        live.active.store(false, Ordering::SeqCst);
+        hear_switch(&switches, &live, "KJV".into());
+        let late = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(late, Err(Switched::TooLate));
     }
 
     #[test]
     fn a_voice_switch_that_cannot_read_the_bibles_says_so() {
-        // A library with its hymns but no Bible tables.
-        let (db, _bundled, _user) = hark_bible::testing::fixture();
-        let mut app_state = AppState::new();
-        app_state.bible_db = Some(Arc::new(db));
+        let app_state = AppState::new();
         let live = Live {
             active: Arc::clone(&app_state.stt_active),
             session: 1,
         };
         live.active.store(true, Ordering::SeqCst);
         let state = Mutex::new(app_state);
+        // The library didn't open, so no Bible can be called missing.
+        assert!(apply_translation_switch(&state, &live, number_switch(), "NIV").is_err());
 
+        // A library with its hymns but no Bible tables.
+        let (db, _bundled, _user) = hark_bible::testing::fixture();
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
         assert!(apply_translation_switch(&state, &live, number_switch(), "NIV").is_err());
         assert_eq!(state.lock().unwrap().active_translation_id, 1);
     }
