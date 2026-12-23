@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react"
 import {
+  EyeIcon,
   ListPlusIcon,
   Trash2Icon,
   PencilIcon,
@@ -19,8 +20,6 @@ import {
 import { loadLater } from "@/components/load-later"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
-import { unlessOnControl } from "@/lib/double-click"
-import { startDrag } from "@/lib/dragged"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,7 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { inUse } from "@/engine/in-use"
-import { pressesRow, wayBack } from "@/engine/key-focus"
+import { wayBack } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -41,7 +40,9 @@ import { addDeck } from "@/search/actions"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions } from "@/stores"
 import type { Presentation } from "@/types"
+import { rowButtonProps, rowProps, useRowRename } from "./library-rows"
 import { RemoveAsk, type Removal } from "./remove-ask"
+import { RowList } from "./row-list"
 
 // The Hark Builder's parts load the first time the Slides tab shows them, so
 // the main window doesn't carry them for operators who never open it.
@@ -109,24 +110,13 @@ interface DropState {
  * Drop a deck to import it or a notes file to attach it to the Builder.
  */
 export function PresentationsTab() {
-  const {
-    items,
-    present,
-    remove,
-    createAndEdit,
-    edit,
-    importPptx,
-    importDroppedPptx,
-    editInPowerPoint,
-    rerender,
-    exportDeck,
-  } = usePresentations()
+  const { items, present, createAndEdit, edit, importPptx, importDroppedPptx, editInPowerPoint } =
+    usePresentations()
   const phase = useJobStore((s) => s.phase)
   const doneId = useJobStore((s) => s.deckId)
   const [drop, setDrop] = useState<DropState | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [seenDone, setSeenDone] = useState<string | null>(null)
-  const [removal, setRemoval] = useState<Removal | null>(null)
   const [view, setViewState] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
@@ -209,43 +199,6 @@ export function PresentationsTab() {
     }
   }
 
-  const askRemove = (p: Presentation) => {
-    const used = inUse(
-      (i) => i.kind === "presentation" && i.presentationId === p.id,
-      p.source?.kind === "pptx",
-    )
-    const card = document.activeElement?.closest<HTMLElement>("[draggable]")
-    setRemoval({
-      name: p.title,
-      body: `${used} You can't undo this.`.trimStart(),
-      remove: () => void remove(p.id),
-      back: card ? wayBack(card) : undefined,
-    })
-  }
-
-  const itemProps = (p: Presentation) => ({
-    presentation: p,
-    selected: p.id === selectedId,
-    // As on main, a click stages the first slide in Preview. It also selects
-    // the deck for the action bar.
-    onSelect: () => {
-      setSelectedId(p.id)
-      present(p)
-    },
-    onTake: () => {
-      present(p)
-      scheduleActions.commitLive()
-    },
-    onAdd: () => addDeck(p),
-    onEdit: () => edit(p.id),
-    onEditPpt: () => editInPowerPoint(p),
-    onRerender: () => void rerender(p),
-    isPptx: p.source?.kind === "pptx",
-    onExport: () => exportDeck(p),
-    onRename: (title: string) => usePresentationStore.getState().renameDeck(p.id, title),
-    onRemove: () => askRemove(p),
-  })
-
   const jobShowing = phase === "running" || phase === "failed"
   const empty = items.length === 0 && !jobShowing
 
@@ -286,27 +239,13 @@ export function PresentationsTab() {
               <Pick name="View" value={view} options={VIEWS} onPick={setView} />
             </div>
 
-            {view === "list" || view === "tiles" ? (
-              <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
-                <div
-                  className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}
-                >
-                  {jobShowing && <JobCard wide />}
-                  {shown.map((p) => (
-                    <PresentationRow key={p.id} big={view === "tiles"} {...itemProps(p)} />
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
-                <div className={cn("grid gap-2", GRID_COLS[view])}>
-                  {jobShowing && <JobCard />}
-                  {shown.map((p) => (
-                    <PresentationCard key={p.id} dense={view === "small"} {...itemProps(p)} />
-                  ))}
-                </div>
-              </div>
-            )}
+            <DeckList
+              shown={shown}
+              view={view}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              jobShowing={jobShowing}
+            />
           </div>
 
           {selected && (
@@ -321,7 +260,6 @@ export function PresentationsTab() {
           )}
         </>
       )}
-      <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
     </div>
   )
 }
@@ -472,27 +410,192 @@ function ActionBar({
   )
 }
 
-interface ItemProps {
-  presentation: Presentation
-  selected: boolean
-  onSelect: () => void
-  onTake: () => void
-  onAdd: () => void
-  onEdit: () => void
-  onEditPpt: () => void
-  onRerender: () => void
-  isPptx: boolean
-  onExport: () => void
-  onRename: (title: string) => void
-  onRemove: () => void
+/** What can be done to a deck. One object for the whole list, so a card only redraws for itself. */
+interface DeckActs {
+  /** Pick it, and put its first slide in Preview. */
+  cue: (deck: Presentation) => void
+  show: (deck: Presentation) => void
+  add: (deck: Presentation) => void
+  /** Open it in the Studio, or in PowerPoint for a deck that came from there. */
+  edit: (deck: Presentation) => void
+  /** Draw a PowerPoint deck's slides again. */
+  refresh: (deck: Presentation) => void
+  exportDeck: (deck: Presentation) => void
+  /** Turn the name into a field. */
+  startRename: (deck: Presentation, row: HTMLElement) => void
+  rename: (deck: Presentation, title: string) => void
+  endRename: (byKey: boolean) => void
+  remove: (deck: Presentation, row: HTMLElement) => void
 }
 
-const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation }) {
-  const first = presentation.slides[0]
+interface DeckAction {
+  label: string
+  icon: LucideIcon
+  run: (deck: Presentation, row: HTMLElement) => void
+}
+
+const REMOVE = "Remove from library"
+
+/** What a card's buttons and its menu both offer. Remove is last. */
+function deckActions(deck: Presentation, acts: DeckActs): DeckAction[] {
+  const isPptx = deck.source?.kind === "pptx"
+  return [
+    ...(isPptx
+      ? [
+          { label: "Edit in PowerPoint", icon: PencilIcon, run: acts.edit },
+          { label: "Refresh slides from PowerPoint", icon: RefreshCwIcon, run: acts.refresh },
+        ]
+      : // The palette reads as "open the designer", unlike Rename's pencil.
+        [{ label: "Edit slides", icon: PaletteIcon, run: acts.edit }]),
+    { label: "Add to schedule", icon: ListPlusIcon, run: acts.add },
+    { label: "Rename", icon: PencilLineIcon, run: acts.startRename },
+    ...(isPptx ? [] : [{ label: "Export as .harkpres", icon: DownloadIcon, run: acts.exportDeck }]),
+    { label: REMOVE, icon: Trash2Icon, run: acts.remove },
+  ]
+}
+
+/** The decks as cards, or as rows for the list and tiles views, after the card of a job in hand. */
+function DeckList({
+  shown,
+  view,
+  selectedId,
+  onSelect,
+  jobShowing,
+}: {
+  shown: Presentation[]
+  view: PresView
+  selectedId: string | null
+  /** A state setter, so it is always the same function. */
+  onSelect: (id: string) => void
+  jobShowing: boolean
+}) {
+  const { present, remove, edit, editInPowerPoint, rerender, exportDeck } = usePresentations()
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const { renaming, startRename, endRename } = useRowRename()
+
+  // Made once, so the cards that didn't change aren't drawn again.
+  const [acts] = useState<DeckActs>(() => ({
+    cue: (deck) => {
+      onSelect(deck.id)
+      present(deck)
+    },
+    show: (deck) => {
+      present(deck)
+      scheduleActions.commitLive()
+    },
+    add: addDeck,
+    edit: (deck) => (deck.source?.kind === "pptx" ? editInPowerPoint(deck) : edit(deck.id)),
+    refresh: (deck) => void rerender(deck),
+    exportDeck,
+    startRename: (deck, row) => startRename(deck.id, row),
+    rename: (deck, title) => usePresentationStore.getState().renameDeck(deck.id, title),
+    endRename,
+    remove: (deck, row) => {
+      const used = inUse(
+        (i) => i.kind === "presentation" && i.presentationId === deck.id,
+        deck.source?.kind === "pptx",
+      )
+      setRemoval({
+        name: deck.title,
+        body: `${used} You can't undo this.`.trimStart(),
+        remove: () => void remove(deck.id),
+        back: wayBack(row),
+      })
+    },
+  }))
+
+  const menu = (id: string, row: HTMLElement) => {
+    const deck = shown.find((d) => d.id === id)
+    if (!deck) return null
+    const entries = deckActions(deck, acts).map(({ label, icon, run }) => ({
+      label,
+      icon,
+      onSelect: () => run(deck, row),
+    }))
+    return {
+      title: deck.title,
+      spec: [
+        {
+          label: "Send to Preview",
+          icon: EyeIcon,
+          disabled: deck.slides.length === 0,
+          onSelect: () => acts.cue(deck),
+        },
+        ...entries.slice(0, -1),
+        "separator" as const,
+        ...entries.slice(-1),
+      ],
+    }
+  }
+
+  const rows = view === "list" || view === "tiles"
+  return (
+    <div className="min-h-32 grow basis-12 overflow-y-auto px-2 pb-2">
+      <RowList
+        ids={shown.map((d) => d.id)}
+        picked={selectedId}
+        grid={view !== "list"}
+        menu={menu}
+        className={cn(
+          "grid",
+          rows ? "gap-1.5" : "gap-2",
+          view === "list" ? "grid-cols-1" : GRID_COLS[view],
+        )}
+      >
+        {(stop) => (
+          <>
+            {jobShowing && <JobCard wide={rows} />}
+            {shown.map((deck) => {
+              const item = {
+                deck,
+                acts,
+                selected: deck.id === selectedId,
+                renaming: deck.id === renaming,
+                tabStop: deck.id === stop,
+              }
+              return rows ? (
+                <DeckRow key={deck.id} big={view === "tiles"} {...item} />
+              ) : (
+                <DeckCard key={deck.id} dense={view === "small"} {...item} />
+              )
+            })}
+          </>
+        )}
+      </RowList>
+      <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
+    </div>
+  )
+}
+
+interface DeckProps {
+  deck: Presentation
+  acts: DeckActs
+  selected: boolean
+  /** Its name is a field now. */
+  renaming: boolean
+  /** The one deck Tab goes to. */
+  tabStop: boolean
+}
+
+/** What a card and a row have in common: how the deck is dragged, clicked and reached. */
+const deckProps = ({ deck, acts, selected, tabStop }: DeckProps) => ({
+  ...rowProps({
+    id: deck.id,
+    name: deck.title,
+    tabStop,
+    drag: { kind: "presentation", id: deck.id },
+    cue: () => acts.cue(deck),
+    show: () => acts.show(deck),
+  }),
+  "aria-current": selected || undefined,
+})
+
+const Thumb = memo(function Thumb({ deck }: { deck: Presentation }) {
+  const first = deck.slides[0]
   // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
   const slide = useMemo(
-    () => (first ? flattenForDisplay(first, presentation.master, presentation.size) : null),
-    [first, presentation.master, presentation.size],
+    () => (first ? flattenForDisplay(first, deck.master, deck.size) : null),
+    [first, deck.master, deck.size],
   )
   return slide ? (
     <ScaledSlideView slide={slide} videos="still" className={SKIP_OUT_OF_VIEW} />
@@ -502,221 +605,91 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
 })
 
 /**
- * A card action. Hidden until the card is hovered, but shown whenever one of
- * the card's buttons has keyboard focus, so tabbing onto it never lands on
- * something invisible.
+ * A deck's buttons. Hidden until the card is hovered, but shown whenever one
+ * of them has keyboard focus, so tabbing onto one never lands on something
+ * invisible.
  */
-function CardAction({
-  label,
-  icon: Icon,
-  onClick,
-  className,
-  selected,
-}: {
-  label: string
-  icon: LucideIcon
-  onClick: () => void
-  className?: string
-  /** On the selected card, which is white in both themes. */
-  selected?: boolean
-}) {
-  return (
+function DeckButtons({ deck, acts, selected, tabStop }: DeckProps) {
+  return deckActions(deck, acts).map(({ label, icon: Icon, run }) => (
     <Button
+      key={label}
       variant="ghost"
       size="icon-xs"
       className={cn(
         // Pressed over 36 px of height, in the space around it.
         "relative size-5 shrink-0 after:absolute after:-inset-x-0.5 after:-inset-y-2 focus-visible:opacity-100",
         REVEAL_IN_ROW,
+        // The selected card is white in both themes.
         selected && "text-sel-text hover:bg-sel-text/10 hover:text-sel-text",
-        className,
+        label === REMOVE && "hover:text-warning",
       )}
       title={label}
       aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation()
-        onClick()
-      }}
+      {...rowButtonProps(tabStop, (row) => run(deck, row))}
     >
       <Icon className="size-3" />
     </Button>
+  ))
+}
+
+/** Card for the large, medium and small views. `dense` shows the slide count and no title bar. */
+const DeckCard = memo(function DeckCard({ dense, ...props }: DeckProps & { dense?: boolean }) {
+  const { deck, acts, selected, renaming } = props
+  const name = (className?: string) => (
+    <CardName
+      name={deck.title}
+      editing={renaming}
+      onRename={(title) => acts.rename(deck, title)}
+      onDone={acts.endRename}
+      className={className}
+    />
   )
-}
-
-function Actions({
-  isPptx,
-  onAdd,
-  onEdit,
-  onEditPpt,
-  onRerender,
-  onExport,
-  onStartRename,
-  onRemove,
-  selected,
-}: {
-  isPptx: boolean
-  onAdd: () => void
-  onEdit: () => void
-  onEditPpt: () => void
-  onRerender: () => void
-  onExport: () => void
-  onStartRename?: () => void
-  onRemove: () => void
-  selected?: boolean
-}) {
-  return (
-    <>
-      {isPptx ? (
-        <>
-          <CardAction
-            label="Edit in PowerPoint"
-            icon={PencilIcon}
-            onClick={onEditPpt}
-            selected={selected}
-          />
-          <CardAction
-            label="Refresh slides from PowerPoint"
-            icon={RefreshCwIcon}
-            onClick={onRerender}
-            selected={selected}
-          />
-        </>
-      ) : (
-        // The palette reads as "open the designer", unlike Rename's pencil.
-        <CardAction label="Edit slides" icon={PaletteIcon} onClick={onEdit} selected={selected} />
-      )}
-      <CardAction label="Add to schedule" icon={ListPlusIcon} onClick={onAdd} selected={selected} />
-      {onStartRename && (
-        <CardAction
-          label="Rename"
-          icon={PencilLineIcon}
-          onClick={onStartRename}
-          selected={selected}
-        />
-      )}
-      {!isPptx && (
-        <CardAction
-          label="Export as .harkpres"
-          icon={DownloadIcon}
-          onClick={onExport}
-          selected={selected}
-        />
-      )}
-      <CardAction
-        label="Remove from library"
-        icon={Trash2Icon}
-        onClick={onRemove}
-        selected={selected}
-        className="hover:text-warning"
-      />
-    </>
-  )
-}
-
-/** Enter and Space do what a click does, on a deck reached with the keyboard. */
-const selectOnKey = (onSelect: () => void) => (e: React.KeyboardEvent<HTMLElement>) => {
-  if (pressesRow(e)) onSelect()
-}
-
-/** Card for the large, medium and small views. `dense` hides the title bar. */
-function PresentationCard({
-  presentation,
-  selected,
-  onSelect,
-  onTake,
-  onAdd,
-  onEdit,
-  onEditPpt,
-  onRerender,
-  isPptx,
-  onExport,
-  onRename,
-  onRemove,
-  dense,
-}: ItemProps & { dense?: boolean }) {
-  const [editing, setEditing] = useState(false)
   return (
     <div
-      draggable
-      tabIndex={0}
-      aria-current={selected || undefined}
-      onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
-      onClick={onSelect}
-      onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnKey(onSelect)}
+      {...deckProps(props)}
       className={cn(
         "group cursor-pointer rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
       )}
     >
       <div className="relative aspect-video overflow-hidden rounded-md bg-black">
-        <Thumb presentation={presentation} />
-        {dense && presentation.slides.length > 0 && (
+        <Thumb deck={deck} />
+        {dense && deck.slides.length > 0 && (
           <span className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-2xs text-white">
-            {presentation.slides.length}
+            {deck.slides.length}
           </span>
+        )}
+        {/* No title bar here, so the name is changed over the picture. */}
+        {dense && renaming && (
+          <div className="absolute inset-x-1 bottom-1 flex">{name("text-2xs")}</div>
         )}
       </div>
       {!dense && (
         <div className="flex flex-col px-1 pt-1.5 pb-0.5">
           <div className="flex items-center gap-1">
-            <CardName
-              name={presentation.title}
-              editing={editing}
-              onRename={onRename}
-              onDone={() => setEditing(false)}
-              className={cn(
+            {name(
+              cn(
                 "flex-1 truncate text-compact font-semibold",
                 selected ? "text-sel-text" : "text-text",
-              )}
-            />
-            <Actions
-              isPptx={isPptx}
-              onAdd={onAdd}
-              onEdit={onEdit}
-              onEditPpt={onEditPpt}
-              onRerender={onRerender}
-              onExport={onExport}
-              onStartRename={() => setEditing(true)}
-              onRemove={onRemove}
-              selected={selected}
-            />
+              ),
+            )}
+            <DeckButtons {...props} />
           </div>
           <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
-            {meta(presentation)}
+            {meta(deck)}
           </span>
         </div>
       )}
     </div>
   )
-}
+})
 
 /** Row for the list and tiles views. Tiles use a larger thumbnail beside the title. */
-function PresentationRow({
-  presentation,
-  selected,
-  onSelect,
-  onTake,
-  onAdd,
-  onEdit,
-  onEditPpt,
-  onRerender,
-  isPptx,
-  onExport,
-  onRename,
-  onRemove,
-  big,
-}: ItemProps & { big?: boolean }) {
-  const [editing, setEditing] = useState(false)
+const DeckRow = memo(function DeckRow({ big, ...props }: DeckProps & { big?: boolean }) {
+  const { deck, acts, selected, renaming } = props
   return (
     <div
-      draggable
-      tabIndex={0}
-      aria-current={selected || undefined}
-      onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
-      onClick={onSelect}
-      onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnKey(onSelect)}
+      {...deckProps(props)}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
@@ -728,36 +701,26 @@ function PresentationRow({
           big ? "h-14 w-24" : "h-9 w-16",
         )}
       >
-        <Thumb presentation={presentation} />
+        <Thumb deck={deck} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <CardName
-          name={presentation.title}
-          editing={editing}
-          onRename={onRename}
-          onDone={() => setEditing(false)}
+          name={deck.title}
+          editing={renaming}
+          onRename={(title) => acts.rename(deck, title)}
+          onDone={acts.endRename}
           className={cn(
             "truncate text-compact font-semibold",
             selected ? "text-sel-text" : "text-text",
           )}
         />
         <span className={cn("truncate text-2xs", selected ? "text-sel-muted" : "text-text-3")}>
-          {meta(presentation)}
+          {meta(deck)}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
-        <Actions
-          selected={selected}
-          isPptx={isPptx}
-          onAdd={onAdd}
-          onEdit={onEdit}
-          onEditPpt={onEditPpt}
-          onRerender={onRerender}
-          onExport={onExport}
-          onStartRename={() => setEditing(true)}
-          onRemove={onRemove}
-        />
+        <DeckButtons {...props} />
       </div>
     </div>
   )
-}
+})

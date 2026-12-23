@@ -13,6 +13,7 @@ import { useReachesRoom } from "@/stores/reaches-room"
 import type { MediaItem } from "@/types"
 import { inUse } from "@/engine/in-use"
 import { keepFocus, stepOff, wayBack } from "@/engine/key-focus"
+import { useRowRename } from "./library-rows"
 import { MediaBar } from "./media-bar"
 import { MediaRow, MediaTile, type Broken, type MediaActs } from "./media-items"
 import { useMediaLook, type MediaFilter, type MediaSort, type MediaView } from "./media-look"
@@ -94,9 +95,7 @@ function MediaList({
   const liveId = useBroadcastStore((s) => s.programMedia?.id)
   const roomOff = !useReachesRoom()
   const [removal, setRemoval] = useState<Removal | null>(null)
-  /** The item whose name is a field. */
-  const [editing, setEditing] = useState<string | null>(null)
-  const editBack = useRef<ReturnType<typeof wayBack>>(undefined)
+  const { renaming, startRename, endRename } = useRowRename()
 
   // Made once, so the items that didn't change aren't drawn again.
   const [acts] = useState<MediaActs>(() => ({
@@ -106,15 +105,9 @@ function MediaList({
       scheduleActions.commitLive()
     },
     add: addMedia,
-    edit: (media, row) => {
-      editBack.current = wayBack(row)
-      setEditing(media.id)
-    },
+    edit: (media, row) => startRename(media.id, row),
     rename: (media, name) => useMediaStore.getState().renameItem(media.id, name),
-    endEdit: (byKey) => {
-      if (byKey) editBack.current?.(false)
-      setEditing(null)
-    },
+    endEdit: endRename,
     /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
     remove: (media, row) => {
       const body = inUse((i) => i.kind === "media" && i.media.id === media.id)
@@ -171,7 +164,7 @@ function MediaList({
               isLive,
               roomOff: isLive && roomOff,
               broken: broken.get(media.id),
-              editing: editing === media.id,
+              editing: renaming === media.id,
               tabStop: stop === media.id,
             }
             return rows ? (

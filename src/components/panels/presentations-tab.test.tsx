@@ -32,7 +32,7 @@ import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { clickInto, press, tabTo } from "@/test/keys"
-import { menuItem, openMenu, settle } from "./builder/test-helpers"
+import { menuItem, openMenu, settle, type } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
 
 declare global {
@@ -433,6 +433,135 @@ describe("PresentationsTab selecting", () => {
     await act(async () => void press(card, " "))
     expect(useBroadcastStore.getState().programSlide).toBeTruthy()
     stopKeys()
+  })
+})
+
+describe("the deck library from the keyboard", () => {
+  let stopKeys: () => void
+  const names = ["a", "b", "c", "d", "e"]
+  const card = (id: string) => host.querySelector<HTMLElement>(`[data-row="${id}"]`)!
+  const focused = () => (document.activeElement as HTMLElement).dataset.row
+  const key = (name: string) => act(async () => void press(document.activeElement!, name))
+  const titles = () => usePresentationStore.getState().items.map((d) => d.title)
+  const cued = () => {
+    const item = useScheduleStore.getState().cuedItem
+    return item?.kind === "presentation" ? item.presentationId : null
+  }
+  const onScreen = () => useBroadcastStore.getState().programSlide
+  const menuOn = (id: string) =>
+    act(() => void card(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+  const pick = async (label: string) => {
+    await act(async () => menuItem(label)!.click())
+    await settle()
+  }
+  /** Lay the cells of the grid out in lines of `columns`, which jsdom doesn't. */
+  const columns = (columns: number) =>
+    [...card("a").parentElement!.children].forEach((cell, i) => {
+      Object.defineProperty(cell, "offsetTop", { value: Math.floor(i / columns) * 90 })
+      Object.defineProperty(cell, "offsetLeft", { value: (i % columns) * 160 })
+    })
+  const show = async (view: string) => {
+    localStorage.setItem("hark.presView", view)
+    localStorage.setItem("hark.presSort", "name")
+    await act(async () => root.render(<PresentationsTab />))
+    await settle()
+  }
+
+  beforeEach(() => {
+    stopKeys = startKeymap()
+    const [deck] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: names.map((id) => ({ ...deck!, id, title: id })) })
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+  afterEach(() => {
+    stopKeys()
+    localStorage.clear()
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it.each(["medium", "list"])("names each deck and is one Tab stop in %s", async (view) => {
+    await show(view)
+    expect(card("b").getAttribute("role")).toBe("group")
+    expect(card("b").getAttribute("aria-label")).toBe("b")
+    const tabbable = [...host.querySelectorAll<HTMLElement>("[data-row], [data-row] button")]
+    expect(tabbable.filter((el) => el.tabIndex === 0 && !card("a").contains(el))).toEqual([])
+    expect(card("a").tabIndex).toBe(0)
+
+    act(() => tabTo(card("a")))
+    await key("End")
+    expect(focused()).toBe("e")
+    await key("Home")
+    expect(focused()).toBe("a")
+    expect([cued(), onScreen()]).toEqual([null, null])
+  })
+
+  it("moves by card and by line, past the card of a job in hand", async () => {
+    useJobStore.setState({ phase: "running", kind: "builder", title: "Easter", line: "Planning" })
+    await show("medium")
+    // The job, a, b, then c, d, e.
+    columns(3)
+    act(() => tabTo(card("a")))
+    await key("ArrowDown")
+    expect(focused()).toBe("d")
+    await key("ArrowLeft")
+    expect(focused()).toBe("c")
+    // Over c is the job, which is not a deck.
+    await key("ArrowUp")
+    expect(focused()).toBe("a")
+    await key("ArrowRight")
+    await key("ArrowDown")
+    expect(focused()).toBe("e")
+    await key(" ")
+    expect([cued(), onScreen()]).toEqual(["e", null])
+  })
+
+  it("gives the keys back to the deck after a rename", async () => {
+    await show("medium")
+    const rename = card("a").querySelector<HTMLElement>('[aria-label="Rename"]')!
+    act(() => tabTo(rename))
+    await act(async () => rename.click())
+    type(document.activeElement as HTMLInputElement, "aa")
+    await key("Enter")
+    expect(titles()).toContain("aa")
+    expect(focused()).toBe("a")
+    await key(" ")
+    expect([cued(), onScreen()]).toEqual(["a", null])
+  })
+
+  it("renames, exports and removes from the menu in Small, where a card has no buttons", async () => {
+    await show("small")
+    act(() => tabTo(card("b")))
+    menuOn("b")
+    expect(menuItem("Export as .harkpres")).toBeTruthy()
+    await pick("Rename")
+    const field = document.activeElement as HTMLInputElement
+    expect([field.tagName, field.value]).toEqual(["INPUT", "b"])
+    type(field, "bb")
+    await key("Enter")
+    expect(titles()).toContain("bb")
+    expect(focused()).toBe("b")
+
+    menuOn("b")
+    await pick("Remove from library")
+    const answers = document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')
+    await act(async () => [...answers].at(-1)!.click())
+    await settle()
+    expect(titles()).toEqual(["a", "c", "d", "e"])
+    expect(focused()).toBe("c")
+  })
+
+  it("offers a PowerPoint deck its own edit and refresh, and no export", async () => {
+    const source = { kind: "pptx" as const, path: "/a.pptx", slidePaths: [], renderedAt: 1 }
+    usePresentationStore.setState((s) => ({ items: s.items.map((d) => ({ ...d, source })) }))
+    await show("small")
+    menuOn("a")
+    expect(menuItem("Edit in PowerPoint")).toBeTruthy()
+    expect(menuItem("Refresh slides from PowerPoint")).toBeTruthy()
+    expect(menuItem("Edit slides")).toBeUndefined()
+    expect(menuItem("Export as .harkpres")).toBeUndefined()
   })
 })
 
