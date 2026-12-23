@@ -26,16 +26,23 @@ fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
     }
 }
 
+/// Whether this is a saved file, or the copy Hark kept of one it couldn't open
+/// in full, `<file>.json.corrupt`. A row left out of the file is only in there.
+fn is_saved(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.ends_with(".json") || (name.ends_with(".corrupt") && name.contains(".json."))
+}
+
 /// Every JSON file that can name a media file: the `.json` files in `root`
 /// and in each of `extra_dirs` (the store plugin keeps schedules and themes
-/// in another folder on Windows), the index and each deck. A folder that can't
-/// be read might hold one that names anything, so that is an error.
+/// in another folder on Windows), the index, each deck and any damaged copies.
+/// A folder that can't be read might hold one that names anything, so that is
+/// an error.
 fn naming_files(root: &Path, extra_dirs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let decks = root.join("decks");
     let mut files = Vec::new();
     for dir in extra_dirs.iter().map(PathBuf::as_path).chain([root, &decks]) {
-        let json = |p: &PathBuf| p.extension().is_some_and(|x| x == "json") && !p.is_dir();
-        files.extend(entries(dir)?.into_iter().filter(json));
+        files.extend(entries(dir)?.into_iter().filter(|p| is_saved(p) && !p.is_dir()));
     }
     for dir in entries(&decks)?.into_iter().filter(|p| p.is_dir()) {
         let deck = dir.join("deck.json");
@@ -44,6 +51,15 @@ fn naming_files(root: &Path, extra_dirs: &[PathBuf]) -> io::Result<Vec<PathBuf>>
         }
     }
     Ok(files)
+}
+
+/// The text of a saved file. A damaged copy can hold bytes that aren't text,
+/// and the names around them still count.
+fn text_of(file: &Path) -> io::Result<String> {
+    if file.extension().is_some_and(|x| x == "corrupt") {
+        return Ok(String::from_utf8_lossy(&fs::read(file)?).into_owned());
+    }
+    fs::read_to_string(file)
 }
 
 /// Every deck picture the saved files name, or `shown`: text the app holds in
@@ -55,7 +71,7 @@ fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Opti
     }
     for f in naming_files(root, extra_dirs).ok()? {
         // A file that can't be read might name anything, so delete nothing.
-        let text = fs::read_to_string(&f).ok()?;
+        let text = text_of(&f).ok()?;
         named.extend(named_refs(&text));
     }
     Some(named)
@@ -96,10 +112,10 @@ pub fn unused_media(root: &Path, extra_dirs: &[PathBuf], shown: &[String], paths
     }
     let Ok(files) = naming_files(root, extra_dirs) else { return Vec::new() };
     for f in files {
-        if f.file_name().is_some_and(|n| n == LIBRARY) {
+        if f.file_name().is_some_and(|n| n.to_string_lossy().starts_with(LIBRARY)) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&f) else { return Vec::new() };
+        let Ok(text) = text_of(&f) else { return Vec::new() };
         drop_named(&text);
     }
     unused.into_iter().map(|(_, path)| path).collect()
@@ -219,6 +235,22 @@ mod tests {
         let dir = setup();
         let shown = vec![format!(r#"{{"slide":"deck-media/{B}"}}"#)];
         assert_eq!(sweep_at(dir.path(), &[], &shown, DAY, later()).removed, 0);
+    }
+
+    /// A row Hark left out of the schedule is only in the copy it kept, and it
+    /// can come back from there.
+    #[test]
+    fn a_damaged_copy_keeps_what_it_names() {
+        let dir = setup();
+        let unused = || unused_media(dir.path(), &[], &[], vec!["/media/clouds.mp4".into()]);
+        fs::write(dir.path().join("media-library.json.corrupt"), r#"{"src":"/media/clouds.mp4"}"#).unwrap();
+        assert_eq!(unused(), ["/media/clouds.mp4"], "the library's own list doesn't count");
+
+        let mut copy = format!(r#"{{"x":"deck-media/{B}","y":"/media/clouds.mp4","z":""#).into_bytes();
+        copy.extend([0xff, 0xfe]);
+        fs::write(dir.path().join("schedule.json.2.corrupt"), copy).unwrap();
+        assert_eq!(sweep_at(dir.path(), &[], &[], DAY, later()).removed, 0);
+        assert_eq!(unused(), Vec::<String>::new());
     }
 
     #[test]
