@@ -34,9 +34,13 @@ pub fn run() {
     // Before anything else, while no other thread can read the environment.
     #[cfg(target_os = "linux")]
     media_http::tune_download_buffer();
-    // Load src-tauri/.env first, then ../.env from the project root.
-    dotenvy::dotenv().ok();
-    dotenvy::from_filename("../.env").ok();
+    // Keys for development: src-tauri/.env first, then ../.env from the project root. An
+    // installed Hark reads no file from whichever folder it was started in.
+    #[cfg(debug_assertions)]
+    {
+        dotenvy::dotenv().ok();
+        dotenvy::from_filename("../.env").ok();
+    }
     // The log plugin goes first so later plugins' setup can log.
     let builder = tauri::Builder::default().plugin(logs::plugin());
     // Quit saves first, like closing the window (see quit.rs).
