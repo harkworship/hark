@@ -403,6 +403,9 @@
      moves in 175 ms steps, because WebKitGTK repaints the window for every
      frame of a smooth one (see the loader's note). */
   --animate-pulse: pulse 2.1s steps(6) infinite;
+  /* A turning icon takes the same 175 ms steps, an eighth of a turn each, so
+     one that shows while Hark listens costs no more than the pulse does. */
+  --animate-spin: spin 1.4s steps(8) infinite;
 
   --color-canvas: var(--mono-canvas);
   --color-on-canvas: var(--mono-text-on-canvas);
