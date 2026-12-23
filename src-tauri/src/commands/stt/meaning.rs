@@ -99,7 +99,7 @@ pub(super) fn run_semantic_detection(
     let lead_in = hark_detection::quote::after_lead_in(transcript)
         .filter(|q| *q != said && hybrid::search_after_lead_in(&combined));
     if let Some(quote) = lead_in {
-        log::info!(
+        log::debug!(
             "[DET-SEMANTIC] Also searching the quote after a lead-in: {:?}",
             truncate_safe(quote, 80)
         );

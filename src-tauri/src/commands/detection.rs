@@ -236,7 +236,7 @@ fn search_by_meaning(
             return Err("Semantic search not available. The model or embeddings not loaded".into());
         }
         meaning.search_query(query, k).map_err(|e| {
-            log::warn!("search by meaning failed for {query:?}: {e}");
+            log::warn!("search by meaning failed: {e}");
             format!("Search by meaning failed: {e}")
         })?
     };
@@ -305,7 +305,7 @@ fn rank_meaning_hits(
     let fts_results = match db.search_verses_bm25(query, k) {
         Ok(found) => found,
         Err(e) => {
-            log::warn!("word search failed for {query:?}: {e}");
+            log::warn!("word search failed: {e}");
             if results.is_empty() {
                 return Err(format!("Word search failed: {e}"));
             }
