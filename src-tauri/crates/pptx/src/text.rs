@@ -548,6 +548,16 @@ fn is_warped(spec: &BodySpec) -> bool {
     })
 }
 
+/// Whether PowerPoint would put today's date or time in the text.
+fn has_live_date(spec: &BodySpec) -> bool {
+    spec.tx_body
+        .iter()
+        .flat_map(|tx| tx.children_named("a:p"))
+        .flat_map(|p| p.children_named("a:fld"))
+        .filter(|f| f.attr("type").is_some_and(|t| t.starts_with("datetime")))
+        .any(|f| f.child("a:t").is_some_and(|t| !t.text.trim().is_empty()))
+}
+
 pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
     let env = StyleEnv {
         color: w.color,
@@ -632,6 +642,9 @@ pub(crate) fn build_body(w: &mut Walker, spec: &BodySpec) -> BodyOut {
     if has_text && is_warped(spec) {
         w.issue("wordart", None, "Warped text is shown as plain text.");
     }
+    if has_live_date(spec) {
+        w.issue("date-fixed", None, "A date that updates itself stays as it was saved.");
+    }
     BodyOut { body, has_text }
 }
 
@@ -697,6 +710,38 @@ pub(crate) mod tests {
                 },
             )
         })
+    }
+
+    #[test]
+    fn a_date_that_updates_itself_is_kept_and_told() {
+        let told = |field: &str| {
+            let xml = format!("<p:txBody><a:p>{field}</a:p></p:txBody>");
+            let tx = parse_xml(xml.as_bytes()).unwrap();
+            with_walker(|w| {
+                let out = build_body(
+                    w,
+                    &BodySpec {
+                        kind: PhKind::Other,
+                        lists: Vec::new(),
+                        body_prs: Vec::new(),
+                        base: Lvl::default(),
+                        tx_body: Some(&tx),
+                    },
+                );
+                let codes: Vec<_> = w.issues.iter().map(|i| i.code.clone()).collect();
+                (out.body["text"].clone(), codes)
+            })
+        };
+        for kind in ["datetime1", "datetimeFigureOut"] {
+            let (text, codes) = told(&format!(
+                r#"<a:fld type="{kind}"><a:t>12/20/2026</a:t></a:fld><a:fld type="{kind}"><a:t>Sunday</a:t></a:fld>"#
+            ));
+            assert_eq!(text, "12/20/2026Sunday");
+            assert_eq!(codes, ["date-fixed"], "{kind}");
+        }
+        assert!(told(r#"<a:fld type="slidenum"><a:t>9</a:t></a:fld>"#).1.is_empty());
+        assert!(told(r#"<a:fld type="datetime1"><a:t> </a:t></a:fld>"#).1.is_empty());
+        assert!(told("<a:r><a:t>12/20/2026</a:t></a:r>").1.is_empty());
     }
 
     #[test]
