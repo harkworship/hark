@@ -237,7 +237,7 @@ const ScheduleRow = memo(function ScheduleRow({
           className={cn(
             "w-0 shrink-0 overflow-hidden group-focus-within:ml-1 group-focus-within:w-6 group-hover:ml-1 group-hover:w-6",
             REVEAL_IN_ROW,
-            isActive && "text-sel-text",
+            isActive && "text-sel-text hover:bg-sel-text/10 active:bg-sel-text/15",
           )}
           aria-label={`Remove ${itemLabel(item)}`}
           onClick={(e) => {
