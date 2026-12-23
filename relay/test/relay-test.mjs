@@ -136,9 +136,13 @@ async function post(path, body, headers = {}) {
   const r = await fetch(BASE + path, { method: "POST", headers, body: JSON.stringify(body) })
   return [r.status, await r.json().catch(() => null)]
 }
-async function openEvents(role, key = KEY) {
+async function openEvents(role, key = KEY, host = H) {
   const r = await fetch(BASE + "/api/v1/events", {
-    headers: hdr({ "x-hark-key": key, ...(role ? { "x-hark-role": role } : {}) }),
+    headers: {
+      "x-hark-host": host,
+      "x-hark-key": key,
+      ...(role ? { "x-hark-role": role } : {}),
+    },
   })
   const reader = r.body.getReader()
   const dec = new TextDecoder()
@@ -887,6 +891,58 @@ async function main() {
     "gone past the delete time -> state deleted, host id refused (4005)",
     (await h6b.closed) === 4005,
   )
+
+  // More streams than one host may hold: the newest gets in and the oldest is ended.
+  {
+    const H8 = randomBytes(16).toString("hex")
+    const h8 = connectHark(H8, TOKEN, sha(KEY), sha(PKEY))
+    let phones = 0
+    h8.ws.addEventListener("message", (e) => {
+      const m = JSON.parse(e.data)
+      if (m.type === "clients") phones = m.preacher + m.operator
+    })
+    await h8.opened
+    h8.hello()
+    h8.ws.send(
+      JSON.stringify({
+        type: "status",
+        preacher: snap("preacher", 1),
+        operator: snap("operator", 1),
+      }),
+    )
+    const reaches = async (test) => {
+      for (let i = 0; i < 100 && !test(); i++) await sleep(50)
+      return test()
+    }
+    const open = (role, key) => openEvents(role, key, H8)
+    const oldest = await open("operator", KEY)
+    let oldestEnded = false
+    void oldest.done.then(() => (oldestEnded = true))
+    const next = await open("operator", KEY)
+    let nextEnded = false
+    void next.done.then(() => (nextEnded = true))
+    const rest = await Promise.all(Array.from({ length: 126 }, () => open("preacher", PKEY)))
+    check(
+      "128 phones on one host all keep their stream",
+      (await reaches(() => phones === 128)) && !oldestEnded,
+      String(phones),
+    )
+    const extra = await open("operator", KEY)
+    check(
+      "one more is let in and told the status at once",
+      extra.r.status === 200 && (await reaches(() => extra.events.length > 0)),
+    )
+    check("... the oldest is ended to make room", await reaches(() => oldestEnded))
+    check("... nobody else is, and Hark is told 128", !nextEnded && phones === 128, String(phones))
+    const again = await open("operator", KEY)
+    check(
+      "the phone that lost its place gets straight back in",
+      again.r.status === 200 && (await reaches(() => again.events.length > 0)),
+    )
+    for (const s of [next, extra, again, ...rest]) s.cancel()
+    h8.ws.send('{"type":"bye"}')
+    await h8.closed
+  }
 
   // Last: the directory-wide budget. It uses up every phone's tries for the miss window.
   const H7 = randomBytes(16).toString("hex")
