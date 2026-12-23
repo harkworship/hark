@@ -11,4 +11,8 @@ export {
 export { feedCarries, isHeld, isOnAir, NO_BLACK_SNAPSHOT } from "./broadcast/on-air"
 export { isEditingOnScreen } from "./broadcast/designer"
 export { currentPreviewRevision, currentProgramRevision, screenTicket } from "./broadcast/tickets"
-export { hydrateBroadcastThemes, saveBroadcastThemes } from "./broadcast/theme-file"
+export {
+  flushBroadcastThemes,
+  hydrateBroadcastThemes,
+  saveBroadcastThemes,
+} from "./broadcast/theme-file"

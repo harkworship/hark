@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { notify } from "@/engine/notify"
 import { openStore, saveOrReport } from "@/lib/saved-store"
 import { invoke } from "@tauri-apps/api/core"
+import type { Store } from "@tauri-apps/plugin-store"
 import type { Translation, Verse, CrossReference } from "@/types"
 
 /**
@@ -85,24 +86,40 @@ export async function hydrateBibleStore(): Promise<void> {
   useBibleStore.getState().followTranslation(active)
 }
 
+let file: Store | null = null
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> = Promise.resolve()
+
+/**
+ * Write the picked Bible now if a write is waiting, and wait for it. A failed
+ * write reports itself. Used before the window closes.
+ */
+export function flushBible(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() =>
+      saveOrReport("bible.json", "Bible translation", async () => {
+        await file?.set("activeTranslationId", useBibleStore.getState().activeTranslationId)
+        await file?.save()
+      }),
+    )
+  }
+  return pendingSave
+}
+
 /** Subscribe to activeTranslationId changes and persist to disk with debounce. */
 export async function initBiblePersistence(): Promise<void> {
   try {
-    const store = await openStore("bible.json")
-    let timer: ReturnType<typeof setTimeout> | null = null
+    file = await openStore("bible.json")
     let prev = useBibleStore.getState().activeTranslationId
 
     useBibleStore.subscribe((state) => {
       const id = state.activeTranslationId
       if (id === prev) return
       prev = id
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => {
-        void saveOrReport("bible.json", "Bible translation", async () => {
-          await store.set("activeTranslationId", id)
-          await store.save()
-        })
-      }, 500)
+      if (saveTimer) clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => void flushBible(), 500)
     })
   } catch (e) {
     console.error("[bible] Failed to init persistence subscription", e)

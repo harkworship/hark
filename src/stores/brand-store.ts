@@ -56,7 +56,27 @@ export function isKitEmpty(kit: BrandKit): boolean {
 
 const FILE = "brand-kit.json"
 let hydration: Promise<void> | null = null
+let file: Store | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
+let pendingSave: Promise<void> = Promise.resolve()
+
+/**
+ * Write the kit now if a write is waiting, and wait for it. A failed write
+ * reports itself. Used before the window closes.
+ */
+export function flushBrandKit(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() =>
+      saveOrReport(FILE, "brand kit", async () => {
+        await file?.set("kit", brandKit())
+        await file?.save()
+      }),
+    )
+  }
+  return pendingSave
+}
 
 /**
  * Load the kit once, then save it a moment after each change. A kit that
@@ -65,7 +85,6 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 export function hydrateBrandKit(): Promise<void> {
   if (hydration) return hydration
   hydration = (async () => {
-    let file: Store
     try {
       file = await openStore(FILE)
       const saved = (await file.get("kit")) as Partial<BrandKit> | undefined
@@ -92,13 +111,7 @@ export function hydrateBrandKit(): Promise<void> {
     useBrandStore.subscribe((s, prev) => {
       if (s.logo === prev.logo && s.colours === prev.colours && s.fonts === prev.fonts) return
       if (saveTimer) clearTimeout(saveTimer)
-      saveTimer = setTimeout(() => {
-        saveTimer = null
-        void saveOrReport(FILE, "brand kit", async () => {
-          await file.set("kit", brandKit())
-          await file.save()
-        })
-      }, 500)
+      saveTimer = setTimeout(() => void flushBrandKit(), 500)
     })
   })()
   return hydration

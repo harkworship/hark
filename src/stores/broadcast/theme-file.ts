@@ -100,6 +100,19 @@ function persistBroadcastThemes(state: BroadcastState): Promise<void> {
 }
 
 /**
+ * Write the themes now if a write is waiting, and wait for it. A failed write
+ * reports itself. Used before the window closes.
+ */
+export function flushBroadcastThemes(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
+  }
+  return pendingSave
+}
+
+/**
  * Write the themes to disk now, after any write already under way. Rejects
  * when the write fails, so the Studio can say so.
  */

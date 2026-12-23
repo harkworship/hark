@@ -75,8 +75,13 @@ import { invoke } from "@tauri-apps/api/core"
 import {
   flushPresentations,
   hydratePresentations,
+  hydratePresentationThemes,
   usePresentationStore,
 } from "@/stores/presentation-store"
+import { initBiblePersistence, useBibleStore } from "@/stores/bible-store"
+import { hydrateBrandKit, useBrandStore } from "@/stores/brand-store"
+import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
+import { hydrateMedia, useMediaStore } from "@/stores/media-store"
 import { hydrateNdi, useNdiStore } from "@/stores/ndi-store"
 import { hydrateSettings, useSettingsStore } from "@/stores/settings-store"
 import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
@@ -151,6 +156,31 @@ describe("saveOnClose", () => {
     expect((disk.saved["ndi.json"]?.audience as { sourceName: string }).sourceName).toBe(
       "Hall feed",
     )
+  })
+
+  it("writes media, theme, brand kit and Bible changes made just before the close", async () => {
+    await Promise.all([
+      hydrateMedia(),
+      hydrateBroadcastThemes(),
+      hydratePresentationThemes(),
+      hydrateBrandKit(),
+      initBiblePersistence(),
+    ])
+    useMediaStore.setState({ leftovers: ["/old.mp4"] })
+    const other = BUILTIN_THEMES.at(-1)!.id
+    useBroadcastStore.setState({ songThemeId: other })
+    usePresentationStore.setState({ defaultPresentationThemeId: "mine" })
+    useBrandStore.getState().addColour("#38d6ff")
+    useBibleStore.getState().setActiveTranslation(7)
+
+    await closeWindow()
+    expect(disk.saved["media-library.json"]).toMatchObject({ leftovers: ["/old.mp4"] })
+    expect(disk.saved["broadcast-themes.json"]).toMatchObject({ songThemeId: other })
+    expect(disk.saved["presentation-themes.json"]).toMatchObject({
+      defaultPresentationThemeId: "mine",
+    })
+    expect(disk.saved["brand-kit.json"]).toMatchObject({ kit: { colours: ["#38d6ff"] } })
+    expect(disk.saved["bible.json"]).toMatchObject({ activeTranslationId: 7 })
   })
 
   it("writes the open deck, edits and all, before the window goes", async () => {
