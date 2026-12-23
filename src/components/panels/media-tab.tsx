@@ -13,10 +13,11 @@ import { useReachesRoom } from "@/stores/reaches-room"
 import type { MediaItem } from "@/types"
 import { inUse } from "@/engine/in-use"
 import { keepFocus, stepOff, wayBack } from "@/engine/key-focus"
+import { inOrder, type LibraryView } from "./library-look"
 import { useRowRename } from "./library-rows"
 import { MediaBar } from "./media-bar"
 import { MediaRow, MediaTile, type Broken, type MediaActs } from "./media-items"
-import { useMediaLook, type MediaFilter, type MediaSort, type MediaView } from "./media-look"
+import { useMediaLook, type MediaFilter, type MediaSort } from "./media-look"
 import { RemoveAsk, type Removal } from "./remove-ask"
 import { RowList } from "./row-list"
 
@@ -31,15 +32,14 @@ const GRID_COLS: Record<"large" | "medium" | "small" | "tiles", string> = {
 /** The media of one kind, in the chosen order. */
 function arranged(items: MediaItem[], filter: MediaFilter, sort: MediaSort) {
   const list = filter === "all" ? items : items.filter((i) => i.kind === filter)
-  const sorted = [...list]
-  if (sort === "name") {
-    sorted.sort((a, b) => a.name.localeCompare(b.name))
-  } else if (sort === "type") {
-    sorted.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
-  } else {
-    sorted.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0))
-  }
-  return sorted
+  const sorted = inOrder(
+    list,
+    sort === "type" ? "name" : sort,
+    (media) => media.name,
+    (media) => media.addedAt ?? 0,
+  )
+  // By name within each type, because a sort keeps the order of equals.
+  return sort === "type" ? sorted.sort((a, b) => a.kind.localeCompare(b.kind)) : sorted
 }
 
 /**
@@ -90,7 +90,7 @@ function MediaList({
   view,
   broken,
   markBroken,
-}: { shown: MediaItem[]; view: MediaView } & ReturnType<typeof useBrokenMedia>) {
+}: { shown: MediaItem[]; view: LibraryView } & ReturnType<typeof useBrokenMedia>) {
   const { present, remove } = useMedia()
   const liveId = useBroadcastStore((s) => s.programMedia?.id)
   const roomOff = !useReachesRoom()

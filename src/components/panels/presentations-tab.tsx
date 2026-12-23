@@ -10,6 +10,7 @@ import { DeckBar, PILL } from "./deck-bar"
 import { DeckDrop } from "./deck-drop"
 import { DeckList } from "./deck-list"
 import { useDeckLook } from "./deck-look"
+import { inOrder } from "./library-look"
 
 // The Hark Builder's parts load the first time the Slides tab shows them, so
 // the main window doesn't carry them for operators who never open it.
@@ -42,12 +43,16 @@ export function PresentationsTab() {
     setSelectedId(doneId)
   }
 
-  const shown = useMemo(() => {
-    const list = [...items]
-    if (look.sort === "name") list.sort((a, b) => a.title.localeCompare(b.title))
-    else list.sort((a, b) => b.createdAt - a.createdAt)
-    return list
-  }, [items, look.sort])
+  const shown = useMemo(
+    () =>
+      inOrder(
+        items,
+        look.sort,
+        (deck) => deck.title,
+        (deck) => deck.createdAt,
+      ),
+    [items, look.sort],
+  )
 
   const selected = items.find((p) => p.id === selectedId) ?? null
 

@@ -4,7 +4,7 @@ import { ImagePlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn, TALL_HIT } from "@/lib/utils"
 import type { MediaItem } from "@/types"
-import { VIEWS, type MediaFilter, type MediaSort, type useMediaLook } from "./media-look"
+import { SORTS, VIEWS, type MediaFilter, type MediaSort, type useMediaLook } from "./media-look"
 
 const FILTERS: { value: MediaFilter; label: string }[] = [
   { value: "all", label: "All" },
@@ -78,9 +78,11 @@ export function MediaBar({
             title="Sort"
             className="h-9 shrink-0 rounded-md bg-transparent px-1.5 text-2xs text-text outline-none *:bg-control focus-visible:shadow-none"
           >
-            <option value="newest">Newest</option>
-            <option value="name">Name</option>
-            <option value="type">Type</option>
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
           </select>
         </span>
         <div className="flex items-center gap-0.5 rounded-md border border-hairline p-0.5">

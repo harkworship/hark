@@ -12,7 +12,7 @@ import { usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types"
 import { deckActions, type DeckActs } from "./deck-actions"
 import { DeckCard, DeckRow } from "./deck-items"
-import type { PresView } from "./deck-look"
+import type { LibraryView } from "./library-look"
 import { useRowRename } from "./library-rows"
 import { RemoveAsk, type Removal } from "./remove-ask"
 import { RowList } from "./row-list"
@@ -38,7 +38,7 @@ export function DeckList({
   jobShowing,
 }: {
   shown: Presentation[]
-  view: PresView
+  view: LibraryView
   selectedId: string | null
   /** A state setter, so it is always the same function. */
   onSelect: (id: string) => void
