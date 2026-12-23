@@ -52,6 +52,19 @@ describe("the themes file", () => {
     expect(store()).toMatchObject({ scriptureThemeId: first, songThemeId: first })
   })
 
+  it.each([
+    [undefined, true],
+    ["new", true],
+    [2, false],
+  ])(
+    "keeps the hymn area an old theme was made with (format %j: %j)",
+    async (themeFormat, kept) => {
+      const plain = { ...customThemes[0]!, song: undefined }
+      const store = await open({ customThemes: [plain], themeFormat })
+      expect(store().themes.find((t) => t.id === "old")?.song?.ownArea ?? false).toBe(kept)
+    },
+  )
+
   it("is written once after a run of changes, whichever part of it changed", async () => {
     const store = await open({})
     const written = async () => {

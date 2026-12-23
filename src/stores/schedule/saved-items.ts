@@ -32,6 +32,12 @@ const isVerse = (v: unknown) =>
   typeof v.verse === "number" &&
   typeof v.text === "string"
 const isSection = (s: unknown) => isObject(s) && typeof s.text === "string"
+const isMedia = (m: unknown) =>
+  isObject(m) &&
+  typeof m.id === "string" &&
+  (m.kind === "image" || m.kind === "video") &&
+  typeof m.src === "string" &&
+  typeof m.name === "string"
 
 /**
  * Check a migrated item has the fields the schedule panel and the slide
@@ -45,7 +51,7 @@ export function isScheduleItem(x: unknown): x is ScheduleItem {
     case "song":
       return typeof x.title === "string" && arrayOf(x.sections, isSection)
     case "media":
-      return isObject(x.media) && typeof x.media.name === "string"
+      return isMedia(x.media)
     case "presentation":
       return typeof x.title === "string" && arrayOf(x.slides, isSlide) && isMaster(x.master)
     default:

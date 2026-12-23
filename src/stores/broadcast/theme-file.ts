@@ -2,6 +2,7 @@
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport, soundItems } from "@/lib/saved-store"
 import { isBroadcastTheme } from "@/lib/saved-shape"
+import { number } from "@/lib/saved-value"
 import type { BroadcastTheme } from "@/types"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { normalizeLegacyTransition } from "@/lib/transition"
@@ -37,7 +38,7 @@ export function hydrateBroadcastThemes(): Promise<number> {
     const legacyId = await store.get("activeThemeId")
     // Saves from before the Song designer have no format. Their hymns keep
     // the text area they were made with.
-    const format = (await store.get("themeFormat")) as number | undefined
+    const format = number(await store.get("themeFormat"))
 
     const patch: Partial<BroadcastState> = {}
     if (customThemes.length > 0) {
