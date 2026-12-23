@@ -18,12 +18,14 @@
 mod displays;
 mod showing;
 
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewWindow};
+use tauri::ipc::{Invoke, InvokeBody, InvokeError};
+use tauri::{AppHandle, Emitter, Manager, Monitor, Runtime, WebviewWindow};
 
 use crate::state::lock_or_recover;
 use displays::{choose_display, Display, Pick};
@@ -146,7 +148,7 @@ fn share_refusal(label: &str, displays: usize) -> &'static str {
 /// Operator keys live in the main window, so a screen on its own display hands
 /// focus straight back. One covering the operator's display keeps it, so Esc
 /// can hide it.
-fn settle_focus(app: &AppHandle, win: &WebviewWindow, monitor: Option<&Monitor>) {
+fn settle_focus<R: Runtime>(app: &AppHandle<R>, win: &WebviewWindow<R>, monitor: Option<&Monitor>) {
     let main = app.get_webview_window(MAIN_LABEL);
     let shares_display = match (&main, monitor) {
         (Some(main), Some(m)) => main
@@ -192,21 +194,20 @@ fn settle_focus(app: &AppHandle, win: &WebviewWindow, monitor: Option<&Monitor>)
 /// This runs on the blocking pool, so displays are read through the window,
 /// which asks the main thread. The app handle's reads would run here, off the
 /// main thread, which GTK doesn't allow.
-fn show_fullscreen_window(
-    app: &AppHandle,
+fn show_fullscreen_window<R: Runtime>(
+    app: &AppHandle<R>,
     label: &str,
-    monitor_index: Option<usize>,
-    display: Option<&Pick>,
+    args: &ShowArgs,
     asked: u64,
-    confirm: bool,
 ) -> Result<Placement, String> {
+    let confirm = args.confirm.unwrap_or(false);
     let win = app
         .get_webview_window(label)
         .ok_or_else(|| format!("'{label}' window not found"))?;
 
     let monitors = win.available_monitors().unwrap_or_default();
     let listed: Vec<Display> = monitors.iter().map(Display::from).collect();
-    let at = choose_display(&listed, monitor_index, display)?;
+    let at = choose_display(&listed, args.monitor_index, args.display.as_ref())?;
     let chosen = at.is_some();
     let monitor = at
         .map(|i| monitors[i].clone())
@@ -293,48 +294,61 @@ fn show_fullscreen_window(
     })
 }
 
-/// Show the fullscreen live output window. It goes on the primary monitor
-/// unless `display` or `monitor_index` picks another one. With `confirm`, it
-/// waits until the window reports the display it was sent to.
-#[tauri::command]
-pub async fn show_live_output(
-    app: AppHandle,
+/// How a screen is asked to show. It goes on the primary monitor unless
+/// `display` or `monitor_index` picks another one.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ShowArgs {
     monitor_index: Option<usize>,
     display: Option<Pick>,
+    /// Wait until the window reports the display it was sent to.
     confirm: Option<bool>,
-) -> Result<Placement, String> {
-    show_off_loop(
-        app,
-        LIVE_LABEL,
-        monitor_index,
-        display,
-        confirm.unwrap_or(false),
-    )
-    .await
+}
+
+/// Show the fullscreen live output window, for `show_live_output`.
+pub fn show_live_output<R: Runtime>(invoke: Invoke<R>) -> bool {
+    answer_show(invoke, LIVE_LABEL)
+}
+
+/// Answer a show. The invoke handler calls it as the request arrives (see
+/// `route_on_arrival`), so a hide sent after it is one the show has to heed.
+fn answer_show<R: Runtime>(invoke: Invoke<R>, label: &'static str) -> bool {
+    let Invoke {
+        message, resolver, ..
+    } = invoke;
+    let args = match message.payload() {
+        InvokeBody::Json(args) => ShowArgs::deserialize(args).map_err(|e| e.to_string()),
+        InvokeBody::Raw(_) => Ok(ShowArgs::default()),
+    };
+    match args {
+        Ok(args) => {
+            let shown = show_off_loop(message.webview().app_handle().clone(), label, args);
+            resolver.respond_async(async move { shown.await.map_err(InvokeError::from) });
+        }
+        Err(why) => resolver.reject(why),
+    }
+    true
 }
 
 /// Show a screen window on the blocking pool. The move is only queued on the
 /// event loop, so the read-back waits between tries, and that wait must
-/// neither hold the event loop nor an async worker. The hide count is read
-/// here, in the order the commands came in, so a hide sent after this show
-/// keeps the window hidden.
-async fn show_off_loop(
-    app: AppHandle,
+/// neither hold the event loop nor an async worker. The hide count is read by
+/// the call and not by the future, so a hide sent after this show keeps the
+/// window hidden even when it runs first.
+fn show_off_loop<R: Runtime>(
+    app: AppHandle<R>,
     label: &'static str,
-    monitor_index: Option<usize>,
-    display: Option<Pick>,
-    confirm: bool,
-) -> Result<Placement, String> {
+    args: ShowArgs,
+) -> impl Future<Output = Result<Placement, String>> + Send {
     let asked = guard(label).hides.load(Ordering::SeqCst);
-    tauri::async_runtime::spawn_blocking(move || {
-        let _one_at_a_time = guard(label)
-            .shows
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        show_fullscreen_window(&app, label, monitor_index, display.as_ref(), asked, confirm)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let _one_at_a_time = lock_or_recover(guard(label).shows);
+            show_fullscreen_window(&app, label, &args, asked)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
 }
 
 /// Hide the live output window. It stays alive so showing it again is instant.
@@ -359,7 +373,7 @@ fn screen_name(label: &str) -> Option<&'static str> {
 /// Hide a screen window, then tell the main window. Nothing is announced when
 /// the hide fails, so the main window never shows a visible screen as hidden.
 /// A show still running when this comes in leaves the window hidden.
-fn hide_screen<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
+fn hide_screen<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     guard(label).hides.fetch_add(1, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(label) {
         win.hide().map_err(|e| e.to_string())?;
@@ -456,23 +470,10 @@ pub fn stage_display_follow(from: Display, to: Display) {
     follow(STAGE_LABEL, &from, to);
 }
 
-/// Show the stage display window, the confidence monitor. `confirm` works as
-/// for [`show_live_output`].
-#[tauri::command]
-pub async fn show_stage_display(
-    app: AppHandle,
-    monitor_index: Option<usize>,
-    display: Option<Pick>,
-    confirm: Option<bool>,
-) -> Result<Placement, String> {
-    show_off_loop(
-        app,
-        STAGE_LABEL,
-        monitor_index,
-        display,
-        confirm.unwrap_or(false),
-    )
-    .await
+/// Show the stage display window, the confidence monitor, for
+/// `show_stage_display`.
+pub fn show_stage_display<R: Runtime>(invoke: Invoke<R>) -> bool {
+    answer_show(invoke, STAGE_LABEL)
 }
 
 /// Hide the stage display window. It stays alive so showing it again is instant.

@@ -338,6 +338,33 @@ fn hiding_a_screen_stops_a_show_already_asked_for() {
     assert!(!showed);
 }
 
+/// The show's task may only get to run after a hide that was sent later.
+#[test]
+fn a_hide_that_runs_before_an_older_show_does_still_wins() {
+    let app = crate::test_app::hark();
+    crate::test_app::window(&app, LIVE_LABEL);
+    let show = show_off_loop(app.handle().clone(), LIVE_LABEL, ShowArgs::default());
+    hide_screen(app.handle(), LIVE_LABEL).unwrap();
+    assert!(tauri::async_runtime::block_on(show).unwrap().hidden);
+}
+
+#[test]
+fn the_main_window_can_show_either_screen() {
+    let app = crate::test_app::hark();
+    let main = crate::test_app::window(&app, MAIN_LABEL);
+    for (command, label) in [("show_live_output", LIVE_LABEL), ("show_stage_display", STAGE_LABEL)] {
+        let gone = serde_json::json!({ "monitorIndex": null, "display": display(Some("Epson"), 0) });
+        let why = crate::test_app::ask(&main, command, gone.clone()).unwrap_err();
+        assert!(why.to_string().contains("window not found"), "{why}");
+
+        crate::test_app::window(&app, label);
+        let why = crate::test_app::ask(&main, command, gone).unwrap_err();
+        assert!(why.to_string().contains("isn't connected"), "{why}");
+        let shown = crate::test_app::ask(&main, command, serde_json::json!({ "confirm": true }));
+        assert_eq!(shown.unwrap()["chosen"], false);
+    }
+}
+
 #[test]
 fn a_hide_during_the_show_wins() {
     let hides = AtomicU64::new(0);
