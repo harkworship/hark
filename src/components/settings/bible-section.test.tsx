@@ -114,6 +114,31 @@ describe("Settings Bible version", () => {
     expect(button("Remove KJV")).toBeNull()
   })
 
+  const answer = (name: string) =>
+    [...document.querySelectorAll('[role="alertdialog"] button')].find(
+      (b): b is HTMLElement => b.textContent === name,
+    )!
+
+  it("asks before a downloaded Bible goes, since getting it back needs the internet", async () => {
+    const removed = () => packs.calls.filter(([cmd]) => cmd === "remove_bible")
+    await act(async () => button("Remove ESV")!.click())
+    const ask = document.querySelector('[role="alertdialog"]')!
+    expect(ask.textContent).toContain("Remove ESV from this computer?")
+    expect(ask.textContent).toContain("needs the internet")
+    expect(document.activeElement).toBe(answer("Keep it"))
+
+    await act(async () => answer("Keep it").click())
+    await settle()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.activeElement).toBe(button("Remove ESV"))
+    expect(removed()).toEqual([])
+
+    await act(async () => button("Remove ESV")!.click())
+    await act(async () => answer("Remove").click())
+    await settle()
+    expect(removed()).toEqual([["remove_bible", { translationId: 3 }]])
+  })
+
   it("lists the Bibles not here yet, and adds one with a press", async () => {
     const rows = document.querySelector('[aria-label="Bibles you can add"]')!
     expect(rows.textContent).toContain("Berean Standard Bible")

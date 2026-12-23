@@ -2,36 +2,17 @@ import { useRef, useState } from "react"
 import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
+import { ndiErrorText } from "@/lib/ndi-status"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
-import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { cn } from "@/lib/utils"
 import { NdiCredit } from "@/components/broadcast/ndi-credit"
+import { NDI_BACKGROUNDS, ndiRates, NDI_SIZES } from "./ndi-options"
 import { Card, CardHead, Choice, Field, SectionHead } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
-const SIZES: [NdiResolution, string][] = [
-  ["r720p", "HD (720p)"],
-  ["r1080p", "Full HD (1080p)"],
-  ["r4k", "4K (2160p)"],
-]
-
-const RATES: [NdiFrameRate, string][] = [
-  ["fps24", "24 frames per second"],
-  ["fps25", "25 frames per second"],
-  ["fps2997", "29.97 frames per second"],
-  ["fps30", "30 frames per second"],
-  ["fps50", "50 frames per second"],
-  ["fps5994", "59.94 frames per second"],
-  ["fps60", "60 frames per second"],
-]
-
-const BACKGROUNDS: [NdiAlphaMode, string][] = [
-  ["straightAlpha", "See-through"],
-  ["premultipliedAlpha", "See-through (premultiplied)"],
-  ["noneOpaque", "Solid"],
-]
+const RATES = ndiRates("frames per second")
 
 /** The main picture as an NDI source. The feed itself starts and stops in Screens. */
 export function VideoSection() {
@@ -102,14 +83,17 @@ export function VideoSection() {
                   : "Video feed is off"}
           </p>
           {error ? (
-            <p className="flex items-start gap-2 text-compact font-medium text-warning">
+            <p
+              title={error}
+              className="flex items-start gap-2 text-compact font-medium text-warning"
+            >
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
               {failed === "stop"
                 ? "The feed didn't stop"
                 : on
                   ? "The feed didn't restart"
                   : "The feed didn't start"}
-              : {error}
+              : {ndiErrorText(error)}
             </p>
           ) : (
             <p className="flex items-center gap-2 text-compact text-text-2">
@@ -133,7 +117,7 @@ export function VideoSection() {
             <Choice
               id="feed-size"
               value={feed.resolution}
-              options={SIZES}
+              options={NDI_SIZES}
               disabled={locked}
               onChange={(resolution) => setOutput("audience", { resolution })}
             />
@@ -151,7 +135,7 @@ export function VideoSection() {
             <Choice
               id="feed-background"
               value={feed.alphaMode}
-              options={BACKGROUNDS}
+              options={NDI_BACKGROUNDS}
               disabled={locked}
               onChange={(alphaMode) => setOutput("audience", { alphaMode })}
             />

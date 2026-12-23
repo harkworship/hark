@@ -40,6 +40,7 @@ import type { VerseRenderData } from "@/types"
 import { ProgramPanel } from "@/components/panels/program-panel"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
+import { hotkeys } from "@/lib/hotkeys-live"
 import { openSettings } from "@/lib/settings-dialog"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useCloudStore } from "@/stores/cloud-store"
@@ -88,6 +89,7 @@ beforeEach(() => {
 afterEach(() => {
   unmount()
   island.reset()
+  hotkeys.resetAll()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
@@ -801,6 +803,53 @@ describe("Island", () => {
     } finally {
       stop()
     }
+  })
+
+  it("acts on a click with no press of its own after a rebound Show key moved the card on", () => {
+    act(() => hotkeys.set("showHeard", { mod: false, alt: true, shift: false, key: "Space" }))
+    const stop = startKeymap()
+    try {
+      const first = item("John 3:16", 1)
+      const second = item("Romans 8:28", 2)
+      act(() => {
+        island.hear(first)
+        island.hear(second)
+      })
+      settle()
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }))
+      const show = button("Show")!
+      show.focus()
+      const altSpace = (type: "keydown" | "keyup") =>
+        act(() =>
+          show.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: " ",
+              code: "Space",
+              altKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        )
+
+      altSpace("keydown")
+      expect(first.show).toHaveBeenCalledOnce()
+      expect(card()?.getAttribute("aria-label")).toBe("Heard Romans 8:28")
+      altSpace("keyup")
+      settle()
+      act(() => show.click())
+      expect(second.show).toHaveBeenCalledOnce()
+    } finally {
+      stop()
+    }
+  })
+
+  it("prints the key that shows the heard verse, also after it is changed", () => {
+    act(() => island.hear(item("John 3:16", 1)))
+    const key = () => button("Show")!.querySelector("kbd")?.textContent
+    expect(key()).toBe("Shift Enter")
+    act(() => hotkeys.set("showHeard", { mod: false, alt: false, shift: false, key: "KeyH" }))
+    expect(key()).toBe("H")
   })
 
   it("acts on a later click after the keymap took a press as Take and the card moved on", async () => {

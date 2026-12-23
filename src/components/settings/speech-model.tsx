@@ -1,8 +1,9 @@
 import { useEffect } from "react"
-import { CheckIcon, DownloadIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, DownloadIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { canRun, megabytes, speechModel, useSpeechModel, verdictWords } from "@/lib/speech-model"
 import { Loader } from "@/components/ui/loader"
+import { RemoveDownload } from "./remove-download"
 
 /**
  * The speed check and the model download for speech on this computer. Setup
@@ -162,10 +163,12 @@ function ModelRow({
           Speech model downloaded
         </span>
         {removable && status.removable && (
-          <Button variant="ghost" disabled={removing} onClick={() => void speechModel.remove()}>
-            <Trash2Icon aria-hidden />
-            {removing ? "Removing…" : "Remove"}
-          </Button>
+          <RemoveDownload
+            ask="Remove the speech model from this computer?"
+            body={`Speech on this computer won't work without it. To use it again, Hark has to download all ${megabytes(status.bytes)} again, which needs the internet.`}
+            removing={removing}
+            onRemove={() => void speechModel.remove()}
+          />
         )}
       </>
     )
@@ -185,10 +188,13 @@ function ModelRow({
       )}
       {/* A download that stopped part way keeps its bytes until it finishes or goes. */}
       {removable && status.partial > 0 && (
-        <Button variant="ghost" disabled={removing} onClick={() => void speechModel.remove()}>
-          <Trash2Icon aria-hidden />
-          {removing ? "Removing…" : `Remove partial download (${megabytes(status.partial)})`}
-        </Button>
+        <RemoveDownload
+          label={`Remove partial download (${megabytes(status.partial)})`}
+          ask="Remove the partial download?"
+          body={`The next download then starts from the beginning. That is all ${megabytes(status.bytes)}, and it needs the internet.`}
+          removing={removing}
+          onRemove={() => void speechModel.remove()}
+        />
       )}
     </>
   )

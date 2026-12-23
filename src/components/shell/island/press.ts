@@ -2,6 +2,7 @@
 import type { Heard } from "@/engine/island"
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react"
 import { island } from "@/engine/island"
+import { actionFor } from "@/lib/hotkeys-live"
 
 /**
  * The item on screen when a press on the card's buttons began, or null with
@@ -23,13 +24,13 @@ let presses = 0
  * again. Show keeps focus as the card moves to the next item, so a held Enter
  * would put that one on air too once its settle time passes. Only the first
  * keydown of a press counts here, and it marks the item that press is for.
- * The keymap always takes Shift+Enter for Show, so it never clicks and is not
- * marked.
+ * The keymap takes a press bound to an action, such as Shift+Enter for Show,
+ * so it never clicks and is not marked.
  */
 export function onPressKey(e: ReactKeyboardEvent) {
   if (e.key !== "Enter" && e.code !== "Space") return
   if (e.repeat) e.preventDefault()
-  else if (!(e.key === "Enter" && e.shiftKey)) markPress(["keyup"], e.code)
+  else if (!actionFor(e.nativeEvent)) markPress(["keyup"], e.code)
 }
 
 export function onPressPointer() {

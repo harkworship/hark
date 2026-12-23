@@ -2,7 +2,7 @@
  * The finder's rows, which one the cursor is on, and what Enter, Tab and
  * Ctrl+Enter do with it. finder.tsx draws it.
  */
-import { use, useDeferredValue, useMemo, useState } from "react"
+import { use, useDeferredValue, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { island } from "@/engine/island"
 import {
   addDeck,
@@ -39,6 +39,11 @@ export interface Cursor {
 /** Rows that Ctrl+Enter can add to the schedule. */
 export function canAdd(row: Row): boolean {
   return row.kind !== "picker" && !(row.kind === "reference" && row.ref.startVerse == null)
+}
+
+/** Rows that Tab opens: a song's verses, or a place in the Bible picker. */
+export function opens(row: Row | undefined): boolean {
+  return row?.kind === "song" || row?.kind === "reference" || row?.kind === "verse"
 }
 
 /** Whether Enter, or Ctrl+Enter when `adding`, does something with the row besides opening the Bible. */
@@ -299,3 +304,31 @@ export function rowActions(list: FinderRows, onVerses: (hit: SongHit) => void) {
 }
 
 export type RowActions = ReturnType<typeof rowActions>
+
+/** What the mouse does with a row. */
+export interface RowDoes {
+  point: (r: Row) => void
+  send: (r: Row) => void
+  add: (r: Row) => void
+  open: (r: Row) => void
+}
+
+/**
+ * The same functions on every render, so a row draws again only when it
+ * changes. They act on the list as it was last drawn.
+ */
+export function useRowDoes(list: FinderRows, actions: RowActions): RowDoes {
+  const drawn = useRef({ list, actions })
+  useLayoutEffect(() => {
+    drawn.current = { list, actions }
+  })
+  return useMemo(
+    () => ({
+      point: (r) => drawn.current.list.move(drawn.current.list.rows.indexOf(r)),
+      send: (r) => void drawn.current.actions.send(r),
+      add: (r) => void drawn.current.actions.add(r),
+      open: (r) => drawn.current.actions.open(r),
+    }),
+    [],
+  )
+}

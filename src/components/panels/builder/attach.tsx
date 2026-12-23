@@ -11,7 +11,11 @@ import {
 } from "@/components/ui/dialog"
 import { useMediaStore } from "@/stores/media-store"
 import { draft, MAX_PHOTOS, useDraft, type DraftPhoto } from "@/engine/ai-deck/draft"
+import { notify } from "@/engine/notify"
 import { cn } from "@/lib/utils"
+
+/** The message that no more photos fit. */
+const FULL = "builder-photos-full"
 
 /** Pick photos from Your photos, the images in the Media library. */
 export function PhotoPicker({
@@ -33,14 +37,18 @@ export function PhotoPicker({
     if (open) setPicked(chosen)
   }
 
-  const toggle = (p: DraftPhoto) =>
-    setPicked((now) =>
-      now.some((n) => n.id === p.id)
-        ? now.filter((n) => n.id !== p.id)
-        : now.length < MAX_PHOTOS
-          ? [...now, p]
-          : now,
-    )
+  const toggle = (p: DraftPhoto) => {
+    const on = picked.some((n) => n.id === p.id)
+    if (!on && picked.length >= MAX_PHOTOS) {
+      notify.info(`Hark Builder can use up to ${MAX_PHOTOS} photos`, {
+        id: FULL,
+        detail: "Take one out, then pick this one.",
+      })
+      return
+    }
+    notify.clear(FULL)
+    setPicked(on ? picked.filter((n) => n.id !== p.id) : [...picked, p])
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

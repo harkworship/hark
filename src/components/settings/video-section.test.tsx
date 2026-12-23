@@ -124,3 +124,17 @@ it("leaves focus where the operator moved it when a stop retry settles", async (
   expect(status()).toBe("Video feed is off")
   expect(document.activeElement).toBe(elsewhere)
 })
+
+it("says in plain words that NDI is missing, not the list of file paths", async () => {
+  invoke.mockImplementation((cmd: string) => {
+    if (cmd === "start_ndi")
+      return Promise.reject("unable to locate NDI library at sdk/ndi/linux/libndi.so")
+    return Promise.resolve(null)
+  })
+  act(() => useNdiStore.getState().setOutput("audience", { enabled: true }))
+  await act(() => applyNdiOutput("audience"))
+  await settle()
+  const text = document.body.textContent
+  expect(text).toContain("The feed didn't start: Hark couldn't find NDI on this computer.")
+  expect(text).not.toContain("libndi.so")
+})
