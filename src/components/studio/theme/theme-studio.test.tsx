@@ -1767,6 +1767,30 @@ describe("Theme Studio", () => {
       expect(all("application", "Move the photo")).toHaveLength(0)
     })
 
+    it("starts a new photo or video centred, wherever the last one was moved to", () => {
+      const file = { photo: PHOTO + "#new", video: "/library/new.mp4" }
+      act(() =>
+        themeUi.set({
+          uploads: [
+            { kind: "image", src: file.photo },
+            { kind: "video", src: file.video },
+          ],
+        }),
+      )
+      useVideo()
+      click(get("button", "Background"))
+      const moved = { x: 0.5, y: 0.2 }
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Uploaded photo"))
+      expect(d().background.image?.url).toBe(file.photo)
+      expect(d().background.focus ?? null).toBeNull()
+
+      act(() => bs().updateDraft({ background: { ...d().background, focus: moved } }))
+      click(get("button", "Video new.mp4"))
+      expect(d().background.video?.path).toBe(file.video)
+      expect(d().background.focus ?? null).toBeNull()
+    })
+
     it("takes the video off with Del, as its hint and menu say", () => {
       useVideo()
       pointer(slide(), "pointerdown")
