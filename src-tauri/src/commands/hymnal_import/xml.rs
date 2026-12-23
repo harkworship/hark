@@ -105,6 +105,11 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     Ok(XmlNode::element(name, attrs))
 }
 
+/// Tags inside tags a song may have. Real ones use a handful. The tree is read
+/// and dropped one call per level, so endless nesting would run out of stack
+/// and close Hark.
+const MOST_NESTED: usize = 100;
+
 /// Parse an XML document into a single root [`XmlNode`].
 ///
 /// Self-closing tags become childless elements. `<br/>` stays as an empty `br`
@@ -121,6 +126,9 @@ pub(super) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
 
     loop {
         match reader.read_event_into(&mut buf).map_err(|e| e.to_string())? {
+            Event::Start(_) if stack.len() > MOST_NESTED => {
+                return Err("not a song Hark can read, its tags are nested too deep".into());
+            }
             Event::Start(e) => stack.push(node_from(&e)?),
             Event::Empty(e) => {
                 let node = node_from(&e)?;
