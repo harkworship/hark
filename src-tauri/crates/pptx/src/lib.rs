@@ -49,6 +49,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub use crate::fonts::EmbeddedFace;
+pub use crate::pkg::MAX_COMPRESSED;
 
 use crate::ctx::{base36_id, DeckCx, IdGen};
 use crate::finish::Finisher;

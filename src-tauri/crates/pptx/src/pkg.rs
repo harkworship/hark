@@ -8,7 +8,9 @@ use zip::ZipArchive;
 use crate::xml::{parse_xml, XmlNode};
 use crate::ConvertError;
 
-pub(crate) const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
+/// The biggest file Hark will open. A caller can check a file's length against it before
+/// reading any of it.
+pub const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 pub(crate) const MAX_RATIO: u64 = 100;
 /// How a file starts when PowerPoint 97 to 2003 wrote it, or when it has a password:

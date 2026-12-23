@@ -132,13 +132,20 @@ fn file_name(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The bytes of the `.pptx` at `path`. One longer than `most` is refused by its length,
+/// before any of it takes up memory.
+fn read_deck(path: &Path, most: u64) -> Result<Vec<u8>, String> {
+    let unread = |e: std::io::Error| format!("Hark couldn't read this file: {}", hark_decks::disk_reason(&e));
+    if std::fs::metadata(path).map_err(unread)?.len() > most {
+        return Err(hark_pptx::ConvertError::TooLarge.to_string());
+    }
+    std::fs::read(path).map_err(unread)
+}
+
 /// Import the `.pptx` at `path` as an editable deck.
 #[tauri::command]
 pub async fn import_pptx(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    import(&app, file_name(&path), move || {
-        std::fs::read(&path).map_err(|e| format!("Hark couldn't read this file: {}", hark_decks::disk_reason(&e)))
-    })
-    .await
+    import(&app, file_name(&path), move || read_deck(Path::new(&path), hark_pptx::MAX_COMPRESSED)).await
 }
 
 /// Import a dropped `.pptx` as an editable deck.
@@ -245,6 +252,16 @@ mod tests {
         assert_eq!(import_note(&guesses), None);
         let partial = serde_json::json!({"slides": [{"issues": [{"code": "picture-partial"}, {"code": "picture-partial"}]}]});
         assert_eq!(import_note(&partial).as_deref(), Some("Some pictures may look different. Check the deck before the service."));
+    }
+
+    #[test]
+    fn a_file_too_big_to_open_is_refused_by_its_length() {
+        let root = temp_root();
+        let path = root.join("Sunday.pptx");
+        std::fs::write(&path, b"hello").unwrap();
+        assert_eq!(read_deck(&path, 5).unwrap(), b"hello");
+        assert_eq!(read_deck(&path, 4).unwrap_err(), "This deck is too large to open.");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
