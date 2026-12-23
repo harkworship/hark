@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react"
+import { createRoot } from "react-dom/client"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const { invokeMock, notify, openMock } = vi.hoisted(() => {
+  const done = vi.fn()
+  return {
+    invokeMock: vi.fn(),
+    openMock: vi.fn(),
+    notify: {
+      busy: vi.fn((title: string) => ({ title, done })),
+      done,
+      success: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+      info: vi.fn(),
+    },
+  }
+})
+vi.mock("@/engine/notify", () => ({ notify }))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  convertFileSrc: (p: string) => `asset://${p}`,
+}))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock, save: vi.fn() }))
+
+import { usePresentations } from "./use-presentations"
+import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
+import { PRESENTATION_VERSION } from "@/types/presentation"
+
+const NOT_POWERPOINT = "This file isn't a PowerPoint deck."
+const NEWER = "This deck was made with a newer Hark. Update Hark to open it."
+
+/** The words after the last slash. */
+const nameIn = (path: string) => path.split("/").at(-1)!
+
+/** A deck the way a `.harkpres` file or the converter gives it. */
+const deckNamed = (title: string) => ({
+  version: PRESENTATION_VERSION,
+  id: "from-the-file",
+  title,
+  size: { w: 1920, h: 1080 },
+  master: defaultMaster(),
+  slides: [],
+  createdAt: 1,
+  updatedAt: 1,
+})
+
+interface Asked {
+  path?: string
+  file?: { name: string }
+}
+
+/** The backend, with or without PowerPoint. It can't open a file with "bad" in its name. */
+function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => boolean } = {}) {
+  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array) => {
+    if (cmd === "harkpres_import_bytes") {
+      const words = new TextDecoder().decode(args as Uint8Array)
+      if (words.includes("bad")) throw NEWER
+      return { deck: JSON.stringify(deckNamed(words)), fonts: [], newFonts: 0 }
+    }
+    const asked = (args ?? {}) as Asked
+    const name = asked.file?.name ?? nameIn(asked.path ?? "")
+    if (cmd === "harkpres_import") {
+      if (name.includes("bad")) throw NEWER
+      return { deck: JSON.stringify(deckNamed(name)), fonts: [], newFonts: 0 }
+    }
+    if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
+      if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
+      if (name.includes("bad")) throw "PowerPoint couldn't open it."
+      return { id: `r-${name}`, sourcePath: "/s.pptx", slidePaths: ["/1.png"], width: 1, height: 1 }
+    }
+    if (cmd === "import_pptx" || cmd === "import_pptx_bytes") {
+      if (name.includes("bad")) throw NOT_POWERPOINT
+      return JSON.stringify(deckNamed("from the converter"))
+    }
+    return undefined
+  })
+}
+
+/** A dropped file. jsdom's File can't read its bytes, so this one brings its own. */
+function dropped(name: string, read?: () => Promise<ArrayBuffer>): File {
+  const words = async () => new TextEncoder().encode(name.replace(/\.\w+$/, "")).buffer
+  return Object.assign(new File([], name), { arrayBuffer: read ?? words })
+}
+
+async function withApi(run: (api: ReturnType<typeof usePresentations>) => Promise<void>) {
+  let api: ReturnType<typeof usePresentations>
+  function Probe() {
+    // eslint-disable-next-line react-hooks/globals -- the test reads the hook's result
+    api = usePresentations()
+    return null
+  }
+  const root = createRoot(document.createElement("div"))
+  act(() => root.render(createElement(Probe)))
+  await act(async () => run(api))
+  act(() => root.unmount())
+}
+
+/** Import these files, picked in the file picker or dropped on the window. */
+const ways: [string, (names: string[]) => Promise<void>][] = [
+  [
+    "picked",
+    (names) => {
+      openMock.mockResolvedValueOnce(names.map((n) => `/in/${n}`))
+      return withApi((api) => api.importPptx())
+    },
+  ],
+  ["dropped", (names) => withApi((api) => api.importDroppedPptx(names.map((n) => dropped(n))))],
+]
+
+const titles = () => usePresentationStore.getState().items.map((p) => p.title)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  usePresentationStore.setState({ items: [] })
+  backend()
+})
+
+describe.each(ways)("importing decks that were %s", (_, bring) => {
+  it("keeps the good PowerPoint files and names the one that isn't a deck", async () => {
+    await bring(["first.pptx", "bad.pptx", "last.pptx"])
+
+    expect(titles().sort()).toEqual(["first", "last"])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: `bad.pptx: ${NOT_POWERPOINT}`,
+    })
+  })
+
+  it("keeps the good files when PowerPoint can't open one of them", async () => {
+    backend({ powerPoint: () => true })
+    await bring(["first.pptx", "bad.pptx", "last.pptx"])
+
+    expect(titles().sort()).toEqual(["first", "last"])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: "bad.pptx: PowerPoint couldn't open it.",
+    })
+  })
+
+  it("keeps the good Hark decks and names the one it can't open", async () => {
+    await bring(["first.harkpres", "bad.harkpres", "last.harkpres"])
+
+    expect(titles()).toHaveLength(2)
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
+      detail: `bad.harkpres: ${NEWER}`,
+    })
+  })
+
+  it("says once how a mix of both kinds went, so nothing covers the bad file", async () => {
+    await bring(["bad.harkpres", "fine.pptx"])
+
+    expect(titles()).toEqual(["fine"])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 1 of 2 presentations", {
+      detail: `bad.harkpres: ${NEWER}`,
+    })
+  })
+
+  it("names the file when it was the only one", async () => {
+    await bring(["bad.pptx"])
+
+    expect(titles()).toEqual([])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't import bad.pptx", {
+      detail: NOT_POWERPOINT,
+    })
+  })
+
+  it("shows that it is working until the last file is in", async () => {
+    await bring(["first.pptx", "bad.pptx"])
+
+    expect(notify.busy).toHaveBeenCalledExactlyOnceWith("Opening 2 decks…")
+    expect(notify.done).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps what PowerPoint drew when it goes away part way through", async () => {
+    backend({ powerPoint: (name) => name === "first.pptx" })
+    await bring(["first.pptx", "second.pptx"])
+
+    const items = usePresentationStore.getState().items
+    expect(items.map((p) => p.title).sort()).toEqual(["first", "second"])
+    expect(items.find((p) => p.title === "first")!.id).toBe("r-first.pptx")
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
+    expect(notify.success).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("a dropped deck that can't be read", () => {
+  it("says so and still brings in the others", async () => {
+    // What a browser gives for a file on a USB stick that was pulled out.
+    const gone = () =>
+      Promise.reject(new DOMException("The requested file could not be read", "NotReadableError"))
+    await withApi((api) =>
+      api.importDroppedPptx([dropped("gone.pptx", gone), dropped("fine.pptx")]),
+    )
+
+    expect(titles()).toEqual(["fine"])
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 1 of 2 presentations", {
+      detail: "gone.pptx: Hark couldn't read this file. Check it's still there and try again.",
+    })
+    expect(notify.done).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("the file picker", () => {
+  it("says so when it can't open", async () => {
+    openMock.mockRejectedValueOnce(new Error("no portal"))
+    await withApi((api) => api.importPptx())
+
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Hark couldn't open the file picker", {
+      id: "picker",
+      detail: "no portal",
+    })
+  })
+
+  it("does nothing when it is closed", async () => {
+    openMock.mockResolvedValueOnce(null)
+    await withApi((api) => api.importPptx())
+
+    expect(notify.busy).not.toHaveBeenCalled()
+    expect(notify.error).not.toHaveBeenCalled()
+  })
+})

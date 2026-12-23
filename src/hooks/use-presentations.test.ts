@@ -685,7 +685,7 @@ describe("importing a PowerPoint deck while the boot cleanup runs", () => {
       calls.push(cmd)
       if (cmd === "cleanup_pptx") await new Promise<void>((ok) => (done = ok))
       if (cmd === "render_pptx") return reply(frames("r1"))
-      if (cmd === "render_pptx_bytes") return [reply(frames("r1"))]
+      if (cmd === "render_pptx_bytes") return reply(frames("r1"))
       return undefined
     })
     return { calls, release: () => done() }
@@ -992,38 +992,6 @@ describe("the frame Rust holds for the output windows", () => {
   })
 })
 
-describe("PowerPoint going away part way through a batch", () => {
-  it("deletes the decks it already rendered before the parser imports the batch", async () => {
-    invokeMock.mockImplementation(async () => undefined)
-    clearStage()
-    vi.mocked(open).mockResolvedValueOnce(["/in/one.pptx", "/in/two.pptx"])
-    const order: string[] = []
-    invokeMock.mockImplementation(async (cmd: string, args?: { path?: string; id?: string }) => {
-      order.push(cmd)
-      if (cmd === "render_pptx") {
-        if (args!.path === "/in/one.pptx")
-          return {
-            id: "one",
-            sourcePath: "/data/pptx/one/source.pptx",
-            slidePaths: [],
-            width: 1,
-            height: 1,
-          }
-        throw new Error("POWERPOINT_UNAVAILABLE")
-      }
-      if (cmd === "import_pptx") throw new Error("parser failed")
-      return undefined
-    })
-    const { api, unmount } = await mountApi()
-    await act(async () => api.importPptx())
-
-    expect(invokeMock).toHaveBeenCalledWith("delete_pptx", { id: "one" })
-    expect(order.indexOf("delete_pptx")).toBeLessThan(order.indexOf("import_pptx"))
-    expect(usePresentationStore.getState().items.some((p) => p.id === "one")).toBe(false)
-    unmount()
-  })
-})
-
 describe("a parsed import that left something out", () => {
   it("warns with the converter's note and keeps it out of the saved deck", async () => {
     clearStage()
@@ -1031,8 +999,7 @@ describe("a parsed import that left something out", () => {
     const note = "1 slide couldn't be read and became blank. Check the deck before the service."
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "render_pptx") throw new Error("POWERPOINT_UNAVAILABLE")
-      if (cmd === "import_pptx")
-        return [JSON.stringify({ version: 2, slides: [], importNote: note })]
+      if (cmd === "import_pptx") return JSON.stringify({ version: 2, slides: [], importNote: note })
       return undefined
     })
     const { api, unmount } = await mountApi()

@@ -25,8 +25,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use hark_decks::disk_reason;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+
+use super::upload::Upload;
 
 /// Export width in px. The height follows the deck's aspect ratio.
 const RENDER_WIDTH: u32 = 1920;
@@ -248,7 +250,7 @@ pub async fn render_pptx(app: AppHandle, path: String) -> Result<RenderedDeck, S
             |source| {
                 std::fs::copy(&path, source)
                     .map(drop)
-                    .map_err(|e| format!("Hark couldn't copy {path}: {}", disk_reason(&e)))
+                    .map_err(|e| format!("Hark couldn't copy this file: {}", disk_reason(&e)))
             },
             export_slides,
         )
@@ -278,60 +280,21 @@ where
     })
 }
 
-/// Import every item with `import`, in order. The page gets no decks from a
-/// batch that fails, so the decks made before the failure are removed.
-fn import_all<T>(
-    root: &Path,
-    items: Vec<T>,
-    mut import: impl FnMut(T) -> Result<RenderedDeck, String>,
-) -> Result<Vec<RenderedDeck>, String> {
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        match import(item) {
-            Ok(deck) => out.push(deck),
-            Err(e) => {
-                for deck in &out {
-                    let _ = delete_in(root, &deck.id);
-                }
-                return Err(e);
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// One `.pptx` dragged in from the OS. There is no real path, so the bytes
-/// come as base64.
-#[derive(Deserialize)]
-pub struct PptxUpload {
-    pub name: String,
-    /// Base64-encoded file contents.
-    pub data: String,
-}
-
-/// Import and render `.pptx` files dropped from the OS.
+/// Import and render a `.pptx` dropped from the OS.
 #[tauri::command]
-pub async fn render_pptx_bytes(app: AppHandle, files: Vec<PptxUpload>) -> Result<Vec<RenderedDeck>, String> {
+pub async fn render_pptx_bytes(app: AppHandle, file: Upload) -> Result<RenderedDeck, String> {
     let root = pptx_root(&app)?;
-    blocking(move || import_uploads(&root, files, export_slides)).await
-}
-
-/// Import dropped `files` into `root`, rendering each with `export`.
-fn import_uploads<E>(root: &Path, files: Vec<PptxUpload>, export: E) -> Result<Vec<RenderedDeck>, String>
-where
-    E: Fn(&Path, &Path, u32) -> Result<(usize, u32, u32), String>,
-{
-    import_all(root, files, |f| {
-        let bytes = super::upload::decode(&f.name, &f.data)?;
+    blocking(move || {
+        let bytes = file.bytes()?;
         import_into(
-            root,
+            &root,
             |source| {
-                std::fs::write(source, &bytes)
-                    .map_err(|e| format!("Hark couldn't save {}: {}", f.name, disk_reason(&e)))
+                std::fs::write(source, &bytes).map_err(|e| format!("Hark couldn't save this file: {}", disk_reason(&e)))
             },
-            &export,
+            export_slides,
         )
     })
+    .await
 }
 
 /// The folder of deck `id` in `root`. The id comes from the page, so it must

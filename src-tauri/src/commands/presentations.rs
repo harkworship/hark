@@ -5,8 +5,9 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
 use serde_json::Value;
+
+use super::upload::Upload;
 
 /// Add the file's fonts to the deck fonts, leaving out families this computer
 /// already has: a face embedded as a subset would otherwise hide the full one.
@@ -72,7 +73,8 @@ fn import_note(report: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| format!("{} Check the deck before the service.", parts.join(" ")))
 }
 
-/// One imported deck as JSON, and how many font faces it added.
+/// The deck in `bytes` as JSON, and how many font faces it added. An error is
+/// the reason alone, since the page names the file.
 fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> bool) -> Result<(String, usize), String> {
     let opts = hark_pptx::ConvertOptions {
         source_name: name,
@@ -81,9 +83,9 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
     };
     let mut deck = hark_pptx::convert(bytes, &opts).map_err(|e| match e {
         hark_pptx::ConvertError::Storage(e) => {
-            format!("{name}: Hark couldn't save this deck's pictures: {}", hark_decks::disk_reason(&e))
+            format!("Hark couldn't save this deck's pictures: {}", hark_decks::disk_reason(&e))
         }
-        e => format!("{name}: {e}"),
+        e => e.to_string(),
     })?;
     if let Some(d) = deck.as_object_mut() {
         if let Some(report) = d.remove("report") {
@@ -97,30 +99,17 @@ fn deck_json(root: &Path, name: &str, bytes: &[u8], installed: &dyn Fn(&str) -> 
     Ok((serde_json::to_string(&deck).map_err(|e| e.to_string())?, fonts))
 }
 
-/// Reads one file the operator picked, giving its name and bytes.
-type ReadFile<T> = fn(&T) -> Result<(String, Vec<u8>), String>;
-
-/// Import each file with `read`, then tell the windows if any fonts arrived.
-async fn import_all<T: Send + 'static>(app: &tauri::AppHandle, items: Vec<T>, read: ReadFile<T>) -> Result<Vec<String>, String> {
+/// Convert the file `read` gives, with its name, then tell the windows if any
+/// fonts arrived.
+async fn import<R>(app: &tauri::AppHandle, name: String, read: R) -> Result<String, String>
+where
+    R: FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+{
     use tauri::Emitter;
     let root = super::decks::root(app)?;
-    let (decks, fonts) = super::decks::blocking(move || {
+    let (json, fonts) = super::decks::blocking(move || {
         let system = super::harkpres::system_faces();
-        let installed = |family: &str| !system(family).is_empty();
-        let mut decks = Vec::with_capacity(items.len());
-        let mut fonts = 0;
-        for item in &items {
-            match read(item).and_then(|(name, bytes)| deck_json(&root, &name, &bytes, &installed)) {
-                Ok((json, added)) => {
-                    decks.push(json);
-                    fonts += added;
-                }
-                // Fonts from the files before this one are kept, so the
-                // windows still hear about them.
-                Err(e) => return Ok((Err(e), fonts)),
-            }
-        }
-        Ok::<_, String>((Ok(decks), fonts))
+        deck_json(&root, &name, &read()?, &|family| !system(family).is_empty())
     })
     .await?;
     if fonts > 0 {
@@ -128,39 +117,28 @@ async fn import_all<T: Send + 'static>(app: &tauri::AppHandle, items: Vec<T>, re
             log::warn!("[pptx] couldn't tell the windows about new fonts: {e}");
         }
     }
-    decks
+    Ok(json)
 }
 
 fn file_name(path: &str) -> String {
     Path::new(path)
         .file_name()
-        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+        .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
+/// Import the `.pptx` at `path` as an editable deck.
 #[tauri::command]
-pub async fn import_pptx(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
-    import_all(&app, paths, |p| {
-        let name = file_name(p);
-        let bytes =
-            std::fs::read(p).map_err(|e| format!("Hark couldn't read {name}: {}", hark_decks::disk_reason(&e)))?;
-        Ok((name, bytes))
+pub async fn import_pptx(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    import(&app, file_name(&path), move || {
+        std::fs::read(&path).map_err(|e| format!("Hark couldn't read this file: {}", hark_decks::disk_reason(&e)))
     })
     .await
 }
 
-#[derive(Deserialize)]
-pub struct PptxUpload {
-    name: String,
-    /// Base64-encoded file contents.
-    data: String,
-}
-
+/// Import a dropped `.pptx` as an editable deck.
 #[tauri::command]
-pub async fn import_pptx_bytes(app: tauri::AppHandle, files: Vec<PptxUpload>) -> Result<Vec<String>, String> {
-    import_all(&app, files, |f| {
-        Ok((f.name.clone(), super::upload::decode(&f.name, &f.data)?))
-    })
-    .await
+pub async fn import_pptx_bytes(app: tauri::AppHandle, file: Upload) -> Result<String, String> {
+    import(&app, file.name.clone(), move || file.bytes()).await
 }
 
 #[cfg(test)]
@@ -240,10 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_deck_names_itself_in_the_error() {
+    fn a_file_that_is_not_a_deck_says_so() {
         let root = temp_root();
         let err = deck_json(&root, "notes.pptx", b"hello", &|_| false).unwrap_err();
-        assert!(err.starts_with("notes.pptx: "), "{err}");
+        assert_eq!(err, "This file isn't a PowerPoint deck.");
         let _ = std::fs::remove_dir_all(&root);
     }
 

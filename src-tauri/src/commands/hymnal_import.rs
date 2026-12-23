@@ -63,7 +63,7 @@ pub struct ImportResult {
 }
 
 /// One file from drag-and-drop. With native drag-drop disabled the webview
-/// sends bytes instead of a path. Same shape as `media::MediaUpload`.
+/// sends bytes instead of a path.
 #[derive(Deserialize)]
 pub struct HymnalUpload {
     /// Original file name, used in decode error messages.

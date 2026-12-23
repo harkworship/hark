@@ -2,6 +2,22 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use serde::Deserialize;
+
+/// One file dropped on the window. With native drag-drop turned off the
+/// webview can't see the real path, so it sends the bytes instead.
+#[derive(Deserialize)]
+pub struct Upload {
+    pub name: String,
+    /// The file's bytes as base64.
+    pub data: String,
+}
+
+impl Upload {
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        decode(&self.name, &self.data)
+    }
+}
 
 /// The bytes of a dropped file. `name` is the file's own, for the operator.
 pub fn decode(name: &str, data: &str) -> Result<Vec<u8>, String> {
