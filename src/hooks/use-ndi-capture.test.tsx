@@ -31,6 +31,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }))
 
+import { ASK_MS } from "@/lib/screens"
 import { useNdiCapture } from "./use-ndi-capture"
 
 const ON: NdiStatus = { active: true, width: 1280, height: 720, fps: 30, seeThrough: false }
@@ -57,6 +58,7 @@ afterEach(() => {
   act(() => root.unmount())
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 it("captures at the session's size once it is live, and stops with it", async () => {
@@ -119,16 +121,24 @@ it("checks only once it is listening, so no change falls in between", async () =
   expect(asks).toHaveLength(1)
 })
 
-it("still checks when it can't listen, and tells the main window", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {})
+it("asks every second when it can't listen, so a feed turned on later still starts", async () => {
+  vi.useFakeTimers()
   act(() => root.unmount())
   asks.length = 0
   events.listening = Promise.reject("no event bus")
   root = createRoot(document.createElement("div"))
   await act(async () => root.render(<Screen />))
-  await act(async () => asks[0].answer(ON))
+  await act(async () => asks[0].answer(null))
+  expect(capture.start).not.toHaveBeenCalled()
+  await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
+  await act(async () => asks[1].answer(ON))
   expect(capture.start).toHaveBeenCalledTimes(1)
-  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi-deaf" }]])
+  expect(events.emit).not.toHaveBeenCalled()
+
+  act(() => root.unmount())
+  await act(async () => vi.advanceTimersByTimeAsync(ASK_MS * 3))
+  expect(asks).toHaveLength(2)
+  root = createRoot(document.createElement("div"))
 })
 
 it("starts nothing once the window has closed", async () => {

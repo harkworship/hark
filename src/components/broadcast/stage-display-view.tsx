@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { all, reportListenFailures } from "@/engine/tauri"
-import { followState, hideSelf, tellOperator } from "@/lib/screens"
+import { followState, ndiDrawing, tellOperator } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
 import { wrapText } from "@/lib/verse-renderer"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
@@ -33,8 +33,10 @@ export function StageDisplayView() {
   /** See-through NDI: leave the canvas clear so only the words go out. */
   const seeThroughRef = useRef(false)
 
+  const [forNdi] = useState(() => ndiDrawing("stage"))
+
   // Draws the hidden 1920×1080 canvas for the stage NDI source.
-  const drawStage = useCallback(() => {
+  const paintStage = useCallback(() => {
     const canvas = ndiCanvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext("2d")
@@ -110,9 +112,11 @@ export function StageDisplayView() {
     }
   }, [])
 
+  const drawStage = useCallback(() => forNdi(paintStage), [forNdi, paintStage])
+
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
-    const unfollow = reportListenFailures(
+    return reportListenFailures(
       (e) => tellOperator({ screen: "stage", what: "content" }, e),
       () =>
         all([
@@ -128,17 +132,6 @@ export function StageDisplayView() {
           }),
         ]),
     )
-
-    // Esc hides the stage display, for when it covers the operator's screen.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") hideSelf("stage")
-    }
-    window.addEventListener("keydown", onKey)
-
-    return () => {
-      unfollow()
-      window.removeEventListener("keydown", onKey)
-    }
   }, [drawStage])
 
   // Refresh the clock and the NDI canvas every second.

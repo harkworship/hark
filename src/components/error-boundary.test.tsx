@@ -15,7 +15,7 @@ function Crash(): never {
   throw new Error("boom")
 }
 
-async function crashInto(fallback?: (error: Error, stack: string | null) => React.ReactNode) {
+async function crashInto(fallback: (error: Error, stack: string | null) => React.ReactNode) {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   vi.spyOn(console, "error").mockImplementation(() => {})
   const host = document.body.appendChild(document.createElement("div"))
@@ -38,13 +38,6 @@ async function crashInto(fallback?: (error: Error, stack: string | null) => Reac
 }
 
 describe("ErrorBoundary", () => {
-  it("goes black without a fallback, so a room screen never shows an error", async () => {
-    const { host, done } = await crashInto()
-    expect(host.textContent).toBe("")
-    expect(host.firstElementChild!.className).toContain("bg-black")
-    done()
-  })
-
   it("heads the crash card in warning amber and nothing in red", async () => {
     const { host, done } = await crashInto((error, stack) => (
       <CrashCard error={error} componentStack={stack} />

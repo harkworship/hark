@@ -15,7 +15,8 @@ vi.mock("@/lib/verse-renderer", () => ({
 }))
 // The live output follows one payload, straight away.
 const live = vi.hoisted(() => ({ payload: null as unknown }))
-vi.mock("@/lib/screens", () => ({
+vi.mock("@/lib/screens", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/screens")>()),
   followState: (_e: string, _c: string, apply: (v: unknown) => void) => {
     apply(live.payload)
     return () => {}

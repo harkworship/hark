@@ -27,7 +27,7 @@ import type { MediaItem } from "@/types/media"
 import type { Slide } from "@/types"
 import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
-import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
+import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { LiveOutputView } from "./live-output-view"
 import { StageDisplayView } from "./stage-display-view"
 
@@ -456,11 +456,11 @@ describe("live output media", () => {
 })
 
 describe("a screen window that can't get what it should show", () => {
-  const troubles = () =>
+  const troubles = (what: "content" | "ndi" = "content") =>
     emitted
       .filter((e) => e.event === "screen-trouble")
       .map((e) => e.payload)
-      .filter((p) => (p as { what: string }).what === "content")
+      .filter((p) => (p as { what: string }).what === what)
 
   beforeEach(() => {
     act(() => root.unmount())
@@ -487,14 +487,38 @@ describe("a screen window that can't get what it should show", () => {
     },
   )
 
-  it.each(views)("does the same when the %s screen can't listen", async (screen, view) => {
+  it.each(views)("asks for changes when the %s screen can't listen for them", async (_, view) => {
+    vi.useFakeTimers()
     const works = vi.mocked(listen).getMockImplementation()!
     vi.mocked(listen).mockImplementation((event, handler) =>
       event === "live-output-changed" ? Promise.reject("no event bus") : works(event, handler),
     )
+    const shown = { theme: BUILTIN_THEMES[0], verse: null, media: image("Baptism") }
     root = createRoot(host)
     await act(async () => root.render(view))
     vi.mocked(listen).mockImplementation(works)
-    expect(troubles()).toEqual([{ screen, what: "content" }])
+    expect(host.innerHTML).not.toContain("Baptism")
+    vi.mocked(invoke).mockImplementation((command) =>
+      Promise.resolve(command === "get_live_output" ? shown : null),
+    )
+    await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
+    expect(host.innerHTML).toContain("Baptism")
+    expect(troubles()).toEqual([])
+    vi.useRealTimers()
   })
+
+  it.each(views)(
+    "blames NDI, once, when only the %s picture for NDI can't be drawn",
+    async (screen, view) => {
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+        throw new Error("no memory for a canvas")
+      })
+      root = createRoot(host)
+      await act(async () => root.render(view))
+      push({ media: image("first"), backgroundKey: "first" })
+      push({ media: image("next"), backgroundKey: "next" })
+      expect(troubles("ndi")).toEqual([{ screen, what: "ndi" }])
+      expect(troubles()).toEqual([])
+    },
+  )
 })

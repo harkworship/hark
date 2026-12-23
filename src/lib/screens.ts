@@ -131,22 +131,57 @@ export interface MediaEnded {
 }
 
 /**
- * Sent by a screen window that couldn't hear or read what it should show
- * (`content`), or whether NDI wants its picture (`ndi`), or that can't hear NDI
- * being turned on or off at all (`ndi-deaf`). The room must never see an error,
- * so the main window tells the operator.
+ * Sent by a screen window that couldn't read or draw what it should show
+ * (`content`), or couldn't give NDI its picture (`ndi`). The room must never
+ * see an error, so the main window tells the operator.
  */
 export const SCREEN_TROUBLE = "screen-trouble"
 
 export interface ScreenTrouble {
   screen: Screen
-  what: "content" | "ndi" | "ndi-deaf"
+  what: "content" | "ndi"
 }
 
 /** Called from inside a fullscreen window, to have the main window say what went wrong. */
 export function tellOperator(trouble: ScreenTrouble, error: unknown) {
   console.error(`[screens] ${trouble.screen} ${trouble.what}`, error)
   void emit<ScreenTrouble>(SCREEN_TROUBLE, trouble).catch(() => {})
+}
+
+/**
+ * Runs the drawing a screen window does only for NDI. When that fails, the
+ * stream is behind and the screen is not, so that is what the operator hears,
+ * once until it works again.
+ */
+export function ndiDrawing(screen: Screen): (draw: () => void) => void {
+  let told = false
+  return (draw) => {
+    try {
+      draw()
+      told = false
+    } catch (e) {
+      if (!told) tellOperator({ screen, what: "ndi" }, e)
+      told = true
+    }
+  }
+}
+
+/** How long a window that can't hear changes waits between asking for them. */
+export const ASK_MS = 1000
+
+/** For a window that can't hear changes: ask now, and again and again until the disposer runs. */
+export function keepAsking(ask: () => Promise<void>): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let on = true
+  const next = async () => {
+    await ask()
+    if (on) timer = setTimeout(next, ASK_MS)
+  }
+  void next()
+  return () => {
+    on = false
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -160,9 +195,9 @@ export function hideSelf(screen: Screen) {
 /**
  * Follow backend state from a screen window: listen for changes first, then
  * fetch the current value. The fetch only applies if no change arrived in the
- * meantime, so a slow snapshot never overwrites newer content. A fetch that
- * fails is tried once more before it is reported. So is a value that `apply`
- * can't put up.
+ * meantime, so a slow snapshot never overwrites newer content. A window that
+ * can't listen keeps asking instead. A fetch that fails is tried once more
+ * before it is reported. A value that `apply` can't put up is reported too.
  */
 export function followState<T>(
   event: string,
@@ -171,6 +206,8 @@ export function followState<T>(
 ): () => void {
   let heard = false
   let disposed = false
+  let told = false
+  let stopAsking = () => {}
   const failed = failureReporter()
   const put = (value: T | null, changed: boolean) => {
     try {
@@ -183,26 +220,40 @@ export function followState<T>(
     heard = true
     put(e.payload ?? null, true)
   })
-  const read = async (tries: number) => {
+  /** Hand what the backend has now to `take`, unless a change brought it first. */
+  const read = async (take: (value: T | null) => void, tries = 2): Promise<void> => {
     let value: T | null
     try {
       value = await invoke<T | null>(command)
     } catch (e) {
       // A change that came in meanwhile brought everything, so nothing is missing.
       if (heard || disposed) return
-      if (tries > 1) return read(tries - 1)
-      return failed(`read ${command}`, e)
+      if (tries > 1) return read(take, tries - 1)
+      if (!told) failed(`read ${command}`, e)
+      told = true
+      return
     }
-    if (!heard && !disposed) put(value ?? null, false)
+    if (heard || disposed) return
+    told = false
+    take(value ?? null)
   }
-  unlisten.then(
-    () => read(2),
-    (e) => {
-      if (!disposed) failed(`listen for ${event}`, e)
-    },
-  )
+  /** Read over and over, and put up only what is new. */
+  const ask = () => {
+    if (disposed) return
+    let last: string | undefined
+    stopAsking = keepAsking(() =>
+      read((value) => {
+        const now = JSON.stringify(value)
+        if (now === last) return
+        put(value, last !== undefined)
+        last = now
+      }),
+    )
+  }
+  unlisten.then(() => read((value) => put(value, false)), ask)
   return () => {
     disposed = true
+    stopAsking()
     void unlisten.then((off) => off()).catch(() => {})
   }
 }

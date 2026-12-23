@@ -30,7 +30,8 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   ),
 }))
 // The output window follows the payload the store sent last.
-vi.mock("@/lib/screens", () => ({
+vi.mock("@/lib/screens", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/screens")>()),
   followState: (_e: string, _c: string, apply: (v: unknown) => void) => {
     apply(live.payload)
     return () => {}
