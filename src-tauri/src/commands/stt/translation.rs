@@ -46,6 +46,26 @@ fn start_switcher(
     tx
 }
 
+/// The Bible the words being said now have asked for already. The provider
+/// sends the same words again and again as it firms them up, and each repeat
+/// would undo a switch the operator makes by hand in between.
+#[derive(Default)]
+pub(super) struct Asked(Option<String>);
+
+impl Asked {
+    /// `asked` if these words haven't asked for it before. Once they are
+    /// `finished`, the next words start afresh.
+    fn anew(&mut self, asked: Option<String>, finished: bool) -> Option<String> {
+        let new = asked.filter(|a| self.0.as_ref() != Some(a));
+        if finished {
+            self.0 = None;
+        } else if new.is_some() {
+            self.0.clone_from(&new);
+        }
+        new
+    }
+}
+
 /// Number a heard switch now and queue it. A switch made in the app after it
 /// was heard gets a higher number, so it wins even if this one applies later.
 fn hear_switch(switches: &std::sync::mpsc::Sender<VoiceSwitch>, live: &Live, abbrev: String) {
@@ -74,11 +94,13 @@ fn apply_translation_switch(
 }
 
 /// Handle voice translation commands like "read in NIV" or "switch to ESV". The provider may
-/// still add to words that aren't `finished`. The command only counts for the session that heard
-/// it (see [`switch_translation`]), and its event carries that session.
+/// still add to words that aren't `finished`, and `said` keeps one command from switching twice.
+/// The command only counts for the session that heard it (see [`switch_translation`]), and its
+/// event carries that session.
 pub(super) fn check_translation_command(
     app: &AppHandle,
     live: &Live,
+    said: &mut Asked,
     transcript: &str,
     finished: bool,
 ) {
@@ -90,7 +112,7 @@ pub(super) fn check_translation_command(
         detector.detect_early_translation_command(transcript)
     };
     drop(detector);
-    let Some(abbrev) = asked else {
+    let Some(abbrev) = said.anew(asked, finished) else {
         return;
     };
     let switches = VOICE_SWITCHES.get_or_init(|| {
@@ -297,6 +319,24 @@ mod tests {
         // (or a stop that got there first) sends nothing.
         assert!(switch_translation(&mut app_state, &live, number_switch(), 5).is_none());
         assert_eq!(end_session(&app_state, &live.active), None);
+    }
+
+    /// The words come again and again while they are being said. The operator
+    /// can change the Bible back in that time, and that has to hold.
+    #[test]
+    fn words_sent_again_ask_for_a_bible_once() {
+        let esv = || Some("ESV".to_string());
+        let mut said = super::Asked::default();
+        assert_eq!(said.anew(None, false), None);
+        assert_eq!(said.anew(esv(), false), esv());
+        assert_eq!(said.anew(esv(), false), None);
+        assert_eq!(said.anew(None, false), None);
+        assert_eq!(said.anew(esv(), true), None);
+
+        assert_eq!(said.anew(esv(), true), esv(), "said again later");
+        assert_eq!(said.anew(esv(), false), esv());
+        let niv = || Some("NIV".to_string());
+        assert_eq!(said.anew(niv(), true), niv(), "the last words settled on another");
     }
 
     #[test]

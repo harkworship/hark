@@ -12,7 +12,7 @@ use super::hymns::run_song_detection;
 use super::meaning::{run_early_quotes, run_semantic_detection, truncate_safe, SentQuotes};
 use super::reading::check_reading_mode;
 use super::session::{emit_tagged, provider_status, Live};
-use super::translation::check_translation_command;
+use super::translation::{check_translation_command, Asked};
 use crate::events::{TranscriptPayload, EVENT_TRANSCRIPT_FINAL, EVENT_TRANSCRIPT_PARTIAL};
 
 /// The words the early quote search reads: the sentence heard so far, then
@@ -215,6 +215,8 @@ pub(super) struct Listener {
     acts: bool,
     /// Whether it obeys "switch to NIV" (see [`super::session::obeys_commands`]).
     commands: bool,
+    /// The Bible the words being said now have asked for.
+    asked: Asked,
     /// Opt-in transcript log, used to collect real sermons for detection tuning.
     transcript_log: Option<std::io::BufWriter<std::fs::File>>,
     /// Collects fragments into sentences for the semantic path. Direct detection
@@ -232,6 +234,7 @@ impl Listener {
         Self {
             acts,
             commands,
+            asked: Asked::default(),
             transcript_log: if log { open_transcript_log(&app) } else { None },
             sentences: hark_detection::SentenceBuffer::new(),
             quiet: hark_stt::Quiet::default(),
@@ -318,14 +321,14 @@ impl Listener {
     }
 
     /// Words the provider may still change.
-    fn unfinished(&self, transcript: &str) {
+    fn unfinished(&mut self, transcript: &str) {
         let t0 = Instant::now();
         self.emit_words(transcript, 0.0, false);
 
         // Check translation commands on partials too. It's cheap string matching,
         // and switching feels instant instead of waiting for speech_final.
         if self.commands {
-            check_translation_command(&self.app, &self.live, transcript, false);
+            check_translation_command(&self.app, &self.live, &mut self.asked, transcript, false);
         }
         if self.acts {
             self.workers
@@ -357,7 +360,7 @@ impl Listener {
 
         // Translation commands are cheap (<1ms), so check them inline.
         if self.commands {
-            check_translation_command(&self.app, &self.live, transcript, true);
+            check_translation_command(&self.app, &self.live, &mut self.asked, transcript, true);
         }
 
         // Detection runs on the worker pool, so this moves straight on to the next transcript.
