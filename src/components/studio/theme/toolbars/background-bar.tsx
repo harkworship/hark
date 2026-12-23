@@ -9,7 +9,14 @@ import {
 import { useBroadcastStore } from "@/stores"
 import { FloatingBar, StudioMenu, ToolButton } from "../../shell"
 import { themeUi, useThemeUi } from "../studio-ui"
-import { edit, editorGradient, pickPhoto, setFocus, setPhoto, themeGradientCss } from "../actions"
+import {
+  editorGradient,
+  pickPhoto,
+  removePicture,
+  setFocus,
+  setPhoto,
+  themeGradientCss,
+} from "../actions"
 import { menuOpen } from "../drawers/menu"
 import { ICON_WHEN_NARROW } from "./folds"
 import { Words, LayerMenu } from "./parts"
@@ -120,23 +127,12 @@ export function BackgroundBar() {
       <LayerMenu
         layer="background"
         extra={
-          type === "image"
+          picture
             ? [
                 {
-                  label: "Remove photo",
+                  label: type === "video" ? "Remove video" : "Remove photo",
                   hint: "Del",
-                  onSelect: () =>
-                    edit((t) => ({
-                      ...t,
-                      background: {
-                        ...t.background,
-                        type: "solid",
-                        image: null,
-                        adjust: null,
-                        filter: null,
-                        focus: null,
-                      },
-                    })),
+                  onSelect: removePicture,
                 },
               ]
             : []

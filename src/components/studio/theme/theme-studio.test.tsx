@@ -263,7 +263,7 @@ function typeInto(el: HTMLInputElement, value: string) {
 }
 
 /** Put a 4:3 video behind the words. jsdom can't decode it, so its size is set by hand. */
-function useVideo(): HTMLVideoElement {
+function useVideo(w = 1440, h = 1080): HTMLVideoElement {
   act(() =>
     bs().updateDraft({
       background: {
@@ -274,7 +274,7 @@ function useVideo(): HTMLVideoElement {
     }),
   )
   const video = document.querySelector<HTMLVideoElement>("[data-theme-video]")!
-  Object.defineProperties(video, { videoWidth: { value: 1440 }, videoHeight: { value: 1080 } })
+  Object.defineProperties(video, { videoWidth: { value: w }, videoHeight: { value: h } })
   return video
 }
 
@@ -1230,7 +1230,8 @@ describe("Theme Studio", () => {
     expect(get("status", /Not saved/)).toBeTruthy()
   })
 
-  it("drops photos only the closed draft used, and keeps a saved theme's photo", async () => {
+  it.each(["Scripture", "Presentation"])("lets go of its photos when %s closes", async (kind) => {
+    themeUi.set({ uploads: [] })
     const pick = async (url: string) => {
       picked.image = url
       const replace = () => all("button", "Replace photo")[0] ?? all("button", "Photo")[0]
@@ -1248,20 +1249,26 @@ describe("Theme Studio", () => {
     await written()
     // Try a photo, then replace it. Neither is saved.
     await pick(OLD)
-    expect(stageImages.has(OLD)).toBe(true)
-    expect(readCache.has(OLD)).toBe(true)
-    await pick(PHOTO + "#last")
-    // The tile cache fills as tiles draw. Put the tried photos in it as they would be.
-    for (const url of [OLD, KEPT, PHOTO + "#last"]) tileImages.set(url, new Image())
-    click(get("button", "Back"))
-    click(get("button", "Don't save"))
-    expect(bs().isDesignerOpen).toBe(false)
-    for (const cache of [stageImages, tileImages, readCache]) {
-      expect(cache.has(OLD)).toBe(false)
-      expect(cache.has(PHOTO + "#last")).toBe(false)
+    await pick(PHOTO + "#another")
+    const { uploads } = themeUi.get()
+    themeUi.set({ uploads: [{ kind: "video", src: "/library/loop.mp4" }, ...uploads] })
+    // The tile cache fills as tiles draw. Put a photo in it as they would.
+    tileImages.set(KEPT, new Image())
+    const caches = [stageImages, tileImages, readCache]
+    for (const cache of caches) expect(cache.has(KEPT)).toBe(true)
+
+    if (kind !== "Scripture") {
+      key(get("button", /^Scripture$/), "Enter")
+      click(get("menuitem", kind))
+      click(get("button", "Don't save"))
     }
-    expect(stageImages.has(KEPT)).toBe(true)
-    expect(tileImages.has(KEPT)).toBe(true)
+    click(get("button", "Back"))
+    if (kind === "Scripture") click(get("button", "Don't save"))
+    expect(bs().isDesignerOpen).toBe(false)
+    for (const cache of caches) expect(cache.size).toBe(0)
+    expect(themeUi.get().past).toEqual([])
+    // What costs nothing to keep stays on offer: a video's path, and a photo a saved theme holds.
+    expect(themeUi.get().uploads.map((u) => u.src)).toEqual(["/library/loop.mp4", KEPT])
   })
 
   it("asks before leaving with unsaved changes", () => {
@@ -1661,6 +1668,38 @@ describe("Theme Studio", () => {
 
       key(mover, "Escape")
       expect(all("application", "Move the photo")).toHaveLength(0)
+    })
+
+    it("takes the video off with Del, as its hint and menu say", () => {
+      useVideo()
+      pointer(slide(), "pointerdown")
+      expect(hints()).toContain("DelRemove video")
+      key(slide(), "Delete")
+      expect(d().background.type).toBe("solid")
+      expect(d().background.video ?? null).toBeNull()
+      expect(document.querySelector("[data-theme-video]")).toBeNull()
+
+      click(get("button", "Undo"))
+      expect(d().background.video?.path).toBe("/clip.mp4")
+      pointer(slide(), "pointerdown")
+      key(get("button", "More options"), "Enter")
+      click(get("menuitem", /^Remove video/))
+      expect(d().background.type).toBe("solid")
+    })
+
+    it("follows the pointer on a 4:3 screen, where a wide photo moves sideways", () => {
+      useVideo(1920, 1080)
+      act(() => themeUi.set({ previewShape: { width: 1440, height: 1080 }, zoom: 0.5 }))
+      act(() => {
+        slide().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+      })
+      const mover = get("application", "Move the photo")
+      pointer(mover, "pointerdown", { clientX: 100, clientY: 100 })
+      pointer(window, "pointermove", { clientX: 124, clientY: 124 })
+      pointer(window, "pointerup", { clientX: 124, clientY: 124 })
+      // 24 px on the half-size stage is 48 of the 480 the photo has past the frame.
+      expect(d().background.focus?.x).toBeCloseTo(0.4)
+      expect(d().background.focus?.y).toBe(0.5)
     })
 
     it("puts the photo back when Esc cancels a drag", () => {

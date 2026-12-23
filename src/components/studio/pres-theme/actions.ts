@@ -12,6 +12,7 @@ import { sameValue } from "@/lib/same-value"
 import { presentationThemes, resolvedSummaryId } from "@/lib/summary-theme"
 import { useSettingsStore } from "@/stores/settings-store"
 import { studioUi } from "../slides/studio-ui"
+import { releasePhotos } from "../theme/actions"
 import type { DesignerTab } from "../theme-kind"
 import { createSave } from "../theme-session"
 
@@ -46,7 +47,7 @@ export const presThemeUi = {
 }
 
 /** Back to a clean Studio view. The clipboard stays, so copy works across studios. */
-function resetView(): void {
+export function resetView(): void {
   studioUi.reset()
   studioUi.set({ tab: "themes" })
 }
@@ -176,6 +177,8 @@ function dropDraft(): void {
 export function leave(): void {
   dropDraft()
   bs().setDesignerOpen(false)
+  // It may have been open on a Scripture or Song theme before this one.
+  releasePhotos()
 }
 
 /**

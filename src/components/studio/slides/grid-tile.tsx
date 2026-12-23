@@ -1,12 +1,13 @@
 /** One slide in the grid: its picture, its marks and its menu button. */
-import type { MouseEvent } from "react"
+import { memo, type MouseEvent } from "react"
 import { cn } from "@/lib/utils"
 import type { Slide, SlideMaster } from "@/types/presentation"
 import { openSlide } from "./actions"
 import { slideTitle } from "@/lib/slide-title"
 import { HiddenBadge, SlideMenuButton, SlideThumb, TransitionMark } from "./page-strip"
 
-export function GridTile({
+/** Repaints only when its own slide or marks change, so give it a steady `onPick`. */
+export const GridTile = memo(function GridTile({
   slide,
   index,
   master,
@@ -98,4 +99,4 @@ export function GridTile({
       </div>
     </li>
   )
-}
+})

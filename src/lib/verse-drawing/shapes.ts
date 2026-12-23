@@ -15,6 +15,7 @@ import {
   focusOf,
   drawAdjustFills,
 } from "../background-adjust"
+import { drawFiltered } from "./filtered-photo"
 
 export function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -270,8 +271,6 @@ export function drawBackground(
       ctx.save()
 
       const filter = imageFilter(bg.image.blur, bg.image.brightness, adjust, scale, filterOf(theme))
-      if (filter) ctx.filter = filter
-
       const at = placePicture(
         img.naturalWidth,
         img.naturalHeight,
@@ -281,7 +280,11 @@ export function drawBackground(
         focusOf(theme),
       )
 
-      ctx.drawImage(img, at.x, at.y, at.w, at.h)
+      // Setting a filter a canvas doesn't have would make it look as if it did.
+      const own = "filter" in ctx
+      if (filter && own) ctx.filter = filter
+      if (!filter || own || !drawFiltered(ctx, img, bg.image.url, at, filter))
+        ctx.drawImage(img, at.x, at.y, at.w, at.h)
       ctx.restore()
 
       if (bg.image.tint) {

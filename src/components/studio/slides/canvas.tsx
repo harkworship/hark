@@ -15,11 +15,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import { usePresentationStore } from "@/stores/presentation-store"
-import {
-  ElementContent,
-  SlideBackgroundVideo,
-  SlideView,
-} from "@/components/presentation/slide-view"
+import { ElementContent } from "@/components/presentation/element-content"
+import { SlideBackgroundVideo, SlideView } from "@/components/presentation/slide-view"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { type Slide, type SlideElement } from "@/types/presentation"

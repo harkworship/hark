@@ -22,6 +22,18 @@ export type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
 
 export const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"]
 
+/** Where each handle sits on its box, across and down, from 0 to 1. */
+export const HANDLE_AT: Record<Handle, [number, number]> = {
+  nw: [0, 0],
+  n: [0.5, 0],
+  ne: [1, 0],
+  e: [1, 0.5],
+  se: [1, 1],
+  s: [0.5, 1],
+  sw: [0, 1],
+  w: [0, 0.5],
+}
+
 const RAD = Math.PI / 180
 
 function rotate(px: number, py: number, deg: number): [number, number] {

@@ -2,7 +2,15 @@
  * The page strip under the canvas, plus the slide thumbnail and zoom control
  * the grid view shares with it.
  */
-import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react"
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -14,6 +22,7 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ALT } from "@/lib/keys"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -232,7 +241,7 @@ const StripThumb = memo(function StripThumb({
         data-strip-button={slide.id}
         tabIndex={tabbable ? 0 : -1}
         aria-current={active ? "page" : undefined}
-        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. Alt and arrows move it.`}
+        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. ${ALT.trim()} and arrows move it.`}
         onClick={() => {
           studioUi.set({ templatePreview: null, slideSel: [slide.id] })
           ps().setActiveSlide(slide.id)
@@ -267,6 +276,26 @@ const StripThumb = memo(function StripThumb({
   )
 })
 
+/** Show each scroll arrow only when there is more to see that way. */
+function showArrows(list: HTMLElement) {
+  const arrow = (way: string) =>
+    list.parentElement?.querySelector<HTMLElement>(`[data-strip-${way}]`)
+  const left = arrow("left")
+  const right = arrow("right")
+  if (left) left.hidden = list.scrollLeft <= 2
+  if (right) right.hidden = list.scrollLeft + list.clientWidth >= list.scrollWidth - 2
+}
+
+/** Scroll until the whole slide shows. */
+function bringIn(list: HTMLElement, id: string | null) {
+  const tile = id && list.querySelector(`[data-strip-slide="${id}"]`)
+  // An arrow that comes or goes changes the strip's width, so look again after.
+  for (let i = 0; i < 2; i++) {
+    if (tile) tile.scrollIntoView({ block: "nearest", inline: "nearest" })
+    showArrows(list)
+  }
+}
+
 /** Thumbnails of every slide, Add slide, Master, Grid view and zoom. */
 export function PageStrip() {
   const slides = usePresentationStore((s) => s.draft?.slides)
@@ -277,18 +306,12 @@ export function PageStrip() {
   const scroller = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<string | null>(null)
   const [gap, setGap] = useState<number | null>(null)
-  const [edges, setEdges] = useState({ left: false, right: false })
   const [said, setSaid] = useState("")
 
-  // Show the scroll arrows only when there is more to see that way.
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node
     if (!node) return
-    const check = () =>
-      setEdges({
-        left: node.scrollLeft > 2,
-        right: node.scrollLeft + node.clientWidth < node.scrollWidth - 2,
-      })
+    const check = () => showArrows(node)
     const ro = new ResizeObserver(check)
     ro.observe(node)
     node.addEventListener("scroll", check, { passive: true })
@@ -298,13 +321,17 @@ export function PageStrip() {
     }
   }, [])
 
+  const count = slides?.length
+  useLayoutEffect(() => {
+    if (scroller.current) bringIn(scroller.current, masterMode ? null : activeSlideId)
+  }, [activeSlideId, masterMode, count, size])
+
   if (!slides || !master) return null
 
   const focusSlide = (id: string) =>
     requestAnimationFrame(() => {
-      const b = document.querySelector<HTMLElement>(`[data-strip-button="${id}"]`)
-      b?.focus()
-      b?.scrollIntoView({ block: "nearest", inline: "nearest" })
+      document.querySelector<HTMLElement>(`[data-strip-button="${id}"]`)?.focus()
+      if (scroller.current) bringIn(scroller.current, id)
     })
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -355,22 +382,22 @@ export function PageStrip() {
           Master
         </button>
       </Tip>
-      {edges.left && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Scroll slides left"
-          onClick={() => scrollBy(-1)}
-        >
-          <ChevronLeftIcon />
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        data-strip-left
+        hidden
+        aria-label="Scroll slides left"
+        onClick={() => scrollBy(-1)}
+      >
+        <ChevronLeftIcon />
+      </Button>
       <div
         ref={scrollRef}
         role="group"
         aria-label="Slides. Arrows go between them."
         onKeyDown={onKeyDown}
-        className="flex min-w-0 flex-1 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
+        className="flex min-w-0 flex-1 scroll-px-2 gap-3.5 overflow-x-auto px-2 pt-2 [scrollbar-width:none]"
         onDragOver={(e) => {
           if (!drag) return
           const tile = (e.target as HTMLElement).closest<HTMLElement>("[data-strip-slide]")
@@ -410,16 +437,16 @@ export function PageStrip() {
           />
         ))}
       </div>
-      {edges.right && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Scroll slides right"
-          onClick={() => scrollBy(1)}
-        >
-          <ChevronRightIcon />
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        data-strip-right
+        hidden
+        aria-label="Scroll slides right"
+        onClick={() => scrollBy(1)}
+      >
+        <ChevronRightIcon />
+      </Button>
       <Tip label="Add a blank slide after this one">
         <button
           type="button"

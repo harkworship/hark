@@ -6,14 +6,14 @@ import "./build-kit"
 import {
   cancelJob,
   dismissJob,
-  jobError,
   resetJobs,
   retryJob,
   startJob,
   useJobStore,
-  type Deps,
   type JobSpec,
 } from "./run"
+import type { Deps } from "./job-deps"
+import { jobError } from "./job-errors"
 
 const slideOf = (over: Record<string, unknown> = {}) => ({
   role: "title",

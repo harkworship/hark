@@ -272,7 +272,8 @@ export function startPhotoDrag(e: ReactPointerEvent<HTMLElement>, k: number) {
   if (!t || !page || t.layers?.background?.locked) return
   const size = pictureSize(t, page)
   if (!size) return
-  const { width: W, height: H } = t.resolution
+  // The frame the stage draws, which has the screen's shape.
+  const { width: W, height: H } = adaptThemeToScreen(t, previewSize()).resolution
   const at = placePicture(size.w, size.h, W, H, fitOf(t))
   // How far the picture can travel on each axis. Zero means it fits exactly.
   const spanX = W - at.w

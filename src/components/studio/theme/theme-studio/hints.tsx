@@ -3,6 +3,7 @@ import type { ThemePanel } from "../studio-ui"
 import { useThemeUi, themeUi, chorusOnShow } from "../studio-ui"
 import { useBroadcastStore } from "@/stores"
 import { hasPicture, darkenPhoto, edit } from "../actions"
+import { KEY } from "../../keys"
 import { HintRow, Chip } from "../../shell"
 import { Button } from "@/components/ui/button"
 import { SAMPLES } from "../samples"
@@ -45,6 +46,7 @@ function useHints(): Hint[] {
   const layouts = useThemeUi((s) => s.mode === "song" && s.tab === "layouts" && s.drawerOpen)
   const song = useThemeUi((s) => s.mode === "song")
   const picture = useBroadcastStore((s) => hasPicture(s.draftTheme))
+  const video = useBroadcastStore((s) => s.draftTheme?.background.type === "video")
   if (menuOpen) return [["Esc", "Close"]]
   if (movePhoto)
     return [
@@ -79,7 +81,7 @@ function useHints(): Hint[] {
   if (sel === "background" && picture)
     return [
       ["Double-click", "Move the photo inside"],
-      ["Del", "Remove photo"],
+      ["Del", video ? "Remove video" : "Remove photo"],
       ["Esc", "Clear the pick"],
     ]
   if (sel === "background" || sel === "shade")
@@ -91,24 +93,24 @@ function useHints(): Hint[] {
     return [
       ["Hover", "Preview"],
       ["Click", "Try this look"],
-      ["Ctrl Z", "Undo"],
+      [KEY.undo, "Undo"],
     ]
   if (layouts)
     return [
       ["Hover", "Preview"],
       ["Click", "Use this layout"],
-      ["Ctrl Z", "Undo"],
+      [KEY.undo, "Undo"],
     ]
   if (song)
     return [
       ["Click", "Pick a layer"],
       ["PgDn PgUp", "Next or last slide"],
-      ["Ctrl Z", "Undo"],
+      [KEY.undo, "Undo"],
     ]
   return [
     ["Click", "Pick a layer"],
-    ["Ctrl wheel", "Zoom"],
-    ["Ctrl Z", "Undo"],
+    [KEY.zoom, "Zoom"],
+    [KEY.undo, "Undo"],
   ]
 }
 

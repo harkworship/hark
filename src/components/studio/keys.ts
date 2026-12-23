@@ -2,6 +2,7 @@
  * Studio keyboard commands. One pure function turns a key press into a
  * command so the canvas and the tests agree on every shortcut.
  */
+import { MOD, SHIFT } from "@/lib/keys"
 
 export type CanvasCommand =
   | { kind: "nudge"; dx: number; dy: number }
@@ -123,15 +124,20 @@ export function gridCommand(e: KeyLike, columns: number): GridCommand | null {
 
 /** Key hint text the way the hint row and menus show it. */
 export const KEY = {
-  copy: "Ctrl C",
-  paste: "Ctrl V",
-  duplicate: "Ctrl D",
+  copy: `${MOD}C`,
+  paste: `${MOD}V`,
+  duplicate: `${MOD}D`,
   delete: "Del",
-  forward: "Ctrl ]",
-  backward: "Ctrl [",
-  group: "Ctrl G",
-  ungroup: "Ctrl Shift G",
-  lock: "Ctrl Shift L",
-  undo: "Ctrl Z",
-  redo: "Ctrl Shift Z",
+  forward: `${MOD}]`,
+  backward: `${MOD}[`,
+  group: `${MOD}G`,
+  ungroup: `${MOD}${SHIFT}G`,
+  lock: `${MOD}${SHIFT}L`,
+  undo: `${MOD}Z`,
+  redo: `${MOD}${SHIFT}Z`,
+  selectAll: `${MOD}A`,
+  bold: `${MOD}B`,
+  italic: `${MOD}I`,
+  underline: `${MOD}U`,
+  zoom: `${MOD.trim()} wheel`,
 } as const

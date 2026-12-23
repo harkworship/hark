@@ -1254,6 +1254,23 @@ describe("SlidesStudio", () => {
       expect(third.querySelector("[data-current-mark]")).toBeNull()
     })
 
+    it("redraws only the tiles whose marks change when one is picked", () => {
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      // Each tile reads its slide's items for its title every time it draws.
+      const drawn: number[] = []
+      ps().draft!.slides.forEach((s, i) => {
+        const { elements } = s
+        Object.defineProperty(s, "elements", {
+          get: () => (drawn.push(i + 1), elements),
+          configurable: true,
+          enumerable: true,
+        })
+      })
+      click(get("option", /^Slide 3,/))
+      expect([...new Set(drawn)]).toEqual([1, 3])
+    })
+
     it("Esc goes back to the slide being edited, not the selected tile", async () => {
       const [first, second] = order()
       const tile = openGrid()
@@ -1327,6 +1344,16 @@ describe("SlidesStudio", () => {
       ])
     })
 
+    it("says a deck keeps one slide when Del would take them all", () => {
+      act(() => island.reset())
+      const ids = order()
+      const first = openGrid()
+      key(first, "a", { ctrlKey: true })
+      key(first, "Delete")
+      expect(order()).toEqual(ids)
+      expect(island.get().notice?.title).toBe("A deck keeps at least one slide")
+    })
+
     it("reorders with Ctrl and the arrows and says where the slide went", async () => {
       const ids = order()
       const first = openGrid()
@@ -1357,6 +1384,78 @@ describe("SlidesStudio", () => {
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+
+    describe("with more slides than fit", () => {
+      const list = () => get("group", /^Slides\./)
+      const arrow = (way: "left" | "right") => {
+        const b = document.querySelector<HTMLElement>(`[aria-label="Scroll slides ${way}"]`)
+        return !!b && !b.hidden
+      }
+      /** jsdom lays nothing out: 132 px slides, 14 apart, in 600 px less 40 for each arrow. */
+      const PAD = 8
+      const room = () => 600 - (arrow("left") ? 40 : 0) - (arrow("right") ? 40 : 0)
+      const edgesOf = (i: number) => ({ left: PAD + i * 146, right: PAD + i * 146 + 132 })
+      const inView = (i: number) =>
+        edgesOf(i).left >= list().scrollLeft && edgesOf(i).right <= list().scrollLeft + room()
+
+      let layout: { mockRestore: () => void }[]
+      beforeEach(() => {
+        const scrolls = vi.spyOn(Element.prototype, "scrollIntoView")
+        layout = [
+          scrolls,
+          vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(room),
+          vi
+            .spyOn(Element.prototype, "scrollWidth", "get")
+            .mockImplementation(() => edgesOf(order().length - 1).right + PAD),
+        ]
+        scrolls.mockImplementation(function (this: Element) {
+          const id = this.closest<HTMLElement>("[data-strip-slide]")?.dataset.stripSlide
+          if (!id) return
+          const { left, right } = edgesOf(order().indexOf(id))
+          const pad = list().classList.contains("scroll-px-2") ? PAD : 0
+          const was = list().scrollLeft
+          if (left - pad < was) list().scrollLeft = left - pad
+          else if (right + pad > was + room()) list().scrollLeft = right + pad - room()
+          if (list().scrollLeft !== was) list().dispatchEvent(new Event("scroll"))
+        })
+      })
+      afterEach(() => layout.forEach((spy) => spy.mockRestore()))
+
+      it("brings an added slide into view and shows the way back", () => {
+        expect(arrow("left") || arrow("right")).toBe(false)
+        act(() => ps().setActiveSlide(order()[2]!))
+        for (let i = 3; i < 8; i++) {
+          click(get("button", "Add slide"))
+          expect(ps().activeSlideId).toBe(order()[i])
+          expect(inView(i)).toBe(true)
+        }
+        expect(arrow("left")).toBe(true)
+        expect(arrow("right")).toBe(false)
+      })
+
+      it("shows the arrow for slides added out of view", () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+        expect(arrow("right")).toBe(true)
+      })
+
+      it("shows the whole last slide on End, and the first on Home", async () => {
+        act(() => ps().duplicateSlides(order()))
+        act(() => ps().setActiveSlide(order()[0]!))
+        const first = get("button", /^Slide 1,/)
+        act(() => first.focus())
+        key(first, "End")
+        await frames()
+        expect(inView(5)).toBe(true)
+        expect(arrow("right")).toBe(false)
+        key(get("button", /^Slide 6,/), "Home")
+        await frames()
+        expect(inView(0)).toBe(true)
+        expect(arrow("left")).toBe(false)
+      })
     })
   })
 
@@ -3826,6 +3925,24 @@ describe("colour panel", () => {
     act(() => ps().setSelection([shape().id]))
     expect(get("button", "Stop 2, 100%").getAttribute("aria-pressed")).toBe("true")
     expect(all("button", "#13579b")).toHaveLength(1)
+  })
+
+  it("keeps a colour added to the document colours until another deck opens", async () => {
+    act(() => {
+      ps().setSelection([shape().id])
+      ps().updateElement(shape().id, { fill: "#13579b" })
+      studioUi.openColour("fill")
+    })
+    click(get("button", "Add this colour to document colours"))
+    act(() => ps().updateElement(shape().id, { fill: "#224466" }))
+    act(() => studioUi.openPanel(null))
+    expect(all("button", "#13579b")).toHaveLength(0)
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(1)
+
+    act(() => studioUi.reset())
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(0)
   })
 
   it("keeps an undo made mid-drag when the angle is let go", () => {

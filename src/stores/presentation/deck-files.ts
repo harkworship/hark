@@ -6,7 +6,7 @@
 import { saveOrReport } from "@/lib/saved-store"
 import { isPresentation } from "@/lib/saved-shape"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
-import type { Presentation } from "@/types"
+import type { Presentation, Slide } from "@/types"
 import { SAMPLE_PRESENTATION } from "@/lib/sample-presentation"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import { usePresentationStore } from "./store"
@@ -25,6 +25,7 @@ interface DecksWritten {
 
 interface ItemsTrigger {
   items: Presentation[]
+  isEditorOpen: boolean
 }
 
 let libHydration: Promise<number> | null = null
@@ -122,6 +123,7 @@ export function hydratePresentations(): Promise<number> {
     // A deck that did not load may name render folders nobody can see.
     libKnown = unreadable === 0
     usePresentationStore.subscribe((state: ItemsTrigger, prev: ItemsTrigger) => {
+      if (prev.isEditorOpen && !state.isEditorOpen) slideTexts = new Map()
       if (state.items === prev.items) return
       if (libTimer) clearTimeout(libTimer)
       libTimer = setTimeout(writeLibrary, SAVE_DEBOUNCE_MS)
@@ -186,6 +188,26 @@ export async function flushPresentations(): Promise<boolean> {
   return libTimer || libUnsaved ? writeLibrary() : libPending
 }
 
+/** Each slide of the open deck as text, from its last write. Empty while the Studio is closed. */
+let slideTexts = new Map<Slide, string>()
+
+/**
+ * `JSON.stringify(deck)`. The Studio saves after every pause, and an edit
+ * leaves the other slides the same objects, so their text is used again: a
+ * deck of 200 slides takes long enough to skip frames.
+ */
+function deckText(deck: Presentation): string {
+  const slides = deck.slides.map((s) => slideTexts.get(s) ?? JSON.stringify(s))
+  slideTexts = new Map(
+    usePresentationStore.getState().isEditorOpen ? deck.slides.map((s, i) => [s, slides[i]!]) : [],
+  )
+  const fields = Object.entries(deck).flatMap(([key, value]) => {
+    const text = key === "slides" ? `[${slides.join()}]` : JSON.stringify(value)
+    return text === undefined ? [] : [`${JSON.stringify(key)}:${text}`]
+  })
+  return `{${fields.join()}}`
+}
+
 /**
  * Save the library. Only decks that changed since the last write are sent,
  * and a deck on disk that is gone from `items` is deleted. Resolves true once
@@ -214,7 +236,7 @@ async function persistItems(items: Presentation[]): Promise<boolean> {
     }
     heldItems = toSave.map((d) => d.sent)
     const written = await invoke<DecksWritten>("decks_write", {
-      saves: toSave.map((d) => ({ id: d.sent.id, json: JSON.stringify(d.sent) })),
+      saves: toSave.map((d) => ({ id: d.sent.id, json: deckText(d.sent) })),
       deletes,
       order,
     })

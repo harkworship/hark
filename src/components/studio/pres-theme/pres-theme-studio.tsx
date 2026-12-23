@@ -19,7 +19,7 @@ import {
   type DesignerTab,
 } from "../theme-kind"
 import { answerLeave } from "../theme-session"
-import { Stage } from "../slides/slides-studio"
+import { Stage } from "../slides/stage"
 import { endEditOnFocus, studioKey } from "../slides/studio-keys"
 import { HardToReadChip } from "./summary-bar"
 import { StudioLibrary } from "../slides/library"
@@ -33,6 +33,7 @@ import {
   leave,
   openFirstTheme,
   presThemeUi,
+  resetView,
   save,
   switchKind,
   themeIsDirty,
@@ -69,6 +70,9 @@ function startStudio(kind: ThemeKind): () => void {
   })
   return () => {
     unsub()
+    const { isDesignerOpen, designerTab } = useBroadcastStore.getState()
+    // Still open here, so it crashed. Try again finds the work where it was.
+    if (isDesignerOpen && designerTab === kind) return resetView()
     // Closed from outside, such as the designer switching tabs: drop the draft.
     if (usePresentationStore.getState().themeEditingId !== null) {
       usePresentationStore.getState().closeThemeDesigner()

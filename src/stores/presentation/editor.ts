@@ -2,6 +2,7 @@
 import { useOutputStore } from "@/stores/output-store"
 import { migratePresentation } from "@/lib/presentation-migrate"
 import { reflowSlideElements, stageResolution } from "@/lib/screen-geometry"
+import { editableElements } from "./edit-elements"
 import { defaultMaster, blankPresentation, DEFAULT_SIZE } from "./new-parts"
 import type { EditorState, Part } from "./state"
 
@@ -88,11 +89,9 @@ export const editor: Part<EditorState> = (set, get) => ({
   buildPreviewToken: 0,
   buildPreviewing: false,
   previewBuilds: () => {
-    const { draft, activeSlideId, masterMode } = get()
-    if (!draft) return
-    const slide = masterMode ? null : (draft.slides.find((s) => s.id === activeSlideId) ?? null)
-    const elements = masterMode ? draft.master.elements : (slide?.elements ?? [])
-    const animated = elements.filter((e) => e.animation && e.animation.type !== "none")
+    const animated = editableElements(get()).filter(
+      (e) => e.animation && e.animation.type !== "none",
+    )
     if (animated.length === 0) return
     // Hold the preview long enough for the slowest build (+ settle buffer), capped.
     const totalMs = animated.reduce(

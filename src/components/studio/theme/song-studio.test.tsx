@@ -4,8 +4,13 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 // The hymnal the operator has, for the tests that read one. Empty means no
-// hymnal. While `gate` is set, searches wait for it.
-const hymnal = vi.hoisted(() => ({ songs: [] as Song[], gate: null as Promise<void> | null }))
+// hymnal. While `gate` is set, searches wait for it, and `read` can hold up or
+// fail the reading of one hymn.
+const hymnal = vi.hoisted(() => ({
+  songs: [] as Song[],
+  gate: null as Promise<void> | null,
+  read: null as ((id: number) => Promise<void>) | null,
+}))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn((cmd: string, args?: { id?: number; query?: string }) => {
     if (cmd === "list_system_fonts") return Promise.resolve([])
@@ -17,8 +22,10 @@ vi.mock("@tauri-apps/api/core", () => ({
       )
       return (hymnal.gate ?? Promise.resolve()).then(() => found)
     }
-    if (cmd === "get_song")
-      return Promise.resolve(hymnal.songs.find((s) => s.id === args?.id) ?? null)
+    if (cmd === "get_song") {
+      const song = hymnal.songs.find((s) => s.id === args?.id) ?? null
+      return (hymnal.read?.(args!.id!) ?? Promise.resolve()).then(() => song)
+    }
     return Promise.resolve(undefined)
   }),
   convertFileSrc: (p: string) => p,
@@ -38,6 +45,8 @@ import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore, useSongStore } from "@/stores"
+import { island } from "@/engine/island"
+import { forgetSongs } from "@/search/data"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
@@ -54,7 +63,7 @@ import {
 } from "./tiles"
 import { BUNDLED_FONTS } from "./fonts"
 import { colourLuminance, contrastRatio } from "@/lib/readability"
-import { HOVER_DELAY_MS, setPhoto } from "./actions"
+import { HOVER_DELAY_MS, setPhoto, showHymn } from "./actions"
 import { pass } from "@/test/clock"
 
 declare global {
@@ -120,6 +129,9 @@ beforeEach(() => {
   vi.useFakeTimers()
   hymnal.songs = []
   hymnal.gate = null
+  hymnal.read = null
+  forgetSongs()
+  island.reset()
   useSongStore.setState({ selectedSong: null, selectedHymnal: "sda" })
   useBroadcastStore.setState({
     themes: [...BUILTIN_THEMES],
@@ -334,6 +346,31 @@ describe("Song theme studio", () => {
     expect(slideButtons()).toHaveLength(3)
     // A refrain is a chorus.
     expect(slideButtons()[1].textContent).toContain("Chorus")
+  })
+
+  it("shows the strip's arrows as soon as a longer hymn is drawn", async () => {
+    useSongStore.setState({ selectedSong: HYMN })
+    // jsdom lays nothing out: tiles 128 px wide, in 600 px.
+    const layout = [
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600),
+      vi
+        .spyOn(Element.prototype, "scrollWidth", "get")
+        .mockImplementation(() => slideButtons().length * 128),
+    ]
+    try {
+      open()
+      await settle()
+      expect(slideButtons()).toHaveLength(3)
+      const later = document.querySelector<HTMLElement>('[aria-label="Later slides"]')!
+      expect(later.hidden).toBe(true)
+      act(() => showHymn({ ...HYMN, sections: Array(9).fill(HYMN.sections[0]) }))
+      expect(slideButtons()).toHaveLength(9)
+      expect(later.hidden).toBe(false)
+      act(() => showHymn(HYMN))
+      expect(later.hidden).toBe(true)
+    } finally {
+      layout.forEach((spy) => spy.mockRestore())
+    }
   })
 
   it("reads the first hymn of the chosen hymnal when none is open", async () => {
@@ -865,6 +902,57 @@ describe("Song theme studio hymns and slides", () => {
     type(search, "108")
     await settle()
     key(search, "Enter")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+  })
+
+  /** Open the picker and click the hymn with this title. */
+  async function pickHymn(title: string) {
+    click(picker())
+    await settle()
+    click(get("option", new RegExp(title)))
+  }
+
+  it("says a picked hymn couldn't be read, and reads it when picked again", async () => {
+    hymnal.songs = [HYMN, GRACE]
+    open()
+    await settle()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    hymnal.read = () => Promise.reject(new Error("database is locked"))
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(island.get().notice?.title).toBe("Hark couldn't read Amazing Grace. Try again.")
+    hymnal.read = null
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says a picked hymn has no verses to show", async () => {
+    hymnal.songs = [HYMN, { ...GRACE, sections: [] }]
+    open()
+    await settle()
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Great Is Thy Faithfulness")
+    expect(island.get().notice?.title).toBe("Amazing Grace has no verses to show")
+  })
+
+  it("shows the hymn picked last when an earlier one is slower to read", async () => {
+    const OLD: Song = { ...GRACE, id: 9, number: 9, title: "Old Hundredth" }
+    hymnal.songs = [HYMN, GRACE, OLD]
+    open()
+    await settle()
+    let read = () => {}
+    const slow = new Promise<void>((done) => (read = done))
+    hymnal.read = (id) => (id === OLD.id ? slow : Promise.resolve())
+    await pickHymn("Old Hundredth")
+    await pickHymn("Amazing Grace")
+    await settle()
+    expect(hymnName()).toBe("Amazing Grace")
+    read()
     await settle()
     expect(hymnName()).toBe("Amazing Grace")
   })

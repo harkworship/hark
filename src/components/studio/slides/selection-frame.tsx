@@ -1,18 +1,7 @@
 /** The frame around the selected items, with its resize and rotate handles. */
 import type { PointerEvent as ReactPointerEvent, Ref } from "react"
 import { LockIcon, RotateCwIcon } from "lucide-react"
-import { HANDLES, type Handle, type RotBox } from "../geometry"
-
-const HANDLE_POS: Record<Handle, [number, number]> = {
-  nw: [0, 0],
-  n: [0.5, 0],
-  ne: [1, 0],
-  e: [1, 0.5],
-  se: [1, 1],
-  s: [0.5, 1],
-  sw: [0, 1],
-  w: [0, 0.5],
-}
+import { HANDLE_AT, HANDLES, type Handle, type RotBox } from "../geometry"
 
 export function SelectionFrame({
   ref,
@@ -60,7 +49,7 @@ export function SelectionFrame({
       )}
       {resizable &&
         HANDLES.filter((hd) => edges || hd.length === 2).map((hd) => {
-          const [fx, fy] = HANDLE_POS[hd]
+          const [fx, fy] = HANDLE_AT[hd]
           const corner = hd.length === 2
           const hw = corner ? 14 : hd === "n" || hd === "s" ? 24 : 8
           const hh = corner ? 14 : hd === "n" || hd === "s" ? 8 : 24

@@ -126,7 +126,7 @@ export function emptyMenu(): MenuSpec {
     },
     {
       label: "Select all",
-      hint: "Ctrl A",
+      hint: KEY.selectAll,
       icon: SquareDashedMousePointerIcon,
       onSelect: act.selectAll,
     },

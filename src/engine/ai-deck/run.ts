@@ -4,26 +4,17 @@
  * both read. A finished deck is saved and its id kept, and nothing here opens
  * the Studio or touches Preview, On screen or Blank.
  */
-import { Channel, invoke } from "@tauri-apps/api/core"
 import { island, type Notice } from "@/engine/island"
-import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types/presentation"
-import { builderRequest, type BriefInput, type DesignRequest } from "./prompts"
+import { builderRequest, type BriefInput } from "./prompts"
 import { PlanError, cleanBuilderPlan, type BuilderPlan, type KitChoice } from "./plan"
-import {
-  IDLE,
-  useJobStore,
-  type JobError,
-  type JobErrorKind,
-  type JobKind,
-  type JobState,
-  type Stage,
-} from "./job-store"
+import { IDLE, useJobStore, type JobState, type Stage } from "./job-store"
+import { realDeps, type Deps } from "./job-deps"
+import { failure } from "./job-errors"
 import type { VerseResult } from "./verse"
 import { recentKits, rememberKit } from "./recent-kits"
 
 export { useJobStore }
-export type { JobError, JobErrorKind, JobKind, JobState, Stage }
 
 export interface JobSpec {
   kind: "builder"
@@ -39,27 +30,6 @@ export interface JobSpec {
   /** The operator's kit, or `auto` (the default) to let the model choose. */
   kit?: KitChoice
   onSaved?: () => void
-}
-
-/** Everything a job needs from outside, so tests can stand in for it. */
-export interface Deps {
-  /** Ask for the plan. Rejects with `{ kind, retryAfter? }`, or whatever the call threw. */
-  design(
-    request: DesignRequest,
-    jobId: string,
-    onEvent: (e: { kind: string; slides?: number }) => void,
-  ): Promise<string>
-  cancel(jobId: string): Promise<void>
-  /** Look up the verse slides in the Bible Hark has open. */
-  verses(plan: BuilderPlan): Promise<VerseResult>
-  /** Loads the faces the kit draws with, so text is measured in them. */
-  kitFonts(kit?: import("@/lib/kits").KitId): Promise<void>
-  /** Put the deck in the Presentations list. */
-  save(deck: Presentation): void
-  /** Null when the operator removed the deck during the write. */
-  flush(deckId: string): Promise<boolean | null>
-  now(): number
-  newId(): string
 }
 
 const NOTICE = "hark-builder"
@@ -82,86 +52,6 @@ function words(title: string, how: "working" | "failed"): string {
   return how === "working"
     ? `Hark Builder is making ${title}`
     : `Hark Builder couldn't make ${title}`
-}
-
-// ─── Errors ────────────────────────────────────────────────────────────────
-
-const OFFLINE = "Check the internet connection and try again."
-const UNAVAILABLE = "Hark Cloud isn't answering right now. Try again in a minute."
-const NO_KEY = "This copy of Hark was built without the Hark Builder."
-// A refused key or a request the service won't take (an empty credit balance
-// answers that way too). Waiting a minute won't fix either.
-const DOWN = "Hark Cloud can't build right now. Try again later."
-
-function limitMessage(retryAfter: number | undefined): string {
-  const lead = "Hark Cloud has reached its limit for now."
-  if (retryAfter === undefined) return `${lead} Try again in a few minutes.`
-  const minutes = Math.ceil(retryAfter / 60)
-  return minutes <= 1
-    ? `${lead} Try again in a minute.`
-    : `${lead} Try again in about ${minutes} minutes.`
-}
-
-/** Turn what `claude_design` rejected with into the operator's words. */
-export function jobError(raw: unknown): JobError | "cancelled" | "busy" {
-  const e = (raw && typeof raw === "object" ? raw : {}) as {
-    kind?: string
-    retryAfter?: number
-    name?: string
-  }
-  const name = e.name ?? "The notes file"
-  switch (e.kind) {
-    case "cancelled":
-      return "cancelled"
-    case "busy":
-      return "busy"
-    case "noKey":
-      return { kind: "noKey", message: NO_KEY }
-    case "offline":
-      return { kind: "offline", message: OFFLINE }
-    case "rateLimited":
-      return { kind: "limit", message: limitMessage(e.retryAfter) }
-    case "refused":
-      return {
-        kind: "refused",
-        message: "Hark Builder wouldn't work on this. Try describing it another way.",
-      }
-    case "tooLong":
-      return {
-        kind: "tooLong",
-        message: "That is too much for one go. Ask for fewer slides, or give it less to work from.",
-      }
-    case "badReply":
-      return { kind: "invalid", message: "The answer didn't make sense. Try again." }
-    case "failed":
-      return { kind: "invalid", message: "The Hark Builder stopped before it finished. Try again." }
-    case "auth":
-    case "badRequest":
-      return { kind: "unavailable", message: DOWN }
-    case "notesTooBig":
-      return {
-        kind: "notes",
-        message: `${name} is too big to read. Use a smaller file, or paste the notes in instead.`,
-      }
-    case "notesEmpty":
-      return {
-        kind: "notes",
-        message: `${name} has no text in it. Check the file, or paste the notes in instead.`,
-      }
-    case "notesUnreadable":
-      return {
-        kind: "notes",
-        message: `Hark can't read ${name}. Save it as UTF-8 text or paste the notes in instead.`,
-      }
-    case "notesRejected":
-      return {
-        kind: "notes",
-        message: `Hark Cloud couldn't read ${name}. Save it again, or paste the notes in instead.`,
-      }
-    default:
-      // Stalled or ran long, trouble at the service, or something Hark didn't expect.
-      return { kind: "unavailable", message: UNAVAILABLE }
-  }
 }
 
 // ─── The store and the island ─────────────────────────────────────────────
@@ -442,68 +332,7 @@ async function finishSave(deps: Deps, deckId: string) {
   announce()
 }
 
-const INVALID: JobError = { kind: "invalid", message: "The answer didn't make sense. Try again." }
-
-/** What to tell the operator about a failure, or null when it was a Cancel. */
-function failure(raw: unknown, planned: boolean): JobError | null {
-  // A reply that isn't JSON, or has no slides in it.
-  if (raw instanceof PlanError || raw instanceof SyntaxError) return INVALID
-  // The plan came back, so the trouble is on this computer, not at the service.
-  if (planned) return { kind: "invalid", message: "Hark couldn't lay out the slides. Try again." }
-  const mapped = jobError(raw)
-  if (mapped === "cancelled") return null
-  if (mapped === "busy") {
-    return {
-      kind: "unavailable",
-      message: "Hark Builder is already working on a deck. Try again once it is done.",
-    }
-  }
-  return mapped
-}
-
 const parse = (text: string): unknown => JSON.parse(text)
-
-// ─── The real thing ────────────────────────────────────────────────────────
-
-const realDeps: Deps = {
-  async design(request, jobId, onEvent) {
-    const channel = new Channel<{ kind: string; slides?: number }>()
-    channel.onmessage = onEvent
-    return invoke<string>("claude_design", { jobId, request, onEvent: channel })
-  },
-  async cancel(jobId) {
-    await invoke("claude_cancel", { jobId })
-  },
-  async verses(plan) {
-    const [{ useBibleStore }, { fillVerses }, { fetchChapter }] = await Promise.all([
-      import("@/stores/bible-store"),
-      import("./verse"),
-      import("@/lib/chapters"),
-    ])
-    const { activeTranslationId, translations } = useBibleStore.getState()
-    const books = await invoke<import("@/types/bible").Book[]>("list_books", {
-      translationId: activeTranslationId,
-    })
-    const translation =
-      translations.find((t) => t.id === activeTranslationId)?.abbreviation ?? "this Bible"
-    return fillVerses(plan, {
-      books,
-      translation,
-      getChapter: (book, chapter) => fetchChapter(activeTranslationId, book, chapter),
-    })
-  },
-  async kitFonts(kit) {
-    const { loadKitFonts } = await import("@/lib/kit-fonts")
-    await loadKitFonts(kit)
-  },
-  save: (deck) => usePresentationStore.getState().upsert(deck),
-  async flush(deckId) {
-    const saved = await flushPresentations()
-    return usePresentationStore.getState().items.some((deck) => deck.id === deckId) ? saved : null
-  },
-  now: () => Date.now(),
-  newId: () => crypto.randomUUID(),
-}
 
 /** For tests: forget everything, including a job left running. */
 export function resetJobs() {

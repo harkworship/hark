@@ -5,6 +5,7 @@
 import { useState } from "react"
 import { ChevronLeftIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { MOD } from "@/lib/keys"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { HintRow } from "../shell"
@@ -53,7 +54,7 @@ export function SlideGrid() {
         <ul
           role="listbox"
           aria-multiselectable
-          aria-label="Slides. Arrows move between them, Ctrl and arrows move the slide."
+          aria-label={`Slides. Arrows move between them, ${MOD.trim()} and arrows move the slide.`}
           onKeyDown={onKeyDown}
           className="grid gap-x-[30px] gap-y-5"
           style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
@@ -94,7 +95,7 @@ export function SlideGrid() {
           <HintRow
             hints={[
               ["Shift-click", "Add to selection"],
-              ["Ctrl ←→", "Move"],
+              [`${MOD}←→`, "Move"],
               ["Del", "Delete"],
               ["Esc", "Close"],
             ]}

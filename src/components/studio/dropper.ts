@@ -5,6 +5,7 @@
  * (dropper-overlay.tsx).
  */
 import type { SlideGradient } from "@/types/presentation"
+import { filterPixels, filterSteps } from "@/lib/css-filter"
 import { colourAt } from "./gradient"
 
 /**
@@ -161,30 +162,6 @@ export function fitPoint(
 let dot: CanvasRenderingContext2D | null = null
 
 /**
- * A CSS filter of brightness and contrast, as a sum on one pixel's red, green
- * and blue (0 to 255). Null when the filter has anything else in it. For a
- * webview whose canvas has no `filter`, so a picture made brighter still
- * reads as it shows.
- */
-export function filterByHand(filter: string): ((c: number) => number) | null {
-  const steps: ((c: number) => number)[] = []
-  const rest = filter.replace(/(brightness|contrast)\(\s*([\d.]+)(%?)\s*\)/g, (_, fn, n, pc) => {
-    const k = Number(n) / (pc ? 100 : 1)
-    steps.push(fn === "brightness" ? (c) => c * k : (c) => (c - 127.5) * k + 127.5)
-    return ""
-  })
-  if (rest.trim() && rest.trim() !== "none") return null
-  return (c) =>
-    Math.min(
-      255,
-      Math.max(
-        0,
-        steps.reduce((v, step) => step(v), c),
-      ),
-    )
-}
-
-/**
  * The colour of one pixel of a picture or video frame, through the filters
  * that change each pixel on its own (brightness, contrast and the like). A
  * blur is left out, because one pixel can't show it.
@@ -201,15 +178,17 @@ function dotHex(source: CanvasImageSource, u: number, v: number, filter = "none"
   const wanted = filter.replace(/(blur|drop-shadow)\([^)]*\)/g, "").trim() || "none"
   // Some webviews' canvases have no filter, and setting one does nothing there.
   const own = "filter" in dot
-  const hand = own || wanted === "none" ? (c: number) => c : filterByHand(wanted)
+  const hand = own ? [] : filterSteps(wanted)
   // A filter Hark can't work out by hand would give the wrong colour.
   if (!hand) return false
   if (own) dot.filter = wanted
   try {
     dot.drawImage(source, Math.floor(u), Math.floor(v), 1, 1, 0, 0, 1, 1)
-    const [R, G, B, A] = dot.getImageData(0, 0, 1, 1).data as unknown as Rgba
+    const px = dot.getImageData(0, 0, 1, 1).data
+    filterPixels(px, 1, 1, hand)
+    const [R, G, B, A] = px as unknown as Rgba
     if (A === 0) return null
-    return `#${hex2(hand(R))}${hex2(hand(G))}${hex2(hand(B))}${A === 255 ? "" : hex2(A)}`
+    return `#${hex2(R)}${hex2(G)}${hex2(B)}${A === 255 ? "" : hex2(A)}`
   } catch {
     // A picture another origin sent without leave to read it.
     return false

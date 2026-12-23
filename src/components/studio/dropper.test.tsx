@@ -5,7 +5,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { SlideGradient } from "@/types/presentation"
 import {
   cssColourHex,
-  filterByHand,
   gradientHexAt,
   setSlideSampler,
   stopReadingVideo,
@@ -28,15 +27,6 @@ const blackToWhite = (type: SlideGradient["type"], angle: number): SlideGradient
 })
 
 describe("reading colours", () => {
-  it("works out brightness and contrast by hand, and nothing else", () => {
-    const f = filterByHand("brightness(1.2) contrast(1.5)")!
-    // 100 brightened to 120, then pushed away from the middle.
-    expect(f(100)).toBeCloseTo(116.25)
-    expect(f(250)).toBe(255)
-    expect(filterByHand("brightness(50%)")!(200)).toBe(100)
-    expect(filterByHand("grayscale(1) brightness(1.2)")).toBeNull()
-  })
-
   it("reads the browser's rgb and leaves out what can't be seen", () => {
     expect(cssColourHex("rgb(255, 59, 48)")).toBe("#ff3b30")
     expect(cssColourHex("rgba(56, 214, 255, 0.5)")).toBe("#38d6ff")

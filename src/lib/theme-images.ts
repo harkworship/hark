@@ -1,4 +1,5 @@
 import type { BroadcastTheme } from "@/types/broadcast"
+import { canvasFilters } from "./verse-drawing/filtered-photo"
 
 /**
  * Every image URL a theme renders, which is its background image plus any
@@ -36,8 +37,10 @@ const isBroken = (img: HTMLImageElement) => img.complete && img.naturalWidth ===
  *
  * `readable` asks for Hark's own files (the `asset:` scheme) with crossOrigin,
  * so a canvas that draws them can still be read. WebKit won't read a canvas
- * after it draws one that didn't ask. Pictures from the web are left as they
- * are, since most don't allow it and would fail to load.
+ * after it draws one that didn't ask. Where the canvas has no filter they are
+ * always asked for that way, because Hark reads a photo to filter it. Pictures
+ * from the web are left as they are, since most don't allow it and would fail
+ * to load.
  */
 export function ensureThemeImages(
   theme: BroadcastTheme,
@@ -47,6 +50,7 @@ export function ensureThemeImages(
   readable = false,
 ): boolean {
   let allReady = true
+  const ask = readable || !canvasFilters()
   for (const url of collectThemeImageUrls(theme, layer)) {
     let img = cache.get(url)
     if (img && isBroken(img) && Date.now() - (failedAt.get(img) ?? 0) >= RETRY_MS) img = undefined
@@ -58,7 +62,7 @@ export function ensureThemeImages(
     const fresh = !img
     if (!img) {
       img = new Image()
-      if (readable && /^(asset:|https?:\/\/asset\.localhost\/)/.test(url)) {
+      if (ask && /^(asset:|https?:\/\/asset\.localhost\/)/.test(url)) {
         img.crossOrigin = "anonymous"
       }
       cache.set(url, img)
@@ -83,13 +87,4 @@ export function brokenThemeImage(
     const img = cache.get(url)
     return img && isBroken(img)
   })
-}
-
-/** Drop cached images that no theme in `themes` uses. */
-export function dropUnusedImages(
-  cache: Map<string, HTMLImageElement>,
-  themes: readonly BroadcastTheme[],
-): void {
-  const used = new Set(themes.flatMap((t) => collectThemeImageUrls(t)))
-  for (const url of cache.keys()) if (!used.has(url)) cache.delete(url)
 }

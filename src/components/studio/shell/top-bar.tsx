@@ -14,6 +14,7 @@ import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { RenameField } from "@/components/ui/rename-field"
 import { cn } from "@/lib/utils"
 import { useReachesRoom } from "@/stores/reaches-room"
+import { KEY } from "../keys"
 import { Tip } from "./tip"
 
 const SAVE_LABEL = {
@@ -139,7 +140,7 @@ export function StudioTopBar({
         role="group"
         aria-label="History"
       >
-        <Tip label="Ctrl Z" side="bottom">
+        <Tip label={KEY.undo} side="bottom">
           <Button
             variant="secondary"
             size="sm"
@@ -151,7 +152,7 @@ export function StudioTopBar({
             Undo
           </Button>
         </Tip>
-        <Tip label="Ctrl Shift Z" side="bottom">
+        <Tip label={KEY.redo} side="bottom">
           <Button
             variant="secondary"
             size="sm"

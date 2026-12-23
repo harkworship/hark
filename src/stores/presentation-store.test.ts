@@ -188,6 +188,42 @@ describe("saving the deck library", () => {
     expect(disk.writes).toHaveLength(1)
   })
 
+  it("turns only the slides that changed into text while the Studio is open", async () => {
+    const slides = ["s1", "s2", "s3"].map((id) => ({ ...deckOf("a").slides[0], id }))
+    const disk = await fakeDecks({ decks: [deckOf("a", { slides })] })
+    const { hydratePresentations, flushPresentations, usePresentationStore } =
+      await import("./presentation-store")
+    await hydratePresentations()
+    const ps = usePresentationStore.getState
+    ps().openEditor("a")
+    const turned: string[] = []
+    for (const s of ps().draft!.slides)
+      Object.defineProperty(s, "toJSON", { value: () => (turned.push(s.id), { ...s }) })
+    const save = async (slideId: string, color: string) => {
+      ps().setActiveSlide(slideId)
+      ps().setSlideBackground({ type: "solid", color })
+      ps().saveEditor()
+      turned.length = 0
+      expect(await flushPresentations()).toBe(true)
+      const again = [...turned]
+      const { json } = disk.writes.at(-1)!.saves[0]
+      expect(json).toBe(JSON.stringify(ps().items.find((p) => p.id === "a")))
+      return again
+    }
+    expect(await save("s1", "#222222")).toEqual(["s2", "s3"])
+    expect(await save("s1", "#333333")).toEqual([])
+    expect(await save("s2", "#444444")).toEqual([])
+
+    // The text is let go with the Studio, so a later save starts over.
+    ps().closeEditor()
+    usePresentationStore.setState((st) => ({
+      items: st.items.map((p) => (p.id === "a" ? { ...p, title: "Renamed" } : p)),
+    }))
+    turned.length = 0
+    expect(await flushPresentations()).toBe(true)
+    expect(turned).toEqual(["s3"])
+  })
+
   it("tries a delete that failed again on the next save", async () => {
     const disk = await fakeDecks({ decks: [deckOf("a"), deckOf("b")] })
     const { hydratePresentations, flushPresentations, usePresentationStore } =

@@ -18,7 +18,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { cn } from "@/lib/utils"
 import { track } from "../gesture"
 import { themeUi, useThemeUi } from "./studio-ui"
-import { draft, edit, logoOf } from "./actions"
+import { draft, hasPicture, logoOf, removePicture } from "./actions"
 import { StageCanvas, StageVideo } from "./stage/canvas"
 import { FitChip } from "./stage/fit-chip"
 import { HitBox } from "./stage/pick-box"
@@ -71,23 +71,14 @@ function startMovePhoto(e: React.MouseEvent<HTMLDivElement>) {
   themeUi.set({ sel: "background", movePhoto: true, panel: null, compare: false })
 }
 
-function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
+/** Del takes the photo or video off while the background is picked. */
+function onPageKey(e: React.KeyboardEvent<HTMLDivElement>) {
   if (e.target !== e.currentTarget) return
   const t = draft()
   if (!t || themeUi.get().sel !== "background") return
-  if ((e.key === "Delete" || e.key === "Backspace") && t.background.type === "image") {
+  if ((e.key === "Delete" || e.key === "Backspace") && hasPicture(t)) {
     e.preventDefault()
-    edit((th) => ({
-      ...th,
-      background: {
-        ...th.background,
-        type: "solid",
-        image: null,
-        adjust: null,
-        filter: null,
-        focus: null,
-      },
-    }))
+    removePicture()
   }
 }
 
@@ -243,7 +234,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
               tabIndex={0}
               onPointerDown={pickBackground}
               onDoubleClick={startMovePhoto}
-              onKeyDown={PageKeys}
+              onKeyDown={onPageKey}
               className={cn(
                 "relative shrink-0 overflow-hidden rounded bg-black outline-none focus-visible:shadow-focus",
                 bgPicked && "ring-2 ring-chalk",

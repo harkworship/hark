@@ -1,12 +1,12 @@
 /** The bar above the slide: one for the words, the background, the logo and the shade. */
 import { useThemeUi } from "./studio-ui"
-import { LayoutBar } from "./song-drawers"
 import { TextBar } from "./toolbars/text-bar"
 import { BackgroundBar } from "./toolbars/background-bar"
 import { LogoBar } from "./toolbars/logo-bar"
 import { LabelBar } from "./toolbars/label-bar"
 import { ShadeBar } from "./toolbars/shade-bar"
 import { LookBar } from "./toolbars/look-bar"
+import { LayoutBar } from "./toolbars/layout-bar"
 
 /** The toolbar for whatever is picked on the slide. */
 export function ThemeToolbar() {
