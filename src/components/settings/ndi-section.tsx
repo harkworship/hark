@@ -6,31 +6,13 @@ import { Switch } from "@/components/ui/switch"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
 import { cn } from "@/lib/utils"
 import { useNdiFeeds, useNdiStore, type NdiOutputId } from "@/stores/ndi-store"
-import type { NdiAlphaMode, NdiFrameRate, NdiResolution } from "@/types/ndi"
 import { useNdiOutput } from "@/lib/use-ndi-output"
 import { ndiErrorText } from "@/lib/ndi-status"
+import { NDI_BACKGROUNDS, ndiRates, NDI_SIZES } from "./ndi-options"
 import { Card, CardHead, Choice, Field } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
-const SIZES: [NdiResolution, string][] = [
-  ["r720p", "HD (720p)"],
-  ["r1080p", "Full HD (1080p)"],
-  ["r4k", "4K (2160p)"],
-]
-const RATES: [NdiFrameRate, string][] = [
-  ["fps24", "24 fps"],
-  ["fps25", "25 fps"],
-  ["fps2997", "29.97 fps"],
-  ["fps30", "30 fps"],
-  ["fps50", "50 fps"],
-  ["fps5994", "59.94 fps"],
-  ["fps60", "60 fps"],
-]
-const BACKGROUNDS: [NdiAlphaMode, string][] = [
-  ["noneOpaque", "Solid"],
-  ["straightAlpha", "See-through"],
-  ["premultipliedAlpha", "See-through (premultiplied)"],
-]
+const RATES = ndiRates("fps")
 
 /** The one-line state of an output, with its error and the unknown-feed buttons. */
 export function NdiStatus({
@@ -142,7 +124,7 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
         <Choice
           id={`ndi-${id}-size`}
           value={cfg.resolution}
-          options={SIZES}
+          options={NDI_SIZES}
           disabled={locked}
           onChange={(resolution) => setOutput(id, { resolution })}
         />
@@ -160,7 +142,7 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
         <Choice
           id={`ndi-${id}-background`}
           value={cfg.alphaMode}
-          options={BACKGROUNDS}
+          options={NDI_BACKGROUNDS}
           disabled={locked}
           onChange={(alphaMode) => setOutput(id, { alphaMode })}
         />
