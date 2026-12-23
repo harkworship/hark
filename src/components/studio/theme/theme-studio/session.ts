@@ -18,6 +18,8 @@ import {
   stepSlide,
 } from "../actions"
 import { invoke } from "@tauri-apps/api/core"
+import { shallow } from "zustand/shallow"
+import type { BroadcastTheme } from "@/types/broadcast"
 import type { SongSummary } from "@/types"
 import { songOf } from "@/search/data"
 import type { ThemeMode } from "../studio-ui"
@@ -56,12 +58,25 @@ async function loadHymn(live: () => boolean): Promise<void> {
 }
 
 /**
+ * What a new session counts as saved. That is the draft itself, unless it
+ * already has edits, as when the studio is tried again after a crash. Then it
+ * is the theme on disk, so the edits still show as unsaved.
+ */
+function savedCopy(draft: BroadcastTheme | null): BroadcastTheme | null {
+  const stored = bs().themes.find((t) => t.id === draft?.id)
+  if (!draft || !stored) return draft
+  return shallow({ ...draft, updatedAt: 0 }, { ...stored, updatedAt: 0 }) ? draft : stored
+}
+
+/**
  * Start a session and keep the readability line current while the studio is
  * open. It measures after the draft, the look on trial or the sample changes.
  */
 export function startStudio(mode: ThemeMode): () => void {
   let live = true
-  themeUi.reset(bs().draftTheme, mode)
+  const { draftTheme } = bs()
+  themeUi.reset(draftTheme, mode)
+  themeUi.set({ savedDraft: savedCopy(draftTheme) })
   if (mode === "song") void loadHymn(() => live)
   void hydrateBrandKit()
   scheduleMeasure(0)

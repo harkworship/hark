@@ -1839,6 +1839,35 @@ describe("Theme Studio", () => {
     })
   })
 
+  describe("tried again after a crash", () => {
+    /** The crash card takes the studio away, and Try again draws a new one. */
+    const again = () => {
+      act(() => root.unmount())
+      root = createRoot(host)
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <ThemeDesigner />
+          </TooltipProvider>,
+        ),
+      )
+    }
+
+    it("still counts the edits it finds as unsaved", () => {
+      act(() => bs().updateDraft({ name: "Easter" }))
+      again()
+      expect(d().name).toBe("Easter")
+      expect(isDirty()).toBe(true)
+      click(get("button", "Back"))
+      expect(themeUi.get().confirm).toBe("leave")
+    })
+
+    it("has nothing to save when nothing was edited", () => {
+      again()
+      expect(isDirty()).toBe(false)
+    })
+  })
+
   describe("leave dialog", () => {
     it("saves the draft under a trial on Save and leave", async () => {
       click(get("button", "Text"))
