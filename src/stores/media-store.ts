@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { mediaInUse } from "@/lib/media-in-use"
 import { firstBad, isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
@@ -27,7 +28,10 @@ export const useMediaStore = create<MediaState>((set) => ({
     }),
   removeItem: (id) => {
     const item = useMediaStore.getState().items.find((i) => i.id === id)
-    if (item) void invoke("delete_media", { path: item.path }).catch(() => {})
+    // A theme, deck or schedule row plays this same file, so it outlives the library's entry.
+    if (item && !mediaInUse(item)) {
+      void invoke("delete_media", { path: item.path }).catch(() => {})
+    }
     set((state) => ({ items: state.items.filter((i) => i.id !== id) }))
   },
   updateItem: (id, patch) =>
