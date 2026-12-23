@@ -34,10 +34,10 @@ export function DeckBar({
         size="sm"
         className={PILL}
         onClick={onImport}
-        title="Import a PowerPoint (.pptx) file"
+        title="Import PowerPoint (.pptx) or Hark (.harkpres) files"
       >
         <FolderOpenIcon />
-        Import PowerPoint
+        Import a deck
       </Button>
       <Pick name="Sort" value={look.sort} options={SORTS} onPick={look.setSort} />
       <Pick name="View" value={look.view} options={VIEWS} onPick={look.setView} />

@@ -138,7 +138,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **The Builder bar.** The first presentation view and the bar above the grid share a draft. Type a brief, paste a sermon or attach a notes file. Add photos if needed. Style shows a grid of 12 previews. Use the arrow keys to move between styles and Enter to choose one. Slides sets a target count. Both default to Auto. Build sends the request online. Cancelling or a failed job keeps the draft. Saving clears it only if the operator hasn’t edited it since starting the job.
 
-**Next to the bar.** Start blank and Import PowerPoint stay one press away, so the bar doesn't become the only way to make a deck.
+**Next to the bar.** Start blank and Import a deck stay one press away, so the bar doesn't become the only way to make a deck.
 
 **The building card.** While a job runs, a card for it sits first in the grid. It shows the title, the stage line and Cancel until saving begins. When the job is done the card becomes the new deck.
 

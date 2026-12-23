@@ -111,8 +111,8 @@ export function Composer({
         />
         <Tile
           icon={<FileTextIcon />}
-          title="Import PowerPoint"
-          detail="Drop .pptx files here or choose files. Nothing leaves this computer."
+          title="Import a deck"
+          detail="Drop PowerPoint or .harkpres files here, or choose them. Nothing leaves this computer."
           onClick={onImport}
           className="border-dashed border-field-edge"
         />

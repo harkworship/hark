@@ -314,7 +314,7 @@ describe("PresentationsTab with the Builder", () => {
     expect(host.querySelector('section[aria-label="Hark Builder"]')).toBeTruthy()
     const text = host.textContent!
     expect(text).toContain("Your presentations")
-    for (const label of ["Start blank", "Import PowerPoint", "Sort: Newest", "View: Medium"]) {
+    for (const label of ["Start blank", "Import a deck", "Sort: Newest", "View: Medium"]) {
       expect(text).toContain(label)
     }
     // The empty view's big composer is not here when there is a deck, only the bar's field.
