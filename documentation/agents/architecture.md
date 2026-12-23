@@ -12,7 +12,9 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `bible` reads `hark.db` (SQLite): translations, cross references, hymnals and songs, plus search.
 - `broadcast` sends frames to NDI.
 - `api` runs the OSC and HTTP servers and the phone page.
-- `notes` holds sermon notes.
+- `notes` (`hark-notes`) is the Hark Cloud client: sign-in, the saved session and sermon summaries.
+- `decks` (`hark-decks`) keeps presentations on disk, with their pictures and fonts, and reads and writes `.harkpres`.
+- `pptx` (`hark-pptx`) turns a PowerPoint file into Hark slides.
 - `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A release build bakes in the key from the `HARK_CLAUDE_KEY` environment variable. Without it the Builder says this copy was built without it.
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).
@@ -27,4 +29,5 @@ The output windows are separate entries (`output.html`, `stage.html`, through `s
 - `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model.
 - `src/components/` is the UI. `ui/` holds the shared controls, `shell/` the top bar, island and first launch, `panels/` the pieces, `broadcast/` the output rendering and Screens window, `studio/` and `presentation/` the editors, `settings/` the Settings pages.
 - `src/lib/` holds pure helpers and small hooks. Logic that can be a function of its inputs belongs here, with a test beside it. `src/lib/ai-deck/` runs Hark Builder jobs and `src/lib/kits/` holds the designer kits it builds from ([spec](../ai-decks-spec.md)).
+- A part that outgrew one file is a folder with one file per job, and the file it came from stays as the way in: `src/stores/schedule-store.ts` exports what the rest of Hark may use from `src/stores/schedule/`. Import from the way in, not from inside the folder. The files in a folder never import each other in a circle.
 - `src-tauri/` is the Rust app and crates. `data/` has the scripts that build `hark.db` and the models. `documentation/` has the docs.
