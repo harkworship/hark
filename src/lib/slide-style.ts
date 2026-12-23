@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import type { SlideBackground, SlideGradient } from "@/types/presentation"
+import type { SlideBackground, SlideElement, SlideGradient } from "@/types/presentation"
 import { mediaUrl } from "@/lib/media-ref"
 
 export function gradientCss(g: SlideGradient): string {
@@ -39,5 +39,19 @@ export function slideBackgroundStyle(bg: SlideBackground): CSSProperties {
       return { background: "#000" }
     default:
       return { background: "transparent" }
+  }
+}
+
+/** Where an element sits on the slide, with its turn and how see-through it is. */
+export function elementBoxStyle(el: SlideElement): CSSProperties {
+  return {
+    position: "absolute",
+    left: el.x,
+    top: el.y,
+    width: el.w,
+    height: el.h,
+    transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
+    opacity: el.opacity,
+    zIndex: el.zIndex,
   }
 }
