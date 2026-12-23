@@ -2,7 +2,7 @@ import { hydrateSettings } from "@/stores/settings-store"
 import { hydrateBibleStore, initBiblePersistence } from "@/stores/bible-store"
 import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
 import { hydrateSchedule, savedScheduleItems } from "@/stores/schedule-store"
-import { hydrateMedia } from "@/stores/media-store"
+import { deleteLeftovers, hydrateMedia } from "@/stores/media-store"
 import {
   cleanupRenderedDecks,
   hydratePresentations,
@@ -69,10 +69,11 @@ export async function loadSavedData(): Promise<string[]> {
   // A PowerPoint import waits for it, so it never removes a new deck's folder.
   const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
-  // Old deck pictures nothing names go off the main thread. Skipped when
-  // anything failed to load, so a picture a missing file names is never removed.
+  // Old deck pictures and removed media nothing names go off the main thread.
+  // Skipped when anything failed to load, so a file it may name is never removed.
   if (failed.length === 0) {
     invoke("media_sweep").catch((e: unknown) => console.error("[startup] picture sweep failed", e))
+    void deleteLeftovers()
   }
   initStageSync()
   return failed

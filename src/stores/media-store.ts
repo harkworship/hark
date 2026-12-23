@@ -9,6 +9,8 @@ import type { MediaItem } from "@/types"
 interface MediaState {
   /** The imported media library (persisted). */
   items: MediaItem[]
+  /** Files whose item was removed and that are still on the disk (persisted). */
+  leftovers: string[]
   addItems: (items: MediaItem[]) => void
   removeItem: (id: string) => void
   /** Persist a settings change (fit/loop/mute) back to the library entry. */
@@ -19,6 +21,7 @@ interface MediaState {
 
 export const useMediaStore = create<MediaState>((set) => ({
   items: [],
+  leftovers: [],
   addItems: (incoming) =>
     set((state) => {
       // Dedupe by stored path so re-importing the same file is a no-op.
@@ -28,11 +31,12 @@ export const useMediaStore = create<MediaState>((set) => ({
     }),
   removeItem: (id) => {
     const item = useMediaStore.getState().items.find((i) => i.id === id)
-    // A theme, deck or schedule row plays this same file, so it outlives the library's entry.
-    if (item && !mediaInUse(item)) {
-      void invoke("delete_media", { path: item.path }).catch(() => {})
-    }
-    set((state) => ({ items: state.items.filter((i) => i.id !== id) }))
+    if (!item) return
+    set((state) => ({
+      items: state.items.filter((i) => i.id !== id),
+      leftovers: [...state.leftovers, item.path],
+    }))
+    void deleteLeftovers()
   },
   updateItem: (id, patch) =>
     set((state) => ({
@@ -46,6 +50,28 @@ export const useMediaStore = create<MediaState>((set) => ({
     }))
   },
 }))
+
+/**
+ * Delete the files of removed items once nothing uses them. A theme, deck or
+ * schedule row plays the same file, so one that is named in a saved file or by
+ * anything open in Hark waits for the next removal or the next start.
+ */
+export async function deleteLeftovers(): Promise<void> {
+  const { leftovers } = useMediaStore.getState()
+  if (leftovers.length === 0) return
+  try {
+    for (const path of await invoke<string[]>("unused_media", { paths: leftovers })) {
+      const importedAgain = useMediaStore.getState().items.some((i) => i.path === path)
+      if (!importedAgain) {
+        if (mediaInUse({ path, src: convertFileSrc(path) })) continue
+        await invoke("delete_media", { path })
+      }
+      useMediaStore.setState((s) => ({ leftovers: s.leftovers.filter((p) => p !== path) }))
+    }
+  } catch (e) {
+    console.error("[media] a removed file is still on the disk", e)
+  }
+}
 
 // The media library persists through tauri-plugin-store. `src` is an
 // asset-protocol URL rebuilt from `path` on load and never stored.
@@ -98,19 +124,22 @@ export function hydrateMedia(): Promise<void> {
       }))
       useMediaStore.setState({ items })
     }
+    const leftovers = await store.get("leftovers")
+    if (Array.isArray(leftovers))
+      useMediaStore.setState({ leftovers: leftovers.filter((p) => typeof p === "string") })
     useMediaStore.subscribe((state, prev) => {
-      if (state.items === prev.items) return
+      if (state.items === prev.items && state.leftovers === prev.leftovers) return
       if (saveTimer) clearTimeout(saveTimer)
       saveTimer = setTimeout(() => {
         saveTimer = null
-        pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState().items))
+        pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState()))
       }, SAVE_DEBOUNCE_MS)
     })
   })()
   return hydrationPromise
 }
 
-function persistMedia(items: MediaItem[]): Promise<void> {
+function persistMedia({ items, leftovers }: MediaState): Promise<void> {
   return saveOrReport("media-library.json", "media library", async () => {
     const store = await getMediaStore()
     // Persist everything except the derived `src` (recomputed on load).
@@ -130,6 +159,7 @@ function persistMedia(items: MediaItem[]): Promise<void> {
       addedAt: m.addedAt,
     }))
     await store.set("items", persisted)
+    await store.set("leftovers", leftovers)
     await store.save()
   })
 }

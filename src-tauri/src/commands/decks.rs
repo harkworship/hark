@@ -6,7 +6,7 @@
 //! Deck storage commands. The work is in the `hark-decks` crate. Each command
 //! runs on a blocking thread, so a big deck never stalls the app.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hark_decks as decks;
@@ -184,8 +184,22 @@ pub async fn media_inline(app: AppHandle, refs: Vec<String>) -> Result<Vec<Optio
 #[tauri::command]
 pub async fn media_sweep(app: AppHandle) -> Result<usize, String> {
     let root = root(&app)?;
-    // The store plugin keeps schedules and themes in the roaming folder on Windows.
-    let extra: Vec<PathBuf> = app.path().app_data_dir().into_iter().filter(|d| *d != root).collect();
+    let extra = roaming(&app, &root);
     let shown = super::live_output::shown_text(&app);
     blocking(move || Ok(decks::sweep_media(&root, &extra, &shown, SWEEP_AGE).removed)).await
+}
+
+/// Which of these files, removed from the media library, nothing saved or on
+/// screen names, so they can be deleted.
+#[tauri::command]
+pub async fn unused_media(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+    let root = root(&app)?;
+    let extra = roaming(&app, &root);
+    let shown = super::live_output::shown_text(&app);
+    blocking(move || Ok(decks::unused_media(&root, &extra, &shown, paths))).await
+}
+
+/// The store plugin keeps schedules and themes in the roaming folder on Windows.
+fn roaming(app: &AppHandle, root: &Path) -> Vec<PathBuf> {
+    app.path().app_data_dir().into_iter().filter(|d| d != root).collect()
 }
