@@ -525,6 +525,29 @@ fn a_locked_or_old_powerpoint_file_says_how_to_save_it() {
 }
 
 #[test]
+fn a_slide_the_deck_lists_but_cannot_find_stays_as_a_blank_one() {
+    let slides = [(slide(TITLE, ""), vec![]), (slide(TITLE, ""), vec![]), (slide(TITLE, ""), vec![])];
+    let listing = |items: &[Rel]| {
+        let part = ("ppt/_rels/presentation.xml.rels", rels(items));
+        run(&deck_with(&slides, &[part], ""))
+    };
+    let deck = listing(&[
+        ("rId1", "slide", "slides/slide1.xml"),
+        ("rId3", "slide", "slides/slide3.xml"),
+    ])
+    .unwrap();
+    let shown: Vec<_> = deck["slides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["elements"].as_array().unwrap().len())
+        .collect();
+    assert_eq!(shown, [1, 0, 1]);
+    assert_eq!(codes(&deck, 1), ["slide-failed"]);
+    assert!(matches!(listing(&[]), Err(ConvertError::NoSlides)));
+}
+
+#[test]
 fn a_paragraph_smaller_than_its_box_carries_its_own_size() {
     let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
       <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></a:xfrm></p:spPr>

@@ -688,7 +688,9 @@ fn strict_ooxml_default_namespace_4x3_and_unsupported_media() {
         ("ppt/media/vector.emf", b"not-a-web-image"),
     ]);
     let deck = conv(&buf).unwrap();
-    assert_eq!(deck["slides"].as_array().unwrap().len(), 1);
+    // The slide the file can't find stays, blank.
+    assert_eq!(deck["slides"].as_array().unwrap().len(), 2);
+    assert!(els(&deck, 1).is_empty());
     let t = text_of(&deck, "Strict 4:3");
     // A 4:3 deck keeps its shape at 1440 by 1080, so screens can bar it like PowerPoint.
     assert_eq!(deck["size"], serde_json::json!({"w": 1440, "h": 1080}));

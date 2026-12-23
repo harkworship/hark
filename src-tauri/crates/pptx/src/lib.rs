@@ -213,29 +213,35 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
 
 /// A slide as the main part lists it.
 struct Listed {
+    /// Empty when the file doesn't say where the slide is. It still takes its place, as
+    /// a blank slide the report names.
     path: String,
     id: u32,
 }
 
 fn slide_list(main: &MainPart) -> Result<Vec<Listed>, ConvertError> {
-    let listed = |s: &XmlNode| {
-        Some(Listed {
-            path: main.rels.path(s.attr("r:id")?)?.to_string(),
-            id: s.attr_f("id").unwrap_or(0.0) as u32,
-        })
+    let listed = |s: &XmlNode| Listed {
+        path: s
+            .attr("r:id")
+            .and_then(|id| main.rels.path(id))
+            .unwrap_or_default()
+            .to_string(),
+        id: s.attr_f("id").unwrap_or(0.0) as u32,
     };
     let list: Vec<Listed> = main
         .xml
         .child("p:sldIdLst")
         .into_iter()
         .flat_map(|l| l.children_named("p:sldId"))
-        .filter_map(listed)
+        .map(listed)
         .collect();
-    match list.len() {
-        0 => Err(ConvertError::NoSlides),
-        n if n > MAX_SLIDES => Err(ConvertError::TooLarge),
-        _ => Ok(list),
+    if list.iter().all(|s| s.path.is_empty()) {
+        return Err(ConvertError::NoSlides);
     }
+    if list.len() > MAX_SLIDES {
+        return Err(ConvertError::TooLarge);
+    }
+    Ok(list)
 }
 
 /// What every slide shares.
