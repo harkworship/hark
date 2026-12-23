@@ -32,7 +32,7 @@ const ROLE_HEADER: &str = "x-hark-role";
 /// Pair and control bodies are a few dozen bytes.
 const BODY_LIMIT: usize = 16 * 1024;
 /// How often an idle event stream sends a comment, so proxies keep it open.
-const PING_EVERY: Duration = Duration::from_secs(15);
+pub(crate) const PING_EVERY: Duration = Duration::from_secs(15);
 
 /// Configuration for the HTTP API server.
 #[derive(Debug, Clone)]
@@ -114,17 +114,7 @@ where
 
     let hub = Hub::new(config.key, sink, status, notify, config.search);
 
-    let app = Router::new()
-        .route("/", get(remote_page_handler))
-        .route("/api/v1/health", get(health_handler))
-        .route("/api/v1/pair", post(pair_handler))
-        .route("/api/v1/status", get(status_handler))
-        .route("/api/v1/events", get(events_handler))
-        .route("/api/v1/picture", get(picture_handler))
-        .route("/api/v1/control", post(control_handler))
-        .route("/api/v1/search", get(search_handler))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .with_state(hub.clone());
+    let app = router(hub.clone());
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await.map_err(|e| {
         CommandError::Server(format!("Failed to bind HTTP on {bind_addr}: {e}"))
@@ -155,6 +145,20 @@ where
     });
 
     Ok(HttpStartResult { handle: HttpHandle { hub }, bound_port })
+}
+
+pub(crate) fn router(hub: Arc<Hub>) -> Router {
+    Router::new()
+        .route("/", get(remote_page_handler))
+        .route("/api/v1/health", get(health_handler))
+        .route("/api/v1/pair", post(pair_handler))
+        .route("/api/v1/status", get(status_handler))
+        .route("/api/v1/events", get(events_handler))
+        .route("/api/v1/picture", get(picture_handler))
+        .route("/api/v1/control", post(control_handler))
+        .route("/api/v1/search", get(search_handler))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(hub)
 }
 
 // --- Route handlers ---

@@ -6,6 +6,9 @@
 //!
 //! A phone that walks out of the Wi-Fi says nothing, and its connections would stay open
 //! for good. So one that carries nothing for a while is closed, and gives its place back.
+//! The one it follows Hark on is never quiet, since Hark sends a ping down it. That one
+//! ends when the computer gives up on pings nobody answers, which can take a quarter of an
+//! hour. A phone holds one of those at a time.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -99,8 +102,8 @@ impl Listener for Door {
 }
 
 /// A connection that holds its place for as long as it's open, and ends once it's idle.
-pub struct Connection {
-    stream: TcpStream,
+pub struct Connection<S = TcpStream> {
+    stream: S,
     _place: Place,
     /// When it last carried anything.
     used: Instant,
@@ -109,8 +112,8 @@ pub struct Connection {
     alarm: Pin<Box<Sleep>>,
 }
 
-impl Connection {
-    fn new(stream: TcpStream, place: Place) -> Self {
+impl<S> Connection<S> {
+    fn new(stream: S, place: Place) -> Self {
         Self { stream, _place: place, used: Instant::now(), alarm: Box::pin(tokio::time::sleep(IDLE)) }
     }
 
@@ -133,7 +136,7 @@ impl Connection {
     }
 }
 
-impl AsyncRead for Connection {
+impl<S: AsyncRead + Unpin> AsyncRead for Connection<S> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let read = Pin::new(&mut self.stream).poll_read(cx, buf);
         if read.is_pending() {
@@ -145,7 +148,7 @@ impl AsyncRead for Connection {
     }
 }
 
-impl AsyncWrite for Connection {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Connection<S> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let written = Pin::new(&mut self.stream).poll_write(cx, buf);
         self.note_use(written)
@@ -174,27 +177,4 @@ impl AsyncWrite for Connection {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_device_cannot_take_every_place() {
-        let open = Arc::new(Open::default());
-        let phone = |last: u8| IpAddr::from([192, 168, 1, last]);
-        let mut held: Vec<Place> = (0..PER_DEVICE).map(|_| open.let_in(phone(1)).unwrap()).collect();
-        assert!(open.let_in(phone(1)).is_none());
-        assert!(open.let_in(phone(2)).is_some(), "another phone still gets in");
-        held.pop();
-        assert!(open.let_in(phone(1)).is_some(), "a closed connection gives its place back");
-    }
-
-    #[test]
-    fn many_devices_cannot_take_more_than_the_server_holds() {
-        let open = Arc::new(Open::default());
-        let phone = |last: usize| IpAddr::from([192, 168, 1, u8::try_from(last).unwrap()]);
-        let held: Vec<Place> = (0..IN_ALL).map(|last| open.let_in(phone(last)).unwrap()).collect();
-        assert!(open.let_in(phone(IN_ALL)).is_none());
-        drop(held);
-        assert!(open.0.lock().unwrap().is_empty());
-    }
-}
+mod tests;

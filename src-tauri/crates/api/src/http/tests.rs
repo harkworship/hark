@@ -94,39 +94,6 @@ async fn one_device_cannot_hold_every_connection() {
     assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
 }
 
-#[tokio::test(start_paused = true)]
-async fn phones_that_left_without_a_word_give_their_places_back() {
-    let server = start(Arc::new(MockSink::new()), new_shared_status()).await;
-    let mut gone = Vec::new();
-    for _ in 0..crate::door::PER_DEVICE {
-        gone.push(TcpStream::connect(("127.0.0.1", server.bound_port)).await.unwrap());
-    }
-    // One had asked for something first, and kept its connection for the next.
-    gone[0].write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
-    read_until(&mut gone[0], &mut String::new(), "200 OK").await;
-    for connection in &mut gone {
-        let ended = tokio::time::timeout(crate::door::IDLE * 2, connection.read_to_end(&mut Vec::new())).await;
-        assert!(ended.is_ok(), "a connection nothing uses stays open");
-    }
-    let answer = raw_http_request(server.bound_port, "GET", "/api/v1/health", None).await;
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_event_stream_nothing_happens_on_stays_open() {
-    let server = start(Arc::new(MockSink::new()), new_shared_status()).await;
-    let mut events = connect(server.bound_port, "GET", "/api/v1/events", None, &[("X-Hark-Key", KEY)]).await;
-    let quiet = tokio::time::Instant::now() + crate::door::IDLE * 3;
-    let mut seen = String::new();
-    let mut buf = [0u8; 4096];
-    while tokio::time::Instant::now() < quiet {
-        let n = tokio::time::timeout(PING_EVERY * 2, events.read(&mut buf)).await.expect("a ping").unwrap();
-        assert!(n > 0, "the stream was closed after {seen:?}");
-        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
-    }
-    assert!(seen.matches(": ping").count() > 8, "{seen}");
-}
-
 /// Send a raw HTTP request with the right key and return the response as a string.
 async fn raw_http_request(port: u16, method: &str, path: &str, body: Option<&str>) -> String {
     request(port, method, path, body, &[("X-Hark-Key", KEY)]).await
