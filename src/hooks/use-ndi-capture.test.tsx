@@ -128,7 +128,7 @@ it("still checks when it can't listen, and tells the main window", async () => {
   await act(async () => root.render(<Screen />))
   await act(async () => asks[0].answer(ON))
   expect(capture.start).toHaveBeenCalledTimes(1)
-  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi" }]])
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi-deaf" }]])
 })
 
 it("starts nothing once the window has closed", async () => {

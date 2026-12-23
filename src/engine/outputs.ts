@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
-import { useNdiFeeds } from "@/stores/ndi-store"
+import { useNdiFeeds, type NdiFeed } from "@/stores/ndi-store"
 import {
   roomShowsRetained,
   secondaryDisplay,
@@ -366,26 +366,35 @@ export const outputs = {
   toggle,
 }
 
+/** Screen windows that can't hear their NDI feed being turned on, until Hark opens again. */
+const deaf = new Set<Screen>()
+
+const feedOf = (screen: Screen) => (screen === "live" ? "audience" : "stage")
+
+/** A feed that is running or starting. With none, no picture is missing. */
+const inUse = (feed: NdiFeed) => feed.on || feed.busy || feed.unknown
+
+function sayNdi(screen: Screen) {
+  notify.error(`${screen === "live" ? "" : "Stage "}NDI may not be getting the picture`, {
+    id: `ndi-picture-${screen}`,
+    detail: deaf.has(screen)
+      ? "Close Hark and open it again."
+      : "Turn NDI off and on again under Screens.",
+  })
+}
+
 /** Say what a screen window reported about itself, since the room must not see it. */
 function sayTrouble({ screen, what }: ScreenTrouble) {
-  const live = screen === "live"
   if (what === "content") {
+    const live = screen === "live"
     notify.error(live ? "The room screen may be behind" : "The stage screen may be behind", {
       id: `behind-${screen}`,
       detail: `Check what ${live ? "the room sees" : "it shows"}. If it's wrong, press Show again, or close Hark and open it again.`,
     })
     return
   }
-  // With no feed running or starting, nothing is missing.
-  const feed = useNdiFeeds.getState()[live ? "audience" : "stage"]
-  if (!feed.on && !feed.busy && !feed.unknown) return
-  notify.error(
-    live ? "NDI may not be getting the picture" : "Stage NDI may not be getting the picture",
-    {
-      id: `ndi-picture-${screen}`,
-      detail: "Turn NDI off and on again under Screens.",
-    },
-  )
+  if (what === "ndi-deaf") deaf.add(screen)
+  if (inUse(useNdiFeeds.getState()[feedOf(screen)])) sayNdi(screen)
 }
 
 export function startOutputEvents(): () => void {
@@ -395,6 +404,12 @@ export function startOutputEvents(): () => void {
     setOpen(screen, false)
   })
   const offTrouble = on<ScreenTrouble>(SCREEN_TROUBLE, sayTrouble)
+  const offFeeds = useNdiFeeds.subscribe((now, before) => {
+    for (const screen of deaf) {
+      const feed = feedOf(screen)
+      if (inUse(now[feed]) && !inUse(before[feed])) sayNdi(screen)
+    }
+  })
   refresh()
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.
@@ -411,6 +426,7 @@ export function startOutputEvents(): () => void {
   return () => {
     off()
     offTrouble()
+    offFeeds()
     unfollow()
   }
 }
