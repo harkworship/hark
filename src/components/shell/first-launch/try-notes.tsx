@@ -1,6 +1,6 @@
 /** What the last setup step shows: the verse it found, or why nothing is there yet. */
 import { Button } from "@/components/ui/button"
-import { setup, useSetup } from "@/lib/first-launch"
+import { setup, useSetup } from "@/engine/first-launch"
 import { useSpeechModel, megabytes } from "@/lib/speech-model"
 import { useBibleStore } from "@/stores/bible-store"
 import {

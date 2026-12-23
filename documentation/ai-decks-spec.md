@@ -112,7 +112,7 @@ Word, plain text and Markdown allow up to 100,000 characters. A Word file can be
 - Notes: a .docx's paragraphs and line breaks come out in order, a zip with no `document.xml`, a file over each cap, an empty document, a non-zip named .docx, an unknown extension, and the PDF block's shape.
 - An ignored test, `live_design`, that makes one real call when `HARK_CLAUDE_KEY` is in the environment.
 
-## TS: `src/lib/ai-deck/`
+## TS: `src/engine/ai-deck/`
 
 | File           | Does                                                                                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -152,7 +152,7 @@ The designs were approved in Figma (file 5hM5XkdqSH3rQ6102zkF7C, Studio rows fro
 
 **Hark Cloud.** Offline reads "Check the internet connection and try again." Trouble with the service reads "Hark Cloud isn't answering right now. Try again in a minute." The limit reads "Hark Cloud has reached its limit for now. Try again in about N minutes." The bar stays, so the operator can try again when it clears.
 
-Offline shows in the bar before Build, through `src/lib/ai-deck/cloud.ts`, in place of the field. The limit only shows once a job hits it. The Hark Cloud panel (Figma 1027:51146) waits for Hark Cloud accounts and is not built here.
+Offline shows in the bar before Build, through `src/engine/ai-deck/cloud.ts`, in place of the field. The limit only shows once a job hits it. The Hark Cloud panel (Figma 1027:51146) waits for Hark Cloud accounts and is not built here.
 
 One job runs at a time. A second start is refused with "Hark Builder is already working on a deck", and the running job carries on.
 

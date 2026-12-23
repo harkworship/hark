@@ -36,7 +36,7 @@ let started = false
 function start() {
   if (started) return
   started = true
-  Promise.all([import("react-dom/client"), import("@/lib/boot")])
+  Promise.all([import("react-dom/client"), import("@/app/boot")])
     .then(([{ createRoot }, { boot }]) => boot(createRoot(document.getElementById("root")!)))
     .catch((e: unknown) => {
       // Only a damaged install gets here. Say so instead of loading forever.

@@ -9,7 +9,7 @@ import {
   ExternalLinkIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useSetup, speechCanContinue, setup } from "@/lib/first-launch"
+import { useSetup, speechCanContinue, setup } from "@/engine/first-launch"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useServiceKeys } from "@/lib/service-keys"
 import { RadioGroup } from "@/components/ui/radio-group"

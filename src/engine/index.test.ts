@@ -21,7 +21,7 @@ vi.mock("./tauri", () => ({
   reportListenFailures: (_: unknown, run: () => unknown) => run(),
   all: (fns: (() => void)[]) => () => fns.forEach((f) => f()),
 }))
-vi.mock("@/hooks/use-presentations", () => ({ refreshRenderedDeck: () => {} }))
+vi.mock("./deck-render", () => ({ refreshRenderedDeck: () => {} }))
 vi.mock("./heard-shown", () => ({ startHeardShown: () => () => {} }))
 vi.mock("./unhandled", () => ({ startUnhandledWatch: () => () => {} }))
 vi.mock("./notify", () => ({ notify: {} }))

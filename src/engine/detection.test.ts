@@ -10,7 +10,7 @@ import type {
   Verse,
 } from "@/types"
 import type { Slide } from "@/types/presentation"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"

@@ -56,10 +56,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }))
 
 import { open } from "@tauri-apps/plugin-dialog"
-import { refreshRenderedDeck, renderedSlides, usePresentations } from "./use-presentations"
+import { cleanupRenderedDecks } from "@/engine/deck-folders"
+import { refreshRenderedDeck, renderedSlides } from "@/engine/deck-render"
+import { usePresentations } from "./use-presentations"
 import {
   usePresentationStore,
-  cleanupRenderedDecks,
   defaultMaster,
   hydratePresentations,
   saveLibraryNow,

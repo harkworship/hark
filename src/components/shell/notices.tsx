@@ -1,7 +1,7 @@
 import { AlertCircleIcon, CheckIcon, InfoIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Loader } from "@/components/ui/loader"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { island, useIsland, type Notice } from "@/engine/island"
 import { cn } from "@/lib/utils"
 

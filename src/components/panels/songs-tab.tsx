@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
-import { openSong, presentSlide, songActions } from "@/hooks/use-songs"
+import { openSong, presentSlide, songActions } from "@/search/songs"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import {
@@ -31,7 +31,7 @@ import { slidesForItem } from "@/lib/schedule-slides"
 import { useSlideFit } from "@/hooks/use-slide-fit"
 import { ManageHymnalsDialog } from "@/components/panels/manage-hymnals-dialog"
 import { songSlides } from "@/stores/schedule-store"
-import { keepFocus, pickFocus } from "@/engine/keymap"
+import { keepFocus, pickFocus } from "@/engine/key-focus"
 
 /** Select value for "All hymnals". Radix Select doesn't allow an empty string. */
 const ALL_HYMNALS = "__all"

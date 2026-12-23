@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react"
-import { tourOffer, useSetup } from "@/lib/first-launch"
-import { useSetupCovers } from "@/lib/setup-covers"
+import { tourOffer, useSetup } from "@/engine/first-launch"
+import { useSetupCovers } from "@/engine/setup-covers"
 import { useSettingsStore } from "@/stores/settings-store"
 
 const Setup = lazy(() =>

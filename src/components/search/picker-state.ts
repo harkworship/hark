@@ -6,7 +6,7 @@ import {
   pickerStep,
   versesBetween,
   type PickerStep,
-} from "@/search/reference"
+} from "@/lib/bible-reference"
 import { useSearch } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import type { Book, Verse } from "@/types"

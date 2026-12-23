@@ -3,8 +3,8 @@ import { PauseIcon, PlayIcon, RotateCcwIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { elapsed as clockText } from "@/engine/island"
-import { focusHoldsKeys, keepFocus } from "@/engine/keymap"
+import { clockText } from "@/lib/clock-text"
+import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import {
   focusTimer,

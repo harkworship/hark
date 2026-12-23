@@ -16,7 +16,7 @@ import {
   songIn,
 } from "@/search/actions"
 import { booksOf, chapterFailed, chapterOf, retryChapter, useBooksFailed } from "@/search/data"
-import { referenceText, versesBetween } from "@/search/reference"
+import { referenceText, versesBetween } from "@/lib/bible-reference"
 import { answerKey, buildRows, type Row } from "@/search/rows"
 import { search, useSearch } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"

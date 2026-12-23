@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { elapsed as clockText } from "@/engine/island"
+import { clockText } from "@/lib/clock-text"
 import { notify } from "@/engine/notify"
 import {
   elapsedMs,
@@ -11,7 +11,7 @@ import {
   start,
   STOPPED,
 } from "@/lib/sermon-timer"
-import { keepFocus } from "./keymap"
+import { keepFocus } from "./key-focus"
 
 /**
  * The sermon timer. A plain module store, so the sermon loop can start it

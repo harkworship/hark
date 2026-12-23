@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { speechCanContinue } from "./first-launch"
+import { speechCanContinue } from "@/engine/first-launch"
 import {
   HEARD,
   SCHEDULE,

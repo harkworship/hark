@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@/lib/context-search", () => ({ searchContextWithFuse: fuzzy }))
 
 import { answer, BOOKS, GRACE_HIT, verse } from "./fixtures"
-import { pickerStep } from "./reference"
+import { pickerStep } from "@/lib/bible-reference"
 import { answerKey } from "./rows"
 import { MEANING_FLOOR, search, TYPE_MS } from "./store"
 

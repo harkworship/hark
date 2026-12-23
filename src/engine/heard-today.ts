@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
 import { screenTicket } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"

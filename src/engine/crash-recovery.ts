@@ -4,7 +4,7 @@
  */
 import { keepSermonForReload } from "@/engine/sermon"
 import { openStore } from "@/lib/saved-store"
-import { saveLatest } from "@/lib/save-on-close"
+import { saveLatest } from "@/lib/save-latest"
 import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 
 const KEY = "hark-crashes"

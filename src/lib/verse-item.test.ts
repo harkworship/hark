@@ -4,7 +4,7 @@ import type { Verse } from "@/types"
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }))
 vi.mock("@tauri-apps/plugin-store", () => ({ load: vi.fn() }))
 
-import { toVerseRenderData } from "./use-broadcast"
+import { toVerseRenderData } from "./verse-item"
 
 const sampleVerse: Verse = {
   id: 1,

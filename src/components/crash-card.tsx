@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { island, type LostScreen } from "@/engine/island"
 import { crashDetails } from "@/lib/crash"
-import { emptyScheduleKeepingCopy, noteCrash, saveBeforeReload } from "@/lib/crash-recovery"
+import { emptyScheduleKeepingCopy, noteCrash, saveBeforeReload } from "@/engine/crash-recovery"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { useTranscriptStore } from "@/stores/transcript-store"

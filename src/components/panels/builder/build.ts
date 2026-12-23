@@ -1,8 +1,8 @@
 import { create } from "zustand"
 import { notify } from "@/engine/notify"
-import { builderBlock } from "@/lib/ai-deck/cloud"
-import { canBuild, draft, specFrom, useDraft } from "@/lib/ai-deck/draft"
-import { startJob, useJobStore } from "@/lib/ai-deck/run"
+import { builderBlock } from "@/engine/ai-deck/cloud"
+import { canBuild, draft, specFrom, useDraft } from "@/engine/ai-deck/draft"
+import { startJob, useJobStore } from "@/engine/ai-deck/run"
 import { libraryPictures } from "@/lib/media-move"
 
 /** True from Build until the job starts, while the photos are copied. */

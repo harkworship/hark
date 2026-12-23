@@ -17,14 +17,14 @@ vi.mock("@/lib/media-move", () => ({
     Promise.resolve(paths.map((p) => (p.includes("bad") ? null : `deck-media/${p}`))),
   ),
 }))
-vi.mock("@/lib/ai-deck/run", async (orig) => ({
-  ...(await orig<typeof import("@/lib/ai-deck/run")>()),
+vi.mock("@/engine/ai-deck/run", async (orig) => ({
+  ...(await orig<typeof import("@/engine/ai-deck/run")>()),
   startJob: vi.fn(() => Promise.resolve()),
 }))
 
 import { open } from "@tauri-apps/plugin-dialog"
-import { draft, useDraft } from "@/lib/ai-deck/draft"
-import { resetJobs, startJob, useJobStore } from "@/lib/ai-deck/run"
+import { draft, useDraft } from "@/engine/ai-deck/draft"
+import { resetJobs, startJob, useJobStore } from "@/engine/ai-deck/run"
 import { libraryPictures } from "@/lib/media-move"
 import { useMediaStore } from "@/stores/media-store"
 import { BuilderBar } from "./builder-bar"

@@ -9,7 +9,7 @@
  */
 import type { Book, Verse } from "@/types/bible"
 import { formatPassageReference } from "@/lib/reference-parser"
-import { readReference } from "@/search/reference"
+import { readReference } from "@/lib/bible-reference"
 import { cutOnce } from "@/lib/kits/fit"
 import { markedString, parseMarked } from "@/lib/kits/meter"
 import type { VerseFill } from "./build-kit"

@@ -7,8 +7,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { BuilderGlyph, CloudGlyph } from "@/components/ui/marks"
-import { useBuilderBlock } from "@/lib/ai-deck/cloud"
-import { canBuild, draft, useDraft } from "@/lib/ai-deck/draft"
+import { useBuilderBlock } from "@/engine/ai-deck/cloud"
+import { canBuild, draft, useDraft } from "@/engine/ai-deck/draft"
 import { cn } from "@/lib/utils"
 import { AttachChips } from "./attach"
 import { useAttach } from "./use-attach"

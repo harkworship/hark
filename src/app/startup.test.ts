@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ALL_BUILTIN_THEMES, BUILTIN_PRESENTATION_THEMES } from "./builtin-presentation-themes"
-import { BUILTIN_THEMES } from "./builtin-themes"
+import { ALL_BUILTIN_THEMES, BUILTIN_PRESENTATION_THEMES } from "@/lib/builtin-presentation-themes"
+import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 
 const { mockLoad, mockInvoke, broken } = vi.hoisted(() => ({
   mockLoad: vi.fn(),
@@ -422,7 +422,7 @@ describe("loadSavedData", () => {
       expect(usePresentationStore.getState().items.map((p) => p.id)).toContain("d1")
       expect(usePresentationStore.getState().themes.map((t) => t.id)).toContain("p1")
       expect(useBroadcastStore.getState().themes.map((t) => t.id)).toContain("t1")
-      const { collectThemeImageUrls } = await import("./theme-images")
+      const { collectThemeImageUrls } = await import("@/lib/theme-images")
       expect(
         useBroadcastStore.getState().themes.flatMap((t) => collectThemeImageUrls(t)),
       ).toContain(imageOverlay.src)
@@ -441,7 +441,7 @@ describe("loadSavedData", () => {
       const { failed } = await start()
       expect(failed).toEqual(["scripture and song themes"])
       const { useBroadcastStore } = await import("@/stores/broadcast-store")
-      const { collectThemeImageUrls } = await import("./theme-images")
+      const { collectThemeImageUrls } = await import("@/lib/theme-images")
       const themes = useBroadcastStore.getState().themes
       expect(themes.map((t) => t.id)).not.toContain("t1")
       expect(() => themes.flatMap((t) => collectThemeImageUrls(t))).not.toThrow()

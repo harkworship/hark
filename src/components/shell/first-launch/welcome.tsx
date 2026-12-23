@@ -1,7 +1,7 @@
 /** The first card: what Hark does, in three lines. */
-import { useTourBlocked } from "@/lib/tour"
+import { useTourBlocked } from "@/engine/tour"
 import { Button } from "@/components/ui/button"
-import { setup } from "@/lib/first-launch"
+import { setup } from "@/engine/first-launch"
 import { PlayIcon } from "lucide-react"
 import { default as soundUrl } from "@/assets/brand/object-sound.svg"
 import { default as foundUrl } from "@/assets/brand/object-found.svg"

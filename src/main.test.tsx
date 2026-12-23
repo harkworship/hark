@@ -12,7 +12,7 @@ vi.mock("@/engine/file-drop", () => ({
     return () => {}
   },
 }))
-vi.mock("@/lib/boot", () => ({
+vi.mock("@/app/boot", () => ({
   boot: () => {
     order.push("boot")
     return Promise.resolve()

@@ -1,10 +1,10 @@
 /** Starts a sermon with listening and ends it with the last word. */
+import { clockText } from "@/lib/clock-text"
 import { useSermonSummaryStore, sermonPart } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { notify } from "../notify"
 import { sermonTimer } from "../sermon-timer"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
-import { elapsed } from "../island"
 import { sermonSegments, wordCount, sermonState, minutesOf, summariesOn, type Ended } from "./state"
 import {
   FAILED_ID,
@@ -156,7 +156,7 @@ export function beginSermon() {
     notify.info("Sermon picked up again", {
       detail: summariesOn()
         ? "The summary picks up where it stopped."
-        : `The timer carries on from ${elapsed(sermonTimer.elapsed())}.`,
+        : `The timer carries on from ${clockText(sermonTimer.elapsed())}.`,
     })
     return
   }

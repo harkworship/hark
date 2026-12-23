@@ -10,7 +10,7 @@ import {
   type Placement,
   type TourKeys,
   type TourStep,
-} from "@/lib/tour"
+} from "@/engine/tour"
 import { cn } from "@/lib/utils"
 
 /**

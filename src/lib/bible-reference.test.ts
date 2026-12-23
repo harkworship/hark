@@ -11,7 +11,7 @@ import {
   referenceText,
   verseTextQuery,
   versesBetween,
-} from "./reference"
+} from "./bible-reference"
 
 const book = (book_number: number, name: string, abbreviation: string, chapters: number): Book => ({
   id: book_number,

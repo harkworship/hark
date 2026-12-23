@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { songActions } from "@/hooks/use-songs"
+import { songActions } from "@/search/songs"
 
 /** A library the Library window can show. */
 export type LibraryTab = "songs" | "media" | "slides"

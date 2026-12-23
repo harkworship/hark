@@ -12,7 +12,7 @@ vi.mock("@/engine/notify", () => ({
   notify: { error: mockError, warn: mockWarn, clear: mockClear },
 }))
 
-import { openSong, songActions } from "./use-songs"
+import { openSong, songActions } from "./songs"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { HymnalInfo, Song, SongSummary } from "@/types"

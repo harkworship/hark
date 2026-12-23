@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button"
 import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
 import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
-import { useDetection, detectionActions } from "@/hooks/use-detection"
 import {
   useBroadcastStore,
   useBibleStore,
@@ -202,7 +201,7 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       how={howHeard(detection.source, detection.confidence)}
       onShow={() => void showHeardVerse(detection)}
       onSchedule={() => void addHeardVerse(detection)}
-      onRemove={() => detectionActions.removeDetection(detection.verse_ref)}
+      onRemove={() => useDetectionStore.getState().removeDetection(detection.verse_ref)}
     />
   )
 }
@@ -249,7 +248,7 @@ function SongDetectionRow({
 
 /** Verses and songs together, newest heard first. */
 function useEntries(): HeardEntry[] {
-  const { detections } = useDetection()
+  const detections = useDetectionStore((s) => s.detections)
   const verseAt = useDetectionStore((s) => s.heardAt)
   const songs = useSongDetectionStore((s) => s.songDetections)
   const songAt = useSongDetectionStore((s) => s.heardAt)
@@ -336,7 +335,7 @@ export function DetectionsPanel() {
           <DropdownMenuItem
             disabled={entries.length === 0}
             onSelect={() => {
-              detectionActions.clearDetections()
+              useDetectionStore.getState().clearDetections()
               useSongDetectionStore.getState().clearSongDetections()
             }}
           >

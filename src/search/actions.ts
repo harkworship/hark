@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { island } from "@/engine/island"
-import { readSibling, sayOneLanguage } from "@/hooks/use-songs"
+import { readSibling, sayOneLanguage } from "@/search/songs"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, songSlides, useScheduleStore } from "@/stores/schedule-store"

@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { invoke } from "@tauri-apps/api/core"
 import { PreviewPanel } from "@/components/panels/preview-panel"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions } from "@/search/bible"
 import { desks } from "@/desks/store"
 import { library } from "@/search/library"
 import { search } from "@/search/store"
@@ -23,7 +23,8 @@ import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { sanitizeOverrides } from "@/lib/hotkeys"
 import { island, SETTLE_MS } from "./island"
-import { keepFocus, startKeymap } from "./keymap"
+import { keepFocus } from "./key-focus"
+import { startKeymap } from "./keymap"
 
 const toggleBlank = useBroadcastStore.getState().toggleBlack
 
