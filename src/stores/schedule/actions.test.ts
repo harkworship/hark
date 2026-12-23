@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { MediaItem, PresentationScheduleItem, Slide, Song, Verse } from "@/types"
+import type {
+  MediaItem,
+  PresentationScheduleItem,
+  Slide,
+  Song,
+  SongScheduleItem,
+  Verse,
+} from "@/types"
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
@@ -97,6 +104,31 @@ describe("Page Down and Page Up in the schedule", () => {
     scheduleActions.nextItem()
     expect(words("preview")).toBe("hymn 2 verse 1")
     expect(words("program")).toBeUndefined()
+  })
+})
+
+describe("Show with three hymns in the schedule", () => {
+  it("picks the next row along with Preview, so Page Down goes on from there", () => {
+    for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
+    const picked = () => schedule().items.findIndex((i) => i.id === schedule().activeItemId)
+    scheduleActions.selectItem(schedule().items[0].id)
+    scheduleActions.commitLive()
+    expect([words("program"), words("preview")]).toEqual(["hymn 1 verse 1", "hymn 2 verse 1"])
+    expect(picked()).toBe(1)
+    scheduleActions.nextItem()
+    expect(words("preview")).toBe("hymn 3 verse 1")
+  })
+})
+
+describe("a row dragged in the schedule", () => {
+  it.each([
+    ["down", 0, 2, [2, 3, 1]],
+    ["one down", 0, 1, [2, 1, 3]],
+    ["up", 2, 0, [3, 1, 2]],
+  ])("lands on the row it was dropped on, %s", (_, from, to, order) => {
+    for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
+    schedule().reorderItems(from, to)
+    expect(schedule().items.map((i) => (i as SongScheduleItem).songId)).toEqual(order)
   })
 })
 
