@@ -6,7 +6,7 @@
 //! This is separate from the OOXML parser in `presentations.rs` on purpose.
 //! PowerPoint renders the images, so fonts, autofit, master graphics and
 //! effects match the original. When PowerPoint isn't installed, or the build
-//! isn't for Windows, every command returns the sentinel error
+//! isn't for Windows, an import returns the sentinel error
 //! `POWERPOINT_UNAVAILABLE` and the frontend falls back to the parser import.
 //!
 //! Each imported deck has a folder `<app_local_data>/pptx/<id>/`. It holds the
@@ -35,6 +35,11 @@ const RENDER_WIDTH: u32 = 1920;
 
 /// Sentinel returned when PowerPoint can't be used, so the frontend can fall back.
 const UNAVAILABLE: &str = "POWERPOINT_UNAVAILABLE";
+
+const NO_POWERPOINT: &str =
+    "Hark couldn't reach PowerPoint. Check that PowerPoint is installed and opens this kind of file, then try again.";
+
+const NO_SOURCE: &str = "The PowerPoint file Hark kept for this deck is gone. Import it again.";
 
 /// A rendered deck with its folder id, the kept source and the slide frames.
 /// The frontend sets the library title from the file name.
@@ -176,7 +181,8 @@ where
 {
     let source = deck_dir.join("source.pptx");
     if !source.exists() {
-        return Err(format!("source.pptx missing in {}", deck_dir.display()));
+        log::warn!("[PPTX] no source.pptx in {}", deck_dir.display());
+        return Err(NO_SOURCE.to_string());
     }
     for path in stale_renders(deck_dir, keep) {
         let _ = if path.is_dir() {
@@ -323,9 +329,12 @@ where
     let deck_dir = deck_dir(root, id)?;
     with_deck_lock(id, || {
         if !deck_dir.exists() {
-            return Err(format!("deck {id} not found"));
+            log::warn!("[PPTX] no folder for deck {id}");
+            return Err(NO_SOURCE.to_string());
         }
+        // Only an import has something to fall back to.
         render_dir(id, &deck_dir, keep, export)
+            .map_err(|e| if e == UNAVAILABLE { NO_POWERPOINT.to_string() } else { e })
     })
 }
 
@@ -347,14 +356,18 @@ pub async fn rerender_pptx(
 /// Open a deck's kept `source.pptx` in PowerPoint for editing, then watch the
 /// file so the deck refreshes as soon as PowerPoint saves.
 #[tauri::command]
-pub fn open_in_powerpoint(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn open_in_powerpoint(app: AppHandle, id: String) -> Result<(), String> {
     let source = deck_dir(&pptx_root(&app)?, &id)?.join("source.pptx");
-    if !source.exists() {
-        return Err(format!("deck {id} source not found"));
-    }
-    open_document(&source)?;
-    spawn_watcher(app, id, source);
-    Ok(())
+    blocking(move || {
+        if !source.exists() {
+            log::warn!("[PPTX] no source.pptx for deck {id}");
+            return Err(NO_SOURCE.to_string());
+        }
+        open_document(&source)?;
+        spawn_watcher(app, id, source);
+        Ok(())
+    })
+    .await
 }
 
 /// Ids being watched, so one deck never gets two watcher threads.
@@ -838,7 +851,9 @@ fn read_export(
         return (owner, Err(UNAVAILABLE.to_string()));
     }
     let Some(line) = stdout.lines().find(|l| l.trim_start().starts_with("OK ")) else {
-        return (owner, Err(format!("PowerPoint export failed: {}", stderr.trim())));
+        log::error!("[PPTX] PowerPoint export failed: {}", stderr.trim());
+        let why = "PowerPoint couldn't export this deck. Check that it opens in PowerPoint, close it there, then try again.";
+        return (owner, Err(why.to_string()));
     };
     let mut parts = line.split_whitespace().skip(1);
     let count = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -951,20 +966,65 @@ fn output_within(
     on_timeout: impl FnOnce() -> String,
 ) -> Result<std::process::Output, String> {
     use std::process::Stdio;
-    use std::time::Instant;
 
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("launch powershell: {e}"))?;
+        .map_err(|e| not_run(&e))?;
     let stdout = read_all(child.stdout.take());
     let stderr = read_all(child.stderr.take());
+    let status = wait_within(child, limit, on_timeout)?;
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// Run `command` like `output_within`, but read nothing it writes. A program it
+/// starts could hold its pipes open until that program closes.
+#[cfg(any(target_os = "windows", test))]
+fn run_quietly(
+    mut command: std::process::Command,
+    limit: Duration,
+    on_timeout: impl FnOnce() -> String,
+) -> Result<(), String> {
+    use std::process::Stdio;
+
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| not_run(&e))?;
+    let status = wait_within(child, limit, on_timeout)?;
+    if status.success() {
+        return Ok(());
+    }
+    log::error!("[PPTX] the deck didn't open: {status}");
+    Err(NO_POWERPOINT.to_string())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn not_run(e: &std::io::Error) -> String {
+    log::error!("[PPTX] PowerShell didn't run: {e}");
+    NO_POWERPOINT.to_string()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn wait_within(
+    mut child: std::process::Child,
+    limit: Duration,
+    on_timeout: impl FnOnce() -> String,
+) -> Result<std::process::ExitStatus, String> {
+    use std::time::Instant;
+
     let deadline = Instant::now() + limit;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| not_run(&e))? {
+            return Ok(status);
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -976,12 +1036,7 @@ fn output_within(
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
-    };
-    Ok(std::process::Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -1048,14 +1103,20 @@ fn open_document(path: &Path) -> Result<(), String> {
     use std::process::Command;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // ShellExecute opens it with the registered handler, which is PowerPoint.
-    Command::new("powershell")
+    let mut command = Command::new("powershell");
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Process -FilePath $env:HARK_F"])
         .env("HARK_F", path)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("open in PowerPoint: {e}"))
+        .creation_flags(CREATE_NO_WINDOW);
+    run_quietly(command, OPEN_LIMIT, || {
+        "Look for a message from PowerPoint or Windows and answer it, then try again.".to_string()
+    })
 }
+
+/// How long Windows may take to hand a deck to PowerPoint. The script ends as
+/// soon as it did, and doesn't wait for PowerPoint to show it.
+#[cfg(target_os = "windows")]
+const OPEN_LIMIT: Duration = Duration::from_secs(30);
 
 // ── Non-Windows stubs. COM only exists on Windows. ──────────────────────────
 
@@ -1066,7 +1127,7 @@ fn export_slides(_source: &Path, _out_dir: &Path, _width: u32) -> Result<(usize,
 
 #[cfg(not(target_os = "windows"))]
 fn open_document(_path: &Path) -> Result<(), String> {
-    Err(UNAVAILABLE.to_string())
+    Err(NO_POWERPOINT.to_string())
 }
 
 #[cfg(test)]

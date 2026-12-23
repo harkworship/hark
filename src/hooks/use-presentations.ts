@@ -70,13 +70,17 @@ export function usePresentations() {
 
   /** Open a rendered deck's source in the real PowerPoint for editing. */
   const editInPowerPoint = useCallback((deck: Presentation) => {
+    const opening = notify.busy("Opening in PowerPoint…")
     void invoke("open_in_powerpoint", { id: deck.id })
       .then(() =>
-        notify.info("Opening in PowerPoint", {
+        notify.info("Opened in PowerPoint", {
           detail: "When you save and close, click the deck's refresh button to update the slides.",
         }),
       )
-      .catch((err) => notify.error("Couldn't open PowerPoint", { detail: String(err) }))
+      .catch((err) =>
+        notify.error("Couldn't open the deck in PowerPoint", { detail: errorText(err) }),
+      )
+      .finally(() => opening.done())
   }, [])
 
   /** Manually re-render a deck (the file-watch auto-refresh uses the same path). */

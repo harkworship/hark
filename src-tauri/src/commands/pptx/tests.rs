@@ -414,6 +414,13 @@ fn slow_command() -> std::process::Command {
     }
 }
 
+fn failing_command() -> std::process::Command {
+    let (shell, run) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+    let mut c = std::process::Command::new(shell);
+    c.args([run, "exit 1"]);
+    c
+}
+
 /// A command that prints `OK 2 1920 1080` and writes `warn` to stderr.
 fn quick_command() -> std::process::Command {
     if cfg!(windows) {
@@ -607,12 +614,52 @@ fn a_failed_attach_still_says_which_powerpoint_hark_owns() {
     let (owner, exported) = read_export(&format!("OK 3 1920 1080\r\nOWNER {OLD}\r\n"), "", 1920);
     assert_eq!(owner, Some(OLD));
     assert_eq!(exported, Ok((3, 1920, 1080)));
-    let (owner, exported) = read_export("", "boom", 1920);
+}
+
+#[test]
+fn a_failed_export_says_what_to_do_and_leaves_out_what_powershell_wrote() {
+    let (owner, exported) = read_export("", "Exception calling \"Open\": 0x80004005", 1920);
+
     assert_eq!(owner, None);
-    assert_eq!(
-        exported.err().as_deref(),
-        Some("PowerPoint export failed: boom")
-    );
+    let why = exported.unwrap_err();
+    assert!(!why.contains("0x80004005"), "{why}");
+    assert!(why.contains("Check that it opens in PowerPoint"), "{why}");
+}
+
+#[test]
+fn a_deck_whose_file_is_gone_says_to_import_it_again() {
+    let root = deck();
+    let no_folder = rerender_in(&root, "d", None, writes(1)).err();
+    std::fs::create_dir(root.join("d")).unwrap();
+    let no_file = rerender_in(&root, "d", None, writes(1)).err();
+
+    for why in [no_folder, no_file].map(Option::unwrap_or_default) {
+        assert!(why.ends_with("Import it again."), "{why}");
+    }
+}
+
+#[test]
+fn a_refresh_without_powerpoint_says_so_in_words() {
+    let root = deck();
+    std::fs::create_dir(root.join("d")).unwrap();
+    std::fs::write(root.join("d/source.pptx"), b"pptx").unwrap();
+
+    let why = rerender_in(&root, "d", None, |_, _: &Path, _| {
+        Err(UNAVAILABLE.to_string())
+    })
+    .err()
+    .unwrap_or_default();
+
+    assert!(why.contains("Check that PowerPoint is installed"), "{why}");
+}
+
+#[test]
+fn opening_a_deck_counts_only_when_the_script_ends_well() {
+    let open = |command| run_quietly(command, Duration::from_secs(30), String::new);
+
+    assert_eq!(open(quick_command()), Ok(()));
+    let why = open(failing_command()).unwrap_err();
+    assert!(why.contains("Check that PowerPoint is installed"), "{why}");
 }
 
 // Fable 2, Sol 1: a PowerPoint that appears at the same time is not proof.
