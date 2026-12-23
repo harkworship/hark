@@ -7,7 +7,8 @@
 #
 # To find out whether every installer still builds without making a release,
 # press Run workflow on the Actions page. That builds and checks all five,
-# keeps them on the run for 3 days and touches no release.
+# keeps them on the run for 3 days and touches no release. The same trial runs
+# by itself every night that main holds something it hasn't built yet.
 #
 # Set the repository variable NDI_ACCEPT_LICENSE to yes after accepting the
 # NDI SDK licence. Never accept it on behalf of a maintainer.
@@ -27,6 +28,8 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+  schedule:
+    - cron: "37 1 * * *"
 
 permissions:
   contents: read
@@ -44,11 +47,42 @@ env:
   ORT_INTEL_SHA256: af3588c0eda4d392fea17e635efe47f77348801ed667687e1007afe8a16d1186
 
 jobs:
+  news:
+    name: Look for something new to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      # A tag or a press of the button always builds.
+      - name: Skip a night when this commit already built
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          good=0
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            good="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq .total_count)"
+          fi
+          if [ "$good" = 0 ]; then build=true; else build=false; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   checks:
+    needs: news
+    if: needs.news.outputs.build == 'true'
     uses: ./.github/workflows/checks.yml
+
+  dependencies:
+    needs: news
+    if: needs.news.outputs.build == 'true'
+    uses: ./.github/workflows/dependencies.yml
 
   preflight:
     name: Check release inputs
+    needs: news
+    if: needs.news.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -89,7 +123,7 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
-    needs: [preflight, checks]
+    needs: [preflight, checks, dependencies]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
