@@ -44,6 +44,7 @@ import {
   HOVER_DELAY_MS,
   isDirty,
   openTheme,
+  placeLogo,
   playLength,
   readCache,
   setAdjust,
@@ -1941,6 +1942,75 @@ describe("Theme Studio", () => {
       const back = studio().querySelector<HTMLElement>('button[aria-label="Back"]')!
       act(() => back.focus())
       expect(dialog.contains(document.activeElement)).toBe(true)
+    })
+  })
+
+  describe("a picked logo that goes", () => {
+    beforeEach(async () => {
+      picked.image = PHOTO
+      click(get("button", "Text"))
+      await act(async () => {
+        get("button", "Add the logo").click()
+        await Promise.resolve()
+      })
+      expect(themeUi.get().sel).toBe("logo")
+    })
+
+    it.each([
+      ["Del on the stage", () => key(get("button", "Logo"), "Delete")],
+      [
+        "Remove in Layers",
+        () => {
+          click(get("button", "Layers"))
+          click(all("button", "Remove logo").find((b) => b.closest("li"))!)
+        },
+      ],
+    ])("is no longer picked after %s", (_, go) => {
+      go()
+      expect(d().overlays ?? []).toHaveLength(0)
+      expect(themeUi.get().sel).toBeNull()
+    })
+
+    it("leaves an older theme's other picture alone when Del is pressed again", () => {
+      act(() =>
+        bs().updateDraft({
+          overlays: [...d().overlays!, { ...d().overlays![0], id: "old", role: undefined }],
+        }),
+      )
+      key(get("button", "Logo"), "Delete")
+      expect(d().overlays!.map((o) => o.id)).toEqual(["old"])
+      expect(themeUi.get().sel).toBeNull()
+    })
+  })
+
+  describe("where the keys go in Layers", () => {
+    const row = (name: string) =>
+      [...document.querySelectorAll('ul[aria-label="Layers"] > li')].find((li) =>
+        li.textContent?.startsWith(name),
+      )!
+    const focusRowName = () => document.activeElement?.closest("li")?.textContent
+
+    beforeEach(() => {
+      act(() => placeLogo(PHOTO))
+      click(get("button", "Layers"))
+    })
+
+    it("lands on the next row after a row is removed", async () => {
+      const gone = get("button", "Remove logo")
+      act(() => gone.focus())
+      click(gone)
+      await frames()
+      expect(focusRowName()).toContain("Reference")
+    })
+
+    it("lands on the row a hidden layer's Show brings back", async () => {
+      click(row("Verse text").querySelector<HTMLElement>('[aria-label="Hide Verse text"]')!)
+      const show = all("button", "Show Verse text").find((b) => !b.closest("li"))!
+      act(() => show.focus())
+      click(show)
+      await frames()
+      expect(d().layers?.verse?.hidden).toBe(false)
+      expect(focusRowName()).toContain("Verse text")
     })
   })
 

@@ -122,6 +122,14 @@ function rowsSignature(t: BroadcastTheme): string {
 
 const ROW_BUTTON = "size-9 text-text-2"
 
+/** The pressed button goes with its row or its hidden layer, so focus moves to the row at `i`. */
+function refocusRow(i: number): void {
+  requestAnimationFrame(() => {
+    const row = document.querySelectorAll('ul[aria-label="Layers"] > li')[i]
+    row?.querySelector("button")?.focus()
+  })
+}
+
 export function LayersDrawer() {
   const signature = useBroadcastStore((s) => (s.draftTheme ? rowsSignature(s.draftTheme) : null))
   const states = useBroadcastStore((s) => s.draftTheme?.layers)
@@ -141,7 +149,7 @@ export function LayersDrawer() {
         Top sits in front. The logo can go in front of the words or behind them.
       </p>
       <ul className="mt-3 flex flex-col gap-1.5" aria-label="Layers">
-        {rows.map((r) => {
+        {rows.map((r, i) => {
           const state = states?.[r.layer] ?? {}
           const on = r.sel !== null && sel === r.sel
           const moveLabel = r.front ? "Move behind the words" : "Move in front of the words"
@@ -229,7 +237,10 @@ export function LayersDrawer() {
                   <Button
                     type="button"
                     aria-label={`Remove ${r.id === "logo" ? "logo" : r.name}`}
-                    onClick={() => removeOverlay(r.layer)}
+                    onClick={() => {
+                      removeOverlay(r.layer)
+                      refocusRow(i)
+                    }}
                     variant="ghost"
                     size="icon"
                     className={ROW_BUTTON}
@@ -282,7 +293,10 @@ export function LayersDrawer() {
                 key={r.id}
                 variant="secondary"
                 size="sm"
-                onClick={() => setLayer(r.layer, { hidden: false })}
+                onClick={() => {
+                  setLayer(r.layer, { hidden: false })
+                  refocusRow(rows.indexOf(r))
+                }}
               >
                 <EyeIcon />
                 Show {r.name}
