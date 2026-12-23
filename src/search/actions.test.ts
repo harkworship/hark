@@ -100,9 +100,12 @@ describe("a hymn that has another language", () => {
     expect(island.get().notice).toMatchObject({ tone: "success", title: "Added to the schedule" })
   })
 
-  it("says nothing when the operator has moved on", async () => {
+  it("does nothing and says nothing when the operator has moved on", async () => {
     sibling = "database is locked"
     expect(await sendSong(HIT, undefined, () => false)).toBe(false)
+    await addSong(HIT, false, () => false)
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useSongStore.getState().selectedSong).toBeNull()
     expect(island.get().notice).toBeNull()
   })
 

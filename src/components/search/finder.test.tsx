@@ -114,6 +114,43 @@ async function press(key: string, init: KeyboardEventInit = {}) {
   await settle()
 }
 
+/** Type and press Enter before the pause that starts the lookup. */
+async function typeAndEnter(text: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+  await act(async () => {
+    set.call(field(), text)
+    field().dispatchEvent(new Event("input", { bubbles: true }))
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    )
+  })
+}
+
+/** Holds each call `late` picks until the function this returns is called. */
+function hold(late: (cmd: string, args: Record<string, unknown>) => boolean, reply = answer) {
+  let release = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+    if (late(cmd, args)) await gate
+    return reply(cmd, args)
+  })
+  return async () => {
+    await act(async () => release())
+    await settle()
+  }
+}
+
+/** The library's answers, with one more hymn in it that no other test has read. */
+const withHymn =
+  (id: number): typeof answer =>
+  async (cmd, args) => {
+    if (cmd === "find_songs" && args?.query === String(id))
+      return [{ ...GRACE_HIT, id, number: id, title: `Hymn ${id}` }]
+    if (cmd === "get_song" && args?.id === id)
+      return { ...GRACE, id, number: id, title: `Hymn ${id}` }
+    return answer(cmd, args)
+  }
+
 describe("Finder", () => {
   it("swaps between Songs and All on the key that opened it, and the hint says which", async () => {
     await act(async () => search.openFinder({ scope: "songs" }))
@@ -413,15 +450,7 @@ describe("Finder", () => {
     await open()
     await type("amazing")
     expect(picked()?.textContent).toContain("Amazing Grace")
-    // Type and press Enter before the pause that starts the lookup.
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "235")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("235")
     await settle()
     expect(cue).not.toHaveBeenCalled()
     expect(picked()?.textContent ?? "").not.toContain("Amazing Grace")
@@ -503,14 +532,7 @@ describe("Finder", () => {
       return answer(cmd, args)
     })
     await open()
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "god so love")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("god so love")
     // Esc, then Ctrl+K again with the same text, while the verses still load.
     await act(async () => search.close())
     await open("god so love")
@@ -519,6 +541,95 @@ describe("Finder", () => {
     expect(search.get().verses).toHaveLength(1)
     expect(cue).not.toHaveBeenCalled()
     expect(search.get().open).toBe("finder")
+  })
+
+  it.each([
+    ["a verse", "all", "god so love", "cueVerse"],
+    ["a quote", "bible", "he gave up his only son", "cueVerse"],
+    ["a hymn number", "all", "243", "cueSong"],
+    ["a song title", "all", "amazing", "cueSong"],
+    ["a deck", "all", "harvest", "cuePresentation"],
+    ["a picture", "all", "sunrise", "cueMedia"],
+  ] as const)(
+    "drops a waiting Enter for %s once the text changes, even if it changes back",
+    async (_, scope, text, cue) => {
+      const cues = ["cueVerse", "cueSong", "cuePresentation", "cueMedia"] as const
+      for (const c of cues) vi.spyOn(scheduleActions, c).mockImplementation(() => {})
+      const sent = () => cues.flatMap((c) => vi.mocked(scheduleActions[c]).mock.calls.map(() => c))
+      const deck = { id: "d", title: "Harvest", slides: [] } as unknown as Presentation
+      usePresentationStore.setState({ items: [deck] })
+      useMediaStore.setState({
+        items: [{ id: "m", name: "Sunrise", kind: "image" }] as MediaItem[],
+      })
+      const quote = { ...verse(43, 3, 16), verse_ref: "", verse_text: "gave", similarity: 0.9 }
+      const release = hold(
+        (cmd) => ["find_songs", "search_verses", "semantic_search"].includes(cmd),
+        async (cmd, args) =>
+          cmd === "semantic_search"
+            ? { hits: [quote], words_failed: false }
+            : withHymn(243)(cmd, args),
+      )
+      try {
+        await act(async () => search.openFinder({ scope }))
+        await settle()
+        await typeAndEnter(text)
+        await type("psalm")
+        await type(text)
+        await release()
+        expect(sent()).toEqual([])
+        expect(search.get().open).toBe("finder")
+        // The same row is there, and a new Enter sends it.
+        await press("Enter")
+        expect(sent()).toEqual([cue])
+      } finally {
+        usePresentationStore.setState({ items: [] })
+        useMediaStore.setState({ items: [] })
+      }
+    },
+  )
+
+  it.each([
+    ["a typed verse", "john 18:3", 0],
+    ["a hymn", "238", 238],
+  ])("adds nothing for %s that loads after the finder closed", async (_, text, id) => {
+    const release = hold(
+      (cmd, args) =>
+        (cmd === "get_chapter" && args.chapter === 18) || (cmd === "get_song" && args.id === id),
+      withHymn(id),
+    )
+    await open(text)
+    await press("Enter", { ctrlKey: true })
+    await act(async () => search.close())
+    await release()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useSongStore.getState().selectedSong).toBeNull()
+    expect(island.get().notice).toBeNull()
+  })
+
+  it.each([
+    ["Enter", "going back to the results", 239],
+    ["Enter", "closing", 240],
+    ["Ctrl+Enter", "going back to the results", 241],
+    ["Ctrl+Enter", "closing", 242],
+  ])("drops a slow %s in a hymn's verses after %s", async (key, leaving, id) => {
+    const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
+    let shown = false
+    const release = hold((cmd) => shown && cmd === "get_song", withHymn(id))
+    await open(String(id))
+    await press("Tab")
+    expect(document.body.textContent).toContain("1 of 4 ticked")
+    // The verses are in. Only the fresh copy the key asks for is slow.
+    shown = true
+    const asked = invoke.mock.calls.length
+    await press("Enter", { ctrlKey: key === "Ctrl+Enter" })
+    expect(invoke.mock.calls.slice(asked).map(([cmd]) => cmd)).toContain("get_song")
+    if (leaving === "closing") await act(async () => search.close())
+    else await press("Backspace")
+    await release()
+    expect(cue).not.toHaveBeenCalled()
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(island.get().notice).toBeNull()
+    expect(search.get().open).toBe(leaving === "closing" ? null : "finder")
   })
 
   it("drops a song send whose hymn loads after the finder closed", async () => {
@@ -613,14 +724,7 @@ describe("Finder", () => {
       return answer(cmd, args)
     })
     await open()
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
-    await act(async () => {
-      set.call(field(), "god so love")
-      field().dispatchEvent(new Event("input", { bubbles: true }))
-      field().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      )
-    })
+    await typeAndEnter("god so love")
     // Settings or a spoken command switches the Bible while Enter waits.
     await act(async () => useBibleStore.setState({ activeTranslationId: 2 }))
     await settle()

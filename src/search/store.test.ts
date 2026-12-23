@@ -12,6 +12,9 @@ import { MEANING_FLOOR, search, TYPE_MS } from "./store"
 
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd)
 
+/** Everything a late answer sets off has run once this resolves. */
+const landed = () => new Promise<void>((r) => setTimeout(r, 0))
+
 beforeEach(() => {
   search.reset()
   invoke.mockReset()
@@ -57,7 +60,7 @@ describe("search store", () => {
     search.openFinder({ scope: "songs", query: "amazing" })
     await vi.waitFor(() => expect(search.get().songs).toEqual([GRACE_HIT]))
     slow([])
-    await Promise.resolve()
+    await landed()
     expect(search.get().songs).toEqual([GRACE_HIT])
   })
 
@@ -68,11 +71,33 @@ describe("search store", () => {
     search.setQuery("235")
     expect(search.get().loading).toBe(true)
     slow([GRACE_HIT])
-    await Promise.resolve()
-    await Promise.resolve()
+    await landed()
     expect(search.get().songs).toEqual([])
     expect(search.get().loading).toBe(true)
   })
+
+  it.each(["words", "meaning", "likeness"])(
+    "drops verses found by %s that land after a newer search has answered",
+    async (by) => {
+      let land = () => {}
+      const late = new Promise<void>((r) => (land = r))
+      const hit = { ...verse(43, 3, 17), verse_ref: "", verse_text: "late", similarity: 0.9 }
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown>) => {
+        if (cmd === "search_verses" && by === "words") return late.then(() => [verse(43, 3, 17)])
+        if (cmd === "semantic_search" && by === "meaning")
+          return late.then(() => ({ hits: [hit], words_failed: false }))
+        return answer(cmd, args)
+      })
+      fuzzy.mockImplementation(() => late.then(() => [hit]))
+      search.openFinder({ scope: "bible", query: "lord is my shepard" })
+      await landed()
+      search.openFinder({ scope: "songs", query: "amazing" })
+      await search.settle()
+      land()
+      await landed()
+      expect(search.get()).toMatchObject({ songs: [GRACE_HIT], verses: [], loading: false })
+    },
+  )
 
   it("settles at once on the answer for the text in the field", async () => {
     search.openFinder({ scope: "songs", query: "zzz" })
