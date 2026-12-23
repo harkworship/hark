@@ -185,6 +185,16 @@ fn a_zip_that_cannot_be_opened_is_said_in_plain_words() {
 }
 
 #[test]
+fn a_song_that_unpacks_to_far_more_than_a_hymn_is_left_out() {
+    let huge = "a".repeat(5 * 1024 * 1024);
+    let zip = build_zip(&[("huge.xml", &huge), ("good.xml", &ol_song("Alpha", Some(1)))]);
+    let (mut songs, mut errors) = (Vec::new(), Vec::new());
+    parse_openlyrics_zip(&zip, &mut songs, &mut errors).unwrap();
+    assert_eq!(songs.len(), 1);
+    assert_eq!(errors, ["huge.xml: too big for a song"]);
+}
+
+#[test]
 fn archive_zip_two_good_one_bad() {
     let good_b = ol_song("Bravo", Some(2));
     let good_a = ol_song("Alpha", Some(1));

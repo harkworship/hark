@@ -41,6 +41,9 @@ const KNOWN_KINDS: &[&str] = &["verse", "refrain", "chorus", "bridge", "other"];
 /// "…and N more" line so a bad archive can't send megabytes of errors to the UI.
 const MAX_ERRORS: usize = 20;
 
+/// The longest hymn is a few KB. A zip can claim to hold far more than its own size.
+const MOST_SONG_BYTES: u64 = 4 * 1024 * 1024;
+
 // ── Result and upload shapes, serialized to the TS layer ─────────────────────
 
 /// Outcome of one import: the new hymnal and how many songs made it in.
@@ -547,8 +550,12 @@ fn parse_openlyrics_zip(
             continue;
         }
         let mut bytes = Vec::new();
-        if let Err(e) = entry.read_to_end(&mut bytes) {
+        if let Err(e) = entry.by_ref().take(MOST_SONG_BYTES + 1).read_to_end(&mut bytes) {
             errors.push(format!("{name}: {e}"));
+            continue;
+        }
+        if bytes.len() as u64 > MOST_SONG_BYTES {
+            errors.push(format!("{name}: too big for a song"));
             continue;
         }
         // Show only the file name, not the path inside the archive.

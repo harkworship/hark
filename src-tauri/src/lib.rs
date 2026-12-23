@@ -1,16 +1,26 @@
 mod commands;
 mod events;
 mod library;
+mod logs;
 mod meaning_model;
 #[cfg(target_os = "linux")]
 mod media_http;
 mod memstats;
 mod quit;
+mod saved_files;
 mod state;
+#[cfg(test)]
+mod test_app;
 
 use std::sync::Mutex;
 
 use tauri::Manager;
+
+// Windows only starts a program that can show its newer dialogs when a manifest asks for
+// them. tauri-build gives one to the app but not to the tests.
+#[cfg(all(test, target_env = "msvc"))]
+#[link(name = "resource", kind = "dylib")]
+extern "C" {}
 
 /// Send `set_active_translation` to its own handler and every other command to
 /// `handler`. A Bible switch takes its number as the request arrives, because
@@ -32,17 +42,15 @@ pub fn run() {
     // Before anything else, while no other thread can read the environment.
     #[cfg(target_os = "linux")]
     media_http::tune_download_buffer();
-    // Load src-tauri/.env first, then ../.env from the project root.
-    dotenvy::dotenv().ok();
-    dotenvy::from_filename("../.env").ok();
+    // Keys for development: src-tauri/.env first, then ../.env from the project root. An
+    // installed Hark reads no file from whichever folder it was started in.
+    #[cfg(debug_assertions)]
+    {
+        dotenvy::dotenv().ok();
+        dotenvy::from_filename("../.env").ok();
+    }
     // The log plugin goes first so later plugins' setup can log.
-    let builder = tauri::Builder::default().plugin(
-        tauri_plugin_log::Builder::new()
-            .level(tauri_plugin_log::log::LevelFilter::Info)
-            // ONNX Runtime logs about 170 lines per verse embedding at info.
-            .level_for("ort", tauri_plugin_log::log::LevelFilter::Warn)
-            .build(),
-    );
+    let builder = tauri::Builder::default().plugin(logs::plugin());
     // Quit saves first, like closing the window (see quit.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.menu(quit::menu);
@@ -60,10 +68,11 @@ pub fn run() {
                 show_main(&webview.window());
             }
         })
-        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(saved_files::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(commands::saved_data::SaveOrder::default())
+        .manage(quit::Quitting::default())
         .manage(commands::claude::DesignJobs::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
@@ -98,6 +107,7 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::saved_data::keep_saved_copy,
         commands::saved_data::set_saved_value,
         commands::saved_data::saved_order,
+        quit::close_heard,
         commands::window_mode::remember_window_mode,
         commands::bible::library_fault,
         commands::bible::list_translations,

@@ -27,7 +27,7 @@ The output windows are separate entries (`output.html`, `stage.html`, through `s
 
 - `src/engine/` is runtime behaviour: backend events, detection policy, the sermon loop, keys, remote and outputs. `src/engine/ai-deck/` runs Hark Builder jobs ([spec](../ai-decks-spec.md)).
 - `src/app/` starts the main window: `boot.tsx` and `App.tsx`.
-- `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model and the Bible and song lookups behind it.
+- `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model and the Bible and song lookups behind it. Open a saved file with `autoSave: false`. Hark writes it whole (`src-tauri/src/saved_files.rs`), where the store plugin would empty it first.
 - `src/components/` is the UI. `ui/` holds the shared controls, `shell/` the top bar, island and first launch, `panels/` the pieces, `broadcast/` the output rendering and Screens window, `studio/` and `presentation/` the editors, `settings/` the Settings pages.
 - `src/lib/` holds pure helpers and small hooks. Logic that can be a function of its inputs belongs here, with a test beside it. `src/lib/kits/` holds the designer kits Hark Builder builds from.
 - A part that outgrew one file is a folder with one file per job, and the file it came from stays as the way in: `src/stores/schedule-store.ts` exports what the rest of Hark may use from `src/stores/schedule/`. Import from the way in, not from inside the folder. The files in a folder never import each other in a circle.

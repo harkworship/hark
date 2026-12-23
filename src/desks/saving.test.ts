@@ -133,8 +133,9 @@ describe("saving desks as the window goes", () => {
     expect(one().activeId).toBe("sermon")
     expect(savedNames()).toEqual(["Main", "Worship", "Talk"])
     expect(save).toHaveBeenCalledTimes(1)
-    // The store saves itself after a set, so the write does not need the page.
-    expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: 100 }))
+    // Hark writes the store itself after a set, so the write does not need the page.
+    // The plugin's own auto save would empty the file first.
+    expect(load).toHaveBeenCalledWith("desks.json", expect.objectContaining({ autoSave: false }))
   })
 
   it("hands each change to the store at once, so an exit the page never hears of keeps it", () => {

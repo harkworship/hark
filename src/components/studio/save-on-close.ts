@@ -3,6 +3,7 @@
  * write the latest deck and the schedule to disk first and ask before leaving work that did
  * not reach the disk.
  */
+import { invoke } from "@tauri-apps/api/core"
 import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { notWritten, saveLatest } from "@/lib/save-latest"
@@ -142,10 +143,14 @@ async function askQuitWithThemeDraft(): Promise<boolean> {
  * requested again while the write runs is stopped, so the window stays until
  * the write lands. A write that stalls asks once whether to quit without it,
  * so it can't hold the window open.
+ *
+ * Quit from the macOS menu ends Hark after a few seconds unless it hears that
+ * the page has the close (src-tauri/src/quit.rs), so say that first.
  */
 export function saveOnClose(win: Pick<Window, "onCloseRequested">): Promise<() => void> {
   let saving = false
   return win.onCloseRequested(async (event) => {
+    invoke("close_heard").catch((e: unknown) => console.warn("[save] could not answer Quit", e))
     if (saving) {
       event.preventDefault()
       return

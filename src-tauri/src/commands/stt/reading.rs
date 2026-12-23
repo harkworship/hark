@@ -184,7 +184,7 @@ pub(super) fn check_reading_mode(
             if !rm.is_active() && !rm.has_verses() {
                 None
             } else {
-                log::info!("[READING] Checking chapter command for: {transcript:?}");
+                log::debug!("[READING] Checking chapter command for: {transcript:?}");
                 rm.check_chapter_command(transcript)
             }
         };

@@ -170,7 +170,7 @@ pub(super) fn emit_songs(
         }
     }
     emit_if_live(app, live, crate::events::EVENT_SONG_DETECTIONS, &results);
-    log::info!(
+    log::debug!(
         "[DET-SONG] took {:?} for {:?}",
         t0.elapsed(),
         truncate_safe(transcript, 50)

@@ -1,14 +1,13 @@
 //! Periodic process memory sampler for diagnostics.
 //!
 //! Spawns a tokio task that logs RSS and virtual size every `INTERVAL`.
-//! Lines are tagged `[MEM]` so you can grep them out of the Tauri
-//! dev log next to the transcription queue and buffer counters.
+//! Lines are tagged `[MEM]` so you can grep them out of the log.
 
 use std::time::Duration;
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-const INTERVAL: Duration = Duration::from_secs(5);
+const INTERVAL: Duration = Duration::from_secs(60);
 
 #[expect(clippy::cast_precision_loss, reason = "a log line needs no more than a tenth of a megabyte")]
 fn megabytes(bytes: u64) -> f64 {

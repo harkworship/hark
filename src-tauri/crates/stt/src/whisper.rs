@@ -412,7 +412,7 @@ struct QueueState {
 /// How much a queue holds before the oldest chunk goes.
 #[derive(Clone, Copy)]
 enum Limit {
-    /// This many chunks, not counting the loading backlog.
+    /// This many chunks of speech, not counting the loading backlog.
     Chunks(usize),
     /// This many samples in all, but never the newest chunk.
     Samples(usize),
@@ -427,9 +427,13 @@ impl WorkQueue {
         let mut dropped = false;
         match limit {
             Limit::Chunks(most) => {
-                dropped = state.chunks.len() - backlog >= most;
+                // The empty chunk that closes an utterance takes no time to decode, so it
+                // doesn't count, and it stays.
+                let is_speech = |chunk: &DecodeChunk| !chunk.samples.is_empty();
+                dropped = state.chunks.iter().skip(backlog).filter(|chunk| is_speech(chunk)).count() >= most;
                 if dropped {
-                    state.chunks.remove(backlog);
+                    let oldest = state.chunks.iter().skip(backlog).position(is_speech);
+                    state.chunks.remove(backlog + oldest.unwrap_or(0));
                 }
                 state.chunks.push_back(chunk);
             }
@@ -674,10 +678,8 @@ impl Decoder<'_> {
         let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
         #[expect(clippy::cast_precision_loss, reason = "sample count fits in f64")]
         let seconds = samples.len() as f64 / 16_000.0;
-        log::info!(
-            "[Whisper] Transcribed {seconds:.1}s audio in {:.1?}: \"{text}\"",
-            start.elapsed()
-        );
+        log::info!("[Whisper] Transcribed {seconds:.1}s audio in {:.1?}", start.elapsed());
+        log::debug!("[Whisper] Heard {text:?}");
         deliver(Some((text, words, confidence)), speech_final, self.events);
     }
 }
@@ -795,6 +797,25 @@ mod tests {
         let starts: Vec<u64> = queued.iter().map(|chunk| chunk.start_ms).collect();
         assert_eq!(starts, [1, 2, 0]);
         assert!(queued[2].samples.is_empty() && queued[2].speech_final);
+    }
+
+    #[tokio::test]
+    async fn a_closing_marker_takes_no_place_from_speech() {
+        let work = Arc::new(WorkQueue::default());
+        let (events, _heard) = mpsc::channel(8);
+        let ready = AtomicBool::new(true);
+        let limit = Limit::Chunks(QUEUED_CHUNKS);
+        assert!(!work.push(chunk(1), limit));
+        DecodeQueue::new(work.clone(), &events, &ready).push_end();
+        // One chunk of speech is waiting, so there is room for a second.
+        assert!(!work.push(chunk(2), limit));
+        // The third pushes out the oldest speech, and the marker stays.
+        assert!(work.push(chunk(3), limit));
+        work.close();
+        let queued: Vec<DecodeChunk> = std::iter::from_fn(|| work.next()).collect();
+        let starts: Vec<u64> = queued.iter().map(|chunk| chunk.start_ms).collect();
+        assert_eq!(starts, [0, 2, 3]);
+        assert!(queued[0].samples.is_empty() && queued[0].speech_final);
     }
 
     #[tokio::test]

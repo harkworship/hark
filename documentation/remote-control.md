@@ -147,6 +147,7 @@ What Hark is doing right now, cut down for the caller's role.
   "preview": null,
   "can_show": false,
   "preview_rev": 4,
+  "screen_rev": 11,
   "heard": { "id": "h-12", "kind": "verse", "title": "Romans 8:28", "text": "…" },
   "stage_message": "Two minutes",
   "schedule": {
@@ -165,6 +166,8 @@ What Hark is doing right now, cut down for the caller's role.
 - `live` is what the room sees. While blanked it still holds the item Blank will bring back.
 - `screen_closed` is true while Hark's main screen window is closed. The room sees nothing then, whatever `on_air` says.
 - `preview_rev` goes up each time Preview holds something else. It is the same for every role, since a counter shows nothing.
+- `screen_rev` goes up each time the screen changes, Blank included. A phone sends it with an unblank, so it can't bring back something it never saw.
+- `sermon` holds the timer and banner for the phone page. Only an operator gets it, and it isn't in the example above.
 - `next` is what `next` would put on screen. `slide_index` is 0-based.
 - `kind` is one of `verse`, `song`, `hymn`, `slide`, `media`, `countdown` or `other`. Treat any other value as `other`.
 - `state` on a schedule row is `on_screen`, `preview` or `null`.
@@ -244,8 +247,9 @@ The phone's Search sheet shows Recent while the field is empty. It's the songs a
 ### TouchOSC
 
 1. Under Connections, add an OSC connection with the Hark computer's IP address as the host and 8000 as the send port.
-2. Give each button an OSC message with an address from the table above.
-3. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
+2. Give each button an OSC message with an address from the table above. A button sends 1 when you press it and 0 when you let go. For next, prev, show and hide, Hark acts on the press and ignores the 0.
+3. For blank and on air, use a toggle button. An ordinary button would bring the screen back as soon as you let go.
+4. For confidence, use a fader that sends a float from 0 to 1 to `/hark/confidence`. Hark keeps the setting between 0.8 and 1, so the lower part of the fader all sets 0.8.
 
 ### Scripts
 
@@ -293,7 +297,7 @@ curl -X POST http://192.168.1.40:8080/api/v1/control \
 
 ## How it's built
 
-The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum and OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
+The servers and the relay client live in the `hark-api` crate (`src-tauri/crates/api`). HTTP uses axum, keeps at most 32 connections open from one device and 128 in all, and closes any more at once. OSC uses `rosc` on a blocking UDP socket on its own thread. Both parse into the same `RemoteCommand`, and each command reaches the app as a Tauri event (`remote:next`, `remote:blank` and so on) carrying where it came from. The app applies it through the same take path as its own keys and pushes a new status snapshot with `update_remote_status` whenever it changes. Rust filters the snapshot per role and wakes every event stream and the relay.
 
 Search goes through a `SearchProvider` that the app gives `hark-api`, so the crate has no database code. The app's provider asks the same song and Bible database the app's own Search uses, in the Bible the operator has chosen. The lookup runs on a blocking thread, four at a time, and a phone's replies for older text are dropped on the phone. Through the relay, Search is passed on to Hark like `control`.
 

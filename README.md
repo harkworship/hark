@@ -95,7 +95,7 @@ The first Rust build takes several minutes. Later ones are incremental. `build:i
 
 ### Speech recognition
 
-Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings, or put it in a `.env` file at the repo root:
+Whisper works with no account and no internet once the model is downloaded. It needs a fast computer, so setup and Settings > Speech time this computer first and point a slow one at Deepgram. Deepgram needs an API key. Enter the key in Settings. While you work on Hark, `tauri dev` also reads it from a `.env` file at the repo root:
 
 ```
 DEEPGRAM_API_KEY=your_key
@@ -144,6 +144,9 @@ src-tauri/           Tauri shell and Rust workspace
   crates/broadcast   NDI output
   crates/api         phone server, relay client, OSC and HTTP remote control
   crates/notes       the Hark Cloud client: sign-in and sermon summaries
+  crates/decks       deck files, safe saving and finding media nothing uses
+  crates/pptx        turns PowerPoint files into Hark slides
+  crates/claude      the client for the service behind Hark Builder
 relay/               Cloudflare Worker that lets phones reach Hark from any network
 data/                setup scripts for Bibles, hymnals, models and embeddings
 documentation/       product and integration docs

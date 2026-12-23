@@ -454,7 +454,7 @@ impl ActiveNdiSession {
         if self.frame_count == 1 {
             log::info!("NDI: first frame sent ({width}x{height}, {} bytes)", self.frame_buffer.len());
         } else if self.frame_count.is_multiple_of(300) {
-            log::info!("NDI: {} frames sent", self.frame_count);
+            log::debug!("NDI: {} frames sent", self.frame_count);
         }
     }
 }

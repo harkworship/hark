@@ -11,6 +11,7 @@ use axum::{
         IntoResponse, Response,
     },
     routing::{get, post},
+    serve::ListenerExt,
     Json, Router,
 };
 use futures_util::stream;
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::command::{Asked, ByRole, CommandSink, RemoteCommand, Role};
+use crate::door::Door;
 use crate::error::CommandError;
 use crate::hub::{Hub, Notify, PictureInfo, Reply, Via};
 use crate::search::Searcher;
@@ -140,7 +142,9 @@ where
     tokio::spawn(async move {
         log::info!("HTTP API server started on {bind_addr} (port {bound_port})");
 
-        axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        // axum passes a caller's address on from its own listeners only. `tap_io` is one.
+        let door = Door::new(listener).tap_io(|_| {});
+        axum::serve(door, app.into_make_service_with_connect_info::<SocketAddr>())
             .with_graceful_shutdown(async move {
                 while !*stopped.borrow_and_update() {
                     if stopped.changed().await.is_err() {
@@ -497,6 +501,21 @@ mod tests {
         let result = start_http_server(local_config(0), sink, status, quiet()).await.expect("should bind");
         tokio::time::sleep(Duration::from_millis(50)).await;
         result
+    }
+
+    #[tokio::test]
+    async fn one_device_cannot_hold_every_connection() {
+        let server = start(Arc::new(MockSink::new()), new_shared_status()).await;
+        let mut held = Vec::new();
+        for _ in 0..crate::door::PER_DEVICE {
+            held.push(TcpStream::connect(("127.0.0.1", server.bound_port)).await.unwrap());
+        }
+        let mut extra = TcpStream::connect(("127.0.0.1", server.bound_port)).await.unwrap();
+        // Hark may close it before this is sent, and then the write or the read fails.
+        let _ = extra.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await;
+        let mut answer = Vec::new();
+        let _ = extra.read_to_end(&mut answer).await;
+        assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
     }
 
     /// Send a raw HTTP request with the right key and return the response as a string.
