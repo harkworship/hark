@@ -1,7 +1,227 @@
 //! What the preacher says to move the reading: "verse five", "next chapter", "let's go to
 //! chapter 4".
 
+use super::{BareNumberContext, ChapterChange, ReadingAdvance, ReadingMode, STALE_FRAGMENTS};
 use crate::direct::parser::number_prefix;
+
+impl ReadingMode {
+    /// Looks for a chapter command such as "chapter N", "next chapter", or
+    /// "previous chapter". Returns a [`ChapterChange`] when the text asks for
+    /// a different chapter.
+    ///
+    /// Text ending in "chapter" with no number makes the next bare number
+    /// count as a chapter.
+    ///
+    /// A chapter without a verse waits for the next fragment, which often
+    /// names the verse, so verse 1 doesn't flash up first. Empty text leaves
+    /// it waiting.
+    pub fn check_chapter_command(&mut self, text: &str) -> Option<ChapterChange> {
+        let lower = text.to_lowercase();
+        let trimmed = lower.trim();
+        if self.verses.is_empty() || trimmed.is_empty() {
+            return None;
+        }
+
+        let held = self.pending_chapter.take();
+        match self.parse_chapter_command(trimmed, held) {
+            Some(change) if change.start_verse.is_none() => {
+                self.pending_chapter = Some(change.new_chapter);
+                None
+            }
+            Some(change) => Some(change),
+            None => held.map(|new_chapter| {
+                let verse = extract_verse_number(&trimmed.replace("verse verse ", "verse "));
+                log::info!("[READING] Taking chapter {new_chapter}, verse {verse:?}");
+                self.bare_number_context = BareNumberContext::None;
+                ChapterChange {
+                    book_number: self.book_number,
+                    book_name: self.book_name.clone(),
+                    new_chapter,
+                    start_verse: verse,
+                }
+            }),
+        }
+    }
+
+    /// `held` is the chapter waiting for its verse. A step counts from it, so
+    /// "next chapter" twice moves two chapters.
+    fn parse_chapter_command(&mut self, trimmed: &str, held: Option<i32>) -> Option<ChapterChange> {
+        // "next chapter" and "previous chapter" are handled further down.
+        let step = trimmed.contains("next") || trimmed.contains("previous");
+        if !step && ["chapter", "chapter?", "chapter."].iter().any(|end| trimmed.ends_with(end)) {
+            log::info!("[READING] Detected 'chapter' keyword without number - expecting chapter number next");
+            self.bare_number_context = BareNumberContext::ExpectingChapter;
+            return None; // No navigation yet, just set context
+        }
+
+        if self.bare_number_context != BareNumberContext::None {
+            if let Some((first_num, rest)) = parse_number_and_rest(trimmed) {
+                let rest_trimmed = rest.trim();
+
+                match self.bare_number_context {
+                    BareNumberContext::ExpectingChapter => {
+                        // Two numbers, like "5 2", mean chapter 5 verse 2.
+                        if let Some((second_num, rest_after_second)) = parse_number_and_rest(rest_trimmed) {
+                            if rest_after_second.trim().is_empty() {
+                                log::info!("[READING] Two numbers '{first_num} {second_num}' interpreted as chapter:verse (context: ExpectingChapter)");
+                                self.bare_number_context = BareNumberContext::None;
+                                return Some(ChapterChange {
+                                    book_number: self.book_number,
+                                    book_name: self.book_name.clone(),
+                                    new_chapter: first_num,
+                                    start_verse: Some(second_num),
+                                });
+                            }
+                        }
+                        else if rest_trimmed.is_empty() {
+                            log::info!("[READING] Bare number {first_num} interpreted as chapter (context: ExpectingChapter)");
+                            self.bare_number_context = BareNumberContext::ExpectingVerse;
+                            return Some(ChapterChange {
+                                book_number: self.book_number,
+                                book_name: self.book_name.clone(),
+                                new_chapter: first_num,
+                                start_verse: None,
+                            });
+                        }
+                    }
+                    BareNumberContext::ExpectingVerse => {
+                        if rest_trimmed.is_empty() {
+                            log::info!("[READING] Bare number {first_num} interpreted as verse (context: ExpectingVerse)");
+                            self.bare_number_context = BareNumberContext::None;
+                            // check_verse_number_reference moves to the verse.
+                            return None;
+                        }
+                    }
+                    BareNumberContext::None => {}
+                }
+            }
+        }
+
+        if let Some(step) = chapter_step(trimmed) {
+            if self.lost && held.is_none() {
+                return None;
+            }
+            let new_chapter = held.unwrap_or(self.chapter) + step;
+            if new_chapter < 1 {
+                return None;
+            }
+            log::info!("[READING] Chapter step {step} detected → chapter {new_chapter}");
+            return Some(ChapterChange {
+                book_number: self.book_number,
+                book_name: self.book_name.clone(),
+                new_chapter,
+                start_verse: None,
+            });
+        }
+
+        // "chapter N", "chapter N verse M", or "N verse M" anywhere in the text.
+        log::debug!("[READING] Attempting to extract chapter and verse from: {trimmed:?}");
+        let (chapter_num, verse_num) = extract_chapter_and_verse(trimmed)?;
+        log::debug!("[READING] Extracted: chapter={chapter_num}, verse={verse_num:?}");
+
+        if chapter_num == self.chapter && verse_num.is_none() {
+            log::debug!("[READING] Ignoring same chapter {chapter_num} without specific verse");
+            self.lost = false;
+            return None;
+        }
+        if verse_num.is_none() && !asks_for_chapter(trimmed, &self.book_name) {
+            log::debug!("[READING] Chapter {chapter_num} is only talked of");
+            return None;
+        }
+
+        if let Some(verse) = verse_num {
+            log::info!("[READING] Chapter change command detected: chapter {chapter_num} verse {verse}");
+            self.bare_number_context = BareNumberContext::None;
+        } else {
+            log::info!("[READING] Chapter change command detected: chapter {chapter_num}");
+            self.bare_number_context = BareNumberContext::ExpectingVerse;
+        }
+
+        Some(ChapterChange {
+            book_number: self.book_number,
+            book_name: self.book_name.clone(),
+            new_chapter: chapter_num,
+            start_verse: verse_num,
+        })
+    }
+
+    /// Handles verse navigation commands:
+    /// - "verse three" or "verse 4" jumps to that verse.
+    /// - "next" or "next verse" moves forward one.
+    /// - "previous verse" or "go back" moves back one.
+    /// - A bare number after a chapter change jumps to that verse.
+    pub(super) fn check_verse_number_reference(&mut self, text: &str) -> Option<ReadingAdvance> {
+        if self.lost {
+            return None;
+        }
+
+        let lower = text.to_lowercase();
+        let trimmed = lower.trim();
+
+        if self.bare_number_context == BareNumberContext::ExpectingVerse {
+            if let Some((num, rest)) = parse_number_and_rest(trimmed) {
+                if rest.trim().is_empty() {
+                    log::info!("[READING] Bare number {num} interpreted as verse (context: ExpectingVerse)");
+                    self.bare_number_context = BareNumberContext::None;
+                    for (idx, v) in self.verses.iter().enumerate() {
+                        if v.verse_number == num {
+                            return self.advance_to(idx);
+                        }
+                    }
+                    log::warn!("[READING] Verse {num} not found in loaded verses");
+                    return None;
+                }
+            }
+        }
+
+        let command = command_words(trimmed);
+        if matches!(command.as_str(), "next" | "next verse" | "next one" | "the next verse" | "the next one") {
+            let next_idx = self.current_index + 1;
+            if next_idx < self.verses.len() {
+                log::info!("[READING] 'Next' command detected");
+                return self.advance_to(next_idx);
+            }
+            return None;
+        }
+
+        if matches!(command.as_str(), "previous verse" | "previous one" | "the previous verse" | "go back") {
+            if self.current_index > 0 {
+                let prev_idx = self.current_index - 1;
+                log::info!("[READING] 'Previous' command detected");
+                return self.advance_to(prev_idx);
+            }
+            return None;
+        }
+
+        // Deepgram sometimes stutters, as in "verse verse four".
+        let cleaned = trimmed
+            .replace("verse verse ", "verse ")
+            .replace("verses verses ", "verses ");
+
+        let verse_num = extract_verse_number(&cleaned)?;
+        // A lone number while preaching, or straight after the passage was named, is more
+        // likely an answer or a count than a verse. "Verse N" still works.
+        let talking = self.preaching || self.only_named || self.stale >= STALE_FRAGMENTS;
+        let named = cleaned.contains("verse");
+        if talking && !named {
+            return None;
+        }
+
+        for (idx, v) in self.verses.iter().enumerate() {
+            if v.verse_number == verse_num {
+                // Readers say the number of the verse they come to. Any other lone number is
+                // an answer or a count.
+                if !named && idx != self.current_index + 1 {
+                    return None;
+                }
+                log::info!("[READING] Verse number reference detected: verse {verse_num}");
+                return self.advance_to(idx);
+            }
+        }
+
+        None
+    }
+}
 
 /// Finds a verse number in phrases like "let's go to verse five", "give me
 /// verse 4", or a single bare number like "3." or "five".
@@ -31,7 +251,7 @@ pub(super) fn extract_verse_number(text: &str) -> Option<i32> {
 
 /// The words of a short spoken command, without punctuation or leading
 /// fillers like "okay" and "now", and without a trailing "please".
-pub(super) fn command_words(text: &str) -> String {
+fn command_words(text: &str) -> String {
     const FILLERS: &[&str] = &["okay", "ok", "now", "so", "and", "alright", "then", "right"];
     let cleaned: String = text
         .chars()
@@ -50,7 +270,7 @@ pub(super) fn command_words(text: &str) -> String {
 /// +1 for "next chapter" and -1 for "previous chapter", said on their own
 /// or after words like "sorry" or "let's go to the". "We'll read that in
 /// the next chapter" is not a command.
-pub(super) fn chapter_step(text: &str) -> Option<i32> {
+fn chapter_step(text: &str) -> Option<i32> {
     const LEAD: &[&str] = &[
         "sorry", "okay", "ok", "now", "so", "and", "alright", "then", "right", "let's", "lets",
         "go", "to", "the", "on", "turn", "move", "over",
@@ -70,7 +290,7 @@ pub(super) fn chapter_step(text: &str) -> Option<i32> {
 /// Whether the first "chapter N" of `text` asks to go there, as "let's go to chapter 4" and
 /// "Chapter 4." do. "In chapter 4 Jesus meets a woman", "remember chapter 2" and "we'll look at
 /// chapter 5 next week" only talk of it. `text` is lowercase and `book` is the one being read.
-pub(super) fn asks_for_chapter(text: &str, book: &str) -> bool {
+fn asks_for_chapter(text: &str, book: &str) -> bool {
     const ORDERS: &[&str] = &[
         "let's", "lets", "let", "turn", "turning", "go", "going", "open", "read", "reading",
         "move", "moving", "look", "looking", "continue", "jump", "skip", "flip", "start", "begin",
@@ -210,6 +430,6 @@ pub(super) fn extract_chapter_and_verse(text: &str) -> Option<(i32, Option<i32>)
 
 /// Parses a number at the start of `text` and returns it with the rest of
 /// the text.
-pub(super) fn parse_number_and_rest(text: &str) -> Option<(i32, &str)> {
+fn parse_number_and_rest(text: &str) -> Option<(i32, &str)> {
     number_prefix(text)
 }
