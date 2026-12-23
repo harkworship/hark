@@ -80,7 +80,7 @@ describe("followState", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     listenFails = true
     const failed = vi.fn()
-    const apply = vi.fn((_value: string | null) => {})
+    const apply = vi.fn<(value: string | null) => void>()
     apply.mockImplementationOnce(() => {
       throw new Error("bad theme")
     })
