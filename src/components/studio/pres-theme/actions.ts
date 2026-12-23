@@ -46,7 +46,7 @@ export const presThemeUi = {
 }
 
 /** Back to a clean Studio view. The clipboard stays, so copy works across studios. */
-function resetView(): void {
+export function resetView(): void {
   studioUi.reset()
   studioUi.set({ tab: "themes" })
 }

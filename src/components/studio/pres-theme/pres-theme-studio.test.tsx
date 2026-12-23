@@ -311,6 +311,40 @@ describe("Presentation theme Studio", () => {
     expect(presThemeUi.get().savedMaster).toBeNull()
   })
 
+  describe.each(["Presentation", "Sermon summary"])("tried again after a crash, %s", (kind) => {
+    /** The crash card takes the studio away, and Try again draws a new one. */
+    const again = () => {
+      act(() => root.unmount())
+      host.remove()
+      mount()
+    }
+
+    beforeEach(() => {
+      act(() => usePresentationStore.setState({ themes: [...ALL_BUILTIN_THEMES] }))
+      if (kind !== "Presentation") switchTo(kind)
+    })
+
+    it("finds the edits as they were, still unsaved", () => {
+      const id = open()
+      click(get("button", "Elements"))
+      click(get("button", "Add square"))
+      act(() => ps().setThemeDraftName("Easter"))
+      const edited = master()
+      again()
+      expect(open()).toBe(id)
+      expect(master()).toBe(edited)
+      expect(get("button", "Name: Easter. Rename")).toBeTruthy()
+      expect(isDirty()).toBe(true)
+      click(get("button", "Undo"))
+      expect(master().elements).toHaveLength(edited.elements.length - 1)
+    })
+
+    it("has nothing to save when nothing was edited", () => {
+      again()
+      expect(isDirty()).toBe(false)
+    })
+  })
+
   it("shows the themes as tiles, marks the default and opens one on click", () => {
     const custom: PresentationTheme = {
       ...ps().themes[0],
