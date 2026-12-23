@@ -9,7 +9,7 @@ import { MicIcon, MicOffIcon, SparklesIcon, RefreshCwIcon, MonitorUpIcon } from 
 import { EmptyState } from "@/components/ui/empty-state"
 import { useSetup } from "@/engine/first-launch"
 import { useSettingsStore } from "@/stores/settings-store"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { splitVerseRefs } from "@/lib/verse-refs"
 import { useTranscriptStore } from "@/stores"
 import { useTranscription } from "@/hooks/use-transcription"
@@ -27,6 +27,9 @@ function formatAgo(ms: number): string {
 
 /** A transcript line (Figma "Transcript line"): Inter 16/145%, -0.5%. */
 const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text wrap-break-word"
+
+/** A small pill under the summary, pressed over 36 px of height through its 1 px border. */
+const SUMMARY_BUTTON = cn(TALL_HIT, "h-6 text-xs after:-inset-y-[7px]")
 
 /** How close to the end still counts as reading the newest words. */
 const END_SLACK_PX = 24
@@ -265,7 +268,7 @@ export function TranscriptPanel() {
             <Button
               variant="outline"
               size="sm"
-              className="h-6 text-xs"
+              className={SUMMARY_BUTTON}
               onClick={sermon.refreshNow}
               disabled={sermon.status === "updating"}
             >
@@ -277,7 +280,7 @@ export function TranscriptPanel() {
             <Button
               variant="outline"
               size="sm"
-              className="h-6 text-xs"
+              className={SUMMARY_BUTTON}
               onClick={sermon.addToSchedule}
               disabled={sermon.paragraphs.length === 0}
             >
