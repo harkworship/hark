@@ -63,13 +63,13 @@ describe("hymnal import notice", () => {
     expect(invoke.mock.calls.filter(([cmd]) => String(cmd).startsWith("import"))).toEqual([])
   })
 
-  it("posts one warning that counts the errors and quotes the first", async () => {
+  it("posts one warning that counts the skipped songs and quotes the first reason", async () => {
     result.errors = ["Row 4: no title", "Row 9: no lyrics"]
     await importJson()
 
     expect(island.get().notice).toMatchObject({
       tone: "warn",
-      title: 'Imported 10 songs into "New", 2 skipped. 2 errors',
+      title: 'Imported 10 songs into "New", 2 skipped',
       detail: "Row 4: no title (+1 more)",
     })
     expect(island.get().alarm).toContain("Row 4: no title")

@@ -19,14 +19,13 @@ async function afterImport(result: ImportResult) {
   let msg = `Imported ${result.imported} ${result.imported === 1 ? "song" : "songs"} into "${result.name}"`
   if (result.skipped > 0) msg += `, ${result.skipped} skipped`
 
-  // One notice: a second would replace the first at once. With errors it
-  // is a warning that counts them and quotes the first.
-  const errors = result.errors.length
-  if (errors > 0) {
-    const extra = errors > 1 ? ` (+${errors - 1} more)` : ""
-    notify.warn(`${msg}. ${errors} ${errors === 1 ? "error" : "errors"}`, {
-      detail: `${result.errors[0]}${extra}`,
-    })
+  // One notice: a second would replace the first at once. When songs were
+  // skipped it is a warning that quotes the first reason. The list stops at
+  // twenty, so the count comes from `skipped`.
+  const [first] = result.errors
+  if (first !== undefined) {
+    const more = result.skipped - 1
+    notify.warn(msg, { detail: more > 0 ? `${first} (+${more} more)` : first })
   } else {
     notify.success(msg)
   }
