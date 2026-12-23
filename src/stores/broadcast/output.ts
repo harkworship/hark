@@ -77,8 +77,8 @@ let missed = false
 
 /**
  * The newest frame was sent, or it wasn't and the room still sees the one
- * before. Sending that same frame again is safe: a newer one would have
- * replaced this message.
+ * before. `again` sends that same frame, unless a newer one has gone out by the
+ * time it is pressed.
  */
 function sayWhetherSent(sent: boolean, again: () => void) {
   if (sent && missed) notify.clear("room-push")
@@ -127,7 +127,9 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
     )
     .then((sent) => {
       if (push === pushes && (sent || cut === undefined))
-        sayWhetherSent(sent, () => void pushToOutput(frame, cut))
+        sayWhetherSent(sent, () => {
+          if (push === pushes) void pushToOutput(frame, cut)
+        })
       return sent
     })
 }
