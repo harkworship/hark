@@ -62,6 +62,8 @@ let pressed: Element | null = null
  * next Space or Enter is eaten once. See `noteKey`.
  */
 let keyPressed: Element | null = null
+/** The slider a pointer is dragging, unless the keyboard had already put focus on it. */
+let dragged: HTMLElement | null = null
 
 /**
  * Whether focus put back on `el` gives it Space and Enter, because it had the
@@ -175,6 +177,12 @@ function onPointerDown(e: PointerEvent): void {
   kept = null
   pressed = target
   keyPressed = null
+  dragged =
+    target instanceof HTMLInputElement &&
+    target.type === "range" &&
+    target !== document.activeElement
+      ? target
+      : null
   // A click means the operator moved on from a tabbed control that went away,
   // so Space Takes again. A tabbed control still there keeps its keys.
   if (tabbedTo !== null && !tabbedTo.isConnected) tabbedTo = null
@@ -193,6 +201,15 @@ function onPointerDown(e: PointerEvent): void {
   if (document.body.style.pointerEvents === "none") return
   homeLost = false
   keyboardHomes.clear()
+}
+
+/**
+ * A slider let go after a drag gives focus back to the page. It counts as a
+ * field, so it would keep Take, Blank and the arrows from the room.
+ */
+function onPointerEnd(): void {
+  dragged?.blur()
+  dragged = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {
@@ -245,6 +262,8 @@ export function forgetTabbed(): void {
 /** Follow focus and presses in the main window. Returns the stop. */
 export function watchKeyFocus(): () => void {
   window.addEventListener("pointerdown", onPointerDown, true)
+  window.addEventListener("pointerup", onPointerEnd, true)
+  window.addEventListener("pointercancel", onPointerEnd, true)
   window.addEventListener("focusin", onFocusIn, true)
   window.addEventListener("blur", onWindowBlur)
   window.addEventListener("keyup", onKeyUp)
@@ -254,9 +273,12 @@ export function watchKeyFocus(): () => void {
     kept = null
     pressed = null
     keyPressed = null
+    dragged = null
     homeLost = false
     keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)
+    window.removeEventListener("pointerup", onPointerEnd, true)
+    window.removeEventListener("pointercancel", onPointerEnd, true)
     window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("blur", onWindowBlur)
     window.removeEventListener("keyup", onKeyUp)

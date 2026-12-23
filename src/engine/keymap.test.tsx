@@ -824,6 +824,56 @@ describe("operator keys", () => {
     expect(take).not.toHaveBeenCalled()
   })
 
+  describe("a slider", () => {
+    const field = (type: string) => {
+      const input = document.createElement("input")
+      input.type = type
+      document.body.appendChild(input)
+      return input
+    }
+    /** Press `el`, which gives it focus, then let go over `over`. */
+    const drag = (el: HTMLElement, over: Element = el, end = "pointerup") => {
+      el.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+      el.focus()
+      over.dispatchEvent(new Event(end, { bubbles: true }))
+    }
+
+    it("gives the keys back to the room once it is let go", () => {
+      const slider = field("range")
+      drag(slider)
+      press(document.activeElement!, { key: "b", code: "KeyB" })
+      press(document.activeElement!, { key: "ArrowRight" })
+      press(document.activeElement!, { key: " ", code: "Space" })
+      expect(black).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(take).toHaveBeenCalledTimes(1)
+    })
+
+    it("does so when it is let go elsewhere, or the drag is cut off", () => {
+      const slider = field("range")
+      drag(slider, document.body)
+      expect(document.activeElement).toBe(document.body)
+      drag(slider, slider, "pointercancel")
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it("keeps its arrows when Tab reached it, even after a drag", () => {
+      const slider = field("range")
+      tabTo(slider)
+      drag(slider)
+      const arrow = press(slider, { key: "ArrowRight" })
+      expect(document.activeElement).toBe(slider)
+      expect(arrow.defaultPrevented).toBe(false)
+      expect(next).not.toHaveBeenCalled()
+    })
+
+    it("is not mistaken for a text field, which keeps focus after a click", () => {
+      const text = field("text")
+      drag(text)
+      expect(document.activeElement).toBe(text)
+    })
+  })
+
   it("shows the heard item on Shift+Enter and never takes Preview with it", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     island.reset()
