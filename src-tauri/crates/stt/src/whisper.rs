@@ -410,7 +410,7 @@ impl<'a> Decoder<'a> {
         // whisper-rs calls what it stored as if it were an `F`, and what it stores is a boxed
         // closure, so `F` has to be one too.
         type Asked = Box<dyn FnMut() -> bool>;
-        let asked: Asked = Box::new(slot.outwaited(grace, self.cut_short.clone()));
+        let asked: Asked = Box::new(slot.outwaited(grace, self.cut_short.clone(), Instant::now));
         self.params.set_abort_callback_safe::<_, Asked>(asked);
     }
 

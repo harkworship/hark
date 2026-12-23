@@ -32,6 +32,9 @@ whisper-rs = { version = "0.16", features = ["metal", "raw-api"], optional = tru
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 whisper-rs = { version = "0.16", features = ["raw-api"], optional = true }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [features]
 whisper = ["dep:whisper-rs"]
 vulkan = ["whisper", "whisper-rs/vulkan"]
