@@ -1,5 +1,5 @@
 import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
-import { wordsOf } from "@/lib/stage-text"
+import { shownText, wordsOf } from "@/lib/stage-text"
 import {
   currentProgramRevision,
   isHeld,
@@ -194,7 +194,10 @@ function onScreenFrame(b: BroadcastNow): Frame | null {
 }
 
 function slideText(slide: Slide): string {
-  return slide.elements.flatMap((e) => (e.type === "text" && e.text ? [e.text] : [])).join("   ")
+  return shownText(slide.elements)
+    .map((e) => e.text)
+    .filter(Boolean)
+    .join("   ")
 }
 
 /** How many slides an item has, for "3 of 8". Single-slide items say nothing. */

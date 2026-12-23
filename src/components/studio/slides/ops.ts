@@ -4,6 +4,7 @@
  */
 import type { SlideElement, TextElement } from "@/types/presentation"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
+import { shownText } from "@/lib/stage-text"
 import { align, distribute, normalizeDeg, type AlignMode } from "../geometry"
 
 function newId(): string {
@@ -294,8 +295,8 @@ const LOCKUP_NAMES = new Set(["Series title", "Series title connector"])
 
 /** The caption for a slide in the strip and grid: its first line of text. */
 export function slideTitle(elements: SlideElement[]): string {
-  const texts = elements
-    .filter((e): e is TextElement => e.type === "text" && e.text.trim().length > 0)
+  const texts = shownText(elements)
+    .filter((e) => e.text.trim().length > 0)
     .sort((a, b) => a.y - b.y || b.fontSize - a.fontSize)
   const lockup = texts.filter((e) => e.name && LOCKUP_NAMES.has(e.name))
   if (lockup.length > 1) {
