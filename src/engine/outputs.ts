@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { availableMonitors } from "@tauri-apps/api/window"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds, type NdiFeed } from "@/stores/ndi-store"
 import {
   mainUnplaced,
+  readDisplays,
   roomShowsRetained,
   secondaryDisplay,
   SHOWN_AS_ASKED,
@@ -127,16 +127,14 @@ function isOpen(screen: Screen) {
  * saved, as the one made at start isn't.
  */
 async function placeUnpicked(screen: Screen) {
-  const before = useOutputStore.getState()
-  if (before.picked[screen] || (screen === "live" && !mainUnplaced(before))) return
-  const monitors = await availableMonitors().catch(() => [])
+  if (useOutputStore.getState().picked[screen]) return
+  const displays = await readDisplays()
   const s = useOutputStore.getState()
-  if (s.picked[screen] || monitors.length === 0) return
-  useOutputStore.setState(
-    screen === "live"
-      ? (secondaryDisplay(monitors, s.shownOn.stage) ?? {})
-      : stageDisplay(monitors, s),
-  )
+  if (s.picked[screen] || displays.list.length === 0) return
+  if (screen === "stage") useOutputStore.setState(stageDisplay(displays, s))
+  else if (mainUnplaced(displays, s)) {
+    useOutputStore.setState(secondaryDisplay(displays, s.shownOn.stage) ?? {})
+  }
 }
 
 /**

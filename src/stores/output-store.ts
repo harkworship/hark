@@ -1,7 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { availableMonitors } from "@tauri-apps/api/window"
+import { availableMonitors, currentMonitor, primaryMonitor } from "@tauri-apps/api/window"
 import { nameIsOwn, type Display } from "@/lib/screens"
 
 /** How a screen window got to the display it was shown on. */
@@ -112,12 +112,46 @@ function asDisplay(v: unknown): Display | null {
 
 type Monitor = Awaited<ReturnType<typeof availableMonitors>>[number]
 
-/** The display at (0,0) is the primary one, where the operator's own window is. */
-const isPrimary = (m: Display) => m.position.x === 0 && m.position.y === 0
+/** The displays connected now, and which of them is the operator's own. */
+interface Displays {
+  list: Monitor[]
+  own: Monitor | null
+}
 
-/** Main has no display of its own yet: none was picked, and none but the primary was there. */
-export function mainUnplaced(s: Pick<OutputState, "picked" | "monitor">): boolean {
-  return !s.picked.live && (!s.monitor || isPrimary(s.monitor))
+/**
+ * The operator's own display is the primary one. Where the system names none,
+ * as under Wayland, it is the one Hark's window is on, and failing that the
+ * one at (0,0). The list is empty when it can't be read.
+ */
+export async function readDisplays(): Promise<Displays> {
+  const [list, primary] = await Promise.all([
+    availableMonitors().catch(() => []),
+    primaryMonitor().catch(() => null),
+  ])
+  const own =
+    primary ??
+    (await currentMonitor().catch(() => null)) ??
+    list.find((m) => m.position.x === 0 && m.position.y === 0) ??
+    null
+  return { list, own }
+}
+
+const samePlace = (a: Display, b: Display) =>
+  a.position.x === b.position.x && a.position.y === b.position.y
+
+function isOwn({ list, own }: Displays, m: Display): boolean {
+  if (!own) return false
+  if (samePlace(m, own)) return true
+  // One kept from before the displays were rearranged is told by its name.
+  return m.name !== null && m.name === own.name && list.filter((o) => o.name === m.name).length < 2
+}
+
+/** Main has no display of its own yet: none was picked, and none but the operator's was there. */
+export function mainUnplaced(
+  displays: Displays,
+  s: Pick<OutputState, "picked" | "monitor">,
+): boolean {
+  return !s.picked.live && (!s.monitor || isOwn(displays, s.monitor))
 }
 
 /**
@@ -126,20 +160,17 @@ export function mainUnplaced(s: Pick<OutputState, "picked" | "monitor">): boolea
  * on, where the other screen is. Null with one display.
  */
 export function secondaryDisplay(
-  monitors: Monitor[],
+  displays: Displays,
   avoid?: Display | null,
 ): Pick<OutputState, "monitorIndex" | "monitor"> | null {
-  if (monitors.length < 2) return null
-  const index = monitors.findIndex(
-    (m) =>
-      !isPrimary(m) &&
-      !(avoid && m.position.x === avoid.position.x && m.position.y === avoid.position.y),
-  )
-  const display = index < 0 ? null : asDisplay(monitors[index])
+  const { list } = displays
+  if (list.length < 2) return null
+  const index = list.findIndex((m) => !isOwn(displays, m) && !(avoid && samePlace(m, avoid)))
+  const display = index < 0 ? null : asDisplay(list[index])
   if (!display) return null
   return {
     monitorIndex: index,
-    monitor: { ...display, nameUnique: nameIsOwn(monitors, monitors[index]!) },
+    monitor: { ...display, nameUnique: nameIsOwn(list, list[index]!) },
   }
 }
 
@@ -147,21 +178,22 @@ export function secondaryDisplay(
  * The display Stage takes until the operator picks one: a free secondary
  * screen, so it covers neither the operator's own nor the room's. While
  * Main's display isn't known or isn't connected, the first secondary one is
- * kept for Main. With none free, it is whichever comes first in the list.
+ * kept for Main. With none free, it is the operator's own.
  */
 export function stageDisplay(
-  monitors: Monitor[],
+  displays: Displays,
   s: OutputState,
 ): Pick<OutputState, "stageMonitorIndex" | "stageMonitor"> {
-  const main = s.shownOn.live ?? s.monitor ?? monitors[s.monitorIndex]
+  const { list } = displays
+  const main = s.shownOn.live ?? s.monitor ?? list[s.monitorIndex]
   // By name too, since Main is found by its name after its display moves.
-  const named = mainUnplaced(s) ? [] : monitors.filter((m) => m.name === main?.name)
+  const named = mainUnplaced(displays, s) ? [] : list.filter((m) => m.name === main?.name)
   const room =
-    named.find((m) => m.position.x === main?.position.x && m.position.y === main.position.y) ??
-    named[0] ??
-    secondaryDisplay(monitors)?.monitor
-  const free = secondaryDisplay(monitors, room)
-  return { stageMonitorIndex: free?.monitorIndex ?? 0, stageMonitor: free?.monitor ?? null }
+    named.find((m) => main && samePlace(m, main)) ?? named[0] ?? secondaryDisplay(displays)?.monitor
+  const free = secondaryDisplay(displays, room)
+  if (free) return { stageMonitorIndex: free.monitorIndex, stageMonitor: free.monitor }
+  const own = list.findIndex((m) => isOwn(displays, m))
+  return { stageMonitorIndex: Math.max(own, 0), stageMonitor: null }
 }
 
 // The target monitors persist to output.json. The Program panel and stage
@@ -176,17 +208,17 @@ export async function hydrateOutput(): Promise<void> {
   outStore = await openStore("output.json")
   const saved = await outStore.get<number>("monitorIndex")
   const savedStage = await outStore.get<number>("stageMonitorIndex")
-  useOutputStore.setState({
-    picked: { live: typeof saved === "number", stage: typeof savedStage === "number" },
-  })
+  const picked = { live: typeof saved === "number", stage: typeof savedStage === "number" }
+  useOutputStore.setState({ picked })
+  const displays = picked.live && picked.stage ? null : await readDisplays()
   if (typeof saved === "number") {
     useOutputStore.setState({
       monitorIndex: saved,
       monitor: asDisplay(await outStore.get("monitor")),
     })
-  } else {
+  } else if (displays) {
     // First run: target a secondary screen if present.
-    const secondary = secondaryDisplay(await availableMonitors())
+    const secondary = secondaryDisplay(displays)
     if (secondary) useOutputStore.setState(secondary)
   }
   if (typeof savedStage === "number") {
@@ -194,9 +226,8 @@ export async function hydrateOutput(): Promise<void> {
       stageMonitorIndex: savedStage,
       stageMonitor: asDisplay(await outStore.get("stageMonitor")),
     })
-  } else {
-    const monitors = await availableMonitors().catch(() => [])
-    useOutputStore.setState(stageDisplay(monitors, useOutputStore.getState()))
+  } else if (displays) {
+    useOutputStore.setState(stageDisplay(displays, useOutputStore.getState()))
   }
   useOutputStore.subscribe((state, prev) => {
     const live =

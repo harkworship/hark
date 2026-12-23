@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
  * does: on the named display, or on the index when none is named.
  */
 const { backend, disk, invoke, heard } = vi.hoisted(() => {
-  const backend = { list: [] as unknown[] }
+  const backend = {
+    list: [] as unknown[],
+    /** The primary display: the first in the list unless a test names one, or null for none. */
+    primary: undefined as unknown,
+    /** The display Hark's own window is on. */
+    current: null as unknown,
+    /** The display list can't be read. */
+    broken: false,
+  }
   const disk = new Map<string, unknown>()
   const heard = new Map<string, (e: { payload: unknown }) => void>()
   type D = { name: string | null; position: { x: number }; size: { width: number } }
@@ -68,8 +76,11 @@ vi.mock("@tauri-apps/plugin-store", () => {
   }
 })
 vi.mock("@tauri-apps/api/window", () => ({
-  availableMonitors: () => Promise.resolve(backend.list),
-  primaryMonitor: () => Promise.resolve(backend.list[0] ?? null),
+  availableMonitors: () =>
+    backend.broken ? Promise.reject("no display list") : Promise.resolve(backend.list),
+  primaryMonitor: () =>
+    Promise.resolve(backend.primary === undefined ? (backend.list[0] ?? null) : backend.primary),
+  currentMonitor: () => Promise.resolve(backend.current),
 }))
 
 const display = (name: string, x: number) => ({
@@ -103,6 +114,9 @@ beforeEach(() => {
   vi.useFakeTimers()
   disk.clear()
   invoke.mockClear()
+  backend.primary = undefined
+  backend.current = null
+  backend.broken = false
 })
 
 afterEach(() => {
@@ -186,6 +200,47 @@ describe("the first run's pick of a screen", () => {
       monitor: { ...LAPTOP, nameUnique: true },
     })
   })
+})
+
+describe("a projector arranged left of the laptop", () => {
+  const LEFT = display("Epson Projector", 0)
+  const RIGHT = display("Built-in Display", 1920)
+
+  it.each([
+    ["is the primary display", { primary: RIGHT }],
+    ["has Hark's window, where no display is primary", { primary: null, current: RIGHT }],
+  ])("gets Main when the laptop %s", async (_, known) => {
+    Object.assign(backend, { list: [LEFT, RIGHT], ...known })
+    const app = await start()
+    await app.outputs.toggle("live")
+    expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 0, display: LEFT })
+    // With no third display, Stage goes over the laptop, never over the room.
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 1, display: null })
+  })
+
+  it("gets Main when it is plugged in after a Show over the laptop", async () => {
+    backend.list = [LAPTOP]
+    const app = await start()
+    await app.outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    await app.outputs.toggle("live")
+    expect(app.useOutputStore.getState().outputOpen).toBe(false)
+    Object.assign(backend, { list: [LEFT, RIGHT], primary: RIGHT })
+    invoke.mockClear()
+    await app.outputs.toggle("live")
+    expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 0, display: LEFT })
+  })
+})
+
+it("saves a screen picked after a start that couldn't read the displays", async () => {
+  Object.assign(backend, { list: [LAPTOP, PROJECTOR], broken: true })
+  const app = await start()
+  backend.broken = false
+  await app.outputs.toggle("live")
+  await app.pickScreen("live", app.displayKey(PROJECTOR))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(disk.get("monitor")).toMatchObject(PROJECTOR)
 })
 
 describe("Stage's display before one is picked", () => {
