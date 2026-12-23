@@ -500,6 +500,26 @@ describe("notices", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("brings back a warning that good news covered, for the time it had left", () => {
+    island.notify({ tone: "warn", title: "The laptop is running on battery" })
+    vi.advanceTimersByTime(1000)
+    island.notify({ tone: "success", title: "Saved" })
+    expect(island.get().notice?.title).toBe("Saved")
+    vi.advanceTimersByTime(4000)
+    expect(island.get().notice?.title).toBe("The laptop is running on battery")
+    vi.advanceTimersByTime(6999)
+    expect(island.get().notice).not.toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("lets a newer warning take the place of an older one for good", () => {
+    island.notify({ tone: "warn", title: "Slow disk" })
+    island.notify({ tone: "warn", title: "Disk full" })
+    vi.advanceTimersByTime(8000)
+    expect(island.get().notice).toBeNull()
+  })
+
   it("does not bring back a notice that a newer one with its id replaced, or a busy one", () => {
     const run = () => {}
     island.notify({ id: "drop", tone: "info", title: "Dropped", action: { label: "Undo", run } })
