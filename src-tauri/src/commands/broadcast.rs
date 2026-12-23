@@ -8,29 +8,6 @@ use tauri::State;
 use crate::state::lock_or_recover;
 use hark_broadcast::ndi::{NdiAlphaMode, NdiRuntime, NdiSessionInfo, NdiStartRequest};
 
-#[derive(Serialize)]
-pub struct MonitorInfo {
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[tauri::command]
-pub fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> {
-    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
-    Ok(monitors
-        .iter()
-        .map(|m| {
-            let size = m.size();
-            MonitorInfo {
-                name: m.name().cloned().unwrap_or_else(|| "Unknown".to_string()),
-                width: size.width,
-                height: size.height,
-            }
-        })
-        .collect())
-}
-
 // Starting NDI loads its library, and all three wait for a frame that is going out. On the
 // main thread that held every window still.
 #[tauri::command(async)]

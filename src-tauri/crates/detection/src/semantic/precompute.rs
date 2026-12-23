@@ -1,5 +1,5 @@
 //! Embeds every Bible verse and writes the binary files that
-//! `HnswVectorIndex::load` reads, plus the manifest the app checks before it
+//! `FlatVectorIndex::load` reads, plus the manifest the app checks before it
 //! pairs them with a model. Needs the `onnx` feature.
 
 #[cfg(feature = "onnx")]

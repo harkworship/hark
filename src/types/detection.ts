@@ -32,14 +32,6 @@ export interface ReadingAdvance {
   confidence: number
 }
 
-export interface DetectionStatus {
-  has_direct: boolean
-  has_semantic: boolean
-  paraphrase_enabled?: boolean
-  embedder_device?: string
-  whisper_device?: string
-}
-
 /** What semantic_search sends back. words_failed: the word search broke but vector hits came. */
 export interface MeaningReply {
   hits: SemanticSearchResult[]

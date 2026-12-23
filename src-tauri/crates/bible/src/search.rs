@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::{translation_schema, BibleDb};
 use crate::error::BibleError;
-use crate::models::{Book, Verse};
+use crate::models::Verse;
 
 /// A verse with its BM25 relevance rank from FTS5 full-text search.
 /// There is one entry per verse reference, deduplicated across translations.
@@ -804,31 +804,6 @@ impl BibleDb {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(BibleError::from)
-    }
-
-    pub fn search_books(&self, query: &str) -> Result<Vec<Book>, BibleError> {
-        let conn = self.point_conn();
-        let pattern = format!("{query}%");
-        let mut stmt = conn.prepare(
-            "SELECT b.id, b.translation_id, b.book_number, b.name, b.abbreviation, b.testament, \
-                    (SELECT COALESCE(MAX(v.chapter), 0) FROM verses v \
-                     WHERE v.translation_id = b.translation_id AND v.book_number = b.book_number) \
-             FROM books b \
-             WHERE b.name LIKE ?1 OR b.abbreviation LIKE ?1 \
-             ORDER BY b.book_number",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![pattern], |row: &rusqlite::Row| {
-            Ok(Book {
-                id: row.get(0)?,
-                translation_id: row.get(1)?,
-                book_number: row.get(2)?,
-                name: row.get(3)?,
-                abbreviation: row.get(4)?,
-                testament: row.get(5)?,
-                chapters: row.get(6)?,
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }
 

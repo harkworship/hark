@@ -38,7 +38,6 @@ export type {
 } from "./schedule"
 export type {
   DetectionResult,
-  DetectionStatus,
   MeaningReply,
   ReadingAdvance,
   SemanticSearchResult,

@@ -113,9 +113,9 @@ pub async fn start_transcription(
     let provider_name = provider.as_deref().unwrap_or("deepgram");
     log::info!("Starting {provider_name} transcription: device_id={device_id:?}, gain={gain:?}");
     let stt_provider = if provider_name == "whisper" {
-        whisper_provider(&app, &state, use_gpu)?
+        whisper_provider(&app, use_gpu)?
     } else {
-        deepgram_provider(&state, api_key)?
+        deepgram_provider(api_key)?
     };
 
     reservation.keep();

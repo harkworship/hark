@@ -75,7 +75,7 @@ pub fn run() {
         .manage(quit::Quitting::default())
         .manage(commands::claude::DesignJobs::default())
         .manage(Mutex::new(state::AppState::new()))
-        .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
+        .manage(Mutex::new(hark_detection::SemanticDetector::stub()))
         .manage(Mutex::new(hark_broadcast::ndi::NdiRuntime::default()))
         .manage(Mutex::new(hark_detection::DirectDetector::new()))
         .manage(Mutex::new(hark_detection::DetectionMerger::new()))
@@ -129,17 +129,10 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::songs::search_songs,
         commands::songs::find_songs,
         commands::hymnal_import::import_openlyrics,
-        commands::hymnal_import::import_openlyrics_bytes,
         commands::hymnal_import::import_hark_hymnal,
-        commands::hymnal_import::import_hark_hymnal_bytes,
         commands::hymnal_import::delete_hymnal,
         commands::hymnal_import::rename_hymnal,
-        commands::detection::detect_verses,
-        commands::detection::detection_status,
         commands::detection::semantic_search,
-        commands::detection::toggle_paraphrase_detection,
-        commands::detection::reading_mode_status,
-        commands::detection::stop_reading_mode,
         commands::detection::set_ai_acceleration,
         commands::song_detection::set_number_hymnal,
         commands::song_detection::set_hymnals_off,
@@ -172,7 +165,6 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::cloud::summary_folder_exists,
         commands::cloud::summary_write_file,
         commands::cloud::summary_open_file,
-        commands::broadcast::list_monitors,
         commands::broadcast::start_ndi,
         commands::broadcast::stop_ndi,
         commands::broadcast::get_ndi_status,
@@ -220,10 +212,8 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::harkpres::deck_fonts,
         commands::remote::start_osc,
         commands::remote::stop_osc,
-        commands::remote::get_osc_status,
         commands::remote::start_http,
         commands::remote::stop_http,
-        commands::remote::get_http_status,
         commands::remote::update_remote_status,
         commands::remote::get_remote_address,
         commands::remote::new_remote_code,

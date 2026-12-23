@@ -110,38 +110,14 @@ pub(super) fn check_reading_mode(
         };
 
         if let Some(recent) = verse_info {
-            // Confidence tells an explicit reference apart from a false positive.
-            let detection_confidence = {
-                let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
-                let detector = lock_or_recover(&detector_state);
-                // Direct detections are always high confidence.
-                detector.recent_detections().front().map_or(0.0, |_| 0.95)
-            };
-
+            // Hark is already following this book and chapter, unless it stopped or
+            // lost its place. Any other clear reference moves the reading.
             let should_start = {
                 let rm = lock_or_recover(rm_managed);
-                if !rm.is_active() && !rm.has_verses() {
-                    true // Not active and nothing loaded, so start fresh
-                } else if !rm.is_active() && rm.has_verses() {
-                    // Paused. Restart on any new explicit reference.
-                    true
-                } else if rm.is_lost() {
-                    true // An explicit reference finds the place again
-                } else if rm.current_book() == recent.book_number
-                    && rm.current_chapter() == recent.chapter
-                {
-                    false // Already tracking this book and chapter
-                } else if rm.current_book() != recent.book_number && detection_confidence >= 0.90 {
-                    // A different book with high confidence is an explicit new
-                    // reference, like "John 1:1" while reading Exodus. Restart.
-                    true
-                } else if rm.current_book() == recent.book_number {
-                    // Same book, new chapter. The reader moved on.
-                    true
-                } else {
-                    // A different book with low confidence is likely a false positive.
-                    false
-                }
+                !rm.is_active()
+                    || rm.is_lost()
+                    || rm.current_book() != recent.book_number
+                    || rm.current_chapter() != recent.chapter
             };
 
             if should_start {

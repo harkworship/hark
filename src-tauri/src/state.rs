@@ -132,11 +132,6 @@ pub struct AppState {
     /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
     /// The embedder also reads the persisted store at boot, before hydration.
     pub ai_acceleration: String,
-    /// Active embedder device, set once at boot. Either "CPU" or "GPU (`DirectML`)".
-    pub embedder_device: String,
-    /// Active Whisper device, set for each transcription session. One of
-    /// "CPU", "GPU (Vulkan)" or "n/a (cloud)".
-    pub whisper_device: String,
 }
 
 impl AppState {
@@ -155,8 +150,6 @@ impl AppState {
             mic_gain: hark_audio::Gain::default(),
             deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
-            embedder_device: "CPU".to_string(),
-            whisper_device: "CPU".to_string(),
         }
     }
 }
@@ -254,8 +247,6 @@ mod tests {
     fn app_state_ai_acceleration_defaults_to_auto() {
         let s = AppState::new();
         assert_eq!(s.ai_acceleration, "auto");
-        assert_eq!(s.embedder_device, "CPU");
-        assert_eq!(s.whisper_device, "CPU");
     }
 
     #[test]

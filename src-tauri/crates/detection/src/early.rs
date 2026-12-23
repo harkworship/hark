@@ -421,7 +421,7 @@ mod tests {
         let d = to_detection(&hit, 7);
         assert_eq!(d.verse_ref.book_name, "James");
         assert_eq!((d.verse_ref.chapter, d.verse_ref.verse_start), (4, 8));
-        assert!(d.confidence < crate::merger::DEFAULT_AUTO_QUEUE_THRESHOLD);
+        assert!(d.confidence < crate::merger::AUTO_QUEUE_THRESHOLD);
         let merged = crate::DetectionMerger::new().merge(vec![], vec![d]);
         assert_eq!(merged.len(), 1);
         assert!(!merged[0].auto_queued);

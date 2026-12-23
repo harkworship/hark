@@ -8,8 +8,7 @@ use hark_detection::semantic::embedder::TextEmbedder;
 use hark_detection::semantic::index::VectorIndex;
 use hark_detection::semantic::profile::{find_model_file, EmbeddingProfile, IndexManifest};
 use hark_detection::{
-    Acceleration, DetectionError, DetectionPipeline, HnswVectorIndex, OnnxEmbedder,
-    SemanticDetector,
+    Acceleration, DetectionError, FlatVectorIndex, OnnxEmbedder, SemanticDetector,
 };
 use tauri::{AppHandle, Manager};
 
@@ -98,8 +97,8 @@ fn find_resource(installed: Option<&Path>, name: &str) -> Option<PathBuf> {
     places.find_map(|dir| Some(dir.join(name)).filter(|path| path.exists()))
 }
 
-/// Load the model and the verse vectors, then hand them to the detection
-/// pipeline. The pipeline is only locked to swap them in, so detection keeps
+/// Load the model and the verse vectors, then swap them in for the detector
+/// that finds nothing. It is locked only for the swap, so detection keeps
 /// running while the files load.
 fn load_files(app: &AppHandle, files: Files, acceleration: Acceleration) {
     log::info!("Embedding model file: {}", files.model.display());
@@ -113,8 +112,6 @@ fn load_files(app: &AppHandle, files: Files, acceleration: Acceleration) {
         }
     };
     log::info!("ONNX embedding model loaded on {}", embedder.device_label());
-    lock_or_recover(&app.state::<Mutex<AppState>>()).embedder_device =
-        embedder.device_label().to_string();
 
     let Some(verses) = files.verses else {
         log::info!("No pre-computed verse embeddings found. Run 'bun run export:verses' then the precompute binary.");
@@ -124,7 +121,7 @@ fn load_files(app: &AppHandle, files: Files, acceleration: Acceleration) {
         Ok(index) => {
             log::info!("Verse embeddings loaded ({} vectors)", index.len());
             let detector = SemanticDetector::new(Box::new(embedder), Box::new(index));
-            lock_or_recover(&app.state::<Mutex<DetectionPipeline>>()).set_semantic(detector);
+            *lock_or_recover(&app.state::<Mutex<SemanticDetector>>()) = detector;
         }
         Err(e) => log::warn!("Failed to load verse embeddings: {e}"),
     }
@@ -135,7 +132,7 @@ fn load_files(app: &AppHandle, files: Files, acceleration: Acceleration) {
 fn load_verses(
     verses: &Verses,
     embedder: &OnnxEmbedder,
-) -> Result<HnswVectorIndex, DetectionError> {
+) -> Result<FlatVectorIndex, DetectionError> {
     let dim = embedder.dimension();
     let made = IndexManifest::load(&verses.vectors)?;
     if !made.profile.same_space(embedder.profile()) || made.dimension != dim {
@@ -146,7 +143,7 @@ fn load_verses(
             embedder.profile().model
         )));
     }
-    HnswVectorIndex::load(&verses.vectors, &verses.ids, dim, made.format)
+    FlatVectorIndex::load(&verses.vectors, &verses.ids, dim, made.format)
 }
 
 #[cfg(test)]

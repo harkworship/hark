@@ -73,11 +73,6 @@ impl OscHandle {
             }
         }
     }
-
-    /// Check if the listener is still running.
-    pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::SeqCst)
-    }
 }
 
 impl Drop for OscHandle {
@@ -316,10 +311,10 @@ mod tests {
 
         let mut result = start_osc_listener(config, sink).expect("should bind");
         assert!(result.bound_port > 0);
-        assert!(result.handle.is_active());
+        assert!(result.handle.active.load(Ordering::SeqCst));
 
         result.handle.stop();
-        assert!(!result.handle.is_active());
+        assert!(!result.handle.active.load(Ordering::SeqCst));
     }
 
     #[test]

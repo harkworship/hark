@@ -183,16 +183,6 @@ impl NdiRuntime {
         self.resource_ndi_dir = Some(dir);
     }
 
-    /// Check if a specific session is active.
-    pub fn is_active(&self, session_id: &str) -> bool {
-        self.sessions.contains_key(session_id)
-    }
-
-    /// Check if any session is active.
-    pub fn any_active(&self) -> bool {
-        !self.sessions.is_empty()
-    }
-
     pub fn start(
         &mut self,
         session_id: String,
@@ -231,12 +221,6 @@ impl NdiRuntime {
         if let Some(existing) = self.sessions.remove(session_id) {
             log::info!("NDI[{session_id}]: stopping session");
             drop(existing);
-        }
-    }
-
-    pub fn stop_all(&mut self) {
-        for (id, _session) in self.sessions.drain() {
-            log::info!("NDI[{id}]: stopping session");
         }
     }
 
@@ -836,7 +820,6 @@ mod live_tests {
         // Stopping one output leaves the other sending.
         rt.stop("stage");
         rt.send_frame_rgba("audience", 1280, 720, &frame).unwrap();
-        rt.stop_all();
         drop(rt);
         std::fs::remove_dir_all(&ndi_dir).unwrap();
     }

@@ -17,10 +17,9 @@ use crate::state::{lock_or_recover, AppState};
 /// do anything without the DB. So this takes a blocking lock instead of
 /// try-and-skip. With try-and-skip, a spoken hymn number was lost whenever
 /// the semantic worker held `AppState` at that moment, and we saw that happen
-/// live. The worst case is a wait of a few ms. Only this function takes
-/// `AppState` and then `SongCooldown`, so the blocking lock can't deadlock.
-/// The cooldown guard is taken only while `AppState` is held, and both drop
-/// before the emit. The cooldown belongs to one session: a lookup from a
+/// live. The worst case is a wait of a few ms, and it can't deadlock: the
+/// `AppState` lock is let go before the `SongCooldown` one is taken, and that
+/// one before the emit. The cooldown belongs to one session: a lookup from a
 /// session that has stopped and been replaced returns without touching it.
 pub(super) fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use crate::commands::song_detection::SessionSpotter;

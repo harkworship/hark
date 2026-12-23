@@ -321,26 +321,12 @@ impl ReadingMode {
         !self.verses.is_empty()
     }
 
-    /// Resumes at the current verse after a pause.
-    pub fn resume(&mut self) {
-        if !self.verses.is_empty() {
-            self.active = true;
-            self.last_match_time = Instant::now();
-            let verse = self.verses.get(self.current_index).map_or(0, |v| v.verse_number);
-            log::info!("[READING] Resumed at: {} {}:{verse}", self.book_name, self.chapter);
-        }
-    }
-
     pub fn current_book(&self) -> i32 {
         self.book_number
     }
 
     pub fn current_chapter(&self) -> i32 {
         self.chapter
-    }
-
-    pub fn current_book_name(&self) -> &str {
-        &self.book_name
     }
 
     /// The current verse, or `None` while inactive.
@@ -350,17 +336,6 @@ impl ReadingMode {
         } else {
             None
         }
-    }
-
-    /// Turns reading mode off and drops the loaded verses. Called when the
-    /// user switches the toggle off.
-    pub fn deactivate(&mut self) {
-        if self.active || !self.verses.is_empty() {
-            log::info!("[READING] Deactivated (verses cleared)");
-        }
-        self.active = false;
-        self.verses.clear();
-        self.last_free.clear();
     }
 
     /// Looks for a chapter command such as "chapter N", "next chapter", or

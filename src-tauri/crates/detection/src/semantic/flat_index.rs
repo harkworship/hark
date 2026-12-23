@@ -1,6 +1,5 @@
-//! Brute-force cosine similarity index. Despite the name it doesn't build
-//! an HNSW graph. A full scan of about 31K verses at 1024 dims takes a few
-//! milliseconds, so approximate search isn't worth it yet.
+//! Finds the nearest verses by comparing the query with every one. A full scan of about
+//! 31K verses at 768 dims takes a few milliseconds, so an approximate graph isn't worth it.
 //!
 //! Only built with the `vector-search` feature.
 
@@ -30,14 +29,14 @@ enum VectorStorage {
 /// All stored and query vectors are L2-normalised, so the dot product is
 /// the cosine similarity.
 #[cfg(feature = "vector-search")]
-pub struct HnswVectorIndex {
+pub struct FlatVectorIndex {
     storage: VectorStorage,
     verse_ids: Vec<i64>,
     dimension: usize,
 }
 
 #[cfg(feature = "vector-search")]
-impl HnswVectorIndex {
+impl FlatVectorIndex {
     /// Loads the files written by `precompute_embeddings`. The ids file holds
     /// one native-endian `i64` per vector. The embeddings layout follows
     /// `format` (read from `verses.bin.json`).
@@ -118,7 +117,7 @@ impl HnswVectorIndex {
         }
 
         log::info!(
-            "HnswVectorIndex loaded: {num_vectors} vectors, dim={dim}, format={format:?}",
+            "FlatVectorIndex loaded: {num_vectors} vectors, dim={dim}, format={format:?}",
         );
 
         Ok(Self {
@@ -151,7 +150,7 @@ impl HnswVectorIndex {
 }
 
 #[cfg(feature = "vector-search")]
-impl VectorIndex for HnswVectorIndex {
+impl VectorIndex for FlatVectorIndex {
     fn search(&self, query: &[f32], k: usize) -> Result<Vec<SearchResult>, DetectionError> {
         if query.len() != self.dimension {
             return Err(DetectionError::Internal(format!(
@@ -242,7 +241,7 @@ mod tests {
         ];
         let ids = vec![10, 20, 30];
 
-        let index = HnswVectorIndex::from_vecs(embeddings, ids, dim).unwrap();
+        let index = FlatVectorIndex::from_vecs(embeddings, ids, dim).unwrap();
         assert_eq!(index.len(), 3);
 
         // Query closest to the second vector
@@ -256,7 +255,7 @@ mod tests {
 
     #[test]
     fn test_empty_index() {
-        let index = HnswVectorIndex::from_vecs(vec![], vec![], 4).unwrap();
+        let index = FlatVectorIndex::from_vecs(vec![], vec![], 4).unwrap();
         assert!(index.is_empty());
         let results = index.search(&[0.0; 4], 5).unwrap();
         assert!(results.is_empty());
@@ -265,7 +264,7 @@ mod tests {
     #[test]
     fn test_dimension_mismatch() {
         let index =
-            HnswVectorIndex::from_vecs(vec![vec![1.0, 0.0]], vec![1], 2).unwrap();
+            FlatVectorIndex::from_vecs(vec![vec![1.0, 0.0]], vec![1], 2).unwrap();
         let err = index.search(&[1.0, 0.0, 0.0], 1);
         assert!(err.is_err());
     }
@@ -298,8 +297,8 @@ mod tests {
         }
         std::fs::write(&i8_path, &i8_bytes).unwrap();
 
-        let idx_f32 = HnswVectorIndex::load(&f32_path, &ids_path, dim, VectorFormat::F32).unwrap();
-        let idx_i8 = HnswVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).unwrap();
+        let idx_f32 = FlatVectorIndex::load(&f32_path, &ids_path, dim, VectorFormat::F32).unwrap();
+        let idx_i8 = FlatVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).unwrap();
 
         let query = [0.6f32, 0.8, 0.0, 0.0];
         let r_f32 = idx_f32.search(&query, 3).unwrap();
@@ -314,7 +313,7 @@ mod tests {
 
         // Corrupt length is rejected for I8
         std::fs::write(&i8_path, &i8_bytes[..i8_bytes.len() - 1]).unwrap();
-        assert!(HnswVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).is_err());
+        assert!(FlatVectorIndex::load(&i8_path, &ids_path, dim, VectorFormat::I8).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use hark_bible::BibleDb;
-use hark_detection::{DetectionPipeline, MergedDetection, ReadingMode};
+use hark_detection::{MergedDetection, SemanticDetector};
 
 use crate::state::{lock_or_recover, AppState, NO_LIBRARY};
 
@@ -149,44 +149,6 @@ fn result(
     }
 }
 
-/// Run the detection pipeline on a piece of transcript text
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn detect_verses(
-    state: State<'_, Mutex<AppState>>,
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-    text: String,
-) -> Result<Vec<DetectionResult>, String> {
-    let merged = {
-        let mut pipeline = lock_or_recover(&pipeline_state);
-        pipeline.process(&text)
-    };
-    let app_state = lock_or_recover(&state);
-    let results: Vec<DetectionResult> = merged.iter().map(|m| to_result(&app_state, m)).collect();
-    Ok(results)
-}
-
-/// Check if semantic search is available
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn detection_status(
-    state: State<'_, Mutex<AppState>>,
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-) -> Result<DetectionStatusResult, String> {
-    let pipeline = lock_or_recover(&pipeline_state);
-    let has_semantic = pipeline.has_semantic();
-    let paraphrase_enabled = pipeline.use_synonyms();
-    drop(pipeline);
-    let app_state = lock_or_recover(&state);
-    Ok(DetectionStatusResult {
-        has_direct: true,
-        has_semantic,
-        paraphrase_enabled,
-        embedder_device: app_state.embedder_device.clone(),
-        whisper_device: app_state.whisper_device.clone(),
-    })
-}
-
 /// Update the AI acceleration preference, "auto" or "cpu". It mirrors the
 /// frontend setting. Whisper uses the new value the next time transcription
 /// starts. The embedder only reads the persisted store at app boot, so it
@@ -205,28 +167,6 @@ pub fn set_ai_acceleration(
     };
     log::info!("[AI] acceleration preference: {}", app_state.ai_acceleration);
     Ok(())
-}
-
-/// Turn paraphrase detection, which expands synonyms, on or off.
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn toggle_paraphrase_detection(
-    pipeline_state: State<'_, Mutex<DetectionPipeline>>,
-    enabled: bool,
-) -> Result<bool, String> {
-    let mut pipeline = lock_or_recover(&pipeline_state);
-    pipeline.set_use_synonyms(enabled);
-    log::info!("[DET] Paraphrase detection (synonyms) set to: {enabled}");
-    Ok(enabled)
-}
-
-#[derive(Serialize)]
-pub struct DetectionStatusResult {
-    pub has_direct: bool,
-    pub has_semantic: bool,
-    pub paraphrase_enabled: bool,
-    pub embedder_device: String,
-    pub whisper_device: String,
 }
 
 #[derive(Serialize)]
@@ -284,19 +224,22 @@ pub async fn semantic_search(
 
 fn search_by_meaning(
     state: &Mutex<AppState>,
-    pipeline_state: &Mutex<DetectionPipeline>,
+    meaning: &Mutex<SemanticDetector>,
     query: &str,
     k: usize,
     translation_id: Option<i64>,
 ) -> Result<MeaningReply, String> {
-    // Lock the pipeline for vector search. This can be slow when ONNX runs.
+    // This can be slow when ONNX runs, so nothing else is locked meanwhile.
     let vector_results = {
-        let mut pipeline = lock_or_recover(pipeline_state);
-        if !pipeline.has_semantic() {
+        let mut meaning = lock_or_recover(meaning);
+        if !meaning.is_ready() {
             return Err("Semantic search not available. The model or embeddings not loaded".into());
         }
-        pipeline.semantic_search(query, k)
-    }; // Pipeline lock dropped
+        meaning.search_query(query, k).map_err(|e| {
+            log::warn!("search by meaning failed for {query:?}: {e}");
+            format!("Search by meaning failed: {e}")
+        })?
+    };
 
     meaning_hits(state, vector_results, query, k, translation_id)
 }
@@ -402,36 +345,6 @@ fn rank_meaning_hits(
     results.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap_or(std::cmp::Ordering::Equal));
 
     Ok(MeaningReply { hits: results, words_failed })
-}
-
-/// Get reading mode status
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn reading_mode_status(
-    state: State<'_, Mutex<ReadingMode>>,
-) -> Result<ReadingModeStatus, String> {
-    let rm = lock_or_recover(&state);
-    Ok(ReadingModeStatus {
-        active: rm.is_active(),
-        current_verse: rm.current_verse(),
-    })
-}
-
-#[derive(Serialize)]
-pub struct ReadingModeStatus {
-    pub active: bool,
-    pub current_verse: Option<i32>,
-}
-
-/// Stop reading mode
-#[expect(clippy::unnecessary_wraps, reason = "Tauri command IPC contract returns Result")]
-#[tauri::command]
-pub fn stop_reading_mode(
-    state: State<'_, Mutex<ReadingMode>>,
-) -> Result<(), String> {
-    let mut rm = lock_or_recover(&state);
-    rm.deactivate();
-    Ok(())
 }
 
 #[cfg(test)]

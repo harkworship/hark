@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 use crate::types::{Detection, DetectionSource};
 
 /// Detections below this confidence are dropped.
-const DEFAULT_CONFIDENCE_THRESHOLD: f64 = 0.45;
+const CONFIDENCE_THRESHOLD: f64 = 0.45;
 
 /// Detections at or above this confidence are auto-queued.
-pub(crate) const DEFAULT_AUTO_QUEUE_THRESHOLD: f64 = 0.80;
+pub(crate) const AUTO_QUEUE_THRESHOLD: f64 = 0.80;
 
 /// Minimum gap between auto-queued results, in milliseconds.
 const DEFAULT_COOLDOWN: Duration = Duration::from_millis(2_500);
@@ -30,8 +30,6 @@ pub struct MergedDetection {
 /// shows them right away. A cooldown stops a burst of them from flooding the
 /// screen.
 pub struct DetectionMerger {
-    confidence_threshold: f64,
-    auto_queue_threshold: f64,
     cooldown: Duration,
     last_auto_display: Option<Instant>,
 }
@@ -39,17 +37,15 @@ pub struct DetectionMerger {
 impl DetectionMerger {
     pub fn new() -> Self {
         Self {
-            confidence_threshold: DEFAULT_CONFIDENCE_THRESHOLD,
-            auto_queue_threshold: DEFAULT_AUTO_QUEUE_THRESHOLD,
             cooldown: DEFAULT_COOLDOWN,
             last_auto_display: None,
         }
     }
 
     /// Drops semantic hits that duplicate a direct hit, sorts by confidence,
-    /// and removes anything below `confidence_threshold`. Items at or above
-    /// `auto_queue_threshold` are auto-queued, unless the last auto-queue was
-    /// less than `cooldown_ms` ago.
+    /// and removes anything below [`CONFIDENCE_THRESHOLD`]. Items at or above
+    /// [`AUTO_QUEUE_THRESHOLD`] are auto-queued, unless the last auto-queue was
+    /// less than `cooldown` ago.
     pub fn merge(
         &mut self,
         mut direct: Vec<Detection>,
@@ -65,14 +61,14 @@ impl DetectionMerger {
         if all.is_empty() {
             return Vec::new();
         }
-        all.retain(|detection| detection.confidence >= self.confidence_threshold);
+        all.retain(|detection| detection.confidence >= CONFIDENCE_THRESHOLD);
         let now = Instant::now();
         let cooling_down = self.last_auto_display.is_some_and(|last| now.duration_since(last) < self.cooldown);
         all.into_iter()
             .map(|detection| {
                 // A whole chapter is never shown by itself, only put on the schedule, so it
                 // neither waits for nor starts the cooldown.
-                let sure = detection.confidence >= self.auto_queue_threshold;
+                let sure = detection.confidence >= AUTO_QUEUE_THRESHOLD;
                 let auto_queued = sure && (detection.is_chapter_only || !cooling_down);
                 if auto_queued && !detection.is_chapter_only {
                     self.last_auto_display = Some(now);
@@ -83,14 +79,6 @@ impl DetectionMerger {
                 }
             })
             .collect()
-    }
-
-    pub fn set_confidence_threshold(&mut self, threshold: f64) {
-        self.confidence_threshold = threshold;
-    }
-
-    pub fn set_auto_queue_threshold(&mut self, threshold: f64) {
-        self.auto_queue_threshold = threshold;
     }
 
     pub fn set_cooldown_ms(&mut self, ms: u64) {
@@ -123,7 +111,7 @@ pub(crate) fn rank(candidates: &mut Vec<Detection>) {
             // A vector hit weighed down below the floor (a prayer, no shared words) is no
             // agreement.
             if matches!(duplicate.source, DetectionSource::Semantic { .. })
-                && duplicate.confidence >= DEFAULT_CONFIDENCE_THRESHOLD
+                && duplicate.confidence >= CONFIDENCE_THRESHOLD
                 && !evidence.as_ref().is_some_and(|other| duplicate.confidence <= other.confidence)
             {
                 evidence = Some(duplicate);

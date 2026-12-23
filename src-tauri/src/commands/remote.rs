@@ -156,25 +156,6 @@ async fn stop_osc_runtime(state: &Mutex<OscRuntime>) -> Result<(), String> {
     Ok(())
 }
 
-/// Get the current OSC listener status.
-#[tauri::command]
-pub async fn get_osc_status(
-    state: State<'_, Mutex<OscRuntime>>,
-) -> Result<OscStatus, String> {
-    let runtime = lock_or_recover(&state);
-
-    Ok(OscStatus {
-        running: runtime.handle.as_ref().is_some_and(hark_api::OscHandle::is_active),
-        port: runtime.bound_port,
-    })
-}
-
-#[derive(serde::Serialize)]
-pub struct OscStatus {
-    pub running: bool,
-    pub port: Option<u16>,
-}
-
 // --- HTTP Runtime ---
 
 /// Managed state for the HTTP API runtime.
@@ -413,19 +394,6 @@ pub async fn remote_disconnect_all(state: State<'_, Mutex<HttpRuntime>>) -> Resu
     Ok(())
 }
 
-/// Get the current HTTP API server status.
-#[tauri::command]
-pub async fn get_http_status(
-    state: State<'_, Mutex<HttpRuntime>>,
-) -> Result<HttpStatus, String> {
-    let runtime = lock_or_recover(&state);
-
-    Ok(HttpStatus {
-        running: runtime.handle.as_ref().is_some_and(hark_api::HttpHandle::is_active),
-        port: runtime.bound_port,
-    })
-}
-
 /// Replace the status snapshot with the one the frontend sends. Every field is
 /// sent each time, so a cleared verse reads as `null` instead of keeping the
 /// last one. Streams and the relay wake only when it changed.
@@ -437,12 +405,6 @@ pub async fn update_remote_status(
     let shared = lock_or_recover(&state).shared_status();
     push_status(&shared, status);
     Ok(())
-}
-
-#[derive(serde::Serialize)]
-pub struct HttpStatus {
-    pub running: bool,
-    pub port: Option<u16>,
 }
 
 /// How one role's phones reach Hark: the links carry that role's key, so

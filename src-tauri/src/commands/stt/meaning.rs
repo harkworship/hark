@@ -66,7 +66,7 @@ fn word_hits(
 ///    uses, so both share one cooldown and one auto-queue policy.
 ///
 /// Locks are taken one at a time and each is dropped before the next
-/// (`AppState`, pipeline, `AppState`, `DirectDetector`, `DetectionMerger`,
+/// (`AppState`, `SemanticDetector`, `AppState`, `DirectDetector`, `DetectionMerger`,
 /// the sent quotes, `AppState`). They are never nested.
 pub(super) fn run_semantic_detection(
     app: &AppHandle,
@@ -288,7 +288,7 @@ fn search_quote(
     said: &str,
     now_ms: u64,
 ) -> Vec<hark_detection::Detection> {
-    use hark_detection::{hybrid, DetectionPipeline};
+    use hark_detection::{hybrid, SemanticDetector};
 
     // 1. FTS5 live tiers, about 5-20ms. AppState is held only to clone the
     //    handle, so the query never makes other commands wait on it.
@@ -300,10 +300,10 @@ fn search_quote(
 
     // 2. Vector search, 50-400ms when the ONNX model is loaded.
     let hits = {
-        let pipeline_state: State<'_, Mutex<DetectionPipeline>> = app.state();
-        let mut pipeline = lock_or_recover(&pipeline_state);
-        if pipeline.has_semantic() {
-            pipeline.detect_semantic_hits(said)
+        let managed: State<'_, Mutex<SemanticDetector>> = app.state();
+        let mut meaning = lock_or_recover(&managed);
+        if meaning.is_ready() {
+            meaning.search(said)
         } else {
             log::info!("[DET-SEMANTIC] No vector model loaded, using FTS5 only");
             hark_detection::VectorHits::default()

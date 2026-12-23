@@ -20,8 +20,8 @@ use hark_detection::semantic::embedder::TextEmbedder;
 use hark_detection::semantic::index::VectorIndex;
 use hark_detection::semantic::profile::{find_model_file, EmbeddingProfile, IndexManifest};
 use hark_detection::{
-    hybrid, Acceleration, Detection, DetectionMerger, DetectionPipeline, DirectDetector,
-    HnswVectorIndex, MergedDetection, OnnxEmbedder, SemanticDetector, VerseRef,
+    hybrid, Acceleration, Detection, DetectionMerger, DirectDetector,
+    FlatVectorIndex, MergedDetection, OnnxEmbedder, SemanticDetector, VerseRef,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 type Want = [i32; 3];
 
 struct Bench {
-    pipeline: DetectionPipeline,
+    meaning: SemanticDetector,
     db: BibleDb,
 }
 
@@ -79,8 +79,8 @@ fn proc_kb(key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// Same chain as `lib.rs`: profile, ONNX embedder on CPU, manifest check, HNSW index.
-fn load_pipeline(model_dir: &Path, embed_dir: &Path) -> (DetectionPipeline, f64, f64) {
+/// Same chain as `lib.rs`: profile, ONNX embedder on CPU, manifest check, vector index.
+fn load_meaning(model_dir: &Path, embed_dir: &Path) -> (SemanticDetector, f64, f64) {
     let t = Instant::now();
     let model = find_model_file(model_dir).expect("no model file in HARK_BENCH_MODEL_DIR");
     let profile = EmbeddingProfile::load(model_dir).expect("profile");
@@ -103,15 +103,14 @@ fn load_pipeline(model_dir: &Path, embed_dir: &Path) -> (DetectionPipeline, f64,
         manifest.profile.same_space(embedder.profile()) && manifest.dimension == dim,
         "vectors do not match the model"
     );
-    let index = HnswVectorIndex::load(&bin, &ids, dim, manifest.format).expect("load index");
+    let index = FlatVectorIndex::load(&bin, &ids, dim, manifest.format).expect("load index");
     println!(
         "model on {}, {} vectors, {dim} dims",
         embedder.device_label(),
         index.len()
     );
-    let mut pipeline = DetectionPipeline::new();
-    pipeline.set_semantic(SemanticDetector::new(Box::new(embedder), Box::new(index)));
-    (pipeline, model_ms, ms(t))
+    let meaning = SemanticDetector::new(Box::new(embedder), Box::new(index));
+    (meaning, model_ms, ms(t))
 }
 
 /// Drops verses the direct detector emitted recently (step 6).
@@ -141,7 +140,7 @@ fn semantic(
     let fts = b.db.search_verses_bm25_live(text, 10).unwrap_or_default();
     st.fts.push(ms(t));
     let t = Instant::now();
-    let raw = b.pipeline.detect_semantic_raw(text);
+    let raw = b.meaning.search(text).detections;
     st.vector.push(ms(t));
     let t = Instant::now();
     let vector: Vec<Detection> = raw
@@ -446,9 +445,9 @@ fn main() {
     std::fs::copy(env_path("HARK_BENCH_DB"), &tmp_db).expect("copy db");
     let db = BibleDb::open(&tmp_db).expect("open db copy");
 
-    let (pipeline, model_ms, index_ms) = load_pipeline(&model_dir, &embed_dir);
+    let (meaning, model_ms, index_ms) = load_meaning(&model_dir, &embed_dir);
     let (rss_load, hwm_load) = (proc_kb("VmRSS:"), proc_kb("VmHWM:"));
-    let mut b = Bench { pipeline, db };
+    let mut b = Bench { meaning, db };
 
     let raw: Vec<(String, String, Vec<Want>)> = serde_json::from_str(
         &std::fs::read_to_string(env_path("HARK_BENCH_QUERIES")).expect("queries"),

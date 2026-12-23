@@ -16,7 +16,6 @@ use crate::state::{lock_or_recover, AppState};
 #[cfg(feature = "whisper")]
 pub(super) fn whisper_provider(
     app: &AppHandle,
-    state: &Mutex<AppState>,
     use_gpu: bool,
 ) -> Result<SttProvider, String> {
     use crate::commands::whisper_model;
@@ -32,29 +31,22 @@ pub(super) fn whisper_provider(
     );
 
     let provider = hark_stt::WhisperProvider::new(model_path, None, n_threads, use_gpu);
-    // device_label() is the device we asked for, which may not be the one in
-    // use. whisper.cpp falls back to CPU without telling us if Vulkan fails at
-    // model load, and the stored label isn't updated. We accept that.
-    let device = provider.device_label().to_string();
-    log::info!("Whisper device: {device}");
-    lock_or_recover(state).whisper_device = device;
+    // The device we asked for, which may not be the one in use: whisper.cpp falls
+    // back to the CPU without telling us when Vulkan fails.
+    log::info!("Whisper device: {}", provider.device_label());
     Ok(SttProvider::Whisper(provider))
 }
 
 #[cfg(not(feature = "whisper"))]
 pub(super) fn whisper_provider(
     _app: &AppHandle,
-    _state: &Mutex<AppState>,
     _use_gpu: bool,
 ) -> Result<SttProvider, String> {
     Err("Whisper support not compiled. Rebuild with --features whisper".into())
 }
 
 /// Deepgram, over the internet, with the key from Settings or the environment.
-pub(super) fn deepgram_provider(
-    state: &Mutex<AppState>,
-    api_key: String,
-) -> Result<SttProvider, String> {
+pub(super) fn deepgram_provider(api_key: String) -> Result<SttProvider, String> {
     let api_key = if api_key.is_empty() {
         std::env::var("DEEPGRAM_API_KEY").unwrap_or_default()
     } else {
@@ -66,7 +58,6 @@ pub(super) fn deepgram_provider(
                 .into(),
         );
     }
-    lock_or_recover(state).whisper_device = "n/a (cloud)".to_string();
     Ok(SttProvider::Deepgram(DeepgramClient::new(SttConfig {
         api_key,
         model: "nova-3".to_string(),

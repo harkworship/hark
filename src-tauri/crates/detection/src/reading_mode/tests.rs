@@ -81,16 +81,6 @@ fn a_word_and_its_th_noun_are_the_same_word() {
 }
 
 #[test]
-fn test_deactivate() {
-    let mut rm = ReadingMode::new();
-
-    assert!(rm.start(1, 44, "Acts", 15, 28, sample_verses()));
-    assert!(rm.is_active());
-    rm.deactivate();
-    assert!(!rm.is_active());
-}
-
-#[test]
 fn test_no_match_returns_none() {
     let mut rm = ReadingMode::new();
 

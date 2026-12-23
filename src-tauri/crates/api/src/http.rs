@@ -70,11 +70,6 @@ impl HttpHandle {
         self.hub.shut_down();
     }
 
-    /// Whether the server is still running.
-    pub fn is_active(&self) -> bool {
-        !self.hub.is_stopped()
-    }
-
     /// The key, code, phones and relay of this run.
     pub fn hub(&self) -> Arc<Hub> {
         self.hub.clone()
@@ -583,9 +578,9 @@ mod tests {
             .await
             .expect("should bind");
         assert!(result.bound_port > 0);
-        assert!(result.handle.is_active());
+        assert!(!result.handle.hub.is_stopped());
         result.handle.stop();
-        assert!(!result.handle.is_active());
+        assert!(result.handle.hub.is_stopped());
     }
 
     #[tokio::test]

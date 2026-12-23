@@ -9,9 +9,8 @@
 //!   * TXT folder: the Seventh-day Adventist raw-text layout (`NNN.txt`, one
 //!     hymn per file), ported from `data/download-hymnal.ts`.
 //!
-//! The `#[tauri::command]` wrappers decode their input (a path, a folder, or
-//! base64 bytes for drag-drop), run the matching parser, and pass the
-//! resulting [`hark_bible::NewSong`]s to `BibleDb::create_user_hymnal`. If no
+//! The `#[tauri::command]` wrappers read the file or folder, run the matching
+//! parser, and pass the resulting [`hark_bible::NewSong`]s to `BibleDb::create_user_hymnal`. If no
 //! song parses, the command returns an `Err` and creates no hymnal.
 //!
 //! # Known limitations
@@ -44,7 +43,7 @@ const MAX_ERRORS: usize = 20;
 /// The longest hymn is a few KB. A zip can claim to hold far more than its own size.
 const MOST_SONG_BYTES: u64 = 4 * 1024 * 1024;
 
-// ── Result and upload shapes, serialized to the TS layer ─────────────────────
+// ── Result shape, serialized to the TS layer ─────────────────────
 
 /// Outcome of one import: the new hymnal and how many songs made it in.
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -60,18 +59,6 @@ pub struct ImportResult {
     pub skipped: usize,
     /// Reasons for skipped songs or files, capped at [`MAX_ERRORS`].
     pub errors: Vec<String>,
-}
-
-/// One file from drag-and-drop. With native drag-drop disabled the webview
-/// sends bytes instead of a path.
-#[derive(Deserialize)]
-pub struct HymnalUpload {
-    /// Original file name, used in decode error messages.
-    name: String,
-    /// Base64 file contents. Accepts `data_base64` and the camelCase `dataBase64`
-    /// that the JS bridge tends to send.
-    #[serde(alias = "dataBase64")]
-    data_base64: String,
 }
 
 // ── Small namespace-tolerant XML DOM over quick-xml ──────────────────────────
@@ -1176,40 +1163,6 @@ pub async fn import_openlyrics(
     commit_import(&state, meta, songs, errors).await
 }
 
-/// Import an `OpenLyrics` `.zip` uploaded as base64 (drag-drop) into a new hymnal.
-#[tauri::command]
-pub async fn import_openlyrics_bytes(
-    state: State<'_, Mutex<AppState>>,
-    name: String,
-    language: Option<String>,
-    file: HymnalUpload,
-) -> Result<ImportResult, String> {
-    let trimmed_name = name.trim().to_string();
-    if trimmed_name.is_empty() {
-        return Err("hymnal name must not be empty".to_string());
-    }
-    let (songs, errors) = run_blocking(IMPORT_STOPPED, move || {
-        let bytes = super::upload::decode(&file.name, &file.data_base64)?;
-        let mut songs = Vec::new();
-        let mut errors = Vec::new();
-        // Drag-drop always delivers a zip. A folder can't be dropped as one blob.
-        parse_openlyrics_zip(&bytes, &mut songs, &mut errors)?;
-        songs.sort_by(|a, b| song_sort_key(a).cmp(&song_sort_key(b)));
-        Ok::<_, String>((songs, errors))
-    })
-    .await?;
-
-    let meta = HymnalMeta {
-        name: trimmed_name,
-        language: language
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| "en".to_string()),
-        family: None,
-    };
-    commit_import(&state, meta, songs, errors).await
-}
-
 /// Import a Hark hymnal. `path` is either a `.json` file, which carries its own
 /// metadata, or a directory in the SDA TXT layout. A directory needs `name`.
 #[tauri::command]
@@ -1245,20 +1198,6 @@ pub async fn import_hark_hymnal(
         .await?;
         commit_import(&state, meta, songs, errors).await
     }
-}
-
-/// Import a Hark hymnal `.json` uploaded as base64 (drag-drop).
-#[tauri::command]
-pub async fn import_hark_hymnal_bytes(
-    state: State<'_, Mutex<AppState>>,
-    file: HymnalUpload,
-) -> Result<ImportResult, String> {
-    let (meta, songs, errors) = run_blocking(IMPORT_STOPPED, move || {
-        let bytes = super::upload::decode(&file.name, &file.data_base64)?;
-        parse_hark_json_full(&String::from_utf8_lossy(&bytes))
-    })
-    .await?;
-    commit_import(&state, meta, songs, errors).await
 }
 
 /// Delete a user-imported hymnal.
