@@ -418,8 +418,8 @@ mod tests {
         // Built into the test, so it also runs when the binary is copied to
         // another machine, and moving the file breaks the build instead of
         // skipping. A Windows checkout may have CRLF line endings.
-        let source = include_str!("../../../../src/engine/remote.ts").replace("\r\n", "\n");
-        let start = source.find("const commands").expect("a commands map in remote.ts");
+        let source = include_str!("../../../../src/engine/remote/commands.ts").replace("\r\n", "\n");
+        let start = source.find("const commands").expect("a commands map in remote/commands.ts");
         let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
         let lines: Vec<&str> = block.lines().collect();
         let mut keys: Vec<&str> = lines.iter().filter_map(|line| key_of(line)).collect();
