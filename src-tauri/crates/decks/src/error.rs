@@ -99,6 +99,16 @@ impl DeckError {
             source,
         }
     }
+
+    /// A deck file that stopped being read. The system numbers its own faults, such as a
+    /// stick that was pulled out. One with no number is zip saying the bytes are wrong.
+    pub(crate) fn read(source: io::Error) -> Self {
+        if source.raw_os_error().is_some() {
+            Self::io("read this deck file", source)
+        } else {
+            Self::BadFile(source.to_string())
+        }
+    }
 }
 
 #[cfg(test)]

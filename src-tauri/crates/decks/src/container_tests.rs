@@ -9,13 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::import::import_reader;
 use crate::{
     export_deck, import_bytes, import_path, put_media, read_fonts_index, DeckError, ExportReport, FaceFile,
     LeftOutReason,
@@ -313,6 +314,63 @@ fn an_entry_bigger_than_it_claims_stops_the_import() {
     bytes[hits[1] - 46 + 24..hits[1] - 46 + 28].copy_from_slice(&100u32.to_le_bytes());
     assert!(import_bytes(root.path(), &bytes).is_err());
     assert!(files_under(root.path()).is_empty(), "no partial file is left behind");
+}
+
+/// A deck on a USB stick that is pulled out after `reads` more reads.
+struct Stick<'a> {
+    file: Cursor<&'a [u8]>,
+    reads: usize,
+}
+
+impl Read for Stick<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // What the system says of a drive that has gone.
+        const GONE: i32 = if cfg!(windows) { 21 } else { 5 };
+        self.reads = self.reads.checked_sub(1).ok_or_else(|| io::Error::from_raw_os_error(GONE))?;
+        self.file.read(buf)
+    }
+}
+
+impl Seek for Stick<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+#[test]
+fn a_stick_pulled_out_while_a_deck_opens_is_not_called_a_damaged_deck() {
+    let mut entries = basics(3);
+    entries.push(("media/0123456789abcdef.png", sample_bytes(5, 600_000), false));
+    entries.push(("media/0123456789abcdee.png", sample_bytes(6, 9_000), true));
+    for bytes in [build_zip(&entries), br#"{"id":"d","title":"t","slides":[]}"#.to_vec()] {
+        let mut reads = 0;
+        loop {
+            let root = tempfile::tempdir().unwrap();
+            let stick = Stick { file: Cursor::new(&bytes), reads };
+            let Err(err) = import_reader(root.path(), stick) else { break };
+            assert!(err.to_string().contains("that drive stopped answering"), "after {reads} reads: {err}");
+            reads += 1;
+        }
+        assert!(reads > 1);
+    }
+}
+
+#[test]
+fn a_damaged_deck_is_still_called_damaged() {
+    let root = tempfile::tempdir().unwrap();
+    let name = "media/0123456789abcdef.png";
+    let mut entries = basics(3);
+    entries.push((name, sample_bytes(5, 9_000), false));
+    let mut bytes = build_zip(&entries);
+    let at = bytes.windows(name.len()).position(|w| w == name.as_bytes()).unwrap() + name.len();
+    // The picture's bytes no longer add up to its checksum.
+    bytes[at + 100] ^= 0xFF;
+    let err = import_bytes(root.path(), &bytes).unwrap_err();
+    assert!(matches!(err, DeckError::BadFile(_)), "{err}");
+    // A copy that stopped halfway has lost the list at its end.
+    bytes.truncate(at + 100);
+    let err = import_bytes(root.path(), &bytes).unwrap_err();
+    assert!(matches!(err, DeckError::NotADeck), "{err}");
 }
 
 #[test]
