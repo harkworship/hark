@@ -22,6 +22,7 @@ vi.mock("./tauri", () => ({
   all: (fns: (() => void)[]) => () => fns.forEach((f) => f()),
 }))
 vi.mock("@/hooks/use-presentations", () => ({ refreshRenderedDeck: () => {} }))
+vi.mock("./heard-shown", () => ({ startHeardShown: () => () => {} }))
 vi.mock("./unhandled", () => ({ startUnhandledWatch: () => () => {} }))
 vi.mock("./notify", () => ({ notify: {} }))
 

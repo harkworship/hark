@@ -728,6 +728,14 @@ function clock(): string {
   return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 }
 
+/** Speech works again, so take its error down and let the next failure be told. The mic's own failure stays. */
+function forgetFailure(): void {
+  notify.clear(STT_ERROR)
+  if (reportedFailureFor === origin) reportedFailureFor = null
+  if (lastOriginError?.origin === origin) lastOriginError = null
+  if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
+}
+
 /**
  * Whisper reports a failed chunk and carries on without sending stt_connected
  * again, so its next words prove it is working. Deepgram's words do not: REST
@@ -743,10 +751,7 @@ function heardWords(): void {
     (t.connectionStatus === "error" || t.connectionStatus === "disconnected")
   ) {
     t.setConnectionStatus("connected")
-    notify.clear(STT_ERROR)
-    if (reportedFailureFor === origin) reportedFailureFor = null
-    if (lastOriginError?.origin === origin) lastOriginError = null
-    if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
+    forgetFailure()
   }
 }
 
@@ -757,10 +762,7 @@ export function startTranscriptionEvents(): () => void {
     onSession("stt_connected", () => {
       providerReady()
       transcript().setConnectionStatus("connected")
-      notify.clear(STT_ERROR)
-      if (reportedFailureFor === origin) reportedFailureFor = null
-      if (lastOriginError?.origin === origin) lastOriginError = null
-      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
+      forgetFailure()
       answerIfReady()
     }),
     // The live socket never opened but REST carries the words, a few seconds late.
@@ -771,10 +773,7 @@ export function startTranscriptionEvents(): () => void {
       transcript().setConnectionStatus("connected")
       // The status says words come late until the live socket connects.
       transcript().setLate(true)
-      notify.clear(STT_ERROR)
-      if (reportedFailureFor === origin) reportedFailureFor = null
-      if (lastOriginError?.origin === origin) lastOriginError = null
-      if (ownFailure?.id === session && ownFailure.why !== MIC_FAILED) ownFailure = null
+      forgetFailure()
       // First launch shows no late state of its own, so its start hears this too. A mic
       // test only shows words and leaves the service's notices alone.
       if (!transcription.testOnly()) notify.warn("Words are arriving late", { detail: message })

@@ -365,8 +365,8 @@ function TrimControls({
     if (!d || !el || duration <= 0) return
     const rect = el.getBoundingClientRect()
     const t = clamp01((e.clientX - rect.left) / rect.width) * duration
-    if (d.which === "in") d.in = Math.min(t, d.out - 0.1)
-    else d.out = Math.max(t, d.in + 0.1)
+    if (d.which === "in") d.in = Math.min(t, d.out - MIN_TRIM)
+    else d.out = Math.max(t, d.in + MIN_TRIM)
     paint(d.in, d.out)
   }
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -400,37 +400,27 @@ function TrimControls({
     onCommit({ outPoint: t })
   }
 
-  if (duration <= 0) {
-    // Mount the hidden video anyway so the duration can load.
-    return (
-      <video
-        src={playable(media.src)}
-        muted
-        preload="metadata"
-        className="hidden"
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration
-          if (Number.isFinite(d)) setMetaDuration(d)
-        }}
-      />
-    )
-  }
+  // Hidden, and only here to load the duration.
+  const meter = (
+    <video
+      src={playable(media.src)}
+      muted
+      preload="metadata"
+      className="hidden"
+      onLoadedMetadata={(e) => {
+        const d = e.currentTarget.duration
+        if (Number.isFinite(d)) setMetaDuration(d)
+      }}
+    />
+  )
+  if (duration <= 0) return meter
 
   const inFrac = clamp01(baseIn / duration)
   const outFrac = clamp01(baseOut / duration)
 
   return (
     <div className="flex flex-col gap-1">
-      <video
-        src={playable(media.src)}
-        muted
-        preload="metadata"
-        className="hidden"
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration
-          if (Number.isFinite(d)) setMetaDuration(d)
-        }}
-      />
+      {meter}
       <div className="flex items-center gap-2">
         <ScissorsIcon className="size-3 shrink-0 text-text-3" />
         <div ref={trackRef} className="relative h-2 flex-1 rounded-full bg-control">

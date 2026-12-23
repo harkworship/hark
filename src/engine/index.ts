@@ -4,6 +4,7 @@ import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/s
 import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
+import { startHeardShown } from "./heard-shown"
 import { startKeymap } from "./keymap"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
@@ -34,6 +35,7 @@ const parts: Record<string, () => () => void> = {
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
   detection: startDetectionEvents,
+  "heard list": startHeardShown,
   cloud: startCloud,
   sermon: startSermonLoop,
   // The summary deck in the schedule follows each rewrite and edit of its points.

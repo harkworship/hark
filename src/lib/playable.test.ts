@@ -84,7 +84,7 @@ describe("every video goes through playable", () => {
     }
     expect(missed).toEqual([])
     // Guards the scan itself: if the pattern stops matching, this fails.
-    expect(seen).toBeGreaterThanOrEqual(11)
+    expect(seen).toBeGreaterThanOrEqual(10)
   })
 
   it("never sets a bare native loop on a <video>", () => {

@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { startHeardShown } from "@/engine/heard-shown"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
@@ -93,6 +94,10 @@ afterEach(() => {
 })
 
 describe("Heard today rows", () => {
+  let stopMarking: () => void
+  beforeEach(() => void (stopMarking = startHeardShown()))
+  afterEach(() => stopMarking())
+
   it("lists the newest first, as Just now in Glacier, and the rest by the time heard", () => {
     expect(rows().map((r) => r.getAttribute("aria-label"))).toEqual(["John 3:16", "John 3:3"])
     expect(meta("John 3:16").textContent).toBe("Just now · KJV")

@@ -3,37 +3,7 @@ import { useCloudStore, type CloudAccount } from "@/stores/cloud-store"
 import { notify } from "./notify"
 
 /** What a failed Hark Cloud call says went wrong. `offline` means no answer came back at all. */
-export type CloudErrorKind =
-  | "unauthorized"
-  | "free_hour_used"
-  | "allowance_used"
-  | "busy"
-  | "sermon_cap"
-  | "too_long"
-  | "upstream"
-  | "bad_reply"
-  | "refused"
-  | "bad_request"
-  | "internal"
-  | "billing_unavailable"
-  | "no_subscription"
-  | "owner_only"
-  | "no_church"
-  | "not_found"
-  | "last_owner"
-  | "other"
-  | "offline"
-  | "cancelled"
-  | "timed_out"
-
-export interface CloudError {
-  kind: CloudErrorKind
-  message: string
-  /** When the summary minutes come back, as the server wrote it (ISO 8601). */
-  resets_at: string | null
-}
-
-const KINDS: readonly string[] = [
+const KINDS = [
   "unauthorized",
   "free_hour_used",
   "allowance_used",
@@ -55,7 +25,19 @@ const KINDS: readonly string[] = [
   "offline",
   "cancelled",
   "timed_out",
-]
+] as const
+
+export type CloudErrorKind = (typeof KINDS)[number]
+
+const isKind = (kind: unknown): kind is CloudErrorKind =>
+  (KINDS as readonly unknown[]).includes(kind)
+
+export interface CloudError {
+  kind: CloudErrorKind
+  message: string
+  /** When the summary minutes come back, as the server wrote it (ISO 8601). */
+  resets_at: string | null
+}
 
 /** A rejected `invoke` as a CloudError. Anything that is not one counts as internal. */
 export function asCloudError(e: unknown): CloudError {
@@ -64,7 +46,7 @@ export function asCloudError(e: unknown): CloudError {
     if (typeof kind === "string" && typeof message === "string") {
       // A kind a newer server adds reads as a plain failure with its message.
       return {
-        kind: KINDS.includes(kind) ? (kind as CloudErrorKind) : "other",
+        kind: isKind(kind) ? kind : "other",
         message,
         resets_at: typeof resets_at === "string" ? resets_at : null,
       }

@@ -19,15 +19,15 @@ import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
   addHeardVerse,
   heardEntries,
-  heardShows,
   resolveHeardSong,
   showHeardSong,
   showHeardVerse,
   type HeardEntry,
 } from "@/engine/heard-today"
+import { songOnAir, verseOnAir } from "@/engine/heard-shown"
 import { unlessOnControl } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
-import type { DetectionResult, SongDetectionResult, VerseRenderData } from "@/types"
+import type { DetectionResult, SongDetectionResult } from "@/types"
 
 const SOURCE_LABEL: Record<string, string> = {
   direct: "Said outright",
@@ -42,47 +42,6 @@ const SOURCE_LABEL: Record<string, string> = {
 function howHeard(source: string, confidence: number): string {
   return `${SOURCE_LABEL[source] ?? source} · ${Math.round(confidence * 100)}% sure`
 }
-
-/** A verse reference with its translation cut off: "John 3:16 (KJV)" is "John 3:16". */
-function bareRef(reference: string): string {
-  return reference.replace(/\s*\([^()]*\)$/, "")
-}
-
-/** The listed verse or song that Program shows, as `v:<verse_ref>` or `s:<title>|<number>`. */
-function programKey(program: VerseRenderData | null): string | null {
-  if (!program) return null
-  if (program.song) return `s:${program.song.title}|${program.song.number ?? ""}`
-  return `v:${bareRef(program.reference)}`
-}
-
-/** Whether Program shows a heard verse row: the verse, a page of its passage or its chapter. */
-function verseOnAir(d: DetectionResult, program: VerseRenderData | null): boolean {
-  if (!program || program.song) return false
-  const verses = program.segments.map((s) => s.verseNumber).filter((n) => n != null)
-  return heardShows(d, bareRef(program.reference), verses)
-}
-
-function songMatches(d: SongDetectionResult, key: string | null): boolean {
-  if (!key?.startsWith("s:")) return false
-  const [title, number] = key.slice(2).split("|")
-  return title === d.title && (number === "" || d.number == null || number === String(d.number))
-}
-
-// A verse or song from the list can go on air from anywhere: Show here, the
-// schedule, search. Mark it shown whenever Program lands on it, even while
-// this piece is off the desk.
-useBroadcastStore.subscribe((s, prev) => {
-  if (s.program === prev.program) return
-  const key = programKey(s.program)
-  if (!key) return
-  if (key.startsWith("v:")) {
-    const verses = useDetectionStore.getState()
-    for (const d of verses.detections) if (verseOnAir(d, s.program)) verses.markShown(d.verse_ref)
-    return
-  }
-  const songs = useSongDetectionStore.getState()
-  for (const d of songs.songDetections) if (songMatches(d, key)) songs.markShown(songKey(d))
-})
 
 /** Time heard as "10:42", without AM or PM (Figma "Heard row"). */
 function clock(at: number): string {
@@ -258,7 +217,7 @@ function SongDetectionRow({
   const key = songKey(detection)
   const heardAt = useSongDetectionStore((s) => s.heardAt[key])
   const shown = useSongDetectionStore((s) => s.shownAt[key] !== undefined)
-  const onAir = useBroadcastStore((s) => songMatches(detection, programKey(s.program)))
+  const onAir = useBroadcastStore((s) => songOnAir(detection, s.program))
 
   const handleSchedule = async () => {
     // Detections only carry metadata, so fetch the full song with its stanzas.
