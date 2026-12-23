@@ -316,6 +316,32 @@ describe("On screen piece", () => {
     expect(place()).toBe("")
   })
 
+  it("counts no slides while a countdown is up over the song", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    await act(async () => root.render(<ProgramPanel />))
+    expect(place()).toBe("Slide 1 of 3")
+
+    await act(async () =>
+      useBroadcastStore.getState().startCountdown({
+        message: "Service starts in",
+        endsAtEpochMs: Date.now() + 600_000,
+        onZero: "hold",
+      }),
+    )
+    expect(place()).toBe("")
+  })
+
+  it("names what is up instead of counting the last item's slides", async () => {
+    scheduleActions.cueSong(SONG, 0)
+    scheduleActions.commitLive()
+    const { program } = useBroadcastStore.getState()
+    useBroadcastStore.getState().setProgram({ ...program!, reference: "Psalm 23:1" })
+    await act(async () => root.render(<ProgramPanel />))
+
+    expect(place()).toBe("Psalm 23:1")
+  })
+
   it("says the screen is blank, what is held and what brings it back", async () => {
     scheduleActions.cueVerse(VERSE, "John 3:16")
     scheduleActions.commitLive()

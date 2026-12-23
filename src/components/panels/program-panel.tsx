@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { isOnAir, programTheme } from "@/stores/broadcast-store"
+import { programShowsItem } from "@/stores/schedule-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import { isNonWide } from "@/lib/screen-geometry"
@@ -50,6 +51,9 @@ export function ProgramPanel() {
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   const liveItem = useScheduleStore((s) => s.liveItem)
+  // The live item stays as the cursor under a countdown or anything else shown
+  // from outside the schedule, and none of its slides is on screen then.
+  const itemOnAir = useBroadcastStore((s) => programShowsItem(s, liveItem))
   const fit = useSlideFit()
   const liveSlideIndex = useScheduleStore((s) => s.liveSlideIndex)
   // A live slide the deck no longer shows leaves a gap. The counter then names
@@ -87,7 +91,7 @@ export function ProgramPanel() {
   // With nothing on screen there is no place to name, even though the live
   // item stays for the Slides piece to step.
   const placeLabel = onAir
-    ? (liveSlideCount > 1 || inGap
+    ? (itemOnAir && (liveSlideCount > 1 || inGap)
         ? [pointLabel ?? `Slide ${inGap ? "–" : liveSlideIndex + 1} of ${liveSlideCount}`, builds]
         : [program?.reference, builds]
       )
