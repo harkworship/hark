@@ -16,7 +16,7 @@ import {
   loopFromStart,
   nativeLoop,
   reachedOut,
-  seekToStart,
+  startAt,
   syncVideo,
   trimStart,
 } from "@/lib/media-trim"
@@ -348,16 +348,6 @@ function tellEnded(id: string, take: number | undefined, rev: number) {
 }
 
 /**
- * Put a player that has just loaded its clip where the take is. A seek that
- * reached the output is always this take's (the store strips older ones), and
- * a webview may drop a seek set before the clip loaded, so set it again here.
- */
-function startAt(v: HTMLVideoElement, media: MediaItem): void {
-  if (media.seekToken !== undefined && media.seekTime !== undefined) v.currentTime = media.seekTime
-  else seekToStart(v, media)
-}
-
-/**
  * Fullscreen image or video layer. The media settings drive playback
  * imperatively. `paused` toggles playback and `restartToken` seeks to 0, so
  * the operator's controls steer the live video without remounting it.
@@ -398,7 +388,8 @@ function OutputMedia({ media, take, rev = 0 }: { media: MediaItem; take?: number
       syncedTake.current = take
       applied.current = null
       // `ended` can stay true until the rewind lands, and syncVideo does not
-      // play a player at its end.
+      // play a player at its end. A clip Blank brings back comes with a seek,
+      // which syncVideo makes.
       if (media.paused) v.currentTime = trimStart(media)
       else playFrom(v, trimStart(media))
     }

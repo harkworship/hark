@@ -35,6 +35,25 @@ export function seekToStart(v: HTMLVideoElement, media: MediaItem): void {
 }
 
 /**
+ * Where a seek asked the clip to be, unless a restart came after it. The
+ * store numbers both from one counter, so the higher one is the later one.
+ */
+export function askedPlace(media: MediaItem): number | undefined {
+  const { seekToken = 0, restartToken = 0 } = media
+  return seekToken > restartToken ? media.seekTime : undefined
+}
+
+/**
+ * Put a player that has just loaded its clip where the clip is. A webview may
+ * drop a seek set before the clip loaded, so it is set again here.
+ */
+export function startAt(v: HTMLVideoElement, media: MediaItem): void {
+  const place = askedPlace(media)
+  if (place === undefined) seekToStart(v, media)
+  else v.currentTime = place
+}
+
+/**
  * Handle `ended` for a looping clip that native `loop` does not cover (an
  * in-point with no out-point). Returns true when it wrapped the clip.
  */
@@ -78,8 +97,7 @@ interface Applied {
  * pause never rewinds. Tokens present at mount were already handled by
  * whoever sent them, so they do not fire again. The exception is
  * `seekAtMount`: the output's player passes it because it can mount after a
- * seek in the same take, and the main window never sends it a seek from an
- * earlier take.
+ * seek in the same take, and every seek it is sent belongs to its take.
  */
 export function syncVideo(
   v: HTMLVideoElement,

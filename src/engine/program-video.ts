@@ -7,12 +7,13 @@ import {
 import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import {
+  askedPlace,
   atEnd,
   loopFromOut,
   loopFromStart,
   nativeLoop,
   reachedOut,
-  seekToStart,
+  startAt,
   syncVideo,
 } from "@/lib/media-trim"
 import { transitionDurationSeconds } from "@/lib/transition"
@@ -38,10 +39,10 @@ import type { TransitionSpec } from "@/types/transition"
  * The output window mounts its own player when the new frame enters, which
  * can be seconds after the take. So while the output is open, a new clip waits
  * here on its start frame until the output says its player has started. Both
- * then play from the same point, the start or a seek the operator made while
- * it waited, and end together, so "next" or "black" runs when the room has
- * seen the whole clip. With no output open there is nothing to wait for and
- * the clip plays at once.
+ * then play from the same point, the start, where Blank left the clip or a
+ * seek the operator made while it waited, and end together, so "next" or
+ * "black" runs when the room has seen the whole clip. With no output open
+ * there is nothing to wait for and the clip plays at once.
  *
  * The output's player can still start after this copy, for example when the
  * output is shown again while its frame was waiting on a fade. Its start event
@@ -209,7 +210,16 @@ function onEnded() {
 }
 
 function onLoadedMetadata() {
-  if (video && media) seekToStart(video, media)
+  if (video && media) startAt(video, media)
+}
+
+/**
+ * Where the clip is, in seconds, for Blank to bring it back to. Until this
+ * copy has loaded, that is where a seek asked it to be.
+ */
+function place(v: HTMLVideoElement, m: MediaItem): number | null {
+  if (v.duration > 0) return Math.min(v.currentTime, m.outPoint ?? Infinity)
+  return askedPlace(m) ?? null
 }
 
 /**
@@ -343,7 +353,11 @@ export function startProgramVideo(): () => void {
   apply(useBroadcastStore.getState().programMedia)
   const unsubscribe = all([
     useBroadcastStore.subscribe((s, prev) => {
-      if (s.programMedia !== prev.programMedia) apply(s.programMedia, prev.programTransition)
+      if (s.programMedia === prev.programMedia) return
+      if (video && media && !s.programMedia && s.preBlackMedia) {
+        useBroadcastStore.setState({ preBlackAt: place(video, media) })
+      }
+      apply(s.programMedia, prev.programTransition)
     }),
     // A closed output will never start or end the clip.
     useOutputStore.subscribe((s) => {

@@ -112,6 +112,47 @@ describe("program video", () => {
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled()
   })
 
+  it("holds a blanked clip's place, and the same place when Blank is pressed again at once", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    const place = () => useBroadcastStore.getState().programMedia?.seekTime
+    setProgram(null, clip({ inPoint: 2 }))
+    // Its length isn't known yet, so nor is its place.
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBeUndefined()
+    playTo(7)
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBe(7)
+
+    // The clip loads again, so it has no length and stands at 0.
+    setMediaState(el(), { duration: NaN })
+    el().currentTime = 0
+    toggleBlack()
+    toggleBlack()
+    expect(place()).toBe(7)
+  })
+
+  it("brings a clip that stopped at its out-point back there, not past it", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    setProgram(null, clip({ outPoint: 5 }))
+    playTo(5.2)
+    toggleBlack()
+    toggleBlack()
+    expect(useBroadcastStore.getState().programMedia?.seekTime).toBe(5)
+  })
+
+  it("starts a clip put on screen after Blank from its start", () => {
+    const { setProgram, toggleBlack } = useBroadcastStore.getState()
+    setProgram(null, clip({ inPoint: 2 }))
+    playTo(7)
+    toggleBlack()
+    setProgram(null, clip({ inPoint: 2 }))
+    el().currentTime = 0
+    el().dispatchEvent(new Event("loadedmetadata"))
+    expect(el().currentTime).toBe(2)
+  })
+
   it("marks a held clip ended at its end, and clears it on a seek back", () => {
     useBroadcastStore.setState({ programMedia: clip() })
     expect(programEnded()).toBe(false)

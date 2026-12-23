@@ -55,6 +55,7 @@ export const NO_BLACK_SNAPSHOT = {
   holdAutomatic: false,
   preBlackProgram: null,
   preBlackMedia: null,
+  preBlackAt: null,
   preBlackSlide: null,
   preBlackCountdown: null,
   preBlackKind: null,

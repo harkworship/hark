@@ -120,6 +120,8 @@ export interface BlankState {
   /** Holds the program while the screen is blacked, so `B` can restore it. */
   preBlackProgram: VerseRenderData | null
   preBlackMedia: MediaItem | null
+  /** Where a held video was, in seconds. The engine says, as it plays the clip. Null when unknown. */
+  preBlackAt: number | null
   preBlackSlide: Slide | null
   /** A countdown blanked with `B`. It keeps its end time, so it comes back where it would be. */
   preBlackCountdown: CountdownState | null

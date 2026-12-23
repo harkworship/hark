@@ -134,20 +134,53 @@ describe("program video and output player together", () => {
     useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
     await deliver()
     expect(output().currentTime).toBe(8)
-    const seek = useBroadcastStore.getState().programMedia?.seekToken
-    expect(seek).toBeDefined()
 
-    // Black, then back. The restored clip still carries the seek's token.
-    useBroadcastStore.getState().toggleBlack()
+    useBroadcastStore.getState().clearProgram()
     await deliver()
-    useBroadcastStore.getState().toggleBlack()
-    expect(useBroadcastStore.getState().programMedia?.seekToken).toBe(seek)
+    useBroadcastStore.getState().setProgram(null, clip())
     await deliver()
     // Whether the old player is still leaving and comes back, or has gone and
     // a new one mounts, depends on when the exit finishes. A new player sits at
     // 0 until its clip loads, so load it before checking where it starts.
     expect(output().currentTime).not.toBe(8)
     output().dispatchEvent(new Event("loadedmetadata"))
+    expect(output().currentTime).toBe(2)
+  })
+
+  it.each([false, true])("comes back from Blank where it was, paused: %s", async (paused) => {
+    useBroadcastStore.getState().setProgram(null, clip())
+    await deliver()
+    output().dispatchEvent(new Event("playing"))
+    useBroadcastStore.getState().setProgramMedia({ seekToken: 1, seekTime: 8 })
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1, paused })
+    await deliver()
+    // Both played on since the restart.
+    for (const v of [engine(), output()]) {
+      v.currentTime = 6.5
+      set(v, { duration: 10 })
+    }
+
+    useBroadcastStore.getState().toggleBlack()
+    await deliver()
+    useBroadcastStore.getState().toggleBlack()
+    play().mockClear()
+    await deliver()
+    expect(useBroadcastStore.getState().programMedia?.paused).toBe(paused)
+    for (const v of [engine(), output()]) {
+      // A new clip sits at 0 until it loads, and may drop a seek made before.
+      v.currentTime = 0
+      v.dispatchEvent(new Event("loadedmetadata"))
+      expect(v.currentTime).toBe(6.5)
+    }
+    expect(play().mock.contexts.includes(output())).toBe(!paused)
+    output().dispatchEvent(new Event("playing"))
+    expect(enginePlayed()).toBe(!paused)
+    expect(engine().currentTime).toBe(6.5)
+
+    // It is one seek. The next take of the clip starts from the top.
+    useBroadcastStore.getState().setProgramMedia({ restartToken: 1 })
+    await deliver()
+    expect(engine().currentTime).toBe(2)
     expect(output().currentTime).toBe(2)
   })
 

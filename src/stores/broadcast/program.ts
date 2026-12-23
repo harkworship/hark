@@ -11,6 +11,7 @@ import type { Part, ProgramState } from "./state"
  * output would take the new seek for one it already made and skip it.
  */
 let playbackToken = 0
+export const nextPlaybackToken = () => ++playbackToken
 
 export const program: Part<ProgramState> = (set, get) => ({
   program: null,
@@ -56,8 +57,8 @@ export const program: Part<ProgramState> = (set, get) => ({
     const current = get().programMedia
     if (!current) return
     const next = { ...current, ...patch }
-    if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
-    if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
+    if (patch.seekToken !== undefined) next.seekToken = nextPlaybackToken()
+    if (patch.restartToken !== undefined) next.restartToken = nextPlaybackToken()
     set({ programMedia: next })
     void get().syncProgramToOutput()
   },

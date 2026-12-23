@@ -59,10 +59,7 @@ let takenMedia: string | null = null
 /** Counts each new clip or image sent to the output. Sent with the frame. */
 let mediaTake = 0
 
-/**
- * The seek token the output's player must not apply when it mounts: one that
- * came with the media from an earlier take, or one a restart has replaced.
- */
+/** The seek token the output's player must not apply when it mounts: one a restart has replaced. */
 let staleSeek: number | undefined
 /** The restart and seek tokens last sent, to spot a restart or a seek. */
 let sentRestart: number | undefined
@@ -85,7 +82,7 @@ export function currentMediaRev(): number {
   return mediaRev
 }
 
-/** The media as the output gets it, without a seek that is not this take's. */
+/** The media as the output gets it, without a seek that no longer counts. */
 function outputMedia(media: MediaItem | null): MediaItem | null {
   if (!media || media.seekToken === undefined || media.seekToken !== staleSeek) return media
   return { ...media, seekToken: undefined, seekTime: undefined }
@@ -127,7 +124,6 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
   if (newTake) {
     takenMedia = key
     if (key) mediaTake++
-    staleSeek = media?.seekToken
   } else if (media && media.restartToken !== sentRestart) {
     staleSeek = media.seekToken
   }

@@ -1,12 +1,26 @@
 /** What Blank is holding, so pressing it again brings the same thing back. */
 import { useSettingsStore } from "@/stores/settings-store"
+import type { MediaItem } from "@/types"
 import { countdownEnded, isHeld, NO_BLACK_SNAPSHOT } from "./on-air"
+import { nextPlaybackToken } from "./program"
 import type { Part, BlankState } from "./state"
+
+/** A held clip, set to start where it was. One with no known place starts from the top. */
+function comeBack(media: MediaItem | null, at: number | null): MediaItem | null {
+  if (media?.kind !== "video") return media
+  return {
+    ...media,
+    seekToken: at === null ? undefined : nextPlaybackToken(),
+    seekTime: at ?? undefined,
+    restartToken: undefined,
+  }
+}
 
 export const blank: Part<BlankState> = (set, get) => ({
   holdAutomatic: false,
   preBlackProgram: null,
   preBlackMedia: null,
+  preBlackAt: null,
   preBlackSlide: null,
   preBlackCountdown: null,
   preBlackKind: null,
@@ -25,6 +39,7 @@ export const blank: Part<BlankState> = (set, get) => ({
         holdAutomatic,
         preBlackProgram: s.program,
         preBlackMedia: s.programMedia,
+        preBlackAt: null,
         preBlackSlide: s.programSlide,
         preBlackCountdown: s.programCountdown,
         preBlackKind: s.programKind,
@@ -42,7 +57,7 @@ export const blank: Part<BlankState> = (set, get) => ({
     } else if (isHeld(s)) {
       set({
         program: s.preBlackProgram,
-        programMedia: s.preBlackMedia,
+        programMedia: comeBack(s.preBlackMedia, s.preBlackAt),
         programSlide: s.preBlackSlide,
         // A go-black countdown that ran out while blank has nothing left to show.
         programCountdown: countdownEnded(s.preBlackCountdown) ? null : s.preBlackCountdown,
