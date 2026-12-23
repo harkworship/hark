@@ -81,6 +81,7 @@ hark-pptx = { path = "crates/pptx" }
 crossbeam-channel = "0.5"
 dotenvy = "0.15"
 base64 = "0.22"
+percent-encoding = "2"
 sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
@@ -134,9 +135,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The loopback media server WebKitGTK plays video from (see media_http.rs).
-# All three are already in the tree through hark-api and reqwest.
+# Both are already in the tree through hark-api and reqwest.
 axum = "0.8"
-percent-encoding = "2"
 tokio-util = { version = "0.7", features = ["io"] }
 # The live picture for operator phones is a snapshot of the screen window's
 # webview. These are the crates Tauri's own webview already uses, at the

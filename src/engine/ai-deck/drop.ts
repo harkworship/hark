@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core"
 import { open } from "@tauri-apps/plugin-dialog"
-import { fileToBase64 } from "@/lib/file-base64"
+import { fileBytes, sendFile } from "@/lib/file-bytes"
 import type { DraftNotes } from "./draft"
 
 export type DropKind = "deck" | "notes" | "other" | "unknown"
@@ -77,10 +76,7 @@ export async function stashDropped(file: File): Promise<DraftNotes> {
       "The file is too big to read. Use a smaller file or paste the notes instead.",
     )
   }
-  const path = await invoke<string>("stash_notes", {
-    name: file.name,
-    data: await fileToBase64(file),
-  })
+  const path = await sendFile<string>("stash_notes", file.name, await fileBytes(file))
   return { path, name: file.name }
 }
 

@@ -5,7 +5,7 @@
  */
 import { invoke } from "@tauri-apps/api/core"
 import { errorText } from "@/lib/error-text"
-import { fileToBase64 } from "@/lib/file-base64"
+import { fileBytes, sendFile } from "@/lib/file-bytes"
 import { openHarkpres } from "@/lib/presentation-files"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
 import type { Presentation } from "@/types"
@@ -64,10 +64,35 @@ function deckFromConverter(json: string, title: string): Imported {
   }
 }
 
+/**
+ * The most the window takes in of a dropped deck. A picked `.pptx` stops here too
+ * (`MAX_COMPRESSED` in `hark-pptx`), but Rust reads a picked `.harkpres` as it goes.
+ */
+const MAX_DROPPED = 2 * 1024 ** 3
+
+/** Refuse a dropped deck the window has no room for, before any of it is read. */
+function checkSize(file: DeckFile) {
+  if (typeof file === "string" || file.size <= MAX_DROPPED) return
+  throw new Error(
+    isKind(file, "pptx")
+      ? "This deck is too large to open."
+      : "This deck is too large to drop. Use Import to add it.",
+  )
+}
+
+/** Sends one `.pptx` to a command: its path, or a dropped file's bytes, which are read once. */
+type Send = <T>(command: "render_pptx" | "import_pptx") => Promise<T>
+
+async function senderOf(file: DeckFile): Promise<Send> {
+  if (typeof file === "string") return (command) => invoke(command, { path: file })
+  const bytes = await fileBytes(file)
+  return (command) => sendFile(`${command}_bytes`, file.name, bytes)
+}
+
 /** Draw a `.pptx` with PowerPoint. Null when this computer has no PowerPoint. */
-async function render(command: string, args: object, title: string): Promise<Imported | null> {
+async function render(send: Send, title: string): Promise<Imported | null> {
   try {
-    const rendered = await invoke<RenderedDeck>(command, { ...args })
+    const rendered = await send<RenderedDeck>("render_pptx")
     return { deck: deckFromRender(rendered, title), how: RENDERED }
   } catch (err) {
     if (String(err).includes("POWERPOINT_UNAVAILABLE")) return null
@@ -83,18 +108,14 @@ function pptxOpener(): (file: DeckFile) => Promise<Imported> {
   let powerPoint = true
   return async (file) => {
     const title = titleOf(file)
-    const picked = typeof file === "string"
-    const args = picked
-      ? { path: file }
-      : { file: { name: file.name, data: await fileToBase64(file) } }
+    const send = await senderOf(file)
     if (powerPoint) {
       await afterDeckCleanup()
-      const drawn = await render(picked ? "render_pptx" : "render_pptx_bytes", args, title)
+      const drawn = await render(send, title)
       if (drawn) return drawn
       powerPoint = false
     }
-    const json = await invoke<string>(picked ? "import_pptx" : "import_pptx_bytes", args)
-    return deckFromConverter(json, title)
+    return deckFromConverter(await send<string>("import_pptx"), title)
   }
 }
 
@@ -110,6 +131,7 @@ export async function importDecks(files: DeckFile[]): Promise<void> {
   const busy = notify.busy(all.length === 1 ? "Opening the deck…" : `Opening ${all.length} decks…`)
   for (const file of all) {
     try {
+      checkSize(file)
       imported.push(
         isKind(file, "pptx")
           ? await openPptx(file)

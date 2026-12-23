@@ -84,7 +84,9 @@ describe("stashDropped", () => {
     invokeMock.mockResolvedValueOnce("/data/notes-drop/Psalm 23.docx")
     const f = file("Psalm 23.docx", [104, 105])
     const notes = await stashDropped(f)
-    expect(invokeMock).toHaveBeenCalledWith("stash_notes", { name: "Psalm 23.docx", data: "aGk=" })
+    expect(invokeMock).toHaveBeenCalledWith("stash_notes", new Uint8Array([104, 105]), {
+      headers: { name: "Psalm%2023.docx" },
+    })
     expect(notes).toEqual({ path: "/data/notes-drop/Psalm 23.docx", name: "Psalm 23.docx" })
   })
 

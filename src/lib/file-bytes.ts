@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core"
+
 /**
  * The bytes of a dropped file. It can be gone by the time it is read, on a USB
  * stick that was pulled out, and the browser's own words for that say nothing.
@@ -11,13 +13,10 @@ export async function fileBytes(file: File): Promise<Uint8Array> {
   }
 }
 
-/** Base64-encode a dropped File's bytes, in chunks so a large file doesn't overflow the call stack. Shared by every drop that sends a file to Rust. */
-export async function fileToBase64(file: File): Promise<string> {
-  const bytes = await fileBytes(file)
-  let binary = ""
-  const CHUNK = 0x8000
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
-  }
-  return btoa(binary)
+/**
+ * Send a dropped file to the Rust command that takes it (`upload.rs`): the bytes as they
+ * are, and the name in a header, which only holds ASCII.
+ */
+export function sendFile<T>(command: string, name: string, bytes: Uint8Array): Promise<T> {
+  return invoke<T>(command, bytes, { headers: { name: encodeURIComponent(name) } })
 }

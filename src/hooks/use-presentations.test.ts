@@ -58,19 +58,23 @@ const shared = (title: string) => ({
 
 interface Asked {
   path?: string
-  file?: { name: string }
+}
+
+/** What a dropped file is sent with. */
+interface Sent {
+  headers: { name: string }
 }
 
 /** The backend, with or without PowerPoint. It can't open a file with "bad" in its name. */
 function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => boolean } = {}) {
-  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array) => {
+  invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array, sent?: Sent) => {
     if (cmd === "harkpres_import_bytes") {
       const words = new TextDecoder().decode(args as Uint8Array)
       if (words.includes("bad")) throw NEWER
       return shared(words)
     }
     const asked = (args ?? {}) as Asked
-    const name = asked.file?.name ?? nameIn(asked.path ?? "")
+    const name = sent ? decodeURIComponent(sent.headers.name) : nameIn(asked.path ?? "")
     if (cmd === "harkpres_import") {
       if (name.includes("bad")) throw NEWER
       return shared(name)
@@ -215,6 +219,42 @@ describe.each(ways)("importing decks that were %s", (_, bring) => {
     expect(items.find((p) => p.title === "first")!.id).toBe("r-first.pptx")
     expect(invokeMock).not.toHaveBeenCalledWith("delete_pptx", expect.anything())
     expect(notify.success).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("a dropped PowerPoint deck", () => {
+  it.each([
+    ["PowerPoint", true, ["render_pptx_bytes"]],
+    ["the converter", false, ["render_pptx_bytes", "import_pptx_bytes"]],
+  ])("goes to %s as it is, under its own name", async (_, powerPoint, commands) => {
+    backend({ powerPoint: () => powerPoint })
+    const read = vi.fn(async () => new Uint8Array([1, 2, 255]).buffer)
+    await withApi((api) => api.importDroppedPptx([dropped("Noël 🎄 100%.pptx", read)]))
+
+    expect(titles()).toEqual(["Noël 🎄 100%"])
+    expect(read).toHaveBeenCalledTimes(1)
+    const sent = invokeMock.mock.calls.filter(([cmd]) => String(cmd).endsWith("_pptx_bytes"))
+    expect(sent.map(([cmd]) => cmd)).toEqual(commands)
+    for (const [, body, { headers }] of sent) {
+      expect(body).toEqual(new Uint8Array([1, 2, 255]))
+      // A header holds nothing else.
+      expect(headers.name).toMatch(/^[!-~]+$/)
+      expect(decodeURIComponent(headers.name)).toBe("Noël 🎄 100%.pptx")
+    }
+  })
+})
+
+describe("a dropped deck too large for the window", () => {
+  it.each([
+    ["Easter.pptx", "This deck is too large to open."],
+    ["Easter.harkpres", "This deck is too large to drop. Use Import to add it."],
+  ])("is refused before %s is read", async (name, why) => {
+    const read = vi.fn()
+    const file = Object.defineProperty(dropped(name, read), "size", { value: 2 * 1024 ** 3 + 1 })
+    await withApi((api) => api.importDroppedPptx([file]))
+
+    expect(read).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith(`Couldn't import ${name}`, { detail: why })
   })
 })
 

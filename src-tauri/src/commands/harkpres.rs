@@ -3,7 +3,6 @@
 //! deck with a big video never stalls the app.
 
 use std::cell::OnceCell;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use hark_decks as decks;
@@ -11,6 +10,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use super::decks::{blocking, root};
+use super::upload::{body_bytes, in_place};
 
 /// Windows tell each other when a deck brings new fonts.
 pub(crate) const FONTS_CHANGED: &str = "deck-fonts-changed";
@@ -82,14 +82,11 @@ pub async fn harkpres_import(app: AppHandle, path: String) -> Result<decks::Impo
 #[tauri::command(async)]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 pub fn harkpres_import_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<decks::Imported, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Hark didn't receive the file. Try dropping it again.".to_owned());
-    };
+    let bytes = body_bytes(request.body())?;
     let root = root(&app)?;
-    // Read where they are. A copy would hold a deck with a video in memory twice.
-    let work = || decks::import_bytes(&root, bytes).map_err(|e| e.to_string());
-    let imported = tokio::task::block_in_place(|| catch_unwind(AssertUnwindSafe(work)))
-        .map_err(|_| "Hark's deck storage stopped unexpectedly. Try dropping the file again.")??;
+    let imported = in_place("Hark's deck storage stopped unexpectedly. Try dropping the file again.", || {
+        decks::import_bytes(&root, bytes).map_err(|e| e.to_string())
+    })?;
     announce_fonts(&app, &imported);
     Ok(imported)
 }

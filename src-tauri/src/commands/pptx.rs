@@ -28,7 +28,7 @@ use hark_decks::disk_reason;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::upload::Upload;
+use super::upload::{in_place, Upload};
 
 /// Export width in px. The height follows the deck's aspect ratio.
 const RENDER_WIDTH: u32 = 1920;
@@ -293,20 +293,21 @@ where
 }
 
 /// Import and render a `.pptx` dropped from the OS.
-#[tauri::command]
-pub async fn render_pptx_bytes(app: AppHandle, file: Upload) -> Result<RenderedDeck, String> {
+#[tauri::command(async)]
+#[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
+pub fn render_pptx_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<RenderedDeck, String> {
+    let file = Upload::of(&request)?;
     let root = pptx_root(&app)?;
-    blocking(move || {
-        let bytes = file.bytes()?;
+    in_place("The import stopped unexpectedly. Try again.", || {
         import_into(
             &root,
             |source| {
-                std::fs::write(source, &bytes).map_err(|e| format!("Hark couldn't save this file: {}", disk_reason(&e)))
+                std::fs::write(source, file.bytes)
+                    .map_err(|e| format!("Hark couldn't save this file: {}", disk_reason(&e)))
             },
             export_slides,
         )
     })
-    .await
 }
 
 /// The folder of deck `id` in `root`. The id comes from the page, so it must

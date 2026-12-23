@@ -5,15 +5,15 @@ import { pickFiles } from "@/engine/pick"
 import { useMediaStore } from "@/stores/media-store"
 import { scheduleActions } from "@/stores/schedule-store"
 import type { ImportedMediaFile, MediaItem } from "@/types"
-import { fileToBase64 } from "@/lib/file-base64"
+import { fileBytes, sendFile } from "@/lib/file-bytes"
 import { errorText } from "@/lib/error-text"
 
 const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]
 const MEDIA_EXTS = new Set([...IMAGE_EXTS, ...VIDEO_EXTS])
 
-// Dropped files travel as base64 over IPC (no real path available), so the whole
-// file is held in memory twice. Cap it to keep the webview from spiking; larger
+// Dropped files have no path, so their bytes travel over IPC and the whole file
+// is held in memory twice. Cap it to keep the webview from spiking; larger
 // files should go through Import, which copies by path with no size limit.
 const DROP_MAX_BYTES = 100 * 1024 * 1024 // 100 MB
 
@@ -151,10 +151,7 @@ export function useMedia() {
     await addEach(
       allowed,
       (file) => file.name,
-      async (file) =>
-        invoke("import_media_bytes", {
-          files: [{ name: file.name, data: await fileToBase64(file) }],
-        }),
+      async (file) => sendFile("import_media_bytes", file.name, await fileBytes(file)),
     )
   }, [])
 
