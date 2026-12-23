@@ -5,7 +5,8 @@ import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { island } from "./island"
 import { notify } from "./notify"
-import { sermon, startSermonLoop } from "./sermon"
+import { resetSermonState, sermon, startSermonLoop } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 
 const { rewrite } = vi.hoisted(() => ({
   rewrite: { calls: 0, fail: true },
@@ -46,6 +47,8 @@ const failures = () =>
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 })
   vi.spyOn(notify, "error")
+  resetSermonState()
+  sermonTimer.reset()
   island.reset()
   rewrite.calls = 0
   rewrite.fail = true

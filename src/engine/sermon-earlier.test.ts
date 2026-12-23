@@ -58,6 +58,7 @@ let stop: () => void
 beforeEach(async () => {
   vi.useFakeTimers({ now: 1_000_000 })
   resetSermonState()
+  sermonTimer.reset()
   island.reset()
   calls.length = 0
   summaryArgs.length = 0

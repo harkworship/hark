@@ -19,6 +19,7 @@ import {
   useResumeWindow,
   WRITE_GIVE_UP_MS,
 } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), ask: vi.fn(), open: vi.fn() }))
@@ -108,6 +109,7 @@ let stop: () => void
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 15, 18, 5, 0) })
   resetSermonState()
+  sermonTimer.reset()
   island.reset()
   cloud.sent = 0
   cloud.hold = false
