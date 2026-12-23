@@ -4,6 +4,7 @@ import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
+import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { unlessOnControl } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
@@ -24,6 +25,7 @@ import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { translationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { summaryDeck } from "@/engine/summary-deck"
@@ -100,6 +102,7 @@ const ScheduleRow = memo(function ScheduleRow({
   index,
   isActive,
   isLive,
+  roomOff,
   isNext,
   isHighlighted,
 }: {
@@ -107,6 +110,8 @@ const ScheduleRow = memo(function ScheduleRow({
   index: number
   isActive: boolean
   isLive: boolean
+  /** Live, while no screen is on to show it. */
+  roomOff: boolean
   isNext: boolean
   isHighlighted: boolean
 }) {
@@ -140,7 +145,7 @@ const ScheduleRow = memo(function ScheduleRow({
   return (
     <div
       data-schedule-idx={index}
-      data-live={isLive || undefined}
+      data-live={(isLive && !roomOff) || undefined}
       draggable
       onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
       onDrop={(e) => {
@@ -214,7 +219,10 @@ const ScheduleRow = memo(function ScheduleRow({
             className="mr-2 size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
           />
         )}
-        {isLive ? (
+        {roomOff ? (
+          // Amber can't be read on the light fill of a selected row.
+          <RoomOffTag brief className={isActive ? "bg-control" : undefined} />
+        ) : isLive ? (
           <Badge variant="live" data-slot="on-air-tag" className="forced-color-adjust-none">
             On air
           </Badge>
@@ -313,6 +321,7 @@ export function SchedulePanel() {
   const liveRowOnAir = useBroadcastStore((s) =>
     programShows(s, liveRow, liveSlideIndex, gapSlideId),
   )
+  const reachesRoom = useReachesRoom()
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   // "Next" marks the row loaded in Preview. Clear preview empties the frame
   // and keeps the cue, so it counts only while Preview holds something.
@@ -381,6 +390,7 @@ export function SchedulePanel() {
               index={idx}
               isActive={item.id === activeItemId}
               isLive={liveRowOnAir && item === liveRow}
+              roomOff={!reachesRoom && liveRowOnAir && item === liveRow}
               isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
               isHighlighted={item.id === highlightedId}
             />

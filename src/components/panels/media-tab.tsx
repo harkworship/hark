@@ -8,6 +8,7 @@ import { useMedia } from "@/hooks/use-media"
 import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useReachesRoom } from "@/stores/reaches-room"
 import type { MediaItem } from "@/types"
 import { inUse } from "@/engine/in-use"
 import { keepFocus } from "@/engine/key-focus"
@@ -88,7 +89,8 @@ function MediaList({
   markBroken,
 }: { shown: MediaItem[]; view: MediaView } & ReturnType<typeof useBrokenMedia>) {
   const { present, remove } = useMedia()
-  const liveMedia = useBroadcastStore((s) => s.programMedia)
+  const liveId = useBroadcastStore((s) => s.programMedia?.id)
+  const roomOff = !useReachesRoom()
   const [removal, setRemoval] = useState<Removal | null>(null)
 
   /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
@@ -100,7 +102,8 @@ function MediaList({
 
   const itemProps = (media: MediaItem) => ({
     media,
-    isLive: liveMedia?.id === media.id,
+    isLive: liveId === media.id,
+    roomOff,
     broken: broken.get(media.id),
     onPresent: () => present(media),
     onTake: () => {

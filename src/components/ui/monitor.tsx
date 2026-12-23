@@ -102,20 +102,23 @@ export function NextTag() {
   return <Badge data-slot="monitor-tag">Next</Badge>
 }
 
-/** The "On air" tag on On screen (Tag Live). */
-/** Taken, but Main is off and the NDI feed isn't carrying it, so the room sees nothing. */
-export function RoomOffTag() {
+/** Why a mark for something on screen is amber and not red. */
+export const ROOM_OFF_WHY =
+  "Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
+
+/**
+ * Taken, but Main is off and the NDI feed isn't carrying it, so the room sees
+ * nothing. `brief` is for a row, which has room for two words.
+ */
+export function RoomOffTag({ brief, className }: { brief?: boolean; className?: string }) {
   return (
-    <Badge
-      data-slot="monitor-tag"
-      variant="destructive"
-      title="Main is off, and the NDI feed isn't carrying this. Turn Main on in Set up screens."
-    >
-      Room screen off
+    <Badge data-slot="monitor-tag" variant="destructive" title={ROOM_OFF_WHY} className={className}>
+      {brief ? "Screen off" : "Room screen off"}
     </Badge>
   )
 }
 
+/** The "On air" tag on On screen (Tag Live). */
 export function OnAirTag() {
   return (
     <Badge data-slot="monitor-tag" variant="live">

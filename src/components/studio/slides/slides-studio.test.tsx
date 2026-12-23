@@ -46,6 +46,7 @@ import {
   usePresentationStore,
 } from "@/stores/presentation-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { Presentation, TextElement, TextParagraph } from "@/types/presentation"
 import { fontStack } from "@/lib/font-stack"
@@ -3350,6 +3351,7 @@ describe("the on air sign", () => {
   const sign = () => document.querySelector("[data-testid=deck-on-air]")
   const airFirstSlide = (deck: Presentation) => {
     act(() => {
+      useOutputStore.setState({ outputOpen: true })
       scheduleActions.cuePresentation(deck, 0)
       scheduleActions.commitLive()
     })

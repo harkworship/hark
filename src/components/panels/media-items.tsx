@@ -2,6 +2,7 @@
 import { useState } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ROOM_OFF_WHY, RoomOffTag } from "@/components/ui/monitor"
 import { CardName } from "@/components/ui/rename-field"
 import { unlessOnControl } from "@/lib/double-click"
 import { startDrag } from "@/lib/dragged"
@@ -15,6 +16,8 @@ export type Broken = "missing" | "unplayable"
 interface ItemProps {
   media: MediaItem
   isLive: boolean
+  /** No screen is on, so what is live is amber and not red. */
+  roomOff: boolean
   broken: Broken | undefined
   onPresent: () => void
   onTake: () => void
@@ -69,6 +72,35 @@ function MediaThumb({
         <FilmIcon className="absolute top-1.5 left-1.5 size-3.5 text-white/80 drop-shadow" />
       )}
     </>
+  )
+}
+
+/** The mark on the item that is on screen: a red dot, or "Screen off" while no screen is on. */
+function LiveMark({
+  roomOff,
+  dotOnly,
+  className,
+}: {
+  roomOff: boolean
+  /** A small icon has no room for the words. */
+  dotOnly?: boolean
+  /** The dot's size. */
+  className: string
+}) {
+  if (!roomOff) {
+    return (
+      <span
+        data-slot="live-dot"
+        className={cn("shrink-0 animate-pulse rounded-full bg-live", className)}
+      />
+    )
+  }
+  // On the dark fill, since a picture can be behind it.
+  if (!dotOnly) return <RoomOffTag brief className="bg-control" />
+  return (
+    <span title={ROOM_OFF_WHY} className={cn("shrink-0 rounded-full bg-warning", className)}>
+      <span className="sr-only">Screen off</span>
+    </span>
   )
 }
 
@@ -131,6 +163,7 @@ function ActionButtons({
 export function MediaTile({
   media,
   isLive,
+  roomOff,
   broken,
   onPresent,
   onTake,
@@ -147,18 +180,21 @@ export function MediaTile({
       onDragStart={(e) => startDrag(e, { kind: "media", media })}
       onClick={onPresent}
       onDoubleClick={unlessOnControl(onTake)}
-      data-live={isLive || undefined}
+      data-live={(isLive && !roomOff) || undefined}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
-        isLive ? "border-live" : "border-hairline hover:border-action/50",
+        !isLive
+          ? "border-hairline hover:border-action/50"
+          : roomOff
+            ? "border-warning"
+            : "border-live",
       )}
     >
       <MediaThumb media={media} broken={broken} onBroken={onBroken} />
       {isLive && (
-        <span
-          data-slot="live-dot"
-          className="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-live"
-        />
+        <div className="absolute top-1.5 right-1.5 flex">
+          <LiveMark roomOff={roomOff} dotOnly={dense} className="size-2" />
+        </div>
       )}
 
       {dense ? (
@@ -194,6 +230,7 @@ export function MediaTile({
 export function MediaRow({
   media,
   isLive,
+  roomOff,
   broken,
   onPresent,
   onTake,
@@ -210,10 +247,14 @@ export function MediaRow({
       onDragStart={(e) => startDrag(e, { kind: "media", media })}
       onClick={onPresent}
       onDoubleClick={unlessOnControl(onTake)}
-      data-live={isLive || undefined}
+      data-live={(isLive && !roomOff) || undefined}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
-        isLive ? "border-live bg-live/10" : "border-hairline hover:bg-control-hover",
+        !isLive
+          ? "border-hairline hover:bg-control-hover"
+          : roomOff
+            ? "border-warning bg-warning/10"
+            : "border-live bg-live/10",
       )}
     >
       <div
@@ -234,12 +275,7 @@ export function MediaRow({
         />
         <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
       </div>
-      {isLive && (
-        <span
-          data-slot="live-dot"
-          className="size-1.5 shrink-0 animate-pulse rounded-full bg-live"
-        />
-      )}
+      {isLive && <LiveMark roomOff={roomOff} className="size-1.5" />}
       <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
         <ActionButtons
           onAdd={onAdd}

@@ -21,6 +21,7 @@ import { notify } from "@/engine/notify"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
 import { clickInto, press, tabTo } from "@/test/keys"
@@ -80,6 +81,7 @@ beforeEach(async () => {
   })
   useScheduleStore.setState({ items: [], liveItem: null })
   useBroadcastStore.setState({ program: null, preBlackProgram: null })
+  useOutputStore.setState({ outputOpen: true })
   useSongDetectionStore.getState().clearSongDetections()
   useDetectionStore.getState().clearDetections()
   useDetectionStore.getState().addDetections([detection("John 3:3", 3)])

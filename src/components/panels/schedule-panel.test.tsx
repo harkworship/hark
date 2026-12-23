@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import { useBibleStore, type BibleState } from "@/stores/bible-store"
 import type { MediaItem, ScheduleItem } from "@/types"
@@ -34,6 +35,7 @@ describe("schedule row", () => {
   let root: Root
 
   beforeEach(() => {
+    useOutputStore.setState({ outputOpen: true })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""

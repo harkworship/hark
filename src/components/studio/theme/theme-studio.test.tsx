@@ -33,6 +33,7 @@ import { useBroadcastStore } from "@/stores"
 import { island } from "@/engine/island"
 import { renderVerse } from "@/lib/verse-renderer"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
+import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
@@ -1372,6 +1373,7 @@ describe("Theme Studio", () => {
     // Nothing is on the output, so the edits reach no one.
     expect(marker()).toBeNull()
     const kind = bs().programKind ?? "scripture"
+    useOutputStore.setState({ outputOpen: true })
     act(() =>
       useBroadcastStore.setState({
         programKind: kind,

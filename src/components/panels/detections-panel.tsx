@@ -4,6 +4,7 @@ import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
 import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -14,6 +15,7 @@ import {
   useScheduleStore,
   useSongDetectionStore,
 } from "@/stores"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
   addHeardVerse,
@@ -146,12 +148,7 @@ function HeardRow({
           {/* In the smallest card the tag shrinks to its dot, so the reference
               can be read. */}
           {state === "on-air" ? (
-            <Badge
-              variant="live"
-              className="@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0"
-            >
-              <span className="@max-[160px]/heard-card:sr-only">On air</span>
-            </Badge>
+            <AirTag />
           ) : state === "shown" ? (
             <Badge variant="outline" className="@max-[160px]/heard-card:hidden">
               Shown
@@ -185,6 +182,23 @@ function HeardRow({
         </p>
       </div>
     </StudioContextMenu>
+  )
+}
+
+/** The tag of the row on screen. It asks for itself, so the other rows don't redraw. */
+function AirTag() {
+  const roomOff = !useReachesRoom()
+  return (
+    <Badge
+      variant={roomOff ? "destructive" : "live"}
+      title={roomOff ? ROOM_OFF_WHY : undefined}
+      className={cn(
+        "@max-[160px]/heard-card:size-2.5 @max-[160px]/heard-card:p-0",
+        roomOff && "@max-[160px]/heard-card:bg-warning",
+      )}
+    >
+      <span className="@max-[160px]/heard-card:sr-only">{roomOff ? "Screen off" : "On air"}</span>
+    </Badge>
   )
 }
 

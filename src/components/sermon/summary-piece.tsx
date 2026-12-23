@@ -8,6 +8,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { PieceMore } from "@/components/ui/panel-header"
 import { Textarea } from "@/components/ui/textarea"
 import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
@@ -28,6 +29,7 @@ import {
   type PointEditing,
   type Sermon,
 } from "./summary-editing"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { type EarlierSummary, useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { Loader } from "@/components/ui/loader"
@@ -350,6 +352,22 @@ function TurnOnSermon({ turnOn }: { turnOn: () => void }) {
   )
 }
 
+/** The tag of the point on screen. */
+function AirTag() {
+  const roomOff = !useReachesRoom()
+  return (
+    <span
+      title={roomOff ? ROOM_OFF_WHY : undefined}
+      className={cn(
+        "inline-block rounded-full px-2 py-0.5 text-2xs font-semibold",
+        roomOff ? "bg-warning/15 text-warning" : "bg-live text-on-live",
+      )}
+    >
+      {roomOff ? "Screen off" : "On air"}
+    </span>
+  )
+}
+
 /** One point: its words with Edit and Drop, or the editor open on it. */
 function PointRow({
   index: i,
@@ -395,11 +413,7 @@ function PointRow({
             <p className="text-sm leading-relaxed text-text">{text}</p>
             {(i === marks.onAir || (i === marks.preview && marks.newWording)) && (
               <span className="mt-1 flex gap-1.5">
-                {i === marks.onAir && (
-                  <span className="inline-block rounded-full bg-live px-2 py-0.5 text-2xs font-semibold text-on-live">
-                    On air
-                  </span>
-                )}
+                {i === marks.onAir && <AirTag />}
                 {i === marks.preview && marks.newWording && (
                   <span className="inline-block rounded-full bg-control px-2 py-0.5 text-2xs font-semibold text-text">
                     New wording

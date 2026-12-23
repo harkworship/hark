@@ -7,10 +7,12 @@ import { formatBinding } from "@/lib/hotkeys"
 import type { ReactNode, KeyboardEvent } from "react"
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, ArrowDownIcon } from "lucide-react"
 import { PieceMore } from "@/components/ui/panel-header"
+import { RoomOffTag } from "@/components/ui/monitor"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { useRef, useLayoutEffect, memo } from "react"
 import { keepFocus, focusHoldsKeys } from "@/engine/key-focus"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
+import { useReachesRoom } from "@/stores/reaches-room"
 import type { Side, SideView, Part } from "./side"
 import { StagedMedia } from "./staged-media"
 import { PIECE_TITLE } from "./side"
@@ -38,6 +40,7 @@ export function Half({
   enter: boolean
 }) {
   const bindings = useBindings()
+  const roomOff = !useReachesRoom() && side === "screen"
   const steps = STEPS[side]
   const name = side === "preview" ? "In Preview" : "On screen"
   const place = alone ? [name, view.place].filter(Boolean).join(" · ") : view.place
@@ -65,10 +68,16 @@ export function Half({
           aria-hidden
           data-dot={view.heard ? "heard" : side}
           // Contrast Themes keep the red of a dot over words on screen.
-          data-slot={side === "screen" && view.kind === "list" ? "live-dot" : undefined}
+          data-slot={side === "screen" && !roomOff && view.kind === "list" ? "live-dot" : undefined}
           className={cn(
             "size-2 shrink-0 rounded-full",
-            view.heard ? "bg-hear" : side === "preview" ? "bg-chalk" : "bg-live",
+            view.heard
+              ? "bg-hear"
+              : side === "preview"
+                ? "bg-chalk"
+                : roomOff
+                  ? "bg-warning"
+                  : "bg-live",
           )}
         />
         <h3 className="min-w-0 shrink truncate font-display text-xl leading-[1.1] font-medium text-text">
@@ -80,6 +89,9 @@ export function Half({
         >
           {place}
         </span>
+        {roomOff && (
+          <RoomOffTag className="@max-[352px]/half:hidden piece-row:@max-[640px]/half:hidden" />
+        )}
         <span className="flex-1" />
         {status && (
           <span
@@ -103,7 +115,7 @@ export function Half({
       {view.kind === "media" ? (
         <StagedMedia stage={side === "preview" ? "preview" : "program"} />
       ) : (
-        <PartList side={side} view={view} />
+        <PartList side={side} view={view} roomOff={roomOff} />
       )}
     </section>
   )
@@ -154,7 +166,7 @@ export function SlidesMore() {
 }
 
 /** The rows of one side. Only the outlined row is a Tab stop. */
-function PartList({ side, view }: { side: Side; view: SideView }) {
+function PartList({ side, view, roomOff }: { side: Side; view: SideView; roomOff: boolean }) {
   const listRef = useRef<HTMLUListElement>(null)
   const { at, parts } = view
   // Keep the outlined row in view, with one row above it to read from when
@@ -176,7 +188,8 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
       list.scrollTop = Math.max(0, list.clientHeight < row.offsetHeight * 2 ? top : above)
     }
   }, [at, parts])
-  const where = side === "preview" ? "in Preview" : "on screen"
+  const where =
+    side === "preview" ? "in Preview" : roomOff ? "on screen, room screen off" : "on screen"
   // The dim column is as wide as its longest label, so the words line up
   // when verse 9 is followed by verse 10.
   const labelWidth = Math.max(0, ...parts.map((part) => part.label.length))
@@ -200,6 +213,7 @@ function PartList({ side, view }: { side: Side; view: SideView }) {
             state={i === at ? (side === "preview" ? "in-preview" : "on-screen") : "default"}
             past={at >= 0 && i < at}
             tabStop={i === Math.max(at, 0)}
+            roomOff={roomOff && i === at}
             builds={i === at ? view.builds : null}
             pageWords={i === at ? view.pageWords : undefined}
             pageLabel={i === at ? view.pageLabel : undefined}
@@ -225,7 +239,8 @@ type RowState = "default" | "in-preview" | "on-screen"
 /**
  * A row (30 px): the dim column, then the words on one line. The ring is
  * drawn inside, so the outline never moves a row: chalk for the part Preview
- * holds, red for the part the room sees. Past rows are dimmer than the ones
+ * holds, red for the part the room sees, amber for the part it would see if a
+ * screen were on. Past rows are dimmer than the ones
  * to come. On the Preview side Enter shows the row, and is kept from the
  * global keys so it never Takes twice.
  */
@@ -235,6 +250,7 @@ const PartRow = memo(function PartRow({
   state,
   past,
   tabStop,
+  roomOff,
   builds,
   pageWords,
   pageLabel,
@@ -246,6 +262,7 @@ const PartRow = memo(function PartRow({
   state: RowState
   past: boolean
   tabStop: boolean
+  roomOff: boolean
   builds: string | null
   pageWords?: string
   pageLabel?: string
@@ -267,7 +284,7 @@ const PartRow = memo(function PartRow({
         tabIndex={tabStop ? 0 : -1}
         data-state={state}
         data-cursor={current || undefined}
-        data-live={(side === "screen" && state === "on-screen") || undefined}
+        data-live={(state === "on-screen" && !roomOff) || undefined}
         aria-current={current ? "true" : undefined}
         aria-label={`${part.label}, ${words}${pageLabel ? `, ${pageLabel}` : ""}${current ? `, ${where}` : ""}`}
         onClick={part.go}
@@ -276,7 +293,7 @@ const PartRow = memo(function PartRow({
         className={cn(
           "flex h-7.5 w-full min-w-0 items-center gap-3 rounded-sm px-3 text-left text-sm leading-none outline-none focus-visible:shadow-focus",
           state === "on-screen"
-            ? "inset-ring-2 inset-ring-live"
+            ? cn("inset-ring-2", roomOff ? "inset-ring-warning" : "inset-ring-live")
             : state === "in-preview"
               ? "inset-ring-2 inset-ring-chalk"
               : "hover:bg-control",

@@ -30,6 +30,7 @@ vi.mock("@/components/presentation/slide-view", async () => {
 
 import { invoke } from "@tauri-apps/api/core"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { blankPresentation, usePresentationStore } from "@/stores/presentation-store"
 import {
   scheduleActions,
@@ -107,6 +108,9 @@ const press = (k: string, target: EventTarget = document.body) =>
 
 // Pages split by the no-canvas estimate, not by whichever fonts this machine has.
 vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
+
+// The marks for what the room sees need a screen that is on.
+beforeEach(() => useOutputStore.setState({ outputOpen: true }))
 
 describe("slide strip", () => {
   let root: Root

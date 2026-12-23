@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { handleDetections } from "@/engine/detection"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import type { DetectionResult } from "@/types"
@@ -43,6 +44,8 @@ describe("schedule row on air", () => {
     useSettingsStore.setState({ autoTake: false, setupDone: true })
     useBroadcastStore.getState().clearProgram()
     useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null, highlightedId: null })
+    // The room sees it only while a screen is on.
+    useOutputStore.setState({ outputOpen: true })
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
