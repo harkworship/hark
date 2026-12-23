@@ -1,6 +1,7 @@
-# Keeps the pinned GitHub Actions current, in one pull request a month. Rust
-# and JavaScript packages are updated by hand: each one has to prove it doesn't
-# slow Hark down or grow the installer. dependencies.yml says when one can't wait.
+# Keeps the pinned GitHub Actions and the phone relay's tools current, in one
+# pull request a month each. Hark's own Rust and JavaScript packages are updated
+# by hand: each one has to prove it doesn't slow Hark down or grow the installer.
+# dependencies.yml says when one can't wait.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -9,4 +10,14 @@ updates:
       interval: monthly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: bun
+    directory: /relay
+    schedule:
+      interval: monthly
+    # A bad release is usually pulled within days, so nothing newer than this.
+    cooldown:
+      default-days: 14
+    groups:
+      relay:
         patterns: ["*"]

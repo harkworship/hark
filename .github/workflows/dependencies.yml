@@ -7,6 +7,8 @@ on:
     paths:
       - bun.lock
       - package.json
+      - relay/bun.lock
+      - relay/package.json
       - src-tauri/Cargo.lock
       - src-tauri/**/Cargo.toml
       - src-tauri/deny.toml
@@ -34,6 +36,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/javascript
       - run: bun audit --audit-level=moderate
+      - run: bun audit --audit-level=moderate
+        working-directory: relay
 
   rust:
     name: Rust packages
