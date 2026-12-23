@@ -3,6 +3,9 @@
  * The rules an operator sees are written at the top of `keymap.ts`.
  */
 
+import type { KeyboardEvent as ReactKeyboardEvent } from "react"
+import { actionFor } from "@/lib/hotkeys-live"
+
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 export const OWNS_KEYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="menubar"],[role="listbox"],[role="tablist"],[role="slider"],[role="radiogroup"],[role="combobox"],[role="grid"],[role="tree"]'
@@ -219,6 +222,19 @@ export function keyGoesTo(el: Element | null): boolean {
     return true
   }
   return el !== null && el === kept
+}
+
+/**
+ * Enter and Space on a row that isn't a button, once the operator has reached
+ * it with the keyboard. The press stops at the row, so Take never runs with
+ * it. After a click on the row both keys still Take, as after a click on a
+ * button. A key bound to something else, such as Shift+Enter, is the page's.
+ */
+export function pressesRow(e: ReactKeyboardEvent<HTMLElement>): boolean {
+  if (e.target !== e.currentTarget || !focusHoldsKeys()) return false
+  if ((e.key !== "Enter" && e.key !== " ") || actionFor(e.nativeEvent)) return false
+  e.preventDefault()
+  return !e.repeat
 }
 
 /** The tabbed control went away and its one eaten key is spent, so the next Space Takes. */

@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { pressesRow } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -604,11 +605,12 @@ function Actions({
 }
 
 /**
- * Enter does what a click does, from the keyboard. It stops there, so the
- * page's Enter (Take) never also runs and sends the deck on screen.
+ * Enter and Space do what a click does, from the keyboard. They stop there, so
+ * the page's Take never also runs and sends the deck on screen. After a click
+ * Space is still Take, as it is after a click on a button.
  */
-const selectOnEnter = (onSelect: () => void) => (e: React.KeyboardEvent) => {
-  if (e.target !== e.currentTarget || e.key !== "Enter") return
+const selectOnKey = (onSelect: () => void) => (e: React.KeyboardEvent<HTMLElement>) => {
+  if (e.target !== e.currentTarget || (e.key !== "Enter" && !pressesRow(e))) return
   e.preventDefault()
   onSelect()
 }
@@ -638,7 +640,7 @@ function PresentationCard({
       onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnEnter(onSelect)}
+      onKeyDown={selectOnKey(onSelect)}
       className={cn(
         "group cursor-pointer rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
@@ -711,7 +713,7 @@ function PresentationRow({
       onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnEnter(onSelect)}
+      onKeyDown={selectOnKey(onSelect)}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",

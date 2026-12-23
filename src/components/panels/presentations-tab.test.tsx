@@ -26,8 +26,10 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 import { invoke } from "@tauri-apps/api/core"
 import { draft, useDraft } from "@/engine/ai-deck/draft"
 import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { clickInto, press, tabTo } from "@/test/keys"
 import { menuItem, openMenu, settle } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
 
@@ -292,6 +294,22 @@ describe("PresentationsTab selecting", () => {
     expect(enter.defaultPrevented).toBe(true)
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
+
+  it("does the same for Space on a card Tab reached, and leaves Space to the page after a click", async () => {
+    const stopKeys = startKeymap()
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    tabTo(card)
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+
+    await act(async () => clickInto(card))
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().programSlide).toBeTruthy()
+    stopKeys()
   })
 })
 

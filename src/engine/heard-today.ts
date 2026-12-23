@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core"
 import { bibleActions } from "@/search/bible"
 import { useBibleStore } from "@/stores/bible-store"
-import { screenTicket } from "@/stores/broadcast-store"
+import { previewTicket, screenTicket } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { fetchChapter } from "@/lib/chapters"
 import { formatPassageReference } from "@/lib/reference-parser"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { keyOf as songKey, useSongDetectionStore } from "@/stores/song-detection-store"
-import type { DetectionResult, Song, SongDetectionResult, Verse } from "@/types"
+import type { DetectionResult, ScheduleSource, Song, SongDetectionResult, Verse } from "@/types"
 import { SETTLE_MS } from "./island"
 import { notify } from "./notify"
 
@@ -115,6 +115,28 @@ export async function showHeardVerse(detection: DetectionResult): Promise<void> 
     })
 }
 
+/** Where a heard verse says it came from, in Preview and in the schedule. */
+const sourceOf = (d: DetectionResult): ScheduleSource =>
+  d.source === "direct" ? "ai-direct" : "ai-semantic"
+
+/** Put a heard verse, passage or chapter in Preview, leaving the screen as it is. */
+export async function cueHeardVerse(detection: DetectionResult): Promise<void> {
+  const still = previewTicket()
+  const verses = await loadHeard(detection)
+  if (!still()) return
+  if (verses.length > 0)
+    bibleActions.selectVerses(
+      verses,
+      heardTitle(verses, detection.is_chapter_only),
+      sourceOf(detection),
+    )
+  else
+    notify.warn(`Couldn't load ${detection.verse_ref}`, {
+      id: "heard-load",
+      detail: "Nothing changed in Preview. Find it in the Bible search instead.",
+    })
+}
+
 /** The words a heard row names in the Bible picked now: its range, or its one verse. */
 export async function loadHeard(detection: DetectionResult): Promise<Verse[]> {
   if (spanOf(detection).length > 1 && !detection.is_chapter_only) {
@@ -149,7 +171,7 @@ export async function addHeardVerse(detection: DetectionResult): Promise<void> {
     return
   }
   useScheduleStore.getState().addScripture(verses, heardTitle(verses, detection.is_chapter_only), {
-    source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
+    source: sourceOf(detection),
     confidence: detection.confidence,
     isChapterOnly: detection.is_chapter_only,
   })
@@ -203,6 +225,13 @@ export async function showHeardSong(detection: SongDetectionResult): Promise<voi
   const still = screenTicket()
   const song = await resolveHeardSong(detection, still)
   if (song && still()) scheduleActions.showSong(song, 0)
+}
+
+/** Put a heard song's first stanza in Preview, leaving the screen as it is. */
+export async function cueHeardSong(detection: SongDetectionResult): Promise<void> {
+  const still = previewTicket()
+  const song = await resolveHeardSong(detection, still)
+  if (song && still()) scheduleActions.cueSong(song, 0, { source: "ai-direct" })
 }
 
 /**

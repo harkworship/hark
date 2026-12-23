@@ -17,6 +17,8 @@ import {
 import { keyOf as songKey } from "@/stores/song-detection-store"
 import {
   addHeardVerse,
+  cueHeardSong,
+  cueHeardVerse,
   heardEntries,
   resolveHeardSong,
   showHeardSong,
@@ -24,6 +26,7 @@ import {
   type HeardEntry,
 } from "@/engine/heard-today"
 import { songOnAir, verseOnAir } from "@/engine/heard-shown"
+import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
 import { unlessOnControl } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult } from "@/types"
@@ -75,7 +78,8 @@ type RowState = "show" | "on-air" | "shown"
  * A heard verse or song (Figma "Heard row"): the reference with Show, an On
  * air tag or a Shown tag, then the verse and when it was heard. Right click,
  * Shift F10 or the menu key open its menu, with Add to schedule and how Hark
- * heard it. Double click shows it, as before.
+ * heard it. Enter or Space on a row reached with Tab puts it in Preview.
+ * Double click shows it.
  */
 function HeardRow({
   reference,
@@ -85,6 +89,7 @@ function HeardRow({
   newest,
   state,
   how,
+  onCue,
   onShow,
   onSchedule,
   onRemove,
@@ -97,6 +102,8 @@ function HeardRow({
   newest: boolean
   state: RowState
   how: string
+  /** Put it in Preview. */
+  onCue: () => void
   onShow: () => void
   onSchedule: () => void
   onRemove: () => void
@@ -118,10 +125,13 @@ function HeardRow({
         data-heard={state}
         role="group"
         aria-label={reference}
-        aria-description={`${how}. Shift F10 opens its menu.`}
+        aria-description={`${how}. Enter puts it in Preview. Shift F10 opens its menu.`}
         tabIndex={0}
         className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
         onDoubleClick={unlessOnControl(onShow)}
+        onKeyDown={(e) => {
+          if (pressesRow(e)) onCue()
+        }}
       >
         {/* One side column wide, Show goes under the reference so the
             reference keeps the width. A strip has no height for that. */}
@@ -199,6 +209,7 @@ function DetectionRow({ detection, newest }: { detection: DetectionResult; newes
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
       how={howHeard(detection.source, detection.confidence)}
+      onCue={() => void cueHeardVerse(detection)}
       onShow={() => void showHeardVerse(detection)}
       onSchedule={() => void addHeardVerse(detection)}
       onRemove={() => useDetectionStore.getState().removeDetection(detection.verse_ref)}
@@ -239,6 +250,7 @@ function SongDetectionRow({
       newest={newest}
       state={onAir ? "on-air" : shown ? "shown" : "show"}
       how={howHeard(detection.source, detection.confidence)}
+      onCue={() => void cueHeardSong(detection)}
       onShow={() => void showHeardSong(detection)}
       onSchedule={() => void handleSchedule()}
       onRemove={() => useSongDetectionStore.getState().removeSongDetection(key)}
@@ -301,7 +313,7 @@ function useRowsBelow() {
       (row) => row.getBoundingClientRect().bottom > bottom + 1,
     )
     next?.scrollIntoView({ block: "start", behavior: "smooth" })
-    next?.focus({ preventScroll: true })
+    if (next) keepFocus(next, focusHoldsKeys(), { preventScroll: true })
   }
 
   /** In a strip the cards run sideways, so a plain mouse wheel moves them too. */
