@@ -351,7 +351,7 @@ fn rank_meaning_hits(
 mod tests {
     use super::*;
     use hark_detection::DetectionSource;
-    use std::sync::mpsc;
+    use crate::state::testing::stuck_on_the_library;
     use std::time::Duration;
     use hark_detection::{Detection, MergedDetection, VerseRef};
 
@@ -486,14 +486,9 @@ mod tests {
 
         // The database is busy, so the search stalls in the middle of reading it.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(meaning_hits(&state, vec![(kjv.id, 0.9)], "loved", 5, Some(2)));
-            }
+        let rx = stuck_on_the_library(&state, &db, move |state| {
+            meaning_hits(state, vec![(kjv.id, 0.9)], "loved", 5, Some(2))
         });
-        std::thread::sleep(Duration::from_millis(100));
         // A Bible switch heard now gets AppState at once.
         state.try_lock().expect("AppState is free while the search reads").active_translation_id = 2;
         drop(scan);

@@ -477,11 +477,9 @@ mod tests {
 
     async fn start_searching(search: Arc<MockSearch>) -> HttpStartResult {
         let config = HttpConfig { search: Some(Searcher(search)), ..local_config(0) };
-        let result = start_http_server(config, Arc::new(MockSink::new()), new_shared_status(), quiet())
+        start_http_server(config, Arc::new(MockSink::new()), new_shared_status(), quiet())
             .await
-            .expect("should bind");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        result
+            .expect("should bind")
     }
 
     fn mock_search(fail: bool) -> Arc<MockSearch> {
@@ -493,9 +491,7 @@ mod tests {
     }
 
     async fn start(sink: Arc<MockSink>, status: SharedStatus) -> HttpStartResult {
-        let result = start_http_server(local_config(0), sink, status, quiet()).await.expect("should bind");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        result
+        start_http_server(local_config(0), sink, status, quiet()).await.expect("should bind")
     }
 
     #[tokio::test]

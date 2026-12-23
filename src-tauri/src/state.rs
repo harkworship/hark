@@ -175,6 +175,42 @@ impl AppState {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::AppState;
+    use hark_bible::BibleDb;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Start `work` on its own thread while every library connection is out, and come back
+    /// once it waits for one with `AppState` free. Panics if it holds `AppState` meanwhile,
+    /// which would stall the whole app for as long as the library is busy.
+    pub(crate) fn stuck_on_the_library<T: Send + 'static>(
+        state: &Arc<Mutex<AppState>>,
+        db: &Arc<BibleDb>,
+        work: impl FnOnce(&Mutex<AppState>) -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        let handles = Arc::strong_count(db);
+        let (tx, rx) = mpsc::channel();
+        let state_for_work = Arc::clone(state);
+        std::thread::spawn(move || {
+            let _ = tx.send(work(&state_for_work));
+        });
+        // Taking a handle on the library is the last thing it does with `AppState`.
+        until("the work never reached the library", || Arc::strong_count(db) > handles);
+        until("the work holds AppState while it waits for the library", || state.try_lock().is_ok());
+        rx
+    }
+
+    fn until(otherwise: &str, met: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !met() {
+            assert!(Instant::now() < deadline, "{otherwise}");
+            std::thread::yield_now();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{lock_or_recover, AppState};
     use std::sync::Mutex;

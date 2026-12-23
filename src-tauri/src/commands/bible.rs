@@ -238,7 +238,7 @@ fn translation_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use crate::state::testing::stuck_on_the_library;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -267,15 +267,7 @@ mod tests {
     fn a_bible_switch_checks_the_id_without_holding_app_state() {
         let (state, db, _file) = busy_state();
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(switch_translation(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
-        drop(state.try_lock().expect("AppState is free while the switch checks the id"));
+        let rx = stuck_on_the_library(&state, &db, |state| switch_translation(state, 2));
         drop(scan);
         let won = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(won.translation_id, 2);
@@ -289,14 +281,7 @@ mod tests {
         let (state, db, _file) = busy_state();
         // The picker's switch to NIV arrives first, and its check is slow.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(switch_translation(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let rx = stuck_on_the_library(&state, &db, |state| switch_translation(state, 2));
         // A voice switch back to KJV arrives after it and goes in first.
         let voice = apply_switch(&state, number_switch(), 1);
         assert_eq!(voice.translation_id, 1);

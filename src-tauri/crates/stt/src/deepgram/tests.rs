@@ -2472,7 +2472,13 @@ async fn a_stop_waits_for_the_call_already_out_and_does_not_send_its_speech_agai
     });
     // The call for the first 5 s goes out, and the stop comes while it is out.
     feed(&audio, REST_FRAMES, 0.25).await;
-    time::sleep(Duration::from_millis(200)).await;
+    time::timeout(Duration::from_secs(10), async {
+        while seen.lock().unwrap().is_empty() {
+            time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the first call never went out");
     feed(&audio, 50, 0.25).await;
     let stopped = Instant::now();
     drop(audio);

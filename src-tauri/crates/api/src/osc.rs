@@ -404,6 +404,13 @@ mod tests {
         assert_eq!(*sink.sent.lock().unwrap(), 1);
     }
 
+    fn wait_for_a_command(sink: &MockSink) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while sink.command_count() == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A command that lands after remote is turned off must not run, even when
     /// it, not the wake, is what ends the wait in `recv`.
     #[test]
@@ -418,10 +425,7 @@ mod tests {
         // One command that runs shows the listener is up. The pause lets it get
         // back to waiting in `recv`.
         sender.send_to(&encoded, to).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while sink.command_count() == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_a_command(&sink);
         assert_eq!(sink.command_count(), 1);
         std::thread::sleep(Duration::from_millis(50));
         // Turn off without the wake, as if the command beat it to the socket.
@@ -459,9 +463,7 @@ mod tests {
             .send_to(&encoded, format!("127.0.0.1:{port}"))
             .unwrap();
 
-        // Give the listener thread time to process
-        std::thread::sleep(Duration::from_millis(200));
-
+        wait_for_a_command(&sink);
         assert!(sink.command_count() > 0, "Should have received at least one command");
 
         let mut handle = result.handle;

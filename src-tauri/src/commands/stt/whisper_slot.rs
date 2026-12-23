@@ -48,13 +48,13 @@ pub(super) async fn wait_for_old_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use tokio::time::Instant;
 
     fn new_slot() -> Arc<hark_stt::WorkerSlot> {
         Arc::default()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_start_waits_for_the_old_whisper_worker_to_end() {
         let slot = new_slot();
         let active = AtomicBool::new(true);
@@ -76,7 +76,7 @@ mod tests {
         assert!(slot.try_take().is_some());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_start_refuses_in_plain_words_when_the_old_worker_never_ends() {
         let slot = new_slot();
         let active = AtomicBool::new(true);
@@ -88,7 +88,7 @@ mod tests {
         assert_eq!(waited.err(), Some(STOPPED_WHILE_STARTING.to_string()));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_session_stopped_before_its_task_ran_takes_no_slot_and_loads_nothing() {
         let slot = new_slot();
         let active = AtomicBool::new(false);
@@ -97,7 +97,7 @@ mod tests {
         assert!(slot.try_take().is_some(), "the slot was taken");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn two_starts_that_both_see_a_free_slot_cannot_both_take_it() {
         let slot = new_slot();
         let active = AtomicBool::new(true);

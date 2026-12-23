@@ -603,23 +603,27 @@ mod pool_tests {
         let order = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|s| {
             for n in 0..4 {
+                let queued = || db.pool.lock().unwrap().next_ticket;
+                let before = queued();
                 s.spawn({
                     let order = &order;
                     move || {
                         let _conn = db.long_conn();
                         order.lock().unwrap().push(n);
-                        std::thread::sleep(Duration::from_millis(120));
                     }
                 });
-                // Let each thread join the queue before the next one starts.
-                std::thread::sleep(Duration::from_millis(30));
+                // Each thread is in the queue before the next one starts.
+                while queued() == before {
+                    std::thread::yield_now();
+                }
             }
-            // Free one slot at a time, spaced out, so the order is observable.
+            // One slot between them, so they go one at a time. This asks the moment it frees,
+            // before anyone waiting has woken, and still goes last.
             held.pop();
-            std::thread::sleep(Duration::from_millis(30));
-            held.pop();
+            let _conn = db.long_conn();
+            order.lock().unwrap().push(4);
         });
-        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3]);
+        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3, 4]);
     }
 
     #[test]

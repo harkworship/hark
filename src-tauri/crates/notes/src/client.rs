@@ -1135,7 +1135,9 @@ mod tests {
             let c = c.clone();
             tokio::spawn(async move { c.summarize(&request()).await })
         };
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        while stub.count("/v1/auth/token") == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         *c.lock() = None;
         c.store.clear().unwrap();
         let err = working.await.unwrap().unwrap_err();

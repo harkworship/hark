@@ -1154,6 +1154,17 @@ mod tests {
         drop(waiting);
     }
 
+    /// Wait until the session has taken every frame sent. These tests run on one thread, so
+    /// each turn given up here is one for the session.
+    async fn all_read<T>(audio: &mpsc::Sender<T>) {
+        let read = async {
+            while audio.capacity() < audio.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), read).await.expect("the frames went unread");
+    }
+
     #[tokio::test]
     async fn a_restart_counts_the_chunk_being_built_and_the_unread_frames_as_lost() {
         let slot = Arc::new(WorkerSlot::default());
@@ -1173,7 +1184,7 @@ mod tests {
         for index in 0..300 {
             audio.try_send(frame(index, 0.1)).unwrap();
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        all_read(&audio).await;
         for index in 300..400 {
             audio.try_send(frame(index, 0.1)).unwrap();
         }
@@ -1223,8 +1234,10 @@ mod tests {
         for index in 0..1_250 {
             audio.try_send(frame(index, 0.1)).unwrap();
         }
+        all_read(&audio).await;
         drop(audio);
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // The session sees the stop.
+        tokio::task::yield_now().await;
         go.send(()).unwrap();
         let result = tokio::time::timeout(Duration::from_secs(10), session).await;
         let result = result.unwrap().unwrap();
@@ -1285,7 +1298,7 @@ mod tests {
         for index in 0..1_250 {
             audio.try_send(frame(index, 0.1)).unwrap();
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        all_read(&audio).await;
         go.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(10), session).await.unwrap().unwrap().unwrap();
         let Ok(TranscriptEvent::Missed(message)) = heard.try_recv() else {

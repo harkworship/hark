@@ -151,7 +151,7 @@ pub async fn find_songs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use crate::state::testing::stuck_on_the_library;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -164,16 +164,8 @@ mod tests {
         let expected = db.get_family_sibling("sda", 1).unwrap().map(|s| s.id);
         // A long Bible read holds the database.
         let scan = db.hold_connection();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = tx.send(family_sibling(&state, "sda", 1));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let rx = stuck_on_the_library(&state, &db, |state| family_sibling(state, "sda", 1));
         assert!(rx.try_recv().is_err(), "the sibling waits for the database");
-        drop(state.try_lock().expect("AppState is free while the sibling loads"));
         drop(scan);
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(got.map(|s| s.id), expected);

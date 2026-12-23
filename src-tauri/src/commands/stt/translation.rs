@@ -133,8 +133,10 @@ pub(super) fn switch_translation(
 mod tests {
     use super::super::session::{end_session, reserve_session, stop_session, SttEnded};
     use super::*;
+    use crate::commands::bible::receive_switch;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
+    use tauri::ipc::InvokeBody;
 
     #[test]
     fn a_translation_command_switches_while_its_session_runs() {
@@ -344,26 +346,15 @@ mod tests {
                 let _ = done_tx.send(apply_translation_switch(&state, live, revision, abbrev));
             }
         });
-        // The database is busy, so the first spoken switch is stuck checking
-        // its name, and the second one waits in the queue behind it.
+        // The database is busy, so neither spoken switch can check its name yet.
         let scan = db.hold_connection();
         hear_switch(&switches, &live, "NIV".into());
-        std::thread::sleep(Duration::from_millis(100));
         hear_switch(&switches, &live, "KJV".into());
         // Then the operator picks NIV in the app.
-        let (click_tx, click_rx) = std::sync::mpsc::channel();
-        std::thread::spawn({
-            let state = Arc::clone(&state);
-            move || {
-                let _ = click_tx.send(crate::commands::bible::switch_translation(&state, 2));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let pick = InvokeBody::Json(serde_json::json!({ "translationId": 2 }));
+        let click = receive_switch(&pick).unwrap();
         drop(scan);
-        let click = click_rx
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
+        let click = click.finish(&state).unwrap();
         for _ in 0..2 {
             done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         }

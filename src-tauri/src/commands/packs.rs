@@ -396,7 +396,8 @@ fn remove_unused_bible(state: &Mutex<AppState>, translation_id: i64) -> Result<(
 mod tests {
     use super::*;
     use crate::commands::bible::switch_translation;
-    use std::sync::Arc;
+    use crate::state::testing::stuck_on_the_library;
+    use std::sync::{mpsc, Arc};
 
     #[test]
     fn a_hymnal_pack_puts_back_a_deleted_language_and_leaves_the_rest() {
@@ -495,18 +496,19 @@ mod tests {
             state.lock().unwrap().bible_db = Some(Arc::clone(&db));
             // The database is busy, so the switch and the removal both wait.
             let busy = db.hold_connection();
-            let switch = std::thread::spawn({
-                let state = Arc::clone(&state);
-                move || switch_translation(&state, added.id)
-            });
-            std::thread::sleep(Duration::from_millis(20));
+            let switch =
+                stuck_on_the_library(&state, &db, move |state| switch_translation(state, added.id));
+            let (asked, asking) = mpsc::channel();
             let remove = std::thread::spawn({
                 let state = Arc::clone(&state);
-                move || remove_unused_bible(&state, added.id)
+                move || {
+                    asked.send(()).unwrap();
+                    remove_unused_bible(&state, added.id)
+                }
             });
-            std::thread::sleep(Duration::from_millis(20));
+            asking.recv().unwrap();
             drop(busy);
-            let switched = switch.join().unwrap();
+            let switched = switch.recv().unwrap();
             let removed = remove.join().unwrap();
             // One of them wins, never both.
             assert!(switched.is_ok() != removed.is_ok(), "{switched:?} {removed:?}");
