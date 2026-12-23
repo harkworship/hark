@@ -1088,6 +1088,23 @@ describe("Song theme studio hymns and slides", () => {
     expect(slideNames()).toEqual(["Slide 1 · Verse 1", "Slide 2 · Verse 2"])
   })
 
+  it("stays on the same slide, or its section, when the slide settings change", async () => {
+    useSongStore.setState({ selectedSong: LONG })
+    open()
+    await settle()
+    const shown = () => themeUi.get().samples[themeUi.get().sample].chip
+    click(get("button", "Layouts"))
+    click(get("button", /^Slide settings/))
+    click(get("button", "2 lines"))
+    click(get("button", /Verse 2b$/))
+    click(get("switch", "Title slide"))
+    expect(shown()).toBe("Verse 2b")
+    // Whole again, so there is no b to stay on.
+    click(get("button", "Auto"))
+    expect(slideNames()).toHaveLength(7)
+    expect(shown()).toBe("Verse 2")
+  })
+
   it("redraws only the thumbs whose slide changed, at most once a frame", async () => {
     useSongStore.setState({ selectedSong: LONG })
     open()

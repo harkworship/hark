@@ -232,6 +232,18 @@ function focusCanvas() {
   return c
 }
 
+/** Drag a slide's tile to one side of another and let go. jsdom has no sizes, so 0 is the middle. */
+function dragSlide(from: Element, to: Element, side: "before" | "after", letGo = "drop") {
+  const send = (el: Element, type: string) => {
+    const e = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer: {}, clientX: side === "before" ? -1 : 1 })
+    act(() => void el.dispatchEvent(e))
+  }
+  send(from, "dragstart")
+  send(to, "dragover")
+  send(to, letGo)
+}
+
 describe("SlidesStudio", () => {
   it("gives every button in the studio a name", () => {
     const unnamed = [...studio().querySelectorAll("button")].filter((b) => !nameOf(b))
@@ -525,6 +537,114 @@ describe("SlidesStudio", () => {
         act(() => ps().setActiveSlide(order()[1]!))
         key(canvas(), "v", { ctrlKey: true })
         expect(els()).toHaveLength(3)
+      })
+
+      describe("dragged with the mouse", () => {
+        const pointer = (
+          to: EventTarget,
+          type: string,
+          x = 0,
+          y = 0,
+          held: MouseEventInit = {},
+        ) => {
+          const at = { button: 0, clientX: x, clientY: y, ...held }
+          const ev = new MouseEvent(type, { bubbles: true, cancelable: true, ...at })
+          Object.defineProperty(ev, "pointerId", { value: 1 })
+          act(() => void to.dispatchEvent(ev))
+        }
+        /** Lets go of the snapping, so a move is the pointer's own. */
+        const ALT = { altKey: true }
+        const page = () => document.querySelector<HTMLElement>("[data-studio-canvas]")!
+        const item = (id: string) => document.querySelector(`[data-eid="${id}"]`)!
+        /** Slide pixels for so many on the screen, by how large the page is drawn. */
+        const slide = (px: number) => (px * ps().draft!.size.w) / parseFloat(page().style.width)
+
+        it("moves all but the locked one, in one undo step", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect), at(locked)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 20, 10, ALT)
+          pointer(window, "pointermove", 60, 30, ALT)
+          expect(at(rect)).toEqual(was[1])
+          pointer(window, "pointerup", 60, 30, ALT)
+          const moved = ([x, y]: number[]) => [
+            Math.round(x! + slide(60)),
+            Math.round(y! + slide(30)),
+          ]
+          expect([at(text), at(rect), at(locked)]).toEqual([moved(was[0]!), moved(was[1]!), was[2]])
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect([at(text), at(rect), at(locked)]).toEqual(was)
+        })
+
+        it("goes back on Esc, with no undo step and the same items picked", () => {
+          const { c, text, rect, locked } = openMixed()
+          const was = [at(text), at(rect)]
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointermove", 60, 30)
+          key(c, "Escape")
+          pointer(window, "pointerup", 60, 30)
+          expect([at(text), at(rect)]).toEqual(was)
+          expect(ps().past).toHaveLength(0)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+        })
+
+        it("picks just the one clicked when the mouse doesn't move", () => {
+          const { rect } = openMixed()
+          pointer(item(rect), "pointerdown")
+          pointer(window, "pointerup")
+          expect(ps().selectedIds).toEqual([rect])
+          expect(ps().past).toHaveLength(0)
+        })
+
+        it("resizes from a corner, keeping the shape and the far corner, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const was = shape()
+          const corner = [...document.querySelectorAll<HTMLElement>("[data-studio-handle]")].find(
+            (h) => h.style.cursor === "se-resize",
+          )!
+          pointer(corner, "pointerdown")
+          pointer(window, "pointermove", 60, 10)
+          expect(shape()).toEqual(was)
+          pointer(window, "pointerup", 60, 10)
+          // The corner runs along the diagonal: 60 across and 10 down is 35 of each.
+          const w = Math.round(was.w + slide(35))
+          expect(shape()).toMatchObject({ x: was.x, y: was.y, w, h: w })
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape()).toEqual(was)
+        })
+
+        it("turns an item by its handle, in one undo step", () => {
+          const { c, rect } = openMixed()
+          act(() => ps().setSelection([rect]))
+          const { x, y, w, h } = shape()
+          const [cx, cy] = [(x + w / 2) / slide(1), (y + h / 2) / slide(1)]
+          // From under the middle round to its left is a quarter turn.
+          pointer(
+            document.querySelector("[data-studio-handle][title=Rotate]")!,
+            "pointerdown",
+            cx,
+            cy + 100,
+          )
+          pointer(window, "pointermove", cx - 100, cy, { shiftKey: true })
+          pointer(window, "pointerup", cx - 100, cy, { shiftKey: true })
+          expect(shape().rotation).toBe(90)
+          expect(ps().past).toHaveLength(1)
+          key(c, "z", { ctrlKey: true })
+          expect(shape().rotation).toBe(0)
+        })
+
+        it("picks what a box drawn from the empty slide touches, but nothing hidden", () => {
+          const { text, rect, locked } = openMixed()
+          pointer(page(), "pointerdown", 1, 1)
+          expect(ps().selectedIds).toEqual([])
+          pointer(window, "pointermove", 1200, 700)
+          pointer(window, "pointerup", 1200, 700)
+          expect(ps().selectedIds).toEqual([text, rect, locked])
+          expect(ps().past).toHaveLength(0)
+        })
       })
 
       it("Cut takes away and pastes back the same items, so the locked one isn't doubled", () => {
@@ -1516,6 +1636,17 @@ describe("SlidesStudio", () => {
       expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
     })
 
+    it("drags every slide picked, or just the one held when it isn't picked", () => {
+      const ids = order()
+      const tile = (n: number) => get("option", new RegExp(`^Slide ${n},`))
+      key(openGrid(), "ArrowRight", { shiftKey: true })
+      dragSlide(tile(1), tile(3), "after")
+      expect(order()).toEqual([ids[2], ids[0], ids[1]])
+      expect(get("status", "Moved 2 slides to position 2")).toBeTruthy()
+      dragSlide(tile(1), tile(2), "after")
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+    })
+
     it("moves and deletes only the slide with focus when it isn't one of those picked", () => {
       const ids = order()
       const first = openGrid()
@@ -1583,6 +1714,19 @@ describe("SlidesStudio", () => {
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+
+    it("puts a dragged slide where it is dropped, in one undo step", () => {
+      const ids = order()
+      const strip = (n: number) => get("button", new RegExp(`^Slide ${n},`))
+      const steps = ps().past.length
+      dragSlide(strip(1), strip(2), "after")
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      expect(ps().past).toHaveLength(steps + 1)
+      dragSlide(strip(3), strip(1), "before")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
+      dragSlide(strip(1), strip(3), "after", "dragend")
+      expect(order()).toEqual([ids[2], ids[1], ids[0]])
     })
 
     /** The slide whose thumb has focus in the strip. */

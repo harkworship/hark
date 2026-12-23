@@ -127,6 +127,8 @@ afterEach(async () => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  bs().clearProgram()
+  useOutputStore.setState({ outputOpen: false })
   // jsdom starts no new frames while one is still due, so one left on this
   // test's clock would stop every animation in the tests after it.
   await pass(100)
