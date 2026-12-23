@@ -31,7 +31,9 @@ pub fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> 
         .collect())
 }
 
-#[tauri::command]
+// Starting NDI loads its library, and all three wait for a frame that is going out. On the
+// main thread that held every window still.
+#[tauri::command(async)]
 pub fn start_ndi(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
@@ -43,7 +45,7 @@ pub fn start_ndi(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_ndi(output_id: String, runtime: State<'_, Mutex<NdiRuntime>>) {
     lock_or_recover(&runtime).stop(&output_id);
 }
@@ -59,7 +61,7 @@ pub struct NdiStatusResponse {
     pub see_through: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_ndi_status(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
