@@ -51,7 +51,7 @@ pub fn disk_reason(e: &io::Error) -> String {
         ReadOnlyFilesystem => "that drive is read-only. Use another drive.".into(),
         PermissionDenied => "this computer doesn't let Hark use that file or folder. Check its permissions, or ask whoever looks after this computer.".into(),
         NotFound => "the file or folder isn't there any more. If it was on a stick or another drive, plug that back in.".into(),
-        _ if drive_gone(e) => "that drive stopped answering. Check that it's plugged in, then try again.".into(),
+        _ if drive_gone(e) => "that drive stopped answering. Check that it's connected, then try again.".into(),
         ResourceBusy => IN_USE.into(),
         _ if open_elsewhere(e) => IN_USE.into(),
         _ => e.to_string(),
@@ -60,17 +60,26 @@ pub fn disk_reason(e: &io::Error) -> String {
 
 const IN_USE: &str = "another program is using that file. Close it there, then try again.";
 
-/// The drive was pulled out, or it failed. Rust has no kind for this, only the
-/// system's own number.
+/// The drive was pulled out, or it failed. For most of this Rust has no kind, only
+/// the system's own number.
 fn drive_gone(e: &io::Error) -> bool {
-    // Not ready, no longer there (55, 433), changed under the open file, no disk in
-    // it, a failed read or write, and not connected.
+    use io::ErrorKind::{
+        HostUnreachable, NetworkDown, NetworkUnreachable, NotConnected, StaleNetworkFileHandle,
+        TimedOut,
+    };
+    // Not ready, not working, no longer there (55, 433), the network let go (59, 64),
+    // changed under the open file, no disk in it, a failed read or write, and not
+    // connected.
     #[cfg(windows)]
-    const FAULTS: &[i32] = &[21, 55, 433, 1006, 1112, 1117, 1167];
+    const FAULTS: &[i32] = &[21, 31, 55, 59, 64, 433, 1006, 1112, 1117, 1167];
     // EIO, ENXIO and ENODEV, the same on Linux and macOS.
     #[cfg(not(windows))]
     const FAULTS: &[i32] = &[5, 6, 19];
-    e.raw_os_error().is_some_and(|n| FAULTS.contains(&n))
+    matches!(
+        e.kind(),
+        // A shared folder on a computer that no longer answers.
+        HostUnreachable | NetworkDown | NetworkUnreachable | NotConnected | StaleNetworkFileHandle | TimedOut
+    ) || e.raw_os_error().is_some_and(|n| FAULTS.contains(&n))
 }
 
 /// Another program has the file, or a part of it, to itself. Only Windows does this,
@@ -133,14 +142,25 @@ mod tests {
     fn a_drive_that_was_pulled_out_is_said_in_plain_words() {
         // Pulled out while reading or writing, then gone when the next file was asked for.
         #[cfg(windows)]
-        let codes = [21, 433, 1117, 1167];
+        let codes = [21, 31, 59, 64, 433, 1117, 1167];
         #[cfg(not(windows))]
         let codes = [5, 6, 19];
         for code in codes {
             assert_eq!(
                 disk_reason(&io::Error::from_raw_os_error(code)),
-                "that drive stopped answering. Check that it's plugged in, then try again.",
+                "that drive stopped answering. Check that it's connected, then try again.",
                 "fault {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shared_folder_that_went_away_is_said_like_a_drive_that_did() {
+        for kind in [ErrorKind::StaleNetworkFileHandle, ErrorKind::TimedOut, ErrorKind::NotConnected] {
+            assert_eq!(
+                disk_reason(&kind.into()),
+                "that drive stopped answering. Check that it's connected, then try again.",
+                "{kind}"
             );
         }
     }
