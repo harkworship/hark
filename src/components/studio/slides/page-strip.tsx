@@ -22,6 +22,7 @@ import {
   PlusIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ALT } from "@/lib/keys"
 import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import { flattenForDisplay } from "@/lib/flatten-slide"
 import { usePresentationStore } from "@/stores/presentation-store"
@@ -240,7 +241,7 @@ const StripThumb = memo(function StripThumb({
         data-strip-button={slide.id}
         tabIndex={tabbable ? 0 : -1}
         aria-current={active ? "page" : undefined}
-        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. Alt and arrows move it.`}
+        aria-label={`Slide ${index + 1}, ${title}${slide.hidden ? ", hidden" : ""}. ${ALT.trim()} and arrows move it.`}
         onClick={() => {
           studioUi.set({ templatePreview: null, slideSel: [slide.id] })
           ps().setActiveSlide(slide.id)

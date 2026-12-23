@@ -12,6 +12,7 @@ import {
   Volume2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ALT } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { SlideElement } from "@/types/presentation"
@@ -130,7 +131,7 @@ export function LayersTab() {
                 type="button"
                 data-layer={el.id}
                 aria-pressed={on}
-                aria-label={`${elementLabel(el)}${el.hidden ? ", hidden" : ""}${el.locked ? ", locked" : ""}. Alt and arrows move it up or down.`}
+                aria-label={`${elementLabel(el)}${el.hidden ? ", hidden" : ""}${el.locked ? ", locked" : ""}. ${ALT.trim()} and arrows move it up or down.`}
                 onClick={(e) => {
                   const cur = ps().selectedIds
                   if (e.shiftKey) select(on ? cur.filter((x) => x !== el.id) : [...cur, el.id])

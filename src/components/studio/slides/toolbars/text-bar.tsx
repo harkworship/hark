@@ -11,6 +11,7 @@ import {
   UnderlineIcon,
 } from "lucide-react"
 import { liveText, patchSelected } from "../actions"
+import { KEY } from "../../keys"
 import { useStudioUi, studioUi } from "../studio-ui"
 import { FloatingBar, BarDivider, ToolButton, StudioPopover, Chip } from "../../shell"
 import { Stepper, SliderRow } from "../../fields"
@@ -94,21 +95,21 @@ export function TextBar({ el, editing }: { el: TextElement; editing: boolean }) 
       </ToolButton>
       <ToolButton
         label="Bold"
-        tip="Bold  Ctrl B"
+        tip={`Bold  ${KEY.bold}`}
         icon={BoldIcon}
         pressed={on.bold}
         onClick={() => toggleInline("bold", el)}
       />
       <ToolButton
         label="Italic"
-        tip="Italic  Ctrl I"
+        tip={`Italic  ${KEY.italic}`}
         icon={ItalicIcon}
         pressed={on.italic}
         onClick={() => toggleInline("italic", el)}
       />
       <ToolButton
         label="Underline"
-        tip="Underline  Ctrl U"
+        tip={`Underline  ${KEY.underline}`}
         icon={UnderlineIcon}
         pressed={on.underline}
         onClick={() => toggleInline("underline", el)}

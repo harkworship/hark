@@ -15,6 +15,7 @@ import {
   UploadIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ALT } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { flushPresentations, usePresentationStore } from "@/stores/presentation-store"
@@ -167,7 +168,7 @@ const PANEL_HINTS: Partial<Record<SidePanel, Hint[]>> = {
   ],
   position: [
     ["Shift", "Free resize"],
-    ["Alt", "From centre"],
+    [ALT.trim(), "From centre"],
     ["Arrow keys", "Nudge 1 px"],
   ],
 }
@@ -199,8 +200,8 @@ function useHints(): Hint[] {
     ]
   if (editing)
     return [
-      ["Ctrl B", "Bold"],
-      ["Ctrl I", "Italic"],
+      [KEY.bold, "Bold"],
+      [KEY.italic, "Italic"],
       ["Esc", "Stop typing"],
     ]
   if (panel && PANEL_HINTS[panel]) return PANEL_HINTS[panel]

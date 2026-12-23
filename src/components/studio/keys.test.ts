@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { canvasCommand, gridCommand } from "./keys"
 import { hexToHsv, hsvToHex, normalizeHex, documentColours } from "./colour"
 
@@ -125,5 +125,22 @@ describe("colour", () => {
       "#ffffff",
       "#000000",
     ])
+  })
+})
+
+describe("key hints", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const namesOn = async (userAgent: string) => {
+    vi.stubGlobal("navigator", { userAgent })
+    vi.resetModules()
+    return (await import("./keys")).KEY
+  }
+
+  it("names the keys as this computer labels them", async () => {
+    const pc = await namesOn("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+    expect([pc.copy, pc.forward, pc.ungroup]).toEqual(["Ctrl C", "Ctrl ]", "Ctrl Shift G"])
+    const mac = await namesOn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+    expect([mac.copy, mac.forward, mac.ungroup]).toEqual(["⌘C", "⌘]", "⌘⇧G"])
   })
 })

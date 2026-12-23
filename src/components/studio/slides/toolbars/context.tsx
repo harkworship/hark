@@ -6,6 +6,7 @@ import type { SlideElement } from "@/types/presentation"
 import type { MenuSpec } from "../../shell"
 import { alignItems } from "../menus"
 import { act } from "../actions"
+import { KEY } from "../../keys"
 import { FloatingBar, BarDivider, StudioMenu, ToolButton } from "../../shell"
 import {
   ChevronDownIcon,
@@ -99,7 +100,7 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
       {grouped ? (
         <ToolButton
           label="Ungroup"
-          tip="Ungroup  Ctrl Shift G"
+          tip={`Ungroup  ${KEY.ungroup}`}
           icon={UngroupIcon}
           className={ICON_WHEN_NARROW}
           onClick={act.ungroup}
@@ -109,7 +110,7 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
       ) : (
         <ToolButton
           label="Group"
-          tip="Group  Ctrl G"
+          tip={`Group  ${KEY.group}`}
           icon={GroupIcon}
           className={ICON_WHEN_NARROW}
           onClick={act.group}
@@ -119,7 +120,7 @@ function MultiBar({ sel }: { sel: SlideElement[] }) {
       )}
       <ToolButton
         label={allLocked ? "Unlock" : "Lock"}
-        tip={allLocked ? "Unlock  Ctrl Shift L" : "Lock  Ctrl Shift L"}
+        tip={`${allLocked ? "Unlock" : "Lock"}  ${KEY.lock}`}
         icon={allLocked ? LockOpenIcon : LockIcon}
         className={ICON_WHEN_NARROW}
         onClick={act.lock}
@@ -141,7 +142,7 @@ function LockedBar() {
         <LockIcon className="size-4" aria-hidden />
         Locked
       </span>
-      <ToolButton label="Unlock" tip="Unlock  Ctrl Shift L" icon={LockOpenIcon} onClick={act.lock}>
+      <ToolButton label="Unlock" tip={`Unlock  ${KEY.lock}`} icon={LockOpenIcon} onClick={act.lock}>
         Unlock
       </ToolButton>
       <MoreButton />
