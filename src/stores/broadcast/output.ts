@@ -20,6 +20,27 @@ export function pickThemeForKind(
   return themes.find((t) => t.id === id) ?? themes[0]
 }
 
+/** Whether edits to the open theme show in the room as they are made: it is the one On screen uses. */
+export function editsGoLive(
+  s: ThemesInUse & Pick<BroadcastState, "draftTheme" | "editingThemeId">,
+) {
+  if (!s.draftTheme) return false
+  return s.editingThemeId === (s.programKind === "song" ? s.songThemeId : s.scriptureThemeId)
+}
+
+type ThemesInUse = Pick<
+  BroadcastState,
+  "themes" | "scriptureThemeId" | "songThemeId" | "programKind"
+>
+
+/** The theme the room draws in: the one On screen uses, with any edits being made to it. */
+export function programTheme(
+  s: ThemesInUse & Pick<BroadcastState, "draftTheme" | "editingThemeId">,
+): BroadcastTheme {
+  if (s.draftTheme && editsGoLive(s)) return s.draftTheme
+  return pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.programKind)
+}
+
 /** One frame for the room: what to draw, in which theme, and how it enters. */
 interface Frame {
   theme: BroadcastTheme

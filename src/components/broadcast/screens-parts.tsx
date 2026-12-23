@@ -26,7 +26,7 @@ import {
 import { computeNext, useStageStore } from "@/lib/stage-sync"
 import { currentOf } from "@/lib/stage-text"
 import { displayKey } from "@/engine/screen-watch"
-import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
+import { isOnAir, pickThemeForKind, programTheme } from "@/stores/broadcast-store"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
@@ -109,15 +109,11 @@ export function DisplayPicker({
 
 /** The picture a monitor shows: the live frame the Program piece shows. */
 function LivePicture({ size }: { size?: ScreenSize }) {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const programSlide = useBroadcastStore((s) => s.programSlide)
   const programCountdown = useBroadcastStore((s) => s.programCountdown)
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   return (
     <StagePreview
       className="size-full rounded-none"
@@ -142,14 +138,10 @@ const SEE_THROUGH =
  * background either.
  */
 function NdiPicture() {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const other = useBroadcastStore((s) => !!(s.programMedia || s.programSlide || s.programCountdown))
   const seeThrough = useNdiStore((s) => s.audience.alphaMode !== "noneOpaque")
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const backdrop = seeThrough ? SEE_THROUGH : "bg-black"
   if (other || !program)
     return <div className={cn("aspect-video w-full rounded-md", backdrop, STAGE_FIT)} />
@@ -363,10 +355,7 @@ export function StagePicture({
   size?: ScreenSize
   thumb?: boolean
 }) {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
   const program = useBroadcastStore((s) => s.program)
   const media = useBroadcastStore((s) => s.programMedia)
   const slide = useBroadcastStore((s) => s.programSlide)
@@ -376,7 +365,6 @@ export function StagePicture({
   useScheduleStore((s) => s.liveItem)
   useScheduleStore((s) => s.liveSlideIndex)
   const now = useClock()
-  const theme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const current = currentOf({ theme, verse: program, media, slide, countdown }, now)
   const next = computeNext()
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })

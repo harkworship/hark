@@ -1,32 +1,20 @@
 /** The theme designer and its draft. */
-import { programFrame, pushToOutput } from "./output"
+import { editsGoLive } from "./output"
 import { isOnAir } from "./on-air"
 import type { BroadcastState, Part, DesignerState } from "./state"
-
-/** The theme the current program kind shows is the one being edited, so edits reach the room. */
-function editsGoLive(
-  state: Pick<
-    BroadcastState,
-    "draftTheme" | "editingThemeId" | "programKind" | "songThemeId" | "scriptureThemeId"
-  >,
-): boolean {
-  if (!state.draftTheme) return false
-  const liveThemeId = state.programKind === "song" ? state.songThemeId : state.scriptureThemeId
-  return state.editingThemeId === liveThemeId
-}
 
 /** True while unsaved edits to a theme show on the room screen as they are made. */
 export function isEditingOnScreen(s: BroadcastState): boolean {
   return editsGoLive(s) && isOnAir(s)
 }
 
-function emitDraftToBroadcast(state: BroadcastState): void {
-  if (!state.draftTheme) return
-  // When editing the theme the current program kind uses, push the draft so
-  // edits show live on the output window. The content and so the frame key are
-  // unchanged, so the look updates without re-animating. A new transition takes
-  // effect on the next content change.
-  if (editsGoLive(state)) void pushToOutput(programFrame(state, state.draftTheme), undefined)
+/**
+ * When the theme On screen uses is being edited, show the edit in the room.
+ * The content and so the frame key are unchanged, so the look updates without
+ * re-animating. A new transition takes effect on the next content change.
+ */
+function showEdit(state: BroadcastState): void {
+  if (editsGoLive(state)) void state.syncProgramToOutput()
 }
 
 export const designer: Part<DesignerState> = (set, get) => ({
@@ -63,12 +51,12 @@ export const designer: Part<DesignerState> = (set, get) => ({
     set((s) => ({
       draftTheme: s.draftTheme ? { ...s.draftTheme, ...updates, updatedAt: Date.now() } : null,
     }))
-    emitDraftToBroadcast(get())
+    showEdit(get())
   },
   replaceDraft: (theme) => {
     if (!get().draftTheme) return
     set({ draftTheme: theme })
-    emitDraftToBroadcast(get())
+    showEdit(get())
   },
   saveDraft: () => {
     const { draftTheme } = get()

@@ -18,7 +18,7 @@ import {
   RoomOffTag,
 } from "@/components/ui/monitor"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
-import { feedCarries, isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
+import { feedCarries, isOnAir, programTheme } from "@/stores/broadcast-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { isNonWide } from "@/lib/screen-geometry"
@@ -35,10 +35,8 @@ import { MonitorIcon, MonitorOffIcon, XIcon } from "lucide-react"
  * "Black" blanks the screen without closing it.
  */
 export function ProgramPanel() {
-  const themes = useBroadcastStore((s) => s.themes)
-  const scriptureThemeId = useBroadcastStore((s) => s.scriptureThemeId)
-  const songThemeId = useBroadcastStore((s) => s.songThemeId)
-  const programKind = useBroadcastStore((s) => s.programKind)
+  const theme = useBroadcastStore(programTheme)
+  const songTheme = useBroadcastStore((s) => s.themes.find((t) => t.id === s.songThemeId))
   const program = useBroadcastStore((s) => s.program)
   const programMedia = useBroadcastStore((s) => s.programMedia)
   const programSlide = useBroadcastStore((s) => s.programSlide)
@@ -48,7 +46,6 @@ export function ProgramPanel() {
   const programTransition = useBroadcastStore((s) => s.programTransition)
   const programBuildStep = useBroadcastStore((s) => s.programBuildStep)
 
-  const activeTheme = pickThemeForKind(themes, scriptureThemeId, songThemeId, programKind)
   const onAir = isOnAir({ program, programMedia, programSlide, programCountdown })
 
   const liveItem = useScheduleStore((s) => s.liveItem)
@@ -59,12 +56,7 @@ export function ProgramPanel() {
   const inGap = useScheduleStore((s) => s.liveGap !== null)
   const liveSlideCount =
     liveItem?.kind === "song"
-      ? slidesForItem(
-          liveItem,
-          undefined,
-          themes.find((t) => t.id === songThemeId),
-          fit,
-        ).length
+      ? slidesForItem(liveItem, undefined, songTheme, fit).length
       : liveItem?.kind === "presentation"
         ? visibleSlides(liveItem.slides).length
         : liveItem
@@ -144,7 +136,7 @@ export function ProgramPanel() {
           <StagePreview
             className={screenSize ? "ring-1 ring-white/25" : STAGE_FIT}
             screenSize={screenSize}
-            theme={activeTheme}
+            theme={theme}
             verse={program}
             media={programMedia}
             slide={programSlide}

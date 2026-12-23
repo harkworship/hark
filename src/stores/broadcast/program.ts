@@ -1,7 +1,7 @@
 /** What is on the live output window, and the actions that change it. */
 import { nextBuildStep } from "@/lib/element-builds"
 import { DEFAULT_TRANSITION } from "@/types/transition"
-import { pickThemeForKind, programFrame, pushToOutput } from "./output"
+import { programFrame, programTheme, pushToOutput } from "./output"
 import { NO_BLACK_SNAPSHOT } from "./on-air"
 import type { Part, ProgramState } from "./state"
 
@@ -96,7 +96,7 @@ export const program: Part<ProgramState> = (set, get) => ({
   },
   syncProgramToOutput: (cut) => {
     const s = get()
-    const theme = pickThemeForKind(s.themes, s.scriptureThemeId, s.songThemeId, s.programKind)
+    const theme = programTheme(s)
     if (!theme) return Promise.resolve(false)
     const frame = programFrame(s, theme)
     set({

@@ -4,7 +4,7 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
 
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { useBroadcastStore } from "@/stores/broadcast-store"
+import { programTheme, useBroadcastStore } from "@/stores/broadcast-store"
 
 const [SCRIPTURE, SONG, OTHER] = BUILTIN_THEMES.map((theme) => ({ ...theme, builtin: false }))
 const VERSE = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
@@ -46,6 +46,28 @@ describe("the theme designer and the room", () => {
     store().replaceDraft({ ...store().draftTheme!, name: "Not on screen either" })
     expect(sent()).toEqual([])
     expect(store().draftTheme?.name).toBe("Not on screen either")
+  })
+
+  it("keeps the edits in the room through a Show and Blank", () => {
+    store().startEditing(SCRIPTURE.id)
+    store().updateDraft({ name: "Bigger words" })
+    sent()
+    store().setProgram({ ...VERSE, reference: "John 3:17" }, null, null, "scripture")
+    store().toggleBlack()
+    store().toggleBlack()
+    expect(new Set(sent())).toEqual(new Set(["Bigger words"]))
+    expect(programTheme(store()).name).toBe("Bigger words")
+
+    // A hymn is in its own theme, which nobody is editing.
+    store().setProgram(VERSE, null, null, "song")
+    expect(sent()).toEqual([SONG.name])
+  })
+
+  it("names what the room was sent, so a changed background is not taken for a missed frame", () => {
+    store().startEditing(SCRIPTURE.id)
+    const video = { ...SCRIPTURE.background, type: "video" as const }
+    store().updateDraft({ background: video })
+    expect(store().programBackgroundKey).toBe(`versebg:${SCRIPTURE.id}:video`)
   })
 
   it("puts the saved look back when it closes without saving", () => {
