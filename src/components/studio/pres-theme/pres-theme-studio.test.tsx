@@ -942,6 +942,20 @@ describe("Sermon summary theme Studio", () => {
     expect((radio("Point number", "With title") as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it("moves between a role's places with the arrow keys", () => {
+    click(get("button", "Text"))
+    click(radio("Sermon title", "Off"))
+    click(radio("Point number", "Off"))
+    const at = radio("Point number", "Off")
+    act(() => at.focus())
+    act(() => {
+      at.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }))
+      vi.advanceTimersByTime(0)
+    })
+    expect(document.activeElement).toBe(radio("Point number", "Big"))
+    expect(master().summary!.number).toBe("big")
+  })
+
   it("leaves an Off role out of the master's sample", () => {
     click(get("button", "Text"))
     click(radio("Sermon title", "Off"))

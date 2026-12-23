@@ -2,6 +2,7 @@
  * The three text roles of a sermon summary theme: the point, the sermon
  * title and the point number. A role set to Off is left out of the slide.
  */
+import { RadioGroup } from "radix-ui"
 import { cn } from "@/lib/utils"
 import {
   roleElement,
@@ -28,26 +29,28 @@ function Choice<T extends string>({
   onPick: (id: T) => void
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex gap-1 rounded-full bg-control p-1">
+    <RadioGroup.Root
+      aria-label={label}
+      value={value}
+      onValueChange={(id) => onPick(id as T)}
+      className="flex gap-1 rounded-full bg-control p-1"
+    >
       {options.map((o) => (
         // The wrapper carries the tip, because a disabled button takes no pointer events.
         <span key={o.id} title={o.off} className="flex-1">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={value === o.id}
+          <RadioGroup.Item
+            value={o.id}
             disabled={!!o.off}
-            onClick={() => onPick(o.id)}
             className={cn(
               "h-8 w-full rounded-full px-2 text-compact font-medium text-text outline-none hover:bg-control-hover focus-visible:shadow-focus disabled:text-text-3 disabled:hover:bg-transparent",
               value === o.id && "bg-chalk text-ink hover:bg-chalk",
             )}
           >
             {o.label}
-          </button>
+          </RadioGroup.Item>
         </span>
       ))}
-    </div>
+    </RadioGroup.Root>
   )
 }
 
