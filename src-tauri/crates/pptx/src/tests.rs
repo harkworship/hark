@@ -514,6 +514,17 @@ fn reader_limits_refuse_bad_files() {
 }
 
 #[test]
+fn a_locked_or_old_powerpoint_file_says_how_to_save_it() {
+    // PowerPoint 97 to 2003 files, and any file with a password, start like this.
+    let old = [&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1][..], &[0; 504]].concat();
+    let said = run(&old).unwrap_err().to_string();
+    assert!(said.contains("password") && said.contains(".pptx"), "{said}");
+    // Even with a whole deck inside it, as an old file with an embedded one has.
+    let holding = [old, deck_with(&[(slide(TITLE, ""), vec![])], &[], "")].concat();
+    assert_eq!(run(&holding).unwrap_err().to_string(), said);
+}
+
+#[test]
 fn a_paragraph_smaller_than_its_box_carries_its_own_size() {
     let body = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>
       <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></a:xfrm></p:spPr>

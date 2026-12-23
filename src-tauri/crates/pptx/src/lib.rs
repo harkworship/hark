@@ -66,6 +66,8 @@ const PRESENTATION_VERSION: u32 = 2;
 pub enum ConvertError {
     #[error("This file isn't a PowerPoint deck.")]
     NotPowerPoint,
+    #[error("This file has a password or is in PowerPoint's old format. In PowerPoint, save it as an ordinary .pptx without a password, then import that.")]
+    LockedOrOld,
     #[error("This deck is too large to open.")]
     TooLarge,
     #[error("This deck has file names Hark won't open, so it was refused.")]
