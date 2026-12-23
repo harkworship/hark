@@ -67,6 +67,7 @@ import {
   cancelMeasure,
   darkenPhoto,
   deleteTheme,
+  dropPicks,
   hasPicture,
   isDirty,
   leaveLook,
@@ -897,6 +898,7 @@ export function ThemeStudio({
   )
   const leave = () => {
     leaveLook()
+    dropPicks()
     bs().setDesignerOpen(false)
     // The draft is gone, so photos only it used can go.
     const { themes } = bs()
