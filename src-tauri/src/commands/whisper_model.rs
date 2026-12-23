@@ -117,8 +117,13 @@ pub fn find_model(app: &AppHandle) -> Option<PathBuf> {
         download_dir(app)
             .ok()
             .map(|d| d.join(MODEL_FILE))
-            .filter(|p| p.is_file())
+            .filter(|p| is_whole(p))
     })
+}
+
+/// A downloaded model of another size was cut short or damaged since, so it's fetched again.
+fn is_whole(model: &Path) -> bool {
+    std::fs::metadata(model).is_ok_and(|m| m.is_file() && m.len() == MODEL_BYTES)
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -214,7 +219,10 @@ pub async fn download_whisper_model(
         let _ = tokio::fs::remove_file(&part).await;
         return Err("The download arrived damaged. Press Download to try again.".into());
     }
-    std::fs::rename(&part, &done)
+    let whole = done.clone();
+    tokio::task::spawn_blocking(move || hark_decks::name_when_stored(&part, &whole))
+        .await
+        .map_err(|e| format!("Hark couldn't save the speech model: {e}"))?
         .map_err(|e| format!("Hark couldn't save the speech model: {}", disk_reason(&e)))?;
     log::info!("[Whisper] Model downloaded to {}", done.display());
     drop(flag);
@@ -525,6 +533,18 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_model_that_was_cut_short_is_not_ready() {
+        let path = std::env::temp_dir().join(format!("hark-whisper-size-{}", std::process::id()));
+        assert!(!is_whole(&path));
+        let file = std::fs::File::create(&path).unwrap();
+        assert!(!is_whole(&path));
+        // Set to the size only, so it takes no room on the disk.
+        file.set_len(MODEL_BYTES).unwrap();
+        assert!(is_whole(&path));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

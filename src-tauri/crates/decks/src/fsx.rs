@@ -61,6 +61,20 @@ pub(crate) fn sync_file(file: &File) -> io::Result<()> {
     })
 }
 
+/// Give a file that is whole its name, once it has reached the drive. A power cut just after
+/// would otherwise leave the name on an empty file.
+pub fn name_when_stored(part: &Path, path: &Path) -> io::Result<()> {
+    // Windows only does this for a file that can be written, which a copy of a read-only one can't.
+    match File::options().read(true).write(cfg!(windows)).open(part) {
+        Ok(file) => sync_file(&file)?,
+        Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {}
+        Err(e) => return Err(e),
+    }
+    fs::rename(part, path)?;
+    sync_dir(path.parent());
+    Ok(())
+}
+
 /// The drive has no such request, which says nothing about the file. On a Mac no
 /// shared folder on the network has it: Rust asks there for the drive's own cache
 /// to be emptied too.

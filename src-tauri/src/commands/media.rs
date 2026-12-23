@@ -154,7 +154,7 @@ fn store(
     // One left by a crash can be read-only, like the file it came from, and
     // would then refuse every import after it.
     let _ = std::fs::remove_file(&part);
-    let stored = write(&part).and_then(|()| std::fs::rename(&part, &dest));
+    let stored = write(&part).and_then(|()| hark_decks::name_when_stored(&part, &dest));
     if stored.is_err() {
         let _ = std::fs::remove_file(&part);
     }
