@@ -87,6 +87,21 @@ pub fn coerce_string(arg: &OscType) -> Result<String, CommandError> {
     }
 }
 
+/// Whether this is a button coming up. Pads send 1 for the press and 0 when the finger
+/// lifts, so without this one press would move the room twice.
+pub fn is_release(address: &str, args: &[OscType]) -> bool {
+    let is_button = matches!(address, "/hark/next" | "/hark/prev" | "/hark/show" | "/hark/hide");
+    is_button
+        && match args.first() {
+            Some(OscType::Bool(down)) => !down,
+            Some(OscType::Int(value)) => *value == 0,
+            Some(OscType::Long(value)) => *value == 0,
+            Some(OscType::Float(value)) => *value == 0.0,
+            Some(OscType::Double(value)) => *value == 0.0,
+            _ => false,
+        }
+}
+
 /// Parse an OSC address + arguments into a `RemoteCommand`.
 ///
 /// Handles all 8 Hark OSC addresses:

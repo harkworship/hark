@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use rosc::{OscPacket, OscMessage};
 
-use crate::coerce::parse_osc;
+use crate::coerce::{is_release, parse_osc};
 use crate::command::{CommandSink, Source};
 use crate::error::CommandError;
 
@@ -229,6 +229,9 @@ fn handle_packet(packet: &OscPacket, sink: &dyn CommandSink, active: &AtomicBool
 
 /// Parse a single OSC message and send the resulting command to the sink.
 fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
+    if is_release(&msg.addr, &msg.args) {
+        return;
+    }
     match parse_osc(&msg.addr, &msg.args) {
         Ok(cmd) => {
             if let Err(e) = sink.send(&cmd, Source::Pad) {
@@ -244,6 +247,7 @@ fn handle_message(msg: &OscMessage, sink: &dyn CommandSink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rosc::OscType;
     use std::sync::Mutex;
 
     struct MockSink {
@@ -266,6 +270,39 @@ mod tests {
         fn emit(&self, event: &str, _payload: &str, _source: Source) -> Result<(), CommandError> {
             self.commands.lock().unwrap().push(event.to_string());
             Ok(())
+        }
+    }
+
+    fn message(addr: &str, args: Vec<OscType>) -> OscMessage {
+        OscMessage { addr: addr.into(), args }
+    }
+
+    #[test]
+    fn letting_go_of_a_pad_button_is_not_a_second_press() {
+        for addr in ["/hark/next", "/hark/prev", "/hark/show", "/hark/hide"] {
+            let sink = MockSink::new();
+            // TouchOSC sends 1 on the press and 0 when the finger lifts.
+            handle_message(&message(addr, vec![OscType::Float(1.0)]), &sink);
+            handle_message(&message(addr, vec![OscType::Float(0.0)]), &sink);
+            assert_eq!(sink.command_count(), 1, "{addr}");
+            for up in [OscType::Int(0), OscType::Long(0), OscType::Double(0.0), OscType::Bool(false)] {
+                handle_message(&message(addr, vec![up]), &sink);
+            }
+            assert_eq!(sink.command_count(), 1, "{addr}");
+            // A light touch on a pad that measures pressure is still a press, and so is a
+            // message with no value.
+            handle_message(&message(addr, vec![OscType::Float(0.3)]), &sink);
+            handle_message(&message(addr, vec![]), &sink);
+            assert_eq!(sink.command_count(), 3, "{addr}");
+        }
+    }
+
+    #[test]
+    fn zero_still_turns_a_switch_off() {
+        for addr in ["/hark/blank", "/hark/on_air", "/hark/confidence"] {
+            let sink = MockSink::new();
+            handle_message(&message(addr, vec![OscType::Float(0.0)]), &sink);
+            assert_eq!(sink.command_count(), 1, "{addr}");
         }
     }
 
