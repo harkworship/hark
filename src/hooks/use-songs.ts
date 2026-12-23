@@ -124,7 +124,7 @@ export async function readSibling(hymnal: string, song: Song): Promise<Song | nu
 }
 
 export function sayOneLanguage(song: Song) {
-  notify.warn(`Couldn't open Hymn ${song.number} in its other language`, {
+  notify.warn(`Couldn't open Hymn ${song.number} in another language`, {
     id: "sibling-load",
     detail: "It shows in one language. Open it again to try once more.",
   })

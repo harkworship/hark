@@ -2,6 +2,7 @@
 import { createElement, act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { open } from "@tauri-apps/plugin-dialog"
 import { useCloudStore } from "@/stores/cloud-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -31,6 +32,11 @@ const cloud = vi.hoisted(() => ({
   minutesLeft: 30,
   folderThere: true,
   writes: [] as { folder: string; name: string; alt: string; overwrite: boolean; text: string }[],
+  /** Why the folder can't be written to, when a test sets it. */
+  writeFails: null as string | null,
+  /** The next write waits for `writeDone`, as on a slow drive. */
+  holdWrite: false,
+  writeDone: () => {},
   opened: [] as string[],
   startDone: () => {},
 }))
@@ -57,8 +63,14 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "summary_folder_exists") return Promise.resolve(cloud.folderThere)
     if (cmd === "summary_write_file") {
       const w = args as (typeof cloud.writes)[number]
+      if (cloud.writeFails) return Promise.reject(cloud.writeFails)
       cloud.writes.push(w)
-      return Promise.resolve(`${w.folder}/${w.name}`)
+      const path = `${w.folder}/${w.name}`
+      if (!cloud.holdWrite) return Promise.resolve(path)
+      cloud.holdWrite = false
+      return new Promise((done) => {
+        cloud.writeDone = () => done(path)
+      })
     }
     if (cmd === "summary_open_file") {
       cloud.opened.push(args.path as string)
@@ -102,6 +114,8 @@ beforeEach(async () => {
   cloud.minutesLeft = 30
   cloud.folderThere = true
   cloud.writes = []
+  cloud.writeFails = null
+  cloud.holdWrite = false
   cloud.opened = []
   useCloudStore.setState({ phase: "signedIn", email: "a@b.c", account: null })
   useSettingsStore.setState({ summariesEnabled: true, autoSaveSummaries: false, summaryFolder: "" })
@@ -222,6 +236,44 @@ describe("saving into the summary folder", () => {
     notice()!.action!.run()
     await vi.advanceTimersByTimeAsync(0)
     expect(cloud.opened).toEqual(["/home/ama/Documents/Sermons/Sermon summary 2026-12-15.md"])
+  })
+
+  it("says why it wasn't saved, and saves in the folder picked next", async () => {
+    cloud.writeFails = "Hark couldn't save it: the disk is full. Free some space, then try again."
+    await endSermon()
+    const failed = island.get().errors[0]
+    expect(failed).toMatchObject({
+      title: "Summary was not saved",
+      action: { label: "Choose folder" },
+    })
+    expect(failed!.detail).toContain("the disk is full")
+    cloud.writeFails = null
+    vi.mocked(open).mockResolvedValueOnce("/media/usb/Sermons" as never)
+    failed!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.writes.map((w) => w.folder)).toEqual(["/media/usb/Sermons"])
+    expect(island.get().errors).toEqual([])
+  })
+
+  it("finishes a slow save of the draft before it saves the whole summary over it", async () => {
+    cloud.hold = true
+    cloud.holdWrite = true
+    listening(false)
+    await vi.advanceTimersByTimeAsync(WRITE_GIVE_UP_MS + SEC)
+    expect(cloud.writes).toHaveLength(1)
+    // The last rewrite arrives while the draft is still being written.
+    cloud.release()
+    await vi.advanceTimersByTimeAsync(SEC)
+    expect(cloud.writes).toHaveLength(1)
+    cloud.writeDone()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cloud.writes.map((w) => [w.name, w.overwrite])).toEqual([
+      ["Sermon summary 2026-12-15.md", false],
+      ["Sermon summary 2026-12-15.md", true],
+    ])
+    expect(cloud.writes[0]!.text).not.toContain("Grace, in full")
+    expect(cloud.writes[1]!.text).toContain("Grace, in full 1.")
+    expect(notice()?.title).toBe("Summary saved in Sermons")
   })
 
   it("falls back to the Save offer when the folder is gone", async () => {

@@ -1,6 +1,7 @@
 /** The frame the room sees: working it out from the store, and pushing it to the live output. */
 import { invoke } from "@tauri-apps/api/core"
 import type { BroadcastTheme, VerseRenderData, MediaItem, Slide, CountdownState } from "@/types"
+import { notify } from "@/engine/notify"
 import { resolveTransition } from "@/lib/transition"
 import { slideFrameKeys } from "@/lib/slide-frame"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -69,7 +70,33 @@ function outputMedia(media: MediaItem | null): MediaItem | null {
   return { ...media, seekToken: undefined, seekTime: undefined }
 }
 
-/** Push the live frame (content, transition keys, build cursor) to Rust, which owns it and forwards it to the live-output window. */
+/** Counts the pushes, as only the newest one says what the room should see. */
+let pushes = 0
+/** The room screen missed the newest frame, and the operator has been told. */
+let missed = false
+
+/**
+ * The newest frame was sent, or it wasn't and the room still sees the one
+ * before. Sending that same frame again is safe: a newer one would have
+ * replaced this message.
+ */
+function sayWhetherSent(sent: boolean, again: () => void) {
+  if (sent && missed) notify.clear("room-push")
+  missed = !sent
+  if (sent) return
+  notify.error("The room screen didn't update", {
+    id: "room-push",
+    detail:
+      "It may still show what was there before. If this comes back, close Hark and open it again.",
+    action: { label: "Try again", run: again },
+  })
+}
+
+/**
+ * Push the live frame (content, transition keys, build cursor) to Rust, which
+ * owns it and forwards it to the live-output window. A push with a `cut` is for
+ * a window about to show, and its caller says when that fails.
+ */
 export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boolean> {
   const { media } = frame
   const key = media ? `${media.id}|${media.src}` : null
@@ -87,12 +114,22 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
   sentSeek = media?.seekToken
   if (media?.seekToken !== staleSeek) staleSeek = undefined
   if (media && (newTake || seeked || restarted)) mediaRev++
+  const push = ++pushes
   return invoke("set_live_output", {
     payload: { ...frame, media: outputMedia(media), mediaTake, mediaRev, cut },
-  }).then(
-    () => true,
-    () => false,
-  )
+  })
+    .then(
+      () => true,
+      (e) => {
+        console.error("[output] the frame was not sent", e)
+        return false
+      },
+    )
+    .then((sent) => {
+      if (push === pushes && (sent || cut === undefined))
+        sayWhetherSent(sent, () => void pushToOutput(frame, cut))
+      return sent
+    })
 }
 
 /** The transition a media frame enters with. Media always uses the global default. */

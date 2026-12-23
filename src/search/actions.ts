@@ -60,20 +60,26 @@ export function addVerses(verses: Verse[]) {
  * paired. The Songs selection is left alone: the action may go stale while
  * this loads, and a stale one must not change what the Songs tab shows. The
  * sibling needs the hymnal list, which the Songs tab may not have loaded yet.
- * `oneLanguage` is true when there may be a sibling but it couldn't be read.
+ * `oneLanguage` is true when the hymn was wanted in another language and there
+ * may be a sibling, but it couldn't be read.
  */
 async function loadForSending(
   hit: SongSummary,
 ): Promise<{ song: Song | null; sibling: Song | null; oneLanguage: boolean }> {
   if (useSongStore.getState().hymnals.length === 0) {
-    const hymnals = await invoke<HymnalInfo[]>("list_hymnals").catch(() => [])
+    const hymnals = await invoke<HymnalInfo[]>("list_hymnals").catch((e) => {
+      console.error("[search] the hymnals were not read", e)
+      return []
+    })
     if (useSongStore.getState().hymnals.length === 0) useSongStore.getState().setHymnals(hymnals)
   }
   const song = await invoke<Song | null>("get_song", { hymnal: hit.hymnalSlug, id: hit.id }).catch(
     () => null,
   )
   const sibling = song && (await readSibling(hit.hymnalSlug, song))
-  return { song, sibling: sibling ?? null, oneLanguage: sibling === undefined }
+  const { hymnals, displayMode } = useSongStore.getState()
+  const unread = sibling === undefined || (hymnals.length === 0 && song?.number != null)
+  return { song, sibling: sibling ?? null, oneLanguage: unread && displayMode !== "primary" }
 }
 
 function sameStanzas(a: Song, b: Song): boolean {
