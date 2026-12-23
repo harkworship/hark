@@ -445,6 +445,7 @@ describe("pressing Show again while a show is out", () => {
     await flush()
 
     const showing = outputs.show("stage")
+    await flush()
     // The window manager hides the stage window after it appears, before
     // the Show reply lands.
     handlers.get("screen-hidden")!({ payload: "stage" })
@@ -492,6 +493,7 @@ describe("pressing Show again while a show is out", () => {
     await flush()
 
     const showing = outputs.show("stage")
+    await flush()
     replies.get("show_stage_display")!(true)
     await showing
     stop()
