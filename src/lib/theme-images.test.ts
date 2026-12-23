@@ -55,3 +55,20 @@ it("tries a picture that failed again after a while, not on every draw", () => {
   draw()
   expect(asked).toHaveLength(2)
 })
+
+it("asks to read Hark's own photos where the canvas has no filter of its own", () => {
+  vi.stubGlobal("CanvasRenderingContext2D", class {})
+  ensureThemeImages(theme, new Map())
+  expect(asked[0].crossOrigin).toBe("anonymous")
+
+  vi.stubGlobal(
+    "CanvasRenderingContext2D",
+    class {
+      get filter() {
+        return "none"
+      }
+    },
+  )
+  ensureThemeImages(theme, new Map())
+  expect(asked[1].crossOrigin).toBeNull()
+})

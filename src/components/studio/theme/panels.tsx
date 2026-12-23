@@ -333,8 +333,8 @@ function EffectsPanel() {
 // Filters
 
 /**
- * Filter presets for the photo or video. They are CSS filters, so the canvas,
- * the video and the output draw them the same.
+ * Filter presets for the photo or video. They are CSS filters, worked out by
+ * hand where the canvas has none, so the stage and the outputs look the same.
  */
 function FiltersPanel() {
   const filter = useBroadcastStore((s) => s.draftTheme?.background.filter ?? null)

@@ -1,9 +1,11 @@
 /**
  * Photo and video adjustments for verse and song theme backgrounds. The output
  * and the Theme Studio both use these, so the photo looks the same in both.
- * The filter preset, blur, brightness and contrast are CSS filters, which the
- * canvas and a <video> both take. Darken, vignette and warmth are fills over
- * the picture, so they also work over a playing video.
+ * The filter preset, blur, brightness and contrast are CSS filters. A <video>
+ * takes them everywhere, and a canvas only on Windows: WebKit's, on macOS and
+ * Linux, draws a copy of the photo with the filter already on
+ * (verse-drawing/filtered-photo.ts). Darken, vignette and warmth are fills
+ * over the picture, so they also work over a playing video.
  */
 import type {
   BroadcastTheme,
