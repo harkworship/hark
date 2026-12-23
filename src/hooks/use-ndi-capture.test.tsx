@@ -187,11 +187,35 @@ it("asks every second when it can't listen, so a feed turned on later still star
     await act(async () => asks.at(-1)!.fail("no answer"))
   }
   expect(events.emit).toHaveBeenCalledTimes(1)
+
+  // Once a check works, the next that fails is news again.
+  await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
+  await act(async () => asks.at(-1)!.answer(ON))
+  await act(async () => vi.advanceTimersByTimeAsync(ASK_MS))
+  await act(async () => asks.at(-1)!.fail("no answer"))
+  await act(async () => asks.at(-1)!.fail("no answer"))
+  expect(events.emit).toHaveBeenCalledTimes(2)
   const asked = asks.length
 
   act(() => root.unmount())
   await act(async () => vi.advanceTimersByTimeAsync(ASK_MS * 3))
   expect(asks).toHaveLength(asked)
+  root = createRoot(document.createElement("div"))
+})
+
+it("tells the main window when no picture gets through to the feed", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  await act(async () => asks[0].answer(ON))
+  const [, { onStuck }] = capture.start.mock.calls[0]
+  onStuck(new Error("can't read the canvas"))
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi" }]])
+})
+
+it("says nothing about a check that fails after the view has gone", async () => {
+  await act(async () => asks[0].fail("no answer"))
+  act(() => root.unmount())
+  await act(async () => asks[1].fail("no answer"))
+  expect(events.emit).not.toHaveBeenCalled()
   root = createRoot(document.createElement("div"))
 })
 

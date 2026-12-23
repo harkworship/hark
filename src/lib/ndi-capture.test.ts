@@ -37,6 +37,7 @@ describe("NdiCanvasCapturer", () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it("sends frames at the session rate without requestAnimationFrame", async () => {
@@ -111,6 +112,47 @@ describe("NdiCanvasCapturer", () => {
       "repeat_ndi_frame",
       "push_ndi_frame",
     ])
+    c.stop()
+  })
+
+  it.each([
+    ["Rust turns the frames down", () => invoke.mockRejectedValue("the frame has the wrong size")],
+    [
+      "the canvas can't be read",
+      () =>
+        vi.spyOn(FakeOffscreen.prototype, "getContext").mockReturnValue({
+          clearRect: vi.fn(),
+          drawImage: vi.fn(),
+          getImageData: () => {
+            throw new Error("The operation is insecure.")
+          },
+        }),
+    ],
+  ])("says once that the feed is stuck when %s for a second", async (_, breakIt) => {
+    const onStuck = vi.fn()
+    breakIt()
+    const c = new NdiCanvasCapturer()
+    c.start(() => source, { ...opts, onStuck })
+    await vi.advanceTimersByTimeAsync(960)
+    expect(onStuck).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(40)
+    expect(onStuck).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(onStuck).toHaveBeenCalledTimes(1)
+    c.stop()
+  })
+
+  it("starts counting again after a frame gets through", async () => {
+    const onStuck = vi.fn()
+    const c = new NdiCanvasCapturer()
+    c.start(() => source, { ...opts, onStuck })
+    invoke.mockRejectedValue("not now")
+    await vi.advanceTimersByTimeAsync(40 * 20)
+    invoke.mockResolvedValueOnce(undefined)
+    await vi.advanceTimersByTimeAsync(40 * 21)
+    expect(onStuck).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(40 * 5)
+    expect(onStuck).toHaveBeenCalledTimes(1)
     c.stop()
   })
 })
