@@ -1,6 +1,6 @@
 # Hymnal Import Formats
 
-Hark ships with two built-in song collections (see [Bundled Collections](#bundled-collections)) and lets you add your own hymnals via the **Manage Hymnals** dialog (Songs tab → folder-import icon next to the hymnal picker). Three on-disk formats are accepted.
+Hark ships with two built-in song collections (see [Bundled Collections](#bundled-collections)) and lets you add your own hymnals via the **Manage Hymnals** dialog (Library → Songs tab → folder-import icon next to the hymnal picker). Three on-disk formats are accepted.
 
 ## Overview
 
@@ -10,7 +10,7 @@ User-imported hymnals are stored in SQLite alongside the built-in data:
 <app-local-data>/hymnals/user-hymnals.db
 ```
 
-Built-in hymnals are compiled into the app bundle and are read-only — they cannot be renamed or deleted. User-imported hymnals can be renamed or deleted at any time from the Manage Hymnals dialog.
+Built-in hymnals ship inside Hark's own `hark.db`, which is read-only — they cannot be renamed or deleted. User-imported hymnals can be renamed or deleted at any time from the Manage Hymnals dialog, and any hymnal can be switched off there.
 
 ---
 
@@ -146,7 +146,7 @@ A `.zip` archive of `*.xml` files in [OpenLyrics](https://openlyrics.org/) forma
 | Feature | Support |
 |---------|---------|
 | `<title>` | First title used as the song title |
-| `<songbook entry="N">` | First numeric entry used as the hymn number |
+| `<songbook entry="N">` | The first songbook's entry used as the hymn number, when it is a number |
 | Verse kinds `v`, `c`, `b`, `p`, `e` | Mapped to `verse`, `chorus`, `bridge`, `other` (Pre-Chorus), `other` (Ending) |
 | `<br/>` inside `<lines>` | Converted to `\n` |
 | Multiple `<lines>` in a `<verse>` | Joined as separate stanzas (blank-line separated) |
@@ -162,21 +162,23 @@ A `.zip` archive of `*.xml` files in [OpenLyrics](https://openlyrics.org/) forma
 
 - **`verseOrder` is ignored.** Sections are imported in document order. If a song's `verseOrder` repeats a chorus after every verse (e.g. `v1 c v2 c v3 c`), the chorus will appear only once in Hark, at its document position. This is a known limitation of the current import.
 - Only the **first title** is used; alternate titles are discarded.
-- Only the **first numeric `songbook` entry** is used as the hymn number; non-numeric entries are ignored.
+- Only the **first `<songbook>`** is read. If its entry isn't a number, the song has no hymn number, even when a later songbook has one.
 
 ### Import behavior
 
 - **`name` prompt**: the dialog pre-fills it from the zip filename stem (title-cased); you can edit before importing.
-- Per-file parse failures are skipped and counted; up to 20 error messages are shown in the import result, with a summary for any beyond that.
+- Per-file parse failures are skipped and counted. The island says how many there were and quotes the first.
 
 ---
 
 ## Managing Hymnals
 
-Open the Manage Hymnals dialog from the Songs tab by clicking the folder-import icon next to the hymnal picker.
+Open the Manage Hymnals dialog from the Library's Songs tab (Ctrl+L, or Cmd+L on a Mac) by clicking the folder-import icon next to the hymnal picker.
 
-- **Rename**: click the pencil icon on any user hymnal, type a new name, press Enter or click the checkmark to confirm.
-- **Delete**: click the trash icon, then click the red **Confirm** button that appears (auto-resets after 3 seconds if you change your mind).
+- **On and off**: every hymnal has a switch, built-in ones too. One that's off is left out of song lists, searches and what Hark hears, and its row says "Off". Songs from it that are already in the schedule, Preview or on screen keep working. The row that a number said on its own ("hymn 250") goes to says "Hymn numbers go here".
+- **Add a hymnal**: the packs Hark offers are listed under the installed ones, each added with one press. A pack's hymnals can be renamed and deleted like imported ones.
+- **Rename**: click the pencil icon on any hymnal that isn't built in, type a new name, press Enter or click the checkmark to confirm.
+- **Delete**: click the bin icon, then click the amber **Confirm** button that appears (auto-resets after 3 seconds if you change your mind).
 - **Deleting a hymnal does not break schedule items.** Schedule items snapshot their section text at the time they are added to the schedule; deleting the source hymnal leaves existing schedule entries intact.
 
 ---
@@ -187,10 +189,10 @@ Hark ships with two read-only hymnals:
 
 | Hymnal | Slug | Source | License / posture |
 |--------|------|--------|---------|
-| **SDA Hymnal** | `sda` | [ariseforgod/adventist_hymnal](https://github.com/ariseforgod/adventist_hymnal) community dataset | Public-domain typesetting |
-| **Popular Hymns** | `popular` | [Open Hymnal Project](http://www.openhymnal.org/) | Public domain |
+| **SDA Hymnal** | `sda` | [ariseforgod/adventist_hymnal](https://github.com/ariseforgod/adventist_hymnal) community dataset | © Review and Herald Publishing Association. Many of its words and tunes are still in copyright. Hark redistributes it with permission |
+| **Popular Hymns** | `popular` | [Open Hymnal Project](http://openhymnal.org/), with line breaks from Project Gutenberg hymnals | Public domain |
 
-These are compiled into the app bundle and cannot be modified or deleted. They appear in the Manage Hymnals dialog with a "Built-in" badge.
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) has the full notice for each. Both ship inside `hark.db`, which Hark only reads, so they can be switched off but not renamed or deleted. They appear in the Manage Hymnals dialog with a "Built-in" badge.
 
 Other hymnals come as packs that the operator adds with one press. Hark reads the list from `catalogue.json` in the hark-packs repo, downloads the zip, and puts its hymnals in `user-hymnals.db`. `data/build-hymnal-packs.py` builds the packs and the catalogue's `hymnals` list.
 
@@ -202,7 +204,7 @@ Other hymnals come as packs that the operator adds with one press. Hark reads th
 
 The `family` field on a hymnal row groups language versions of the **same numbered collection** under a single label.  Hymns in the same family share identical numbers across every language version, so hymn #125 in the English SDA Hymnal is the same composition as #125 in the Twi or Ewe version.
 
-The first hymnal of a family (built-in first, then `sort_order`, then name) is the one the hymnal picker shows. The others have no picker entry. When a hymn is open, the TW/EN switch finds the same number in the other language.
+The first switched-on hymnal of a family (built-in first, then `sort_order`, then name) is the one the hymnal picker shows. The others have no picker entry. When a hymn is open, a switch such as EN, TW or Both shows the same number in the other language, or the two together.
 
 ### SDA language versions
 

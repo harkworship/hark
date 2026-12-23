@@ -15,7 +15,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 - `notes` (`hark-notes`) is the Hark Cloud client: sign-in, the saved session and sermon summaries.
 - `decks` (`hark-decks`) keeps presentations on disk, with their pictures and fonts, and reads and writes `.harkpres`.
 - `pptx` (`hark-pptx`) turns a PowerPoint file into Hark slides.
-- `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A release build bakes in the key from the `HARK_CLAUDE_KEY` environment variable. Without it the Builder says this copy was built without it.
+- `claude` (`hark-claude`) asks the model for a Hark Builder plan and reads dropped notes files. A build made with `HARK_CLAUDE_KEY` set bakes that key in. The release workflow never passes it, since a key inside a public download can be pulled out, so released copies say they were built without the Builder.
 
 `src-tauri/src/commands/` has one module per area, called from the frontend with `invoke`. Rust pushes state to the frontend with events (`src-tauri/src/events.rs`).
 

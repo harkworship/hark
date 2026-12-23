@@ -4,7 +4,7 @@
     clippy::many_single_char_names,
     reason = "sizes and colours are worked out as floats and stored as whole numbers, and the maths uses the usual short names"
 )]
-//! Converts a PowerPoint deck into Hark's version 3 presentation JSON.
+//! Converts a PowerPoint deck into Hark's version 2 presentation JSON.
 //!
 //! Nothing here keeps the .pptx. Pictures and video go to the media folder under
 //! their content hash, and the returned JSON only names those files. The fonts a
