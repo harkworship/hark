@@ -10,6 +10,18 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
   emit: vi.fn(() => Promise.resolve()),
 }))
+// Each picture's row draws one of these, so it counts the rows drawn.
+const { pictureDrawn } = vi.hoisted(() => ({ pictureDrawn: vi.fn() }))
+vi.mock("lucide-react", async () => {
+  const actual = await vi.importActual<typeof import("lucide-react")>("lucide-react")
+  return {
+    ...actual,
+    ImageIcon: (props: React.ComponentProps<typeof actual.ImageIcon>) => {
+      pictureDrawn()
+      return <actual.ImageIcon {...props} />
+    },
+  }
+})
 
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
@@ -267,6 +279,37 @@ describe("Finder", () => {
       useMediaStore.setState({ items: [] })
     }
     expect(media).toHaveBeenCalledTimes(1)
+  })
+
+  it("draws only the row the cursor leaves and the one it lands on when an arrow moves it", async () => {
+    const media = vi.spyOn(scheduleActions, "cueMedia").mockImplementation(() => {})
+    useMediaStore.setState({
+      items: Array.from({ length: 60 }, (_, i) => ({
+        id: `m${i}`,
+        name: `Picture ${i}`,
+        kind: "image",
+      })) as MediaItem[],
+    })
+    try {
+      await act(async () => search.openFinder({ scope: "media" }))
+      await settle()
+      expect(options()).toHaveLength(60)
+      pictureDrawn.mockClear()
+      await press("ArrowDown")
+      expect(picked()?.textContent).toContain("Picture 1")
+      expect(pictureDrawn).toHaveBeenCalledTimes(2)
+
+      // A row that wasn't drawn again still picks and sends itself.
+      act(() => (options()[40] as HTMLElement).click())
+      expect(picked()?.textContent).toContain("Picture 40")
+      await act(async () =>
+        options()[50]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+      )
+      expect(media).toHaveBeenCalledWith(expect.objectContaining({ id: "m50" }))
+      expect(search.get().open).toBeNull()
+    } finally {
+      useMediaStore.setState({ items: [] })
+    }
   })
 
   it("keeps the row the arrows move to in view", async () => {

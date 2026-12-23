@@ -1,4 +1,4 @@
-import { Suspense, use, useState } from "react"
+import { memo, Suspense, use, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpRightIcon,
   BookOpenIcon,
@@ -138,6 +138,7 @@ function FinderList({
   const list = useFinderList(cursor, setCursor)
   const { query, rows, loading, failed } = list
   const actions = rowActions(list, onVerses)
+  const does = useRowDoes(list, actions)
   const nothing = query.trim() !== "" && rows.length === 0 && !loading && !failed
 
   return (
@@ -154,10 +155,7 @@ function FinderList({
               on={i === list.at}
               translation={list.translation}
               scheduled={list.scheduled}
-              onPoint={() => list.move(i)}
-              onSend={() => void actions.send(r)}
-              onAdd={() => void actions.add(r)}
-              onOpen={() => actions.open(r)}
+              does={does}
             />
           ))}
         </div>
@@ -165,6 +163,34 @@ function FinderList({
 
       <FinderFooter list={list} send={actions.send} />
     </>
+  )
+}
+
+/** What the mouse does with a row. */
+interface RowDoes {
+  point: (r: Row) => void
+  send: (r: Row) => void
+  add: (r: Row) => void
+  open: (r: Row) => void
+}
+
+/**
+ * The same functions on every render, so a row draws again only when it
+ * changes. They act on the list as it was last drawn.
+ */
+function useRowDoes(list: FinderRows, actions: RowActions): RowDoes {
+  const drawn = useRef({ list, actions })
+  useLayoutEffect(() => {
+    drawn.current = { list, actions }
+  })
+  return useMemo(
+    () => ({
+      point: (r) => drawn.current.list.move(drawn.current.list.rows.indexOf(r)),
+      send: (r) => void drawn.current.actions.send(r),
+      add: (r) => void drawn.current.actions.add(r),
+      open: (r) => drawn.current.actions.open(r),
+    }),
+    [],
   )
 }
 
@@ -386,24 +412,19 @@ function RowIcon({ row }: { row: Row }) {
 const onSel =
   "h-8 rounded-full border border-sel-text/25 px-3 text-compact font-semibold text-sel-text hover:bg-sel-text/8"
 
-function FinderRow({
+/** Up to 200 rows show, so an arrow key draws only the two it changes. */
+const FinderRow = memo(function FinderRow({
   row,
   on,
   translation,
   scheduled,
-  onPoint,
-  onSend,
-  onAdd,
-  onOpen,
+  does,
 }: {
   row: Row
   on: boolean
   translation: string
   scheduled: ScheduleItem[]
-  onPoint: () => void
-  onSend: () => void
-  onAdd: () => void
-  onOpen: () => void
+  does: RowDoes
 }) {
   let title: string
   let meta: string
@@ -447,8 +468,8 @@ function FinderRow({
       title={row.kind === "song" ? (row.hit.firstLine ?? undefined) : undefined}
       // Keep focus in the field, so typing carries on.
       onMouseDown={(e) => e.preventDefault()}
-      onClick={onPoint}
-      onDoubleClick={unlessOnControl(onSend)}
+      onClick={() => does.point(row)}
+      onDoubleClick={unlessOnControl(() => does.send(row))}
       className={cn(
         "flex min-h-15 cursor-default items-center gap-3.5 rounded-2xl px-3 py-2",
         on ? "bg-sel text-sel-text ring-1 ring-sel-edge" : "hover:bg-control",
@@ -475,7 +496,7 @@ function FinderRow({
           tabIndex={-1}
           aria-hidden
           className={cn(onSel, "flex items-center gap-1.5")}
-          onClick={onAdd}
+          onClick={() => does.add(row)}
         >
           <PlusIcon aria-hidden className="size-4" />
           {again ? "Add again" : "Add"}
@@ -487,7 +508,7 @@ function FinderRow({
           tabIndex={-1}
           aria-hidden
           className={cn(onSel, "flex items-center gap-1 pr-2")}
-          onClick={onOpen}
+          onClick={() => does.open(row)}
         >
           {row.kind === "song" ? "Verses" : "Open"}
           <ChevronRightIcon aria-hidden className="size-4" />
@@ -495,7 +516,7 @@ function FinderRow({
       )}
     </div>
   )
-}
+})
 
 /** React only autofocuses form controls. Stable, so it runs once on mount. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus()
