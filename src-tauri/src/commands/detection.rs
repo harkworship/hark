@@ -61,11 +61,11 @@ fn source_to_string(source: &hark_detection::DetectionSource) -> String {
 /// 2. By `book_number/chapter/verse_start` in the active translation, for
 ///    direct and FTS5 detections.
 /// 3. The unresolved `VerseRef` fields, when no DB is available.
-pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult {
+fn to_result(db: Option<&BibleDb>, active_translation_id: i64, merged: &MergedDetection) -> DetectionResult {
     let vr = &merged.detection.verse_ref;
     let vid = merged.detection.verse_id;
 
-    let resolved = state.bible_db.as_ref().and_then(|db| {
+    let resolved = db.and_then(|db| {
         // Vector-based semantic detections carry a verse_id.
         if let Some(id) = vid {
             if let Ok(Some(v)) = db.get_verse_by_id(id) {
@@ -74,7 +74,7 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         }
         // Direct and FTS5 detections need a book/chapter/verse lookup.
         if vr.book_number > 0 && vr.chapter > 0 && vr.verse_start > 0 {
-            if let Ok(Some(v)) = db.get_verse(state.active_translation_id, vr.book_number, vr.chapter, vr.verse_start) {
+            if let Ok(Some(v)) = db.get_verse(active_translation_id, vr.book_number, vr.chapter, vr.verse_start) {
                 return Some(v);
             }
         }
@@ -82,7 +82,7 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
     });
     // A range said past the end of the chapter stops at its last verse.
     let end = range_end(merged).map(|end| {
-        let last = resolved.as_ref().zip(state.bible_db.as_ref()).and_then(|(v, db)| {
+        let last = resolved.as_ref().zip(db).and_then(|(v, db)| {
             db.get_verse_range(v.translation_id, v.book_number, v.chapter, v.verse, end)
                 .ok()?
                 .last()
@@ -91,11 +91,21 @@ pub fn to_result(state: &AppState, merged: &MergedDetection) -> DetectionResult 
         last.unwrap_or(end)
     });
 
-    result(merged, resolved, end, state.active_translation_id)
+    result(merged, resolved, end, active_translation_id)
+}
+
+/// Merged verses with their text, for the frontend. The library can be busy for
+/// a while, so `AppState` is let go before it is asked.
+pub(crate) fn verse_results(state: &Mutex<AppState>, merged: &[MergedDetection]) -> Vec<DetectionResult> {
+    let (db, active_translation_id) = {
+        let state = lock_or_recover(state);
+        (state.bible_db.clone(), state.active_translation_id)
+    };
+    merged.iter().map(|m| to_result(db.as_deref(), active_translation_id, m)).collect()
 }
 
 /// The end of a range the detection names, or None for one verse or a chapter.
-pub(crate) fn range_end(merged: &MergedDetection) -> Option<i32> {
+fn range_end(merged: &MergedDetection) -> Option<i32> {
     let vr = &merged.detection.verse_ref;
     if merged.detection.is_chapter_only {
         return None;
@@ -105,7 +115,7 @@ pub(crate) fn range_end(merged: &MergedDetection) -> Option<i32> {
 
 /// "Romans 8:1–11", "John 3:16", or "Psalms 23" for a chapter, as the rest of
 /// the app writes references.
-pub(crate) fn reference_label(book: &str, chapter: i32, verse: i32, end: Option<i32>, chapter_only: bool) -> String {
+fn reference_label(book: &str, chapter: i32, verse: i32, end: Option<i32>, chapter_only: bool) -> String {
     match end {
         _ if chapter_only => format!("{book} {chapter}"),
         Some(end) if end > verse => format!("{book} {chapter}:{verse}\u{2013}{end}"),
@@ -449,15 +459,12 @@ mod tests {
     fn a_range_past_the_chapter_stops_at_its_last_verse() {
         let (db, file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
         hark_bible::testing::add_john_verse(&file, 1, 3, 17, "For God sent not his Son");
-        let mut state = AppState::new();
-        state.bible_db = Some(Arc::new(db));
-        state.active_translation_id = 1;
         // This John 3 ends at verse 17.
-        let found = to_result(&state, &heard(43, "John", 3, 16, Some(40), false));
+        let found = to_result(Some(&db), 1, &heard(43, "John", 3, 16, Some(40), false));
         assert_eq!(found.verse_ref, "John 3:16\u{2013}17");
         assert_eq!(found.verse_end, Some(17));
         // Clamped down to the start, it is one verse.
-        let found = to_result(&state, &heard(43, "John", 3, 17, Some(40), false));
+        let found = to_result(Some(&db), 1, &heard(43, "John", 3, 17, Some(40), false));
         assert_eq!(found.verse_ref, "John 3:17");
         assert_eq!(found.verse_end, None);
     }
@@ -475,6 +482,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_heard_verse_reads_the_bible_without_holding_app_state() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let db = Arc::new(db);
+        let state = Arc::new(Mutex::new(AppState::new()));
+        state.lock().unwrap().bible_db = Some(Arc::clone(&db));
+        // The database is busy, so the lookup stalls. The rest of Hark carries on.
+        let busy = db.hold_connection();
+        let rx = stuck_on_the_library(&state, &db, |state| verse_results(state, &[john_3_16()]));
+        drop(busy);
+        let found = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(found[0].verse_text, "For God so loved the world (KJV)");
+    }
+
+    #[test]
+    fn a_heard_verse_waits_for_a_busy_app_state_and_keeps_its_words() {
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        let state = Mutex::new(AppState::new());
+        state.lock().unwrap().bible_db = Some(Arc::new(db));
+        let found = std::thread::scope(|s| {
+            let busy = state.lock().unwrap();
+            let (asking, asked) = std::sync::mpsc::channel();
+            let heard = s.spawn({
+                let state = &state;
+                move || {
+                    asking.send(()).unwrap();
+                    verse_results(state, &[john_3_16()])
+                }
+            });
+            asked.recv().unwrap();
+            drop(busy);
+            heard.join().unwrap()
+        });
+        assert_eq!(found[0].verse_text, "For God so loved the world (KJV)");
+    }
 
     #[test]
     fn a_meaning_search_reads_the_bible_without_holding_app_state() {

@@ -1,19 +1,14 @@
 //! References said out loud, such as "John chapter three verse sixteen".
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, TryLockError};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, State};
 
 use super::meaning::truncate_safe;
 use super::session::{emit_if_live, Live};
+use crate::commands::detection::verse_results;
 use crate::state::{lock_or_recover, AppState};
-
-/// Running counts of `AppState` lock contention on the direct-detection
-/// path. Direct detection runs inside `spawn_blocking` on every Final
-/// fragment, so a high contended count means workers are stalling.
-static DIRECT_LOCK_OK: AtomicU64 = AtomicU64::new(0);
-static DIRECT_LOCK_CONTENDED: AtomicU64 = AtomicU64::new(0);
 
 /// Run direct (regex and pattern) detection only. It's fast and skips ONNX.
 /// `DirectDetector` and `DetectionMerger` have their own mutexes, so this never
@@ -67,70 +62,8 @@ pub(super) fn emit_direct(
         return false;
     }
 
-    // Look up verse text. AppState is held only for the DB lookup.
-    let app_managed: State<'_, Mutex<AppState>> = app.state();
-    let app_state = match app_managed.try_lock() {
-        Ok(guard) => Some(guard),
-        // Poisoned only means a worker panicked while holding it. Recover.
-        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-        Err(TryLockError::WouldBlock) => None,
-    };
-    let Some(app_state) = app_state else {
-        let bad = DIRECT_LOCK_CONTENDED.fetch_add(1, Ordering::Relaxed) + 1;
-        let good = DIRECT_LOCK_OK.load(Ordering::Relaxed);
-        log::warn!(
-            "[DET-DIRECT] AppState try_lock FAILED (contention) ok={good} contended={bad}, emitting without verse text"
-        );
-        // AppState is busy, so emit the results without verse text.
-        let results: Vec<crate::commands::detection::DetectionResult> = merged
-            .iter()
-            .map(|m| {
-                let vr = &m.detection.verse_ref;
-                let verse_end = crate::commands::detection::range_end(m);
-                crate::commands::detection::DetectionResult {
-                    verse_ref: crate::commands::detection::reference_label(
-                        &vr.book_name,
-                        vr.chapter,
-                        vr.verse_start,
-                        verse_end,
-                        m.detection.is_chapter_only,
-                    ),
-                    verse_text: String::new(),
-                    book_name: vr.book_name.clone(),
-                    book_number: vr.book_number,
-                    chapter: vr.chapter,
-                    verse: vr.verse_start,
-                    verse_end,
-                    confidence: m.detection.confidence,
-                    source: "direct".to_string(),
-                    auto_queued: m.auto_queued,
-                    transcript_snippet: m.detection.transcript_snippet.clone(),
-                    is_chapter_only: m.detection.is_chapter_only,
-                    // No words, so no translation either.
-                    translation_id: 0,
-                }
-            })
-            .collect();
-        for r in &results {
-            log::info!(
-                "[DET-DIRECT] Found: {} ({:.0}%) (no DB)",
-                r.verse_ref,
-                r.confidence * 100.0
-            );
-        }
-        emit_if_live(app, live, "verse_detections", &results);
-        return has_high_confidence;
-    };
-    let ok = DIRECT_LOCK_OK.fetch_add(1, Ordering::Relaxed) + 1;
-    if ok.is_multiple_of(50) {
-        let bad = DIRECT_LOCK_CONTENDED.load(Ordering::Relaxed);
-        log::info!("[DET-DIRECT] AppState lock stats ok={ok} contended={bad}");
-    }
-    let results: Vec<crate::commands::detection::DetectionResult> = merged
-        .iter()
-        .map(|m| crate::commands::detection::to_result(&app_state, m))
-        .collect();
-
+    let app_state: State<'_, Mutex<AppState>> = app.state();
+    let results = verse_results(&app_state, &merged);
     for r in &results {
         log::info!(
             "[DET-DIRECT] Found: {} ({:.0}%)",
@@ -138,7 +71,6 @@ pub(super) fn emit_direct(
             r.confidence * 100.0
         );
     }
-    drop(app_state);
     emit_if_live(app, live, "verse_detections", &results);
     log::debug!(
         "[DET-DIRECT] Detection took {:?} for {:?}",
