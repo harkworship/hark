@@ -1004,12 +1004,12 @@ fn export_slides(source: &Path, out_dir: &Path, width: u32) -> Result<(usize, u3
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let (owner, exported) = read_export(&stdout, &stderr, width);
-    *OWNED.lock().unwrap_or_else(PoisonError::into_inner) = owner;
+    let (powerpoint, exported) = read_export(&stdout, &stderr, width);
+    *OWNED.lock().unwrap_or_else(PoisonError::into_inner) = powerpoint;
     exported
 }
 
-/// A script for -EncodedCommand, which takes it as UTF-16LE in base64, so
+/// A script for `-EncodedCommand`, which takes it as `UTF-16LE` in base64, so
 /// quoting can't break it.
 #[cfg(target_os = "windows")]
 fn encode_script(script: &str) -> String {
