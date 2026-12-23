@@ -72,15 +72,15 @@ function outputMedia(media: MediaItem | null): MediaItem | null {
 
 /** Counts the pushes, as only the newest one says what the room should see. */
 let pushes = 0
+let newest: Frame | null = null
 /** The room screen missed the newest frame, and the operator has been told. */
 let missed = false
 
 /**
  * The newest frame was sent, or it wasn't and the room still sees the one
- * before. `again` sends that same frame, unless a newer one has gone out by the
- * time it is pressed.
+ * before. Try again sends whatever is newest by the time it is pressed.
  */
-function sayWhetherSent(sent: boolean, again: () => void) {
+function sayWhetherSent(sent: boolean) {
   if (sent && missed) notify.clear("room-push")
   missed = !sent
   if (sent) return
@@ -88,7 +88,7 @@ function sayWhetherSent(sent: boolean, again: () => void) {
     id: "room-push",
     detail:
       "It may still show what was there before. If this comes back, close Hark and open it again.",
-    action: { label: "Try again", run: again },
+    action: { label: "Try again", run: () => newest && void pushToOutput(newest, undefined) },
   })
 }
 
@@ -115,6 +115,7 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
   if (media?.seekToken !== staleSeek) staleSeek = undefined
   if (media && (newTake || seeked || restarted)) mediaRev++
   const push = ++pushes
+  newest = frame
   return invoke("set_live_output", {
     payload: { ...frame, media: outputMedia(media), mediaTake, mediaRev, cut },
   })
@@ -126,10 +127,7 @@ export function pushToOutput(frame: Frame, cut: number | undefined): Promise<boo
       },
     )
     .then((sent) => {
-      if (push === pushes && (sent || cut === undefined))
-        sayWhetherSent(sent, () => {
-          if (push === pushes) void pushToOutput(frame, cut)
-        })
+      if (push === pushes && (sent || cut === undefined)) sayWhetherSent(sent)
       return sent
     })
 }
