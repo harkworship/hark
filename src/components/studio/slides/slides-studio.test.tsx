@@ -1507,6 +1507,29 @@ describe("SlidesStudio", () => {
       expect(left).not.toContain(ids[0])
       expect(left).not.toContain(ids[1])
     })
+
+    it("keeps the keys on a slide after a delete from a slide's menu or the bar", async () => {
+      const ids = order()
+      openGrid()
+      const dots = document.querySelector<HTMLElement>(
+        `[data-grid-slide="${ids[0]}"] [aria-label="Slide options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", /^Delete/))
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide 1,/)
+
+      act(() => ps().duplicateSlides(order()))
+      key(document.activeElement!, "ArrowRight", { shiftKey: true })
+      const bar = get("button", "Delete")
+      act(() => bar.focus())
+      click(bar)
+      await frames(3)
+      expect(order()).toHaveLength(2)
+      expect(nameOf(document.activeElement!)).toMatch(/^Slide \d,/)
+    })
   })
 
   describe("page strip", () => {
@@ -1528,6 +1551,74 @@ describe("SlidesStudio", () => {
       act(() => strip.focus())
       key(strip, "ArrowRight")
       expect(ps().activeSlideId).toBe(ids[1])
+    })
+
+    /** The slide whose thumb has focus in the strip. */
+    const onThumb = () => document.activeElement?.getAttribute("data-strip-button")
+    /** Press an entry in the "…" menu of a slide in the strip. */
+    function fromMenu(id: string, entry: RegExp) {
+      const dots = document.querySelector<HTMLElement>(
+        `[data-strip-slide="${id}"] [aria-label="Slide options"]`,
+      )!
+      act(() => dots.focus())
+      key(dots, "Enter")
+      click(get("menuitem", entry))
+    }
+
+    it("keeps focus on the slide it steps to or moves", async () => {
+      const ids = order()
+      const strip = get("button", /^Slide 1,/)
+      act(() => strip.focus())
+      key(strip, "ArrowRight")
+      await frames()
+      expect(onThumb()).toBe(ids[1])
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(onThumb()).toBe(ids[1])
+      // Past the end it stays where it is and takes no undo step.
+      const steps = ps().past.length
+      key(document.activeElement!, "ArrowRight", { altKey: true })
+      await frames()
+      expect(order()).toEqual([ids[0], ids[2], ids[1]])
+      expect(ps().past).toHaveLength(steps)
+      key(document.activeElement!, "z", { ctrlKey: true })
+      await frames()
+      expect(order()).toEqual(ids)
+      expect(onThumb()).toBe(ids[1])
+    })
+
+    it("deletes the slide its menu is on, opens the one in its place, and undo brings it back", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Delete/)
+      await frames(3)
+      expect(order()).toEqual([ids[1], ids[2]])
+      expect(ps().activeSlideId).toBe(ids[1])
+      // The menu went with its slide, so the keys go back to the canvas.
+      expect(document.activeElement).toBe(canvas())
+      key(canvas(), "z", { ctrlKey: true })
+      expect(order()).toEqual(ids)
+      expect(ps().activeSlideId).toBe(ids[0])
+    })
+
+    it("duplicates the slide its menu is on and opens the copy", async () => {
+      const ids = order()
+      fromMenu(ids[0]!, /^Duplicate/)
+      await frames(3)
+      expect(order()).toHaveLength(4)
+      expect([order()[0], ...order().slice(2)]).toEqual(ids)
+      expect(ps().activeSlideId).toBe(order()[1])
+    })
+
+    it("acts on every slide picked in the grid, and only on one that isn't picked", async () => {
+      const ids = order()
+      act(() => studioUi.set({ slideSel: [ids[0]!, ids[1]!] }))
+      fromMenu(ids[2]!, /^Hide slide$/)
+      await frames(3)
+      expect(ps().draft!.slides.map((x) => !!x.hidden)).toEqual([false, false, true])
+      fromMenu(ids[0]!, /^Delete 2 slides/)
+      await frames(3)
+      expect(order()).toEqual([ids[2]])
     })
 
     describe("with more slides than fit", () => {
