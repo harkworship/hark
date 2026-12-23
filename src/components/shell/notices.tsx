@@ -179,6 +179,8 @@ function NoticeLine({ notice, inDialog }: { notice: Notice; inDialog?: boolean }
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
+          // Pressed over 36 px, in the empty space around it.
+          className="relative after:absolute after:-inset-1.5"
           onClick={() => {
             island.clearNotice(notice.id)
             notice.onDismiss?.()
