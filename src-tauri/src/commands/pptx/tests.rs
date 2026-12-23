@@ -490,6 +490,10 @@ fn a_stopped_export_says_whether_powerpoint_was_closed() {
     // The cleanup failed, ran too long or printed nothing.
     assert!(cleanup_note("").contains("Close it in Task Manager"));
     assert!(cleanup_note("noise").contains("Close it in Task Manager"));
+    // `deck-import.ts` knows a stopped export by these words.
+    for said in ["QUIT", "RESTORED", "PARTIAL close", "GONE", "STUCK", "UNKNOWN", "UNCHANGED", ""] {
+        assert!(cleanup_note(said).starts_with("Hark stopped the export"), "{said}");
+    }
 }
 
 /// Where `needle` sits in `script`. Panics when it is missing.

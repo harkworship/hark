@@ -89,33 +89,56 @@ async function senderOf(file: DeckFile): Promise<Send> {
   return (command) => sendFile(`${command}_bytes`, file.name, bytes)
 }
 
-/** Draw a `.pptx` with PowerPoint. Null when this computer has no PowerPoint. */
-async function render(send: Send, title: string): Promise<Imported | null> {
-  try {
-    const rendered = await send<RenderedDeck>("render_pptx")
-    return { deck: deckFromRender(rendered, title), how: RENDERED }
-  } catch (err) {
-    if (String(err).includes("POWERPOINT_UNAVAILABLE")) return null
-    throw err
-  }
+/** Draw a `.pptx` with PowerPoint. */
+async function render(send: Send, title: string): Promise<Imported> {
+  const rendered = await send<RenderedDeck>("render_pptx")
+  return { deck: deckFromRender(rendered, title), how: RENDERED }
+}
+
+/** Make a `.pptx` into editable slides with Hark's own converter. */
+async function convert(send: Send, title: string): Promise<Imported> {
+  return deckFromConverter(await send<string>("import_pptx"), title)
 }
 
 /**
- * Opens `.pptx` files one after another: with PowerPoint, or with Hark's own
- * converter once PowerPoint turns out not to be there.
+ * Convert a deck PowerPoint is here for but failed on, and say so. When that fails too,
+ * PowerPoint's reason is the one to give: it is the program the operator can look in.
+ */
+async function convertAfter(failure: unknown, send: Send, title: string): Promise<Imported> {
+  let deck: Imported
+  try {
+    deck = await convert(send, title)
+  } catch (err) {
+    console.error("[decks] the converter couldn't open it either", err)
+    throw failure
+  }
+  const why = errorText(failure)
+  // After a stopped export (`cleanup_note` in Rust) PowerPoint may still need closing.
+  const what = why.includes("Hark stopped the export")
+    ? `${why} The deck came in as editable slides.`
+    : "PowerPoint couldn't export this deck, so it came in as editable slides."
+  return { ...deck, leftOut: `${what} ${deck.leftOut ?? "Check the deck before the service."}` }
+}
+
+/**
+ * Opens `.pptx` files one after another: with PowerPoint, or with Hark's own converter for
+ * a deck PowerPoint fails on, and for all of them once PowerPoint turns out not to be there.
  */
 function pptxOpener(): (file: DeckFile) => Promise<Imported> {
   let powerPoint = true
   return async (file) => {
     const title = titleOf(file)
     const send = await senderOf(file)
-    if (powerPoint) {
-      await afterDeckCleanup()
-      const drawn = await render(send, title)
-      if (drawn) return drawn
-      powerPoint = false
+    if (!powerPoint) return convert(send, title)
+    await afterDeckCleanup()
+    try {
+      return await render(send, title)
+    } catch (err) {
+      powerPoint = !String(err).includes("POWERPOINT_UNAVAILABLE")
+      if (!powerPoint) return convert(send, title)
+      console.error("[decks] PowerPoint couldn't export it", err)
+      return convertAfter(err, send, title)
     }
-    return deckFromConverter(await send<string>("import_pptx"), title)
   }
 }
 

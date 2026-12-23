@@ -31,6 +31,10 @@ import { defaultMaster, usePresentationStore } from "@/stores/presentation-store
 import { PRESENTATION_VERSION, type Presentation } from "@/types/presentation"
 
 const NOT_POWERPOINT = "This file isn't a PowerPoint deck."
+const NOT_EXPORTED =
+  "PowerPoint couldn't export this deck. Check that it opens in PowerPoint, close it there, then try again."
+const STOPPED =
+  "PowerPoint did not finish within 300 seconds. Hark stopped the export and closed PowerPoint."
 const NEWER = "This deck was made with a newer Hark. Update Hark to open it."
 
 /** The words after the last slash. */
@@ -65,7 +69,10 @@ interface Sent {
   headers: { name: string }
 }
 
-/** The backend, with or without PowerPoint. It can't open a file with "bad" in its name. */
+/**
+ * The backend, with or without PowerPoint. It can't open a file with "bad" in its name.
+ * PowerPoint can't export "stubborn" ones, and never finishes "stuck" ones.
+ */
 function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => boolean } = {}) {
   invokeMock.mockImplementation(async (cmd: string, args?: Asked | Uint8Array, sent?: Sent) => {
     if (cmd === "harkpres_import_bytes") {
@@ -82,6 +89,8 @@ function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => 
     if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
       if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
       if (name.includes("bad")) throw "PowerPoint couldn't open it."
+      if (name.includes("stubborn")) throw NOT_EXPORTED
+      if (name.includes("stuck")) throw STOPPED
       return {
         id: `r-${name}`,
         sourcePath: "/s.pptx",
@@ -93,7 +102,10 @@ function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => 
     }
     if (cmd === "import_pptx" || cmd === "import_pptx_bytes") {
       if (name.includes("bad")) throw NOT_POWERPOINT
-      return JSON.stringify(deckNamed("from the converter"))
+      const importNote = name.includes("chart")
+        ? "1 chart may look different. Check the deck before the service."
+        : undefined
+      return JSON.stringify({ ...deckNamed("from the converter"), importNote })
     }
     return undefined
   })
@@ -156,6 +168,40 @@ describe.each(ways)("importing decks that were %s", (_, bring) => {
     expect(titles().sort()).toEqual(["first", "last"])
     expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
       detail: "bad.pptx: PowerPoint couldn't open it.",
+    })
+  })
+
+  it.each([
+    [
+      "stubborn.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
+    ],
+    [
+      "stubborn chart.pptx",
+      "PowerPoint couldn't export this deck, so it came in as editable slides. 1 chart may look different. Check the deck before the service.",
+    ],
+    [
+      "stuck.pptx",
+      `${STOPPED} The deck came in as editable slides. Check the deck before the service.`,
+    ],
+  ])("makes %s editable when PowerPoint can't export it, and says so", async (name, detail) => {
+    backend({ powerPoint: () => true })
+    await bring([name])
+
+    expect(titles()).toEqual([name.replace(".pptx", "")])
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", { detail })
+  })
+
+  it("still asks PowerPoint for the file after one it can't export", async () => {
+    backend({ powerPoint: () => true })
+    await bring(["stubborn.pptx", "last.pptx"])
+
+    const items = usePresentationStore.getState().items
+    expect(items.find((p) => p.title === "last")!.id).toBe("r-last.pptx")
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 2 presentations", {
+      detail:
+        "stubborn: PowerPoint couldn't export this deck, so it came in as editable slides. Check the deck before the service.",
     })
   })
 
