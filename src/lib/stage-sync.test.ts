@@ -24,12 +24,14 @@ vi.mock("./measure-canvas", async (importOriginal) => ({
     !fonts.wide || render.segments.flatMap((g) => g.text.split("\n")).length <= 1,
 }))
 
+import { island } from "@/engine/island"
 import { snapshot } from "@/engine/remote-snapshot"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { fetchChapter, forgetChapters } from "@/lib/chapters"
 import { songDesignOf } from "@/lib/song-style"
 import { oneLineScriptureTheme } from "@/test/scripture-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import {
   nextChapterVerse,
@@ -40,7 +42,7 @@ import {
 } from "@/stores/schedule-store"
 import type { Presentation, Slide, Song, Verse } from "@/types"
 import type { VerseRenderData } from "@/types/broadcast"
-import { initStageSync } from "./stage-sync"
+import { initStageSync, useStageStore } from "./stage-sync"
 import type { StageData } from "./stage-text"
 
 const slide = (id: string): Slide => ({
@@ -99,6 +101,67 @@ beforeEach(() => {
   useBroadcastStore.getState().clearProgram()
   usePresentationStore.setState({ items: [] })
   useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
+})
+
+describe("a stage display that Hark couldn't reach", () => {
+  const down = () =>
+    invokeMock.mockImplementation(((cmd: string) =>
+      cmd === "set_stage_data"
+        ? Promise.reject(new Error("no window"))
+        : Promise.resolve()) as () => Promise<void>)
+  const up = () => invokeMock.mockImplementation(() => Promise.resolve())
+  const settled = () => new Promise<void>((done) => setTimeout(done))
+  const told = () => island.get().errors.find((n) => n.id === "stage-push")
+
+  beforeEach(async () => {
+    up()
+    initStageSync()
+    useStageStore.getState().setMessage("")
+    await settled()
+    useOutputStore.setState({ stageOpen: true })
+  })
+  afterEach(() => {
+    up()
+    useStageStore.getState().setMessage("")
+    useOutputStore.setState({ stageOpen: false })
+  })
+
+  it("is said while it is open, and Try again sends what it missed", async () => {
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    expect(told()?.title).toBe("The stage display didn't update")
+    up()
+    const before = sent().length
+    told()?.action?.run()
+    await settled()
+    expect(sent()).toHaveLength(before + 1)
+    expect(stage().message).toBe("Two minutes left")
+    expect(told()).toBeUndefined()
+  })
+
+  it("gets the same words again with the next change, since it never had them", async () => {
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    up()
+    const before = sent().length
+    // Nothing the stage shows changed, which on its own sends nothing.
+    useScheduleStore.setState({ cuedIndex: 0 })
+    await settled()
+    expect(sent()).toHaveLength(before + 1)
+    expect(stage().message).toBe("Two minutes left")
+    useScheduleStore.setState({ cuedIndex: 1 })
+    expect(sent()).toHaveLength(before + 1)
+  })
+
+  it("is not mentioned while it is closed", async () => {
+    useOutputStore.setState({ stageOpen: false })
+    down()
+    useStageStore.getState().setMessage("Two minutes left")
+    await settled()
+    expect(told()).toBeUndefined()
+  })
 })
 
 describe("stage Next", () => {

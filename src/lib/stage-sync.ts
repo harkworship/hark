@@ -10,6 +10,7 @@ import {
   rowOf,
   useScheduleStore,
 } from "@/stores/schedule-store"
+import { notify } from "@/engine/notify"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { stageKey } from "@/lib/screen-geometry"
@@ -91,6 +92,8 @@ export function initStageSync(): void {
   started = true
 
   let last = ""
+  /** The operator has been told the stage is behind. */
+  let missed = false
   const push = () => {
     const payload: StageData = {
       next: computeNext(),
@@ -99,7 +102,26 @@ export function initStageSync(): void {
     const key = JSON.stringify(payload)
     if (key === last) return
     last = key
-    void invoke("set_stage_data", { payload }).catch(() => {})
+    void invoke("set_stage_data", { payload }).then(
+      () => {
+        if (missed && last === key) {
+          missed = false
+          notify.clear("stage-push")
+        }
+      },
+      () => {
+        if (last !== key) return
+        // The stage still shows the words before these, so the next change sends them again.
+        last = ""
+        if (!useOutputStore.getState().stageOpen) return
+        missed = true
+        notify.error("The stage display didn't update", {
+          id: "stage-push",
+          detail: "It may still show the old Next line or message.",
+          action: { label: "Try again", run: push },
+        })
+      },
+    )
   }
 
   useScheduleStore.subscribe(push)
