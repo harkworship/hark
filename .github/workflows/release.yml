@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Check the tag matches the app version
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         run: |
           version="${GITHUB_REF_NAME#v}"
           base="${version%%-*}"
@@ -78,7 +78,7 @@ jobs:
           exit 1
 
       - name: Check the releases token is set
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         env:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
@@ -326,7 +326,7 @@ jobs:
   draft:
     name: Draft release
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
