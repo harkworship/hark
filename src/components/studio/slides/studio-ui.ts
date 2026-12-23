@@ -116,10 +116,13 @@ export const useStudioUi = create<StudioUi>(() => ({ ...initial }))
 export const studioUi = {
   set: (patch: Partial<StudioUi>) => useStudioUi.setState(patch),
   get: () => useStudioUi.getState(),
-  /** Back to a clean view, keeping the clipboard so copy works across decks. */
+  /**
+   * Back to a clean view, keeping the clipboard so copy works across decks. The
+   * stage only measures its fit when its size changes, so that stays too.
+   */
   reset: () => {
-    const { clipboard, copiedStyle } = useStudioUi.getState()
-    useStudioUi.setState({ ...initial, clipboard, copiedStyle })
+    const { clipboard, copiedStyle, fitScale } = useStudioUi.getState()
+    useStudioUi.setState({ ...initial, clipboard, copiedStyle, fitScale })
     forgetAddedColours()
   },
   openTab: (tab: LibraryTab) => {
