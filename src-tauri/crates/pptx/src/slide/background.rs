@@ -65,13 +65,13 @@ impl Walker<'_> {
     /// `fill` as a background. `own` is the colour a theme style takes from its
     /// reference, and `rels` finds the picture of a picture fill.
     fn painted(&mut self, fill: &XmlNode, own: Option<Rgba>, rels: &Rels) -> Value {
-        match self.paint_from(fill, own) {
+        match self.paint_from(fill, own, rels) {
             Paint::Solid(c) => solid(&c.hex()),
             Paint::Grad { grad, first } => {
                 json!({"type": "gradient", "color": first.hex(), "gradient": grad})
             }
-            Paint::Blip { embed, .. } => {
-                let Some(part) = rels.path(&embed) else {
+            Paint::Blip { picture, .. } => {
+                let Some(part) = self.held(&picture) else {
                     self.issue("image-missing", None, LOST_BACKGROUND);
                     return solid("#ffffff");
                 };

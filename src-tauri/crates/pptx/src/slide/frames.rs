@@ -3,6 +3,7 @@
 use crate::chart::chart_element;
 use crate::color::Rgba;
 use crate::ctx::{Obj, Walker};
+use crate::pkg::Rels;
 use crate::shape::Cx;
 use crate::style::Lvl;
 use crate::text::{build_body, BodySpec, PhKind};
@@ -10,6 +11,18 @@ use crate::xform::{place, read_xfrm, Affine, Frame, Xfrm};
 use crate::xml::XmlNode;
 
 use super::placeholders::placed_by;
+
+/// What a frame says it holds: `table`, `chart`, `ole`, `diagram`, or a kind Hark can't open.
+fn kind_of(gf: &XmlNode) -> &str {
+    let uri = gf.descendant("a:graphicData").and_then(|d| d.attr("uri"));
+    uri.and_then(|u| u.rsplit_once('/'))
+        .map_or("", |(_, kind)| kind)
+}
+
+/// Whether Hark can open what a frame holds. Not so for a slide zoom or a 3D model.
+pub(super) fn can_open(gf: &XmlNode) -> bool {
+    matches!(kind_of(gf), "table" | "chart" | "ole" | "diagram")
+}
 
 impl Walker<'_> {
     /// The element a frame becomes. A diagram's shapes go straight into `out` instead.
@@ -24,8 +37,7 @@ impl Walker<'_> {
         };
         let frame = place(&cx.m, &xf, self.deck.k);
         let data = gf.descendant("a:graphicData");
-        let uri = data.and_then(|d| d.attr("uri")).unwrap_or("");
-        match uri.rsplit_once('/').map_or("", |(_, kind)| kind) {
+        match kind_of(gf) {
             "table" => self.table_frame(gf, frame, cx),
             "chart" => self.chart(gf, data?, &frame, cx),
             "ole" => self.embedded_object(data?, &xf, cx),
@@ -47,7 +59,7 @@ impl Walker<'_> {
         let fields = data
             .child("c:chart")
             .and_then(|c| c.attr("r:id"))
-            .and_then(|id| self.rels.path(id))
+            .and_then(|id| self.rels().path(id))
             .and_then(|part| self.deck.pkg.read(part))
             .and_then(|xml| chart_element(&xml, &|n| color.resolve(n, None).map(Rgba::hex)));
         let Some(mut fields) = fields else {
@@ -91,21 +103,29 @@ impl Walker<'_> {
         cx: &Cx,
         out: &mut Vec<Obj>,
     ) -> Option<Obj> {
-        if self.in_diagram {
+        if self.diagram.is_some() {
             return self.leave_out("A diagram inside a diagram was left out.");
         }
-        let model = gf
+        let (pkg, rels) = (self.deck.pkg, self.rels);
+        let words_at = gf
             .descendant("dgm:relIds")
             .and_then(|r| r.attr("r:dm"))
-            .and_then(|id| self.part(id));
-        let drawing = model
+            .and_then(|id| rels.path(id));
+        let model = words_at.and_then(|p| pkg.read_xml(p));
+        let drawn_at = model
             .as_ref()
             .and_then(|m| m.descendant("dsp:dataModelExt"))
             .and_then(|e| e.attr("relId"))
-            .and_then(|id| self.part(id))
-            .map(rename_dsp);
-        if let Some(shapes) = drawing.as_ref().and_then(|d| d.descendant("p:spTree")) {
+            .and_then(|id| rels.path(id));
+        let drawing = drawn_at.and_then(|p| pkg.read_xml(p)).map(rename_dsp);
+        let shapes = drawing
+            .as_ref()
+            .and_then(|d| d.descendant("p:spTree"))
+            .filter(|tree| has_shapes(tree));
+        if let (Some(part), Some(shapes)) = (drawn_at, shapes) {
+            self.diagram = Some(Rels::load(pkg, part));
             self.diagram_shapes(shapes, xf, cx, out);
+            self.diagram = None;
             return None;
         }
         let Some(text) = model.as_ref().and_then(as_list) else {
@@ -118,6 +138,7 @@ impl Walker<'_> {
             "This diagram has no saved drawing, so its text is shown as a list.",
         );
         let body_pr = XmlNode::new("a:bodyPr", &[], Vec::new());
+        self.diagram = words_at.map(|p| Rels::load(pkg, p));
         let body = build_body(
             self,
             &BodySpec {
@@ -128,6 +149,7 @@ impl Walker<'_> {
                 tx_body: Some(&text),
             },
         );
+        self.diagram = None;
         let mut o = self.base_obj("text", frame, gf, cx, None);
         o.extend(body.body);
         Some(o)
@@ -140,15 +162,15 @@ impl Walker<'_> {
             group: Some(group),
             ..cx.clone()
         };
-        self.in_diagram = true;
         self.walk_tree(tree, &inner, out);
-        self.in_diagram = false;
     }
+}
 
-    /// The part of the file a relationship id points at.
-    fn part(&self, id: &str) -> Option<XmlNode> {
-        self.deck.pkg.read_xml(self.rels.path(id)?)
-    }
+/// Whether a drawing holds anything besides its own settings.
+fn has_shapes(tree: &XmlNode) -> bool {
+    tree.children
+        .iter()
+        .any(|c| !matches!(c.name.as_str(), "p:nvGrpSpPr" | "p:grpSpPr" | "p:extLst"))
 }
 
 /// A position read from the file, written back as the element it came from.

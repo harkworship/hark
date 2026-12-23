@@ -306,6 +306,14 @@ export function colourEdit<T = string>(apply: (value: T) => void) {
   }
 }
 
+/** The theme each pick still going on is for. A save can move it to a copy with a new id. */
+const picks = new Set<{ theme: string | null }>()
+
+/** A save gave the open theme a new id, or a failed one gave the old id back. */
+function followPicks(from: string | null, to: string | null) {
+  for (const pick of picks) if (pick.theme === from) pick.theme = to
+}
+
 /**
  * Pick a file for the theme that is open. A long video takes a while to copy,
  * and by then another theme can be open, even the one on air. The file must
@@ -315,16 +323,36 @@ async function forOpenTheme(
   pick: () => Promise<string | null>,
   late: { title: string; detail: string },
 ): Promise<string | null> {
-  const id = bs().editingThemeId
-  const src = await pick()
-  if (!src || bs().editingThemeId === id) return src
+  const going = { theme: bs().editingThemeId }
+  picks.add(going)
+  const src = await pick().finally(() => picks.delete(going))
+  if (!src || bs().editingThemeId === going.theme) return src
   notify.info(late.title, { id: "background-pick", detail: late.detail })
   return null
 }
 
-/** Pick a file and keep it in this session's uploads, whichever theme is open by then. */
-function pickUpload(kind: "image" | "video"): Promise<string | null> {
-  return forOpenTheme(
+type Background = BroadcastTheme["background"]
+
+/** Whether both show the same colour, gradient, photo or video, whatever is done to it. */
+function sameBackdrop(a: Background | undefined, b: Background | undefined): boolean {
+  return (
+    a?.type === b?.type &&
+    a?.color === b?.color &&
+    a?.gradient === b?.gradient &&
+    a?.image?.url === b?.image?.url &&
+    a?.video?.path === b?.video?.path
+  )
+}
+
+/**
+ * Pick a file for the background, and keep it in this session's uploads,
+ * whichever theme is open by then. A background chosen while it copied is
+ * newer, and can be on air, so it stays.
+ */
+async function pickUpload(kind: "image" | "video"): Promise<string | null> {
+  const title = `Your ${kind === "video" ? "video" : "photo"} is ready`
+  const before = draft()?.background
+  const src = await forOpenTheme(
     async () => {
       const src = await (kind === "video" ? pickThemeBackgroundVideo : pickThemeBackgroundImage)()
       if (src) {
@@ -334,11 +362,18 @@ function pickUpload(kind: "image" | "video"): Promise<string | null> {
       return src
     },
     {
-      title: `Your ${kind === "video" ? "video" : "photo"} is ready`,
+      title,
       detail:
         "The theme you picked it for isn't open now. Find it in Background, under Your photos and videos.",
     },
   )
+  if (!src || sameBackdrop(before, draft()?.background)) return src
+  notify.info(title, {
+    id: "background-pick",
+    detail:
+      "You chose another background since. Find this one in Background, under Your photos and videos.",
+  })
+  return null
 }
 
 /** Pick a photo from disk for the open theme. */
@@ -686,6 +721,7 @@ async function write(): Promise<boolean> {
   // A built-in saves as a copy with a new id, so this is the id that was saved.
   const assigned = bs().editingThemeId
   const isCopy = assigned !== editingThemeId
+  if (isCopy) followPicks(editingThemeId, assigned)
   const before = themes.find((t) => t.id === assigned)
   themeUi.set({ saving: "saving" })
   try {
@@ -714,6 +750,7 @@ async function write(): Promise<boolean> {
         }),
       }
     })
+    if (isCopy) followPicks(assigned, editingThemeId)
     themeUi.set({ saving: "failed" })
     notify.error("Theme not saved", {
       id: "theme-save",

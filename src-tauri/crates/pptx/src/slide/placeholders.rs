@@ -2,6 +2,7 @@
 
 use crate::ctx::{Obj, Walker};
 use crate::shape::{ph_node, Cx, PhInfo};
+use crate::slide::Part;
 use crate::text::PhKind;
 use crate::xml::XmlNode;
 
@@ -22,8 +23,8 @@ fn norm_master(t: Option<&str>) -> &str {
 }
 
 /// The placeholders of a layout or a master.
-fn ph_list(root: &XmlNode) -> Vec<&XmlNode> {
-    root.path(&["p:cSld", "p:spTree"])
+fn ph_list(part: &Part) -> Vec<&XmlNode> {
+    part.shapes()
         .map(|t| {
             t.children
                 .iter()
@@ -104,21 +105,26 @@ impl<'a> Walker<'a> {
             .or_else(|| layout.and_then(ph_node).and_then(|p| p.attr("type")));
         let (kind, role) = kind_and_role(ty);
         Some(PhInfo {
-            layout,
-            master,
+            layout: layout.zip(self.inherit.layout.map(|p| &p.rels)),
+            master: master.zip(self.inherit.master.map(|p| &p.rels)),
             kind: Some(kind),
             role,
         })
     }
 
-    /// A picture, where the slide or else its layout puts it. `None` when neither does.
+    /// A picture, where the slide puts it, or else its layout or master.
     pub(super) fn placed_pic(&mut self, pic: &XmlNode, cx: &Cx) -> Option<Obj> {
-        if pic.path(&["p:spPr", "a:xfrm"]).is_some() {
-            return self.pic_element(pic, cx);
+        let place = |n: &XmlNode| n.path(&["p:spPr", "a:xfrm"]).cloned();
+        let inherited = || {
+            let ph = self.find_ph(pic)?;
+            [ph.layout, ph.master]
+                .into_iter()
+                .flatten()
+                .find_map(|(n, _)| place(n))
+        };
+        match place(pic).is_none().then(inherited).flatten() {
+            Some(xfrm) => self.pic_element(&placed_by(pic, xfrm), cx),
+            None => self.pic_element(pic, cx),
         }
-        let ph = ph_node(pic)?;
-        let boxes = self.inherit.layout.map(ph_list).unwrap_or_default();
-        let xfrm = ph_match(&boxes, ph)?.path(&["p:spPr", "a:xfrm"])?;
-        self.pic_element(&placed_by(pic, xfrm.clone()), cx)
     }
 }

@@ -10,7 +10,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 
 use crate::error::{DeckError, Result};
-use crate::fsx::{hex16, write_atomic_via};
+use crate::fsx::{hex16, sync_file, write_atomic_via};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -121,7 +121,7 @@ pub(crate) fn put_stream(
             hasher.update(&buf[..n]);
             out.write_all(&buf[..n]).map_err(|e| DeckError::io("write a picture", e))?;
         }
-        out.sync_all().map_err(|e| DeckError::io("write a picture", e))?;
+        sync_file(&out).map_err(|e| DeckError::io("write a picture", e))?;
         Ok((format!("{}.{ext}", hex16(&hasher.finalize())), count))
     })();
     match copied {

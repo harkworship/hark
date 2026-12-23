@@ -219,7 +219,7 @@ fn slide_list(main: &MainPart) -> Result<Vec<Listed>, ConvertError> {
 /// What every slide shares.
 fn deck_cx<'a>(
     pkg: &'a Package,
-    main: &MainPart,
+    main: &'a MainPart,
     list: &[Listed],
     source_hash: &str,
 ) -> DeckCx<'a> {
@@ -241,7 +241,10 @@ fn deck_cx<'a>(
         k,
         w: (cx * k).round().max(1.0),
         h: (cy * k).round().max(1.0),
-        default_text: main.xml.child("p:defaultTextStyle").cloned(),
+        default_text: main
+            .xml
+            .child("p:defaultTextStyle")
+            .map(|n| (n, &main.rels)),
         tables: TableStyles::with_part(table_part.as_ref()),
         slide_paths: list.iter().map(|s| s.path.clone()).collect(),
         id_prefix: id_prefix(source_hash),

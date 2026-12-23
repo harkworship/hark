@@ -16,7 +16,7 @@ use crate::container::{
     VIDEO_EXTS,
 };
 use crate::error::{DeckError, Result};
-use crate::fsx::{hex16, sync_dir, tmp_path};
+use crate::fsx::{hex16, rename_over, sync_dir, sync_file, tmp_path};
 use crate::media::{clean_ext, hash_bytes, parse_data_url, percent_decode, MEDIA_FOLDER};
 use crate::refs::is_media_ref;
 
@@ -512,9 +512,9 @@ pub fn export_deck(
         let out = BufWriter::with_capacity(256 * 1024, file);
         let out = write_zip(out, &deck, &packer.entries, &picks, app_version)?;
         let file = out.into_inner().map_err(|e| write_error(e.into_error()))?;
-        file.sync_all().map_err(write_error)?;
+        sync_file(&file).map_err(write_error)?;
         drop(file);
-        fs::rename(&tmp, dest).map_err(|e| DeckError::io(format!("save {}", dest.display()), e))?;
+        rename_over(&tmp, dest).map_err(|e| DeckError::io(format!("save {}", dest.display()), e))?;
         sync_dir(dest.parent());
         Ok(())
     })();

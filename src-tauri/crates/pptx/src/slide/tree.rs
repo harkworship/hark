@@ -8,6 +8,8 @@ use crate::shape::{cnvpr, ph_node, Cx};
 use crate::xform::{group_transform, Affine};
 use crate::xml::XmlNode;
 
+use super::frames::can_open;
+
 impl Walker<'_> {
     pub(super) fn walk_tree(&mut self, tree: &XmlNode, cx: &Cx, out: &mut Vec<Obj>) {
         for c in &tree.children {
@@ -107,6 +109,13 @@ impl Walker<'_> {
                         "This kind of chart isn't drawn by Hark, so its picture is shown instead.",
                     );
                 }
+                (fallback, Some("other"))
+            }
+            // A slide zoom or a 3D model. With no picture, the frame itself says it's left out.
+            Some(c)
+                if fallback.is_some()
+                    && c.child("p:graphicFrame").is_some_and(|gf| !can_open(gf)) =>
+            {
                 (fallback, Some("other"))
             }
             Some(c) => (Some(c), cx.what),
