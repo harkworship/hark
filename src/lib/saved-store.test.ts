@@ -24,4 +24,13 @@ describe("a save that fails", () => {
     expect(said).toHaveLength(1)
     expect(said[0]).toContain(words)
   })
+
+  it("takes its message away once a save works, and leaves the other files' messages", async () => {
+    const full = () => Promise.reject("No space left on device")
+    await saveOrReport("decks", "presentations", full)
+    await saveOrReport("schedule", "schedule", full)
+
+    await saveOrReport("decks", "presentations", () => Promise.resolve())
+    expect(island.get().errors.map((n) => n.title)).toEqual(["Could not save the schedule"])
+  })
 })
