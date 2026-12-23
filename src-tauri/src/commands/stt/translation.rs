@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use hark_bible::BibleError;
+use hark_stt::TranscriptEvent;
 use tauri::{AppHandle, Manager, State};
 
 use super::session::{bible_read_failed, emit_tagged, Live};
@@ -63,6 +64,14 @@ impl Asked {
             self.0.clone_from(&new);
         }
         new
+    }
+
+    /// Words that came back empty in the end never finish, so the end of the utterance
+    /// starts afresh too.
+    pub(super) fn note(&mut self, event: &TranscriptEvent) {
+        if matches!(event, TranscriptEvent::UtteranceEnd) {
+            self.0 = None;
+        }
     }
 }
 
@@ -337,6 +346,18 @@ mod tests {
         assert_eq!(said.anew(esv(), false), esv());
         let niv = || Some("NIV".to_string());
         assert_eq!(said.anew(niv(), true), niv(), "the last words settled on another");
+    }
+
+    /// Deepgram can take back what it first heard, and then sends no last words.
+    #[test]
+    fn a_bible_asked_for_in_words_that_were_taken_back_can_be_asked_for_again() {
+        let esv = || Some("ESV".to_string());
+        let mut said = super::Asked::default();
+        assert_eq!(said.anew(esv(), false), esv());
+        said.note(&TranscriptEvent::SpeechStarted);
+        assert_eq!(said.anew(esv(), false), None, "still the same words");
+        said.note(&TranscriptEvent::UtteranceEnd);
+        assert_eq!(said.anew(esv(), false), esv(), "asked for again later");
     }
 
     #[test]
