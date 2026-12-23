@@ -20,6 +20,7 @@ vi.mock("@/engine/screen-watch", async (actual) => ({
   retryScreen,
 }))
 
+import { desks } from "@/desks/store"
 import { HEARD_MS, island, SETTLE_MS, type Heard } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
 import { outputs, startOutputEvents } from "@/engine/outputs"
@@ -28,6 +29,7 @@ import { sermonTimer } from "@/engine/sermon-timer"
 import { startTranscriptionEvents, transcription } from "@/engine/transcription"
 import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
 import { useOutputStore } from "@/stores/output-store"
+import { SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import { listen } from "@tauri-apps/api/event"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -152,6 +154,108 @@ const pressBackdrop = () =>
   })
 
 describe("Island", () => {
+  it("hides the clock when the row is short of room, and brings it back when there is room", () => {
+    // jsdom lays nothing out, so the row's widths are made up: 740 px in full,
+    // and 30 px less for each thing it has given up.
+    let room = 700
+    const seen = new Map<Element, () => void>()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        run: () => void
+        constructor(run: () => void) {
+          this.run = run
+        }
+        observe(el: Element) {
+          seen.set(el, this.run)
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 0))
+    const flags = (el: Element) => Object.keys((el as HTMLElement).dataset).length
+    const clientWidth = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(() => room)
+    const scrollWidth = vi
+      .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return Math.max(740 - 30 * flags(this), room)
+      })
+    try {
+      unmount()
+      mount()
+      const section = page().querySelector('[data-slot="island"]')!
+      const row = section.querySelector<HTMLElement>(".group\\/row")!
+      expect(row.dataset).toHaveProperty("noword")
+      // scrollWidth leaves out what runs into the row's own padding, so it has none.
+      expect(row.className).not.toMatch(/(?:^|\s)p[xlr]?-/)
+
+      // A resized window is fitted at once. A frame later the row would already
+      // have been drawn too wide.
+      const frames = vi.fn(() => 1)
+      vi.stubGlobal("requestAnimationFrame", frames)
+      room = 760
+      seen.get(section)!()
+      expect(flags(row)).toBe(0)
+      expect(frames).not.toHaveBeenCalled()
+      vi.stubGlobal("requestAnimationFrame", (run: () => void) => (run(), 0))
+
+      // A clock that gains a digit resizes its part of the row.
+      room = 520
+      seen.get(row.lastElementChild!)!()
+      expect(row.dataset).toHaveProperty("noclock")
+    } finally {
+      clientWidth.mockRestore()
+      scrollWidth.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("gives up room for the phone's Remote button only in a small window, and only while it shows", () => {
+    const remote = () => page().querySelector('[data-slot="island"]')!.hasAttribute("data-remote")
+    expect(remote()).toBe(false)
+    act(() => useRemoteStore.setState({ servers: { ...SERVERS_OFF, running: true } }))
+    expect(remote()).toBe(true)
+    // Wider windows have a slot of their own, which a bare data-remote width would beat.
+    for (const c of page().querySelector('[data-slot="island"]')!.className.split(" "))
+      if (c.includes("data-remote:")) expect(c).toMatch(/^max-\[1279px\]:/)
+
+    act(() => desks.toggleEdit())
+    expect(remote()).toBe(false)
+    act(() => desks.finishEdit())
+    expect(remote()).toBe(true)
+    act(() => useRemoteStore.setState({ servers: SERVERS_OFF }))
+  })
+
+  it("keeps the chapter and verse whole when a verse name is short of room", () => {
+    const parts = (name: string) =>
+      [...page().querySelectorAll(`[title="${name}"] > span`)].map((s) => s.textContent)
+    const onAir = (reference: string) =>
+      act(() => useBroadcastStore.setState({ program: verse(reference) }))
+
+    onAir("I Thessalonians 5:23-24 (KJV)")
+    expect(parts("I Thessalonians 5:23-24 (KJV)")).toEqual([
+      "I Thessalonians",
+      " 5:23-24",
+      " (KJV)",
+    ])
+    const [book, verses, version] = page().querySelectorAll(
+      '[title="I Thessalonians 5:23-24 (KJV)"] > span',
+    )
+    expect(book.className).toContain("text-ellipsis")
+    expect(verses.className).toBe("shrink-0")
+    expect(version.className).toContain("group-data-[noversion]/row:hidden")
+
+    onAir("Song of Solomon 2:1")
+    expect(parts("Song of Solomon 2:1")).toEqual(["Song of Solomon", " 2:1"])
+    // Anything that isn't a verse is one name, cut at its end.
+    onAir("Hymn 108 (SDAH)")
+    expect(parts("Hymn 108 (SDAH)")).toEqual([])
+    expect(page().querySelector('[title="Hymn 108 (SDAH)"]')!.textContent).toBe("Hymn 108 (SDAH)")
+  })
+
   it("says whether Hark is listening and offers to start", () => {
     expect(text()).toContain("Listening")
     expect(button("Start listening")).toBeUndefined()

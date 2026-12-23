@@ -68,7 +68,8 @@ function bindDate(el: HTMLElement | null) {
 /**
  * The top of the main window: the mark and the desk button, the island in the
  * middle, and the screen controls on the right. The island stays centred
- * because both sides take an equal share of what is left. While a desk is
+ * because both sides take an equal share of what is left, except below 1280 px
+ * with the phone remote on. While a desk is
  * being edited the right side holds Blank screen, Add piece and Done.
  */
 export function TopBar() {
@@ -89,7 +90,7 @@ export function TopBar() {
   return (
     <header
       data-slot="top-bar"
-      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4"
+      className="mx-4 mt-2 grid h-18 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 max-[1279px]:gap-2 max-[1279px]:has-[[data-slot=bar-side]_[data-remote]]:grid-cols-[minmax(0,1fr)_auto_auto]"
     >
       <div className="flex min-w-0 items-center gap-5 max-[1439px]:gap-3">
         {/* A long desk name gives way before the date does. */}
@@ -108,7 +109,12 @@ export function TopBar() {
 
       <Island />
 
-      <div className="flex min-w-0 items-center justify-end gap-2">
+      {/* Below 1280 px five circles only fit closer together, and take more than
+          an equal share. The island moves left to match. */}
+      <div
+        data-slot="bar-side"
+        className="flex min-w-0 items-center justify-end gap-2 max-[1279px]:has-[[data-remote],[data-add-piece]]:gap-1"
+      >
         {editing ? (
           <>
             <BlankButton />
@@ -169,10 +175,11 @@ const ON_CANVAS = "border-canvas-edge"
 /**
  * A button label that gives way to the icon when the window is too narrow for
  * the island and both sides. The labelled buttons need about 350 px, which
- * the island's slot leaves from 1440 px up (it narrows to 640 px below 1536).
- * Screen readers still get the label.
+ * the island's slot leaves from 1440 px up (it is narrower than 752 px below 1540).
+ * Remote beside them needs a wider window, and so does editing a desk.
+ * `bar-tight` in index.css holds the widths. Screen readers still get the label.
  */
-const NARROW_CIRCLE = "max-[1439px]:size-10 max-[1439px]:p-0"
+const NARROW_CIRCLE = "bar-tight:size-10 bar-tight:p-0 bar-tight:has-[>svg:first-child]:pl-0"
 
 /**
  * While the phone server runs: a Glacier pill that opens Settings > Remote
@@ -188,6 +195,7 @@ function RemoteButton() {
     <Button
       variant="secondary"
       className={cn(ON_CANVAS, NARROW_CIRCLE, "relative border-action")}
+      data-remote
       title={phones > 0 ? `Remote: ${phones} connected` : "Remote"}
       onClick={() => openSettings("remote")}
     >
@@ -195,7 +203,7 @@ function RemoteButton() {
       <Label>Remote</Label>
       {phones > 0 && (
         <span
-          className="grid h-5 min-w-5 place-items-center rounded-full bg-action px-1 text-xs font-semibold text-on-action tabular-nums max-[1439px]:absolute max-[1439px]:-top-1.5 max-[1439px]:-right-1.5 max-[1439px]:h-[18px] max-[1439px]:min-w-[18px] max-[1439px]:ring-2 max-[1439px]:ring-canvas"
+          className="grid h-5 min-w-5 place-items-center rounded-full bg-action px-1 text-xs font-semibold text-on-action tabular-nums bar-tight:absolute bar-tight:-top-1.5 bar-tight:-right-1.5 bar-tight:h-[18px] bar-tight:min-w-[18px] bar-tight:ring-2 bar-tight:ring-canvas"
           aria-label={`${phones} connected`}
         >
           {phones}
@@ -212,7 +220,7 @@ function RemoteButton() {
 const BLANK_OFF = "aria-disabled:text-off aria-disabled:opacity-100"
 
 function Label({ children }: { children: string }) {
-  return <span className="max-[1439px]:sr-only">{children}</span>
+  return <span className="bar-tight:sr-only">{children}</span>
 }
 
 /**
