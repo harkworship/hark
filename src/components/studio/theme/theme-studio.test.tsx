@@ -469,7 +469,13 @@ describe("Theme Studio", () => {
       await meanwhile()
       await act(async () => arrive("/library/loop.mp4"))
     }
-    afterEach(() => act(() => island.reset()))
+    const { songThemeId } = bs()
+    afterEach(() =>
+      act(() => {
+        island.reset()
+        useBroadcastStore.setState({ songThemeId, program: null, designerTab: "scripture" })
+      }),
+    )
 
     it("lands on the copy a built-in was saved as", async () => {
       await pickWhile(async () => {
@@ -538,6 +544,24 @@ describe("Theme Studio", () => {
       expect(themeUi.get().uploads[0].src).toBe("/library/loop.mp4")
       expect(island.get().notice?.title).toBe("Your video is ready")
     })
+
+    it.each(["Song", "Presentation", "Sermon summary"])(
+      "stays off the theme once the studio moved to %s, even when it is on air",
+      async (kind) => {
+        act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+        // One theme can be the default of two kinds, so its id says nothing.
+        act(() => useBroadcastStore.setState({ songThemeId: BUILTIN_THEMES[0].id }))
+        await pickWhile(() => {
+          key(get("button", "Scripture"), "Enter")
+          click(get("menuitem", kind))
+          expect(bs().designerTab).not.toBe("scripture")
+          vi.mocked(invoke).mockClear()
+        })
+        expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).not.toContain("set_live_output")
+        expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+        expect(island.get().notice?.title).toBe("Your video is ready")
+      },
+    )
 
     it("still lands when only the darkness changed", async () => {
       await pickWhile(() => act(() => setAdjust({ darken: 40 })))
