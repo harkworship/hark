@@ -1,4 +1,4 @@
-import { Suspense, use, useDeferredValue, useState } from "react"
+import { Suspense, use, useDeferredValue, useRef, useState } from "react"
 import {
   ArrowUpRightIcon,
   ChevronLeftIcon,
@@ -171,6 +171,8 @@ function PickerBody() {
   // In the verses grid, the end of the pick that Shift moves.
   const [end, setEnd] = useState({ key: "", n: 0 })
 
+  const field = useRef<HTMLInputElement>(null)
+
   const stepKey = stepKeyOf(step, shown)
   const at = cursor.key === stepKey ? cursor.i : 0
   // In the verses grid, the end of the pick the arrows move: the one moved
@@ -201,11 +203,16 @@ function PickerBody() {
   function openChapter(book: Book, chapter: number) {
     goTo(referenceText(book, chapter))
   }
+  // The button that goes back leaves with its step. The keys go on in the field.
   function backToBooks(book: Book) {
+    if (pending) return
+    field.current?.focus()
     const i = books.findIndex((b) => b.book_number === book.book_number)
     goTo("", { key: "b|", i: Math.max(i, 0) })
   }
   function backToChapters(book: Book, chapter: number) {
+    if (pending) return
+    field.current?.focus()
     // A typed chapter may be past the end of the book.
     const i = Math.max(Math.min(chapter, book.chapters) - 1, 0)
     goTo(referenceText(book), { key: `c|${book.book_number}`, i })
@@ -363,7 +370,6 @@ function PickerBody() {
     }
   }
 
-  const lastStep = step.kind === "books" ? 0 : step.kind === "chapters" ? 1 : 2
   // Only a tile that is on screen can be the active one.
   const activeIndex =
     step.kind === "verses"
@@ -418,6 +424,7 @@ function PickerBody() {
         <div className="flex items-center gap-3">
           <SearchIcon aria-hidden className="size-5 shrink-0 text-text-2" />
           <input
+            ref={field}
             autoFocus
             role="combobox"
             aria-label="Reference"
@@ -437,24 +444,12 @@ function PickerBody() {
             onKeyDown={onKeyDown}
             className="min-w-0 flex-1 bg-transparent font-display text-[30px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
-          <ol
-            aria-label="Step"
-            className="flex shrink-0 items-center gap-1 text-compact text-text-3"
-          >
-            {["Book", "Chapter", "Verse"].map((name, i) => (
-              <li key={name} className="flex items-center gap-1">
-                {i > 0 && <ChevronRightIcon aria-hidden className="size-3.5" />}
-                <span
-                  aria-current={i === lastStep ? "step" : undefined}
-                  className={cn(
-                    i === lastStep ? "font-semibold text-text" : i < lastStep && "text-text-2",
-                  )}
-                >
-                  {name}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <Steps
+            at={step.kind}
+            pending={pending}
+            onBooks={() => step.kind !== "books" && backToBooks(step.book)}
+            onChapters={() => step.kind === "verses" && backToChapters(step.book, step.chapter)}
+          />
         </div>
         <p role="status" className="sr-only">
           {pending ? loadingChapter : empty}
@@ -539,6 +534,55 @@ function PickerBody() {
         </Button>
       </div>
     </>
+  )
+}
+
+const STEPS = [
+  { kind: "books", name: "Book" },
+  { kind: "chapters", name: "Chapter" },
+  { kind: "verses", name: "Verse" },
+] as const
+
+/** Book, chapter, verse, with the step the picker is on marked. A step already passed goes back to it. */
+function Steps({
+  at,
+  pending,
+  onBooks,
+  onChapters,
+}: {
+  at: PickerStep["kind"]
+  pending: boolean
+  onBooks: () => void
+  onChapters: () => void
+}) {
+  const current = STEPS.findIndex((s) => s.kind === at)
+  return (
+    <ol aria-label="Step" className="flex shrink-0 items-center gap-1 text-compact text-text-3">
+      {STEPS.map(({ kind, name }, i) => (
+        <li key={kind} className="flex items-center gap-1">
+          {i > 0 && <ChevronRightIcon aria-hidden className="size-3.5" />}
+          {i < current ? (
+            <button
+              type="button"
+              title={`Back to the ${kind}`}
+              aria-disabled={pending}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={kind === "books" ? onBooks : onChapters}
+              className="-mx-1.5 h-9 cursor-pointer rounded-sm px-1.5 text-text-2 underline-offset-4 transition-opacity outline-none hover:text-text hover:underline focus-visible:shadow-focus aria-disabled:cursor-default aria-disabled:opacity-70 aria-disabled:delay-150"
+            >
+              {name}
+            </button>
+          ) : (
+            <span
+              aria-current={i === current ? "step" : undefined}
+              className={cn(i === current && "font-semibold text-text")}
+            >
+              {name}
+            </span>
+          )}
+        </li>
+      ))}
+    </ol>
   )
 }
 
