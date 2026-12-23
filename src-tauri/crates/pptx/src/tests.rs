@@ -840,6 +840,34 @@ fn a_chart_hark_cant_draw_is_shown_as_its_picture() {
     }
 }
 
+/// A line chart whose series say how many points they have, and give none.
+fn chart_claiming(series: usize, points: usize) -> Vec<u8> {
+    let one = format!(
+        r#"<c:ser><c:val><c:numRef><c:numCache><c:ptCount val="{points}"/></c:numCache></c:numRef></c:val></c:ser>"#
+    );
+    let chart = format!(
+        r#"<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:lineChart>{}</c:lineChart></c:plotArea></c:chart></c:chartSpace>"#,
+        one.repeat(series)
+    );
+    let frame = object_frame("drawingml/2006/chart", r#"<c:chart xmlns:c="c" r:id="rId2"/>"#);
+    deck_with(
+        &[(slide(&frame, ""), vec![("rId2", "chart", "../charts/chart1.xml")])],
+        &[("ppt/charts/chart1.xml", chart.into_bytes())],
+        "",
+    )
+}
+
+#[test]
+fn a_chart_with_too_many_points_is_left_out() {
+    assert_eq!(shown_and_codes(&chart_claiming(5, 3_000)), (1, vec![]));
+    for (series, points) in [(40, 1_000), (1, usize::MAX)] {
+        let deck = chart_claiming(series, points);
+        assert_eq!(shown_and_codes(&deck), (0, vec!["object-dropped".to_string()]));
+        let issues = run(&deck).unwrap()["report"]["slides"][0]["issues"].to_string();
+        assert!(issues.contains("chart too big to show"), "{issues}");
+    }
+}
+
 /// A frame holding something from another app.
 fn object_frame(kind: &str, inside: &str) -> String {
     format!(

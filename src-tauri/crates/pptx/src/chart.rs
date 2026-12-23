@@ -12,6 +12,13 @@ const PALETTE: [&str; 6] = [
 const DEFAULT_FONT: &str = "Calibri";
 const DEFAULT_SIZE: f64 = 18.0;
 const DEFAULT_COLOR: &str = "#595959";
+/// The most points a chart may have, all its series together. Far more than a screen
+/// can show.
+const MAX_POINTS: usize = 20_000;
+
+/// Why a chart was left out.
+pub(crate) const NOT_DRAWN: &str = "Hark can't draw this chart yet, so it was left out.";
+const TOO_BIG: &str = "A chart too big to show was left out.";
 
 struct Kind {
     name: &'static str,
@@ -77,44 +84,63 @@ fn collect_text(node: &XmlNode, out: &mut String) {
     }
 }
 
-/// Points of a `strCache` or `numCache`, by index.
-fn cache_points(cache: &XmlNode) -> Vec<Option<String>> {
-    let declared = cache
+/// The points of a cache that the file gives, with the place of each.
+fn placed(cache: &XmlNode) -> impl Iterator<Item = (usize, &XmlNode)> {
+    cache
+        .children_named("c:pt")
+        .filter_map(|pt| Some((pt.attr("idx")?.parse().ok()?, pt)))
+}
+
+/// How many points a cache has: as many as it says, or more when one sits further along.
+fn cache_len(cache: &XmlNode) -> usize {
+    let said = cache
         .child("c:ptCount")
         .and_then(|c| c.attr("val"))
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(0);
-    let mut out: Vec<Option<String>> = vec![None; declared.min(100_000)];
-    for pt in cache.children_named("c:pt") {
-        let Some(idx) = pt.attr("idx").and_then(|v| v.parse::<usize>().ok()) else {
-            continue;
-        };
-        if idx >= 100_000 {
-            continue;
-        }
-        if idx >= out.len() {
-            out.resize(idx + 1, None);
-        }
-        out[idx] = pt.child("c:v").map(|v| v.text.clone());
+    placed(cache).fold(said, |len, (at, _)| len.max(at.saturating_add(1)))
+}
+
+/// Points of a `strCache` or `numCache`, by index. `points_in` has checked how many.
+fn cache_points(cache: &XmlNode) -> Vec<Option<String>> {
+    let mut out = vec![None; cache_len(cache)];
+    for (at, pt) in placed(cache) {
+        out[at] = pt.child("c:v").map(|v| v.text.clone());
     }
     out
 }
 
 /// The cache under a `c:cat`, `c:val`, `c:xVal` or `c:yVal`, whatever kind of
 /// reference it sits in. Multi-level categories use their first level.
+fn cache_in(node: &XmlNode) -> Option<&XmlNode> {
+    node.children.iter().find_map(|r| {
+        r.child("c:strCache")
+            .or_else(|| r.child("c:numCache"))
+            .or_else(|| r.child("c:multiLvlStrCache")?.child("c:lvl"))
+            .or_else(|| matches!(r.name.as_str(), "c:strLit" | "c:numLit").then_some(r))
+    })
+}
+
 fn cache_of(node: &XmlNode) -> Option<Vec<Option<String>>> {
-    for r in &node.children {
-        if let Some(c) = r.child("c:strCache").or_else(|| r.child("c:numCache")) {
-            return Some(cache_points(c));
-        }
-        if let Some(c) = r.child("c:multiLvlStrCache").and_then(|m| m.child("c:lvl")) {
-            return Some(cache_points(c));
-        }
-        if r.name == "c:strLit" || r.name == "c:numLit" {
-            return Some(cache_points(r));
-        }
-    }
-    None
+    cache_in(node).map(cache_points)
+}
+
+/// How many points these series ask for, before any is read. A file can claim any
+/// number of them in a few letters.
+fn points_in(sers: &[&XmlNode]) -> usize {
+    let names = sers
+        .iter()
+        .filter_map(|s| s.child("c:tx"))
+        .flat_map(|tx| tx.children.iter().filter_map(|r| r.child("c:strCache")));
+    let values = sers.iter().flat_map(|s| {
+        ["c:val", "c:xVal", "c:yVal"]
+            .into_iter()
+            .filter_map(|name| cache_in(s.child(name)?))
+    });
+    names
+        .chain(values)
+        .chain(category_cache(sers))
+        .fold(0, |sum, cache| sum.saturating_add(cache_len(cache)))
 }
 
 fn numbers(points: Vec<Option<String>>) -> Vec<Value> {
@@ -225,10 +251,15 @@ fn font(root: &XmlNode, color: &dyn Fn(&XmlNode) -> Option<String>) -> Value {
     json!({ "family": family, "size": size, "color": text_colour })
 }
 
-/// What each point of a series is called along the bottom. The first series that says wins.
+/// The first series that names its categories names them for all.
+fn category_cache<'x>(sers: &[&'x XmlNode]) -> Option<&'x XmlNode> {
+    sers.iter().find_map(|s| cache_in(s.child("c:cat")?))
+}
+
+/// What each point of a series is called along the bottom.
 fn categories(sers: &[&XmlNode]) -> Vec<String> {
-    sers.iter()
-        .find_map(|s| s.child("c:cat").and_then(cache_of))
+    category_cache(sers)
+        .map(cache_points)
         .unwrap_or_default()
         .into_iter()
         .map(Option::unwrap_or_default)
@@ -266,24 +297,24 @@ fn title(chart: &XmlNode) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// The `ChartElement` fields other than its frame, or `None` when the part
-/// isn't a chart Hark can read. `color` resolves a colour element such as
+/// The `ChartElement` fields other than its frame, or what to tell the operator when
+/// Hark can't show the chart. `color` resolves a colour element such as
 /// `a:schemeClr` to a CSS colour. A chart kind Hark has no exact match for
 /// carries `"flag": "chart-kind"`.
 pub(crate) fn chart_element(
     chart_xml: &[u8],
     color: &dyn Fn(&XmlNode) -> Option<String>,
-) -> Option<Map<String, Value>> {
-    let root = parse_xml(chart_xml).ok()?;
-    let chart = root.child("c:chart")?;
-    let plot = chart.child("c:plotArea")?;
+) -> Result<Map<String, Value>, &'static str> {
+    let root = parse_xml(chart_xml).map_err(|_| NOT_DRAWN)?;
+    let chart = root.child("c:chart").ok_or(NOT_DRAWN)?;
+    let plot = chart.child("c:plotArea").ok_or(NOT_DRAWN)?;
     let types: Vec<&XmlNode> = plot
         .children
         .iter()
         .filter(|c| c.name.starts_with("c:") && c.name.ends_with("Chart"))
         .collect();
-    let first = *types.first()?;
-    let kind = kind_of(first)?;
+    let first = *types.first().ok_or(NOT_DRAWN)?;
+    let kind = kind_of(first).ok_or(NOT_DRAWN)?;
     let combo = types.len() > 1;
     let scatter = kind.name == "scatter";
 
@@ -293,6 +324,9 @@ pub(crate) fn chart_element(
         _ => "none",
     };
     let sers: Vec<&XmlNode> = first.children_named("c:ser").collect();
+    if points_in(&sers) > MAX_POINTS {
+        return Err(TOO_BIG);
+    }
     let labels = shows_values(first).unwrap_or(false);
     let series: Vec<Value> = sers
         .iter()
@@ -343,7 +377,7 @@ pub(crate) fn chart_element(
     if combo || kind.approximate {
         out.insert("flag".into(), json!("chart-kind"));
     }
-    Some(out)
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -548,8 +582,8 @@ mod tests {
         assert_eq!(v["categories"], json!(["2020", "2021"]));
         assert_eq!(v["series"][0]["values"], json!([null]));
         assert_eq!(v["series"][0]["name"], "Series 1");
-        assert!(chart_element(b"not xml", &colour).is_none());
-        assert!(chart_element(b"<c:chartSpace/>", &colour).is_none());
+        assert!(chart_element(b"not xml", &colour).is_err());
+        assert!(chart_element(b"<c:chartSpace/>", &colour).is_err());
     }
 
     #[test]
