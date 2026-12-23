@@ -73,13 +73,24 @@ fn apply_translation_switch(
     switch_translation(&mut lock_or_recover(state), live, revision, id)
 }
 
-/// Handle voice translation commands like "read in NIV" or "switch to ESV".
-/// The command only counts for the session that heard it (see
-/// [`switch_translation`]), and its event carries that session.
-pub(super) fn check_translation_command(app: &AppHandle, live: &Live, transcript: &str) {
+/// Handle voice translation commands like "read in NIV" or "switch to ESV". The provider may
+/// still add to words that aren't `finished`. The command only counts for the session that heard
+/// it (see [`switch_translation`]), and its event carries that session.
+pub(super) fn check_translation_command(
+    app: &AppHandle,
+    live: &Live,
+    transcript: &str,
+    finished: bool,
+) {
     let detector_state: State<'_, Mutex<hark_detection::DirectDetector>> = app.state();
-    let Some(abbrev) = lock_or_recover(&detector_state).detect_translation_command(transcript)
-    else {
+    let detector = lock_or_recover(&detector_state);
+    let asked = if finished {
+        detector.detect_translation_command(transcript)
+    } else {
+        detector.detect_early_translation_command(transcript)
+    };
+    drop(detector);
+    let Some(abbrev) = asked else {
         return;
     };
     let switches = VOICE_SWITCHES.get_or_init(|| {

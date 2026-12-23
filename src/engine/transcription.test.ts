@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mockInvoke = vi.fn()
 const mockError = vi.fn()
 const mockWarn = vi.fn()
+const mockInfo = vi.fn()
 const mockClear = vi.fn()
 const handlers = new Map<string, (e: { payload: unknown }) => void>()
 
@@ -21,6 +22,7 @@ vi.mock("./notify", () => ({
   notify: {
     error: (...args: unknown[]) => mockError(...args),
     warn: (...args: unknown[]) => mockWarn(...args),
+    info: (...args: unknown[]) => mockInfo(...args),
     clear: (...args: unknown[]) => mockClear(...args),
     success: vi.fn(),
   },
@@ -57,6 +59,7 @@ beforeEach(() => {
   mockInvoke.mockReset()
   mockError.mockReset()
   mockWarn.mockReset()
+  mockInfo.mockReset()
   mockClear.mockReset()
   handlers.clear()
 })
@@ -1230,6 +1233,23 @@ describe("backend events", () => {
     // One that came after the pick does count.
     emit("translation_command", { abbreviation: "NIV", translation_id: 3, revision: 4 })
     expect(useBibleStore.getState().activeTranslationId).toBe(3)
+  })
+
+  it("says so once when a voice command changes the Bible", async () => {
+    const { startEvents } = await load()
+    const { useBibleStore } = await import("@/stores/bible-store")
+    useBibleStore.getState().followTranslation({ translation_id: 1, revision: 1 })
+    startEvents()
+
+    const niv = { abbreviation: "NIV", translation_id: 3 }
+    emit("translation_command", { ...niv, revision: 2 })
+    expect(mockInfo).toHaveBeenCalledWith("Bible changed to NIV", { id: "voice-bible" })
+    // The finished words ask again for the Bible that the unfinished ones switched to.
+    emit("translation_command", { ...niv, revision: 3 })
+    // A newer pick is in force, so this one changes nothing.
+    useBibleStore.getState().followTranslation({ translation_id: 5, revision: 5 })
+    emit("translation_command", { ...niv, revision: 4 })
+    expect(mockInfo).toHaveBeenCalledTimes(1)
   })
 
   it("a stop pressed as the provider ends still brings a voice command's translation", async () => {

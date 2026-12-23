@@ -1,6 +1,6 @@
 import { openSettings } from "@/lib/settings-dialog"
 import { useAudioStore } from "@/stores/audio-store"
-import type { ActiveTranslation } from "@/stores/bible-store"
+import { useBibleStore, type ActiveTranslation } from "@/stores/bible-store"
 import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { AudioLevel } from "@/types"
@@ -226,7 +226,14 @@ export function startTranscriptionEvents(): () => void {
     // the translation it switched to, and so does stt_ended (see
     // followTranslation). Test mic never sends one, and one is ignored if it did.
     onSession<ActiveTranslation & { abbreviation: string }>("translation_command", (switched) => {
-      if (!isTest() && !isPractice()) followTranslation(switched)
+      if (isTest() || isPractice()) return
+      const bible = () => useBibleStore.getState().activeTranslationId
+      const was = bible()
+      followTranslation(switched)
+      // Nobody at the desk pressed anything, so the operator is told.
+      if (bible() !== was) {
+        notify.info(`Bible changed to ${switched.abbreviation}`, { id: "voice-bible" })
+      }
     }),
   ])
 }
