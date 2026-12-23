@@ -90,7 +90,11 @@ import type { ScheduleItem } from "@/types/schedule"
 import { useBroadcastStore } from "@/stores"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { saveLatest } from "@/lib/save-latest"
+// Imported here, not in a test: a test that starts Hark again gives later
+// imports their own copies of the stores.
+import { openTheme as openPresentationTheme } from "./pres-theme/actions"
 import { SAVE_STALL_MS, saveBeforeLeaving, saveOnClose } from "./save-on-close"
+import { openTheme } from "./theme/actions"
 
 type Handler = (event: { preventDefault: () => void }) => Promise<void>
 
@@ -240,7 +244,6 @@ describe("saveOnClose", () => {
     })
 
     it("asks before quitting with an unsaved Scripture theme, and stays open on Don't quit", async () => {
-      const { openTheme } = await import("@/components/studio/theme/actions")
       useBroadcastStore.setState({ designerTab: "scripture", isDesignerOpen: true })
       openTheme(BUILTIN_THEMES[0].id)
       useBroadcastStore.getState().updateDraft({ name: "Edited" })
@@ -255,22 +258,25 @@ describe("saveOnClose", () => {
     })
 
     it("asks before quitting with an unsaved Presentation theme", async () => {
-      const { openTheme } = await import("@/components/studio/pres-theme/actions")
       usePresentationStore.getState().closeEditor()
       useBroadcastStore.setState({ designerTab: "presentation", isDesignerOpen: true })
-      openTheme()
+      openPresentationTheme()
       usePresentationStore.getState().setThemeDraftName("Edited")
       askMock.mockResolvedValue(false)
       expect((await closeWindow()).destroyed).toBe(false)
       expect(askMock).toHaveBeenCalledTimes(1)
     })
 
-    it("does not ask when the theme has no unsaved changes", async () => {
-      const { openTheme } = await import("@/components/studio/theme/actions")
+    it("does not ask until an open theme has unsaved changes", async () => {
+      askMock.mockResolvedValue(true)
       useBroadcastStore.setState({ designerTab: "scripture", isDesignerOpen: true })
       openTheme(BUILTIN_THEMES[0].id)
       expect((await closeWindow()).destroyed).toBe(true)
       expect(askMock).not.toHaveBeenCalled()
+
+      useBroadcastStore.getState().updateDraft({ name: "Edited" })
+      await closeWindow()
+      expect(askMock).toHaveBeenCalledTimes(1)
     })
   })
 
