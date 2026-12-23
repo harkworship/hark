@@ -1,4 +1,5 @@
 import { expect, it } from "vitest"
+import rust from "../../src-tauri/src/lib.rs?raw"
 
 /**
  * Which way code may lean on other code. Each folder may import from its own
@@ -97,13 +98,35 @@ it("has no files that import each other in a circle", () => {
   expect(circles).toEqual([])
 })
 
-it.each(["output.tsx", "stage.tsx"])("keeps the stores and the engine out of %s", (screen) => {
-  const loaded = new Set([screen])
+/** Every file a page loads. */
+function loadedBy(page: string): Set<string> {
+  const loaded = new Set([page])
   // A set gives the files added while it is walked too, so this reaches them all.
   for (const file of loaded) for (const to of graph.get(file)!) loaded.add(to)
+  return loaded
+}
+
+it.each(["output.tsx", "stage.tsx"])("keeps the stores and the engine out of %s", (screen) => {
+  const loaded = loadedBy(screen)
   expect(loaded).toContain("lib/screens.ts")
   const control = [...loaded].filter(
     (file) => /^(stores|engine)\//.test(file) && !FOR_EVERYONE.includes(file),
   )
   expect(control).toEqual([])
+})
+
+it.each(["output.tsx", "stage.tsx"])("lets %s ask Rust for all it needs", (screen) => {
+  const list = /const FOR_THE_SCREENS[^=]*= \[([^\]]*)\]/.exec(rust)![1]!
+  const allowed = [...list.matchAll(/"(\w+)"/g)].map(([, name]) => name)
+  const known = [...rust.matchAll(/^ {8}(?:\w+::)+(\w+),$/gm)].map(([, name]) => name!)
+  expect(known).toEqual(expect.arrayContaining(allowed))
+  // The main window's names for showing a screen stand there too, next to the ones a screen uses.
+  const shared = "lib/screens.ts"
+  const asked = [...loadedBy(screen)]
+    .filter((file) => file !== shared)
+    .flatMap((file) => [...files.get(file)!.matchAll(/"([a-z]+(?:_[a-z]+)+)"/g)])
+    .map(([, name]) => name!)
+    .filter((name) => known.includes(name))
+  expect(asked).toContain("get_live_output")
+  expect(allowed).toEqual(expect.arrayContaining(asked))
 })

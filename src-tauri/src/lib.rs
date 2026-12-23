@@ -37,6 +37,39 @@ fn route_bible_switch<R: tauri::Runtime>(
     }
 }
 
+/// All a screen's window may ask for: what to draw, a frame for its NDI feed, and Esc to
+/// hide. `src/test/imports.test.ts` checks it against what the pages do ask for.
+const FOR_THE_SCREENS: [&str; 9] = [
+    "get_live_output",
+    "get_stage_data",
+    "hide_live_output",
+    "hide_stage_display",
+    "media_root",
+    "deck_fonts",
+    "get_ndi_status",
+    "push_ndi_frame",
+    "repeat_ndi_frame",
+];
+
+/// Pass on what a window may ask for. A screen draws whatever a deck or a theme holds, so
+/// its page can't reach the files, the keys or the phones, whatever goes wrong in it.
+/// Tauri's own permissions (`capabilities/screens.json`) only cover Tauri's commands.
+fn keep_screens_to_their_own<R: tauri::Runtime>(
+    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let window = invoke.message.webview_ref().label();
+        let command = invoke.message.command();
+        if window != "main" && !FOR_THE_SCREENS.contains(&command) {
+            let why = format!("{command} not allowed on window {window}");
+            log::warn!("[IPC] {why}");
+            invoke.resolver.reject(why);
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Before anything else, while no other thread can read the environment.
@@ -89,7 +122,7 @@ pub fn run() {
         .manage(commands::detection::MeaningSearch::new())
         .manage(commands::whisper_model::ModelJobs::default())
         .manage(commands::packs::Packs::default())
-        .invoke_handler(commands_for_the_windows())
+        .invoke_handler(keep_screens_to_their_own(commands_for_the_windows()))
         .setup(|app| {
             setup(app.handle());
             Ok(())
