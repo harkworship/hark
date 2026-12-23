@@ -15,8 +15,9 @@ mod store;
 mod sweep;
 
 pub use container::{app_fonts, fonts_dir, read_fonts_index, FontEntry, FONTS_FOLDER, FORMAT_VERSION, MIMETYPE};
-pub use error::{disk_reason, DeckError, Result};
+pub use error::{disk_reason, open_elsewhere, DeckError, Result};
 pub use fonts::add_font;
+pub use fsx::replace_file;
 pub use export::{export_deck, ExportReport, FaceFile, LeftOut, LeftOutReason};
 pub use import::{import_bytes, import_path, Imported};
 pub use library::{externalize, legacy_exists, move_library, retire_legacy, Moved};

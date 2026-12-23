@@ -219,9 +219,22 @@ fn write_summary(folder: &str, name: &str, alt: &str, text: &str, overwrite: boo
     if !overwrite && path.exists() {
         path = dir.join(alt);
     }
-    std::fs::write(&path, text)
+    put_summary(&path, text)
         .map_err(|e| format!("Hark couldn't save it: {}", hark_decks::disk_reason(&e)))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// A summary is saved again every time it's rewritten, so a full disk must not cut the
+/// last good one short. Where the file can't be replaced, because a program is showing
+/// it or the folder takes no new files, it's written in place.
+fn put_summary(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    hark_decks::replace_file(path, text.as_bytes()).or_else(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied || hark_decks::open_elsewhere(&e) {
+            std::fs::write(path, text)
+        } else {
+            Err(e)
+        }
+    })
 }
 
 /// Open a saved summary in the program the computer uses for it.
@@ -280,16 +293,57 @@ mod summary_file_tests {
         assert!(!plain_file_name(".md"));
     }
 
-    #[test]
-    fn a_taken_name_goes_to_the_alternative() {
-        let dir = std::env::temp_dir().join(format!("hark-summary-{}", std::process::id()));
+    /// A new, empty folder for one test. The test removes it.
+    fn folder(test: &str) -> (std::path::PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("hark-summary-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let folder = dir.to_string_lossy().into_owned();
+        (dir, folder)
+    }
+
+    #[test]
+    fn a_taken_name_goes_to_the_alternative() {
+        let (dir, folder) = folder("names");
         let first = write_summary(&folder, "a.md", "b.md", "one", false).unwrap();
         let second = write_summary(&folder, "a.md", "b.md", "two", false).unwrap();
         let again = write_summary(&folder, "a.md", "b.md", "three", true).unwrap();
         assert!(first.ends_with("a.md") && second.ends_with("b.md") && again.ends_with("a.md"));
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "three");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Windows calls a folder in the way a refusal, which `put_summary` takes for a file
+    // that can't be replaced.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_fails_leaves_the_last_summary_whole() {
+        let (dir, folder) = folder("whole");
+        let path = write_summary(&folder, "a.md", "b.md", "one", false).unwrap();
+        // Nothing can be written beside it, as on a full disk.
+        std::fs::create_dir(dir.join("a.md.tmp")).unwrap();
+        let e = write_summary(&folder, "a.md", "b.md", "two", true).unwrap_err();
+        assert!(e.starts_with("Hark couldn't save it: "), "{e}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A program that shows the summary can keep Windows from replacing the file while it
+    /// still lets Hark write in it. A folder that takes no new files does the same here.
+    #[cfg(unix)]
+    #[test]
+    fn a_summary_that_cannot_be_replaced_is_written_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, folder) = folder("in-place");
+        let path = write_summary(&folder, "a.md", "b.md", "one", false).unwrap();
+        let allow = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o555);
+        let saved = write_summary(&folder, "a.md", "b.md", "two", true);
+        allow(0o755);
+        assert_eq!(saved.as_ref(), Ok(&path));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
