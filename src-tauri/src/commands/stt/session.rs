@@ -1,6 +1,6 @@
 //! Which listening session is running, and who may start, stop or speak for it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use hark_stt::TranscriptEvent;
@@ -187,6 +187,49 @@ pub(super) fn emit_if_live<S: serde::Serialize + Clone>(
     if live.active.load(Ordering::SeqCst) {
         emit_tagged(app, event, live.session, data);
     }
+}
+
+/// The session a kind of failure was last told in, so the log and the operator hear it once a
+/// session.
+pub(super) struct ToldOnce(AtomicU64);
+
+impl ToldOnce {
+    pub(super) const fn new() -> Self {
+        Self(AtomicU64::new(u64::MAX))
+    }
+
+    /// True the first time `session` fails, false for the repeats.
+    fn first_in(&self, session: u64) -> bool {
+        self.0.swap(session, Ordering::Relaxed) != session
+    }
+
+    /// `what` broke with `e`: tell the operator with `event`, unless this session has.
+    pub(super) fn failed(
+        &self,
+        app: &AppHandle,
+        live: &Live,
+        event: &str,
+        what: &str,
+        e: &dyn std::fmt::Display,
+    ) {
+        if self.first_in(live.session) {
+            log::warn!("[STT] {what} failed: {e}");
+            emit_if_live(app, live, event, ());
+        } else {
+            log::debug!("[STT] {what} failed: {e}");
+        }
+    }
+}
+
+/// The Bible couldn't be read for something the speaker asked for.
+pub(super) fn bible_read_failed(
+    app: &AppHandle,
+    live: &Live,
+    what: &str,
+    e: &dyn std::fmt::Display,
+) {
+    static TOLD: ToldOnce = ToldOnce::new();
+    TOLD.failed(app, live, crate::events::EVENT_BIBLE_UNREAD, what, e);
 }
 
 /// Why a session ended on its own, and the active translation once it did. A
@@ -487,6 +530,14 @@ mod tests {
         let (stt, _) = reserve_session(&mut state, 3).expect("start");
         assert!(request_stop(&mut state, None));
         assert!(!stt.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_failure_is_told_once_per_session() {
+        let told = ToldOnce::new();
+        assert!(told.first_in(3));
+        assert!(!told.first_in(3));
+        assert!(told.first_in(4));
     }
 
     #[test]

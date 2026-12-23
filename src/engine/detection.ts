@@ -494,33 +494,40 @@ function whyMissing({ hymnal, number, code, lacks }: HymnalMissing): string {
   return "That hymnal isn't in Hark. Search Songs by its title."
 }
 
-/** The session the operator was last told that songs can't be read in. */
-let toldUnread = 0
+/** The session each lookup that broke was last told in. */
+const toldBroken = new Map<string, number>()
 
-/** The song library couldn't be read, so a hymn called may not come up. Say so once a session. */
-export function handleSongsUnread(): void {
+/** What is asked for aloud may not come up, because it couldn't be read. Say so once a session. */
+function warnUnread(id: string, title: string, detail: string): void {
   const session = transcription.session()
-  if (practicing() || toldUnread === session) return
-  toldUnread = session
-  notify.warn("Couldn't read the songs", {
-    id: "songs-unread",
-    detail:
-      "Hymns called now may not come up. Pick them yourself, and restart Hark after the service.",
-  })
+  if (practicing() || toldBroken.get(id) === session) return
+  toldBroken.set(id, session)
+  notify.warn(title, { id, detail })
 }
 
-let toldQuotes = 0
+export function handleSongsUnread(): void {
+  warnUnread(
+    "songs-unread",
+    "Couldn't read the songs",
+    "Hymns called now may not come up. Pick them yourself, and restart Hark after the service.",
+  )
+}
 
-/** The Bible couldn't be searched, so a verse quoted may not come up. Say so once a session. */
 export function handleQuotesUnread(): void {
-  const session = transcription.session()
-  if (practicing() || toldQuotes === session) return
-  toldQuotes = session
-  notify.warn("Couldn't look up a quoted verse", {
-    id: "quotes-unread",
-    detail:
-      "Verses quoted now may not come up, but references still do. Restart Hark after the service.",
-  })
+  warnUnread(
+    "quotes-unread",
+    "Couldn't look up a quoted verse",
+    "Verses quoted now may not come up, but references still do. Restart Hark after the service.",
+  )
+}
+
+/** A chapter ("chapter seven") or a Bible ("switch to KJV") asked for couldn't be looked up. */
+export function handleBibleUnread(): void {
+  warnUnread(
+    "bible-unread",
+    "Couldn't read the Bible",
+    "A chapter or Bible asked for now may not come up. Pick it yourself, and restart Hark after the service.",
+  )
 }
 
 /** Cancels the verse reading mode is holding until the cooldown ends. */
@@ -643,6 +650,7 @@ export function startDetectionEvents(): () => void {
     onDetection<HymnalMissing>("song_hymnal_missing", handleHymnalMissing),
     onDetection<null>("songs_unread", handleSongsUnread),
     onDetection<null>("quotes_unread", handleQuotesUnread),
+    onDetection<null>("bible_unread", handleBibleUnread),
     onDetection<ReadingAdvance>("reading_mode_verse", handleReadingAdvance),
   ])
 }
