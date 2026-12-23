@@ -130,6 +130,34 @@ mod tests {
     }
 
     #[test]
+    fn of_two_pauses_alike_the_later_one_is_used() {
+        let mut chunks = Chunks::new();
+        let mut cut_at = None;
+        for ms in (0..5_200).step_by(20) {
+            let rms = if ms == 3_100 || ms == 4_000 { 0.001 } else { 0.1 };
+            chunks.push(&frame(ms, rms), rms);
+            chunks.cut(false, |samples, _| cut_at = Some(samples.len()));
+        }
+        assert_eq!(cut_at, Some(4_020 * 16));
+    }
+
+    #[test]
+    fn a_long_silence_is_let_go_without_whisper_and_the_next_words_keep_their_time() {
+        let mut chunks = Chunks::new();
+        for ms in (0..5_200).step_by(20) {
+            chunks.push(&frame(ms, 0.0), 0.0);
+            assert!(!chunks.cut(false, |_, _| panic!("silence reached Whisper")));
+        }
+        chunks.push(&frame(5_200, 0.1), 0.1);
+        chunks.push(&frame(5_220, 0.0), 0.0);
+        assert_eq!(chunks.voiced_samples(), FRAME_SAMPLES);
+        let mut started = None;
+        assert!(chunks.cut(true, |_, start_ms| started = Some(start_ms)));
+        assert_eq!(started, Some(5_200));
+        assert_eq!(chunks.voiced_samples(), 0);
+    }
+
+    #[test]
     fn pads_short_speech_but_does_not_decode_silence() {
         let mut chunks = Chunks::new();
         chunks.push(&frame(2_000, 0.0), 0.0);

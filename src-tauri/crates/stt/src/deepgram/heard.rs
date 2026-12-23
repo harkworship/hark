@@ -83,3 +83,83 @@ pub(crate) fn alternative_event(
     };
     Ok(Some(event))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn results(is_final: bool, transcript: &str) -> Value {
+        json!({
+            "type": "Results",
+            "is_final": is_final,
+            "speech_final": true,
+            "start": 4.0,
+            "duration": 1.5,
+            "channel": { "alternatives": [{
+                "transcript": transcript,
+                "confidence": 0.75,
+                "words": [
+                    { "word": "john", "punctuated_word": "John", "start": 4.1, "end": 4.4, "confidence": 0.9 },
+                    { "word": "three", "start": 4.5, "end": 4.9, "confidence": 0.8 },
+                    { "word": "half a word" },
+                ],
+            }] },
+        })
+    }
+
+    fn heard(message: &Value) -> Heard {
+        parse_event(&message.to_string()).unwrap()
+    }
+
+    #[test]
+    fn a_final_brings_its_words_and_how_far_the_stream_is_read() {
+        let read = heard(&results(true, "John three"));
+        assert_eq!(read.finalized_to, Some(5.5));
+        let Some(TranscriptEvent::Final { transcript, words, confidence, speech_final }) = read.event
+        else {
+            panic!("a final was read as something else");
+        };
+        assert_eq!((transcript.as_str(), speech_final), ("John three", true));
+        assert!((confidence - 0.75).abs() < f64::EPSILON);
+        // The word with no times is left out, not the sentence.
+        let said: Vec<_> = words
+            .iter()
+            .map(|word| (word.text.as_str(), word.punctuated_word.as_deref()))
+            .collect();
+        assert_eq!(said, [("john", Some("John")), ("three", None)]);
+    }
+
+    #[test]
+    fn words_still_changing_finalize_nothing() {
+        let read = heard(&results(false, "John three"));
+        assert_eq!(read.finalized_to, None);
+        assert!(matches!(read.event, Some(TranscriptEvent::Partial { words, .. }) if words.len() == 2));
+    }
+
+    #[test]
+    fn a_silent_final_says_nothing_but_still_counts_as_read() {
+        let read = heard(&results(true, ""));
+        assert!(read.event.is_none());
+        assert_eq!(read.finalized_to, Some(5.5));
+        let mut no_times = results(true, "Amen");
+        no_times["start"] = Value::Null;
+        assert_eq!(heard(&no_times).finalized_to, Some(f64::INFINITY));
+    }
+
+    #[test]
+    fn every_other_message_is_read_as_what_it_is() {
+        let event = |kind: &str| heard(&json!({ "type": kind })).event;
+        assert!(matches!(event("UtteranceEnd"), Some(TranscriptEvent::UtteranceEnd)));
+        assert!(matches!(event("SpeechStarted"), Some(TranscriptEvent::SpeechStarted)));
+        // Deepgram adds messages over time. One Hark doesn't know is not a fault.
+        assert!(event("Metadata").is_none() && event("New").is_none());
+
+        let failed = |message: &str| parse_event(message).err().map(|error| error.to_string());
+        let said = failed(r#"{"type":"Error","description":"bad frame"}"#).unwrap();
+        assert!(said.contains("bad frame"), "{said}");
+        assert!(failed(r#"{"type":"Error"}"#).unwrap().contains("Deepgram reported an error"));
+        assert!(failed("not json").is_some());
+        assert!(failed(r#"{"type":"Results","is_final":true}"#).is_some(), "no transcript");
+    }
+}

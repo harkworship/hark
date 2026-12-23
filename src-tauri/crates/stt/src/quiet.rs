@@ -287,6 +287,20 @@ mod tests {
     }
 
     #[test]
+    fn whisper_waits_for_every_buffer_it_was_sent_and_a_stray_close_does_not_hide_the_next() {
+        let mut quiet = Quiet::default();
+        let sent = [(0, TranscriptEvent::Transcribing), (0, TranscriptEvent::Transcribing)];
+        feed(&mut quiet, &sent);
+        feed(&mut quiet, &[(1, TranscriptEvent::UtteranceEnd), (2, TranscriptEvent::Transcribed)]);
+        assert!(!quiet.is_quiet(at(9)), "the second buffer is still being read");
+        // A link that dropped starts its count again, so an old buffer can close after it.
+        feed(&mut quiet, &[(10, TranscriptEvent::Transcribed), (11, TranscriptEvent::Transcribed)]);
+        assert!(quiet.is_quiet(at(13)));
+        feed(&mut quiet, &[(13, TranscriptEvent::Transcribing)]);
+        assert!(!quiet.is_quiet(at(20)));
+    }
+
+    #[test]
     fn whisper_speech_that_starts_while_the_last_buffer_is_in_inference_is_not_quiet() {
         let mut quiet = Quiet::default();
         feed(
