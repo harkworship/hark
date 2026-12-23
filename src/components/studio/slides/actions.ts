@@ -263,8 +263,11 @@ export const act = {
     if (sel.length === 0) return
     studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
   },
+  /** Locked items stay, so only the rest are copied. */
   cut() {
-    act.copy()
+    const sel = selectedElements().filter((e) => !e.locked)
+    if (sel.length === 0) return
+    studioUi.set({ clipboard: structuredClone(sel), pasteCount: 0 })
     act.remove()
   },
   paste() {

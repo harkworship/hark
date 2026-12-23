@@ -55,7 +55,7 @@ import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "../save-on-close"
 import { liveText } from "./actions"
 import { ELEMENTS } from "./templates"
-import { toggleLockEls } from "./ops"
+import { toggleHiddenEls, toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -425,6 +425,115 @@ describe("SlidesStudio", () => {
       expect(shape().rotation).toBe(0)
       key(c, "z", { ctrlKey: true, shiftKey: true })
       expect(shape().rotation).toBe(15)
+    })
+
+    describe("with several items picked, one of them locked and one hidden", () => {
+      /** The text and square of the deck, with a locked square and a hidden circle over them. */
+      function openMixed() {
+        const last = () => els().at(-1)!.id
+        const [text, rect] = els().map((e) => e.id)
+        let locked = ""
+        let hidden = ""
+        act(() => {
+          addShape("square")
+          locked = last()
+          ps().commitElements((list) => toggleLockEls(list, [locked]))
+          addShape("circle")
+          hidden = last()
+          ps().commitElements((list) => toggleHiddenEls(list, [hidden]))
+          usePresentationStore.setState({
+            selectedIds: [text!, rect!, locked],
+            past: [],
+            future: [],
+          })
+        })
+        return { c: focusCanvas(), text: text!, rect: rect!, locked, hidden }
+      }
+      const at = (id: string) => {
+        const e = els().find((x) => x.id === id)!
+        return [e.x, e.y]
+      }
+      const ids = () => els().map((e) => e.id)
+
+      it("Delete leaves the locked one, focus stays on the canvas, and undo brings the rest back", async () => {
+        const { c, text, rect, locked, hidden } = openMixed()
+        key(c, "Delete")
+        await frames()
+        expect(ids()).toEqual([locked, hidden])
+        expect(ps().selectedIds).toEqual([])
+        expect(document.activeElement).toBe(c)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual([text, rect, locked, hidden])
+        expect(ps().past).toHaveLength(0)
+      })
+
+      it("an arrow moves all but the locked one", () => {
+        const { c, text, rect, locked } = openMixed()
+        const was = [at(text), at(rect), at(locked)]
+        key(c, "ArrowRight", { shiftKey: true })
+        expect([at(text), at(rect), at(locked)]).toEqual([
+          [was[0]![0]! + 10, was[0]![1]],
+          [was[1]![0]! + 10, was[1]![1]],
+          was[2],
+        ])
+      })
+
+      it("Select all takes the locked one and passes the hidden one", () => {
+        const { c, text, rect, locked } = openMixed()
+        key(c, "a", { ctrlKey: true })
+        expect(ps().selectedIds).toEqual([text, rect, locked])
+      })
+
+      it("Duplicate picks the copies, which can be moved, in one undo step", () => {
+        const { c, text, locked } = openMixed()
+        const before = ids()
+        key(c, "d", { ctrlKey: true })
+        const copies = els().slice(before.length)
+        expect(copies).toHaveLength(3)
+        expect(ps().selectedIds).toEqual(copies.map((e) => e.id))
+        expect(copies.some((e) => e.locked)).toBe(false)
+        expect([copies[0]!.x, copies[0]!.y]).toEqual(at(text).map((n) => n! + 24))
+        expect(els().find((e) => e.id === locked)?.locked).toBe(true)
+        key(c, "z", { ctrlKey: true })
+        expect(ids()).toEqual(before)
+      })
+
+      it("copies keep the order the items are stacked in, not the order they were added", () => {
+        const { c, text, rect } = openMixed()
+        // The text was added first. Bring it over the square, then copy the two.
+        act(() => ps().setSelection([text]))
+        key(c, "]", { ctrlKey: true })
+        const z = (id: string) => els().find((e) => e.id === id)!.zIndex
+        expect(z(text)).toBeGreaterThan(z(rect))
+        act(() => ps().setSelection([text, rect]))
+        key(c, "d", { ctrlKey: true })
+        const copy = (type: string) =>
+          els().find((e) => e.type === type && ps().selectedIds.includes(e.id))!
+        expect(copy("text").zIndex).toBeGreaterThan(copy("shape").zIndex)
+      })
+
+      it("each Paste lands a step further on, on whichever slide is open", () => {
+        const { c, text } = openMixed()
+        const [x] = at(text)
+        const count = els().length
+        key(c, "c", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        key(c, "v", { ctrlKey: true })
+        const texts = els().filter((e) => e.type === "text")
+        expect(texts.map((e) => e.x)).toEqual([x, x! + 24, x! + 48])
+        expect(els()).toHaveLength(count + 6)
+        act(() => ps().setActiveSlide(order()[1]!))
+        key(canvas(), "v", { ctrlKey: true })
+        expect(els()).toHaveLength(3)
+      })
+
+      it("Cut takes away and pastes back the same items, so the locked one isn't doubled", () => {
+        const { c, locked, hidden } = openMixed()
+        key(c, "x", { ctrlKey: true })
+        expect(ids()).toEqual([locked, hidden])
+        key(c, "v", { ctrlKey: true })
+        expect(els().slice(2)).toHaveLength(2)
+      })
     })
 
     it("stops once on each group and leaves after the last one", () => {
