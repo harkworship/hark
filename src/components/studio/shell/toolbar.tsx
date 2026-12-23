@@ -70,7 +70,8 @@ function rovingKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   const d = e.key === "ArrowRight" ? 1 : -1
   for (let n = 1; n < items.length; n++) {
     const next = items[(((i + d * n) % items.length) + items.length) % items.length]!
-    next.focus()
+    // WebKit draws no ring for a move from code after a click, unless asked to.
+    next.focus({ focusVisible: true })
     if (document.activeElement === next) return
   }
 }
