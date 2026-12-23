@@ -127,6 +127,8 @@ beforeEach(() => {
     liveSlideIndex: 0,
   })
   useBroadcastStore.setState({ preview: null, program: null })
+  // A cued deck reads its slides from the library when it is there.
+  usePresentationStore.setState(usePresentationStore.getInitialState(), true)
 })
 
 describe("schedule live flow", () => {
