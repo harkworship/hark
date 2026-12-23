@@ -41,6 +41,7 @@ export function resumeAfterReload(): () => void {
     stoppedAt: kept.stoppedAt,
     offFrom: null,
     heardOff: false,
+    ran: true,
     points: null,
     final: false,
     grace: false,

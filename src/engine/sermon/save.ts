@@ -224,7 +224,7 @@ export function offer(e: Ended) {
   })
 }
 
-/** "Sermon ended at N minutes", whose × closes the resume window. None once it closed. */
+/** "Sermon ended at N minutes", whose × closes the resume window. None once it closed, or when no sermon ran. */
 export function showEnded(e: Ended) {
   const minutes = resumeWindowNow()?.minutes
   if (minutes === undefined || sermonState.ended.get(e.generation) !== e) return

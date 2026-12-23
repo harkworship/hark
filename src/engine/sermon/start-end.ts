@@ -36,6 +36,8 @@ export function endSermon(bySermon: boolean) {
   const transcript = sermonSegments()
     .map((t) => t.text)
     .join("\n")
+  const heardOff = !bySermon && !s.enabled && !sermonState.refusedOff
+  const written = s.paragraphs.length > 0 || sermonState.inFlight === s.generation
   const e: Ended = {
     generation: s.generation,
     transcript,
@@ -44,7 +46,8 @@ export function endSermon(bySermon: boolean) {
     at: new Date(),
     stoppedAt: Date.now(),
     offFrom: bySermon ? useTranscriptStore.getState().segments.length : null,
-    heardOff: !bySermon && !s.enabled && !sermonState.refusedOff,
+    heardOff,
+    ran: !heardOff || sermonState.carriedOn || written,
     points: null,
     final: false,
     grace: bySermon && sermonState.stoppingBySermon,
@@ -60,8 +63,10 @@ export function endSermon(bySermon: boolean) {
   notify.clear(SIGN_IN_ID)
   notify.clear(LONG_ID)
   notify.clear(LOW_ID)
-  const minutes = minutesOf(sermonTimer.elapsed())
-  setResume({ minutes }, e.stoppedAt + RESUME_WITHIN_MS)
+  if (e.ran) {
+    const minutes = minutesOf(sermonTimer.elapsed())
+    setResume({ minutes }, e.stoppedAt + RESUME_WITHIN_MS)
+  }
   // With summaries off there is no summary card, so the timer's End says it.
   if (!summariesOn()) showEnded(e)
   // Rewrites after the stop take in only these words, so the piece counts them.
@@ -140,6 +145,7 @@ export function beginSermon() {
   const s = useSermonSummaryStore.getState()
   const e = sermonState.ended.get(s.generation)
   setResume(null)
+  sermonState.carriedOn = false
   if (e) cancelRetry(e)
   if (e && !e.closed && Date.now() - e.stoppedAt < RESUME_WITHIN_MS) {
     // What was said while Sermon was off, such as the announcements, stays out.
@@ -153,6 +159,8 @@ export function beginSermon() {
     notify.clear(endedId(e.generation))
     notify.clear(savedId(e.generation))
     notify.clear(notSavedId(e.generation))
+    sermonState.carriedOn = e.ran
+    if (!e.ran) return
     notify.info("Sermon picked up again", {
       detail: summariesOn()
         ? "The summary picks up where it stopped."

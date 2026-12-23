@@ -12,6 +12,7 @@ export function resetSermonState(): void {
   sermonState.askedToSignIn = null
   sermonState.owned = null
   sermonState.refusedOff = false
+  sermonState.carriedOn = false
   setDidntStart(false)
   sermonState.graceTimer = undefined
   sermonState.stoppingBySermon = false

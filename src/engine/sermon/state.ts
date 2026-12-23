@@ -53,6 +53,11 @@ export interface Ended {
    */
   heardOff: boolean
   /**
+   * A sermon ran. False when the mic was only on by hand and nothing was
+   * written, so there is no sermon to say has ended or to resume.
+   */
+  ran: boolean
+  /**
    * Its points, once a new sermon has cleared them from the store, with the
    * words their last rewrite heard.
    */
@@ -116,6 +121,8 @@ export const sermonState = {
    * as going off after that sermon's stop.
    */
   refusedOff: false,
+  /** Listening carried on an ended sermon that ran, so it ran, even if Sermon stayed off since. */
+  carriedOn: false,
   /**
    * The sermon loop is running. A busy answer only waits to try the last
    * rewrite again while it is, since the loop's cleanup can't cancel a wait

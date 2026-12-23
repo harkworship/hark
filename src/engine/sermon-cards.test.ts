@@ -14,11 +14,13 @@ import {
   LONG_SERMON_MS,
   OFF_GRACE_MS,
   resetSermonState,
+  resumeWindowNow,
   sermon,
   startSermonLoop,
   useResumeWindow,
   WRITE_GIVE_UP_MS,
 } from "./sermon"
+import { refuse } from "./sermon/resume"
 import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
@@ -327,6 +329,60 @@ describe("saving into the summary folder", () => {
     expect(cloud.writes).toHaveLength(2)
     expect(cloud.writes[1]!.overwrite).toBe(false)
     expect(cloud.writes[1]!.name).toMatch(/^Sermon summary 2026-12-15 \d\d-\d\d\.md$/)
+  })
+})
+
+describe("listening with Sermon never pressed", () => {
+  beforeEach(async () => {
+    stop()
+    listening(false)
+    useSermonSummaryStore.setState({ enabled: false })
+    useSermonSummaryStore.getState().reset()
+    useTranscriptStore.setState({ segments: [] })
+    resetSermonState()
+    sermonTimer.reset()
+    island.reset()
+    stop = startSermonLoop()
+    await listenAgain()
+  })
+
+  it.each([true, false])(
+    "says nothing of a sermon at the stop, and offers no resume (summaries on: %s)",
+    async (summariesEnabled) => {
+      useSettingsStore.setState({ summariesEnabled })
+      await endSermon()
+      expect(notice()).toBeNull()
+      expect(resumeWindowNow()).toBeNull()
+
+      // The first press of Sermon starts one. It picks nothing up.
+      sermon.toggle()
+      cloud.startDone()
+      await vi.advanceTimersByTimeAsync(0)
+      await listenAgain()
+      expect(notice()).toBeNull()
+      await endSermon()
+      expect(notice()?.title).toMatch(/^Sermon ended at/)
+      expect(resumeWindowNow()).not.toBeNull()
+    },
+  )
+
+  it("still offers both for a sermon that listening alone carried on", async () => {
+    useSermonSummaryStore.setState({ enabled: true })
+    await endSermon()
+    // Its next start was refused, which puts Sermon back off.
+    refuse()
+    await listenAgain()
+    expect(notice()?.title).toBe("Sermon picked up again")
+    await endSermon()
+    expect(notice()?.title).toMatch(/^Sermon ended at/)
+    expect(resumeWindowNow()).not.toBeNull()
+  })
+
+  it("still offers both for a summary written by hand", async () => {
+    useSermonSummaryStore.getState().applyResult("Grace.", ["Grace."], 20, Date.now())
+    await endSermon()
+    expect(notice()?.title).toBe("Sermon summary is ready")
+    expect(resumeWindowNow()).not.toBeNull()
   })
 })
 
