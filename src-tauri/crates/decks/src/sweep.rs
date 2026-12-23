@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -16,36 +17,33 @@ pub struct Swept {
     pub kept: usize,
 }
 
-fn json_files_in(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(read) = fs::read_dir(dir) else { return };
-    for e in read.filter_map(Result::ok) {
-        let p = e.path();
-        if p.extension().is_some_and(|x| x == "json") && p.is_file() {
-            out.push(p);
-        }
+/// What is in `dir`. One that isn't there has nothing in it.
+fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read_dir(dir) {
+        Ok(read) => read.map(|e| Ok(e?.path())).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
     }
 }
 
 /// Every JSON file that can name a media file: the `.json` files in `root`
 /// and in each of `extra_dirs` (the store plugin keeps schedules and themes
-/// in another folder on Windows), the index and each deck.
-fn naming_files(root: &Path, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    json_files_in(root, &mut files);
-    for d in extra_dirs {
-        json_files_in(d, &mut files);
-    }
+/// in another folder on Windows), the index and each deck. A folder that can't
+/// be read might hold one that names anything, so that is an error.
+fn naming_files(root: &Path, extra_dirs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     let decks = root.join("decks");
-    json_files_in(&decks, &mut files);
-    if let Ok(read) = fs::read_dir(&decks) {
-        for e in read.filter_map(Result::ok) {
-            let p = e.path().join("deck.json");
-            if p.is_file() {
-                files.push(p);
-            }
+    let mut files = Vec::new();
+    for dir in extra_dirs.iter().map(PathBuf::as_path).chain([root, &decks]) {
+        let json = |p: &PathBuf| p.extension().is_some_and(|x| x == "json") && !p.is_dir();
+        files.extend(entries(dir)?.into_iter().filter(json));
+    }
+    for dir in entries(&decks)?.into_iter().filter(|p| p.is_dir()) {
+        let deck = dir.join("deck.json");
+        if deck.try_exists()? {
+            files.push(deck);
         }
     }
-    files
+    Ok(files)
 }
 
 /// Every deck picture the saved files name, or `shown`: text the app holds in
@@ -55,7 +53,7 @@ fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Opti
     for text in shown {
         named.extend(named_refs(text));
     }
-    for f in naming_files(root, extra_dirs) {
+    for f in naming_files(root, extra_dirs).ok()? {
         // A file that can't be read might name anything, so delete nothing.
         let text = fs::read_to_string(&f).ok()?;
         named.extend(named_refs(&text));
@@ -66,8 +64,8 @@ fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Opti
 /// The media library's own list. It names every file that was removed from it.
 const LIBRARY: &str = "media-library.json";
 
-/// How a file's name can stand in saved text: inside a path, or inside the
-/// address the interface makes of one.
+/// How a file's name can stand in saved text, in small letters: inside a path,
+/// or inside the address the interface makes of one.
 fn spellings(path: &str) -> [String; 2] {
     let name = Path::new(path).file_name().unwrap_or(path.as_ref()).to_string_lossy();
     let in_path = serde_json::Value::from(&*name).to_string();
@@ -81,19 +79,23 @@ fn spellings(path: &str) -> [String; 2] {
             }
         })
         .collect();
-    [in_path.trim_matches('"').to_string(), in_address]
+    [in_path.trim_matches('"').to_string(), in_address].map(|s| s.to_lowercase())
 }
 
 /// Which of `paths`, files removed from the media library, no other saved file
-/// names and `shown` doesn't name either. If any file can't be read, that is
-/// none of them.
+/// names and `shown` doesn't name either. Case makes no difference, as it makes
+/// none to Windows or a Mac. If any file can't be read, that is none of them.
 pub fn unused_media(root: &Path, extra_dirs: &[PathBuf], shown: &[String], paths: Vec<String>) -> Vec<String> {
     let mut unused: Vec<_> = paths.into_iter().map(|p| (spellings(&p), p)).collect();
-    let mut drop_named = |text: &str| unused.retain(|(names, _)| !names.iter().any(|n| text.contains(n)));
+    let mut drop_named = |text: &str| {
+        let text = text.to_lowercase();
+        unused.retain(|(names, _)| !names.iter().any(|n| text.contains(n)));
+    };
     for text in shown {
         drop_named(text);
     }
-    for f in naming_files(root, extra_dirs) {
+    let Ok(files) = naming_files(root, extra_dirs) else { return Vec::new() };
+    for f in files {
         if f.file_name().is_some_and(|n| n == LIBRARY) {
             continue;
         }
@@ -266,6 +268,25 @@ mod tests {
 
         fs::write(root.path().join("bad.json"), [0xff, 0xfe, 0x00]).unwrap();
         assert_eq!(unused(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_name_in_other_letters_is_the_same_file() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a.json"), r#"{"path":"/media/CLOUDS 2.mp4","src":"asset://%2Fmedia%2Frain%c3%a9.jpg"}"#).unwrap();
+        let paths = ["/media/Clouds 2.MP4", "/media/Rainé.jpg", "/media/sun.jpg"].map(String::from);
+        assert_eq!(unused_media(root.path(), &[], &[], paths.to_vec()), ["/media/sun.jpg"]);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_read_stops_both() {
+        let dir = setup();
+        let unused = || unused_media(dir.path(), &[], &[], vec!["/media/sun.jpg".into()]);
+        assert_eq!(unused().len(), 1);
+        fs::remove_dir_all(dir.path().join("decks")).unwrap();
+        fs::write(dir.path().join("decks"), "not a folder").unwrap();
+        assert_eq!(unused(), Vec::<String>::new());
+        assert_eq!(sweep_at(dir.path(), &[], &[], DAY, later()).removed, 0);
     }
 
     #[test]

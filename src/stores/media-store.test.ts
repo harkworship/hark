@@ -18,163 +18,130 @@ vi.mock("@/lib/saved-store", async (original) => ({
     }),
 }))
 
-import { useBroadcastStore } from "./broadcast-store"
 import { deleteLeftovers, hydrateMedia, useMediaStore } from "./media-store"
-import { blankPresentation, usePresentationStore } from "./presentation-store"
-import { useScheduleStore } from "./schedule-store"
 import type { MediaItem } from "@/types"
 
-const PATH = "/data/media/clouds.mp4"
-const SRC = `asset://localhost/${encodeURIComponent(PATH)}`
-
-const clouds = {
-  id: "m1",
+const video = (name: string): MediaItem => ({
+  id: name,
   kind: "video",
-  name: "clouds",
-  path: PATH,
-  src: SRC,
+  name,
+  path: `/data/media/${name}`,
+  src: `asset://localhost/${name}`,
   fit: "cover",
   loop: true,
   mute: true,
-} as MediaItem
+})
 
-const countdown = { endsAtEpochMs: 1, message: "Starting soon", onZero: "hold" } as const
-
-const backdrop = { path: PATH, fit: "cover", loop: true, mute: true } as const
-
-const start = {
-  broadcast: useBroadcastStore.getState(),
-  decks: usePresentationStore.getState(),
-  schedule: useScheduleStore.getState(),
-}
+const clouds = video("clouds.mp4")
+const rain = video("rain.mp4")
 
 /** What the backend finds named in the saved files. */
 let saved: string[] = []
-/** The file is open somewhere and can't be deleted. */
-let busy = false
+/** Files that are open somewhere and can't be deleted. */
+let busy: string[] = []
 
-function backend(command: string, args: { paths: string[] }) {
+function backend(command: string, args: { paths: string[]; path: string }) {
   if (command === "unused_media")
     return Promise.resolve(args.paths.filter((path) => !saved.includes(path)))
-  return busy ? Promise.reject(new Error("in use")) : Promise.resolve()
+  return busy.includes(args.path) ? Promise.reject(new Error("in use")) : Promise.resolve()
 }
 
 beforeEach(() => {
   saved = []
-  busy = false
-  useBroadcastStore.setState(start.broadcast, true)
-  usePresentationStore.setState(start.decks, true)
-  useScheduleStore.setState(start.schedule, true)
-  useMediaStore.setState({ items: [clouds], leftovers: [] })
+  busy = []
+  useMediaStore.setState({ items: [clouds, rain], leftovers: [] })
   invoke.mockReset().mockImplementation(backend)
 })
 
-const deleted = () => invoke.mock.calls.filter(([name]) => name === "delete_media").length
-
-/** Remove the video from the library, and say whether its file was deleted too. */
-async function fileGoesToo(): Promise<boolean> {
-  useMediaStore.getState().removeItem("m1")
-  expect(useMediaStore.getState().items).toEqual([])
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalled())
-  await deleteLeftovers()
-  const gone = deleted() > 0
-  expect(useMediaStore.getState().leftovers).toEqual(gone ? [] : [PATH])
-  return gone
-}
+const deleted = () =>
+  invoke.mock.calls.filter(([name]) => name === "delete_media").map(([, args]) => args.path)
+const leftovers = () => useMediaStore.getState().leftovers
+const remove = (...items: MediaItem[]) =>
+  items.forEach((item) => useMediaStore.getState().removeItem(item.id))
 
 describe("removing something from the media library", () => {
-  it("deletes its file when nothing uses it", async () => {
-    expect(await fileGoesToo()).toBe(true)
-    expect(invoke).toHaveBeenCalledWith("delete_media", { path: PATH })
+  it("leaves the file alone, as an open editor or a running import may use it", () => {
+    remove(clouds)
+    expect(useMediaStore.getState().items).toEqual([rain])
+    expect(leftovers()).toEqual([clouds.path])
+    expect(invoke).not.toHaveBeenCalled()
   })
 
-  it("keeps a file only a saved file names, such as a deck that can't be opened", async () => {
-    saved = [PATH]
-    expect(await fileGoesToo()).toBe(false)
-  })
+  it("deletes the file at the next start when nothing saved names it", async () => {
+    remove(clouds, rain)
+    saved = [rain.path]
+    await deleteLeftovers()
+    expect(deleted()).toEqual([clouds.path])
+    expect(leftovers()).toEqual([rain.path])
 
-  it("deletes a file it kept once nothing uses it any more", async () => {
-    saved = [PATH]
-    expect(await fileGoesToo()).toBe(false)
     saved = []
     await deleteLeftovers()
-    expect(invoke).toHaveBeenLastCalledWith("delete_media", { path: PATH })
-    expect(useMediaStore.getState().leftovers).toEqual([])
+    expect(deleted()).toEqual([clouds.path, rain.path])
+    expect(leftovers()).toEqual([])
   })
 
-  it("tries again later when the file couldn't be deleted", async () => {
+  it("goes on to the next file when one can't be deleted, and tries that one again", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    busy = true
-    useMediaStore.getState().removeItem("m1")
+    remove(clouds, rain)
+    busy = [clouds.path]
     await deleteLeftovers()
-    expect(useMediaStore.getState().leftovers).toEqual([PATH])
-    busy = false
+    expect(leftovers()).toEqual([clouds.path])
+    busy = []
     await deleteLeftovers()
-    expect(useMediaStore.getState().leftovers).toEqual([])
+    expect(leftovers()).toEqual([])
   })
 
-  it("leaves a file that was imported again since", async () => {
-    saved = [PATH]
-    expect(await fileGoesToo()).toBe(false)
-    saved = []
-    useMediaStore.getState().addItems([clouds])
+  it("deletes nothing when the saved files can't be checked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    remove(clouds)
+    invoke.mockRejectedValue(new Error("no answer"))
     await deleteLeftovers()
-    expect(deleted()).toBe(0)
-    expect(useMediaStore.getState().leftovers).toEqual([])
+    expect(deleted()).toEqual([])
+    expect(leftovers()).toEqual([clouds.path])
   })
 
-  it("keeps the file a theme plays behind the words", async () => {
-    const [theme] = useBroadcastStore.getState().themes
-    const moving = {
-      ...theme,
-      id: "moving",
-      background: { ...theme.background, type: "video" as const, video: backdrop },
-    }
-    useBroadcastStore.setState((s) => ({ themes: [...s.themes, moving] }))
-    expect(await fileGoesToo()).toBe(false)
+  it("keeps a file that was imported again", async () => {
+    remove(clouds)
+    useMediaStore.getState().addItems([{ ...clouds, id: "again" }])
+    expect(leftovers()).toEqual([])
+    await deleteLeftovers()
+    expect(invoke).not.toHaveBeenCalled()
   })
 
-  it("keeps the file of a schedule row", async () => {
-    useScheduleStore.getState().addMedia(clouds)
-    expect(await fileGoesToo()).toBe(false)
-  })
-
-  it("keeps the file behind a countdown on screen", async () => {
-    useBroadcastStore.setState({
-      programCountdown: { ...countdown, backgroundVideoPath: PATH },
+  it("keeps a file that is imported again while the saved files are checked", async () => {
+    remove(clouds)
+    invoke.mockImplementation((command: string, args: { paths: string[]; path: string }) => {
+      useMediaStore.getState().addItems([{ ...clouds, id: "again" }])
+      return backend(command, args)
     })
-    expect(await fileGoesToo()).toBe(false)
+    await deleteLeftovers()
+    expect(deleted()).toEqual([])
   })
 
-  it("keeps the file Blank is holding", async () => {
-    useBroadcastStore.setState({ preBlackMedia: clouds })
-    expect(await fileGoesToo()).toBe(false)
+  it("keeps a file the library has under a name that Windows or a Mac takes for the same", async () => {
+    const [composed, apart] = ["Caf\u00e9.mp4", "cafe\u0301.MP4"].map(video)
+    useMediaStore.setState({ items: [composed, apart] })
+    remove(composed)
+    await deleteLeftovers()
+    expect(deleted()).toEqual([])
+
+    remove(apart)
+    await deleteLeftovers()
+    expect(deleted()).toEqual([composed.path, apart.path])
   })
 
-  it("keeps a video a deck plays, named by its path", async () => {
-    const deck = blankPresentation()
-    deck.slides[0].background = {
-      type: "video",
-      color: "#000000",
-      video: { ...backdrop, src: SRC },
-    }
-    usePresentationStore.setState({ items: [deck] })
-    expect(await fileGoesToo()).toBe(false)
-  })
-
-  it("keeps a photo a deck shows, named by its address", async () => {
-    const deck = blankPresentation()
-    deck.slides[0].background = {
-      type: "image",
-      color: "#000000",
-      image: { src: SRC, fit: "cover" },
-    }
-    usePresentationStore.setState({ items: [deck] })
-    expect(await fileGoesToo()).toBe(false)
+  it("keeps a file a saved file names with its accents written the other way", async () => {
+    const composed = video("Caf\u00e9.mp4")
+    useMediaStore.setState({ items: [composed] })
+    saved = [video("Cafe\u0301.mp4").path]
+    remove(composed)
+    await deleteLeftovers()
+    expect(deleted()).toEqual([])
   })
 })
 
 it("remembers what is still on the disk after a restart", async () => {
+  useMediaStore.setState({ items: [] })
   disk.set("leftovers", ["/data/media/rain.mp4", 7])
   await hydrateMedia()
   expect(useMediaStore.getState().leftovers).toEqual(["/data/media/rain.mp4"])

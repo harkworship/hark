@@ -2,14 +2,13 @@ import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
-import { mediaInUse } from "@/lib/media-in-use"
 import { firstBad, isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
   /** The imported media library (persisted). */
   items: MediaItem[]
-  /** Files whose item was removed and that are still on the disk (persisted). */
+  /** Files whose item was removed, for the next start to delete (persisted). */
   leftovers: string[]
   addItems: (items: MediaItem[]) => void
   removeItem: (id: string) => void
@@ -27,17 +26,21 @@ export const useMediaStore = create<MediaState>((set) => ({
       // Dedupe by stored path so re-importing the same file is a no-op.
       const seen = new Set(state.items.map((i) => i.path))
       const fresh = incoming.filter((i) => !seen.has(i.path))
-      return { items: [...fresh, ...state.items] }
+      const back = new Set(incoming.map((i) => i.path))
+      return {
+        items: [...fresh, ...state.items],
+        leftovers: state.leftovers.filter((path) => !back.has(path)),
+      }
     }),
-  removeItem: (id) => {
-    const item = useMediaStore.getState().items.find((i) => i.id === id)
-    if (!item) return
-    set((state) => ({
-      items: state.items.filter((i) => i.id !== id),
-      leftovers: [...state.leftovers, item.path],
-    }))
-    void deleteLeftovers()
-  },
+  removeItem: (id) =>
+    set((state) => {
+      const item = state.items.find((i) => i.id === id)
+      if (!item) return state
+      return {
+        items: state.items.filter((i) => i.id !== id),
+        leftovers: [...state.leftovers, item.path],
+      }
+    }),
   updateItem: (id, patch) =>
     set((state) => ({
       items: state.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
@@ -51,25 +54,36 @@ export const useMediaStore = create<MediaState>((set) => ({
   },
 }))
 
+/** Whether the library has this file. Windows and Macs ignore case, and Macs how accents are written. */
+function inLibrary(path: string): boolean {
+  const same = (p: string) => p.normalize("NFC").toLowerCase()
+  return useMediaStore.getState().items.some((i) => same(i.path) === same(path))
+}
+
 /**
- * Delete the files of removed items once nothing uses them. A theme, deck or
- * schedule row plays the same file, so one that is named in a saved file or by
- * anything open in Hark waits for the next removal or the next start.
+ * Delete the files of removed items that nothing saved names. A theme, deck or
+ * schedule row may play the same file. Only at startup: later on, an open
+ * editor, its undo or a running import can use one before anything saved says so.
  */
 export async function deleteLeftovers(): Promise<void> {
-  const { leftovers } = useMediaStore.getState()
-  if (leftovers.length === 0) return
+  const paths = useMediaStore.getState().leftovers.filter((path) => !inLibrary(path))
+  if (paths.length === 0) return
+  const spellings = (path: string) => [path, path.normalize("NFC"), path.normalize("NFD")]
+  const failed = (e: unknown) => console.error("[media] a removed file is still on the disk", e)
+  let unused: Set<string>
   try {
-    for (const path of await invoke<string[]>("unused_media", { paths: leftovers })) {
-      const importedAgain = useMediaStore.getState().items.some((i) => i.path === path)
-      if (!importedAgain) {
-        if (mediaInUse({ path, src: convertFileSrc(path) })) continue
-        await invoke("delete_media", { path })
-      }
-      useMediaStore.setState((s) => ({ leftovers: s.leftovers.filter((p) => p !== path) }))
-    }
+    unused = new Set(await invoke<string[]>("unused_media", { paths: paths.flatMap(spellings) }))
   } catch (e) {
-    console.error("[media] a removed file is still on the disk", e)
+    return failed(e)
+  }
+  for (const path of paths) {
+    if (inLibrary(path) || !spellings(path).every((p) => unused.has(p))) continue
+    try {
+      await invoke("delete_media", { path })
+      useMediaStore.setState((s) => ({ leftovers: s.leftovers.filter((p) => p !== path) }))
+    } catch (e) {
+      failed(e)
+    }
   }
 }
 
