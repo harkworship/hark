@@ -315,6 +315,14 @@ function followPicks(from: string | null, to: string | null) {
 }
 
 /**
+ * The editor closed, so what was picked in it no longer lands by itself. The
+ * same theme can be open again by then, and on air.
+ */
+export function dropPicks(): void {
+  for (const pick of picks) pick.theme = "closed"
+}
+
+/**
  * Pick a file for the theme that is open. A long video takes a while to copy,
  * and by then another theme can be open, even the one on air. The file must
  * not land on that one, so it is held back and `late` says where it went.
@@ -344,14 +352,33 @@ function sameBackdrop(a: Background | undefined, b: Background | undefined): boo
   )
 }
 
+/** The uploads still going on, oldest first, each with the files older ones put up meanwhile. */
+const uploading: { landed: string[] }[] = []
+
+/** Take an upload that ended out of the list, and return the ones asked for after it. */
+function endUpload(going: (typeof uploading)[number]) {
+  const at = uploading.indexOf(going)
+  uploading.splice(at, 1)
+  return uploading.slice(at)
+}
+
+/** The photo or video a background shows. */
+function fileOf(b: Background | undefined): string | undefined {
+  return b?.type === "video" ? b.video?.path : b?.type === "image" ? b.image?.url : undefined
+}
+
 /**
  * Pick a file for the background, and keep it in this session's uploads,
  * whichever theme is open by then. A background chosen while it copied is
- * newer, and can be on air, so it stays.
+ * newer, and can be on air, so it stays. A file asked for before this one and
+ * ready first is older, so it gives way.
  */
 async function pickUpload(kind: "image" | "video"): Promise<string | null> {
   const title = `Your ${kind === "video" ? "video" : "photo"} is ready`
   const before = draft()?.background
+  const going = { landed: [] as string[] }
+  uploading.push(going)
+  let newer: typeof uploading = []
   const src = await forOpenTheme(
     async () => {
       const src = await (kind === "video" ? pickThemeBackgroundVideo : pickThemeBackgroundImage)()
@@ -364,10 +391,15 @@ async function pickUpload(kind: "image" | "video"): Promise<string | null> {
     {
       title,
       detail:
-        "The theme you picked it for isn't open now. Find it in Background, under Your photos and videos.",
+        "You left the theme before it was. Find it in Background, under Your photos and videos.",
     },
-  )
-  if (!src || sameBackdrop(before, draft()?.background)) return src
+  ).finally(() => (newer = endUpload(going)))
+  if (!src) return null
+  const now = draft()?.background
+  if (sameBackdrop(before, now) || going.landed.includes(fileOf(now) ?? "")) {
+    for (const upload of newer) upload.landed.push(src)
+    return src
+  }
   notify.info(title, {
     id: "background-pick",
     detail:
@@ -386,7 +418,7 @@ export const pickVideo = () => pickUpload("video")
 export function pickLogo(): Promise<string | null> {
   return forOpenTheme(pickThemeBackgroundImage, {
     title: "The logo wasn't added",
-    detail: "The theme you picked it for isn't open now. Open it and add the logo again.",
+    detail: "You left the theme before it was ready. Open the theme and add the logo again.",
   })
 }
 
