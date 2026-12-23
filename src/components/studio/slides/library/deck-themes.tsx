@@ -33,7 +33,11 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={slide} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
+        <ScaledSlideView
+          slide={slide}
+          videos="still"
+          className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)}
+        />
       </span>
       <span className="mt-1 block truncate text-compact text-text-2">{theme.name}</span>
     </button>

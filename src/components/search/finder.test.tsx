@@ -1378,6 +1378,36 @@ describe("sending a song stanza with a song theme", () => {
       expect(document.body.textContent).not.toContain("Hark couldn't read")
     })
 
+    it("says it could not read a song, not that it has no verses, and Try again opens it", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      let down = true
+      invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+        if (cmd === "find_songs" && args.query === "238")
+          return [{ ...GRACE_HIT, id: 238, number: 238, title: "Hymn 238" }]
+        if (cmd === "get_song" && args.id === 238) {
+          if (down) throw new Error("database is locked")
+          return { ...GRACE, id: 238, number: 238, title: "Hymn 238" }
+        }
+        return answer(cmd, args)
+      })
+      const again = () =>
+        [...document.querySelectorAll("button")].find((b) => b.textContent === "Try again")!
+      await open("238")
+      await press("Tab")
+      expect(document.body.textContent).toContain("Hark couldn't read Hymn 238. Try again.")
+      expect(document.body.textContent).not.toContain("no verses")
+
+      await act(async () => again().click())
+      await settle()
+      expect(document.body.textContent).toContain("Hark couldn't read Hymn 238. Try again.")
+
+      down = false
+      await act(async () => again().click())
+      await settle()
+      expect(document.body.textContent).toContain("1 of 4 ticked")
+      expect(document.body.textContent).not.toContain("couldn't read")
+    })
+
     it("leaves an Enter that commits an IME composition alone", async () => {
       await open()
       await press("Enter", { isComposing: true })

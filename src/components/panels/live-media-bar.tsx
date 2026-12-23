@@ -28,12 +28,15 @@ export function LiveMediaBar({
   media,
   onPatch,
   stage = "program",
+  roomOff = false,
   allControls = true,
   className,
 }: {
   media: MediaItem
   onPatch: (patch: Partial<MediaItem>) => void
   stage?: "program" | "preview"
+  /** No screen is on to show it, so the bar of what is on screen isn't red. */
+  roomOff?: boolean
   /**
    * Offer zoom, mute and every other setting here. Off while they all show
    * under the bar, so nothing is there twice.
@@ -57,17 +60,17 @@ export function LiveMediaBar({
       <div className="flex h-8 min-w-0 items-center gap-2">
         <span
           aria-hidden
-          data-slot={live ? "live-dot" : "preview-dot"}
+          data-slot={!live ? "preview-dot" : roomOff ? undefined : "live-dot"}
           className={cn(
             "size-2 shrink-0 rounded-full @min-[640px]/bar:hidden",
-            live ? "bg-live" : "bg-chalk",
+            !live ? "bg-chalk" : roomOff ? "bg-warning" : "bg-live",
           )}
         />
         <span
           className={cn(
             WIDE,
             "shrink-0 text-sm leading-[1.4] font-semibold tracking-[-0.005em]",
-            live ? "text-live" : "text-text",
+            live && !roomOff ? "text-live" : "text-text",
           )}
         >
           {live ? "On screen" : "In preview"}

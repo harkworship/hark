@@ -63,6 +63,15 @@ function slowImport() {
   }
 }
 
+/** Name the dropped files the library can't use, and say which kinds it can. */
+function refuse(files: File[]) {
+  const one = files.length === 1
+  notify.error(`Hark can't use ${one ? files[0]!.name : `${files.length} files`}`, {
+    id: "media-kind",
+    detail: `${one ? "" : `${files.map((f) => f.name).join(", ")}. `}Media takes PNG, JPG, GIF, WebP, BMP and AVIF pictures, and MP4, WebM, MOV, MKV and M4V videos.`,
+  })
+}
+
 /**
  * Copy files into the library one at a time, so one that can't be copied
  * doesn't lose the others, and name the ones that didn't make it.
@@ -125,6 +134,8 @@ export function useMedia() {
   /** Import files dropped from the OS. They have no path, so send the bytes. */
   const importDroppedFiles = useCallback(async (files: File[]) => {
     const media = files.filter((f) => isMediaPath(f.name))
+    const other = files.filter((f) => !isMediaPath(f.name))
+    if (other.length > 0) refuse(other)
     if (media.length === 0) return
 
     const oversized = media.filter((f) => f.size > DROP_MAX_BYTES)

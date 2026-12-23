@@ -26,8 +26,12 @@ vi.mock("@/hooks/use-presentations", async (orig) => {
 import { invoke } from "@tauri-apps/api/core"
 import { draft, useDraft } from "@/engine/ai-deck/draft"
 import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { clickInto, press, tabTo } from "@/test/keys"
 import { menuItem, openMenu, settle } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
 
@@ -108,6 +112,108 @@ describe("PresentationsTab deck card", () => {
 
     await act(async () => edit.click())
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+  })
+})
+
+describe("Add to schedule", () => {
+  afterEach(() => useScheduleStore.setState({ items: [] }))
+
+  it("says it was added, and says so when it was there already", async () => {
+    island.reset()
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({ title: "Added to the schedule", detail: "Sunday" })
+
+    // The bar under the list adds the picked deck.
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    await click(card)
+    island.reset()
+    const add = [...host.querySelectorAll('[role="toolbar"] button')].find(
+      (b) => b.textContent === "Add to schedule",
+    )!
+    await click(add)
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
+  })
+})
+
+describe("removing a deck", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const answer = (label: string) =>
+    act(async () =>
+      [...question()!.querySelectorAll("button")].find((b) => b.textContent === label)!.click(),
+    )
+  const ask = async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Remove from library").click())
+  }
+  const decks = () => usePresentationStore.getState().items.map((d) => d.title)
+
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it("asks first, by name, and keeps the deck on a no", async () => {
+    await ask()
+    expect(decks()).toEqual(["Sunday"])
+    expect(question()!.textContent).toContain("Sunday")
+    expect(document.activeElement!.textContent).toBe("Keep it")
+    await answer("Keep it")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual(["Sunday"])
+  })
+
+  it("removes it on a yes", async () => {
+    await ask()
+    expect(question()!.textContent).not.toMatch(/on screen|schedule/)
+    await answer("Remove")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual([])
+  })
+
+  it("gives the keys back to the card on a no, and to the one beside it on a yes", async () => {
+    const stopKeys = startKeymap()
+    const [sunday] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: [sunday!, { ...sunday!, id: "p2", title: "Easter" }] })
+    await act(async () => root.render(<PresentationsTab />))
+    const cards = () => [...host.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    const [first, second] = cards()
+    const remove = first!.querySelector<HTMLElement>('[aria-label="Remove from library"]')!
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Keep it")
+    await settle()
+    expect(document.activeElement).toBe(first)
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Remove")
+    await settle()
+    expect(cards()).toEqual([second])
+    expect(document.activeElement).toBe(second)
+    // The next Space picks the card. It is not Take.
+    await act(async () => void press(second!, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    stopKeys()
+  })
+
+  it.each([
+    ["hark", "stays up until you show something else", "Its row in the schedule stays"],
+    ["pptx", "so the screen goes empty", "It leaves the schedule too"],
+  ] as const)("says what the room and the schedule lose with a %s deck", async (kind, air, row) => {
+    const deck = usePresentationStore.getState().items[0]!
+    if (kind === "pptx") {
+      const source = { kind, path: "/decks/a.pptx", slidePaths: [], renderedAt: 1 }
+      usePresentationStore.setState({ items: [{ ...deck, source }] })
+    }
+    useScheduleStore.getState().addPresentation(usePresentationStore.getState().items[0]!)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+    await ask()
+    expect(question()!.textContent).toContain(air)
+    expect(question()!.textContent).toContain(row)
   })
 })
 
@@ -294,6 +400,22 @@ describe("PresentationsTab selecting", () => {
     expect(enter.defaultPrevented).toBe(true)
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
+
+  it("does the same for Space on a card Tab reached, and leaves Space to the page after a click", async () => {
+    const stopKeys = startKeymap()
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
+    tabTo(card)
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+
+    await act(async () => clickInto(card))
+    await act(async () => void press(card, " "))
+    expect(useBroadcastStore.getState().programSlide).toBeTruthy()
+    stopKeys()
   })
 })
 

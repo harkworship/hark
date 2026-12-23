@@ -37,7 +37,7 @@ function draw(slide: Slide, props: { playAudio?: boolean } = {}) {
   host = document.createElement("div")
   document.body.append(host)
   root = createRoot(host)
-  act(() => root!.render(<SlideView slide={slide} {...props} />))
+  act(() => root!.render(<SlideView slide={slide} videos="play" {...props} />))
   return host
 }
 

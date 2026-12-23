@@ -3,6 +3,9 @@
  * The rules an operator sees are written at the top of `keymap.ts`.
  */
 
+import type { KeyboardEvent as ReactKeyboardEvent } from "react"
+import { actionFor } from "@/lib/hotkeys-live"
+
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 export const OWNS_KEYS =
   '[role="dialog"],[role="alertdialog"],[role="menu"],[role="menubar"],[role="listbox"],[role="tablist"],[role="slider"],[role="radiogroup"],[role="combobox"],[role="grid"],[role="tree"]'
@@ -59,6 +62,8 @@ let pressed: Element | null = null
  * next Space or Enter is eaten once. See `noteKey`.
  */
 let keyPressed: Element | null = null
+/** The slider a pointer is dragging, unless the keyboard had already put focus on it. */
+let dragged: HTMLElement | null = null
 
 /**
  * Whether focus put back on `el` gives it Space and Enter, because it had the
@@ -172,6 +177,12 @@ function onPointerDown(e: PointerEvent): void {
   kept = null
   pressed = target
   keyPressed = null
+  dragged =
+    target instanceof HTMLInputElement &&
+    target.type === "range" &&
+    target !== document.activeElement
+      ? target
+      : null
   // A click means the operator moved on from a tabbed control that went away,
   // so Space Takes again. A tabbed control still there keeps its keys.
   if (tabbedTo !== null && !tabbedTo.isConnected) tabbedTo = null
@@ -190,6 +201,15 @@ function onPointerDown(e: PointerEvent): void {
   if (document.body.style.pointerEvents === "none") return
   homeLost = false
   keyboardHomes.clear()
+}
+
+/**
+ * A slider let go after a drag gives focus back to the page. It counts as a
+ * field, so it would keep Take, Blank and the arrows from the room.
+ */
+function onPointerEnd(): void {
+  dragged?.blur()
+  dragged = null
 }
 
 function onKeyUp(e: KeyboardEvent): void {
@@ -221,6 +241,50 @@ export function keyGoesTo(el: Element | null): boolean {
   return el !== null && el === kept
 }
 
+/**
+ * Enter and Space on a row that isn't a button, once the operator has reached
+ * it with the keyboard. The press stops at the row, so Take never runs with
+ * it. After a click on the row both keys still Take, as after a click on a
+ * button. A key bound to something else, such as Shift+Enter, is the page's.
+ */
+export function pressesRow(e: ReactKeyboardEvent<HTMLElement>): boolean {
+  if (e.target !== e.currentTarget || !focusHoldsKeys()) return false
+  if ((e.key !== "Enter" && e.key !== " ") || actionFor(e.nativeEvent)) return false
+  e.preventDefault()
+  return !e.repeat
+}
+
+/** Whether the keyboard is on `row`: it has focus in there, or had it when a menu or dialog opened. */
+function keyboardOn(row: HTMLElement): boolean {
+  if (row.contains(document.activeElement)) return focusHoldsKeys()
+  return [...keyboardHomes].some((home) => row.contains(home))
+}
+
+const rowBeside = (row: HTMLElement) => row.nextElementSibling ?? row.previousElementSibling
+
+/**
+ * Call before `row` is removed. If the keyboard is on it, focus moves to the
+ * row after it, or before it, rather than drop to the page where Space is Take.
+ */
+export function stepOff(row: HTMLElement): void {
+  const next = rowBeside(row)
+  if (next instanceof HTMLElement && keyboardOn(row)) keepFocus(next, true)
+}
+
+/**
+ * The same for a row a question is asked about before it goes. Call it before
+ * the question opens, and what it returns once the question has closed. It
+ * puts focus back on the row, or beside it when it has `gone`.
+ */
+export function wayBack(row: HTMLElement): (gone: boolean) => void {
+  const held = keyboardOn(row)
+  const beside = rowBeside(row)
+  return (gone) => {
+    const to = gone ? beside : row
+    if (held && to instanceof HTMLElement) keepFocus(to, true)
+  }
+}
+
 /** The tabbed control went away and its one eaten key is spent, so the next Space Takes. */
 export function forgetTabbed(): void {
   tabbedTo = null
@@ -229,6 +293,8 @@ export function forgetTabbed(): void {
 /** Follow focus and presses in the main window. Returns the stop. */
 export function watchKeyFocus(): () => void {
   window.addEventListener("pointerdown", onPointerDown, true)
+  window.addEventListener("pointerup", onPointerEnd, true)
+  window.addEventListener("pointercancel", onPointerEnd, true)
   window.addEventListener("focusin", onFocusIn, true)
   window.addEventListener("blur", onWindowBlur)
   window.addEventListener("keyup", onKeyUp)
@@ -238,9 +304,12 @@ export function watchKeyFocus(): () => void {
     kept = null
     pressed = null
     keyPressed = null
+    dragged = null
     homeLost = false
     keyboardHomes.clear()
     window.removeEventListener("pointerdown", onPointerDown, true)
+    window.removeEventListener("pointerup", onPointerEnd, true)
+    window.removeEventListener("pointercancel", onPointerEnd, true)
     window.removeEventListener("focusin", onFocusIn, true)
     window.removeEventListener("blur", onWindowBlur)
     window.removeEventListener("keyup", onKeyUp)

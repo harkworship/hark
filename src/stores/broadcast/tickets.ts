@@ -22,3 +22,12 @@ export function screenTicket(): () => boolean {
   const rev = currentProgramRevision()
   return () => screenAsks === mine && currentProgramRevision() === rev
 }
+
+let previewAsks = 0
+
+/** The same for a command that cues into Preview once its lookup is back. */
+export function previewTicket(): () => boolean {
+  const mine = ++previewAsks
+  const rev = currentPreviewRevision()
+  return () => previewAsks === mine && currentPreviewRevision() === rev
+}

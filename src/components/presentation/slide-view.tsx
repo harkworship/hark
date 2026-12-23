@@ -25,7 +25,7 @@ import { clickRevealMap } from "@/lib/element-builds"
 import { slideBackgroundStyle } from "@/lib/slide-style"
 import { fitScreen } from "@/lib/screen-geometry"
 import { frameRadius, imageCropStyle, imageFilter, vignetteBackground } from "@/lib/element-look"
-import { loopProps, playable } from "@/lib/playable"
+import { loopProps, playable, stillProps } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import { fileUrl, mediaUrl } from "@/lib/media-ref"
 import { ShapeView } from "./shape-view"
@@ -46,6 +46,18 @@ function boxStyle(el: SlideElement): CSSProperties {
     zIndex: el.zIndex,
   }
 }
+
+/**
+ * Whether a slide's videos play, with their own sound, or stand still and
+ * silent on their first picture. The room, the monitors and the Studio's stage
+ * play. A thumbnail stands still. Every place that draws a slide has to say.
+ */
+export type SlideVideos = "play" | "still"
+
+const videoProps = (videos: SlideVideos, video: { loop?: boolean; mute?: boolean }) =>
+  videos === "still"
+    ? stillProps
+    : { autoPlay: true, ...loopProps(video.loop), muted: video.mute, playsInline: true }
 
 /** True on the main screen, the one surface that plays a slide's sound. */
 const PlaysAudio = createContext(false)
@@ -89,9 +101,11 @@ function AudioView({ el }: { el: AudioElement }) {
  */
 export const ElementContent = memo(function ElementContent({
   el,
+  videos,
   build,
 }: {
   el: SlideElement
+  videos: SlideVideos
   build?: ParagraphBuild
 }) {
   if (el.type === "text") return <TextBlock body={el} build={build} />
@@ -132,10 +146,7 @@ export const ElementContent = memo(function ElementContent({
     return (
       <video
         src={playable(src)}
-        autoPlay
-        {...loopProps(el.loop)}
-        muted={el.mute}
-        playsInline
+        {...videoProps(videos, el)}
         style={{ width: "100%", height: "100%", objectFit: el.fit === "stretch" ? "fill" : el.fit }}
       />
     )
@@ -165,7 +176,13 @@ export const ElementContent = memo(function ElementContent({
   return null
 })
 
-const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
+const ElementView = memo(function ElementView({
+  el,
+  videos,
+}: {
+  el: SlideElement
+  videos: SlideVideos
+}) {
   return (
     <div
       // Pick from slide finds an item on a template on trial by this.
@@ -175,7 +192,7 @@ const ElementView = memo(function ElementView({ el }: { el: SlideElement }) {
         overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
       }}
     >
-      <ElementContent el={el} />
+      <ElementContent el={el} videos={videos} />
     </div>
   )
 })
@@ -247,11 +264,13 @@ function elementTargets(
  */
 function AnimatedElementView({
   el,
+  videos,
   delaySeconds,
   slideW,
   slideH,
 }: {
   el: SlideElement
+  videos: SlideVideos
   delaySeconds: number
   slideW: number
   slideH: number
@@ -261,7 +280,7 @@ function AnimatedElementView({
     // The box shows immediately; its paragraphs build in sequence.
     return (
       <div style={{ ...boxStyle(el) }}>
-        <ElementContent el={el} build={{ animation: a, delaySeconds }} />
+        <ElementContent el={el} videos={videos} build={{ animation: a, delaySeconds }} />
       </div>
     )
   }
@@ -286,7 +305,7 @@ function AnimatedElementView({
         overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
       }}
     >
-      <ElementContent el={el} />
+      <ElementContent el={el} videos={videos} />
     </motion.div>
   )
 }
@@ -299,12 +318,14 @@ function AnimatedElementView({
  */
 function ClickBuildElementView({
   el,
+  videos,
   revealed,
   instant,
   slideW,
   slideH,
 }: {
   el: SlideElement
+  videos: SlideVideos
   revealed: boolean
   instant: boolean
   slideW: number
@@ -343,23 +364,26 @@ function ClickBuildElementView({
         overflow: el.type === "image" || el.type === "video" ? "hidden" : undefined,
       }}
     >
-      <ElementContent el={el} />
+      <ElementContent el={el} videos={videos} />
     </motion.div>
   )
 }
 
 /** Looping motion background for a slide or master, drawn behind the elements. */
-export function SlideBackgroundVideo({ video }: { video: NonNullable<SlideBackground["video"]> }) {
+export function SlideBackgroundVideo({
+  video,
+  videos,
+}: {
+  video: NonNullable<SlideBackground["video"]>
+  videos: SlideVideos
+}) {
   const src = video.path ? fileUrl(video.path) : (video.src ?? "")
   if (!src) return null
   return (
     <video
       data-background-video=""
       src={playable(src)}
-      autoPlay
-      {...loopProps(video.loop)}
-      muted={video.mute}
-      playsInline
+      {...videoProps(videos, video)}
       style={{
         position: "absolute",
         inset: 0,
@@ -385,6 +409,7 @@ export type SlideLayer = "all" | "background" | "foreground"
 
 export const SlideView = memo(function SlideView({
   slide,
+  videos,
   className,
   layer = "all",
   animateBuilds = false,
@@ -393,6 +418,7 @@ export const SlideView = memo(function SlideView({
   playAudio = false,
 }: {
   slide: Slide
+  videos: SlideVideos
   className?: string
   layer?: SlideLayer
   /** Play element entrance builds. Only the live output and Program monitor set this. */
@@ -447,12 +473,12 @@ export const SlideView = memo(function SlideView({
         }}
       >
         {drawBackground && slide.background.type === "video" && slide.background.video && (
-          <SlideBackgroundVideo video={slide.background.video} />
+          <SlideBackgroundVideo video={slide.background.video} videos={videos} />
         )}
         {drawElements &&
           ordered.map((el) => {
             const a = el.animation
-            if (!a || a.type === "none") return <ElementView key={el.id} el={el} />
+            if (!a || a.type === "none") return <ElementView key={el.id} el={el} videos={videos} />
 
             // Page Down reveals click builds. Reduced motion still hides them
             // and only makes the transition instant.
@@ -463,6 +489,7 @@ export const SlideView = memo(function SlideView({
                   <div key={el.id} style={{ ...boxStyle(el) }}>
                     <ElementContent
                       el={el}
+                      videos={videos}
                       build={{
                         animation: a,
                         delaySeconds: a.delayMs / 1000,
@@ -477,6 +504,7 @@ export const SlideView = memo(function SlideView({
                 <ClickBuildElementView
                   key={el.id}
                   el={el}
+                  videos={videos}
                   revealed={(info?.revealed ?? 0) > 0}
                   instant={!!reduceMotion}
                   slideW={slideW}
@@ -493,13 +521,14 @@ export const SlideView = memo(function SlideView({
                 <AnimatedElementView
                   key={el.id}
                   el={el}
+                  videos={videos}
                   delaySeconds={delay}
                   slideW={slideW}
                   slideH={slideH}
                 />
               )
             }
-            return <ElementView key={el.id} el={el} />
+            return <ElementView key={el.id} el={el} videos={videos} />
           })}
       </div>
     </PlaysAudio.Provider>
@@ -515,6 +544,7 @@ export const SlideView = memo(function SlideView({
  */
 export const ScaledSlideView = memo(function ScaledSlideView({
   slide,
+  videos,
   className,
   layer = "all",
   animateBuilds = false,
@@ -523,6 +553,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
   playAudio,
 }: {
   slide: Slide
+  videos: SlideVideos
   className?: string
   layer?: SlideLayer
   animateBuilds?: boolean
@@ -568,7 +599,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
           }}
         >
           {slide.background.type === "video" && slide.background.video && (
-            <SlideBackgroundVideo video={slide.background.video} />
+            <SlideBackgroundVideo video={slide.background.video} videos={videos} />
           )}
         </div>
       </div>
@@ -583,7 +614,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
         style={slideBackgroundStyle(slide.background)}
       >
         {slide.background.type === "video" && slide.background.video && (
-          <SlideBackgroundVideo video={slide.background.video} />
+          <SlideBackgroundVideo video={slide.background.video} videos={videos} />
         )}
       </div>
     )
@@ -603,7 +634,9 @@ export const ScaledSlideView = memo(function ScaledSlideView({
       {layer === "all" &&
         !barred &&
         slide.background.type === "video" &&
-        slide.background.video && <SlideBackgroundVideo video={slide.background.video} />}
+        slide.background.video && (
+          <SlideBackgroundVideo video={slide.background.video} videos={videos} />
+        )}
       {scale > 0 && (
         <div
           style={{
@@ -618,6 +651,7 @@ export const ScaledSlideView = memo(function ScaledSlideView({
         >
           <SlideView
             slide={slide}
+            videos={videos}
             layer={layer === "all" && barred ? "all" : "foreground"}
             animateBuilds={animateBuilds}
             buildDelaySeconds={buildDelaySeconds}

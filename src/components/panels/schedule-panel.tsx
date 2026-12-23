@@ -4,6 +4,7 @@ import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
+import { RoomOffTag } from "@/components/ui/monitor"
 import { Button } from "@/components/ui/button"
 import { unlessOnControl } from "@/lib/double-click"
 import { dragged, startDrag } from "@/lib/dragged"
@@ -18,17 +19,23 @@ import {
   XIcon,
   PlusIcon,
   Trash2Icon,
+  EyeIcon,
 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
+import { addDeck, addMedia, sayAdded } from "@/search/actions"
 import { search } from "@/search/store"
 import { useScheduleStore, useBroadcastStore, scheduleActions, programShows } from "@/stores"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBibleStore } from "@/stores/bible-store"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { translationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
-import { summaryDeck } from "@/engine/summary-deck"
+import { pressesRow, stepOff } from "@/engine/key-focus"
+import { summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
+import { clearSchedule } from "@/engine/undo-clear"
 import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
 import type { ScheduleItem, Song } from "@/types"
+import { ROW_HELP, RowList } from "./row-list"
 
 function itemLabel(item: ScheduleItem): string {
   if (item.kind === "scripture") return item.reference
@@ -93,21 +100,56 @@ function followSchedule(box: HTMLDivElement | null) {
   }
 }
 
+/**
+ * Put a row in Preview. A sermon summary cues the point after the one on
+ * screen, and any other row its first slide.
+ */
+function cueRow(item: ScheduleItem) {
+  const deck = item.kind === "presentation" ? item.presentationId : null
+  if (deck && useSummaryDeck.getState().decks[deck]) summaryDeck.cueDeck(deck)
+  else scheduleActions.selectItem(item.id)
+}
+
+function removeRow(id: string, row: HTMLElement | null) {
+  if (row) stepOff(row)
+  useScheduleStore.getState().removeItem(id)
+}
+
+/** What the menu key, Shift F10 or a right click offers on a row. */
+function rowMenu(id: string, row: HTMLElement) {
+  const item = useScheduleStore.getState().items.find((i) => i.id === id)
+  if (!item) return null
+  return {
+    title: itemLabel(item),
+    spec: [
+      { label: "Send to Preview", icon: EyeIcon, onSelect: () => cueRow(item) },
+      "separator" as const,
+      { label: "Remove from schedule", icon: XIcon, onSelect: () => removeRow(id, row) },
+    ],
+  }
+}
+
 /** Memoised, since every Show and every row picked would draw the whole service again. */
 const ScheduleRow = memo(function ScheduleRow({
   item,
   index,
   isActive,
   isLive,
+  roomOff,
   isNext,
   isHighlighted,
+  tabStop,
 }: {
   item: ScheduleItem
   index: number
   isActive: boolean
   isLive: boolean
+  /** Live, while no screen is on to show it. */
+  roomOff: boolean
   isNext: boolean
   isHighlighted: boolean
+  /** The one row Tab goes to. */
+  tabStop: boolean
 }) {
   const Icon =
     item.kind === "song"
@@ -139,29 +181,31 @@ const ScheduleRow = memo(function ScheduleRow({
   return (
     <div
       data-schedule-idx={index}
-      data-live={isLive || undefined}
+      data-row={item.id}
+      role="group"
+      aria-label={itemLabel(item)}
+      aria-current={isActive || undefined}
+      aria-description={ROW_HELP}
+      tabIndex={tabStop ? 0 : -1}
+      data-live={(isLive && !roomOff) || undefined}
       draggable
       onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
       onDrop={(e) => {
         const what = dragged(e)
         if (what?.kind === "row") useScheduleStore.getState().moveItem(what.id, index)
       }}
-      onClick={() =>
-        summary && item.kind === "presentation"
-          ? summaryDeck.cueDeck(item.presentationId)
-          : scheduleActions.selectItem(item.id)
-      }
+      onClick={() => cueRow(item)}
       onDoubleClick={unlessOnControl(() => {
-        // A summary row takes the point a click cued, never point 1 again.
-        if (summary && item.kind === "presentation") {
-          summaryDeck.cueDeck(item.presentationId)
-          scheduleActions.commitLive()
-        } else scheduleActions.takeItem(item.id)
+        cueRow(item)
+        scheduleActions.commitLive()
       })}
+      onKeyDown={(e) => {
+        if (pressesRow(e)) cueRow(item)
+      }}
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.
-        "group flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors",
+        "group flex h-13 shrink-0 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 text-text transition-colors outline-none focus-visible:shadow-focus",
         isActive ? "bg-sel inset-ring-2 inset-ring-sel-edge" : "hover:bg-inset",
         // Hearing is Glacier. A heard row stays still so its text keeps full
         // contrast. Only the Glacier dot pulses.
@@ -213,26 +257,30 @@ const ScheduleRow = memo(function ScheduleRow({
             className="mr-2 size-1.5 shrink-0 animate-pulse rounded-full bg-hear"
           />
         )}
-        {isLive ? (
+        {roomOff ? (
+          // Amber can't be read on the light fill of a selected row.
+          <RoomOffTag brief className={isActive ? "bg-control" : undefined} />
+        ) : isLive ? (
           <Badge variant="live" data-slot="on-air-tag" className="forced-color-adjust-none">
             On air
           </Badge>
         ) : (
           isNext && <Badge data-slot="next-tag">Next</Badge>
         )}
-        {/* Takes no room until the pointer or focus is in the row. */}
+        {/* Takes no room until the pointer is in the row or Tab gets to it. */}
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn(
-            "w-0 shrink-0 overflow-hidden group-focus-within:ml-1 group-focus-within:w-6 group-hover:ml-1 group-hover:w-6",
+            "w-0 shrink-0 overflow-hidden group-hover:ml-1 group-hover:w-6 focus-visible:ml-1 focus-visible:w-6",
             REVEAL_IN_ROW,
-            isActive && "text-sel-text",
+            isActive && "text-sel-text hover:bg-sel-text/10 active:bg-sel-text/15",
           )}
           aria-label={`Remove ${itemLabel(item)}`}
+          tabIndex={tabStop ? undefined : -1}
           onClick={(e) => {
             e.stopPropagation()
-            useScheduleStore.getState().removeItem(item.id)
+            removeRow(item.id, e.currentTarget.closest<HTMLElement>("[data-row]"))
           }}
         >
           <XIcon className="size-3" />
@@ -277,25 +325,42 @@ async function addDroppedSong(hymnal: string, id: number) {
   let why = "It isn't in the library any more."
   try {
     const song = await invoke<Song | null>("get_song", { hymnal, id })
-    if (song) return useScheduleStore.getState().addSong(song)
+    if (song) {
+      const { items, addSong } = useScheduleStore.getState()
+      addSong(song)
+      return sayAdded(song.title, items.length)
+    }
   } catch (e) {
     why = String(e)
   }
   notify.error("Couldn't add that song", { id: "song-load", detail: why })
 }
 
+/** Files go through the Library, which keeps its own copy of them. */
+function refuseFiles(files: File[]) {
+  const one = files.length === 1
+  notify.error(`Hark can't add ${one ? files[0]!.name : `${files.length} files`} to the schedule`, {
+    id: "schedule-files",
+    detail: `${one ? "" : `${files.map((f) => f.name).join(", ")}. `}Drop pictures and videos on Media in the Library, and .pptx or .harkpres decks on Slides. Then add them from there.`,
+  })
+}
+
 /** Something from the Library let go over the schedule. A row is placed by the row it lands on. */
 function addDropped(e: React.DragEvent) {
   const what = dragged(e)
-  if (!what) return
+  if (!what) {
+    const files = Array.from(e.dataTransfer.files ?? [])
+    if (files.length === 0) return
+    e.preventDefault()
+    return refuseFiles(files)
+  }
   e.preventDefault()
-  const { addMedia, addPresentation } = useScheduleStore.getState()
   if (what.kind === "media") addMedia(what.media)
   // The library list only has a summary, so the full song is fetched.
   if (what.kind === "song") void addDroppedSong(what.hymnal, what.id)
   if (what.kind === "presentation") {
     const deck = usePresentationStore.getState().items.find((i) => i.id === what.id)
-    if (deck) addPresentation(deck)
+    if (deck) addDeck(deck)
   }
 }
 
@@ -312,6 +377,7 @@ export function SchedulePanel() {
   const liveRowOnAir = useBroadcastStore((s) =>
     programShows(s, liveRow, liveSlideIndex, gapSlideId),
   )
+  const reachesRoom = useReachesRoom()
   const highlightedId = useScheduleStore((s) => s.highlightedId)
   // "Next" marks the row loaded in Preview. Clear preview empties the frame
   // and keeps the cue, so it counts only while Preview holds something.
@@ -339,10 +405,7 @@ export function SchedulePanel() {
                 Add sermon summary
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              disabled={items.length === 0}
-              onSelect={() => useScheduleStore.getState().clearSchedule()}
-            >
+            <DropdownMenuItem disabled={items.length === 0} onSelect={clearSchedule}>
               <Trash2Icon />
               Clear schedule
             </DropdownMenuItem>
@@ -353,12 +416,13 @@ export function SchedulePanel() {
       {/* A tiny band still has room under the header for a row or Add item. */}
       <div
         ref={followSchedule}
-        className="min-h-0 flex-1 overflow-y-auto piece-band:piece-tiny:block!"
+        // The margin and padding leave room for the ring around a focused row.
+        className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 piece-band:piece-tiny:block!"
         onDragOver={(e) => e.preventDefault()}
         onDrop={addDropped}
       >
-        <div className={cn("flex flex-col gap-0.5", items.length === 0 && "h-full")}>
-          {items.length === 0 && (
+        {items.length === 0 ? (
+          <div className="flex h-full flex-col">
             <EmptyState
               object="schedule"
               title="Nothing planned yet"
@@ -375,19 +439,31 @@ export function SchedulePanel() {
                 </span>
               </Button>
             </EmptyState>
-          )}
-          {items.map((item, idx) => (
-            <ScheduleRow
-              key={item.id}
-              item={item}
-              index={idx}
-              isActive={item.id === activeItemId}
-              isLive={liveRowOnAir && item === liveRow}
-              isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
-              isHighlighted={item.id === highlightedId}
-            />
-          ))}
-        </div>
+          </div>
+        ) : (
+          <RowList
+            ids={items.map((i) => i.id)}
+            picked={activeItemId}
+            menu={rowMenu}
+            className="flex flex-col gap-0.5"
+          >
+            {(stop) =>
+              items.map((item, idx) => (
+                <ScheduleRow
+                  key={item.id}
+                  item={item}
+                  index={idx}
+                  isActive={item.id === activeItemId}
+                  isLive={liveRowOnAir && item === liveRow}
+                  roomOff={!reachesRoom && liveRowOnAir && item === liveRow}
+                  isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
+                  isHighlighted={item.id === highlightedId}
+                  tabStop={item.id === stop}
+                />
+              ))
+            }
+          </RowList>
+        )}
       </div>
     </div>
   )

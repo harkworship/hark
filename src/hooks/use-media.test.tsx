@@ -162,4 +162,27 @@ describe("importing media", () => {
     expect(names()).toEqual(["a.png"])
     expect(error()).toMatchObject({ tone: "error", title: "Couldn't import b.png" })
   })
+
+  describe("a drop of files it can't use", () => {
+    const file = (name: string) => new File(["x"], name)
+
+    it("names the file and says which kinds work", async () => {
+      await act(() => media.importDroppedFiles([file("notes.pdf")]))
+      expect(names()).toEqual([])
+      expect(error()).toMatchObject({ tone: "error", title: "Hark can't use notes.pdf" })
+      expect(error()!.detail).toMatch(/PNG.*MP4/)
+    })
+
+    it("still adds the rest, and names each one left out", async () => {
+      invoke.mockImplementation(() =>
+        Promise.resolve([{ kind: "image", path: "a.png", name: "a.png" }]),
+      )
+      await act(() =>
+        media.importDroppedFiles([file("notes.pdf"), file("a.png"), file("song.mp3")]),
+      )
+      expect(names()).toEqual(["a.png"])
+      expect(error()).toMatchObject({ title: "Hark can't use 2 files" })
+      expect(error()!.detail).toContain("notes.pdf, song.mp3")
+    })
+  })
 })

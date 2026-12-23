@@ -10,7 +10,10 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Loader } from "@/components/ui/loader"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { RenameField } from "@/components/ui/rename-field"
+import { cn } from "@/lib/utils"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { Tip } from "./tip"
 
 const SAVE_LABEL = {
@@ -20,6 +23,39 @@ const SAVE_LABEL = {
   failed: "Not saved",
   unsaved: "Unsaved changes",
 } as const
+
+/** Says the room sees what is being edited. Amber while no screen is on to show it. */
+function AirPill({
+  testid,
+  title,
+  words,
+  more,
+}: {
+  testid: string
+  title: string
+  words: string
+  more: string
+}) {
+  const pill =
+    "flex h-7 items-center gap-1.5 rounded-full px-3 text-compact font-semibold whitespace-nowrap"
+  if (!useReachesRoom()) {
+    return (
+      <span data-testid={testid} title={ROOM_OFF_WHY} className={cn(pill, "bg-ink text-text")}>
+        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        Room screen off
+      </span>
+    )
+  }
+  return (
+    <span data-testid={testid} title={title} className={cn(pill, "bg-live text-on-live")}>
+      <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
+      {words}
+      {/* Below 1280px the bar has no room for the rest. The tooltip and
+          screen readers still get it. */}
+      <span className="-ml-1.5 max-xl:sr-only">: {more}</span>
+    </span>
+  )
+}
 
 export function StudioTopBar({
   name,
@@ -131,30 +167,20 @@ export function StudioTopBar({
       </div>
       <div className="flex items-center justify-end gap-3">
         {onScreen && (
-          <span
-            data-testid="on-screen-now"
+          <AirPill
+            testid="on-screen-now"
             title="On screen now: edits show live"
-            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-compact font-semibold whitespace-nowrap text-on-live"
-          >
-            <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
-            On screen now
-            {/* Below 1280px the bar has no room for the rest. The tooltip and
-                screen readers still get it. */}
-            <span className="-ml-1.5 max-xl:sr-only">: edits show live</span>
-          </span>
+            words="On screen now"
+            more="edits show live"
+          />
         )}
         {deckOnAir && (
-          <span
-            data-testid="deck-on-air"
+          <AirPill
+            testid="deck-on-air"
             title="On air now: changes show when the slide changes"
-            className="flex h-7 items-center gap-1.5 rounded-full bg-live px-3 text-compact font-semibold whitespace-nowrap text-on-live"
-          >
-            <span aria-hidden className="size-2 shrink-0 rounded-full bg-on-live" />
-            On air
-            {/* Below 1280px the bar has no room for the rest. The tooltip and
-                screen readers still get it. */}
-            <span className="-ml-1.5 max-xl:sr-only">: changes show when the slide changes</span>
-          </span>
+            words="On air"
+            more="changes show when the slide changes"
+          />
         )}
         {warning && (
           <span className="flex items-center gap-1.5 text-compact text-on-canvas">

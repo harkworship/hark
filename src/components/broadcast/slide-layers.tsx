@@ -20,12 +20,13 @@ export function slideLayers(
   return {
     background: (
       <BackgroundMotionLayer motion={slide.background.motion}>
-        <ScaledSlideView slide={slide} layer="background" />
+        <ScaledSlideView slide={slide} videos="play" layer="background" />
       </BackgroundMotionLayer>
     ),
     foreground: (
       <ScaledSlideView
         slide={slide}
+        videos="play"
         layer="foreground"
         animateBuilds
         buildDelaySeconds={buildStartDelaySeconds(transition)}

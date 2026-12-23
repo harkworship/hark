@@ -158,7 +158,7 @@ function TransitionPreview({
       aria-label="Transition preview"
       role="img"
     >
-      {from && <ScaledSlideView slide={from} className="absolute inset-0" />}
+      {from && <ScaledSlideView slide={from} videos="still" className="absolute inset-0" />}
       {/* A new key on each Play mounts the slide again and runs its entrance. */}
       <motion.div
         key={token}
@@ -168,7 +168,7 @@ function TransitionPreview({
         animate="center"
         transition={transition}
       >
-        <ScaledSlideView slide={to} className="size-full" />
+        <ScaledSlideView slide={to} videos="still" className="size-full" />
       </motion.div>
     </div>
   )

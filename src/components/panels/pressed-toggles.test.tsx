@@ -17,6 +17,7 @@ import { until } from "@/test/clock"
 import { forcedColorRules } from "@/test/forced-colors"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
+import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { MediaItem } from "@/types"
 import { CountdownDialog } from "@/components/controls/countdown-dialog"
@@ -138,6 +139,8 @@ describe("live media in forced colours", () => {
   let root: Root
 
   beforeEach(() => {
+    // The room sees it only while a screen is on.
+    useOutputStore.setState({ outputOpen: true })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     document.body.innerHTML = ""
     useMediaStore.setState({ items: [video, { ...video, id: "v2", name: "Outro" }] })

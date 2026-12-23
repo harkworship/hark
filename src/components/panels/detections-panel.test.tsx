@@ -16,11 +16,15 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 import { startHeardShown } from "@/engine/heard-shown"
+import { startKeymap } from "@/engine/keymap"
+import { notify } from "@/engine/notify"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useDetectionStore } from "@/stores/detection-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useSongDetectionStore } from "@/stores/song-detection-store"
+import { clickInto, press, tabTo } from "@/test/keys"
 import type { DetectionResult } from "@/types"
 import { DetectionsPanel } from "./detections-panel"
 
@@ -84,6 +88,7 @@ beforeEach(async () => {
   })
   useScheduleStore.setState({ items: [], liveItem: null })
   useBroadcastStore.setState({ program: null, preBlackProgram: null })
+  useOutputStore.setState({ outputOpen: true })
   useSongDetectionStore.getState().clearSongDetections()
   useDetectionStore.getState().clearDetections()
   useDetectionStore.getState().addDetections([detection("John 3:3", 3)])
@@ -208,5 +213,109 @@ describe("Heard today rows", () => {
     // A sideways swipe already scrolls the list by itself.
     wheel({ deltaX: 80, deltaY: 10 })
     expect(list.scrollLeft).toBe(100)
+  })
+})
+
+describe("Enter and Space on a heard row", () => {
+  let stopKeys: () => void
+  const onScreen = () => useBroadcastStore.getState().program?.reference
+  const inPreview = () => useBroadcastStore.getState().preview?.reference
+
+  beforeEach(() => {
+    stopKeys = startKeymap()
+    invoke.mockImplementation((cmd, args) => {
+      if (cmd !== "get_verse") return Promise.resolve(null)
+      const { verse } = args as { verse: number }
+      return Promise.resolve({
+        ...detection(`John 3:${verse}`, verse),
+        id: verse,
+        book_abbreviation: "Jn",
+        text: "For God so",
+      })
+    })
+    useScheduleStore.setState({ cuedItem: null })
+    useBroadcastStore.setState({ preview: { reference: "Psalms 23:1 (KJV)", segments: [] } })
+  })
+  afterEach(() => stopKeys())
+
+  it.each([
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ])("%s puts the row Tab reached in Preview, and nothing on screen", async (_name, key) => {
+    tabTo(row("John 3:3"))
+    await act(async () => void press(row("John 3:3"), key))
+    expect(inPreview()).toMatch(/^John 3:3/)
+    expect(onScreen()).toBeUndefined()
+  })
+
+  it("still shows Preview after a click on a row, as Space does after any click", async () => {
+    clickInto(row("John 3:3"))
+    await act(async () => void press(row("John 3:3"), " "))
+    expect(onScreen()).toMatch(/^Psalms 23:1/)
+  })
+
+  it("keeps the keys on the row See all moves to", async () => {
+    const list = rows()[0].closest(".overflow-y-auto") as HTMLElement
+    list.getBoundingClientRect = () => ({ bottom: 200 }) as DOMRect
+    rows()[0].getBoundingClientRect = () => ({ bottom: 180 }) as DOMRect
+    rows()[1].getBoundingClientRect = () => ({ bottom: 360 }) as DOMRect
+    await act(async () => list.dispatchEvent(new Event("scroll")))
+    const seeAll = [...host.querySelectorAll("button")].find((b) => b.textContent === "See all")!
+    tabTo(seeAll)
+    act(() => seeAll.click())
+    expect(document.activeElement).toBe(row("John 3:3"))
+    await act(async () => void press(row("John 3:3"), "Enter"))
+    expect(inPreview()).toMatch(/^John 3:3/)
+    expect(onScreen()).toBeUndefined()
+  })
+
+  it("cues the row pressed last when an earlier one loads late", async () => {
+    let land = () => {}
+    const answer = invoke.getMockImplementation()!
+    invoke.mockImplementation((cmd, args) =>
+      (args as { verse?: number } | undefined)?.verse === 3
+        ? new Promise((done) => (land = () => done(answer(cmd, args))))
+        : answer(cmd, args),
+    )
+    tabTo(row("John 3:3"))
+    await act(async () => void press(row("John 3:3"), "Enter"))
+    tabTo(row("John 3:16"))
+    await act(async () => void press(row("John 3:16"), "Enter"))
+    await act(async () => land())
+    expect(inPreview()).toMatch(/^John 3:16/)
+  })
+
+  it("puts a heard song in Preview too, and says so when it can't be loaded", async () => {
+    const song = {
+      hymnalSlug: "sda",
+      songId: 108,
+      number: 108,
+      title: "Amazing Grace",
+      collection: "SDA Hymnal",
+      confidence: 0.9,
+      source: "hymn-number" as const,
+      autoQueued: false,
+      transcriptSnippet: "",
+    }
+    await act(async () => useSongDetectionStore.getState().addSongDetections([song]))
+    const said = vi.spyOn(notify, "warn").mockImplementation(() => "")
+    tabTo(row("#108 · Amazing Grace"))
+    await act(async () => void press(row("#108 · Amazing Grace"), "Enter"))
+    expect(said).toHaveBeenCalledWith("Couldn't load Amazing Grace", expect.anything())
+    expect(inPreview()).toMatch(/^Psalms 23:1/)
+    expect(onScreen()).toBeUndefined()
+    said.mockRestore()
+
+    invoke.mockResolvedValue({
+      id: 108,
+      hymnalSlug: "sda",
+      number: 108,
+      title: "Amazing Grace",
+      collection: "SDA Hymnal",
+      sections: [{ label: "Verse 1", text: "Amazing grace! How sweet the sound" }],
+    })
+    await act(async () => void press(row("#108 · Amazing Grace"), "Enter"))
+    expect(useScheduleStore.getState().cuedItem).toMatchObject({ kind: "song", songId: 108 })
+    expect(onScreen()).toBeUndefined()
   })
 })

@@ -33,6 +33,7 @@ vi.mock("@/hooks/use-sermon-summary", async (importOriginal) => {
 import { island } from "@/engine/island"
 import { startSummaryDeck, summaryDeck, useSummaryDeck } from "@/engine/summary-deck"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { startKeymap } from "@/engine/keymap"
 import { useCloudStore } from "@/stores/cloud-store"
@@ -591,6 +592,7 @@ describe.each([
       act(() => button("Add to schedule")!.click())
       const { presentationId, ids } = store()
       act(() => {
+        useOutputStore.setState({ outputOpen: true })
         useBroadcastStore.setState({
           programSlide: { id: `${presentationId}-${ids[1]}` } as never,
           previewSlide: { id: `${presentationId}-${ids[0]}` } as never,

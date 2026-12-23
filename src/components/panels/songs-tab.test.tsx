@@ -32,6 +32,7 @@ import { songActions } from "@/search/songs"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { songDesignOf } from "@/lib/song-style"
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useOutputStore } from "@/stores/output-store"
 import { scheduleActions, startSongFollow, useScheduleStore } from "@/stores/schedule-store"
 import { useSongStore } from "@/stores/song-store"
 import type { Song } from "@/types"
@@ -218,6 +219,8 @@ describe("songs tab", () => {
   let root: Root
 
   beforeEach(() => {
+    // The room sees it only while a screen is on.
+    useOutputStore.setState({ outputOpen: true })
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     document.body.innerHTML = ""
     useBroadcastStore.getState().clearProgram()

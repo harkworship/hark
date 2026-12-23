@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import { cn } from "@/lib/utils"
 
 /**
@@ -13,9 +14,11 @@ export function RenameField({
 }: {
   name: string
   onRename: (name: string) => void
-  onDone: () => void
+  /** `byKey` when Enter or Esc ended it, so focus is left nowhere. */
+  onDone: (byKey: boolean) => void
   className?: string
 }) {
+  const byKey = useRef(false)
   return (
     <input
       // The field only exists while renaming, so it takes focus as it appears.
@@ -27,15 +30,14 @@ export function RenameField({
       onBlur={(e) => {
         const typed = e.currentTarget.value.trim()
         if (typed && typed !== name) onRename(typed)
-        onDone()
+        onDone(byKey.current)
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.key === "Enter") e.currentTarget.blur()
-        if (e.key === "Escape") {
-          e.currentTarget.value = name
-          e.currentTarget.blur()
-        }
+        if (e.key !== "Enter" && e.key !== "Escape") return
+        if (e.key === "Escape") e.currentTarget.value = name
+        byKey.current = true
+        e.currentTarget.blur()
       }}
       className={cn("outline-none focus-visible:shadow-focus", className)}
     />
@@ -53,7 +55,7 @@ export function CardName({
   name: string
   editing: boolean
   onRename: (name: string) => void
-  onDone: () => void
+  onDone: (byKey: boolean) => void
   className?: string
 }) {
   if (!editing) return <span className={className}>{name}</span>

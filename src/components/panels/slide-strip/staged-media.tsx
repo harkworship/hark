@@ -1,5 +1,6 @@
 /** The media bar, in place of a list, when a side holds a picture or a video. */
 import { useBroadcastStore } from "@/stores/broadcast-store"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { LiveMediaBar } from "@/components/panels/live-media-bar"
 import { MediaControls } from "@/components/panels/media-controls"
 import { useState, useCallback } from "react"
@@ -10,6 +11,7 @@ import { useState, useCallback } from "react"
  */
 export function StagedMedia({ stage }: { stage: "program" | "preview" }) {
   const media = useBroadcastStore((s) => (stage === "program" ? s.programMedia : s.previewMedia))
+  const roomOff = !useReachesRoom()
   const [roomy, roomyRef] = useRoomy()
   if (!media) return null
   const store = useBroadcastStore.getState()
@@ -19,10 +21,16 @@ export function StagedMedia({ stage }: { stage: "program" | "preview" }) {
     <div
       key={media.id}
       ref={roomyRef}
-      data-live={stage === "program" || undefined}
+      data-live={(stage === "program" && !roomOff) || undefined}
       className="flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto"
     >
-      <LiveMediaBar media={media} onPatch={onPatch} stage={stage} allControls={!roomy} />
+      <LiveMediaBar
+        media={media}
+        onPatch={onPatch}
+        stage={stage}
+        roomOff={roomOff}
+        allControls={!roomy}
+      />
       {roomy && (
         <div data-slot="inline-media-controls">
           <MediaControls media={media} onPatch={onPatch} stage={stage} noTransport />

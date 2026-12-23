@@ -38,7 +38,13 @@ export const SlideThumb = memo(function SlideThumb({
   size?: { w: number; h: number }
 }) {
   const flat = useMemo(() => flattenForDisplay(slide, master, size), [slide, master, size])
-  return <ScaledSlideView slide={flat} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
+  return (
+    <ScaledSlideView
+      slide={flat}
+      videos="still"
+      className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)}
+    />
+  )
 })
 
 /** The small "Fade" style mark on a slide with its own transition. */

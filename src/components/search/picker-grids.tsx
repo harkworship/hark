@@ -1,4 +1,4 @@
-import { Suspense, use, useDeferredValue, useState } from "react"
+import { Suspense, use, useDeferredValue } from "react"
 import { ChevronLeftIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -7,6 +7,7 @@ import { bookLabel, rangeLabel, type PickerStep } from "@/lib/bible-reference"
 import type { Book, Verse } from "@/types"
 import { Loader } from "@/components/ui/loader"
 
+import { TryAgain } from "./parts"
 import { couldntRead } from "./picker-state"
 
 const tile =
@@ -18,27 +19,10 @@ const tileOff = "bg-control text-text hover:bg-control-hover"
 
 /** A lookup failed, which is not the same as nothing being there. */
 function Unread({ text, onRetry }: { text: string; onRetry: () => Promise<unknown> | void }) {
-  const [trying, setTrying] = useState(false)
   return (
     <div className="m-auto flex flex-col items-center gap-3 text-sm text-text-2">
       <p aria-hidden>{text}</p>
-      <Button
-        variant="secondary"
-        disabled={trying}
-        onClick={() => {
-          setTrying(true)
-          void Promise.resolve(onRetry()).finally(() => setTrying(false))
-        }}
-      >
-        {trying ? (
-          <>
-            <Loader />
-            Trying…
-          </>
-        ) : (
-          "Try again"
-        )}
-      </Button>
+      <TryAgain onRetry={onRetry} />
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { ArrowLeftIcon, MusicIcon, SearchIcon, ListPlusIcon, FolderInputIcon } f
 import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import {
   Select,
   SelectContent,
@@ -18,6 +19,7 @@ import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
 import { visibleHymnals } from "@/lib/hymnal-visibility"
 import { openSong, presentSlide, songActions } from "@/search/songs"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import {
@@ -226,6 +228,7 @@ function useOpenSong(song: Song) {
 function OpenSong({ song }: { song: Song }) {
   const familySibling = useSongStore((s) => s.familySibling)
   const { slides, liveSectionIndex, previewSectionIndex } = useOpenSong(song)
+  const roomOff = !useReachesRoom()
   return (
     <>
       <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface px-3 py-2">
@@ -259,6 +262,7 @@ function OpenSong({ song }: { song: Song }) {
             key={slide.id}
             slide={slide}
             live={idx === liveSectionIndex}
+            roomOff={roomOff}
             inPreview={idx === previewSectionIndex}
             onCue={() => presentSlide(idx)}
           />
@@ -271,11 +275,14 @@ function OpenSong({ song }: { song: Song }) {
 function StanzaButton({
   slide,
   live,
+  roomOff,
   inPreview,
   onCue,
 }: {
   slide: ScheduleSlide
   live: boolean
+  /** No screen is on, so a live stanza is amber and not red. */
+  roomOff: boolean
   inPreview: boolean
   onCue: () => void
 }) {
@@ -289,7 +296,9 @@ function StanzaButton({
       className={cn(
         "flex flex-col gap-1 rounded-lg border p-3 text-left transition-colors",
         live
-          ? "border-live bg-live/10"
+          ? roomOff
+            ? "border-warning bg-warning/10"
+            : "border-live bg-live/10"
           : inPreview
             ? "border-sel-edge/50 bg-sel/10"
             : "border-hairline hover:bg-control-hover",
@@ -300,7 +309,15 @@ function StanzaButton({
           {slide.label}
         </span>
         {live ? (
-          <span className="text-2xs font-semibold tracking-wider text-live uppercase">Live</span>
+          <span
+            title={roomOff ? ROOM_OFF_WHY : undefined}
+            className={cn(
+              "text-2xs font-semibold tracking-wider uppercase",
+              roomOff ? "text-warning" : "text-live",
+            )}
+          >
+            {roomOff ? "Screen off" : "Live"}
+          </span>
         ) : (
           inPreview && (
             <span className="text-2xs font-semibold tracking-wider text-text-2 uppercase">

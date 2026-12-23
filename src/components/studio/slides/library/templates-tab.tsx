@@ -43,7 +43,11 @@ function TemplateTile({
           on && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
         )}
       >
-        <ScaledSlideView slide={preview} className={cn("size-full", SKIP_OUT_OF_VIEW)} />
+        <ScaledSlideView
+          slide={preview}
+          videos="still"
+          className={cn("size-full", SKIP_OUT_OF_VIEW)}
+        />
       </button>
       <div className="mt-1.5 text-compact text-text-2">{t.name}</div>
       <Tip label="Add as a new slide">

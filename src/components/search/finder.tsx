@@ -21,7 +21,7 @@ import { MOD } from "@/lib/keys"
 import { pressed, useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
 import { addSong, sendSong, songIn } from "@/search/actions"
-import { retryBooks, songOf } from "@/search/data"
+import { retryBooks, retrySong, songOf, useSongFailed } from "@/search/data"
 import { bookLabel } from "@/lib/bible-reference"
 import { countLabel, type Row } from "@/search/rows"
 import { search, searchesByMeaning, useSearch, type Scope } from "@/search/store"
@@ -35,7 +35,7 @@ import {
   type FinderRows,
   type RowActions,
 } from "./finder-list"
-import { Choice, Hints } from "./parts"
+import { Choice, Hints, TryAgain } from "./parts"
 import { Loader } from "@/components/ui/loader"
 
 const SCOPES: { value: Scope; label: string }[] = [
@@ -292,29 +292,12 @@ function NothingFound({ list: { query, scope } }: { list: FinderRows }) {
 function FinderNotices({ list }: { list: FinderRows }) {
   const { query, scope, translation, namesIn, booksFailed, rows, loading, failed } = list
   const q = query.trim()
-  const [tryingBooks, setTryingBooks] = useState(false)
   return (
     <>
       {booksFailed && (
         <div className="flex items-center gap-3 px-4 pt-3 pb-2 text-sm text-warning">
           <span>{`Hark couldn't read the book names for ${translation || "this Bible"}, so a typed reference won't be found. Try again.`}</span>
-          <Button
-            variant="secondary"
-            disabled={tryingBooks}
-            onClick={() => {
-              setTryingBooks(true)
-              void retryBooks(namesIn).finally(() => setTryingBooks(false))
-            }}
-          >
-            {tryingBooks ? (
-              <>
-                <Loader />
-                Trying…
-              </>
-            ) : (
-              "Try again"
-            )}
-          </Button>
+          <TryAgain onRetry={() => retryBooks(namesIn)} />
         </div>
       )}
       {failed && (
@@ -520,6 +503,7 @@ const focusOnMount = (el: HTMLElement | null) => el?.focus()
 /** A song's verses, to send one or several together. */
 function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
   const song = use(songOf(hit.hymnalSlug, hit.id))
+  const failed = useSongFailed(hit.hymnalSlug, hit.id)
   const scheduled = useScheduleStore((s) => s.items)
   const [ticked, setTicked] = useState<ReadonlySet<number>>(() => new Set([0]))
   const [at, setAt] = useState(0)
@@ -533,7 +517,14 @@ function SongVerses({ hit, onBack }: { hit: SongHit; onBack: () => void }) {
           <ChevronLeftIcon />
           Songs
         </Button>
-        <p className="text-sm text-text-2">This song has no verses to show.</p>
+        {failed ? (
+          <div className="flex items-center gap-3 text-sm text-warning">
+            <span>{`Hark couldn't read ${hit.title}. Try again.`}</span>
+            <TryAgain onRetry={() => retrySong(hit.hymnalSlug, hit.id)} />
+          </div>
+        ) : (
+          <p className="text-sm text-text-2">This song has no verses to show.</p>
+        )}
       </div>
     )
   }

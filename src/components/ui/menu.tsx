@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react"
 import { ContextMenu, DropdownMenu } from "radix-ui"
 import { CheckIcon, ChevronRightIcon, type LucideIcon } from "lucide-react"
+import { isField } from "@/engine/key-focus"
 import { Kbd } from "./kbd"
 
 export interface MenuEntry {
@@ -159,6 +160,8 @@ export function StudioContextMenu({
           data-studio-keep-text
           className={CONTEXT_CONTENT}
           collisionPadding={12}
+          // A field an entry opened, as Rename does, keeps the focus.
+          onCloseAutoFocus={(e) => isField(document.activeElement) && e.preventDefault()}
         >
           {title && (
             <ContextMenu.Label className="px-3 pt-1.5 pb-1 text-compact text-text-3">

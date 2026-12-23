@@ -49,6 +49,7 @@ import { sermon } from "./sermon"
  * Take, but a key bound on them with Shift, such as Shift+Enter for Show,
  * always runs its action. A button that only has focus because
  * it was clicked does not keep the keys, so Space after a click still Takes.
+ * A slider lets go of focus after a drag, unless it was reached with Tab.
  * When Space or Enter on a tabbed button takes it away and focus drops to the
  * page, the next Space or Enter does nothing. A dialog opened from the keyboard
  * gives the keys back to its opener when it closes, even after clicks inside

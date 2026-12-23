@@ -305,7 +305,7 @@ export function SlidesCanvas() {
                 }}
               >
                 {editing.background.type === "video" && editing.background.video && (
-                  <SlideBackgroundVideo video={editing.background.video} />
+                  <SlideBackgroundVideo video={editing.background.video} videos="play" />
                 )}
                 {masterEls.map((el) => (
                   <div
@@ -313,7 +313,7 @@ export function SlidesCanvas() {
                     data-master-eid={el.id}
                     style={{ ...wrapperStyle(el), pointerEvents: "none" }}
                   >
-                    <ElementContent el={el} />
+                    <ElementContent el={el} videos="play" />
                   </div>
                 ))}
                 {elements.map((el) => {
@@ -341,7 +341,7 @@ export function SlidesCanvas() {
                       }}
                     >
                       <div className="size-full">
-                        <ElementContent el={el} />
+                        <ElementContent el={el} videos="play" />
                       </div>
                     </div>
                   )
@@ -357,7 +357,7 @@ export function SlidesCanvas() {
                     data-template-trial
                     style={{ position: "absolute", inset: 0, zIndex: 9400, pointerEvents: "none" }}
                   >
-                    <SlideView slide={trialSlide} />
+                    <SlideView slide={trialSlide} videos="play" />
                   </div>
                 )}
                 {buildPreviewing && previewSlide && (
@@ -373,6 +373,7 @@ export function SlidesCanvas() {
                     <SlideView
                       key={buildPreviewToken}
                       slide={previewSlide}
+                      videos="play"
                       animateBuilds
                       buildDelaySeconds={0.15}
                     />

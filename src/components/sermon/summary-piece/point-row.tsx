@@ -1,5 +1,6 @@
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { Textarea } from "@/components/ui/textarea"
 import {
   backToField,
@@ -8,6 +9,8 @@ import {
   type EditorNote,
   type PointEditing,
 } from "../summary-editing"
+import { cn } from "@/lib/utils"
+import { useReachesRoom } from "@/stores/reaches-room"
 import { useSermonSummaryStore } from "@/stores/sermon-summary-store"
 import type { DeckMarks } from "./shared"
 
@@ -16,6 +19,22 @@ import type { DeckMarks } from "./shared"
  * switch. Read at mount only, so typing does not render the piece.
  */
 const typedText = () => useSermonSummaryStore.getState().editorText
+
+/** The tag of the point on screen. */
+function AirTag() {
+  const roomOff = !useReachesRoom()
+  return (
+    <span
+      title={roomOff ? ROOM_OFF_WHY : undefined}
+      className={cn(
+        "inline-block rounded-full px-2 py-0.5 text-2xs font-semibold",
+        roomOff ? "bg-warning/15 text-warning" : "bg-live text-on-live",
+      )}
+    >
+      {roomOff ? "Screen off" : "On air"}
+    </span>
+  )
+}
 
 /** One point: its words with Edit and Drop, or the editor open on it. */
 export function PointRow({
@@ -62,11 +81,7 @@ export function PointRow({
             <p className="text-sm leading-relaxed text-text">{text}</p>
             {(i === marks.onAir || (i === marks.preview && marks.newWording)) && (
               <span className="mt-1 flex gap-1.5">
-                {i === marks.onAir && (
-                  <span className="inline-block rounded-full bg-live px-2 py-0.5 text-2xs font-semibold text-on-live">
-                    On air
-                  </span>
-                )}
+                {i === marks.onAir && <AirTag />}
                 {i === marks.preview && marks.newWording && (
                   <span className="inline-block rounded-full bg-control px-2 py-0.5 text-2xs font-semibold text-text">
                     New wording

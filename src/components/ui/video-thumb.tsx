@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react"
-import { playable } from "@/lib/playable"
+import { playable, stillProps } from "@/lib/playable"
 
 /** Starts a little before it scrolls in, where the web view can. Others wait until it shows. */
 const NEAR = { scrollMargin: "200px" }
@@ -26,15 +26,9 @@ export function VideoThumb({ src, ...rest }: Omit<ComponentProps<"video">, "ref"
   return (
     <video
       ref={ref}
-      src={near ? playable(src) : undefined}
+      src={playable(near ? src : undefined)}
       draggable={false}
-      muted
-      playsInline
-      preload="metadata"
-      // Seek just past 0 so a real frame shows as the poster.
-      onLoadedMetadata={(e) => {
-        e.currentTarget.currentTime = 0.1
-      }}
+      {...stillProps}
       {...rest}
     />
   )

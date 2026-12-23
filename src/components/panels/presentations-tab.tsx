@@ -28,6 +28,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW, SKIP_OUT_OF_VIEW } from "@/lib/utils"
+import { inUse } from "@/engine/in-use"
+import { pressesRow, wayBack } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -35,9 +37,11 @@ import { draft } from "@/engine/ai-deck/draft"
 import { dragCarries, route, stashDropped, type DropKind } from "@/engine/ai-deck/drop"
 import { useJobStore } from "@/engine/ai-deck/job-store"
 import { usePresentations } from "@/hooks/use-presentations"
+import { addDeck } from "@/search/actions"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { useScheduleStore, scheduleActions } from "@/stores"
+import { scheduleActions } from "@/stores"
 import type { Presentation } from "@/types"
+import { RemoveAsk, type Removal } from "./remove-ask"
 
 // The Hark Builder's parts load the first time the Slides tab shows them, so
 // the main window doesn't carry them for operators who never open it.
@@ -122,6 +126,7 @@ export function PresentationsTab() {
   const [drop, setDrop] = useState<DropState | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [seenDone, setSeenDone] = useState<string | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
   const [view, setViewState] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
@@ -204,6 +209,20 @@ export function PresentationsTab() {
     }
   }
 
+  const askRemove = (p: Presentation) => {
+    const used = inUse(
+      (i) => i.kind === "presentation" && i.presentationId === p.id,
+      p.source?.kind === "pptx",
+    )
+    const card = document.activeElement?.closest<HTMLElement>("[draggable]")
+    setRemoval({
+      name: p.title,
+      body: `${used} You can't undo this.`.trimStart(),
+      remove: () => void remove(p.id),
+      back: card ? wayBack(card) : undefined,
+    })
+  }
+
   const itemProps = (p: Presentation) => ({
     presentation: p,
     selected: p.id === selectedId,
@@ -217,14 +236,14 @@ export function PresentationsTab() {
       present(p)
       scheduleActions.commitLive()
     },
-    onAdd: () => useScheduleStore.getState().addPresentation(p),
+    onAdd: () => addDeck(p),
     onEdit: () => edit(p.id),
     onEditPpt: () => editInPowerPoint(p),
     onRerender: () => void rerender(p),
     isPptx: p.source?.kind === "pptx",
     onExport: () => exportDeck(p),
     onRename: (title: string) => usePresentationStore.getState().renameDeck(p.id, title),
-    onRemove: () => remove(p.id),
+    onRemove: () => askRemove(p),
   })
 
   const jobShowing = phase === "running" || phase === "failed"
@@ -294,7 +313,7 @@ export function PresentationsTab() {
             <ActionBar
               presentation={selected}
               onPreview={() => present(selected)}
-              onAdd={() => useScheduleStore.getState().addPresentation(selected)}
+              onAdd={() => addDeck(selected)}
               onEdit={() =>
                 selected.source?.kind === "pptx" ? editInPowerPoint(selected) : edit(selected.id)
               }
@@ -302,6 +321,7 @@ export function PresentationsTab() {
           )}
         </>
       )}
+      <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
     </div>
   )
 }
@@ -475,7 +495,7 @@ const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation
     [first, presentation.master, presentation.size],
   )
   return slide ? (
-    <ScaledSlideView slide={slide} className={SKIP_OUT_OF_VIEW} />
+    <ScaledSlideView slide={slide} videos="still" className={SKIP_OUT_OF_VIEW} />
   ) : (
     <div className="flex h-full items-center justify-center text-xs text-text-3">Empty</div>
   )
@@ -594,11 +614,12 @@ function Actions({
 }
 
 /**
- * Enter does what a click does, from the keyboard. It stops there, so the
- * page's Enter (Take) never also runs and sends the deck on screen.
+ * Enter and Space do what a click does, from the keyboard. They stop there, so
+ * the page's Take never also runs and sends the deck on screen. After a click
+ * Space is still Take, as it is after a click on a button.
  */
-const selectOnEnter = (onSelect: () => void) => (e: React.KeyboardEvent) => {
-  if (e.target !== e.currentTarget || e.key !== "Enter") return
+const selectOnKey = (onSelect: () => void) => (e: React.KeyboardEvent<HTMLElement>) => {
+  if (e.target !== e.currentTarget || (e.key !== "Enter" && !pressesRow(e))) return
   e.preventDefault()
   onSelect()
 }
@@ -628,7 +649,7 @@ function PresentationCard({
       onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnEnter(onSelect)}
+      onKeyDown={selectOnKey(onSelect)}
       className={cn(
         "group cursor-pointer rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",
@@ -701,7 +722,7 @@ function PresentationRow({
       onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
-      onKeyDown={selectOnEnter(onSelect)}
+      onKeyDown={selectOnKey(onSelect)}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         selected ? "bg-sel text-sel-text" : "hover:bg-control-hover",

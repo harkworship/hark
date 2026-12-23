@@ -74,7 +74,11 @@ function Tile({
             open && "ring-2 ring-chalk ring-offset-2 ring-offset-surface",
           )}
         >
-          <ScaledSlideView slide={slide} className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)} />
+          <ScaledSlideView
+            slide={slide}
+            videos="still"
+            className={cn("absolute inset-0", SKIP_OUT_OF_VIEW)}
+          />
           {hard && (
             <span
               title="Hard to read on long points"

@@ -20,9 +20,14 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
+import { clickInto, press, tabTo } from "@/test/keys"
 import type { MediaItem } from "@/types"
+import { menuItem, mountEnv, settle, type } from "./builder/test-helpers"
 import { MediaTab } from "./media-tab"
 
 declare global {
@@ -117,9 +122,67 @@ describe("a video tile", () => {
   })
 })
 
+const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.title === name)!
+
+describe("Add to schedule", () => {
+  afterEach(() => useScheduleStore.setState({ items: [] }))
+
+  it("says it was added, and says so when it was there already", async () => {
+    island.reset()
+    await act(async () => root.render(<MediaTab />))
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice).toMatchObject({
+      title: "Added to the schedule",
+      detail: "Welcome loop",
+    })
+    await act(async () => button("Add to schedule").click())
+    expect(useScheduleStore.getState().items).toHaveLength(1)
+    expect(island.get().notice?.title).toBe("Already in the schedule")
+  })
+})
+
+describe("removing a file", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const remove = async () => {
+    await act(async () => root.render(<MediaTab />))
+    await act(async () => button("Remove from library").click())
+  }
+  const files = () => useMediaStore.getState().items.map((m) => m.name)
+
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it("goes at once when nothing uses it", async () => {
+    await remove()
+    expect(question()).toBeNull()
+    expect(files()).toEqual([])
+  })
+
+  it("asks first when it is in the schedule", async () => {
+    useScheduleStore.getState().addMedia(clip)
+    await remove()
+    expect(files()).toEqual(["Welcome loop"])
+    expect(question()!.textContent).toContain("Welcome loop")
+    expect(question()!.textContent).toContain("Its row in the schedule stays")
+    expect(question()!.textContent).not.toContain("on screen")
+    const yes = [...question()!.querySelectorAll("button")].find((b) => b.textContent === "Remove")!
+    await act(async () => yes.click())
+    expect(files()).toEqual([])
+  })
+
+  it("asks first when it is on screen", async () => {
+    scheduleActions.cueMedia(clip)
+    scheduleActions.commitLive()
+    await remove()
+    expect(files()).toEqual(["Welcome loop"])
+    expect(question()!.textContent).toContain("It is on screen now")
+  })
+})
+
 describe("a double-click on a media tile", () => {
-  const button = (name: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.title === name)!
   const twice = (el: Element) =>
     act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
   const onScreen = () => useBroadcastStore.getState().program
@@ -147,4 +210,142 @@ describe("a double-click on a media tile", () => {
       expect(onScreen()).toBeNull()
     },
   )
+})
+
+describe("the media library from the keyboard", () => {
+  let stopKeys: () => void
+  const drawn = new Set<string>()
+  const picture = (id: string): MediaItem => ({
+    ...clip,
+    id,
+    name: id,
+    kind: "image",
+    get src() {
+      drawn.add(id)
+      return ""
+    },
+  })
+  const tile = (id: string) => host.querySelector<HTMLElement>(`[data-row="${id}"]`)!
+  const focused = () => (document.activeElement as HTMLElement).dataset.row
+  const files = () => useMediaStore.getState().items.map((m) => m.name)
+  const inPreview = () => useBroadcastStore.getState().previewMedia?.name
+  const onScreen = () => useBroadcastStore.getState().programMedia?.name
+  const key = (name: string) => act(async () => void press(document.activeElement!, name))
+  const menuOn = (id: string) =>
+    act(() => void tile(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+  /** Lay the tiles out in rows of `columns`, which jsdom doesn't. */
+  const columns = (columns: number) =>
+    ["a", "b", "c", "d", "e"].forEach((id, i) =>
+      Object.defineProperty(tile(id), "offsetTop", { value: Math.floor(i / columns) * 90 }),
+    )
+
+  beforeEach(async () => {
+    mountEnv()
+    stopKeys = startKeymap()
+    localStorage.setItem("hark.mediaView", "medium")
+    localStorage.setItem("hark.mediaSort", "name")
+    useMediaStore.setState({ items: ["a", "b", "c", "d", "e"].map(picture) })
+    // One picture on screen and another in Preview, for a stray Take to be seen.
+    scheduleActions.cueMedia({ ...clip, id: "room", name: "room" })
+    scheduleActions.commitLive()
+    scheduleActions.cueMedia({ ...clip, id: "next", name: "next" })
+    await act(async () => root.render(<MediaTab />))
+  })
+  afterEach(() => {
+    stopKeys()
+    localStorage.clear()
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it("is one Tab stop, and the arrows move by tile and by line", async () => {
+    columns(3)
+    expect([...host.querySelectorAll('[data-row][tabindex="0"]')]).toEqual([tile("a")])
+    act(() => tabTo(tile("a")))
+    await key("ArrowRight")
+    expect(focused()).toBe("b")
+    await key("ArrowDown")
+    expect(focused()).toBe("e")
+    await key("ArrowUp")
+    expect(focused()).toBe("b")
+    await key("End")
+    expect(focused()).toBe("e")
+    await key("ArrowDown")
+    expect(focused()).toBe("e")
+    await key("Home")
+    expect(focused()).toBe("a")
+    // Straight down from the last column lands on the shorter line under it.
+    await key("ArrowRight")
+    await key("ArrowRight")
+    await key("ArrowDown")
+    expect(focused()).toBe("e")
+    expect([inPreview(), onScreen()]).toEqual(["next", "room"])
+  })
+
+  it.each([
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ])("%s puts the tile in Preview, and nothing on screen", async (_name, pressed) => {
+    act(() => tabTo(tile("a")))
+    await key("ArrowRight")
+    await key(pressed)
+    expect([inPreview(), onScreen()]).toEqual(["b", "room"])
+  })
+
+  it("leaves Space to the page after a click on a tile", async () => {
+    await act(async () => clickInto(tile("b")))
+    await key(" ")
+    expect(onScreen()).toBe("b")
+  })
+
+  it("renames from the menu, and the keys come back to the tile", async () => {
+    act(() => tabTo(tile("a")))
+    menuOn("a")
+    await act(async () => menuItem("Rename")!.click())
+    await settle()
+    const field = document.activeElement as HTMLInputElement
+    expect(field.tagName).toBe("INPUT")
+    type(field, "Aisle")
+    await key("Enter")
+    expect(files()[0]).toBe("Aisle")
+    expect(focused()).toBe("a")
+    await key(" ")
+    expect([inPreview(), onScreen()]).toEqual(["Aisle", "room"])
+  })
+
+  it("moves focus on when a tile is removed, asked about or not", async () => {
+    act(() => tabTo(tile("a")))
+    menuOn("a")
+    await act(async () => menuItem("Remove from library")!.click())
+    await settle()
+    expect(files()).toEqual(["b", "c", "d", "e"])
+    expect(focused()).toBe("b")
+
+    const inSchedule = useMediaStore.getState().items[0]!
+    await act(async () => void useScheduleStore.getState().addMedia(inSchedule))
+    const answer = async (label: string) => {
+      menuOn("b")
+      await act(async () => menuItem("Remove from library")!.click())
+      await settle()
+      const buttons = document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')
+      await act(async () => [...buttons].find((b) => b.textContent === label)!.click())
+      await settle()
+    }
+    await answer("Keep it")
+    expect(focused()).toBe("b")
+    await answer("Remove")
+    expect(files()).toEqual(["c", "d", "e"])
+    expect(focused()).toBe("c")
+    await key(" ")
+    expect([inPreview(), onScreen()]).toEqual(["c", "room"])
+  })
+
+  it("draws only the tiles focus leaves and reaches", async () => {
+    act(() => tabTo(tile("a")))
+    drawn.clear()
+    await key("End")
+    expect(focused()).toBe("e")
+    expect(drawn).toEqual(new Set(["a", "e"]))
+  })
 })
