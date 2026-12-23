@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Slide, TextElement } from "@/types"
 import type { BroadcastTheme } from "@/types/broadcast"
-import { currentOf, type LivePayload } from "./stage-sync"
+import { currentOf, type LivePayload } from "./stage-text"
 
 const text = (id: string, value: string, role?: TextElement["role"]): TextElement =>
   ({ id, type: "text", text: value, role }) as TextElement

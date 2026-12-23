@@ -7,7 +7,7 @@ import { wrapText } from "@/lib/verse-renderer"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
+import { currentOf, type LivePayload, type StageData } from "@/lib/stage-text"
 
 const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })

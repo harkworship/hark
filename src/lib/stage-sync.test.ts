@@ -40,7 +40,8 @@ import {
 } from "@/stores/schedule-store"
 import type { Presentation, Slide, Song, Verse } from "@/types"
 import type { VerseRenderData } from "@/types/broadcast"
-import { initStageSync, type StageData } from "./stage-sync"
+import { initStageSync } from "./stage-sync"
+import type { StageData } from "./stage-text"
 
 const slide = (id: string): Slide => ({
   id,

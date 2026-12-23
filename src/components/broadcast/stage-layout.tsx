@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import { fitFontSize } from "@/lib/song-style"
-import type { StageCurrent, StageNext } from "@/lib/stage-sync"
+import type { StageCurrent, StageNext } from "@/lib/stage-text"
 
 /** The surrounding box owns its size. Only remeasure when it or its text changes. */
 function StageText({ text, className }: { text: string; className: string }) {

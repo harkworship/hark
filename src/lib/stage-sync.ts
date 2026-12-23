@@ -16,10 +16,9 @@ import { stageKey } from "@/lib/screen-geometry"
 import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { onChapterLoaded } from "@/lib/chapters"
-import { formatRemaining } from "@/lib/countdown"
 import { onFontsLoaded } from "@/lib/measure-canvas"
-import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
-import type { MediaItem, ScheduleItem, ScheduleSlide, Slide, TextElement } from "@/types"
+import { wordsOf, type StageData, type StageNext } from "@/lib/stage-text"
+import type { ScheduleItem, ScheduleSlide } from "@/types"
 
 /**
  * Control-window side of the stage display. Works out the next slide from the
@@ -38,27 +37,6 @@ export const useStageStore = create<StageState>((set) => ({
   message: "",
   setMessage: (message) => set({ message }),
 }))
-
-export interface StageNext {
-  label: string
-  text: string
-}
-
-export interface StageData {
-  next: StageNext | null
-  message: string
-}
-
-const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
-
-/**
- * The words a frame shows, for the stage and phones. A part of a two-language
- * hymn can hold only the second language.
- */
-export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">): string {
-  const words = textOf(render.segments)
-  return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
-}
 
 /** The slide Next would put on screen, with the item it belongs to and its place in it. */
 export interface NextTarget {
@@ -165,42 +143,4 @@ export function initStageSync(): void {
     push()
   })
   push()
-}
-
-export interface LivePayload {
-  theme: BroadcastTheme
-  verse: VerseRenderData | null
-  media?: MediaItem | null
-  slide?: Slide | null
-  countdown?: CountdownState | null
-}
-
-export interface StageCurrent {
-  label: string
-  text: string
-}
-
-/** Reduce the live payload to what the presenter needs to read. */
-export function currentOf(p: LivePayload | null, now: number): StageCurrent {
-  if (!p?.theme) return { label: "", text: "" }
-  if (p.slide) {
-    const all = p.slide.elements.filter((e): e is TextElement => e.type === "text")
-    const points = all.filter((e) => e.role === "summaryPoint")
-    const texts = (points.length > 0 ? points : all).map((e) => e.text).filter(Boolean)
-    return { label: "Slide", text: texts.join("   ") }
-  }
-  if (p.media) return { label: "Media", text: p.media.name }
-  if (p.countdown) {
-    return {
-      label: "Countdown",
-      text: `${formatRemaining(p.countdown.endsAtEpochMs - now)}  ${p.countdown.message ?? ""}`.trim(),
-    }
-  }
-  if (p.verse) {
-    return {
-      label: p.verse.reference,
-      text: wordsOf(p.verse),
-    }
-  }
-  return { label: "", text: "" }
 }

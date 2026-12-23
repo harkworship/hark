@@ -1,0 +1,67 @@
+import { formatRemaining } from "@/lib/countdown"
+import type { MediaItem, Slide, TextElement } from "@/types"
+import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
+
+/**
+ * What the stage display is sent and the words it shows. The stage window
+ * loads this, so nothing here may import a store.
+ */
+
+export interface StageNext {
+  label: string
+  text: string
+}
+
+export interface StageData {
+  next: StageNext | null
+  message: string
+}
+
+export interface LivePayload {
+  theme: BroadcastTheme
+  verse: VerseRenderData | null
+  media?: MediaItem | null
+  slide?: Slide | null
+  countdown?: CountdownState | null
+}
+
+export interface StageCurrent {
+  label: string
+  text: string
+}
+
+const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
+
+/**
+ * The words a frame shows, for the stage and phones. A part of a two-language
+ * hymn can hold only the second language.
+ */
+export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">): string {
+  const words = textOf(render.segments)
+  return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
+}
+
+/** Reduce the live payload to what the presenter needs to read. */
+export function currentOf(p: LivePayload | null, now: number): StageCurrent {
+  if (!p?.theme) return { label: "", text: "" }
+  if (p.slide) {
+    const all = p.slide.elements.filter((e): e is TextElement => e.type === "text")
+    const points = all.filter((e) => e.role === "summaryPoint")
+    const texts = (points.length > 0 ? points : all).map((e) => e.text).filter(Boolean)
+    return { label: "Slide", text: texts.join("   ") }
+  }
+  if (p.media) return { label: "Media", text: p.media.name }
+  if (p.countdown) {
+    return {
+      label: "Countdown",
+      text: `${formatRemaining(p.countdown.endsAtEpochMs - now)}  ${p.countdown.message ?? ""}`.trim(),
+    }
+  }
+  if (p.verse) {
+    return {
+      label: p.verse.reference,
+      text: wordsOf(p.verse),
+    }
+  }
+  return { label: "", text: "" }
+}

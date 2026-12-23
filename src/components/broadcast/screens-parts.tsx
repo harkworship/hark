@@ -23,7 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { computeNext, currentOf, useStageStore } from "@/lib/stage-sync"
+import { computeNext, useStageStore } from "@/lib/stage-sync"
+import { currentOf } from "@/lib/stage-text"
 import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind } from "@/stores/broadcast-store"
 import { useBroadcastStore, useScheduleStore } from "@/stores"
