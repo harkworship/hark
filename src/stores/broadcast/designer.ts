@@ -17,6 +17,15 @@ function showEdit(state: BroadcastState): void {
   if (editsGoLive(state)) void state.syncProgramToOutput()
 }
 
+/**
+ * After the theme being edited is saved or left for another, put the room in
+ * the look the On screen monitor shows. `was` is the state before. It matters
+ * only when the room had the edits.
+ */
+function settleRoom(was: BroadcastState, now: BroadcastState): void {
+  if (editsGoLive(was)) void now.syncProgramToOutput()
+}
+
 export const designer: Part<DesignerState> = (set, get) => ({
   designerTab: "scripture",
   setDesignerTab: (designerTab) => set({ designerTab }),
@@ -40,12 +49,14 @@ export const designer: Part<DesignerState> = (set, get) => ({
     if (theme) get().startEditing(theme.id)
   },
   startEditing: (themeId) => {
-    const theme = get().themes.find((t) => t.id === themeId)
+    const was = get()
+    const theme = was.themes.find((t) => t.id === themeId)
     if (!theme) return
     set({
       editingThemeId: themeId,
       draftTheme: { ...theme, updatedAt: Date.now() },
     })
+    settleRoom(was, get())
   },
   updateDraft: (updates) => {
     set((s) => ({
@@ -59,7 +70,8 @@ export const designer: Part<DesignerState> = (set, get) => ({
     showEdit(get())
   },
   saveDraft: () => {
-    const { draftTheme } = get()
+    const was = get()
+    const { draftTheme } = was
     if (!draftTheme) return
     // If editing a builtin, save as a new custom theme. A name the operator
     // typed is kept. The builtin's own name gets "(Custom)" so the two differ.
@@ -87,6 +99,7 @@ export const designer: Part<DesignerState> = (set, get) => ({
         editingThemeId: customTheme.id,
         draftTheme: customTheme,
       }))
+      settleRoom(was, get())
     } else {
       get().saveTheme(draftTheme)
     }

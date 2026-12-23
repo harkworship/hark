@@ -76,8 +76,6 @@ function switchKind(to: DesignerTab) {
     if (theme) s.startEditing(theme.id)
   }
   s.setDesignerTab(to)
-  // An unsaved draft may have been on the output. Put the saved theme back.
-  void bs().syncProgramToOutput()
 }
 
 /** Asks before leaving with unsaved changes, then does what was asked. */

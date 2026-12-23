@@ -42,6 +42,7 @@ describe("the theme designer and the room", () => {
     expect(sent()).toEqual(["Undone"])
 
     store().startEditing(OTHER.id)
+    sent()
     store().updateDraft({ name: "Not on screen" })
     store().replaceDraft({ ...store().draftTheme!, name: "Not on screen either" })
     expect(sent()).toEqual([])
@@ -77,6 +78,28 @@ describe("the theme designer and the room", () => {
     store().setDesignerOpen(false)
     expect(sent()).toEqual([SCRIPTURE.name])
     expect(store().draftTheme).toBeNull()
+  })
+
+  it("puts the saved look back when another theme is opened, or the edits are dropped", () => {
+    store().startEditing(SCRIPTURE.id)
+    store().updateDraft({ name: "Unsaved" })
+    sent()
+    store().startEditing(OTHER.id)
+    expect(sent()).toEqual([SCRIPTURE.name])
+
+    store().startEditing(SCRIPTURE.id)
+    store().updateDraft({ name: "Unsaved" })
+    sent()
+    store().discardDraft()
+    expect(sent()).toEqual([SCRIPTURE.name])
+  })
+
+  it("sends nothing when a theme the room isn't in is opened or saved", () => {
+    store().startEditing(OTHER.id)
+    store().updateDraft({ name: "Not on screen" })
+    store().saveDraft()
+    store().startEditing(SONG.id)
+    expect(sent()).toEqual([])
   })
 
   it("does nothing when an edit or a save comes in with no theme open", () => {
@@ -122,6 +145,36 @@ describe("saving over a built-in theme", () => {
     store().saveDraft()
     return store().themes.at(-1)
   }
+
+  /** A hymn on screen, in the built-in look that scripture uses too, as on a new computer. */
+  const hymnInTheSharedLook = () => {
+    const shared = BUILTIN_THEMES[0]!
+    useBroadcastStore.setState({
+      themes: [...BUILTIN_THEMES],
+      scriptureThemeId: shared.id,
+      songThemeId: shared.id,
+    })
+    store().setProgram(VERSE, null, null, "song")
+    store().startEditing(shared.id)
+    store().updateDraft({ name: "Bigger words" })
+    return shared
+  }
+
+  it("puts a hymn back in its own look when only scripture takes the copy", () => {
+    const shared = hymnInTheSharedLook()
+    sent()
+    store().saveDraft()
+    expect(programTheme(store()).name).toBe(shared.name)
+    expect(sent().at(-1)).toBe(shared.name)
+  })
+
+  it("leaves the hymn in the edited look when songs take the copy", () => {
+    store().setDesignerTab("song")
+    hymnInTheSharedLook()
+    store().saveDraft()
+    expect(programTheme(store()).name).toBe("Bigger words")
+    expect(sent().at(-1)).toBe("Bigger words")
+  })
 
   it("keeps the name typed, and marks a copy that kept the built-in's name", () => {
     expect(saved("Easter")).toMatchObject({ name: "Easter", builtin: false })
