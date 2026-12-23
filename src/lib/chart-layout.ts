@@ -44,7 +44,9 @@ export function layoutChart(el: ChartInput): ChartLayout {
   const first = el.series[0]
   const slices =
     isRound && first
-      ? sliceColors(first.color, Math.max(el.categories.length, first.values.length))
+      ? sliceColors(first.color, Math.max(el.categories.length, first.values.length)).map(
+          (color, i) => first.pointColors?.[i] ?? color,
+        )
       : []
   const items = isRound
     ? slices.map((color, i) => ({ name: el.categories[i] ?? String(i + 1), color }))

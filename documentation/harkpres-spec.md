@@ -210,7 +210,16 @@ interface ChartElement extends SlideElementBase {
   kind: "bar" | "column" | "line" | "area" | "pie" | "doughnut" | "scatter"
   stacked?: "none" | "stacked" | "percent"
   categories: string[]
-  series: { name: string; values: (number | null)[]; color: string; labels?: boolean }[]
+  series: {
+    name: string
+    values: (number | null)[]
+    color: string
+    /** A colour of its own for each slice or bar, in the order of values. null takes the usual one. */
+    pointColors?: (string | null)[]
+    labels?: boolean
+    /** Where each value sits across a scatter chart. */
+    x?: (number | null)[]
+  }[]
   title?: string
   legend?: "none" | "top" | "right" | "bottom" | "left"
   axes?: { valueMin?: number; valueMax?: number; gridlines?: boolean; format?: string }
@@ -402,6 +411,7 @@ Each feature has a status:
 | Tables, merged cells, table styles | `table` with styles resolved into each cell | Exact |
 | Charts of the seven kinds in the schema | `chart`, drawn from cached values | Close |
 | Other chart kinds (radar, stock, surface, combo) | the nearest kind; combo charts use their first type | Flagged |
+| Charts with gradient, pattern or picture fills, or a doughnut with several rings | plain colours; the first ring | Flagged |
 | SmartArt with its stored drawing (`dsp:drawing`) | shapes and text, grouped | Exact |
 | SmartArt without a stored drawing | a bulleted text box built from its data | Flagged |
 | Embedded and linked video and audio | `video` and `audio`, with the file in `media/` | Exact for embedded files. Flagged for linked files, which point outside the deck. |

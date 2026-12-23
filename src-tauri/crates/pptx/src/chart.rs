@@ -4,6 +4,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::color::color_child;
 use crate::xml::{parse_xml, XmlNode};
 
 const PALETTE: [&str; 6] = [
@@ -56,18 +57,10 @@ fn kind_of(node: &XmlNode) -> Option<Kind> {
     })
 }
 
-fn is_colour(n: &XmlNode) -> bool {
-    matches!(
-        n.name.as_str(),
-        "a:srgbClr" | "a:schemeClr" | "a:sysClr" | "a:prstClr" | "a:scrgbClr"
-    )
-}
-
 /// The colour of a `solidFill` child of `node`, resolved by `color`, which is
 /// given the colour element itself (`a:srgbClr`, `a:schemeClr`...).
 fn solid(node: &XmlNode, color: &dyn Fn(&XmlNode) -> Option<String>) -> Option<String> {
-    let fill = node.child("a:solidFill")?;
-    color(fill.children.iter().find(|c| is_colour(c))?)
+    color(color_child(node.child("a:solidFill")?)?)
 }
 
 fn flag(node: &XmlNode, name: &str) -> Option<bool> {
@@ -171,14 +164,43 @@ fn series_name(ser: &XmlNode, index: usize) -> String {
         .unwrap_or_else(|| format!("Series {}", index + 1))
 }
 
-fn series_colour(
-    ser: &XmlNode,
-    index: usize,
+/// The plain colour a series, or one point of it, is given. A line or a dot may take
+/// it from its outline. On a filled mark that is only the border.
+fn own_colour(
+    node: &XmlNode,
+    filled: bool,
     color: &dyn Fn(&XmlNode) -> Option<String>,
-) -> String {
-    ser.child("c:spPr")
-        .and_then(|sp| solid(sp, color).or_else(|| solid(sp.child("a:ln")?, color)))
-        .unwrap_or_else(|| PALETTE[index % PALETTE.len()].to_string())
+) -> Option<String> {
+    let sp = node.child("c:spPr")?;
+    let outline = || solid(sp.child("a:ln").filter(|_| !filled)?, color);
+    solid(sp, color).or_else(outline)
+}
+
+/// The colour each value has of its own, where it has one. A file can name any place,
+/// so one past the last value is passed over.
+fn point_colours(
+    ser: &XmlNode,
+    values: usize,
+    filled: bool,
+    color: &dyn Fn(&XmlNode) -> Option<String>,
+) -> Vec<Option<String>> {
+    let mut out = vec![None; values];
+    for point in ser.children_named("c:dPt") {
+        let at = point.child("c:idx").and_then(|i| i.attr("val")?.parse::<usize>().ok());
+        if let Some(own) = at.and_then(|at| out.get_mut(at)) {
+            *own = own_colour(point, filled, color);
+        }
+    }
+    out
+}
+
+/// Whether a series or a point is painted with something other than a plain colour.
+fn has_odd_fill(node: &XmlNode) -> bool {
+    node.child("c:spPr").is_some_and(|sp| {
+        ["a:gradFill", "a:pattFill", "a:blipFill", "a:noFill"]
+            .iter()
+            .any(|fill| sp.child(fill).is_some())
+    })
 }
 
 fn legend(chart: &XmlNode) -> &'static str {
@@ -299,8 +321,8 @@ fn title(chart: &XmlNode) -> Option<String> {
 
 /// The `ChartElement` fields other than its frame, or what to tell the operator when
 /// Hark can't show the chart. `color` resolves a colour element such as
-/// `a:schemeClr` to a CSS colour. A chart kind Hark has no exact match for
-/// carries `"flag": "chart-kind"`.
+/// `a:schemeClr` to a CSS colour. A chart that won't look the way PowerPoint draws it
+/// carries `"flag": "chart-partial"`.
 pub(crate) fn chart_element(
     chart_xml: &[u8],
     color: &dyn Fn(&XmlNode) -> Option<String>,
@@ -317,6 +339,8 @@ pub(crate) fn chart_element(
     let kind = kind_of(first).ok_or(NOT_DRAWN)?;
     let combo = types.len() > 1;
     let scatter = kind.name == "scatter";
+    let filled = !matches!(kind.name, "line" | "scatter");
+    let by_point = matches!(kind.name, "pie" | "doughnut" | "bar" | "column");
 
     let stacked = match first.child("c:grouping").and_then(|g| g.attr("val")) {
         Some("stacked") => "stacked",
@@ -328,19 +352,31 @@ pub(crate) fn chart_element(
         return Err(TOO_BIG);
     }
     let labels = shows_values(first).unwrap_or(false);
+    // Hark draws the first ring of a doughnut, and fills everything with plain colours.
+    let odd = |s: &XmlNode| has_odd_fill(s) || s.children_named("c:dPt").any(has_odd_fill);
+    let mut partial = combo
+        || kind.approximate
+        || (kind.name == "doughnut" && sers.len() > 1)
+        || (filled && sers.iter().any(|s| odd(s)));
     let series: Vec<Value> = sers
         .iter()
         .enumerate()
         .map(|(i, ser)| {
             let points = |name: &str| ser.child(name).and_then(cache_of);
-            let values = points(if scatter { "c:yVal" } else { "c:val" });
+            let values = points(if scatter { "c:yVal" } else { "c:val" })
+                .map_or_else(Vec::new, numbers);
+            let whole = own_colour(ser, filled, color)
+                .unwrap_or_else(|| PALETTE[i % PALETTE.len()].to_string());
+            let own = point_colours(ser, values.len(), filled, color);
             let mut s = Map::new();
             s.insert("name".into(), json!(series_name(ser, i)));
-            s.insert(
-                "values".into(),
-                json!(values.map_or_else(Vec::new, numbers)),
-            );
-            s.insert("color".into(), json!(series_colour(ser, i, color)));
+            s.insert("values".into(), json!(values));
+            if !by_point {
+                partial |= own.iter().flatten().any(|c| *c != whole);
+            } else if own.iter().any(Option::is_some) {
+                s.insert("pointColors".into(), json!(own));
+            }
+            s.insert("color".into(), json!(whole));
             if let Some(xs) = points("c:xVal").filter(|_| scatter) {
                 s.insert("x".into(), json!(across(xs)));
             }
@@ -374,8 +410,8 @@ pub(crate) fn chart_element(
         }
     }
     out.insert("font".into(), font(&root, color));
-    if combo || kind.approximate {
-        out.insert("flag".into(), json!("chart-kind"));
+    if partial {
+        out.insert("flag".into(), json!("chart-partial"));
     }
     Ok(out)
 }
@@ -495,6 +531,69 @@ mod tests {
         assert_eq!(chart(&d, "")["kind"], "doughnut");
     }
 
+    fn point(at: usize, fill: &str) -> String {
+        format!(r#"<c:dPt><c:idx val="{at}"/><c:bubble3D val="0"/><c:spPr>{fill}</c:spPr></c:dPt>"#)
+    }
+
+    fn filled(hex: &str) -> String {
+        format!(r#"<a:solidFill><a:srgbClr val="{hex}"/></a:solidFill>"#)
+    }
+
+    #[test]
+    fn slices_and_bars_keep_a_colour_of_their_own() {
+        let points = [
+            point(0, &filled("FF0000")),
+            point(2, &filled("00FF00")),
+            // Past the last value, and not a place at all.
+            point(4_000_000_000, &filled("0000FF")),
+            r#"<c:dPt><c:idx val="-1"/></c:dPt>"#.into(),
+        ]
+        .concat();
+        for tag in ["pieChart", "doughnutChart", "barChart"] {
+            let v = chart(
+                &format!("<c:{tag}>{}</c:{tag}>", ser("Share", VALS, &points)),
+                "",
+            );
+            assert_eq!(
+                v["series"][0]["pointColors"],
+                json!(["#ff0000", null, "#00ff00"]),
+                "{tag}"
+            );
+            assert!(v.get("flag").is_none(), "{tag}");
+        }
+        let border = format!("<a:ln>{}</a:ln>", filled("FFFFFF"));
+        let look = format!("<c:spPr>{border}</c:spPr>{}", point(0, &border));
+        let v = chart(&format!("<c:pieChart>{}</c:pieChart>", ser("Share", VALS, &look)), "");
+        assert_eq!(v["series"][0]["color"], "#4472c4", "a border isn't the slice's colour");
+        assert!(v["series"][0].get("pointColors").is_none());
+    }
+
+    #[test]
+    fn a_look_hark_cannot_draw_is_flagged() {
+        let odd = |plot: String| chart(&plot, "").get("flag").is_some();
+        let sp = |fill: &str| format!("<c:spPr>{fill}</c:spPr>");
+        for fill in ["<a:gradFill/>", "<a:pattFill/>", "<a:blipFill/>", "<a:noFill/>"] {
+            for look in [point(0, fill), sp(fill)] {
+                let ser = ser("Share", VALS, &look);
+                assert!(odd(format!("<c:pieChart>{ser}</c:pieChart>")), "{look}");
+                assert!(odd(format!("<c:barChart>{ser}</c:barChart>")), "{look}");
+            }
+        }
+        // A line and its dots are one colour. Its own fill is never seen.
+        let red = sp(&format!("<a:ln>{}</a:ln>", filled("FF0000")));
+        let line = |look: &str| {
+            let ser = ser("A", VALS, &format!("{red}{look}"));
+            odd(format!("<c:lineChart>{ser}</c:lineChart>"))
+        };
+        assert!(line(&point(1, &format!("<a:ln>{}</a:ln>", filled("00FF00")))));
+        assert!(!line(&point(1, &format!("<a:ln>{}</a:ln>", filled("FF0000")))));
+        assert!(!line(r#"<c:dPt><c:idx val="1"/><c:bubble3D val="0"/></c:dPt>"#));
+        // Hark draws the first ring.
+        let two = format!("{}{}", ser("A", VALS, ""), ser("B", VALS, ""));
+        assert!(odd(format!("<c:doughnutChart>{two}</c:doughnutChart>")));
+        assert!(!odd(format!("<c:pieChart>{two}</c:pieChart>")));
+    }
+
     #[test]
     fn scatter_has_x_values_and_uses_the_y_axis() {
         let plot = r#"<c:scatterChart><c:ser><c:tx><c:v>Dots</c:v></c:tx>
@@ -557,7 +656,7 @@ mod tests {
             let plot = format!("<c:{tag}>{}</c:{tag}>", ser("A", VALS, ""));
             let v = chart(&plot, "");
             assert_eq!(v["kind"], kind, "{tag}");
-            assert_eq!(v["flag"], "chart-kind", "{tag}");
+            assert_eq!(v["flag"], "chart-partial", "{tag}");
         }
     }
 
@@ -571,7 +670,7 @@ mod tests {
         let v = chart(&plot, "");
         assert_eq!(v["kind"], "column");
         assert_eq!(v["series"].as_array().unwrap().len(), 1);
-        assert_eq!(v["flag"], "chart-kind");
+        assert_eq!(v["flag"], "chart-partial");
     }
 
     #[test]

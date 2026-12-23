@@ -405,6 +405,8 @@ export interface ChartSeries {
   name: string
   values: (number | null)[]
   color: string
+  /** The slices or bars with a colour of their own, one entry per value. The rest take the usual colour. */
+  pointColors?: (string | null)[]
   /** Scatter x values. */
   x?: (number | null)[]
   labels?: boolean

@@ -151,6 +151,44 @@ describe("layoutChart", () => {
     expect(ring.marks.filter((m) => m.kind === "slice").length).toBeGreaterThan(0)
   })
 
+  it("draws a slice in its own colour when it has one, and names it so in the legend", () => {
+    const ring = layoutChart({
+      ...base,
+      kind: "doughnut",
+      legend: "right",
+      series: [
+        {
+          name: "S",
+          values: [1, 2, 3],
+          color: "#4472C4",
+          labels: true,
+          pointColors: ["#ffffff", null, "#112233"],
+        },
+      ],
+    })
+    const colors = ["#ffffff", "#ED7D31", "#112233"]
+    expect(ring.marks.map((m) => m.color)).toEqual(colors)
+    expect(ring.legend.map((l) => l.color)).toEqual(colors)
+    expect(ring.dataLabels.map((l) => l.color)).toEqual(["#000000", "#ffffff", "#ffffff"])
+  })
+
+  it("draws a bar in its own colour when it has one", () => {
+    const series = [
+      {
+        name: "S",
+        values: [1, 2, 3],
+        color: "#111111",
+        labels: true,
+        pointColors: [null, "#ffffff"],
+      },
+    ]
+    for (const kind of ["bar", "column"] as const) {
+      const l = layoutChart({ ...base, kind, series, stacked: "stacked" })
+      expect(l.marks.map((m) => m.color)).toEqual(["#111111", "#ffffff", "#111111"])
+      expect(l.dataLabels.map((t) => t.color)).toEqual(["#ffffff", "#000000", "#ffffff"])
+    }
+  })
+
   it("draws a line per series and skips gaps", () => {
     const l = layoutChart({
       ...base,

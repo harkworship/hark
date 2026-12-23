@@ -46,11 +46,11 @@ fn log_report(report: &Value) {
     }
 }
 
-/// What the operator should check after an import, when slides or objects
-/// were left out or a picture is only partly drawn. Guesses that keep the slide looking right, like a changed
-/// transition, stay in the log.
+/// What the operator should check after an import: slides or objects that were left
+/// out, and pictures and charts that lost some of their look.
+/// Guesses that keep the slide looking right, like a changed transition, stay in the log.
 fn import_note(report: &Value) -> Option<String> {
-    let (mut blank, mut left_out, mut partial) = (0usize, 0usize, false);
+    let (mut blank, mut left_out, mut partial, mut charts) = (0usize, 0usize, false, 0usize);
     for slide in report["slides"].as_array().into_iter().flatten() {
         for issue in slide["issues"].as_array().into_iter().flatten() {
             match issue["code"].as_str() {
@@ -59,6 +59,7 @@ fn import_note(report: &Value) -> Option<String> {
                     left_out += 1;
                 }
                 Some("picture-partial") => partial = true,
+                Some("chart-partial") => charts += 1,
                 _ => {}
             }
         }
@@ -75,6 +76,9 @@ fn import_note(report: &Value) -> Option<String> {
     // count would say more than there are.
     if partial {
         parts.push("Some pictures may look different.".into());
+    }
+    if charts > 0 {
+        parts.push(format!("{} may look different.", plural(charts, "chart", "charts")));
     }
     (!parts.is_empty()).then(|| format!("{} Check the deck before the service.", parts.join(" ")))
 }
@@ -252,6 +256,16 @@ mod tests {
         assert_eq!(import_note(&guesses), None);
         let partial = serde_json::json!({"slides": [{"issues": [{"code": "picture-partial"}, {"code": "picture-partial"}]}]});
         assert_eq!(import_note(&partial).as_deref(), Some("Some pictures may look different. Check the deck before the service."));
+    }
+
+    #[test]
+    fn the_note_names_charts_that_lost_some_of_their_look() {
+        let deck = |charts: usize| {
+            let issues = vec![serde_json::json!({"code": "chart-partial"}); charts];
+            import_note(&serde_json::json!({"slides": [{"issues": issues}]})).unwrap()
+        };
+        assert_eq!(deck(1), "1 chart may look different. Check the deck before the service.");
+        assert_eq!(deck(2), "2 charts may look different. Check the deck before the service.");
     }
 
     #[test]
