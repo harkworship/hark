@@ -95,6 +95,7 @@ export function chapterOf(translationId: number, bookNumber: number, chapter: nu
 const booksKey = (translationId: number) => String(translationId)
 const chapterKey = (translationId: number, bookNumber: number, chapter: number) =>
   `${translationId}:${bookNumber}:${chapter}`
+const songKey = (hymnalSlug: string, id: number) => `${hymnalSlug}:${id}`
 
 /** Whether the book names for this Bible could not be read. Re-renders when that changes. */
 export function useBooksFailed(translationId: number): boolean {
@@ -110,15 +111,21 @@ export function useChapterFailed(translationId: number, bookNumber?: number, cha
   )
 }
 
+/** Whether this song could not be read, which is not the same as having no verses. */
+export function useSongFailed(hymnalSlug: string, id: number): boolean {
+  return useSyncExternalStore(subscribe, () => songs.failed(songKey(hymnalSlug, id)))
+}
+
 export const booksFailed = (translationId: number) => books.failed(booksKey(translationId))
 export const chapterFailed = (translationId: number, bookNumber: number, chapter: number) =>
   chapters.failed(chapterKey(translationId, bookNumber, chapter))
 export const retryBooks = (translationId: number) => books.retry(booksKey(translationId))
 export const retryChapter = (translationId: number, bookNumber: number, chapter: number) =>
   chapters.retry(chapterKey(translationId, bookNumber, chapter))
+export const retrySong = (hymnalSlug: string, id: number) => songs.retry(songKey(hymnalSlug, id))
 
 export function songOf(hymnalSlug: string, id: number): Promise<Song | null> {
-  return songs(`${hymnalSlug}:${id}`, () =>
+  return songs(songKey(hymnalSlug, id), () =>
     invoke<Song | null>("get_song", { hymnal: hymnalSlug, id }),
   )
 }

@@ -1,4 +1,6 @@
-import { Fragment, useRef } from "react"
+import { Fragment, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Loader } from "@/components/ui/loader"
 import { cn } from "@/lib/utils"
 
 /** Key hints at the foot of the finder and the picker. */
@@ -14,6 +16,30 @@ export function Hints({ items }: { items: [keys: string, label: string][] }) {
         </Fragment>
       ))}
     </p>
+  )
+}
+
+/** Asks again for something that couldn't be read, and says so while it does. */
+export function TryAgain({ onRetry }: { onRetry: () => Promise<unknown> | void }) {
+  const [trying, setTrying] = useState(false)
+  return (
+    <Button
+      variant="secondary"
+      disabled={trying}
+      onClick={() => {
+        setTrying(true)
+        void Promise.resolve(onRetry()).finally(() => setTrying(false))
+      }}
+    >
+      {trying ? (
+        <>
+          <Loader />
+          Trying…
+        </>
+      ) : (
+        "Try again"
+      )}
+    </Button>
   )
 }
 
