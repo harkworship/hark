@@ -1,11 +1,14 @@
 /** The theme designer and its draft. */
 import { editsGoLive } from "./output"
-import { isOnAir } from "./on-air"
+import { feedCarries } from "./on-air"
 import type { BroadcastState, Part, DesignerState } from "./state"
 
-/** True while unsaved edits to a theme show on the room screen as they are made. */
+/**
+ * True while unsaved edits to a theme show on the room screen as they are made.
+ * Only words and a countdown are drawn in a theme. A clip or a slide is not.
+ */
 export function isEditingOnScreen(s: BroadcastState): boolean {
-  return editsGoLive(s) && isOnAir(s)
+  return editsGoLive(s) && (feedCarries(s) || s.programCountdown !== null)
 }
 
 /**

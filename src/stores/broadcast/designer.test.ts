@@ -4,7 +4,8 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }))
 
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
-import { programTheme, useBroadcastStore } from "@/stores/broadcast-store"
+import { isEditingOnScreen, programTheme, useBroadcastStore } from "@/stores/broadcast-store"
+import type { MediaItem, Slide } from "@/types"
 
 const [SCRIPTURE, SONG, OTHER] = BUILTIN_THEMES.map((theme) => ({ ...theme, builtin: false }))
 const VERSE = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
@@ -47,6 +48,29 @@ describe("the theme designer and the room", () => {
     store().replaceDraft({ ...store().draftTheme!, name: "Not on screen either" })
     expect(sent()).toEqual([])
     expect(store().draftTheme?.name).toBe("Not on screen either")
+  })
+
+  it("says the edits are on screen only while the room sees something drawn in that theme", () => {
+    const { setProgram, startCountdown, clearProgram } = store()
+    const media = { id: "m", kind: "video", src: "a.mp4", name: "a" } as MediaItem
+    const slide = { id: "s", elements: [], background: {} } as unknown as Slide
+    // A clip or a slide from the schedule brings an empty text layer along.
+    const noWords = { reference: "", segments: [] }
+    store().startEditing(SCRIPTURE.id)
+    expect(isEditingOnScreen(store())).toBe(true)
+
+    setProgram(null, media)
+    expect(isEditingOnScreen(store())).toBe(false)
+    setProgram(noWords, media)
+    expect(isEditingOnScreen(store())).toBe(false)
+    setProgram(noWords, null, slide)
+    expect(isEditingOnScreen(store())).toBe(false)
+
+    // A countdown takes the colour and the font of the theme.
+    startCountdown({ endsAtEpochMs: Date.now() + 60_000, message: "", onZero: "hold" })
+    expect(isEditingOnScreen(store())).toBe(true)
+    clearProgram()
+    expect(isEditingOnScreen(store())).toBe(false)
   })
 
   it("keeps the edits in the room through a Show and Blank", () => {
