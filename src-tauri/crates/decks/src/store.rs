@@ -306,10 +306,13 @@ mod tests {
     #[test]
     fn rejects_bad_ids_and_mismatched_decks() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(write_deck(dir.path(), "../x", &deck("../x", "t", 1)), Err(DeckError::BadId)));
+        let long = "a".repeat(65);
+        for id in ["../x", "", ".", "..", "a/b", "a\\b", "C:x", "a b", &long] {
+            assert!(matches!(write_deck(dir.path(), id, &deck(id, "t", 1)), Err(DeckError::BadId)), "{id}");
+            assert!(matches!(delete_deck(dir.path(), id), Err(DeckError::BadId)), "{id}");
+        }
         assert!(matches!(write_deck(dir.path(), "a", &deck("b", "t", 1)), Err(DeckError::BadId)));
         assert!(write_deck(dir.path(), "a", "not json").is_err());
-        assert!(matches!(delete_deck(dir.path(), "a/b"), Err(DeckError::BadId)));
         assert!(!decks_dir(dir.path()).join("a").exists());
     }
 
@@ -323,6 +326,12 @@ mod tests {
         commit_index(dir.path(), Vec::new(), &[], Some(&order)).unwrap();
         let ids = |l: &Loaded| l.decks.iter().map(|t| serde_json::from_str::<Value>(t).unwrap()["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(ids(&load_all(dir.path()).unwrap()), ["c", "a", "b"]);
+        // A deck saved again keeps its place, and one the order doesn't name goes after.
+        write_deck(dir.path(), "c", &deck("c", "c", 2)).unwrap();
+        write_deck(dir.path(), "d", &deck("d", "d", 1)).unwrap();
+        commit_index(dir.path(), Vec::new(), &[], Some(&["b".to_owned(), "c".to_owned()])).unwrap();
+        assert_eq!(ids(&load_all(dir.path()).unwrap()), ["b", "c", "a", "d"]);
+        delete_deck(dir.path(), "d").unwrap();
         fs::remove_file(index_path(dir.path())).unwrap();
         assert_eq!(ids(&load_all(dir.path()).unwrap()), ["a", "b", "c"]);
         assert_eq!(index(dir.path()).len(), 3);

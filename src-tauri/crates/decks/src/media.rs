@@ -243,6 +243,36 @@ mod tests {
         assert!(put_library_picture(dir.path(), &library, "gone.png").is_err());
     }
 
+    /// A picture stored under a type that decks don't carry would show here and be
+    /// missing from the deck once it's shared.
+    #[test]
+    fn every_kind_of_picture_is_stored_and_can_go_in_a_shared_deck() {
+        let dir = tempfile::tempdir().unwrap();
+        let carried = |stored: &str, ext: &str| {
+            let name = stored.strip_prefix("deck-media/").unwrap();
+            assert_eq!(crate::container::stored_ext(name), Some(ext), "{stored}");
+            assert!(crate::container::is_media_ext(ext), "{ext}");
+        };
+        for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"] {
+            fs::write(dir.path().join(format!("a.{ext}")), ext).unwrap();
+            carried(&put_library_picture(dir.path(), dir.path(), &format!("a.{ext}")).unwrap(), ext);
+        }
+        for (mime, ext) in [
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/jpg", "jpg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/bmp", "bmp"),
+            ("image/tiff", "tiff"),
+            ("image/avif", "avif"),
+            ("image/svg+xml", "svg"),
+            ("IMAGE/PNG", "png"),
+        ] {
+            carried(&put_data_url(dir.path(), &format!("data:{mime};base64,aGk=")).unwrap(), ext);
+        }
+    }
+
     #[test]
     fn parses_base64_and_percent_urls() {
         let (ext, bytes) = parse_data_url("data:image/png;base64,aGk=").unwrap();

@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
@@ -176,6 +176,60 @@ fn title_inherits_master_and_report_is_filled() {
     assert_eq!(el["fontSize"], 80);
     // The frontend scales it as a number, so a 0 has to be there.
     assert_eq!(el["letterSpacing"], 0);
+}
+
+#[test]
+fn links_in_the_words_go_where_the_file_says_or_nowhere() {
+    let words = |name: &str, attrs: &str, inside: &str| {
+        format!("<a:r><a:rPr {attrs}>{inside}</a:rPr><a:t>{name}</a:t></a:r>")
+    };
+    let link = |id: &str| format!(r#"<a:hlinkClick r:id="{id}"/>"#);
+    let jump = r#"<a:hlinkClick r:id="rNext" action="ppaction://hlinksldjump"/>"#;
+    let own = format!(r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>{}"#, link("rWeb"));
+    let runs = [
+        words("plain", "", ""),
+        words("web", "", &link("rWeb")),
+        words("old", "", &link("rOld")),
+        words("mail", "", &link("rMail")),
+        words("jump", "", jump),
+        words("own", r#"u="none""#, &own),
+        words("script", "", &link("rScript")),
+        words("file", "", &link("rFile")),
+        words("gone", "", &link("rGone")),
+    ]
+    .concat();
+    let body = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="W"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6350000" cy="6350000"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr/><a:p>{runs}</a:p></p:txBody></p:sp>"#
+    );
+    let outside = r#"" TargetMode="External"#;
+    let targets = [
+        ("rWeb", format!("https://x.org{outside}")),
+        ("rOld", format!("http://x.org{outside}")),
+        ("rMail", format!("mailto:a@x.org{outside}")),
+        ("rScript", format!("javascript:x(){outside}")),
+        ("rFile", format!("file:///C:/a.exe{outside}")),
+        ("rNext", "slide2.xml".to_string()),
+    ];
+    let links = targets.iter().map(|(id, target)| (*id, "hyperlink", target.as_str())).collect();
+    let deck = run(&deck_with(&[(slide(&body, ""), links), (slide(TITLE, ""), vec![])], &[], "")).unwrap();
+    let runs = &deck["slides"][0]["elements"][0]["paragraphs"][0]["runs"];
+    let run_of = |name: &str| runs.as_array().unwrap().iter().find(|r| r["text"] == name).unwrap();
+    for (name, want) in [
+        ("web", json!({"url": "https://x.org"})),
+        ("old", json!({"url": "http://x.org"})),
+        ("mail", json!({"url": "mailto:a@x.org"})),
+        ("jump", json!({"slide": 1})),
+    ] {
+        let r = run_of(name);
+        assert_eq!((&r["link"], &r["color"], &r["underline"]), (&want, &json!("#0563c1"), &json!(true)), "{name}");
+    }
+    assert_eq!(run_of("own")["color"], "#00ff00");
+    assert!(run_of("own").get("underline").is_none());
+    for name in ["plain", "script", "file", "gone"] {
+        assert!(run_of(name).get("link").is_none(), "{name}");
+    }
 }
 
 #[test]

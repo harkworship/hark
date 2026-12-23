@@ -323,10 +323,42 @@ mod tests {
             resolve_rel("ppt/slides", "/ppt/media/i.png"),
             "ppt/media/i.png"
         );
+        assert_eq!(resolve_rel("ppt/slides", r"..\media\i.png"), "ppt/media/i.png");
+        assert_eq!(resolve_rel("ppt/slides", "./a//b.png"), "ppt/slides/a/b.png");
+        assert_eq!(resolve_rel("ppt", "../../../a.png"), "a.png");
+    }
+
+    #[test]
+    fn a_part_is_found_whatever_way_its_name_was_written() {
+        let zip = crate::tests::zip_of(&[
+            ("ppt/media/My Photo.PNG", b"1".to_vec()),
+            ("ppt/media/a%20b.png", b"2".to_vec()),
+            ("ppt/media/a b.png", b"3".to_vec()),
+        ]);
+        let pkg = Package::open(&zip).unwrap();
+        for (asked, held) in [
+            ("ppt/media/My Photo.PNG", "ppt/media/My Photo.PNG"),
+            ("ppt/media/My%20Photo.PNG", "ppt/media/My Photo.PNG"),
+            ("ppt/media/my%20photo.png", "ppt/media/My Photo.PNG"),
+            ("PPT/Media/my photo.png", "ppt/media/My Photo.PNG"),
+            // The name as it's written comes before what it could stand for.
+            ("ppt/media/a%20b.png", "ppt/media/a%20b.png"),
+            ("ppt/media/gone.png", "ppt/media/gone.png"),
+        ] {
+            assert_eq!(pkg.entry_for(asked.into()), held, "{asked}");
+        }
+    }
+
+    #[test]
+    fn links_are_kept_beside_the_part_they_belong_to() {
+        assert_eq!(rels_path_for("ppt/slides/slide1.xml"), "ppt/slides/_rels/slide1.xml.rels");
+        assert_eq!(rels_path_for("deck.xml"), "_rels/deck.xml.rels");
+        assert_eq!(rels_path_for(""), "_rels/.rels");
     }
 
     #[test]
     fn rejects_bad_names() {
+        assert!(!name_ok(""));
         assert!(!name_ok("../evil"));
         assert!(!name_ok("ppt/../../evil"));
         assert!(!name_ok("/abs"));

@@ -241,6 +241,31 @@ mod tests {
     }
 
     #[test]
+    fn nothing_that_can_act_or_change_later_stays_in_a_drawing() {
+        for tag in [
+            "script", "foreignObject", "iframe", "object", "embed", "handler", "listener", "set", "animate",
+            "animateMotion", "animateTransform", "animateColor",
+        ] {
+            let tidy = r#"<svg><g><rect width="1"/></g></svg>"#;
+            for active in [format!("<{tag}/>"), format!("<x:{tag}><path/></x:{tag}>")] {
+                assert_eq!(clean(&tidy.replace("<rect", &format!("{active}<rect"))), tidy, "{active}");
+            }
+        }
+        assert_eq!(clean(r##"<svg><a href="#x" title="vb&#10;script:x"/></svg>"##), r##"<svg><a href="#x"/></svg>"##);
+    }
+
+    #[test]
+    fn a_drawing_keeps_the_pictures_packed_inside_it() {
+        for kind in ["png", "jpeg", "jpg", "gif", "webp", "bmp"] {
+            let s = format!(r#"<svg><image href="data:image/{kind};base64,AA"/></svg>"#);
+            assert_eq!(clean(&s), s);
+        }
+        for link in ["data:text/html,x", "data:image/svg+xml,x", "file:///a.png", "//x.org/a.png"] {
+            assert_eq!(clean(&format!(r#"<svg><image href="{link}"/></svg>"#)), "<svg><image/></svg>", "{link}");
+        }
+    }
+
+    #[test]
     fn non_svg_is_refused() {
         assert!(clean_svg(b"<html><script>x</script></html>").is_err());
         assert!(clean_svg(b"\x1f\x8b\x08 gzip").is_err());

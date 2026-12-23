@@ -128,3 +128,102 @@ impl<'a> Walker<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xml::parse_xml;
+
+    /// A layout's or a master's boxes, each named after its settings.
+    fn boxes(settings: &[&str]) -> Vec<XmlNode> {
+        let made = |ph: &&str| {
+            parse_xml(
+                format!("<p:sp><p:nvSpPr><p:cNvPr name='{ph}'/><p:nvPr><p:ph {ph}/></p:nvPr></p:nvSpPr></p:sp>")
+                    .as_bytes(),
+            )
+            .unwrap()
+        };
+        settings.iter().map(made).collect()
+    }
+
+    fn name(found: Option<&XmlNode>) -> &str {
+        found.and_then(|n| n.path(&["p:nvSpPr", "p:cNvPr"])?.attr("name")).unwrap_or("none")
+    }
+
+    fn ph(settings: &str) -> XmlNode {
+        parse_xml(format!("<p:ph {settings}/>").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_box_takes_after_the_layout_box_with_its_number_then_its_kind() {
+        let layout = boxes(&[
+            r#"type="title""#,
+            r#"type="body" idx="1""#,
+            r#"idx="2""#,
+            r#"type="body""#,
+            r#"type="ftr" idx="11""#,
+        ]);
+        let list: Vec<&XmlNode> = layout.iter().collect();
+        for (slide, want) in [
+            (r#"type="title""#, r#"type="title""#),
+            (r#"type="ctrTitle""#, r#"type="title""#),
+            (r#"idx="2""#, r#"idx="2""#),
+            // The number wins over the kind.
+            (r#"type="body" idx="2""#, r#"idx="2""#),
+            // No box has this number, so only one without a number will do.
+            (r#"type="body" idx="7""#, r#"type="body""#),
+            (r#"idx="7""#, "none"),
+            (r#"type="body""#, r#"type="body" idx="1""#),
+            (r#"type="ftr""#, r#"type="ftr" idx="11""#),
+            (r#"type="dt""#, "none"),
+        ] {
+            assert_eq!(name(ph_match(&list, &ph(slide))), want, "{slide}");
+        }
+    }
+
+    #[test]
+    fn a_layout_box_takes_after_the_masters_title_words_or_footer() {
+        let master = boxes(&[
+            r#"type="title""#,
+            r#"type="body""#,
+            r#"type="dt""#,
+            r#"type="ftr""#,
+            r#"type="sldNum""#,
+        ]);
+        let list: Vec<&XmlNode> = master.iter().collect();
+        for (kinds, want) in [
+            ("title ctrTitle", "title"),
+            ("body subTitle obj chart pic tbl", "body"),
+            ("dt", "dt"),
+            ("ftr", "ftr"),
+            ("sldNum", "sldNum"),
+        ] {
+            for kind in kinds.split(' ') {
+                let found = master_match(&list, &ph(&format!(r#"type="{kind}""#)));
+                assert_eq!(name(found), format!(r#"type="{want}""#), "{kind}");
+            }
+        }
+        assert_eq!(name(master_match(&list, &ph(""))), r#"type="body""#);
+    }
+
+    #[test]
+    fn each_kind_of_box_has_the_role_hark_gives_it() {
+        for (kind, role) in [
+            (Some("title"), Some("title")),
+            (Some("ctrTitle"), Some("title")),
+            (Some("subTitle"), Some("subtitle")),
+            (Some("body"), Some("body")),
+            (None, Some("body")),
+            (Some("dt"), Some("date")),
+            (Some("ftr"), Some("footer")),
+            (Some("sldNum"), Some("slideNumber")),
+            (Some("chart"), None),
+        ] {
+            assert_eq!(kind_and_role(kind).1, role, "{kind:?}");
+        }
+        let styled = |kind| kind_and_role(Some(kind)).0;
+        assert!(matches!(styled("ctrTitle"), PhKind::Title));
+        assert!(matches!(styled("subTitle"), PhKind::Body));
+        assert!(matches!(styled("ftr"), PhKind::Other));
+    }
+}

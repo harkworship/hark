@@ -909,6 +909,12 @@ mod tests {
         assert!((run(Op::Sat2, 10.0, 1.0, 1.0) - 7.071_067_8).abs() < 1e-6);
         assert!((run(Op::Cat2, 10.0, 1.0, 1.0) - 7.071_067_8).abs() < 1e-6);
         assert_eq!(run(Op::Sqrt, -4.0, 0.0, 0.0), 0.0);
+        assert_eq!(run(Op::Sqrt, 9.0, 0.0, 0.0), 3.0);
+        assert_eq!(run(Op::Abs, -4.0, 0.0, 0.0), 4.0);
+        assert_eq!(run(Op::Max, 2.0, 5.0, 0.0), 5.0);
+        assert_eq!(run(Op::Min, 2.0, 5.0, 0.0), 2.0);
+        assert!((run(Op::Tan, 10.0, 2_700_000.0, 0.0) - 10.0).abs() < 1e-9);
+        assert_eq!(run(Op::Val, 7.0, 5.0, 3.0), 7.0);
     }
 
     #[test]

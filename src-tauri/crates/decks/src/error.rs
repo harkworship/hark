@@ -154,7 +154,7 @@ mod tests {
     fn a_drive_that_was_pulled_out_is_said_in_plain_words() {
         // Pulled out while reading or writing, then gone when the next file was asked for.
         #[cfg(windows)]
-        let codes = [21, 31, 59, 64, 433, 1117, 1167];
+        let codes = [21, 31, 55, 59, 64, 433, 1006, 1112, 1117, 1167];
         #[cfg(target_os = "macos")]
         let codes = [5, 6, 19, 64];
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -170,7 +170,14 @@ mod tests {
 
     #[test]
     fn a_shared_folder_that_went_away_is_said_like_a_drive_that_did() {
-        for kind in [ErrorKind::StaleNetworkFileHandle, ErrorKind::TimedOut, ErrorKind::NotConnected] {
+        for kind in [
+            ErrorKind::HostUnreachable,
+            ErrorKind::NetworkDown,
+            ErrorKind::NetworkUnreachable,
+            ErrorKind::NotConnected,
+            ErrorKind::StaleNetworkFileHandle,
+            ErrorKind::TimedOut,
+        ] {
             assert_eq!(
                 disk_reason(&kind.into()),
                 "that drive stopped answering. Check that it's connected, then try again.",
@@ -191,6 +198,16 @@ mod tests {
                 "another program is using that file. Close it there, then try again.",
                 "{e}"
             );
+        }
+    }
+
+    #[test]
+    fn a_drive_that_cannot_take_the_file_sends_the_operator_to_another() {
+        for (kind, reason) in [
+            (ErrorKind::FileTooLarge, "that drive can't hold a file this big. Use another drive."),
+            (ErrorKind::ReadOnlyFilesystem, "that drive is read-only. Use another drive."),
+        ] {
+            assert_eq!(disk_reason(&kind.into()), reason);
         }
     }
 

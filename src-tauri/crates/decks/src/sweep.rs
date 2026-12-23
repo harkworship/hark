@@ -229,8 +229,16 @@ mod tests {
         let dir = setup();
         let other = tempfile::tempdir().unwrap();
         fs::write(other.path().join("schedule.json"), format!(r#"{{"x":"deck-media/{B}"}}"#)).unwrap();
-        let swept = sweep_at(dir.path(), &[other.path().to_owned()], &[], DAY, later());
-        assert_eq!(swept.removed, 0);
+        let empty = tempfile::tempdir().unwrap();
+        let extra = [empty.path().to_owned(), other.path().to_owned()];
+        assert_eq!(sweep_at(dir.path(), &extra, &[], DAY, later()).removed, 0);
+
+        // The app's own folder holds saved files too, and so does the decks folder.
+        for file in ["themes.json", "decks/index.json"] {
+            let dir = setup();
+            fs::write(dir.path().join(file), format!(r#"{{"x":"deck-media/{B}"}}"#)).unwrap();
+            assert_eq!(sweep_at(dir.path(), &[], &[], DAY, later()).removed, 0, "{file}");
+        }
 
         let dir = setup();
         let shown = vec![format!(r#"{{"slide":"deck-media/{B}"}}"#)];

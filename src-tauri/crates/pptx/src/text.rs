@@ -658,6 +658,7 @@ pub(crate) fn style_child_color(w: &Walker, style: Option<&XmlNode>, name: &str)
 pub(crate) mod tests {
     use super::*;
     use crate::color::tests::cx;
+    use crate::color::ColorCx;
     use crate::ctx::DeckCx;
     use crate::media::MediaTable;
     use crate::pkg::Package;
@@ -665,6 +666,11 @@ pub(crate) mod tests {
     use crate::xml::parse_xml;
 
     pub(crate) fn with_walker<R>(f: impl FnOnce(&mut Walker) -> R) -> R {
+        with_colours(&cx(), f)
+    }
+
+    /// The same, in a deck with other theme colours and styles.
+    pub(crate) fn with_colours<R>(color: &ColorCx, f: impl FnOnce(&mut Walker) -> R) -> R {
         let zip = crate::tests::tiny_zip();
         let pkg = Package::open(&zip).unwrap();
         let deck = DeckCx {
@@ -681,9 +687,8 @@ pub(crate) mod tests {
             ],
             id_prefix: String::new(),
         };
-        let color = cx();
         let rels = Rels::default();
-        let mut w = Walker::new(&deck, &color, &rels, 1, 3);
+        let mut w = Walker::new(&deck, color, &rels, 1, 3);
         f(&mut w)
     }
 
@@ -795,6 +800,90 @@ pub(crate) mod tests {
         );
     }
 
+    /// The bullet in front of a line with these paragraph settings.
+    fn bullet(settings: &str) -> Value {
+        let xml = format!("<p:txBody><a:p><a:pPr>{settings}</a:pPr><a:r><a:t>x</a:t></a:r></a:p></p:txBody>");
+        body(&xml, &[], &[]).body["paragraphs"][0]["bullet"].clone()
+    }
+
+    #[test]
+    fn a_bullet_from_a_symbol_font_becomes_the_shape_it_drew() {
+        let drawn = |font: &str, c: &str| {
+            let b = bullet(&format!(r#"<a:buFont typeface="{font}"/><a:buChar char="{c}"/>"#));
+            (b["char"].as_str().unwrap().to_string(), b.get("font").is_some())
+        };
+        for (chars, shape) in [
+            ("§\u{f0a7}", "▪"),
+            ("Ø\u{f0d8}", "➢"),
+            ("ü\u{f0fc}", "✓"),
+            ("q\u{f071}", "❑"),
+            ("v\u{f076}", "❖"),
+            ("n\u{f06e}", "■"),
+            ("l\u{f06c}", "●"),
+            ("o\u{f06f}", "○"),
+            ("p", "□"),
+            ("á", "⇨"),
+            ("è\u{f0e8}", "➔"),
+            ("þ", "☑"),
+            ("x", "✗"),
+            ("us", "◆"),
+            ("Z", "•"),
+        ] {
+            for c in chars.chars() {
+                assert_eq!(drawn("Wingdings", &c.to_string()), (shape.into(), false), "{c:?}");
+            }
+        }
+        for (c, shape) in [("·", "•"), ("\u{f0b7}", "•"), ("o", "○"), ("§", "▪"), ("-", "–"), ("+", "+")] {
+            assert_eq!(drawn("Symbol", c), (shape.into(), false), "{c:?}");
+        }
+        // Any other font draws its own, so its name is kept.
+        assert_eq!(drawn("Courier New", "o"), ("o".into(), true));
+    }
+
+    #[test]
+    fn a_bullet_keeps_its_own_size_and_colour_and_none_is_none() {
+        let own = bullet(
+            r#"<a:buClr><a:srgbClr val="FF0000"/></a:buClr><a:buSzPct val="80000"/><a:buChar char="*"/>"#,
+        );
+        assert_eq!(own, json!({"char": "*", "color": "#ff0000", "size": 0.8}));
+        assert_eq!(bullet(r#"<a:buSzPct val="100000"/><a:buChar char="*"/>"#), json!({"char": "*"}));
+        assert_eq!(bullet("<a:buNone/>"), Value::Null);
+    }
+
+    #[test]
+    fn words_line_up_and_turn_the_way_the_file_says() {
+        let look = |align: &str, settings: &str| {
+            let xml = format!("<p:txBody><a:p><a:pPr {align}/><a:r><a:t>x</a:t></a:r></a:p></p:txBody>");
+            body(&xml, &[], &[&format!("<a:bodyPr {settings}/>")]).body
+        };
+        for (names, side) in [("l", "left"), ("ctr", "center"), ("r", "right"), ("just justLow dist thaiDist", "justify")] {
+            for name in names.split(' ') {
+                assert_eq!(look(&format!(r#"algn="{name}""#), "")["align"], side, "{name}");
+            }
+        }
+        for (name, place) in [("t", "top"), ("ctr", "middle"), ("b", "bottom")] {
+            assert_eq!(look("", &format!(r#"anchor="{name}""#))["vAlign"], place, "{name}");
+        }
+        assert_eq!(look("", "")["vAlign"], "top");
+        for name in ["vert", "eaVert", "wordArtVert", "mongolianVert"] {
+            assert_eq!(look("", &format!(r#"vert="{name}""#))["vertical"], "vert", "{name}");
+        }
+        assert_eq!(look("", r#"vert="vert270""#)["vertical"], "vert270");
+        assert!(look("", r#"vert="horz""#).get("vertical").is_none());
+    }
+
+    #[test]
+    fn exact_line_spacing_and_the_gap_between_letters_are_kept() {
+        let out = body(
+            r#"<p:txBody><a:p><a:pPr><a:lnSpc><a:spcPts val="2400"/></a:lnSpc></a:pPr><a:r><a:rPr spc="300"/><a:t>x</a:t></a:r></a:p></p:txBody>"#,
+            &[],
+            &[],
+        );
+        assert_eq!(out.body["paragraphs"][0]["lineHeight"], json!({"px": 48}));
+        assert_eq!(out.body["lineHeight"].as_f64().unwrap(), 1.2);
+        assert_eq!(out.body["letterSpacing"], 6);
+    }
+
     #[test]
     fn insets_anchor_and_columns() {
         let out = body(
@@ -831,6 +920,17 @@ pub(crate) mod tests {
             &[r"<a:bodyPr><a:normAutofit/></a:bodyPr>"],
         );
         assert_eq!(plain.body["fit"], "shrink");
+        // The slide's own box has the last word over its layout's.
+        let off = body(
+            r"<p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
+            &[],
+            &[
+                r#"<a:bodyPr><a:normAutofit fontScale="50000"/></a:bodyPr>"#,
+                r"<a:bodyPr><a:noAutofit/></a:bodyPr>",
+            ],
+        );
+        assert!(off.body.get("fit").is_none());
+        assert_eq!(off.body["fontSize"], 36);
     }
 
     #[test]

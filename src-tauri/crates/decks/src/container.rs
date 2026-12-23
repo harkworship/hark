@@ -116,6 +116,10 @@ mod tests {
         assert_eq!(stored_ext("0123456789abcdef.tar.gz"), None);
         assert_eq!(stored_ext("../0123456789abcdef.png"), None);
         assert_eq!(stored_ext("0123456789abcdef."), None);
+        assert_eq!(stored_ext("0123456789abcdef.toolong"), None);
+        assert_eq!(stored_ext("0123456789abcde.png"), None);
+        assert!(["normal", "italic", "oblique"].into_iter().all(is_font_style));
+        assert!(!is_font_style("slanted"));
     }
 
     #[test]

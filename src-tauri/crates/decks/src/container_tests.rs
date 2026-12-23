@@ -500,6 +500,31 @@ fn fonts_whose_licence_forbids_sharing_stay_out() {
 }
 
 #[test]
+fn every_face_of_a_font_travels_but_the_one_whose_licence_forbids_it() {
+    let s = source();
+    let fonts = tempfile::tempdir().unwrap();
+    let faces: Vec<FaceFile> = [(400, "normal", 0u16), (700, "normal", 8), (400, "italic", 0), (900, "normal", 2)]
+        .into_iter()
+        .map(|(weight, style, fs_type)| {
+            let path = fonts.path().join(format!("{weight}{style}.ttf"));
+            fs::write(&path, font_with_fs_type(fs_type)).unwrap();
+            FaceFile { weight, style: style.into(), path, index: 0 }
+        })
+        .collect();
+    let deck = json!({ "id": "d", "title": "t", "slides": [{ "id": "s", "background": {}, "elements": [
+        { "type": "text", "fontFamily": "Gotham" }] }] });
+    let dest = fonts.path().join("d.harkpres");
+    let report = export_deck(s.dir.path(), &deck.to_string(), &dest, "1", &|_| faces.clone()).unwrap();
+    assert_eq!(report.fonts_packed, ["Gotham"]);
+
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(import_path(other.path(), &dest).unwrap().new_fonts, 3);
+    let index = read_fonts_index(other.path()).unwrap();
+    let got: BTreeSet<_> = index.iter().map(|e| (e.weight, e.style.as_str())).collect();
+    assert_eq!(got, BTreeSet::from([(400, "normal"), (700, "normal"), (400, "italic")]));
+}
+
+#[test]
 fn fonts_that_are_missing_or_too_big_are_reported() {
     let s = source();
     let fonts = tempfile::tempdir().unwrap();
@@ -552,8 +577,12 @@ fn media_entries_of_other_types_are_ignored() {
     let mut entries = basics(3);
     entries.push(("media/0123456789abcdef.html", b"<script>alert(1)</script>".to_vec(), true));
     entries.push(("media/0123456789abcdef.exe", b"MZ".to_vec(), true));
+    entries.push(("media/fedcba9876543210.mkv", b"a video".to_vec(), true));
+    entries.push(("media/fedcba9876543211.opus", b"a sound".to_vec(), true));
     import_bytes(root.path(), &build_zip(&entries)).unwrap();
-    assert!(files_under(root.path()).iter().all(|p| !p.ends_with(".html") && !p.ends_with(".exe")));
+    let files = files_under(root.path());
+    let kinds: BTreeSet<_> = files.iter().filter_map(|p| Path::new(p).extension()?.to_str()).collect();
+    assert_eq!(kinds, BTreeSet::from(["mkv", "opus"]));
 }
 
 #[test]

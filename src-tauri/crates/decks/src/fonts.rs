@@ -163,9 +163,19 @@ mod tests {
         assert!(add_font(dir.path(), "Commissioner SemiBold", 400, "normal", &data).unwrap());
         assert!(!add_font(dir.path(), "commissioner semibold", 400, "normal", &data).unwrap());
         assert!(add_font(dir.path(), "Commissioner SemiBold", 700, "normal", &data).unwrap());
+        assert!(add_font(dir.path(), "Commissioner SemiBold", 400, "italic", &data).unwrap());
+        assert!(add_font(dir.path(), "Commissioner", 400, "normal", &data).unwrap());
         let index = read_fonts_index(dir.path()).unwrap();
-        assert_eq!(index.len(), 2);
-        assert_eq!(index[0].family, "Commissioner SemiBold");
+        let kept: Vec<_> = index.iter().map(|e| (e.family.as_str(), e.weight, e.style.as_str())).collect();
+        assert_eq!(
+            kept,
+            [
+                ("Commissioner SemiBold", 400, "normal"),
+                ("Commissioner SemiBold", 700, "normal"),
+                ("Commissioner SemiBold", 400, "italic"),
+                ("Commissioner", 400, "normal"),
+            ]
+        );
         assert!(fonts_dir(dir.path()).join(&index[0].file).is_file());
         // The same bytes are stored once.
         assert_eq!(index[0].file, index[1].file);

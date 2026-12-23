@@ -286,6 +286,31 @@ mod tests {
     }
 
     #[test]
+    fn every_part_of_a_deck_is_known_by_its_namespace() {
+        for (uris, prefix) in [
+            ("http://schemas.openxmlformats.org/presentationml/2006/main http://purl.oclc.org/ooxml/presentationml/main", "p:"),
+            ("http://schemas.openxmlformats.org/drawingml/2006/main http://purl.oclc.org/ooxml/drawingml/main", "a:"),
+            ("http://schemas.openxmlformats.org/officeDocument/2006/relationships http://purl.oclc.org/ooxml/officeDocument/relationships", "r:"),
+            ("http://schemas.openxmlformats.org/drawingml/2006/chart http://purl.oclc.org/ooxml/drawingml/chart", "c:"),
+            ("http://schemas.openxmlformats.org/drawingml/2006/diagram http://purl.oclc.org/ooxml/drawingml/diagram", "dgm:"),
+            ("http://schemas.microsoft.com/office/drawing/2008/diagram", "dsp:"),
+            ("http://schemas.openxmlformats.org/markup-compatibility/2006", "mc:"),
+            ("http://schemas.microsoft.com/office/powerpoint/2010/main", "p14:"),
+            ("http://schemas.microsoft.com/office/powerpoint/2015/09/main", "p159:"),
+            ("http://schemas.microsoft.com/office/drawing/2010/main", "a14:"),
+            ("http://schemas.microsoft.com/office/drawing/2014/chartex", "cx:"),
+            ("http://purl.org/dc/elements/1.1/", "dc:"),
+            ("http://schemas.openxmlformats.org/package/2006/relationships", ""),
+            ("urn:something-else", "odd:"),
+        ] {
+            for uri in uris.split(' ') {
+                let x = parse_xml(format!(r#"<odd:part xmlns:odd="{uri}"/>"#).as_bytes()).unwrap();
+                assert_eq!(x.name, format!("{prefix}part"), "{uri}");
+            }
+        }
+    }
+
+    #[test]
     fn entities_stay_in_place_inside_the_words() {
         let x = parse_xml(
             "<a:t note=\"Bread &amp; wine&#10;&#x2014; Luke 22\">Jesus&#8217; words &lt;b&gt; &amp; <![CDATA[deeds & more]]>, Ɔkristoni</a:t>"
