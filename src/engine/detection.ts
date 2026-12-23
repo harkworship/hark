@@ -43,9 +43,9 @@ let heard = 0
  * labelled with the translation it is in. When that is not the Bible the
  * operator has picked since, or the detection has no words (a verse past the
  * end of the chapter, or one this Bible leaves out), there is nothing to
- * offer: null.
+ * offer: null. Undefined means it couldn't be read, so it may well be there.
  */
-async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> {
+async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null | undefined> {
   const translationId = useBibleStore.getState().activeTranslationId
   const fallback: Verse | null =
     d.translation_id === translationId && d.verse_text.trim()
@@ -68,8 +68,9 @@ async function resolveDetectionVerse(d: DetectionResult): Promise<Verse | null> 
       verse: d.verse,
     })
     return full?.text ? full : fallback
-  } catch {
-    return fallback
+  } catch (e) {
+    console.error("[detection] a heard verse was not read", e)
+    return fallback ?? undefined
   }
 }
 
@@ -228,9 +229,10 @@ function byChapter(hits: DetectionResult[]): DetectionResult[][] {
 /**
  * Load the words of hits in one chapter. A passage loads its chapter once.
  * One verse, a chapter's first verse, or a passage whose chapter would not
- * load, falls back to the verse lookup, so a hit is never lost to it.
+ * load, falls back to the verse lookup, so a hit is never lost to it. Null
+ * when there is nothing to offer, undefined when it couldn't be read.
  */
-async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
+async function loadHeard(group: DetectionResult[]): Promise<Heard | null | undefined> {
   const [first] = group
   if (!first) return null
   const chapterOnly = first.is_chapter_only
@@ -240,7 +242,8 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
   }
   if (verses.length === 0) {
     const looked = await Promise.all(group.map(resolveDetectionVerse))
-    verses = looked.filter((v): v is Verse => v !== null)
+    verses = looked.filter((v) => v != null)
+    if (verses.length === 0 && looked.includes(undefined)) return undefined
   }
   if (verses.length === 0) return null
   const one = group.length === 1 && verses.length === 1 && !first.verse_end
@@ -251,6 +254,14 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null> {
     confidence: Math.min(...group.map((d) => d.confidence)),
     autoQueued: group.some((d) => d.auto_queued),
   }
+}
+
+/** Hark is sure of what it heard, but its words can't be read, so no card comes up. */
+function sayUnread(name: string, where: "Bible" | "song") {
+  notify.warn(`Heard ${name}, but couldn't open it`, {
+    id: "heard-load",
+    detail: `Nothing changed. Find it in the ${where} search instead.`,
+  })
 }
 
 /**
@@ -269,18 +280,24 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   const batch = direct.length > 0 ? ++heard : heard
   const session = transcription.session()
   const rev = currentProgramRevision()
+  const groups = byChapter(direct)
   const [passages, others] = await Promise.all([
-    Promise.all(byChapter(direct).map(loadHeard)),
+    Promise.all(groups.map(loadHeard)),
     Promise.all(
       detections
         .filter((d) => !isStageable(d))
         .map(async (d) => ({ d, verse: await resolveDetectionVerse(d) })),
     ),
   ])
-  const heardNow = passages.filter((p): p is Heard => p !== null)
+  const heardNow = passages.filter((p) => p != null)
   // Heard in a transcription that has since stopped: nothing may stage or queue.
   if (session !== transcription.session()) return
   const newest = batch === heard
+
+  const unread = groups.find(
+    (g, i) => passages[i] === undefined && !g.some((d) => isMaybe(d.confidence)),
+  )
+  if (unread && newest) sayUnread(unread[0]!.verse_ref, "Bible")
 
   for (const passage of heardNow) {
     const sure = isSure(passage.autoQueued, passage.confidence)
@@ -394,13 +411,8 @@ export async function handleSongDetections(detections: SongDetectionResult[]): P
   // Auto-queueable songs are numbers and exactly cued titles.
   const top = sorted[0]
   const topSong = resolved.get(`${top.hymnalSlug}:${top.songId}`)
-  if (!topSong && newest) {
-    const name = top.number === null ? top.title : `Hymn ${top.number}`
-    notify.warn(`Heard ${name}, but couldn't open it`, {
-      id: "heard-load",
-      detail: "Nothing changed. Find it in the song search instead.",
-    })
-  }
+  if (!topSong && newest && !isMaybe(top.confidence) && !songOnAir(top))
+    sayUnread(top.number === null ? top.title : `Hymn ${top.number}`, "song")
   if (topSong) {
     const sure = isSure(top.autoQueued, top.confidence)
     if (newest && autoTakes(sure, rev)) {
