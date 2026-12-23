@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { CastIcon, TriangleAlertIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { applyNdiOutput, readNdiFeed } from "@/lib/ndi-lifecycle"
+import { ndiErrorText } from "@/lib/ndi-status"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -102,14 +103,17 @@ export function VideoSection() {
                   : "Video feed is off"}
           </p>
           {error ? (
-            <p className="flex items-start gap-2 text-compact font-medium text-warning">
+            <p
+              title={error}
+              className="flex items-start gap-2 text-compact font-medium text-warning"
+            >
               <TriangleAlertIcon className="mt-px size-4 shrink-0" aria-hidden />
               {failed === "stop"
                 ? "The feed didn't stop"
                 : on
                   ? "The feed didn't restart"
                   : "The feed didn't start"}
-              : {error}
+              : {ndiErrorText(error)}
             </p>
           ) : (
             <p className="flex items-center gap-2 text-compact text-text-2">
