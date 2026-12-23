@@ -19,6 +19,8 @@ const disk = vi.hoisted(() => ({
   keys: {} as Record<string, Record<string, unknown>>,
   saved: {} as Record<string, Record<string, unknown>>,
   fail: false,
+  /** The library can't be read at start. */
+  failOpen: false,
   /** A file whose writes fail, when only one does. */
   failFile: null as string | null,
   // A write waits on this before it lands, so a test can hold the disk.
@@ -32,7 +34,10 @@ vi.mock("@/stores/sermon-summary-persist", () => ({ flushSermonSummary: flushSer
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args: unknown) => {
     const { opened, written } = await import("@/test/deck-commands")
-    if (cmd === "decks_open") return opened(disk.items)
+    if (cmd === "decks_open") {
+      if (disk.failOpen) throw new Error("unreadable")
+      return opened(disk.items)
+    }
     if (cmd !== "decks_write") return undefined
     disk.libraryWrites++
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -70,8 +75,13 @@ import { invoke } from "@tauri-apps/api/core"
 import {
   flushPresentations,
   hydratePresentations,
+  hydratePresentationThemes,
   usePresentationStore,
 } from "@/stores/presentation-store"
+import { initBiblePersistence, useBibleStore } from "@/stores/bible-store"
+import { hydrateBrandKit, useBrandStore } from "@/stores/brand-store"
+import { hydrateBroadcastThemes } from "@/stores/broadcast-store"
+import { hydrateMedia, useMediaStore } from "@/stores/media-store"
 import { hydrateNdi, useNdiStore } from "@/stores/ndi-store"
 import { hydrateSettings, useSettingsStore } from "@/stores/settings-store"
 import { hydrateSchedule, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
@@ -148,6 +158,31 @@ describe("saveOnClose", () => {
     expect((disk.saved["ndi.json"]?.audience as { sourceName: string }).sourceName).toBe(
       "Hall feed",
     )
+  })
+
+  it("writes media, theme, brand kit and Bible changes made just before the close", async () => {
+    await Promise.all([
+      hydrateMedia(),
+      hydrateBroadcastThemes(),
+      hydratePresentationThemes(),
+      hydrateBrandKit(),
+      initBiblePersistence(),
+    ])
+    useMediaStore.setState({ leftovers: ["/old.mp4"] })
+    const other = BUILTIN_THEMES.at(-1)!.id
+    useBroadcastStore.setState({ songThemeId: other })
+    usePresentationStore.setState({ defaultPresentationThemeId: "mine" })
+    useBrandStore.getState().addColour("#38d6ff")
+    useBibleStore.getState().setActiveTranslation(7)
+
+    await closeWindow()
+    expect(disk.saved["media-library.json"]).toMatchObject({ leftovers: ["/old.mp4"] })
+    expect(disk.saved["broadcast-themes.json"]).toMatchObject({ songThemeId: other })
+    expect(disk.saved["presentation-themes.json"]).toMatchObject({
+      defaultPresentationThemeId: "mine",
+    })
+    expect(disk.saved["brand-kit.json"]).toMatchObject({ kit: { colours: ["#38d6ff"] } })
+    expect(disk.saved["bible.json"]).toMatchObject({ activeTranslationId: 7 })
   })
 
   it("writes the open deck, edits and all, before the window goes", async () => {
@@ -541,6 +576,66 @@ describe("saveOnClose", () => {
       expect(first.preventDefault).not.toHaveBeenCalled()
       expect(onDisk(disk.items, id)?.title).toBe("Slow write")
     })
+  })
+})
+
+/**
+ * A start where the deck library never loaded. Its decks are not written this
+ * session, and the operator was told so at start.
+ */
+describe("a quit when the deck library never loaded", () => {
+  async function restart() {
+    vi.resetModules()
+    disk.failOpen = true
+    const [decks, schedule, { saveOnClose: onClose }] = await Promise.all([
+      import("@/stores/presentation-store"),
+      import("@/stores/schedule-store"),
+      import("./save-on-close"),
+    ])
+    await decks.hydratePresentations().catch(() => {})
+    await schedule.hydrateSchedule()
+    schedule.useScheduleStore.getState().addMedia({
+      id: "m1",
+      kind: "image",
+      src: "/a.png",
+      path: "/a.png",
+      name: "a",
+      fit: "cover",
+      loop: false,
+      mute: false,
+    })
+    let handler: Handler | null = null
+    await onClose({
+      onCloseRequested: async (h: Handler) => {
+        handler = h
+        return () => {}
+      },
+    } as never)
+    return { quit: handler!, rows: schedule.useScheduleStore.getState().items }
+  }
+  afterEach(() => void (disk.failOpen = false))
+
+  it("saves the rest and doesn't ask about the decks", async () => {
+    const { quit, rows } = await restart()
+    const writes = disk.libraryWrites
+    const event = { preventDefault: vi.fn() }
+    await quit(event)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect(askMock).not.toHaveBeenCalled()
+    expect(disk.libraryWrites).toBe(writes)
+    expect((disk.schedule as ScheduleItem[]).at(-1)?.id).toBe(rows.at(-1)!.id)
+  })
+
+  it("still asks when the schedule didn't save, and names only that", async () => {
+    const { quit } = await restart()
+    disk.failFile = "schedule.json"
+    askMock.mockResolvedValue(false)
+    const event = { preventDefault: vi.fn() }
+    await quit(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+    const [message, opts] = askMock.mock.calls.at(-1)!
+    expect(message).toContain("couldn't write the schedule to disk")
+    expect(opts.title).toBe("The schedule didn't save")
   })
 })
 

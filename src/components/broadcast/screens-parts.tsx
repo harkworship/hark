@@ -23,11 +23,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { computeNext, useStageStore } from "@/lib/stage-sync"
+import { comingUp, useStageStore } from "@/lib/stage-sync"
 import { currentOf } from "@/lib/stage-text"
 import { displayKey } from "@/engine/screen-watch"
 import { isOnAir, pickThemeForKind, programTheme } from "@/stores/broadcast-store"
-import { useBroadcastStore, useScheduleStore } from "@/stores"
+import { useBroadcastStore, usePreviewHolds, useScheduleStore } from "@/stores"
 import { useOutputStore } from "@/stores/output-store"
 import { useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
 import { cn } from "@/lib/utils"
@@ -361,17 +361,19 @@ export function StagePicture({
   const slide = useBroadcastStore((s) => s.programSlide)
   const countdown = useBroadcastStore((s) => s.programCountdown)
   const message = useStageStore((s) => s.message)
-  // The next slide follows the schedule's cursor.
+  // The next slide follows the schedule's cursor, or what Preview holds.
   useScheduleStore((s) => s.liveItem)
   useScheduleStore((s) => s.liveSlideIndex)
+  useScheduleStore((s) => s.cuedItem)
+  useScheduleStore((s) => s.cuedIndex)
+  usePreviewHolds()
   const now = useClock()
   const current = currentOf({ theme, verse: program, media, slide, countdown }, now)
-  const next = computeNext()
   const clock = new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
   return (
     <Monitor className={SHRINK}>
       <ScreenFrame size={size}>
-        <StageLayout current={current} clock={clock} next={next} message={message} />
+        <StageLayout current={current} clock={clock} coming={comingUp()} message={message} />
       </ScreenFrame>
       {!open && (
         <Cover icon={MonitorIcon} thumb={thumb}>

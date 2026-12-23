@@ -13,26 +13,39 @@ interface DeckFont {
 
 const added = new Set<string>()
 
+/** How long to wait before trying a face that wouldn't load again. */
+export const RETRY_MS = 1000
+
+const TRIES = 3
+
+/** Text falls back to its next font until the face loads. */
+function add(f: DeckFont, key: string, tries = TRIES): void {
+  added.add(key)
+  const face = new FontFace(f.family, `url("${convertFileSrc(f.path)}")`, {
+    weight: String(f.weight),
+    style: f.style,
+  })
+  document.fonts.add(face)
+  face.load().catch((e: unknown) => {
+    document.fonts.delete(face)
+    if (tries > 1) return void setTimeout(() => add(f, key, tries - 1), RETRY_MS)
+    added.delete(key)
+    console.error(`[fonts] ${f.family} did not load`, e)
+  })
+}
+
 /**
  * Add every font that came with a deck to this window and load it now, so a
  * slide never reaches the screen in a fallback font and then changes. Faces
  * are usually a few hundred KB each. Safe to call again: a face already added
- * is skipped.
+ * is skipped, and one that couldn't load is tried again.
  */
 export async function loadDeckFonts(): Promise<void> {
   if (typeof FontFace === "undefined" || typeof document === "undefined") return
   const fonts = await invoke<DeckFont[]>("deck_fonts")
   for (const f of fonts) {
     const key = `${f.family}|${f.weight}|${f.style}|${f.path}`
-    if (added.has(key)) continue
-    added.add(key)
-    const face = new FontFace(f.family, `url("${convertFileSrc(f.path)}")`, {
-      weight: String(f.weight),
-      style: f.style,
-    })
-    document.fonts.add(face)
-    // A face that can't load is dropped quietly: the text falls back to its next font.
-    void face.load().catch(() => document.fonts.delete(face))
+    if (!added.has(key)) add(f, key)
   }
 }
 

@@ -32,10 +32,10 @@ export function hydrateBroadcastThemes(): Promise<void> {
       if (bad !== -1) throw new Error(`Theme ${bad + 1} is not a valid theme`)
     }
     const customThemes = rawThemes as BroadcastTheme[] | undefined
-    const scriptureId = (await store.get("scriptureThemeId")) as string | undefined
-    const songId = (await store.get("songThemeId")) as string | undefined
+    const scriptureId = await store.get("scriptureThemeId")
+    const songId = await store.get("songThemeId")
     // Older saves had one active theme. It seeds both per-type defaults.
-    const legacyId = (await store.get("activeThemeId")) as string | undefined
+    const legacyId = await store.get("activeThemeId")
     // Saves from before the Song designer have no format. Their hymns keep
     // the text area they were made with.
     const format = (await store.get("themeFormat")) as number | undefined
@@ -53,8 +53,14 @@ export function hydrateBroadcastThemes(): Promise<void> {
       })
       patch.themes = [...BUILTIN_THEMES, ...migrated]
     }
-    if (scriptureId ?? legacyId) patch.scriptureThemeId = (scriptureId ?? legacyId)!
-    if (songId ?? legacyId) patch.songThemeId = (songId ?? legacyId)!
+    // A chosen theme can be gone, as when an older Hark had it built in. The
+    // default stands then, so every screen and list uses the same theme.
+    const themes = patch.themes ?? useBroadcastStore.getState().themes
+    const existing = (saved: unknown) => themes.find((t) => t.id === saved)?.id
+    const scripture = existing(scriptureId) ?? existing(legacyId)
+    const song = existing(songId) ?? existing(legacyId)
+    if (scripture) patch.scriptureThemeId = scripture
+    if (song) patch.songThemeId = song
 
     if (Object.keys(patch).length > 0) {
       useBroadcastStore.setState(patch)
@@ -97,6 +103,19 @@ function persistBroadcastThemes(state: BroadcastState): Promise<void> {
   return saveOrReport("broadcast-themes.json", "scripture and song themes", () =>
     writeBroadcastThemes(state),
   )
+}
+
+/**
+ * Write the themes now if a write is waiting, and wait for it. A failed write
+ * reports itself. Used before the window closes.
+ */
+export function flushBroadcastThemes(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
+  }
+  return pendingSave
 }
 
 /**

@@ -40,6 +40,35 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
+/** Type into Minutes, one value after another. */
+const minutes = () => document.querySelector<HTMLInputElement>('input[type="number"]')!
+const typeMinutes = (value: string) =>
+  act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    set.call(minutes(), value)
+    minutes().dispatchEvent(new Event("input", { bubbles: true }))
+  })
+
+it("waits for a length before it can go live, and leaves an empty field empty", async () => {
+  for (const value of ["", "0", "0.001", "-3"]) {
+    await typeMinutes(value)
+    expect(minutes().value).toBe(value)
+    expect(button("Go live")!.disabled).toBe(true)
+  }
+  await typeMinutes("0.5")
+  expect(button("Go live")!.disabled).toBe(false)
+})
+
+it("runs for a day at most, since a longer timer would end at once", async () => {
+  await typeMinutes("99999")
+  expect(minutes().value).toBe("1440")
+  const before = Date.now()
+  await press("Go live")
+  const { endsAtEpochMs } = startCountdown.mock.calls[0][0]
+  expect(endsAtEpochMs - before).toBeGreaterThanOrEqual(86_400_000)
+  expect(endsAtEpochMs - Date.now()).toBeLessThanOrEqual(86_400_000)
+})
+
 it("waits for the video, so the countdown never goes live without it", async () => {
   const arrive = await choose()
   expect(button("Go live")!.disabled).toBe(true)

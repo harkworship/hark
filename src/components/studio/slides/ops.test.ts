@@ -149,6 +149,8 @@ describe("labels", () => {
     ]
     expect(slideTitle(els)).toBe("Welcome home")
     expect(slideTitle([])).toBe("Untitled")
+    // Text hidden in the Studio isn't on the slide, so it doesn't name it.
+    expect(slideTitle([els[0]!, { ...els[1]!, hidden: true }])).toBe("small print")
     expect(slideTitle([textEl({ text: "x".repeat(40), x: 0, y: 0, w: 1, h: 1 })])).toHaveLength(24)
     const lockup = [
       {

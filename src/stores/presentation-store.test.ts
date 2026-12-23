@@ -280,8 +280,8 @@ describe("saving the deck library", () => {
     })
     const { hydratePresentations, flushPresentations, usePresentationStore } =
       await import("./presentation-store")
-    // Startup names the presentations as not loaded.
-    await expect(hydratePresentations()).rejects.toThrow("2 presentations could not be opened")
+    // Startup says how many didn't open.
+    expect(await hydratePresentations()).toBe(2)
 
     // The good deck still loads and saves.
     expect(usePresentationStore.getState().items.some((p) => p.id === "a")).toBe(true)

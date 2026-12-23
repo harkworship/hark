@@ -21,7 +21,7 @@ import { NOT_RUNNING } from "./not-running"
 import { forgetChapters } from "@/lib/chapters"
 import { currentHeardId, snapshot } from "./remote-snapshot"
 import { setProgramEnded, setProgress } from "./program-progress"
-import type { MediaItem, Presentation } from "@/types"
+import type { MediaItem, Presentation, TextElement } from "@/types"
 
 const mockInvoke = vi.fn()
 
@@ -1701,6 +1701,21 @@ describe("remote v2", () => {
     expect(snapshot().next).toBeNull()
     scheduleActions.nextSlide()
     expect(useBroadcastStore.getState().programSlide?.id).toBe("a2")
+  })
+
+  it("leaves text hidden in the Studio out of what a phone shows", () => {
+    const text = (id: string, words: string, hidden?: boolean) => ({
+      ...({ id, type: "text", text: words } as TextElement),
+      hidden,
+    })
+    useBroadcastStore.setState({
+      programSlide: {
+        id: "s1",
+        background: { type: "solid", color: "#000" },
+        elements: [text("a", "Welcome"), text("b", "Private note", true)],
+      },
+    })
+    expect(snapshot().live).toMatchObject({ kind: "slide", text: "Welcome" })
   })
 
   it("only shows what the phone saw: a stale or missing preview revision is refused", async () => {

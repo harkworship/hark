@@ -14,7 +14,7 @@ const { backend, disk, invoke, heard } = vi.hoisted(() => {
   const key = (d: D) => `${d.name}@${d.position.x} ${d.size.width}`
   type Args = { monitorIndex: number; display: D | null; confirm: boolean }
   const invoke = vi.fn((cmd: string, args?: Args) => {
-    if (cmd === "show_live_output") {
+    if (cmd === "show_live_output" || cmd === "show_stage_display") {
       const list = backend.list as D[]
       let index = args!.monitorIndex
       if (args!.display) index = list.findIndex((d) => key(d) === key(args!.display!))
@@ -96,6 +96,8 @@ async function start() {
 }
 
 const showCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "show_live_output")
+/** Where the last Show asked for Stage to go. */
+const stageAsk = () => invoke.mock.calls.filter(([cmd]) => cmd === "show_stage_display").at(-1)?.[1]
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -183,5 +185,66 @@ describe("the first run's pick of a screen", () => {
       monitorIndex: 0,
       monitor: { ...LAPTOP, nameUnique: true },
     })
+  })
+})
+
+describe("Stage's display before one is picked", () => {
+  const SIDE = display("Side Screen", 3840)
+
+  it("is a free third display, not the operator's own or the room's", async () => {
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    const app = await start()
+    // The Screens window says where Stage will go before it is shown.
+    expect(app.useOutputStore.getState().stageMonitor).toMatchObject(SIDE)
+    await app.outputs.toggle("stage")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stageAsk()).toMatchObject({ monitorIndex: 2, display: SIDE })
+    await app.outputs.toggle("live")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(showCalls()[0][1]).toMatchObject({ monitorIndex: 1, display: PROJECTOR })
+    expect([...disk.keys()]).toEqual([])
+  })
+
+  it("is found among displays plugged in after the start", async () => {
+    backend.list = [LAPTOP]
+    const app = await start()
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 2, display: SIDE })
+  })
+
+  it("is never the only secondary one, which is kept for Main", async () => {
+    backend.list = [LAPTOP]
+    const app = await start()
+    backend.list = [LAPTOP, PROJECTOR]
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 0, display: null })
+  })
+
+  it("stays off Main's display when that one has moved", async () => {
+    disk.set("monitorIndex", 1)
+    disk.set("monitor", { ...PROJECTOR, nameUnique: true })
+    const moved = display("Epson Projector", 3840)
+    backend.list = [LAPTOP, display("Side Screen", 1920), moved]
+    const app = await start()
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 1, display: { name: "Side Screen" } })
+  })
+
+  it("is looked for again once the last one is unplugged", async () => {
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    const app = await start()
+    backend.list = [LAPTOP, PROJECTOR]
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 0, display: null })
+  })
+
+  it("leaves a display the operator picked alone", async () => {
+    disk.set("stageMonitorIndex", 0)
+    disk.set("stageMonitor", { ...LAPTOP, nameUnique: true })
+    backend.list = [LAPTOP, PROJECTOR, SIDE]
+    const app = await start()
+    await app.outputs.toggle("stage")
+    expect(stageAsk()).toMatchObject({ monitorIndex: 0, display: LAPTOP })
   })
 })

@@ -23,8 +23,8 @@ export const SHOWN_AS_ASKED: ShownAs = { chosen: true, unconfirmed: false }
  * and the Program panel's output control, so both see the same monitors and
  * open/closed state.
  *
- * The chosen displays persist, and the audience output picks a secondary
- * screen on first run, so outputs open on the monitors set in preferences.
+ * The chosen displays persist, and until one is chosen each output takes a
+ * free secondary screen, so outputs open on the monitors set in preferences.
  * Each choice is kept as the display itself (name, place and size) and its
  * index. Show sends the display, so a list that changed since the pick never
  * moves a screen onto whatever display now sits at that index.
@@ -112,10 +112,18 @@ function asDisplay(v: unknown): Display | null {
 
 type Monitor = Awaited<ReturnType<typeof availableMonitors>>[number]
 
+/** The display at (0,0) is the primary one, where the operator's own window is. */
+const isPrimary = (m: Display) => m.position.x === 0 && m.position.y === 0
+
+/** Main has no display of its own yet: none was picked, and none but the primary was there. */
+export function mainUnplaced(s: Pick<OutputState, "picked" | "monitor">): boolean {
+  return !s.picked.live && (!s.monitor || isPrimary(s.monitor))
+}
+
 /**
  * The display Main takes until the operator picks one: a secondary screen,
- * so the output doesn't cover the operator's own. Primary is the one at
- * (0,0). Not the display `avoid` is on, where Stage is. Null with one display.
+ * so the output doesn't cover the operator's own. Not the display `avoid` is
+ * on, where the other screen is. Null with one display.
  */
 export function secondaryDisplay(
   monitors: Monitor[],
@@ -124,7 +132,7 @@ export function secondaryDisplay(
   if (monitors.length < 2) return null
   const index = monitors.findIndex(
     (m) =>
-      !(m.position.x === 0 && m.position.y === 0) &&
+      !isPrimary(m) &&
       !(avoid && m.position.x === avoid.position.x && m.position.y === avoid.position.y),
   )
   const display = index < 0 ? null : asDisplay(monitors[index])
@@ -133,6 +141,27 @@ export function secondaryDisplay(
     monitorIndex: index,
     monitor: { ...display, nameUnique: nameIsOwn(monitors, monitors[index]!) },
   }
+}
+
+/**
+ * The display Stage takes until the operator picks one: a free secondary
+ * screen, so it covers neither the operator's own nor the room's. While
+ * Main's display isn't known or isn't connected, the first secondary one is
+ * kept for Main. With none free, it is whichever comes first in the list.
+ */
+export function stageDisplay(
+  monitors: Monitor[],
+  s: OutputState,
+): Pick<OutputState, "stageMonitorIndex" | "stageMonitor"> {
+  const main = s.shownOn.live ?? s.monitor ?? monitors[s.monitorIndex]
+  // By name too, since Main is found by its name after its display moves.
+  const named = mainUnplaced(s) ? [] : monitors.filter((m) => m.name === main?.name)
+  const room =
+    named.find((m) => m.position.x === main?.position.x && m.position.y === main.position.y) ??
+    named[0] ??
+    secondaryDisplay(monitors)?.monitor
+  const free = secondaryDisplay(monitors, room)
+  return { stageMonitorIndex: free?.monitorIndex ?? 0, stageMonitor: free?.monitor ?? null }
 }
 
 // The target monitors persist to output.json. The Program panel and stage
@@ -165,6 +194,9 @@ export async function hydrateOutput(): Promise<void> {
       stageMonitorIndex: savedStage,
       stageMonitor: asDisplay(await outStore.get("stageMonitor")),
     })
+  } else {
+    const monitors = await availableMonitors().catch(() => [])
+    useOutputStore.setState(stageDisplay(monitors, useOutputStore.getState()))
   }
   useOutputStore.subscribe((state, prev) => {
     const live =

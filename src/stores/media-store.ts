@@ -153,6 +153,19 @@ export function hydrateMedia(): Promise<void> {
   return hydrationPromise
 }
 
+/**
+ * Write the library now if a write is waiting, and wait for it. A failed write
+ * reports itself. Used before the window closes.
+ */
+export function flushMedia(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState()))
+  }
+  return pendingSave
+}
+
 function persistMedia({ items, leftovers }: MediaState): Promise<void> {
   return saveOrReport("media-library.json", "media library", async () => {
     const store = await getMediaStore()

@@ -1,5 +1,5 @@
 import { formatRemaining } from "@/lib/countdown"
-import type { MediaItem, Slide, TextElement } from "@/types"
+import type { MediaItem, Slide, SlideElement, TextElement } from "@/types"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 
 /**
@@ -13,8 +13,13 @@ export interface StageNext {
 }
 
 export interface StageData {
+  /** Null when nothing comes next, or when Hark can't say what would. */
   next: StageNext | null
+  /** What is on screen is the last thing in the plan. */
+  planOver: boolean
   message: string
+  /** The stage window is up. It can't tell this itself in every webview. */
+  shown: boolean
 }
 
 export interface LivePayload {
@@ -30,6 +35,12 @@ export interface StageCurrent {
   text: string
 }
 
+/** The line that says what comes next. Empty when Hark can't say. */
+export function nextLine(stage: Pick<StageData, "next" | "planOver"> | null): string {
+  if (stage?.next) return `Next: ${stage.next.label}`
+  return stage?.planOver ? "End of plan" : ""
+}
+
 const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")
 
 /**
@@ -41,11 +52,15 @@ export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">)
   return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
 }
 
+/** The text boxes a slide shows. The room never draws one hidden in the Studio. */
+export const shownText = (elements: SlideElement[]): TextElement[] =>
+  elements.filter((e): e is TextElement => e.type === "text" && !e.hidden)
+
 /** Reduce the live payload to what the presenter needs to read. */
 export function currentOf(p: LivePayload | null, now: number): StageCurrent {
   if (!p?.theme) return { label: "", text: "" }
   if (p.slide) {
-    const all = p.slide.elements.filter((e): e is TextElement => e.type === "text")
+    const all = shownText(p.slide.elements)
     const points = all.filter((e) => e.role === "summaryPoint")
     const texts = (points.length > 0 ? points : all).map((e) => e.text).filter(Boolean)
     return { label: "Slide", text: texts.join("   ") }

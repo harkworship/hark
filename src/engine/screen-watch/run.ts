@@ -18,6 +18,8 @@ export interface Run {
   queue: Record<Screen, Promise<unknown>>
   timer: ReturnType<typeof setInterval> | undefined
   looking: boolean
+  /** The last look failed, so the next one that does isn't logged again. */
+  blind: boolean
   stopped: boolean
   /** Set while the watch changes an index itself, so it doesn't move twice. */
   quiet: boolean
@@ -35,6 +37,7 @@ export function newRun(): Run {
     queue: { live: Promise.resolve(), stage: Promise.resolve() },
     timer: undefined,
     looking: false,
+    blind: false,
     stopped: false,
     quiet: false,
     twinsSeen: new Map(),

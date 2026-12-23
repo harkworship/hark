@@ -8,7 +8,12 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
-import { scheduleActions, startDeckFollow, useScheduleStore } from "@/stores/schedule-store"
+import {
+  programShows,
+  scheduleActions,
+  startDeckFollow,
+  useScheduleStore,
+} from "@/stores/schedule-store"
 
 const slide = (id: string) =>
   ({
@@ -99,5 +104,36 @@ describe("a deck whose slide on screen was deleted", () => {
     expect(onScreen()).toBe("s2")
     scheduleActions.liveAdvance(1)
     expect(onScreen()).toBe("s3")
+  })
+})
+
+describe("a deck saved twice while Blank holds its slide", () => {
+  const onAir = () =>
+    programShows(useBroadcastStore.getState(), schedule().liveItem, schedule().liveSlideIndex)
+
+  it("marks the slide on air again once it is shown and Blank brings it back", () => {
+    scheduleActions.takeItem(scheduled().id)
+    scheduleActions.selectSlide(1)
+    expect(onAir()).toBe(true)
+
+    useBroadcastStore.getState().toggleBlack()
+    library().upsert(deck("Notices", [ONE, { ...TWO, hidden: true }, THREE]))
+    library().upsert(deck("Renamed", [ONE, TWO, THREE]))
+    useBroadcastStore.getState().toggleBlack()
+
+    expect(onScreen()).toBe("s2")
+    expect(onAir()).toBe(true)
+  })
+
+  it("marks it on air when the save that shows it again hides one before it", () => {
+    scheduleActions.takeItem(scheduled().id)
+    scheduleActions.selectSlide(2)
+    useBroadcastStore.getState().toggleBlack()
+    library().upsert(deck("Notices", [ONE, TWO, { ...THREE, hidden: true }]))
+    library().upsert(deck("Notices", [{ ...ONE, hidden: true }, TWO, THREE]))
+    useBroadcastStore.getState().toggleBlack()
+
+    expect(onScreen()).toBe("s3")
+    expect(onAir()).toBe(true)
   })
 })

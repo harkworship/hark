@@ -104,6 +104,12 @@ it("still hides on Esc when it can't draw, as it may cover the operator's only s
   expect(invoke).toHaveBeenCalledWith("hide_live_output")
 })
 
+it("tells the operator when Esc couldn't hide it", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("no window")
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })))
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "hide" }]])
+})
+
 it("stays black and says so again when the next thing can't be drawn either", async () => {
   await show("bad")
   await show("bad")

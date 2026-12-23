@@ -69,7 +69,7 @@ import { useBroadcastStore } from "./broadcast-store"
 import { useBibleStore } from "./bible-store"
 import { usePresentationStore } from "./presentation-store"
 import { island, SETTLE_MS } from "@/engine/island"
-import { computeNext, computeNextTarget } from "@/lib/stage-sync"
+import { comingUp, computeNextTarget } from "@/lib/stage-sync"
 import { snapshot } from "@/engine/remote-snapshot"
 import { useSettingsStore } from "./settings-store"
 import { slidesForItem } from "@/lib/schedule-slides"
@@ -530,7 +530,7 @@ describe("schedule live flow", () => {
       scheduleActions.commitLive()
       scheduleActions.liveAdvance(1)
       expect(words()).toEqual(["two"])
-      expect(computeNext()?.text).toBe("twi c")
+      expect(comingUp().next?.text).toBe("twi c")
       expect(snapshot().next?.text).toBe("twi c")
       scheduleActions.liveAdvance(1)
       expect(snapshot().live?.text).toBe("twi c")

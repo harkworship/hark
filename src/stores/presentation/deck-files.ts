@@ -27,7 +27,7 @@ interface ItemsTrigger {
   items: Presentation[]
 }
 
-let libHydration: Promise<void> | null = null
+let libHydration: Promise<number> | null = null
 let libTimer: ReturnType<typeof setTimeout> | null = null
 /** The library's last write. It resolves true once that write reached the disk. */
 let libPending: Promise<boolean> = Promise.resolve(true)
@@ -75,7 +75,12 @@ function rehydratePptxDeck(p: Presentation): Presentation {
   }
 }
 
-export function hydratePresentations(): Promise<void> {
+/**
+ * Load the deck library. Resolves with how many decks on disk didn't open:
+ * they stay as they are, and the rest work and save. Rejects only when the
+ * library itself couldn't be read, and then nothing is saved this session.
+ */
+export function hydratePresentations(): Promise<number> {
   if (libHydration) return libHydration
   libHydration = (async () => {
     const opened = await invoke<DecksOpened>("decks_open")
@@ -121,16 +126,13 @@ export function hydratePresentations(): Promise<void> {
       if (libTimer) clearTimeout(libTimer)
       libTimer = setTimeout(writeLibrary, SAVE_DEBOUNCE_MS)
     })
-    // The decks that did open work and save. The ones that did not stay on
-    // disk as they are, and startup names the presentations as not loaded.
-    if (unreadable > 0) {
-      throw new Error(
-        `${unreadable === 1 ? "A presentation" : `${unreadable} presentations`} could not be opened. Hark left ${unreadable === 1 ? "it" : "them"} on disk as ${unreadable === 1 ? "it is" : "they are"} and will not save over ${unreadable === 1 ? "it" : "them"}.`,
-      )
-    }
+    return unreadable
   })()
   return libHydration
 }
+
+/** Whether the library loaded. One that didn't is never written this session. */
+export const libraryLoaded = () => savedById !== null
 
 /** Runs before each library write, which waits for it. False stops the write. */
 let beforeLibraryWrite: () => Promise<unknown> = () => Promise.resolve()

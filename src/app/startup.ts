@@ -18,10 +18,10 @@ import { invoke } from "@tauri-apps/api/core"
 
 const BIBLE = "Bible translation"
 const SCHEDULE = "schedule"
-export const PRESENTATIONS = "presentations"
+const PRESENTATIONS = "presentations"
 
 /** Each part of the saved data, named as the operator would know it. */
-const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+const PARTS: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
   ["settings", hydrateSettings],
   [BIBLE, hydrateBibleStore],
   ["scripture and song themes", hydrateBroadcastThemes],
@@ -44,9 +44,10 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<void>]> = [
  * Each part starts saving only after it loads, so one that failed leaves its
  * file alone this session. A file that does not parse fails here too: the
  * backend keeps a copy of it and refuses to open it (see `openStore`).
- * Returns the names of the parts that did not load.
+ * Returns the names of the parts that did not load, and how many decks didn't
+ * open in a library that did.
  */
-export async function loadSavedData(): Promise<string[]> {
+export async function loadSavedData(): Promise<{ failed: string[]; unopenedDecks: number }> {
   // Decks name their pictures by ref, so every window needs to know where they live.
   await initMediaRoot()
   // Fonts that came with decks. Text redraws by itself when each one loads.
@@ -59,19 +60,20 @@ export async function loadSavedData(): Promise<string[]> {
     console.error(`[startup] ${name} did not load`, result.reason)
     failed.push(name)
   })
+  const unopenedDecks = failed.includes(PRESENTATIONS) ? 0 : await hydratePresentations()
   // Saving the translation would overwrite the one that failed to load.
   if (!failed.includes(BIBLE)) await initBiblePersistence()
   // A deck folder is safe to delete only when both saved files are known.
   // The call still runs without them, so a reload cannot decide in their place.
   // A PowerPoint import waits for it, so it never removes a new deck's folder.
-  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS)
+  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS) && unopenedDecks === 0
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   // Old deck pictures and removed media nothing names go off the main thread.
   // Skipped when anything failed to load, so a file it may name is never removed.
-  if (failed.length === 0) {
+  if (failed.length === 0 && unopenedDecks === 0) {
     invoke("media_sweep").catch((e: unknown) => console.error("[startup] picture sweep failed", e))
     void deleteLeftovers()
   }
   initStageSync()
-  return failed
+  return { failed, unopenedDecks }
 }

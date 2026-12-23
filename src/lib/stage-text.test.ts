@@ -23,4 +23,9 @@ describe("stage display text", () => {
     const s = slide(text("a", "Welcome"), text("b", "Please stand"))
     expect(currentOf(payload(s), 0).text).toBe("Welcome   Please stand")
   })
+
+  it("leaves out text hidden in the Studio, as the room does", () => {
+    const s = slide(text("a", "Welcome"), { ...text("b", "Private note"), hidden: true })
+    expect(currentOf(payload(s), 0).text).toBe("Welcome")
+  })
 })

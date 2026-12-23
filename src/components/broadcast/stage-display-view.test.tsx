@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const state = vi.hoisted(() => ({ live: null as unknown, stage: null as unknown }))
+const state = vi.hoisted(() => ({
+  live: null as unknown,
+  stage: null as unknown,
+  feed: true,
+  heard: new Map<string, (e: { payload: unknown }) => void>(),
+}))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string) =>
     Promise.resolve(
@@ -16,11 +21,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
-  listen: () => Promise.resolve(() => {}),
+  listen: (event: string, handler: (e: { payload: unknown }) => void) => {
+    state.heard.set(event, handler)
+    return Promise.resolve(() => {})
+  },
 }))
 vi.mock("@/lib/ndi-status", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ndi-status")>()),
-  getNdiStatus: () => Promise.resolve({ active: true, width: 1920, height: 1080, fps: 30 }),
+  getNdiStatus: () => Promise.resolve({ active: state.feed, width: 1920, height: 1080, fps: 30 }),
 }))
 vi.mock("@/lib/ndi-capture", () => ({
   NdiCanvasCapturer: class {
@@ -45,10 +53,13 @@ interface Drawn {
 }
 let drawn: Drawn[] = []
 let root: Root
+let page: HTMLElement
 
 beforeEach(() => {
   drawn = []
-  root = createRoot(document.createElement("div"))
+  state.feed = true
+  page = document.createElement("div")
+  root = createRoot(page)
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   vi.stubGlobal(
     "ResizeObserver",
@@ -73,6 +84,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -106,4 +118,64 @@ it("still fits it all when a message to the stage takes some of the room", async
 it("keeps a short verse at full size", async () => {
   const words = await lines("Jesus wept.")
   expect(words).toMatchObject([{ text: "Jesus wept.", size: 88 }])
+})
+
+describe("the line for what comes next", () => {
+  const line = async (stage: object) => {
+    state.live = null
+    state.stage = { next: null, planOver: false, message: "", shown: true, ...stage }
+    await act(async () => root.render(<StageDisplayView />))
+    return [page.textContent, drawn.map((d) => d.text).join(" ")]
+  }
+
+  it("says the plan is over on the page and in the stream when it is", async () => {
+    const [screen, stream] = await line({ planOver: true })
+    expect(screen).toContain("End of plan")
+    expect(stream).toContain("END OF PLAN")
+  })
+
+  it("is left out of both when nobody knows what comes next", async () => {
+    const [screen, stream] = await line({})
+    expect(screen).not.toMatch(/end of plan|next/i)
+    expect(stream).not.toMatch(/end of plan|next/i)
+  })
+})
+
+describe("the clock", () => {
+  const TEN = new Date(2026, 11, 20, 10, 0, 0)
+  const clock = (at: number) =>
+    new Date(TEN.getTime() + at).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+  const open = async (shown: boolean) => {
+    vi.useFakeTimers({ now: TEN })
+    state.live = null
+    state.stage = { next: null, message: "", shown }
+    await act(async () => root.render(<StageDisplayView />))
+    await act(async () => vi.advanceTimersByTime(60_000))
+  }
+
+  it("goes on while the stage is shown", async () => {
+    await open(true)
+    expect(page.textContent).toContain(clock(60_000))
+  })
+
+  it("rests while the stage is hidden, and is right as soon as it shows", async () => {
+    state.feed = false
+    await open(false)
+    expect(page.textContent).toContain(clock(0))
+    expect(drawn).toEqual([])
+
+    const shown = { next: null, message: "", shown: true }
+    await act(async () => state.heard.get("stage-data-changed")?.({ payload: shown }))
+    expect(page.textContent).toContain(clock(60_000))
+  })
+
+  it("still goes out on NDI every second while the stage is hidden", async () => {
+    await open(false)
+    expect(drawn.map((d) => d.text)).toContain(clock(59_000))
+    expect(drawn.map((d) => d.text)).toContain(clock(60_000))
+  })
 })

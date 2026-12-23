@@ -5,6 +5,7 @@ import { useSettingsDialogStore } from "@/lib/settings-dialog"
 import { closeMicTest, useMicTest } from "@/stores/mic-test-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { notify } from "./notify"
 import { all, on } from "./tauri"
 import { transcription, type StartResult } from "./transcription"
 
@@ -94,6 +95,26 @@ function micChanged(): void {
 }
 
 /**
+ * Send Mic boost to the backend. When it doesn't get there the slider shows a
+ * boost the mic hasn't got, so say so, unless a newer one is on its way.
+ */
+function sendGain(): void {
+  const { gain } = useSettingsStore.getState()
+  void invoke("set_mic_gain", { gain }).then(
+    () => notify.clear("mic-boost"),
+    (e: unknown) => {
+      console.error("[mic] boost not set", e)
+      if (gain !== useSettingsStore.getState().gain) return
+      notify.error("Mic boost didn't take effect", {
+        id: "mic-boost",
+        detail:
+          "Move Mic boost again in Settings. If this comes back, close Hark and open it again.",
+      })
+    },
+  )
+}
+
+/**
  * Keeps the mic in step with Settings, without React effects:
  * - While Microphone, or step 1 of first launch setup, is open and Hark is not
  *   listening, a mic check feeds the level meter.
@@ -155,7 +176,7 @@ export function startMicWatch(): () => void {
   }
 
   // The backend starts with its own boost, so it gets the saved one now.
-  void invoke("set_mic_gain", { gain: useSettingsStore.getState().gain }).catch(() => {})
+  sendGain()
   sync()
   return all([
     transcription.onSupersededStart(retryOnNewMic),
@@ -196,7 +217,7 @@ export function startMicWatch(): () => void {
       }
     }),
     useSettingsStore.subscribe((s, prev) => {
-      if (s.gain !== prev.gain) void invoke("set_mic_gain", { gain: s.gain }).catch(() => {})
+      if (s.gain !== prev.gain) sendGain()
       if (s.audioDeviceId === device) return
       device = s.audioDeviceId
       if (checking) startCheck()

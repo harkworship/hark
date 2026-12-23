@@ -4,9 +4,11 @@ import { availableMonitors } from "@tauri-apps/api/window"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds, type NdiFeed } from "@/stores/ndi-store"
 import {
+  mainUnplaced,
   roomShowsRetained,
   secondaryDisplay,
   SHOWN_AS_ASKED,
+  stageDisplay,
   useOutputStore,
   type ShownAs,
 } from "@/stores/output-store"
@@ -118,17 +120,23 @@ function isOpen(screen: Screen) {
 }
 
 /**
- * Until the operator picks Main's display, Main goes on a secondary one. At
- * start there may have been only one, and Main then sits on the operator's
- * own screen. A display plugged in since is found here, as Main opens. The
- * choice isn't saved, as the one made at start isn't.
+ * Until the operator picks a screen's display, it goes on a secondary one. At
+ * start there may have been only one display, and the screen then sits on the
+ * operator's own. One plugged in since is found here, as the screen opens.
+ * Stage looks each time, as Main may have taken its last one. The choice isn't
+ * saved, as the one made at start isn't.
  */
-async function placeUnpicked() {
+async function placeUnpicked(screen: Screen) {
+  const before = useOutputStore.getState()
+  if (before.picked[screen] || (screen === "live" && !mainUnplaced(before))) return
+  const monitors = await availableMonitors().catch(() => [])
   const s = useOutputStore.getState()
-  const onPrimary = !s.monitor || (s.monitor.position.x === 0 && s.monitor.position.y === 0)
-  if (s.picked.live || !onPrimary) return
-  const secondary = secondaryDisplay(await availableMonitors().catch(() => []), s.shownOn.stage)
-  if (secondary && !useOutputStore.getState().picked.live) useOutputStore.setState(secondary)
+  if (s.picked[screen] || monitors.length === 0) return
+  useOutputStore.setState(
+    screen === "live"
+      ? (secondaryDisplay(monitors, s.shownOn.stage) ?? {})
+      : stageDisplay(monitors, s),
+  )
 }
 
 /**
@@ -146,7 +154,8 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
   // frame the backend kept. A hidden one appears with its old frame, so it
   // gets Program, empty or not, before it shows.
   const keepFrame = screen === "live" && roomShowsRetained(useOutputStore.getState())
-  const hidden = screen === "live" && !useOutputStore.getState().outputOpen
+  const closed = !isOpen(screen)
+  const hidden = screen === "live" && closed
   const asked = hides[screen]
   const ready = !hidden || (await programFirst())
   if (asked !== hides[screen]) return null
@@ -154,7 +163,7 @@ async function show(screen: Screen, display?: Display, confirm = false): Promise
     sayStillHidden()
     return null
   }
-  if (hidden && !display) await placeUnpicked()
+  if (closed && !display) await placeUnpicked(screen)
   if (asked !== hides[screen]) return null
   const s = useOutputStore.getState()
   const seen = changes[screen]
@@ -304,7 +313,8 @@ const PENDING_ASKS = 20
  * was last shown. After this window reloads, that is how the screen watch
  * knows which display to watch, and whether the window was read back there.
  * A read-back still running is asked about again until it ends, so the
- * watch hears how it ended.
+ * watch hears how it ended. An ask that fails is made again too, or a screen
+ * that is up could be taken for hidden.
  */
 function refresh() {
   for (const screen of ["live", "stage"] as const) ask(screen, changes[screen], PENDING_ASKS)
@@ -326,7 +336,11 @@ function ask(screen: Screen, asked: number, left: number) {
         setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
       }
     })
-    .catch(() => {})
+    .catch((e: unknown) => {
+      if (asked !== changes[screen]) return
+      if (left > 1) setTimeout(() => ask(screen, asked, left - 1), PENDING_WAIT_MS)
+      else console.error(`[outputs] could not ask whether ${screen} is open`, e)
+    })
 }
 
 /**
@@ -387,6 +401,13 @@ function sayTrouble({ screen, what }: ScreenTrouble) {
     })
     return
   }
+  if (what === "hide") {
+    notify.error(`The ${live ? "room" : "stage"} screen didn't hide`, {
+      id: `hide-${screen}`,
+      detail: "Press Esc there again, or hide it under Screens.",
+    })
+    return
+  }
   if (!inUse(useNdiFeeds.getState()[live ? "audience" : "stage"])) return
   notify.error(`${live ? "" : "Stage "}NDI may not be getting the picture`, {
     id: `ndi-picture-${screen}`,
@@ -399,6 +420,7 @@ export function startOutputEvents(): () => void {
   const off = on<Screen>(HIDDEN, (screen) => {
     hides[screen]++
     setOpen(screen, false)
+    notify.clear(`hide-${screen}`)
   })
   const offTrouble = on<ScreenTrouble>(SCREEN_TROUBLE, sayTrouble)
   refresh()

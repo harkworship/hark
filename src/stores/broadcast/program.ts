@@ -76,6 +76,8 @@ export const program: Part<ProgramState> = (set, get) => ({
     void get().syncProgramToOutput()
   },
   startCountdown: (countdown) => {
+    // One that is already over would only take down what the room sees.
+    if (countdown.endsAtEpochMs <= Date.now()) return
     set({
       program: null,
       programMedia: null,

@@ -25,7 +25,7 @@ async function start() {
   vi.resetModules()
   const { loadSavedData } = await import("./startup")
   const { useSettingsStore } = await import("@/stores/settings-store")
-  return { failed: await loadSavedData(), settings: useSettingsStore }
+  return { ...(await loadSavedData()), settings: useSettingsStore }
 }
 
 /** A deck with one slide and a master, with `patch` laid over it. */
@@ -360,8 +360,11 @@ describe("loadSavedData", () => {
     })
 
     try {
-      const { failed } = await start()
-      expect(failed).toEqual([part])
+      const { failed, unopenedDecks } = await start()
+      // A damaged deck is counted. The decks beside it still load and save.
+      if (part === "presentations")
+        expect({ failed, unopenedDecks }).toEqual({ failed: [], unopenedDecks: 1 })
+      else expect({ failed, unopenedDecks }).toEqual({ failed: [part], unopenedDecks: 0 })
 
       // A change this session must not write over the saved file.
       const [
@@ -515,6 +518,26 @@ describe("loadSavedData", () => {
       expect(mockInvoke).not.toHaveBeenCalledWith("unused_media", expect.anything())
     } finally {
       delete saved["media-library.json"]
+    }
+  })
+
+  it("removes no file when a deck didn't open, since that deck may use it", async () => {
+    saved["media-library.json"] = { items: [], leftovers: ["/old.mp4"] }
+    saved["presentations-library.json"] = { items: [deck({}), deck({ id: "d2", master: {} })] }
+    try {
+      const { failed, unopenedDecks } = await start()
+      expect({ failed, unopenedDecks }).toEqual({ failed: [], unopenedDecks: 1 })
+      expect(mockInvoke).not.toHaveBeenCalledWith("media_sweep")
+      expect(mockInvoke).not.toHaveBeenCalledWith("unused_media", expect.anything())
+      await vi.waitFor(() =>
+        expect(mockInvoke).toHaveBeenCalledWith("cleanup_pptx", {
+          keepIds: null,
+          keepRenders: null,
+        }),
+      )
+    } finally {
+      delete saved["media-library.json"]
+      delete saved["presentations-library.json"]
     }
   })
 

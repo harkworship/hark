@@ -41,7 +41,7 @@ describe("settings store", () => {
 
   it("hydrate merges persisted values over defaults", async () => {
     mockGet.mockImplementation(async (key: string) => {
-      if (key === "gain") return 2.5
+      if (key === "gain") return 1.6
       if (key === "sttProvider") return "whisper"
       if (key === "deepgramApiKey") return "dg-key"
       return null
@@ -51,7 +51,7 @@ describe("settings store", () => {
     await hydrateSettings()
 
     const state = useSettingsStore.getState()
-    expect(state.gain).toBe(2.5)
+    expect(state.gain).toBe(1.6)
     expect(state.sttProvider).toBe("whisper")
     expect(state.deepgramApiKey).toBe("dg-key")
     // Defaults remain for keys with null
@@ -76,6 +76,77 @@ describe("settings store", () => {
     const bad = await import("./settings-store")
     await bad.hydrateSettings()
     expect(bad.useSettingsStore.getState().summaryThemeId).toBe("")
+  })
+
+  it("falls back to the default for every saved value of the wrong kind", async () => {
+    const saved: Record<string, unknown> = {
+      deepgramApiKey: 12,
+      audioDeviceId: { id: "usb-mic" },
+      gain: "loud",
+      addHeardToSchedule: "no",
+      autoTake: "false",
+      sttProvider: "siri",
+      saveTranscripts: 1,
+      preacherCanShowHeard: "true",
+      preacherCanBlank: 1,
+      defaultTransition: { type: "explode", durationMs: "long" },
+      numberHymnal: "",
+      aiAcceleration: "npu",
+      tourOffered: "yes",
+      keyLayout: "new",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    const defaults = useSettingsStore.getState()
+    await hydrateSettings()
+
+    // Something was saved, so this isn't a first launch.
+    expect(useSettingsStore.getState()).toEqual({ ...defaults, setupDone: true })
+  })
+
+  it("keeps every good saved value as it was", async () => {
+    const saved: Record<string, unknown> = {
+      deepgramApiKey: "dg-key",
+      audioDeviceId: "usb-mic",
+      gain: 0,
+      addHeardToSchedule: false,
+      autoTake: true,
+      confidenceThreshold: 0.93,
+      sttProvider: "deepgram",
+      saveTranscripts: true,
+      preacherCanShowHeard: true,
+      preacherCanBlank: true,
+      defaultTransition: { type: "wipe", durationMs: 900, easing: "linear", direction: "left" },
+      numberHymnal: "user-1",
+      hymnalsOff: ["popular"],
+      aiAcceleration: "cpu",
+      sermonTargetMinutes: 50,
+      setupDone: false,
+      tourOffered: true,
+      hotkeys: { blank: "KeyH" },
+      keyLayout: 2,
+      keepWordsLarge: false,
+      wordSize: 140,
+      summariesEnabled: false,
+      autoSaveSummaries: true,
+      summaryFolder: "/home/a/Sermons",
+      summaryThemeId: "mine",
+    }
+    mockGet.mockImplementation(async (key: string) => saved[key] ?? null)
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState()).toMatchObject(saved)
+  })
+
+  it("loads a transition saved by an older version, and keeps Mic boost on its slider", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "defaultTransition" ? { type: "scale", duration: 700 } : key === "gain" ? 9 : null,
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    const { defaultTransition, gain } = useSettingsStore.getState()
+    expect(defaultTransition).toMatchObject({ type: "zoom", durationMs: 700 })
+    expect(gain).toBe(2)
   })
 
   it("falls back to the default for a saved key that is broken, and boots", async () => {

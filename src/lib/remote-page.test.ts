@@ -473,6 +473,12 @@ describe("phone page: commands", () => {
     expect(text()).toContain("Blanked by booth")
   })
 
+  it("says nothing of what comes next while nothing is on screen", async () => {
+    await ready({ ...SNAP, on_air: false, live: null, next: null })
+    expect(text()).toContain("Nothing on screen.")
+    expect(text()).not.toMatch(/up next|nothing after/i)
+  })
+
   it("gives the preacher no Blank button unless the booth allows it", async () => {
     await ready()
     expect(root().querySelector('[data-a="blank"]')).toBeNull()
