@@ -24,6 +24,9 @@ const MAX_SMALL_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// An older JSON file is read whole into memory, pictures and all.
 const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+/// The converter stops at these too, so no deck Hark makes goes over them.
+const MAX_SLIDES: usize = 2_000;
+const MAX_ELEMENTS: usize = 5_000;
 
 /// What an import hands back.
 #[derive(Debug, Serialize)]
@@ -165,6 +168,19 @@ fn record_fonts(
     Ok((families, new_fonts))
 }
 
+/// Refuse a deck with more in it than the app could draw.
+fn check_size(deck: &Value) -> Result<()> {
+    let count = |of: &Value, name: &str| of[name].as_array().map_or(0, Vec::len);
+    if count(deck, "slides") > MAX_SLIDES {
+        return Err(damaged("it has too many slides"));
+    }
+    let mut slides = deck["slides"].as_array().into_iter().flatten();
+    if slides.any(|s| count(s, "elements") > MAX_ELEMENTS) {
+        return Err(damaged("a slide has too much on it"));
+    }
+    Ok(())
+}
+
 fn looks_like_json(head: &[u8]) -> bool {
     let head = head.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(head);
     head.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
@@ -209,6 +225,7 @@ pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Resul
     }
     let deck_bytes = read_small(&mut archive, "deck.json", MAX_DECK_BYTES)?;
     let mut deck: Value = serde_json::from_slice(&deck_bytes).map_err(|_| DeckError::NotADeck)?;
+    check_size(&deck)?;
 
     let mut total = deck_bytes.len() as u64;
     let mut media_names: HashMap<String, String> = HashMap::new();
