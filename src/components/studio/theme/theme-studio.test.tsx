@@ -26,7 +26,7 @@ vi.mock("@/lib/theme-designer-files", async (importOriginal) => ({
 }))
 
 import { invoke } from "@tauri-apps/api/core"
-import type { BroadcastTheme } from "@/types/broadcast"
+import type { BroadcastTheme, ThemeImageOverlay } from "@/types/broadcast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ThemeDesigner } from "@/components/broadcast/theme-designer"
 import { useBroadcastStore } from "@/stores"
@@ -2094,11 +2094,8 @@ describe("Theme Studio", () => {
     })
 
     it("leaves an older theme's other picture alone when Del is pressed again", () => {
-      act(() =>
-        bs().updateDraft({
-          overlays: [...d().overlays!, { ...d().overlays![0], id: "old", role: undefined }],
-        }),
-      )
+      const logo = d().overlays![0] as ThemeImageOverlay
+      act(() => bs().updateDraft({ overlays: [logo, { ...logo, id: "old", role: undefined }] }))
       key(get("button", "Logo"), "Delete")
       expect(d().overlays!.map((o) => o.id)).toEqual(["old"])
       expect(themeUi.get().sel).toBeNull()
