@@ -37,8 +37,10 @@ afterEach(() => {
   host.remove()
 })
 
-const button = (name: string) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+const button = (name: string, within: ParentNode = host) =>
+  [...within.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)
+
+const question = () => document.querySelector('[role="alertdialog"]')
 
 async function render(autoCheck: boolean) {
   await act(async () =>
@@ -63,6 +65,14 @@ describe("SpeechModel in Settings", () => {
 
     await render(false)
     await act(async () => button("Remove")!.click())
+    expect(question()!.textContent).toContain("Remove the speech model from this computer?")
+    expect(question()!.textContent).toContain("download all 874 MB again")
+    await act(async () => button("Keep it", question()!)!.click())
+    expect(question()).toBeNull()
+    expect(invoke).not.toHaveBeenCalledWith("delete_whisper_model")
+
+    await act(async () => button("Remove")!.click())
+    await act(async () => button("Remove", question()!)!.click())
     expect(invoke).toHaveBeenCalledWith("delete_whisper_model")
     expect(button("Download speech model (874 MB)")).toBeDefined()
   })
@@ -79,6 +89,9 @@ describe("SpeechModel in Settings", () => {
 
     await render(false)
     await act(async () => button("Remove partial download (312 MB)")!.click())
+    expect(question()!.textContent).toContain("starts from the beginning")
+    expect(invoke).not.toHaveBeenCalledWith("delete_whisper_model")
+    await act(async () => button("Remove", question()!)!.click())
     expect(invoke).toHaveBeenCalledWith("delete_whisper_model")
     expect(host.textContent).not.toContain("Remove partial download")
     expect(button("Download speech model (874 MB)")).toBeDefined()
