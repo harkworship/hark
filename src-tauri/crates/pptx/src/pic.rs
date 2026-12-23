@@ -92,8 +92,11 @@ fn blip_effects(blip: &XmlNode) -> (Option<f64>, Option<Value>, Option<Value>) {
 
 impl Walker<'_> {
     pub(crate) fn pic_element(&mut self, pic: &XmlNode, cx: &Cx) -> Option<Obj> {
-        let sppr = pic.child("p:spPr")?;
-        let xf = read_xfrm(sppr.child("a:xfrm")?)?;
+        let props = pic.child("p:spPr");
+        let place_of = |p: &XmlNode| p.child("a:xfrm").and_then(read_xfrm);
+        let Some((sppr, xf)) = props.and_then(|p| Some((p, place_of(p)?))) else {
+            return self.leave_out("A picture with no place on the slide was left out.");
+        };
         let frame = place(&cx.m, &xf, self.deck.k);
 
         if let Some(n) = media_node(pic, "a:videoFile") {
@@ -108,13 +111,14 @@ impl Walker<'_> {
         self.image_from(pic, frame, cx, cx.what)
     }
 
-    /// The part that holds a picture's image.
-    fn picture_path(&self, pic: &XmlNode) -> Option<&str> {
+    /// The part that holds a picture's image. `None` when the deck doesn't have it.
+    fn picture_path(&self, pic: &XmlNode) -> Option<String> {
         let blip = pic.path(&["p:blipFill", "a:blip"])?;
-        self.rels.path(crate::fill::blip_embed(blip)?)
+        let picture = self.rels().picture(crate::fill::blip_embed(blip)?);
+        self.held(&picture).map(str::to_string)
     }
 
-    /// A video or a sound. One that isn't inside the file keeps only its picture.
+    /// A video or a sound. One that isn't inside the file keeps only its picture, if it has one.
     fn media_element(
         &mut self,
         kind: &'static str,
@@ -124,16 +128,25 @@ impl Walker<'_> {
         cx: &Cx,
     ) -> Option<Obj> {
         let link = file.attr("r:link");
+        let rels = self.rels();
         let target = media_node(pic, "p14:media")
             .and_then(|n| n.attr("r:embed"))
-            .and_then(|id| self.rels.path(id))
-            .or_else(|| link.and_then(|id| self.rels.path(id)));
+            .and_then(|id| rels.path(id))
+            .or_else(|| link.and_then(|id| rels.path(id)));
         let Some(target) = target else {
-            let linked = link
-                .and_then(|id| self.rels.external_target(id))
-                .unwrap_or("");
-            let words = format!("The {kind} is linked to {linked} and isn't inside the file, so only its picture is kept.");
+            let linked = link.and_then(|id| rels.external_target(id)).unwrap_or("");
+            let still = self.picture_path(pic).is_some();
+            let left = if still {
+                "only its picture is kept"
+            } else {
+                "it was left out"
+            };
+            let words =
+                format!("The {kind} is linked to {linked} and isn't inside the file, so {left}.");
             self.issue("linked-media", None, &words);
+            if !still {
+                return None;
+            }
             return self.image_from(pic, frame, cx, None);
         };
         let file = self.deck.media.raw(target);
@@ -176,7 +189,7 @@ impl Walker<'_> {
         cx: &Cx,
         what: Option<&'static str>,
     ) -> Option<Obj> {
-        let Some(path) = self.picture_path(pic).map(str::to_string) else {
+        let Some(path) = self.picture_path(pic) else {
             self.issue(
                 "image-missing",
                 None,

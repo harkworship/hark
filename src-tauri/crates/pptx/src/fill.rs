@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::color::{color_child, Rgba};
 use crate::ctx::{n1, Walker};
+use crate::pkg::{Picture, Rels};
 use crate::xml::XmlNode;
 
 pub(crate) enum Paint {
@@ -11,7 +12,7 @@ pub(crate) enum Paint {
     Solid(Rgba),
     Grad { grad: Value, first: Rgba },
     Blip {
-        embed: String,
+        picture: Picture,
         crop: Option<[f64; 4]>,
         /// How opaque the picture is drawn, from `a:alphaModFix`.
         alpha: Option<f64>,
@@ -118,7 +119,9 @@ impl Walker<'_> {
         Some((grad, first))
     }
 
-    pub(crate) fn paint_from(&self, node: &XmlNode, ph: Option<Rgba>) -> Paint {
+    /// What `node` paints. `rels` are those of the part it's written in, which find the
+    /// picture of a picture fill.
+    pub(crate) fn paint_from(&self, node: &XmlNode, ph: Option<Rgba>, rels: &Rels) -> Paint {
         match node.name.as_str() {
             "a:solidFill" => color_child(node)
                 .and_then(|c| self.color.resolve(c, ph))
@@ -141,9 +144,9 @@ impl Walker<'_> {
             "a:blipFill" => {
                 let blip = node.child("a:blip");
                 // A picture that is only linked to isn't in the file, and is reported as lost.
-                let picture = blip.and_then(|b| blip_embed(b).or_else(|| b.attr("r:link")));
-                picture.map_or(Paint::None, |e| Paint::Blip {
-                    embed: e.to_string(),
+                let id = blip.and_then(|b| blip_embed(b).or_else(|| b.attr("r:link")));
+                id.map_or(Paint::None, |id| Paint::Blip {
+                    picture: rels.picture(id),
                     crop: crate::pic::src_rect(node).and_then(|(c, _)| c),
                     alpha: blip
                         .and_then(|b| b.child("a:alphaModFix"))
@@ -155,11 +158,12 @@ impl Walker<'_> {
         }
     }
 
-    /// The first fill found in the property nodes, else the style's `a:fillRef`.
-    pub(crate) fn find_paint(&self, sppr: &[&XmlNode], style: Option<&XmlNode>) -> Paint {
-        for n in sppr {
+    /// The first fill found in the property nodes, else the style's `a:fillRef`. Each node
+    /// comes with the relationships of its own part.
+    pub(crate) fn find_paint(&self, sppr: &[(&XmlNode, &Rels)], style: Option<&XmlNode>) -> Paint {
+        for (n, rels) in sppr {
             if let Some(f) = n.children.iter().find(|c| is_fill(c)) {
-                return self.paint_from(f, None);
+                return self.paint_from(f, None, rels);
             }
         }
         let Some(r) = style.and_then(|s| s.child("a:fillRef")) else {
@@ -174,7 +178,10 @@ impl Walker<'_> {
             _ => None,
         };
         match (node, ph) {
-            (Some(n), _) => self.paint_from(n, ph),
+            (Some(n), _) => {
+                let rels = self.inherit.theme.map_or(self.rels(), |t| &t.rels);
+                self.paint_from(n, ph, rels)
+            }
             // A theme with no format list: the style still names a colour to fill with.
             (None, Some(c)) if (1..=999).contains(&idx) => Paint::Solid(c),
             _ => Paint::None,
@@ -213,7 +220,7 @@ impl Walker<'_> {
             if !fill_done {
                 if let Some(f) = l.children.iter().find(|c| is_fill(c)) {
                     fill_done = true;
-                    spec.color = match self.paint_from(f, *ph) {
+                    spec.color = match self.paint_from(f, *ph, self.rels()) {
                         Paint::Solid(c) => Some(c),
                         Paint::Grad { first, .. } => Some(first),
                         _ => None,
@@ -341,7 +348,8 @@ mod tests {
     fn explicit_fill_beats_style_and_no_fill_wins() {
         with_walker(|w| {
             let sp = parse_xml(br#"<p:spPr><a:noFill/><a:ln w="12700"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:headEnd type="triangle" w="lg"/></a:ln></p:spPr>"#).unwrap();
-            assert!(matches!(w.find_paint(&[&sp], None), Paint::None));
+            let paint = w.find_paint(&[(&sp, w.rels())], None);
+            assert!(matches!(paint, Paint::None));
             let l = w.find_line(&[&sp], None);
             assert_eq!(l.color.unwrap().hex(), "#00ff00");
             assert_eq!(l.head.unwrap()["w"], "lg");

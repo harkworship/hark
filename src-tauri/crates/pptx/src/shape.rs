@@ -8,6 +8,7 @@ use crate::color::Rgba;
 use crate::ctx::{n1, num, put, Obj, Walker};
 use crate::fill::{LineSpec, Paint};
 use crate::geometry;
+use crate::pkg::Rels;
 use crate::style::Lvl;
 use crate::text::{build_body, style_child_color, BodyOut, BodySpec, PhKind};
 use crate::xform::{line_ends, place, read_xfrm, Affine, Frame, Xfrm};
@@ -27,11 +28,14 @@ pub(crate) struct Cx {
     pub what: Option<&'static str>,
 }
 
+/// A box of the layout or the master, and the relationships of the part it's in.
+pub(crate) type BoxOf<'a> = (&'a XmlNode, &'a Rels);
+
 /// What a placeholder inherits from the layout and the master.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PhInfo<'a> {
-    pub layout: Option<&'a XmlNode>,
-    pub master: Option<&'a XmlNode>,
+    pub layout: Option<BoxOf<'a>>,
+    pub master: Option<BoxOf<'a>>,
     pub kind: Option<PhKind>,
     pub role: Option<&'static str>,
 }
@@ -397,11 +401,13 @@ impl Walker<'_> {
         let lists = [ph.master, ph.layout]
             .into_iter()
             .flatten()
-            .filter_map(|n| n.path(&["p:txBody", "a:lstStyle"]))
+            .filter_map(|(n, rels)| Some((n.path(&["p:txBody", "a:lstStyle"])?, rels)))
             .collect();
-        let body_prs = [ph.master, ph.layout, Some(sp)]
+        let body_prs = [ph.master, ph.layout]
             .into_iter()
             .flatten()
+            .map(|(n, _)| n)
+            .chain([sp])
             .filter_map(|n| n.path(&["p:txBody", "a:bodyPr"]))
             .collect();
         build_body(
@@ -429,8 +435,8 @@ impl Walker<'_> {
                 put(o, "fillType", "gradient");
                 put(o, "fillGradient", grad.clone());
             }
-            Paint::Blip { embed, crop, .. } => {
-                if let Some(p) = self.rels.path(embed) {
+            Paint::Blip { picture, crop, .. } => {
+                if let Some(p) = self.held(picture) {
                     let src = self.deck.media.image(p, *crop, f.w, f.h);
                     let mut fill = json!({"src": src, "fit": "stretch"});
                     if let Some(b) = geo.picture_box(f.w, f.h) {
@@ -445,9 +451,8 @@ impl Walker<'_> {
                     }
                     put(o, "imageFill", fill);
                 } else {
-                    self.issue(
-                        "image-missing",
-                        None,
+                    self.lost_picture(
+                        picture,
                         "The picture inside a shape is missing from the deck, so it was left out.",
                     );
                 }
@@ -458,9 +463,10 @@ impl Walker<'_> {
     }
 
     pub(crate) fn sp_element(&mut self, sp: &XmlNode, cx: &Cx, ph: PhInfo<'_>) -> Option<Obj> {
-        let chain: Vec<&XmlNode> = [Some(sp), ph.layout, ph.master]
+        let inherited = || [ph.layout, ph.master].into_iter().flatten();
+        let chain: Vec<&XmlNode> = [sp]
             .into_iter()
-            .flatten()
+            .chain(inherited().map(|(n, _)| n))
             .collect();
         let xf = match Self::xfrm_chain(&chain) {
             Some(xf) => xf,
@@ -471,7 +477,12 @@ impl Walker<'_> {
         let frame = place(&cx.m, &xf, self.deck.k);
         let sppr: Vec<&XmlNode> = chain.iter().filter_map(|n| n.child("p:spPr")).collect();
         let style = chain.iter().find_map(|n| n.child("p:style"));
-        let paint = self.find_paint(&sppr, style);
+        let fills: Vec<(&XmlNode, &Rels)> = [(sp, self.rels())]
+            .into_iter()
+            .chain(inherited())
+            .filter_map(|(n, rels)| Some((n.child("p:spPr")?, rels)))
+            .collect();
+        let paint = self.find_paint(&fills, style);
         let line = self.find_line(&sppr, style);
         let has_line = line.color.is_some() && line.width > 0.0;
         let drawn = has_line || !matches!(paint, Paint::None);

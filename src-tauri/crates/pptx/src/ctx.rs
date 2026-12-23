@@ -6,7 +6,8 @@ use serde_json::{Map, Number, Value};
 
 use crate::color::ColorCx;
 use crate::media::MediaTable;
-use crate::pkg::{Package, Rels};
+use crate::pkg::{Package, Picture, Rels};
+use crate::slide::Part;
 use crate::table::TableStyles;
 use crate::xml::XmlNode;
 
@@ -76,19 +77,21 @@ pub(crate) struct DeckCx<'a> {
     /// The slide's size in design px. 1920 by 1080 for 16:9, 1440 by 1080 for 4:3.
     pub w: f64,
     pub h: f64,
-    pub default_text: Option<XmlNode>,
+    /// The presentation's own text style, and what the presentation links to.
+    pub default_text: Option<(&'a XmlNode, &'a Rels)>,
     pub tables: TableStyles,
     pub slide_paths: Vec<String>,
     /// Put in front of every id this conversion makes.
     pub id_prefix: String,
 }
 
-/// Where placeholders look for what they leave out.
+/// Where placeholders look for what they leave out. Each part comes with its own
+/// relationships, for the pictures it names.
 #[derive(Default)]
 pub(crate) struct Inherit<'a> {
-    pub layout: Option<&'a XmlNode>,
-    pub master: Option<&'a XmlNode>,
-    pub tx_styles: Option<&'a XmlNode>,
+    pub layout: Option<&'a Part>,
+    pub master: Option<&'a Part>,
+    pub theme: Option<&'a Part>,
 }
 
 pub(crate) struct Walker<'a> {
@@ -105,8 +108,8 @@ pub(crate) struct Walker<'a> {
     pub elements: usize,
     /// The ids of the layout's and master's objects, and which one each is.
     pub shared: HashMap<String, String>,
-    /// Set while walking a `SmartArt` drawing, so a diagram inside one is refused.
-    pub in_diagram: bool,
+    /// What the `SmartArt` drawing being walked links to. A diagram inside one is refused.
+    pub diagram: Option<Rels>,
 }
 
 impl<'a> Walker<'a> {
@@ -129,7 +132,28 @@ impl<'a> Walker<'a> {
             spids: HashMap::new(),
             elements: 0,
             shared: HashMap::new(),
-            in_diagram: false,
+            diagram: None,
+        }
+    }
+
+    /// The relationships of the part being walked: a diagram's drawing has its own.
+    pub(crate) fn rels(&self) -> &Rels {
+        self.diagram.as_ref().unwrap_or(self.rels)
+    }
+
+    /// Where `picture` is in the package. `None` when it isn't there.
+    pub(crate) fn held<'p>(&self, picture: &'p Picture) -> Option<&'p str> {
+        let path = picture.path.as_deref()?;
+        self.deck.pkg.stamp(path).is_some().then_some(path)
+    }
+
+    /// Says that `picture` isn't in the deck. One named by the layout, the master or the
+    /// theme is the same loss on every slide, so the report keeps it once.
+    pub(crate) fn lost_picture(&mut self, picture: &Picture, why: &str) {
+        let own = self.rels().part() == picture.part;
+        self.issue("image-missing", None, why);
+        if let (false, Some(i)) = (own, self.issues.last_mut()) {
+            i.shared = Some(format!("{} picture {}", picture.part, picture.id));
         }
     }
 

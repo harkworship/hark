@@ -54,17 +54,17 @@ impl Finisher<'_> {
         let mut lost = Vec::new();
         resolve(&mut slide, self.stored, &mut lost);
         fonts::add_generics(&mut slide, &self.generics);
-        issues.extend(lost.into_iter().map(|element| {
+        issues.extend(lost.into_iter().map(|Lost { element, what }| {
             let (detail, shared) = match &element {
                 Some(id) => (
-                    "A picture couldn't be read from the deck, so it was left out.",
+                    format!("A {what} couldn't be read from the deck, so it was left out."),
                     out.shared.get(id),
                 ),
-                None => (LOST_BACKGROUND, out.background_from.as_ref()),
+                None => (LOST_BACKGROUND.to_string(), out.background_from.as_ref()),
             };
             Issue {
                 code: "image-missing".into(),
-                detail: detail.into(),
+                detail,
                 shared: shared.cloned(),
                 element,
             }
@@ -110,16 +110,37 @@ fn issue_json(i: &Issue) -> Value {
     v
 }
 
+/// A file that couldn't be read.
+struct Lost {
+    /// The id of the element it was for. `None` for the background.
+    element: Option<String>,
+    /// What to call it in the report.
+    what: &'static str,
+}
+
+impl Lost {
+    fn of(id: Option<&Value>, kind: Option<&Value>) -> Lost {
+        Lost {
+            element: id.and_then(Value::as_str).map(str::to_string),
+            what: match kind.and_then(Value::as_str) {
+                Some("video") => "video",
+                Some("audio") => "sound",
+                _ => "picture",
+            },
+        }
+    }
+}
+
 /// Puts the name of each stored file where `v` has its placeholder. An item of a list
 /// that is nothing without its file goes when that file couldn't be read. Anything else
-/// loses just the picture. Either way its id joins `lost`, or `None` for the background.
-fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<Option<String>>) {
+/// loses just the picture. Either way it joins `lost`.
+fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<Lost>) {
     match v {
         Value::Array(items) => {
             items.retain(|item| {
                 let gone = needs_a_lost_file(item, stored);
                 if gone {
-                    lost.push(item["id"].as_str().map(str::to_string));
+                    lost.push(Lost::of(item.get("id"), item.get("type")));
                 }
                 !gone
             });
@@ -138,7 +159,7 @@ fn resolve(v: &mut Value, stored: &Stored, lost: &mut Vec<Option<String>>) {
                 }
             }
             if drop_lost_fill(o) {
-                lost.push(o.get("id").and_then(Value::as_str).map(str::to_string));
+                lost.push(Lost::of(o.get("id"), None));
             }
         }
         _ => {}
