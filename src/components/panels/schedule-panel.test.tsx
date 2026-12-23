@@ -153,6 +153,7 @@ describe("schedule row content", () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     Element.prototype.scrollIntoView = () => {}
     document.body.innerHTML = ""
+    useOutputStore.setState({ outputOpen: true })
     useBroadcastStore.getState().clearProgram()
     useBroadcastStore.getState().setPreview(null)
     useBibleStore.setState({

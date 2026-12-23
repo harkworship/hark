@@ -158,6 +158,7 @@ describe("migrateScheduleItems hymnal back-fill", () => {
 
 describe("isScheduleItem", () => {
   const base = { id: "x", source: "manual", confidence: 1, addedAt: 0 }
+  const picture = { id: "p", kind: "image", src: "asset://bg.png", name: "bg.png" }
   const background = { type: "solid", color: "#000000" }
   const deck = {
     slides: [{ id: "s", background, elements: [] }],
@@ -169,8 +170,13 @@ describe("isScheduleItem", () => {
     expect(isScheduleItem({ ...base, kind: "song", title: "A", sections: [{ text: "a" }] })).toBe(
       true,
     )
-    expect(isScheduleItem({ ...base, kind: "media", media: { name: "bg.png" } })).toBe(true)
+    expect(isScheduleItem({ ...base, kind: "media", media: picture })).toBe(true)
     expect(isScheduleItem({ ...base, kind: "presentation", title: "P", ...deck })).toBe(true)
+  })
+
+  it.each(["id", "kind", "src", "name"])("rejects a picture or video without its %s", (field) => {
+    const media = { ...picture, [field]: undefined }
+    expect(isScheduleItem({ ...base, kind: "media", media })).toBe(false)
   })
 
   it("rejects a deck the thumbnail or slide view would crash on", () => {

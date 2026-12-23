@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core"
-import { getCurrentWindow } from "@tauri-apps/api/window"
 import { load, type Store } from "@tauri-apps/plugin-store"
 import { island } from "@/engine/island"
 import { cleanLayout, cleanName, type Desk, upgradeLayout } from "./model"
@@ -247,26 +246,13 @@ function sendNow() {
   }
 }
 
-/** The longest a close waits on the save, so a stuck disk never holds the window open. */
-const CLOSE_WAIT_MS = 2000
-
 /**
- * Save the last change before the window goes. Closing the main window waits
- * for the save. A reload can not wait, so it hands the store the desks at once.
+ * Save the last change before a reload. A reload can not wait, so it hands the
+ * store the desks at once. A close waits for `flushDesks` (save-on-close.ts).
  */
 export function startDeskSaving(): () => void {
-  let live = true
   window.addEventListener("beforeunload", sendNow)
-  const off = getCurrentWindow().onCloseRequested(async () => {
-    if (!live) return
-    await Promise.race([flushDesks(), new Promise((r) => setTimeout(r, CLOSE_WAIT_MS))])
-  })
-  off.catch((e: unknown) => console.warn("[desks] could not watch the window close", e))
-  return () => {
-    live = false
-    window.removeEventListener("beforeunload", sendNow)
-    void off.then((unlisten) => unlisten()).catch(() => {})
-  }
+  return () => window.removeEventListener("beforeunload", sendNow)
 }
 
 /**

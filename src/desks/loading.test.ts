@@ -91,9 +91,6 @@ vi.mock("@tauri-apps/plugin-store", () => ({
     return Promise.resolve(handle)
   },
 }))
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ onCloseRequested: () => Promise.resolve(() => {}) }),
-}))
 
 // Each test loads a fresh store module, since hydration runs once per module.
 async function freshStore() {

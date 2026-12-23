@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () =>
     monitors.fails ? Promise.reject(new Error("no list")) : Promise.resolve(monitors.list),
   primaryMonitor: () => Promise.resolve(monitors.list[0] ?? null),
+  currentMonitor: () => Promise.resolve(null),
 }))
 vi.mock("./outputs", () => ({
   outputs: { show, follow },

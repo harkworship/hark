@@ -2,11 +2,16 @@
  * One way out for the Studio's Done and for closing Hark's main window. Both
  * write the latest deck and the schedule to disk first and ask before leaving work that did
  * not reach the disk.
+ *
+ * Only this file may listen for the main window's close. Tauri destroys the
+ * window after each handler that did not stop its own event, so a second
+ * handler would close Hark before this one has saved and asked.
  */
 import { invoke } from "@tauri-apps/api/core"
 import type { Window } from "@tauri-apps/api/window"
 import { ask } from "@tauri-apps/plugin-dialog"
 import { notWritten, saveLatest } from "@/lib/save-latest"
+import { flushDesks } from "@/desks/store"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useBroadcastStore } from "@/stores"
 import { isDirty as sceneThemeDirty } from "./theme/actions"
@@ -143,6 +148,22 @@ async function askQuitWithThemeDraft(): Promise<boolean> {
   }
 }
 
+/** The longest a close waits on the desks, so a stuck disk never holds the window open. */
+const CLOSE_WAIT_MS = 2000
+
+/** Save the desks for a quit. A failed save says so in the island and doesn't hold the close. */
+async function saveDesks(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waited = new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)))
+  try {
+    await Promise.race([flushDesks(), waited])
+  } catch (err) {
+    console.error("[save] could not save the desks", err)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Save before the main window closes. Tauri waits for the handler and closes
  * the window unless it calls preventDefault. A handler that throws would
@@ -163,12 +184,13 @@ export function saveOnClose(win: Pick<Window, "onCloseRequested">): Promise<() =
       return
     }
     saving = true
+    const desks = saveDesks()
     try {
       if (!(await saveForQuit())) event.preventDefault()
     } catch (err) {
       console.error("[save] close handler failed", err)
-    } finally {
-      saving = false
     }
+    await desks
+    saving = false
   })
 }

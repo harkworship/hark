@@ -142,6 +142,8 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => clock)
   Object.assign(disk, { hold: null, fail: false })
   askMock.mockReset()
+  // The Studio shows the island's notice, and some notices have an Undo button.
+  island.reset()
   studioUi.reset()
   usePresentationStore.setState({ items: [] })
   openDeck()

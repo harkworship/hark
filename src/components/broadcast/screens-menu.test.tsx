@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: vi.fn(() => Promise.resolve([])),
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
 import { invoke } from "@tauri-apps/api/core"

@@ -129,6 +129,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: () => Promise.resolve(backend.list),
   primaryMonitor: () => Promise.resolve(backend.list[0] ?? null),
+  currentMonitor: () => Promise.resolve(null),
 }))
 
 import { useBroadcastStore } from "@/stores/broadcast-store"

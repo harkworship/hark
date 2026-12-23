@@ -1,7 +1,7 @@
 /** The deck themes on disk: presentation-themes.json. */
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isPresentationTheme, withMasterDefaults } from "@/lib/saved-shape"
+import { openStore, saveOrReport, soundItems } from "@/lib/saved-store"
+import { isObject, isPresentationTheme, withMasterDefaults } from "@/lib/saved-shape"
 import type { PresentationTheme } from "@/types"
 import { ALL_BUILTIN_THEMES } from "@/lib/builtin-presentation-themes"
 import { notify } from "@/engine/notify"
@@ -16,7 +16,7 @@ interface ThemesTrigger {
 }
 
 let themeStore: Store | null = null
-let themeHydration: Promise<void> | null = null
+let themeHydration: Promise<number> | null = null
 let themeTimer: ReturnType<typeof setTimeout> | null = null
 /** The themes file's last write. It resolves true once that write reached the disk. */
 let themePending: Promise<boolean> = Promise.resolve(true)
@@ -30,27 +30,28 @@ async function getThemeStore(): Promise<Store> {
   return themeStore
 }
 
-const isKnownKind = (kind: unknown) =>
-  kind === undefined || kind === "presentation" || kind === "summary"
+/** A theme made for a kind this Hark does not know. */
+const isNewerKind = (t: unknown) =>
+  isObject(t) && typeof t.kind === "string" && t.kind !== "presentation" && t.kind !== "summary"
 
 /** Themes in the file with a kind this version does not know. Written back as they were. */
-let skippedThemes: PresentationTheme[] = []
+let skippedThemes: unknown[] = []
 
-export function hydratePresentationThemes(): Promise<void> {
+/** Load the themes. Resolves with how many damaged ones were left out. */
+export function hydratePresentationThemes(): Promise<number> {
   if (themeHydration) return themeHydration
   themeHydration = (async () => {
     const store = await getThemeStore()
-    const raw = await store.get("customThemes")
-    if (raw !== undefined && raw !== null) {
-      // A bad theme rejects before anything is published or saved, as decks do.
-      const bad = firstBad(raw, "presentation themes", isPresentationTheme)
-      if (bad !== -1) throw new Error(`Presentation theme ${bad + 1} is not a valid theme`)
-    }
+    const { sound, leftOut } = await soundItems<PresentationTheme>(
+      "presentation-themes.json",
+      "presentation themes",
+      (await store.get("customThemes")) ?? [],
+      (t) => isNewerKind(t) || isPresentationTheme(t),
+    )
     // A theme made for a kind this Hark does not know is not loaded as a slide
     // theme. It stays in the file, so a newer Hark finds it again.
-    const all = raw as PresentationTheme[] | undefined
-    const known = all?.filter((t) => isKnownKind(t.kind))
-    skippedThemes = all?.filter((t) => !isKnownKind(t.kind)) ?? []
+    skippedThemes = sound.filter(isNewerKind)
+    const known = sound.filter((t) => !isNewerKind(t))
     if (skippedThemes.length > 0) {
       notify.info(
         skippedThemes.length === 1
@@ -58,19 +59,18 @@ export function hydratePresentationThemes(): Promise<void> {
           : `Skipped ${skippedThemes.length} themes made for a newer Hark`,
       )
     }
-    const withDefaults = known?.map((t) => ({
+    const withDefaults = known.map((t) => ({
       ...t,
       master: withMasterDefaults(t.master),
     }))
     // Theme pictures saved as data URLs move into deck-media, and the themes
     // file is written again without them.
-    const movedThemes = withDefaults ? await tryMove(withDefaults) : null
-    const custom = movedThemes?.value
+    const moved = await tryMove(withDefaults)
     const activeId = (await store.get("activeThemeId")) as string | undefined
     const defaultId = (await store.get("defaultPresentationThemeId")) as string | undefined
     const patch: Partial<PresentationState> = {}
-    if (custom && custom.length > 0) {
-      patch.themes = [...ALL_BUILTIN_THEMES, ...custom]
+    if (moved.value.length > 0) {
+      patch.themes = [...ALL_BUILTIN_THEMES, ...moved.value]
     }
     if (activeId) patch.activeThemeId = activeId
     if (defaultId) patch.defaultPresentationThemeId = defaultId
@@ -87,7 +87,9 @@ export function hydratePresentationThemes(): Promise<void> {
       themeTimer = setTimeout(writeThemes, SAVE_DEBOUNCE_MS)
     })
     themesLoaded = true
-    if (movedThemes?.changed) void writeThemes()
+    // Written without the damaged themes, so the next start doesn't count them again.
+    if (moved.changed || leftOut > 0) void writeThemes()
+    return leftOut
   })()
   return themeHydration
 }

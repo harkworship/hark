@@ -170,6 +170,13 @@ export function boot(root: Root): Promise<void> {
           detail: decks === 1 ? "It stays on disk as it is." : "They stay on disk as they are.",
         })
       }
+      const leftOut = loaded?.leftOut ?? []
+      const items = leftOut.reduce((n, l) => n + l.count, 0)
+      if (items > 0) {
+        notify.error(`${items} saved item${items === 1 ? "" : "s"} couldn't be opened`, {
+          detail: `Left out: ${leftOut.map((l) => `${l.count} from the ${l.part}`).join(", ")}. Add ${items === 1 ? "it" : "them"} again if you need to. A copy of the old file is kept.`,
+        })
+      }
       void announceLibraryFault()
       announceKeyChanges(takeKeyNotice(), useSettingsStore.getState().hotkeys)
       startEngine((part, e) => {

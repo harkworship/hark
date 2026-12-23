@@ -1,8 +1,8 @@
 import { create } from "zustand"
 import { invoke, convertFileSrc } from "@tauri-apps/api/core"
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
+import { openStore, saveOrReport, soundItems } from "@/lib/saved-store"
+import { isSavedMedia, withSavedVolume } from "@/lib/saved-shape"
 import type { MediaItem } from "@/types"
 
 interface MediaState {
@@ -107,7 +107,7 @@ interface PersistedMedia {
 }
 
 let tauriStore: Store | null = null
-let hydrationPromise: Promise<void> | null = null
+let hydrationPromise: Promise<number> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave: Promise<void> = Promise.resolve()
 const SAVE_DEBOUNCE_MS = 500
@@ -119,19 +119,18 @@ async function getMediaStore(): Promise<Store> {
   return tauriStore
 }
 
-export function hydrateMedia(): Promise<void> {
+/** Load the library. Resolves with how many damaged entries were left out. */
+export function hydrateMedia(): Promise<number> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getMediaStore()
-    const raw = await store.get("items")
-    if (raw !== undefined && raw !== null) {
-      // A bad entry rejects before anything is published or saved, so startup
-      // reports the library and its file stays as it was.
-      const bad = firstBad(raw, "media items", isSavedMedia)
-      if (bad !== -1) throw new Error(`Media item ${bad + 1} is not a valid item`)
-    }
-    const saved = raw as PersistedMedia[] | undefined
-    if (saved && saved.length > 0) {
+    const { sound: saved, leftOut } = await soundItems<PersistedMedia>(
+      "media-library.json",
+      "media items",
+      (await store.get("items")) ?? [],
+      isSavedMedia,
+    )
+    if (saved.length > 0) {
       const items: MediaItem[] = saved.map((m) => ({
         ...withSavedVolume(m),
         src: convertFileSrc(m.path),
@@ -149,6 +148,9 @@ export function hydrateMedia(): Promise<void> {
         pendingSave = pendingSave.then(() => persistMedia(useMediaStore.getState()))
       }, SAVE_DEBOUNCE_MS)
     })
+    // Written without the damaged entries, so the next start doesn't count them again.
+    if (leftOut > 0) pendingSave = persistMedia(useMediaStore.getState())
+    return leftOut
   })()
   return hydrationPromise
 }

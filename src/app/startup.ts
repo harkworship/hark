@@ -20,8 +20,11 @@ const BIBLE = "Bible translation"
 const SCHEDULE = "schedule"
 const PRESENTATIONS = "presentations"
 
-/** Each part of the saved data, named as the operator would know it. */
-const PARTS: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+/**
+ * Each part of the saved data, named as the operator would know it. A part
+ * made of items resolves with how many of them couldn't be opened.
+ */
+const PARTS: ReadonlyArray<readonly [string, () => Promise<number | void>]> = [
   ["settings", hydrateSettings],
   [BIBLE, hydrateBibleStore],
   ["scripture and song themes", hydrateBroadcastThemes],
@@ -38,42 +41,55 @@ const PARTS: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
   ["desks", hydrateDesks],
 ]
 
+interface SavedData {
+  failed: string[]
+  unopenedDecks: number
+  leftOut: { part: string; count: number }[]
+}
+
 /**
  * Load every part of the saved data, then start the services that depend on
  * it. A part that fails does not stop the others and keeps its defaults.
  * Each part starts saving only after it loads, so one that failed leaves its
  * file alone this session. A file that does not parse fails here too: the
  * backend keeps a copy of it and refuses to open it (see `openStore`).
- * Returns the names of the parts that did not load, and how many decks didn't
- * open in a library that did.
+ * Returns the names of the parts that did not load. For those that did, it
+ * returns how many decks didn't open, and what was left out of other lists.
  */
-export async function loadSavedData(): Promise<{ failed: string[]; unopenedDecks: number }> {
+export async function loadSavedData(): Promise<SavedData> {
   // Decks name their pictures by ref, so every window needs to know where they live.
   await initMediaRoot()
   // Fonts that came with decks. Text redraws by itself when each one loads.
   initDeckFonts()
   const results = await Promise.allSettled(PARTS.map(([, load]) => load()))
   const failed: string[] = []
+  const leftOut: SavedData["leftOut"] = []
+  let unopenedDecks = 0
   results.forEach((result, i) => {
-    if (result.status === "fulfilled") return
-    const name = PARTS[i]![0]
-    console.error(`[startup] ${name} did not load`, result.reason)
-    failed.push(name)
+    const part = PARTS[i]![0]
+    if (result.status === "rejected") {
+      console.error(`[startup] ${part} did not load`, result.reason)
+      failed.push(part)
+    } else if (part === PRESENTATIONS) {
+      unopenedDecks = result.value ?? 0
+    } else if (result.value) {
+      leftOut.push({ part, count: result.value })
+    }
   })
-  const unopenedDecks = failed.includes(PRESENTATIONS) ? 0 : await hydratePresentations()
   // Saving the translation would overwrite the one that failed to load.
   if (!failed.includes(BIBLE)) await initBiblePersistence()
   // A deck folder is safe to delete only when both saved files are known.
   // The call still runs without them, so a reload cannot decide in their place.
   // A PowerPoint import waits for it, so it never removes a new deck's folder.
-  const known = !failed.includes(SCHEDULE) && !failed.includes(PRESENTATIONS) && unopenedDecks === 0
+  const scheduleKnown = !failed.includes(SCHEDULE) && !leftOut.some((l) => l.part === SCHEDULE)
+  const known = scheduleKnown && !failed.includes(PRESENTATIONS) && unopenedDecks === 0
   void cleanupRenderedDecks(known ? savedScheduleItems() : null)
   // Old deck pictures and removed media nothing names go off the main thread.
   // Skipped when anything failed to load, so a file it may name is never removed.
-  if (failed.length === 0 && unopenedDecks === 0) {
+  if (failed.length === 0 && unopenedDecks === 0 && leftOut.length === 0) {
     invoke("media_sweep").catch((e: unknown) => console.error("[startup] picture sweep failed", e))
     void deleteLeftovers()
   }
   initStageSync()
-  return { failed, unopenedDecks }
+  return { failed, unopenedDecks, leftOut }
 }

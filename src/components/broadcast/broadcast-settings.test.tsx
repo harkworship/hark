@@ -28,6 +28,7 @@ const { display, monitors } = vi.hoisted(() => {
 vi.mock("@tauri-apps/api/window", () => ({
   availableMonitors: vi.fn(() => Promise.resolve(monitors.list)),
   primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
 }))
 
 import { invoke } from "@tauri-apps/api/core"

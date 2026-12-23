@@ -11,7 +11,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
-vi.mock("@tauri-apps/api/window", () => ({ availableMonitors: vi.fn(() => Promise.resolve([])) }))
+vi.mock("@tauri-apps/api/window", () => ({
+  availableMonitors: vi.fn(() => Promise.resolve([])),
+  primaryMonitor: vi.fn(() => Promise.resolve(null)),
+  currentMonitor: vi.fn(() => Promise.resolve(null)),
+}))
 
 import { invoke } from "@tauri-apps/api/core"
 
