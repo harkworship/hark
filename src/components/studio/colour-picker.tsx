@@ -8,6 +8,7 @@ import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { PipetteIcon, PlusIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { addColour, useAddedColours } from "./added-colours"
 import { DEFAULT_SWATCHES, hexToHsv, hsvToHex, normalizeHex, type Hsv } from "./colour"
 import { Section } from "./shell"
 import { canSampleSlide } from "./dropper"
@@ -66,7 +67,7 @@ export function ColourPicker({
     const next = hexToHsv(current)
     setHsv(next.s === 0 ? { ...next, h: hsv.h } : next)
   }
-  const [mine, setMine] = useState<string[]>([])
+  const added = useAddedColours((s) => s.colours)
   const [picking, setPicking] = useState(false)
   const canPick = canSampleSlide()
 
@@ -87,14 +88,14 @@ export function ColourPicker({
             variant="outline"
             size="icon-sm"
             aria-label="Add this colour to document colours"
-            onClick={() => setMine((m) => (m.includes(current) ? m : [...m, current]))}
+            onClick={() => addColour(current)}
           >
             <PlusIcon />
           </Button>
         }
       >
         <div className="flex flex-wrap gap-2">
-          {[...new Set([...mine, ...documentColours])].map((c) => (
+          {[...new Set([...added, ...documentColours])].map((c) => (
             <Swatch key={c} colour={c} on={c === current} onPick={pick} />
           ))}
         </div>

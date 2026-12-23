@@ -3,6 +3,7 @@ import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
 import type { Song } from "@/types"
 import type { Readability } from "@/lib/readability"
 import { isChorusSlide, type SongFit } from "@/lib/song-style"
+import { forgetAddedColours } from "../added-colours"
 import { SAMPLES, type Sample } from "./samples"
 import { SAMPLE_HYMN, firstSlide, hymnSlides } from "./hymn"
 import { isNonWide, stageResolution, type ScreenSize } from "@/lib/screen-geometry"
@@ -212,6 +213,7 @@ export const themeUi = {
       fitScale: s.fitScale,
       savedDraft,
     })
+    forgetAddedColours()
   },
   openTab: (tab: ThemeTab) => {
     const s = useThemeUi.getState()

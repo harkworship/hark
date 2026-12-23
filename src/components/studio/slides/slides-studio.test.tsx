@@ -3925,6 +3925,24 @@ describe("colour panel", () => {
     expect(all("button", "#13579b")).toHaveLength(1)
   })
 
+  it("keeps a colour added to the document colours until another deck opens", async () => {
+    act(() => {
+      ps().setSelection([shape().id])
+      ps().updateElement(shape().id, { fill: "#13579b" })
+      studioUi.openColour("fill")
+    })
+    click(get("button", "Add this colour to document colours"))
+    act(() => ps().updateElement(shape().id, { fill: "#224466" }))
+    act(() => studioUi.openPanel(null))
+    expect(all("button", "#13579b")).toHaveLength(0)
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(1)
+
+    act(() => studioUi.reset())
+    act(() => studioUi.openColour("background"))
+    expect(all("button", "#13579b")).toHaveLength(0)
+  })
+
   it("keeps an undo made mid-drag when the angle is let go", () => {
     act(() => studioUi.openColour("background"))
     click(get("button", "Gradient"))

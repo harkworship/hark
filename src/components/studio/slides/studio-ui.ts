@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { forgetAddedColours } from "../added-colours"
 import type { Box } from "../geometry"
 import type { CropRatio } from "../crop"
 import type { CopiedStyle } from "./ops"
@@ -119,6 +120,7 @@ export const studioUi = {
   reset: () => {
     const { clipboard, copiedStyle } = useStudioUi.getState()
     useStudioUi.setState({ ...initial, clipboard, copiedStyle })
+    forgetAddedColours()
   },
   openTab: (tab: LibraryTab) => {
     const s = useStudioUi.getState()
