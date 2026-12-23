@@ -638,11 +638,15 @@ fn a_number_starting_a_sentence_is_not_a_verse() {
 fn spoken_next_and_back_commands() {
     let verses: Vec<(i32, String)> = (1..=10).map(|i| (i, format!("Verse {i} text."))).collect();
     for (said, want) in [
+        ("Next.", Some(4)),
         ("Next one.", Some(4)),
+        ("The next one.", Some(4)),
         ("Okay, next verse please.", Some(4)),
         ("The next verse.", Some(4)),
         ("Go back.", Some(2)),
         ("Previous one.", Some(2)),
+        ("And now the previous verse, please.", Some(2)),
+        ("Alright, previous verse.", Some(2)),
         ("Next, we pray.", None),
     ] {
         let mut rm = ReadingMode::new();

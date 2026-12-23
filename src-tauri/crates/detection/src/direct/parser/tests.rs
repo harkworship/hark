@@ -4,8 +4,47 @@ use super::before_item::told_to_others;
 use super::clauses::clause_words;
 use super::holds::{ends_on, trails_off};
 use super::later::{defers, defers_item, opens_deferred};
+use super::numbers::{chapter_before, number_prefix};
 use super::put_offs::{puts_off, PutOff};
 use super::tokens::tokenize;
+
+#[test]
+fn every_number_word_and_its_ordinal_is_read() {
+    let words = [
+        ("one", "first"),
+        ("two", "second"),
+        ("three", "third"),
+        ("four", "fourth"),
+        ("five", "fifth"),
+        ("six", "sixth"),
+        ("seven", "seventh"),
+        ("eight", "eighth"),
+        ("nine", "ninth"),
+        ("ten", "tenth"),
+        ("eleven", "eleventh"),
+        ("twelve", "twelfth"),
+        ("thirteen", "thirteenth"),
+        ("fourteen", "fourteenth"),
+        ("fifteen", "fifteenth"),
+        ("sixteen", "sixteenth"),
+        ("seventeen", "seventeenth"),
+        ("eighteen", "eighteenth"),
+        ("nineteen", "nineteenth"),
+        ("twenty", "twentieth"),
+        ("thirty", "thirtieth"),
+        ("forty", "fortieth"),
+        ("fifty", "fiftieth"),
+        ("sixty", "sixtieth"),
+        ("seventy", "seventieth"),
+        ("eighty", "eightieth"),
+        ("ninety", "ninetieth"),
+    ];
+    for ((word, ordinal), value) in words.into_iter().zip((1..20).chain((20..100).step_by(10))) {
+        assert_eq!(number_prefix(word), Some((value, "")), "{word}");
+        let said = format!("the {ordinal} chapter of");
+        assert_eq!(chapter_before(&tokenize(&said), &said), Some(value), "{said}");
+    }
+}
 
 #[test]
 fn a_time_phrase_after_a_bare_clause_or_two_opens_a_deferral() {

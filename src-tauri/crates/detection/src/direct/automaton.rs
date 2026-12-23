@@ -153,6 +153,48 @@ mod tests {
     }
 
     #[test]
+    fn every_name_a_book_goes_by_finds_that_book_and_no_other() {
+        let matcher = BookMatcher::new();
+        assert_eq!(BOOKS.len(), 66);
+        for (book, number) in BOOKS.iter().zip(1..) {
+            assert_eq!(book.number, number, "{} is out of order", book.name);
+            for name in [book.name, book.abbreviation].iter().chain(book.aliases) {
+                let found = matcher.find_books(&format!("turn to {name} 1"));
+                let found: Vec<_> = found.iter().map(|found| found.book_name).collect();
+                assert_eq!(found, [book.name], "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_numbered_book_is_the_one_its_number_says() {
+        let matcher = BookMatcher::new();
+        let ways = [
+            ["1 ", "1-", "First ", "First-", "1st ", "1st-", "One ", "I "],
+            ["2 ", "2-", "Second ", "Second-", "2nd ", "2nd-", "Two ", "II "],
+            ["3 ", "3-", "Third ", "Third-", "3rd ", "3rd-", "Three ", "III "],
+        ];
+        for (name, first, count) in [
+            ("Samuel", 9, 2),
+            ("Kings", 11, 2),
+            ("Chronicles", 13, 2),
+            ("Corinthians", 46, 2),
+            ("Thessalonians", 52, 2),
+            ("Timothy", 54, 2),
+            ("Peter", 60, 2),
+            ("John", 62, 3),
+        ] {
+            for (number, said) in (first..).zip(&ways[..count]) {
+                for text in said.map(|way| format!("{way}{name}")) {
+                    let found = matcher.find_books(&text);
+                    assert_eq!(found.len(), 1, "{text}");
+                    assert_eq!(found[0].book_number, number, "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_offsets_valid_for_original_text() {
         // 'ẞ' shrinks when lowercased. Offsets must index the original text
         // so callers can slice it.

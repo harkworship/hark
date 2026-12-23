@@ -388,6 +388,15 @@ mod tests {
         assert_eq!(key("Number 41 from the Twi hymnal."), "twi");
         assert_eq!(key("Let us sing hymn 120 in Twi."), "twi");
         assert_eq!(key("Hymn nine in Twi, please"), "twi");
+        assert_eq!(key("Popular Hymns, number 12"), "popular");
+        assert_eq!(key("Catholic Hymnal, number 30"), "catholic-hymnal");
+        assert_eq!(key("New Catholic Hymnal, number 14"), "nch");
+        assert_eq!(key("NCH 14"), "nch");
+        assert_eq!(key("Redemption Hymnal 200"), "redemption");
+        assert_eq!(key("Mission Praise number 50"), "mission-praise");
+        assert_eq!(key("the Baptist hymnal, 212"), "baptist-hymnal");
+        assert_eq!(key("Church Hymnary number 77"), "church-hymnary");
+        assert_eq!(key("Adventist hymnal number 4"), "sda");
     }
 
     fn hymnal(slug: &str, language: &str, family: Option<&str>) -> HymnalInfo {
@@ -422,6 +431,9 @@ mod tests {
         assert_eq!(book("pcg", &both), "pcg-twi");
         // Else the only Twi book there is.
         assert_eq!(book("sda", &[sda.clone(), pcg_twi.clone()]), "pcg-twi");
+        for language in ["tw", "twi", "ak"] {
+            assert_eq!(book("sda", &[sda.clone(), hymnal("user-5", language, None)]), "user-5", "{language}");
+        }
         // Else the family's Twi book is missing.
         assert_eq!(book("sda", std::slice::from_ref(&sda)), "missing SDA Hymnal (Twi)");
         // A family with no Twi book reads it as before.
