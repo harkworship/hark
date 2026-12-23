@@ -27,6 +27,7 @@ import { useBibleStore } from "@/stores/bible-store"
 import { translationAbbrev } from "@/lib/verse-item"
 import { visibleSlides } from "@/lib/presentation-migrate"
 import { summaryDeck } from "@/engine/summary-deck"
+import { clearSchedule } from "@/engine/undo-clear"
 import { useCanAddSummary, useSummaryRowMeta } from "@/hooks/use-summary-deck"
 import type { ScheduleItem, Song } from "@/types"
 
@@ -339,10 +340,7 @@ export function SchedulePanel() {
                 Add sermon summary
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              disabled={items.length === 0}
-              onSelect={() => useScheduleStore.getState().clearSchedule()}
-            >
+            <DropdownMenuItem disabled={items.length === 0} onSelect={clearSchedule}>
               <Trash2Icon />
               Clear schedule
             </DropdownMenuItem>

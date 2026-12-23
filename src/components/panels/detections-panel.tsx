@@ -27,6 +27,7 @@ import {
 } from "@/engine/heard-today"
 import { songOnAir, verseOnAir } from "@/engine/heard-shown"
 import { focusHoldsKeys, keepFocus, pressesRow } from "@/engine/key-focus"
+import { clearHeardToday } from "@/engine/undo-clear"
 import { unlessOnControl } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult } from "@/types"
@@ -344,13 +345,7 @@ export function DetectionsPanel() {
         title="Heard today"
         className={TITLE_GIVES_WAY}
         menu={
-          <DropdownMenuItem
-            disabled={entries.length === 0}
-            onSelect={() => {
-              useDetectionStore.getState().clearDetections()
-              useSongDetectionStore.getState().clearSongDetections()
-            }}
-          >
+          <DropdownMenuItem disabled={entries.length === 0} onSelect={clearHeardToday}>
             <Trash2Icon />
             Clear heard today
           </DropdownMenuItem>
