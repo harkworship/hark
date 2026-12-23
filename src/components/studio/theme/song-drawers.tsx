@@ -147,7 +147,6 @@ function lookOf(t: BroadcastTheme): BroadcastTheme {
   return t
 }
 
-/** The words every layout tile shows, short enough to read at tile size. */
 function LayoutTile({
   id,
   name,

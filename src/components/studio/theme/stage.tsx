@@ -71,7 +71,8 @@ function startMovePhoto(e: React.MouseEvent<HTMLDivElement>) {
   themeUi.set({ sel: "background", movePhoto: true, panel: null, compare: false })
 }
 
-function PageKeys(e: React.KeyboardEvent<HTMLDivElement>) {
+/** Del takes the photo or video off while the background is picked. */
+function onPageKey(e: React.KeyboardEvent<HTMLDivElement>) {
   if (e.target !== e.currentTarget) return
   const t = draft()
   if (!t || themeUi.get().sel !== "background") return
@@ -233,7 +234,7 @@ export function ThemeStage({ toolbar }: { toolbar?: ReactNode } = {}) {
               tabIndex={0}
               onPointerDown={pickBackground}
               onDoubleClick={startMovePhoto}
-              onKeyDown={PageKeys}
+              onKeyDown={onPageKey}
               className={cn(
                 "relative shrink-0 overflow-hidden rounded bg-black outline-none focus-visible:shadow-focus",
                 bgPicked && "ring-2 ring-chalk",

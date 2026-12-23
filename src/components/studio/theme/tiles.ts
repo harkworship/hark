@@ -19,6 +19,7 @@ const tileVerse = (lines: string, kind: "verse" | "chorus" = "verse") =>
     "primary",
     null,
   )
+/** The words every layout tile shows, short enough to read at tile size. */
 export const TILE_ONE = tileVerse(TILE_LINE)
 export const TILE_TWO = tileVerse(`${TILE_LINE}\nIn the mansions bright and blessed`)
 export const TILE_CHORUS = tileVerse(TILE_CHORUS_LINE, "chorus")
