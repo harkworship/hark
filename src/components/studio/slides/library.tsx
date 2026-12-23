@@ -378,6 +378,27 @@ function ThemeTile({ theme, on }: { theme: PresentationTheme; on: boolean }) {
   )
 }
 
+/** How long the Undo for Update theme stays in the island. */
+const UPDATE_UNDO_MS = 20_000
+
+/** Save the deck's look over a theme. Deck undo leaves themes alone, so this has an Undo of its own. */
+function updateTheme(before: PresentationTheme) {
+  ps().overwriteTheme(before.id)
+  const after = ps().themes.find((t) => t.id === before.id)
+  if (!after) return
+  notify.success(`Updated ${before.name}`, {
+    id: "deck-theme-updated",
+    ms: UPDATE_UNDO_MS,
+    action: {
+      label: "Undo",
+      run: () => {
+        if (!ps().restoreTheme(before, after))
+          notify.info("Could not undo", { detail: "The theme has changed since." })
+      },
+    },
+  })
+}
+
 /** Deck themes: a master with its background, fonts and overlays. */
 function ThemesSection() {
   const allThemes = usePresentationStore((s) => s.themes)
@@ -395,8 +416,7 @@ function ThemesSection() {
           size="xs"
           onClick={() => {
             if (canUpdate && active) {
-              ps().overwriteTheme(active.id)
-              notify.success(`Updated ${active.name}`)
+              updateTheme(active)
             } else {
               ps().saveMasterAsTheme(title || "My theme")
               notify.success("Saved as a theme")

@@ -52,6 +52,15 @@ export const themeLibrary: Part<ThemesState> = (set, get) => ({
       themes: themes.map((t) => (t.id === id ? { ...t, master, updatedAt: Date.now() } : t)),
     })
   },
+  restoreTheme: (before, after) => {
+    const { themes } = get()
+    // Saving can swap a theme for a copy whose pictures are files, so the time
+    // of the last change says if it is the same one.
+    const now = themes.find((t) => t.id === after.id)
+    if (now?.updatedAt !== after.updatedAt) return false
+    set({ themes: themes.map((t) => (t === now ? before : t)) })
+    return true
+  },
   deleteTheme: (id) =>
     set((state) => {
       const gone = state.themes.find((t) => t.id === id && !t.builtin)
