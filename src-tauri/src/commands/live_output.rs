@@ -359,7 +359,7 @@ fn screen_name(label: &str) -> Option<&'static str> {
 /// Hide a screen window, then tell the main window. Nothing is announced when
 /// the hide fails, so the main window never shows a visible screen as hidden.
 /// A show still running when this comes in leaves the window hidden.
-fn hide_screen(app: &AppHandle, label: &str) -> Result<(), String> {
+fn hide_screen<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     guard(label).hides.fetch_add(1, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(label) {
         win.hide().map_err(|e| e.to_string())?;

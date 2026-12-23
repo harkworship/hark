@@ -823,6 +823,28 @@ mod live_search {
     }
 
     #[test]
+    fn live_search_gives_a_verse_once_however_many_translations_hold_it() {
+        let tmp = TempDb::new("live-once");
+        let conn = Connection::open(tmp.path()).unwrap();
+        conn.execute_batch(VERSE_DDL).unwrap();
+        for id in 1..=3 {
+            conn.execute(
+                "INSERT INTO translations (id, name, abbreviation, language) VALUES (?1, ?2, ?2, 'en')",
+                rusqlite::params![id, format!("T{id}")],
+            )
+            .unwrap();
+            seed_in(&conn, id, id, (59, "James", 1, 22), "But be ye doers of the word");
+        }
+        drop(conn);
+        let db = BibleDb::open(tmp.path()).unwrap();
+        for (said, tier) in [("doers of the word", FtsTier::Phrase), ("the word doers", FtsTier::And)] {
+            let found = db.search_verses_bm25_live(said, 10).unwrap();
+            assert_eq!(found.len(), 1, "{said}");
+            assert_eq!(found[0].tier, tier, "{said}");
+        }
+    }
+
+    #[test]
     fn and_tier_for_out_of_order_words() {
         let (db, _tmp) = fixture();
         // With the word order broken, the phrase tier misses and the AND tier hits.

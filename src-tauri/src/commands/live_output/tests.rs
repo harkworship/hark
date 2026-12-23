@@ -313,8 +313,29 @@ fn a_show_asked_before_a_hide_does_not_show() {
 /// Each refuses a display the other covers, and it can only see that once the other is up.
 #[test]
 fn a_show_waits_for_a_show_on_the_other_screen() {
-    let _showing = lock_or_recover(&guard(LIVE_LABEL).shows);
+    let _showing = lock_or_recover(guard(LIVE_LABEL).shows);
     assert!(guard(STAGE_LABEL).shows.try_lock().is_err());
+}
+
+#[test]
+fn hiding_a_screen_stops_a_show_already_asked_for() {
+    let app = crate::test_app::hark();
+    crate::test_app::window(&app, STAGE_LABEL);
+    let hides = &guard(STAGE_LABEL).hides;
+    let asked = hides.load(Ordering::SeqCst);
+    hide_screen(app.handle(), STAGE_LABEL).unwrap();
+    let mut showed = false;
+    let left = show_unless_hidden(
+        hides,
+        asked,
+        || {
+            showed = true;
+            Ok(())
+        },
+        || {},
+    );
+    assert_eq!(left, Ok(false));
+    assert!(!showed);
 }
 
 #[test]

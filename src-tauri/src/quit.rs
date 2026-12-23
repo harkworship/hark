@@ -115,11 +115,13 @@ mod tests {
 
     #[test]
     fn a_quit_the_page_answered_is_not_forced() {
-        let quitting = Quitting::default();
+        let app = crate::test_app::hark();
+        app.manage(Quitting::default());
+        let quitting = app.state::<Quitting>();
         let first = quitting.ask();
         assert!(quitting.is_unanswered(first));
         // The page asks "Quit without saving?", and the operator says no.
-        quitting.unanswered.store(0, Ordering::SeqCst);
+        close_heard(app.state());
         assert!(!quitting.is_unanswered(first));
 
         // The page has since stopped answering. The next Quit still works.

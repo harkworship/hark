@@ -295,6 +295,18 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_chapter_neither_waits_for_nor_starts_the_cooldown() {
+        let mut merger = DetectionMerger::new();
+        let mut chapter = make_detection(43, "John", 3, 1, 0.96, DetectionSource::DirectReference);
+        chapter.is_chapter_only = true;
+        let verse = |v| make_detection(43, "John", 3, v, 0.96, DetectionSource::DirectReference);
+        assert!(merger.merge(vec![chapter.clone()], vec![])[0].auto_queued);
+        assert!(merger.merge(vec![verse(16)], vec![])[0].auto_queued, "said right after the chapter");
+        assert!(!merger.merge(vec![verse(17)], vec![])[0].auto_queued, "inside the cooldown");
+        assert!(merger.merge(vec![chapter], vec![])[0].auto_queued, "a chapter doesn't wait");
+    }
+
+    #[test]
     fn test_merger_auto_queue_below_threshold() {
         let mut merger = DetectionMerger::new();
 
