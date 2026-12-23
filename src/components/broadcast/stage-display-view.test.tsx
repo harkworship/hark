@@ -120,6 +120,27 @@ it("keeps a short verse at full size", async () => {
   expect(words).toMatchObject([{ text: "Jesus wept.", size: 88 }])
 })
 
+describe("the line for what comes next", () => {
+  const line = async (stage: object) => {
+    state.live = null
+    state.stage = { next: null, planOver: false, message: "", shown: true, ...stage }
+    await act(async () => root.render(<StageDisplayView />))
+    return [page.textContent, drawn.map((d) => d.text).join(" ")]
+  }
+
+  it("says the plan is over on the page and in the stream when it is", async () => {
+    const [screen, stream] = await line({ planOver: true })
+    expect(screen).toContain("End of plan")
+    expect(stream).toContain("END OF PLAN")
+  })
+
+  it("is left out of both when nobody knows what comes next", async () => {
+    const [screen, stream] = await line({})
+    expect(screen).not.toMatch(/end of plan|next/i)
+    expect(stream).not.toMatch(/end of plan|next/i)
+  })
+})
+
 describe("the clock", () => {
   const TEN = new Date(2026, 11, 20, 10, 0, 0)
   const clock = (at: number) =>

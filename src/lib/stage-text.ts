@@ -13,7 +13,10 @@ export interface StageNext {
 }
 
 export interface StageData {
+  /** Null when nothing comes next, or when Hark can't say what would. */
   next: StageNext | null
+  /** What is on screen is the last thing in the plan. */
+  planOver: boolean
   message: string
   /** The stage window is up. It can't tell this itself in every webview. */
   shown: boolean
@@ -30,6 +33,12 @@ export interface LivePayload {
 export interface StageCurrent {
   label: string
   text: string
+}
+
+/** The line that says what comes next. Empty when Hark can't say. */
+export function nextLine(stage: Pick<StageData, "next" | "planOver"> | null): string {
+  if (stage?.next) return `Next: ${stage.next.label}`
+  return stage?.planOver ? "End of plan" : ""
 }
 
 const textOf = (segments: { text: string }[]): string => segments.map((s) => s.text).join(" ")

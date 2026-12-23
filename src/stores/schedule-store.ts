@@ -5,6 +5,7 @@ export { songSlides, rowOf } from "./schedule/items"
 export { useScheduleStore } from "./schedule/store"
 export {
   programSourceKey,
+  hasPreview,
   programShowsItem,
   programShows,
   programHasSlide,

@@ -7,7 +7,7 @@ import { wrapText } from "@/lib/verse-renderer"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { NDI_OUTPUT_IDS } from "@/lib/ndi-status"
-import { currentOf, type LivePayload, type StageData } from "@/lib/stage-text"
+import { currentOf, nextLine, type LivePayload, type StageData } from "@/lib/stage-text"
 
 const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -121,6 +121,8 @@ export function StageDisplayView() {
     }
 
     // Next item, along the bottom.
+    const line = nextLine(data)
+    if (!line) return
     ctx.strokeStyle = "rgba(255,255,255,0.2)"
     ctx.lineWidth = 2
     ctx.beginPath()
@@ -129,11 +131,7 @@ export function StageDisplayView() {
     ctx.stroke()
     ctx.fillStyle = "rgba(255,255,255,0.45)"
     ctx.font = "600 36px system-ui, sans-serif"
-    ctx.fillText(
-      (data?.next ? `Next: ${data.next.label}` : "End of plan").toUpperCase(),
-      80,
-      nextY + 26,
-    )
+    ctx.fillText(line.toUpperCase(), 80, nextY + 26)
     if (data?.next) {
       ctx.fillStyle = "rgba(255,255,255,0.75)"
       ctx.font = "500 54px system-ui, sans-serif"
@@ -188,7 +186,6 @@ export function StageDisplayView() {
   })
 
   const current = currentOf(payload, now)
-  const next = stageData?.next ?? null
   const message = stageData?.message ?? ""
 
   return (
@@ -208,7 +205,7 @@ export function StageDisplayView() {
         }}
       />
 
-      <StageLayout current={current} clock={clockText(now)} message={message} next={next} />
+      <StageLayout current={current} clock={clockText(now)} message={message} coming={stageData} />
     </div>
   )
 }

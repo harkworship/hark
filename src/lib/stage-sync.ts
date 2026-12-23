@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { invoke } from "@tauri-apps/api/core"
 import {
   currentItem,
+  hasPreview,
   itemSlides,
   liveStepTarget,
   neighborWithSlides,
@@ -18,7 +19,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { onChapterLoaded } from "@/lib/chapters"
 import { onFontsLoaded } from "@/lib/measure-canvas"
-import { wordsOf, type StageData, type StageNext } from "@/lib/stage-text"
+import { wordsOf, type StageData } from "@/lib/stage-text"
 import type { ScheduleItem, ScheduleSlide } from "@/types"
 
 /**
@@ -44,7 +45,7 @@ export interface NextTarget {
   item: ScheduleItem
   index: number
   slide: ScheduleSlide
-  /** Whether Next puts it up. Only the booth's Show reaches the next schedule item. */
+  /** Whether Next puts it up. Only the booth's Show reaches anything past the live item. */
   reached: boolean
 }
 
@@ -52,12 +53,11 @@ export interface NextTarget {
  *  live item, worked out the way Next does it, or the first page of a single
  *  verse's next verse, or else the first slide of the next schedule item.
  *  Null while a verse's chapter loads, since Next reads on through it then.
- *  Under a countdown, or once the screen is cleared, Next does nothing, so
- *  only the next schedule item is named. */
+ *  After something that isn't in the schedule, under a countdown, or with
+ *  nothing on screen, only Show puts anything up, so it is what Preview holds. */
 export function computeNextTarget(): NextTarget | null {
   const s = useScheduleStore.getState()
-  if (!s.liveItem) return null
-  if (liveSteps()) {
+  if (s.liveItem && liveSteps()) {
     const live = currentItem(s.liveItem)
     const slides = itemSlides(s.liveItem)
     const index = liveStepTarget(slides, 1)
@@ -68,19 +68,42 @@ export function computeNextTarget(): NextTarget | null {
     if (verse === undefined) return null
     const page = verse && itemSlides(verse)[0]
     if (verse && page) return { item: verse, index: 0, slide: page, reached: true }
+
+    // Next skips a deck with every slide hidden, so the stage does too. A verse
+    // stepped to from a row goes on to the row after it.
+    const idx = rowOf(s.items, s.liveItem)
+    if (idx >= 0) {
+      const neighbor = neighborWithSlides(s.items, idx, 1)
+      const first = neighbor?.slides[0]
+      return neighbor && first
+        ? { item: neighbor.item, index: 0, slide: first, reached: false }
+        : null
+    }
   }
 
-  // Next skips a deck with every slide hidden, so the stage does too. A verse
-  // stepped to from a row goes on to the row after it.
-  const idx = rowOf(s.items, s.liveItem)
-  const neighbor = idx >= 0 ? neighborWithSlides(s.items, idx, 1) : null
-  const first = neighbor?.slides[0]
-  return neighbor && first ? { item: neighbor.item, index: 0, slide: first, reached: false } : null
+  if (!s.cuedItem || !hasPreview(useBroadcastStore.getState())) return null
+  const cued = itemSlides(s.cuedItem)[s.cuedIndex]
+  return cued
+    ? { item: currentItem(s.cuedItem), index: s.cuedIndex, slide: cued, reached: false }
+    : null
 }
 
-export function computeNext(): StageNext | null {
+/** What the stage says comes next: a slide, that the plan is over, or neither. */
+export function comingUp(): Pick<StageData, "next" | "planOver"> {
   const next = computeNextTarget()
-  return next ? { label: next.slide.label, text: wordsOf(next.slide.render) } : null
+  if (next) {
+    const { label, render } = next.slide
+    return { next: { label, text: wordsOf(render) }, planOver: false }
+  }
+  // Nothing follows an item on screen that is in the schedule, unless the
+  // chapter Next would read on through is still loading.
+  const { items, liveItem } = useScheduleStore.getState()
+  const planOver =
+    !!liveItem &&
+    liveSteps() &&
+    rowOf(items, liveItem) >= 0 &&
+    nextChapterVerse(liveItem) !== undefined
+  return { next: null, planOver }
 }
 
 let started = false
@@ -96,7 +119,7 @@ export function initStageSync(): void {
   let missed = false
   const push = () => {
     const payload: StageData = {
-      next: computeNext(),
+      ...comingUp(),
       message: useStageStore.getState().message,
       shown: useOutputStore.getState().stageOpen,
     }
@@ -135,7 +158,8 @@ export function initStageSync(): void {
       // Next steps from the words the room has seen, which can lag the cursor
       // after the passage or hymn is split again.
       state.program !== prev.program ||
-      state.preBlackProgram !== prev.preBlackProgram
+      state.preBlackProgram !== prev.preBlackProgram ||
+      hasPreview(state) !== hasPreview(prev)
     )
       push()
   })

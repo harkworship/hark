@@ -302,6 +302,66 @@ describe("stage Next", () => {
     }
   })
 
+  describe("at the end of the plan, and off it", () => {
+    const plan = (...ids: string[]) => {
+      for (const id of ids) {
+        const d = deck(id, [`${id}1`])
+        usePresentationStore.getState().upsert(d)
+        useScheduleStore.getState().addPresentation(d)
+      }
+      initStageSync()
+      return useScheduleStore.getState().items.map((i) => i.id)
+    }
+    const words = (id: string, text: string) => ({
+      ...deck(id, []),
+      slides: [{ ...slide(`${id}1`), elements: [textBox(text)] }],
+    })
+    const textBox = (text: string) =>
+      ({ id: "t", type: "text", text, x: 0, y: 0, w: 1, h: 1 }) as unknown as Slide["elements"][0]
+
+    it("says the plan is over only on its last item", () => {
+      const [a, b] = plan("a", "b")
+      scheduleActions.takeItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      scheduleActions.takeItem(b)
+      expect(stage()).toMatchObject({ next: null, planOver: true })
+      // Blank holds it, and nothing comes after it either way.
+      useBroadcastStore.getState().toggleBlack()
+      expect(stage()).toMatchObject({ next: null, planOver: true })
+    })
+
+    it("says neither before anything is on screen, unless Preview holds something", () => {
+      const [a] = plan("a", "b")
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      scheduleActions.clearCue()
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+    })
+
+    it("names what Preview holds after something that isn't in the plan", () => {
+      const [, b] = plan("a", "b")
+      scheduleActions.cuePresentation(words("off", "Notices"), 0)
+      scheduleActions.commitLive()
+      // Taking it emptied Preview, so Show would put nothing up.
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(b)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+      // Only the booth's Show reaches it, so the phone names nothing.
+      expect(snapshot().next).toBeNull()
+    })
+
+    it("names what Preview holds under a countdown, even after the last item", () => {
+      const [a, b] = plan("a", "b")
+      scheduleActions.takeItem(b)
+      const endsAtEpochMs = Date.now() + 60_000
+      useBroadcastStore.getState().startCountdown({ endsAtEpochMs, message: "", onZero: "black" })
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      scheduleActions.selectItem(a)
+      expect(stage()).toMatchObject({ next: { label: "Slide 1" }, planOver: false })
+    })
+  })
+
   describe("after a single verse", () => {
     const chapter = [verse(16, "Start"), verse(17, "End")]
     beforeEach(() => {
@@ -323,6 +383,18 @@ describe("stage Next", () => {
       // Only the booth's Show reaches the deck, so the phone names nothing.
       expect(stage().next).toEqual({ label: "Slide 1", text: "" })
       expect(snapshot().next).toBeNull()
+    })
+
+    it("doesn't call the plan over while the last verse's chapter loads", async () => {
+      chapterReply(chapter)
+      useScheduleStore.getState().removeItem(useScheduleStore.getState().items[1].id)
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      initStageSync()
+      expect(stage()).toMatchObject({ next: null, planOver: false })
+      await fetchChapter(1, 43, 3)
+      expect(stage()).toMatchObject({ next: { text: "End" }, planOver: false })
+      scheduleActions.nextSlide()
+      expect(stage()).toMatchObject({ next: null, planOver: true })
     })
 
     it("stops waiting for a chapter that fails to load, and asks for it once", async () => {
