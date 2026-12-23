@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 import { emit } from "@tauri-apps/api/event"
 import { renderVerse } from "@/lib/verse-renderer"
-import { ensureThemeImages } from "@/lib/theme-images"
+import { brokenThemeImage, ensureThemeImages } from "@/lib/theme-images"
 import { ensureThemeFonts } from "@/lib/theme-fonts"
 import type { BroadcastTheme, VerseRenderData, CountdownState } from "@/types/broadcast"
 import type { MediaItem, Slide } from "@/types"
@@ -115,6 +115,8 @@ export function LiveOutputView() {
   const payloadRef = useRef<LivePayload | null>(null)
   const ndiCanvasRef = useRef<HTMLCanvasElement>(null)
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map())
+  /** The theme picture the operator has been told about. */
+  const brokenRef = useRef<string>(undefined)
   /** Bumped on every NDI canvas draw, so a still picture is read only once. */
   const ndiVersionRef = useRef(0)
   /** See-through NDI: the verse goes out keyed, with no theme background. */
@@ -145,6 +147,25 @@ export function LiveOutputView() {
 
   const redrawNdi = useCallback(() => ndi.run(() => drawNdi(payloadRef.current)), [drawNdi, ndi])
 
+  /**
+   * Say so when a picture of the theme's own won't load, once per picture. It
+   * isn't in the page, so `mountScreen` can't see it fail. Every frame brings
+   * a theme, but only a verse draws it.
+   */
+  const checkThemeImage = useCallback(() => {
+    const p = payloadRef.current
+    if (!p?.theme || !isVerseLive(p)) return
+    const broken = brokenThemeImage(p.theme, imageCacheRef.current)
+    if (broken && broken !== brokenRef.current)
+      tellOperator({ screen: "live", what: "media" }, broken)
+    brokenRef.current = broken
+  }, [])
+
+  const themeImageCame = useCallback(() => {
+    redrawNdi()
+    checkThemeImage()
+  }, [checkThemeImage, redrawNdi])
+
   const apply = useCallback(
     (p: LivePayload | null) => {
       payloadRef.current = p
@@ -164,13 +185,14 @@ export function LiveOutputView() {
       }
       ndi.run(() => {
         if (p?.theme) {
-          ensureThemeImages(p.theme, imageCacheRef.current, redrawNdi)
+          ensureThemeImages(p.theme, imageCacheRef.current, themeImageCame)
           ensureThemeFonts(p.theme, redrawNdi)
+          checkThemeImage()
         }
         drawNdi(p)
       })
     },
-    [drawNdi, ndi, redrawNdi],
+    [checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame],
   )
 
   useEffect(

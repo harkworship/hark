@@ -62,6 +62,17 @@ export function ensureThemeImages(
   return allReady
 }
 
+/** The URL of a picture this theme draws that couldn't be loaded, if there is one. */
+export function brokenThemeImage(
+  theme: BroadcastTheme,
+  cache: ReadonlyMap<string, HTMLImageElement>,
+): string | undefined {
+  return collectThemeImageUrls(theme).find((url) => {
+    const img = cache.get(url)
+    return img?.complete && img.naturalWidth === 0
+  })
+}
+
 /** Drop cached images that no theme in `themes` uses. */
 export function dropUnusedImages(
   cache: Map<string, HTMLImageElement>,

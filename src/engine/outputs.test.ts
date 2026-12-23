@@ -469,7 +469,7 @@ describe("pressing Show again while a show is out", () => {
 })
 
 describe("a screen window that can't keep up", () => {
-  const trouble = (screen: "live" | "stage", what: "content" | "ndi") =>
+  const trouble = (screen: "live" | "stage", what: "content" | "ndi" | "media") =>
     handlers.get("screen-trouble")!({ payload: { screen, what } })
   const said = () => island.get().errors.map((e) => e.title)
   let stop: () => void
@@ -499,6 +499,16 @@ describe("a screen window that can't keep up", () => {
     trouble("live", "content")
     trouble("live", "content")
     expect(said()).toHaveLength(1)
+  })
+
+  it("says a picture or video won't show, apart from a screen that is behind", () => {
+    trouble("live", "content")
+    trouble("live", "media")
+    expect(said()).toContain("A picture or video won't show on the room screen")
+    expect(said()).toHaveLength(2)
+    expect(island.get().errors.map((e) => e.detail)).toContain(
+      "Its file may have moved, or it can't be played. Show something else, or add the file again.",
+    )
   })
 
   it("speaks up about NDI only for a feed that is in use", () => {

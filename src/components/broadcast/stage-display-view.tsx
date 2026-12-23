@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { all, reportListenFailures } from "@/engine/tauri"
 import { followState, ndiDrawing, tellOperator } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
+import { fitFontSize } from "@/lib/song-style"
 import { wrapText } from "@/lib/verse-renderer"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
@@ -10,6 +11,36 @@ import { currentOf, type LivePayload, type StageData } from "@/lib/stage-sync"
 
 const clockText = (now: number) =>
   new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+
+/** The biggest the current words go out to the stage feed, in pixels. */
+const WORDS_SIZE = 88
+const wordsFont = (size: number) => `600 ${size}px system-ui, sans-serif`
+const lineHeight = (size: number) => Math.round(size * 1.22)
+
+/** Words wrapped at the size that fits them. The picture is drawn every second, mostly with the same ones. */
+interface Fitted {
+  text: string
+  room: number
+  size: number
+  lines: string[]
+}
+
+/** Wrap the words at the biggest size that keeps them all within `room`, so none are cut off. */
+function fitWords(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  width: number,
+  room: number,
+  last: { current: Fitted | null },
+): Fitted {
+  if (last.current?.text === text && last.current.room === room) return last.current
+  const wrap = (size: number) => {
+    ctx.font = wordsFont(size)
+    return wrapText(ctx, text, width)
+  }
+  const { size } = fitFontSize(WORDS_SIZE, 1, (at) => wrap(at).length * lineHeight(at) <= room)
+  return (last.current = { text, room, size, lines: wrap(size) })
+}
 
 /**
  * Stage display, the confidence monitor. Shows the current content large, the
@@ -30,6 +61,7 @@ export function StageDisplayView() {
   /** Bumped on every draw. The clock redraws each second, so NDI reads the
    *  canvas about once a second and sends that frame again in between. */
   const ndiVersionRef = useRef(0)
+  const fittedRef = useRef<Fitted | null>(null)
   /** See-through NDI: leave the canvas clear so only the words go out. */
   const seeThroughRef = useRef(false)
 
@@ -78,16 +110,17 @@ export function StageDisplayView() {
       y += 152
     }
 
+    // The words, as big as they can be with all of them above the next item.
+    const nextY = H - 250
+    const { size, lines } = fitWords(ctx, current.text, W - 160, nextY - y, fittedRef)
     ctx.fillStyle = "#fff"
-    const size = current.text.length > 200 ? 64 : 88
-    ctx.font = `600 ${size}px system-ui, sans-serif`
-    for (const line of wrapText(ctx, current.text, W - 160).slice(0, 6)) {
+    ctx.font = wordsFont(size)
+    for (const line of lines) {
       ctx.fillText(line, 80, y, W - 160)
-      y += Math.round(size * 1.22)
+      y += lineHeight(size)
     }
 
     // Next item, along the bottom.
-    const nextY = H - 250
     ctx.strokeStyle = "rgba(255,255,255,0.2)"
     ctx.lineWidth = 2
     ctx.beginPath()
