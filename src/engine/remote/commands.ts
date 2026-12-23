@@ -257,13 +257,18 @@ export function listenForCommands(push: () => void) {
         }
       }
       const sent = () => live[transport] === generation
-      const result = run(payload, from, sent)
-      if (result instanceof Promise) {
-        void result.then(done, (e: unknown) => {
-          console.warn(`[remote] ${name} failed`, e)
-          done("Hark couldn't do that")
-        })
-      } else done(result)
+      const failed = (e: unknown) => {
+        console.warn(`[remote] ${name} failed`, e)
+        done("Hark couldn't do that")
+      }
+      let result: ReturnType<typeof run>
+      try {
+        result = run(payload, from, sent)
+      } catch (e) {
+        return failed(e)
+      }
+      if (result instanceof Promise) void result.then(done, failed)
+      else done(result)
     }),
   )
 }

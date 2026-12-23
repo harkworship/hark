@@ -2289,6 +2289,24 @@ describe("remote v2", () => {
     expect(calls("get_remote_address").length).toBeGreaterThan(reads)
     stop()
   })
+
+  it("tells the phone when a command breaks, rather than leave it waiting", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const { stop, send } = await running()
+    vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {
+      throw new Error("no such slide")
+    })
+    expect(() => send("next", '{"req":"r1"}')).not.toThrow()
+    expect(lastLog()).toMatchObject({
+      command: "next",
+      outcome: "refused",
+      reason: "Hark couldn't do that",
+    })
+    await flush()
+    expect(JSON.stringify(lastStatus())).toContain("Hark couldn't do that")
+    vi.restoreAllMocks()
+    stop()
+  })
 })
 
 function act_hear(item: Parameters<typeof island.hear>[0]) {

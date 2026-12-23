@@ -21,6 +21,9 @@ afterEach(() => {
 const uncaught = (reason: unknown) =>
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason }))
 
+/** What the window hears when code throws outside a promise. */
+const thrown = (error: unknown) => window.dispatchEvent(new ErrorEvent("error", { error }))
+
 describe("a failure nobody caught", () => {
   it("is said, with its reason", () => {
     uncaught(new Error("the disk is gone"))
@@ -29,6 +32,23 @@ describe("a failure nobody caught", () => {
       title: "Something in Hark didn't finish",
       detail: "If it was the last thing you pressed, try it again. (the disk is gone)",
     })
+  })
+
+  it("is said when it was thrown in a key press or an event from the backend", () => {
+    thrown(new Error("no such slide"))
+    expect(island.get().notice?.detail).toContain("(no such slide)")
+
+    // Vitest fails the run on an error nothing listens for.
+    window.addEventListener("error", () => {}, { once: true })
+    island.reset()
+    stop()
+    thrown(new Error("late"))
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("is not said for a resize the browser puts off a frame, which carries no error", () => {
+    thrown(null)
+    expect(island.get().notice).toBeNull()
   })
 
   it("is said once a minute when it repeats, and another one is said at once", () => {
