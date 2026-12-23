@@ -126,6 +126,30 @@ fn is_whole(model: &Path) -> bool {
     std::fs::metadata(model).is_ok_and(|m| m.is_file() && m.len() == MODEL_BYTES)
 }
 
+/// Bytes in Hark's model folder that no download finished with: one that stopped part
+/// way, and a model that was damaged since.
+fn unfinished_bytes(dir: &Path) -> u64 {
+    let model = dir.join(MODEL_FILE);
+    let damaged = (!is_whole(&model)).then_some(model);
+    std::iter::once(part_path(dir))
+        .chain(damaged)
+        .filter_map(|file| std::fs::metadata(file).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// A damaged model is no use to the next download, and could leave it no room.
+fn clear_damaged(dir: &Path) -> std::io::Result<()> {
+    let model = dir.join(MODEL_FILE);
+    if is_whole(&model) {
+        return Ok(());
+    }
+    match std::fs::remove_file(model) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
@@ -136,7 +160,8 @@ pub struct ModelStatus {
     pub downloading: bool,
     /// The download's size, for the button.
     pub bytes: u64,
-    /// Bytes of a download that stopped part way, kept so it can pick up.
+    /// Bytes of a download that stopped part way, kept so it can pick up, or of a model
+    /// that was damaged since. Remove clears both.
     pub partial: u64,
 }
 
@@ -148,10 +173,7 @@ pub fn whisper_model_status(app: AppHandle, jobs: State<'_, ModelJobs>) -> Model
 fn status(app: &AppHandle, jobs: &ModelJobs) -> ModelStatus {
     let shipped = shipped_model(app).is_some();
     let ready = find_model(app).is_some();
-    let partial = download_dir(app)
-        .ok()
-        .and_then(|d| std::fs::metadata(part_path(&d)).ok())
-        .map_or(0, |m| m.len());
+    let partial = download_dir(app).map_or(0, |d| unfinished_bytes(&d));
     ModelStatus {
         ready,
         removable: ready && !shipped,
@@ -198,6 +220,8 @@ pub async fn download_whisper_model(
     let dir = download_dir(&app)?;
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Hark couldn't make a folder for the speech model: {}", disk_reason(&e)))?;
+    clear_damaged(&dir)
+        .map_err(|e| format!("Hark couldn't replace the damaged speech model: {}", disk_reason(&e)))?;
     let part = part_path(&dir);
     let done = dir.join(MODEL_FILE);
 
@@ -545,6 +569,27 @@ mod tests {
         file.set_len(MODEL_BYTES).unwrap();
         assert!(is_whole(&path));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_model_can_be_removed_and_leaves_its_room_to_the_next_download() {
+        let dir = std::env::temp_dir().join(format!("hark-whisper-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sized = |file: PathBuf, bytes| std::fs::File::create(file).unwrap().set_len(bytes).unwrap();
+        clear_damaged(&dir).unwrap();
+        assert_eq!(unfinished_bytes(&dir), 0);
+
+        sized(dir.join(MODEL_FILE), 600);
+        sized(part_path(&dir), 30);
+        assert_eq!(unfinished_bytes(&dir), 630, "Settings offers to remove both");
+        clear_damaged(&dir).unwrap();
+        assert_eq!(unfinished_bytes(&dir), 30, "what was downloaded so far stays");
+
+        sized(dir.join(MODEL_FILE), MODEL_BYTES);
+        clear_damaged(&dir).unwrap();
+        assert!(is_whole(&dir.join(MODEL_FILE)));
+        assert_eq!(unfinished_bytes(&dir), 30, "a whole model isn't left over");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

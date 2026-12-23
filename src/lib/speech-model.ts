@@ -25,7 +25,8 @@ interface ModelStatus {
   removable: boolean
   downloading: boolean
   bytes: number
-  /** Bytes of a download that stopped part way. The next one picks up from there. */
+  /** Bytes of a download that stopped part way, which the next one picks up from, or of a
+   *  model damaged since. */
   partial: number
 }
 
