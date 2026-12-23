@@ -1662,6 +1662,7 @@ describe("detection events", () => {
   it.each([
     ["songs_unread", "Couldn't read the songs"],
     ["quotes_unread", "Couldn't look up a quoted verse"],
+    ["bible_unread", "Couldn't read the Bible"],
   ])("warns once a session on %s", async (event, title) => {
     const stop = startDetectionEvents()
     await transcription.start()

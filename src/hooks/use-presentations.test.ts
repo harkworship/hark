@@ -28,7 +28,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock, save: vi.fn() }))
 import { usePresentations } from "./use-presentations"
 import { useSummaryDeck } from "@/engine/summary-deck"
 import { defaultMaster, usePresentationStore } from "@/stores/presentation-store"
-import { PRESENTATION_VERSION } from "@/types/presentation"
+import { PRESENTATION_VERSION, type Presentation } from "@/types/presentation"
 
 const NOT_POWERPOINT = "This file isn't a PowerPoint deck."
 const NEWER = "This deck was made with a newer Hark. Update Hark to open it."
@@ -230,6 +230,39 @@ describe("editing today's summary deck", () => {
       expect(usePresentationStore.getState().isEditorOpen).toBe(true)
     })
     usePresentationStore.setState({ isEditorOpen: false })
+  })
+})
+
+describe("Edit in PowerPoint", () => {
+  const deck = { id: "d1", title: "Sunday" } as Presentation
+
+  it("says it is opening only while it is, then what to do after", async () => {
+    let opened = () => {}
+    invokeMock.mockReturnValueOnce(new Promise<void>((resolve) => (opened = resolve)))
+    await withApi(async (api) => {
+      await act(async () => api.editInPowerPoint(deck))
+      expect(notify.busy).toHaveBeenCalledExactlyOnceWith("Opening in PowerPoint…")
+      expect(notify.info).not.toHaveBeenCalled()
+
+      await act(async () => opened())
+      expect(notify.done).toHaveBeenCalledTimes(1)
+      expect(notify.info).toHaveBeenCalledExactlyOnceWith("Opened in PowerPoint", {
+        detail: "When you save and close, click the deck's refresh button to update the slides.",
+      })
+    })
+  })
+
+  it("says why when it didn't open", async () => {
+    invokeMock.mockRejectedValueOnce("Hark couldn't reach PowerPoint.")
+    await withApi(async (api) => {
+      await act(async () => api.editInPowerPoint(deck))
+    })
+
+    expect(notify.done).toHaveBeenCalledTimes(1)
+    expect(notify.info).not.toHaveBeenCalled()
+    expect(notify.error).toHaveBeenCalledExactlyOnceWith("Couldn't open the deck in PowerPoint", {
+      detail: "Hark couldn't reach PowerPoint.",
+    })
   })
 })
 

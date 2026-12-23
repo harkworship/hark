@@ -19,7 +19,7 @@ use super::automaton::{BookMatch, BookMatcher};
 use super::books::is_ambiguous_book;
 use super::parser::{self, Address, Also, Carry, Talk, Token};
 use super::sentences::prefix_before;
-use super::translations::translation_command;
+use super::translations::{early_translation_command, translation_command};
 use super::verse_limits::verse_limit;
 use between_names::{inside_a_match, pidgin_na};
 use cues::{ends_on_cue, song_talk, STAND_TALK};
@@ -214,13 +214,15 @@ impl DirectDetector {
         &self.recent_detections
     }
 
-    /// Return the translation abbreviation, such as "NIV", if the transcript
-    /// asks to switch translation.
-    ///
-    /// Matches full phrases like "new international version" and bare
-    /// abbreviations like "NIV" as standalone words.
+    /// Return the abbreviation of the Bible that finished words ask for, such as "NIV" for
+    /// "read it in the New International Version".
     pub fn detect_translation_command(&self, text: &str) -> Option<String> {
         translation_command(text)
+    }
+
+    /// Like [`Self::detect_translation_command`], for words the provider may still add to.
+    pub fn detect_early_translation_command(&self, text: &str) -> Option<String> {
+        early_translation_command(text)
     }
 
     /// "Corinthians chapter 13" after Romans is another book, even though we

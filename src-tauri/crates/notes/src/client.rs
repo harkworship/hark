@@ -6,7 +6,7 @@
 //! the token already replaced by the one before it uses that result instead
 //! of refreshing again.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::Method;
@@ -68,7 +68,10 @@ pub struct Status {
 }
 
 pub struct CloudClient {
-    http: reqwest::Client,
+    /// Made by `connect` for the first request, so its TLS failing to start
+    /// fails that request and not the launch.
+    http: OnceLock<reqwest::Client>,
+    connect: fn() -> reqwest::Result<reqwest::Client>,
     base: String,
     store: TokenStore,
     timeouts: Timeouts,
@@ -76,6 +79,12 @@ pub struct CloudClient {
     refresh_turn: tokio::sync::Mutex<()>,
     /// Held only for short, synchronous steps, never across an await.
     session: Mutex<Option<Session>>,
+}
+
+fn connect() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(concat!("Hark/", env!("CARGO_PKG_VERSION")))
+        .build()
 }
 
 fn now_secs() -> u64 {
@@ -101,13 +110,10 @@ fn unreadable(e: &reqwest::Error) -> CloudError {
 
 impl CloudClient {
     pub fn new(store: TokenStore, base: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("Hark/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("the HTTP client's TLS backend failed to start");
         let session = store.load();
         Self {
-            http,
+            http: OnceLock::new(),
+            connect,
             base: base.into().trim_end_matches('/').to_owned(),
             store,
             timeouts: Timeouts::default(),
@@ -123,9 +129,23 @@ impl CloudClient {
     }
 
     #[cfg(test)]
-    fn with_http(mut self, http: reqwest::Client) -> Self {
-        self.http = http;
+    fn with_connect(mut self, connect: fn() -> reqwest::Result<reqwest::Client>) -> Self {
+        self.connect = connect;
         self
+    }
+
+    fn http(&self) -> Result<&reqwest::Client, CloudError> {
+        if let Some(http) = self.http.get() {
+            return Ok(http);
+        }
+        let http = (self.connect)().map_err(|e| {
+            log::warn!("the HTTP client for Hark Cloud could not be made: {e:?}");
+            CloudError::internal(
+                "Hark could not set up a secure connection on this computer. \
+                 Restart Hark, then try again.",
+            )
+        })?;
+        Ok(self.http.get_or_init(|| http))
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
@@ -168,7 +188,7 @@ impl CloudClient {
         timeout: Duration,
     ) -> Result<reqwest::Response, CloudError> {
         let mut req = self
-            .http
+            .http()?
             .request(method, format!("{}{path}", self.base))
             .timeout(timeout);
         if let Some(token) = bearer {

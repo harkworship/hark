@@ -1,5 +1,6 @@
 //! Finds the nearest verses by comparing the query with every one. A full scan of about
-//! 31K verses at 768 dims takes a few milliseconds, so an approximate graph isn't worth it.
+//! 31K verses at 768 dims takes about 8 ms on a 2.5 GHz server core (34 ms with plain sums and
+//! a full sort), so an approximate graph isn't worth it.
 //!
 //! Only built with the `vector-search` feature.
 
@@ -55,12 +56,7 @@ impl FlatVectorIndex {
 
         let (storage, num_vectors) = match format {
             VectorFormat::F32 => {
-                if !emb_bytes.len().is_multiple_of(std::mem::size_of::<f32>()) {
-                    return Err(DetectionError::Internal(
-                        "embeddings file size is not a multiple of 4".into(),
-                    ));
-                }
-                let embeddings: Vec<f32> = bytemuck::cast_slice(&emb_bytes).to_vec();
+                let embeddings = read_f32s(&emb_bytes)?;
                 if !embeddings.len().is_multiple_of(dim) {
                     return Err(DetectionError::Internal(format!(
                         "embeddings length {} is not a multiple of dim {dim}",
@@ -100,13 +96,7 @@ impl FlatVectorIndex {
             DetectionError::Internal(format!("read ids {}: {e}", ids_path.display()))
         })?;
 
-        if !ids_bytes.len().is_multiple_of(std::mem::size_of::<i64>()) {
-            return Err(DetectionError::Internal(
-                "ids file size is not a multiple of 8".into(),
-            ));
-        }
-
-        let verse_ids: Vec<i64> = bytemuck::cast_slice(&ids_bytes).to_vec();
+        let verse_ids = read_ids(&ids_bytes)?;
 
         if verse_ids.len() != num_vectors {
             return Err(DetectionError::Internal(format!(
@@ -133,7 +123,7 @@ impl FlatVectorIndex {
         verse_ids: Vec<i64>,
         dim: usize,
     ) -> Result<Self, DetectionError> {
-        if embeddings.len() != verse_ids.len() {
+        if embeddings.len() != verse_ids.len() || embeddings.iter().any(|row| row.len() != dim) {
             return Err(DetectionError::Internal(
                 "embeddings and verse_ids length mismatch".into(),
             ));
@@ -150,6 +140,56 @@ impl FlatVectorIndex {
 }
 
 #[cfg(feature = "vector-search")]
+fn read_f32s(bytes: &[u8]) -> Result<Vec<f32>, DetectionError> {
+    let (values, []) = bytes.as_chunks() else {
+        return Err(DetectionError::Internal("embeddings file size is not a multiple of 4".into()));
+    };
+    Ok(values.iter().copied().map(f32::from_ne_bytes).collect())
+}
+
+#[cfg(feature = "vector-search")]
+fn read_ids(bytes: &[u8]) -> Result<Vec<i64>, DetectionError> {
+    let (ids, []) = bytes.as_chunks() else {
+        return Err(DetectionError::Internal("ids file size is not a multiple of 8".into()));
+    };
+    Ok(ids.iter().copied().map(i64::from_ne_bytes).collect())
+}
+
+/// Sums added side by side. A single running sum must be added in order, which keeps the
+/// compiler from using the processor's wide registers.
+#[cfg(feature = "vector-search")]
+const LANES: usize = 16;
+
+#[cfg(feature = "vector-search")]
+fn dot<T: Copy + Into<f32>>(query: &[f32], stored: &[T]) -> f32 {
+    let (query, query_rest) = query.as_chunks::<LANES>();
+    let (stored, stored_rest) = stored.as_chunks::<LANES>();
+    let mut sums = [0.0; LANES];
+    for (query, stored) in query.iter().zip(stored) {
+        for ((sum, &a), &b) in sums.iter_mut().zip(query).zip(stored) {
+            *sum += a * b.into();
+        }
+    }
+    let rest: f32 = query_rest.iter().zip(stored_rest).map(|(&a, &b)| a * b.into()).sum();
+    sums.iter().sum::<f32>() + rest
+}
+
+/// The `k` highest scores and their places, best first. Equal scores keep their order. Few
+/// scores beat the ones held, so this costs next to nothing, where sorting 31K takes about 1 ms.
+#[cfg(feature = "vector-search")]
+fn best(scores: impl Iterator<Item = f32>, k: usize) -> Vec<(usize, f32)> {
+    let mut held: Vec<(usize, f32)> = Vec::new();
+    for (place, score) in scores.enumerate().filter(|(_, score)| !score.is_nan()) {
+        if held.len() >= k && held.last().is_none_or(|&(_, lowest)| score <= lowest) {
+            continue;
+        }
+        held.insert(held.partition_point(|&(_, other)| other >= score), (place, score));
+        held.truncate(k);
+    }
+    held
+}
+
+#[cfg(feature = "vector-search")]
 impl VectorIndex for FlatVectorIndex {
     fn search(&self, query: &[f32], k: usize) -> Result<Vec<SearchResult>, DetectionError> {
         if query.len() != self.dimension {
@@ -160,60 +200,28 @@ impl VectorIndex for FlatVectorIndex {
             )));
         }
 
-        let n = self.verse_ids.len();
-        if n == 0 {
+        if self.verse_ids.is_empty() {
             return Ok(vec![]);
         }
 
-        let mut scores: Vec<(usize, f64)> = Vec::with_capacity(n);
-
-        match &self.storage {
+        let found = match &self.storage {
             VectorStorage::F32(embeddings) => {
-                for i in 0..n {
-                    let start = i * self.dimension;
-                    let end = start + self.dimension;
-                    let stored = &embeddings[start..end];
-
-                    let dot: f32 = query
-                        .iter()
-                        .zip(stored.iter())
-                        .map(|(a, b)| a * b)
-                        .sum();
-
-                    scores.push((i, f64::from(dot)));
-                }
+                let rows = embeddings.chunks_exact(self.dimension);
+                best(rows.map(|row| dot(query, row)), k)
             }
             VectorStorage::I8 { data, scales } => {
-                for (i, &scale) in scales.iter().enumerate() {
-                    let start = i * self.dimension;
-                    let end = start + self.dimension;
-                    let stored = &data[start..end];
-
-                    let raw_dot: f32 = query
-                        .iter()
-                        .zip(stored.iter())
-                        .map(|(&a, &b)| a * f32::from(b))
-                        .sum();
-
-                    scores.push((i, f64::from(raw_dot * scale)));
-                }
+                let rows = data.chunks_exact(self.dimension).zip(scales);
+                best(rows.map(|(row, scale)| dot(query, row) * scale), k)
             }
-        }
+        };
 
-        // A full sort of 31K scores takes about 0.1 ms, so a partial sort
-        // for the top k isn't worth it.
-        scores.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-        let results: Vec<SearchResult> = scores
+        Ok(found
             .into_iter()
-            .take(k)
-            .map(|(idx, sim)| SearchResult {
-                verse_id: self.verse_ids[idx],
-                similarity: sim,
+            .map(|(place, score)| SearchResult {
+                verse_id: self.verse_ids[place],
+                similarity: f64::from(score),
             })
-            .collect();
-
-        Ok(results)
+            .collect())
     }
 
     fn len(&self) -> usize {
@@ -267,6 +275,89 @@ mod tests {
             FlatVectorIndex::from_vecs(vec![vec![1.0, 0.0]], vec![1], 2).unwrap();
         let err = index.search(&[1.0, 0.0, 0.0], 1);
         assert!(err.is_err());
+    }
+
+    /// Whole numbers from -127 to 127, the same ones every run.
+    fn random_i8s(count: usize, seed: u64) -> Vec<i8> {
+        let mut state = seed;
+        std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 56).to_le_bytes()[0].cast_signed().max(-127)
+        })
+        .take(count)
+        .collect()
+    }
+
+    /// The scan with nothing clever in it: every sum in order, then every score sorted. Equal
+    /// scores keep the order of the verses.
+    fn plain_search(query: &[f32], rows: &[Vec<f32>], ids: &[i64], k: usize) -> Vec<SearchResult> {
+        let mut scored: Vec<SearchResult> = rows
+            .iter()
+            .zip(ids)
+            .map(|(row, &verse_id)| {
+                let score: f32 = query.iter().zip(row).map(|(a, b)| a * b).sum();
+                SearchResult { verse_id, similarity: f64::from(score) }
+            })
+            .collect();
+        scored.sort_by(|a, b| b.similarity.partial_cmp(&a.similarity).unwrap());
+        scored.truncate(k);
+        scored
+    }
+
+    /// Whole numbers this size add up exactly in any order, so the scores must match to the
+    /// last bit and equal ones are truly equal.
+    #[test]
+    fn the_scan_finds_what_a_plain_one_does_ties_included() {
+        for dim in [1, 5, 16, 37, 768] {
+            let count = 400;
+            let query: Vec<f32> = random_i8s(dim, 0x9E37_79B9_7F4A_7C15).into_iter().map(f32::from).collect();
+            let mut data = random_i8s(count * dim, 0xD1B5_4A32_D192_ED03);
+            // Every third verse says the same as the one before it.
+            for row in (1..count).step_by(3) {
+                data.copy_within((row - 1) * dim..row * dim, row * dim);
+            }
+            let scales: Vec<f32> = (0..count).map(|row| if row % 3 == 2 { 0.25 } else { 0.5 }).collect();
+            let ids: Vec<i64> = (1_000..).take(count).collect();
+            let rows: Vec<Vec<f32>> = data
+                .chunks_exact(dim)
+                .zip(&scales)
+                .map(|(row, scale)| row.iter().map(|&value| f32::from(value) * scale).collect())
+                .collect();
+            let floats = FlatVectorIndex::from_vecs(rows.clone(), ids.clone(), dim).unwrap();
+            let bytes = FlatVectorIndex {
+                storage: VectorStorage::I8 { data, scales },
+                verse_ids: ids.clone(),
+                dimension: dim,
+            };
+            for k in [0, 1, 10, count, count + 5] {
+                let plain = plain_search(&query, &rows, &ids, k);
+                assert_eq!(floats.search(&query, k).unwrap(), plain, "f32, dim {dim}, k {k}");
+                assert_eq!(bytes.search(&query, k).unwrap(), plain, "i8, dim {dim}, k {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_score_that_is_not_a_number_is_never_a_match() {
+        let rows = vec![vec![f32::NAN, 0.0], vec![0.6, 0.8], vec![0.8, 0.6]];
+        let index = FlatVectorIndex::from_vecs(rows, vec![1, 2, 3], 2).unwrap();
+        let found = index.search(&[1.0, 0.0], 3).unwrap();
+        assert_eq!(found.iter().map(|hit| hit.verse_id).collect::<Vec<_>>(), [3, 2]);
+    }
+
+    /// A file's bytes may sit at any address.
+    #[test]
+    fn numbers_are_read_from_bytes_at_any_address() {
+        for skip in 0..8 {
+            let ids: Vec<u8> = [vec![0; skip], [7i64, -9].map(i64::to_ne_bytes).concat()].concat();
+            assert_eq!(read_ids(&ids[skip..]).unwrap(), [7, -9]);
+            let values: Vec<u8> = [vec![0; skip], [0.5f32, -2.0].map(f32::to_ne_bytes).concat()].concat();
+            assert_eq!(read_f32s(&values[skip..]).unwrap(), [0.5, -2.0]);
+        }
+        assert!(read_ids(&[0; 9]).is_err());
+        assert!(read_f32s(&[0; 9]).is_err());
     }
 
     #[test]

@@ -22,18 +22,18 @@ use tauri::Manager;
 #[link(name = "resource", kind = "dylib")]
 extern "C" {}
 
-/// Send `set_active_translation` to its own handler and every other command to
-/// `handler`. A Bible switch takes its number as the request arrives, because
-/// an async command runs only once its task does, and a later switch's task
-/// can run first.
-fn route_bible_switch<R: tauri::Runtime>(
+/// Send a Bible switch and a show of a screen to their own handlers, and every other
+/// command to `handler`. A switch takes its number as the request arrives, and a show the
+/// hides so far, because an async command runs only once its task does, and a later switch
+/// or hide can run first.
+fn route_on_arrival<R: tauri::Runtime>(
     handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
-    move |invoke| {
-        if invoke.message.command() == "set_active_translation" {
-            return commands::bible::set_active_translation(invoke);
-        }
-        handler(invoke)
+    move |invoke| match invoke.message.command() {
+        "set_active_translation" => commands::bible::set_active_translation(invoke),
+        "show_live_output" => commands::live_output::show_live_output(invoke),
+        "show_stage_display" => commands::live_output::show_stage_display(invoke),
+        _ => handler(invoke),
     }
 }
 
@@ -135,7 +135,7 @@ pub fn run() {
 /// Everything the windows can ask Rust to do.
 #[expect(clippy::too_many_lines, reason = "a list, one command a line")]
 fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    route_bible_switch(tauri::generate_handler![
+    route_on_arrival(tauri::generate_handler![
         commands::saved_data::check_saved_file,
         commands::saved_data::keep_saved_copy,
         commands::saved_data::set_saved_value,
@@ -207,14 +207,12 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::display_names::display_labels,
         commands::live_output::set_live_output,
         commands::live_output::get_live_output,
-        commands::live_output::show_live_output,
         commands::live_output::hide_live_output,
         commands::live_output::live_output_is_open,
         commands::live_output::live_output_shown_on,
         commands::live_output::live_output_follow,
         commands::live_output::set_stage_data,
         commands::live_output::get_stage_data,
-        commands::live_output::show_stage_display,
         commands::live_output::hide_stage_display,
         commands::live_output::stage_display_is_open,
         commands::live_output::stage_display_shown_on,

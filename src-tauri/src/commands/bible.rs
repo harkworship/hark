@@ -3,7 +3,7 @@
 //! Bible commands. The ones that read the database run off the main thread
 //! (`async`) and take the database out of `AppState` before reading. A read
 //! that waits behind a slow search then blocks neither the window nor
-//! detection's `try_lock` on `AppState`.
+//! detection, which takes `AppState` too.
 
 use std::sync::Mutex;
 use serde::Serialize;

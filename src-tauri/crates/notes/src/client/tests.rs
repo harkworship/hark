@@ -43,8 +43,8 @@ fn request() -> SummaryRequest {
 }
 
 fn client(url: &str, dir: &TempDir) -> CloudClient {
-    let http = reqwest::Client::builder().no_proxy().build().unwrap();
-    CloudClient::new(TokenStore::new(&dir.0), url).with_http(http)
+    CloudClient::new(TokenStore::new(&dir.0), url)
+        .with_connect(|| reqwest::Client::builder().no_proxy().build())
 }
 
 fn seed(dir: &TempDir, access: &str, refresh: &str, expires_in: i64) {
@@ -99,6 +99,20 @@ async fn summarize_sends_the_bearer_and_the_body_and_reads_the_reply() {
     assert_eq!(body["spoken_seconds"], 12);
     assert_eq!(body["kept"][0], "Mine.");
     assert_eq!(body["heard"][0], "John 3:16");
+}
+
+#[tokio::test]
+async fn a_computer_with_no_secure_connection_still_opens_hark_cloud() {
+    let dir = TempDir::new();
+    seed(&dir, "a1", "r1", 900);
+    // A header that can't be sent fails the client as TLS would.
+    let client = CloudClient::new(TokenStore::new(&dir.0), DEFAULT_URL)
+        .with_connect(|| reqwest::Client::builder().user_agent("\n").build());
+    assert!(client.status().signed_in);
+    let err = client.summarize(&request()).await.unwrap_err();
+    assert_eq!(err.kind, Kind::Internal);
+    assert!(err.message.contains("secure connection"), "{err}");
+    assert!(client.status().signed_in);
 }
 
 #[tokio::test]

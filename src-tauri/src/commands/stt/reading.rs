@@ -3,11 +3,12 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 
+use hark_bible::BibleError;
 use hark_detection::{ChapterChange, ReadingAdvance, ReadingMode};
 use tauri::{AppHandle, Manager, State};
 
-use super::session::{emit_if_live, Live};
-use crate::state::lock_or_recover;
+use super::session::{bible_read_failed, emit_if_live, Live};
+use crate::state::{lock_or_recover, AppState};
 
 /// Clear the reading cursor for a new session.
 pub(super) fn reset_reading(rm: &Mutex<ReadingMode>) {
@@ -59,28 +60,39 @@ fn enter_chapter(
     }
 }
 
-/// A whole chapter in the active translation, as `(verse_number, text)`. It's
-/// empty when the translation doesn't have the chapter or the lookup failed.
-fn load_chapter(app: &AppHandle, book_number: i32, chapter: i32) -> (i64, Vec<(i32, String)>) {
-    let t_db = std::time::Instant::now();
-    let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
+/// A chapter's verses, as `(verse_number, text)`.
+type Chapter = Vec<(i32, String)>;
+
+/// A whole chapter in the active translation, with that translation's ID. It's
+/// empty when the translation doesn't have the chapter.
+fn read_chapter(
+    state: &Mutex<AppState>,
+    book_number: i32,
+    chapter: i32,
+) -> (i64, Result<Chapter, BibleError>) {
     // A blocking lock is fine inside spawn_blocking. It drops before the read.
     let (translation_id, db) = {
-        let app_state = lock_or_recover(&app_managed);
+        let app_state = lock_or_recover(state);
         (app_state.active_translation_id, app_state.bible_db.clone())
     };
-    let verses = db
-        .and_then(|db| {
-            db.get_chapter(translation_id, book_number, chapter)
-                .inspect_err(|e| log::warn!("[READING] get_chapter failed: {e}"))
-                .ok()
-        })
-        .unwrap_or_default();
+    let verses = db.map_or(Ok(vec![]), |db| {
+        db.get_chapter(translation_id, book_number, chapter)
+    });
+    let verses = verses.map(|found| found.into_iter().map(|v| (v.verse, v.text)).collect());
+    (translation_id, verses)
+}
+
+/// [`read_chapter`], empty too when the read failed, which the operator is told.
+fn load_chapter(app: &AppHandle, live: &Live, book_number: i32, chapter: i32) -> (i64, Chapter) {
+    let t_db = std::time::Instant::now();
+    let app_managed: State<'_, Mutex<AppState>> = app.state();
+    let (translation_id, verses) = read_chapter(&app_managed, book_number, chapter);
     log::info!("[READING] get_chapter took {:?}", t_db.elapsed());
-    (
-        translation_id,
-        verses.into_iter().map(|v| (v.verse, v.text)).collect(),
-    )
+    let verses = verses.unwrap_or_else(|e| {
+        bible_read_failed(app, live, "Reading a chapter", &e);
+        vec![]
+    });
+    (translation_id, verses)
 }
 
 /// Handle reading mode. If it's active, test the transcript against the
@@ -122,7 +134,7 @@ pub(super) fn check_reading_mode(
 
             if should_start {
                 let (translation_id, verses) =
-                    load_chapter(app, recent.book_number, recent.chapter);
+                    load_chapter(app, live, recent.book_number, recent.chapter);
                 let Some(mut rm) = reading_if_live(rm_managed, live) else {
                     return false;
                 };
@@ -167,7 +179,7 @@ pub(super) fn check_reading_mode(
 
         if let Some(change) = chapter_change {
             let (translation_id, verses) =
-                load_chapter(app, change.book_number, change.new_chapter);
+                load_chapter(app, live, change.book_number, change.new_chapter);
             if let Some(advance) = enter_chapter(rm_managed, live, &change, translation_id, verses)
             {
                 emit_if_live(app, live, "reading_mode_verse", &advance);
@@ -280,6 +292,20 @@ mod tests {
             // The speaker is in John 4, so a verse number isn't one in John 3.
             assert_eq!(cursor.check_transcript("verse 2"), None, "{verses:?}");
         }
+    }
+
+    #[test]
+    fn a_chapter_that_cannot_be_read_is_not_one_the_bible_lacks() {
+        let state = Mutex::new(AppState::new());
+        let (db, _file) = hark_bible::testing::bible_with(&[(1, "KJV")]);
+        lock_or_recover(&state).bible_db = Some(Arc::new(db));
+        assert_eq!(read_chapter(&state, 43, 3).1.unwrap().len(), 1);
+        assert_eq!(read_chapter(&state, 43, 7).1.unwrap(), []);
+
+        // A library with its hymns but no Bible tables.
+        let (db, _bundled, _user) = hark_bible::testing::fixture();
+        lock_or_recover(&state).bible_db = Some(Arc::new(db));
+        assert!(read_chapter(&state, 43, 7).1.is_err());
     }
 
     #[test]

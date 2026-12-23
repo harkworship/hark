@@ -1,32 +1,19 @@
 //! Verses found by their words or meaning, in a whole sentence or while it is still being said.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager, State};
 
 use super::hymns::names_song_only;
-use super::session::{emit_if_live, Live};
+use super::session::{emit_if_live, Live, ToldOnce};
 use crate::commands::detection::verse_results;
 use crate::state::{lock_or_recover, AppState};
 
-/// Session that last had a search for a quote fail, so each is reported once.
-static LAST_FAIL_SESSION: AtomicU64 = AtomicU64::new(u64::MAX);
-
-/// True the first time `session` fails, false for the repeats.
-fn first_failure_this_session(last: &AtomicU64, session: u64) -> bool {
-    last.swap(session, Ordering::Relaxed) != session
-}
-
 /// A search for a quoted verse broke. The log and the operator hear it once a session.
 fn quote_search_failed(app: &AppHandle, live: &Live, what: &str, e: &dyn std::fmt::Display) {
-    if first_failure_this_session(&LAST_FAIL_SESSION, live.session) {
-        log::warn!("[DET-SEMANTIC] {what} failed: {e}");
-        emit_if_live(app, live, crate::events::EVENT_QUOTES_UNREAD, ());
-    } else {
-        log::debug!("[DET-SEMANTIC] {what} failed: {e}");
-    }
+    static TOLD: ToldOnce = ToldOnce::new();
+    TOLD.failed(app, live, crate::events::EVENT_QUOTES_UNREAD, what, e);
 }
 
 /// Truncate `s` to at most `max_bytes` without splitting a UTF-8 character.
@@ -342,16 +329,6 @@ fn search_quote(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn a_failed_search_is_reported_once_per_session() {
-        let last = AtomicU64::new(u64::MAX);
-        assert!(first_failure_this_session(&last, 3));
-        assert!(!first_failure_this_session(&last, 3));
-        assert!(first_failure_this_session(&last, 4));
-    }
-
     #[test]
     fn an_apostrophe_sentence_finds_a_verse_but_stays_below_auto_queue() {
         let (db, _file) = hark_bible::testing::bible_with_words(&[(1, "KJV")]);

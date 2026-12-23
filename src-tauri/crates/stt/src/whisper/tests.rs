@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use hark_audio::FRAME_SAMPLES;
 
 use super::queue::{Limit, QUEUED_CHUNKS};
@@ -659,6 +657,70 @@ fn with_no_start_waiting_the_stop_decodes_everything_queued() {
     // A start that gave up waiting no longer hurries anything.
     drop(slot.wait());
     assert!(!guard.successor_waiting());
+}
+
+/// A Whisper model with no weights, which whisper.cpp takes "for testing": it runs the whole
+/// network and hears nothing.
+fn empty_model() -> WhisperContext {
+    let mut file: Vec<u8> = b"lmgg".to_vec();
+    // Words, then the encoder's and the decoder's length, width, heads and layers, then the
+    // mel bands and the number type, all as small as they go.
+    let shape = [51_864, 1_500, 64, 1, 1, 448, 64, 1, 1, 80, 1];
+    // The mel filters' size and values, then one word, the space every decode looks up.
+    let filters = [80, 201].into_iter().chain(std::iter::repeat_n(0, 80 * 201)).chain([1, 1]);
+    for number in shape.into_iter().chain(filters) {
+        file.extend(i32::to_le_bytes(number));
+    }
+    file.push(b' ');
+    let mut params = WhisperContextParameters::default();
+    params.use_gpu(false);
+    WhisperContext::new_from_buffer_with_params(&file, params).unwrap()
+}
+
+/// What decoding 2 s of speech told and how many samples it counted as lost, with a new
+/// session `waiting` for the slot or not.
+fn decode_with(waiting: bool, grace: Duration) -> (Vec<TranscriptEvent>, usize) {
+    let slot = Arc::new(WorkerSlot::default());
+    let guard = slot.try_take().unwrap();
+    let context = empty_model();
+    let mut state = context.create_state().unwrap();
+    let provider = WhisperProvider::new(PathBuf::new(), None, 1, false);
+    let work = WorkQueue::default();
+    let (events, mut heard) = mpsc::channel(8);
+    let mut decoder = Decoder::new(&provider, &context, &mut state, &work, &events);
+    decoder.cut_short_for(&guard, grace);
+    let successor = waiting.then(|| slot.wait());
+    decoder.decode(&secs(2), 0, true);
+    let told = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+    let lost = work.skipped.load(Ordering::SeqCst);
+    // The next decode isn't touched by the last one's end.
+    drop(successor);
+    decoder.decode(&secs(2), 0, true);
+    assert_eq!(work.skipped.load(Ordering::SeqCst), lost);
+    (told, lost)
+}
+
+#[test]
+fn a_decode_that_outlasts_a_waiting_start_ends_with_no_words_and_counts_them_lost() {
+    let (told, lost) = decode_with(true, Duration::ZERO);
+    assert_eq!(lost, secs(2).len());
+    // Lost for the restart, which `drive` tells, so not a fault of this computer.
+    assert!(
+        matches!(
+            told.as_slice(),
+            [TranscriptEvent::Transcribing, TranscriptEvent::Unheard, TranscriptEvent::Transcribed]
+        ),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_decode_runs_to_its_end_on_a_plain_stop_and_while_a_start_has_waited_a_moment() {
+    for (waiting, grace) in [(false, Duration::ZERO), (true, Duration::from_secs(3_600))] {
+        let (told, lost) = decode_with(waiting, grace);
+        assert_eq!(lost, 0, "waiting: {waiting}");
+        assert!(!told.iter().any(|event| matches!(event, TranscriptEvent::Error(_))), "{told:?}");
+    }
 }
 
 #[test]

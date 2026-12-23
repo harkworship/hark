@@ -325,7 +325,7 @@ impl Listener {
         // Check translation commands on partials too. It's cheap string matching,
         // and switching feels instant instead of waiting for speech_final.
         if self.commands {
-            check_translation_command(&self.app, &self.live, transcript);
+            check_translation_command(&self.app, &self.live, transcript, false);
         }
         if self.acts {
             self.workers
@@ -357,7 +357,7 @@ impl Listener {
 
         // Translation commands are cheap (<1ms), so check them inline.
         if self.commands {
-            check_translation_command(&self.app, &self.live, transcript);
+            check_translation_command(&self.app, &self.live, transcript, true);
         }
 
         // Detection runs on the worker pool, so this moves straight on to the next transcript.
