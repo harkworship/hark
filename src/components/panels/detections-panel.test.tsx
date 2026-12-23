@@ -60,7 +60,14 @@ beforeAll(() => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
   vi.setSystemTime(new Date(2026, 10, 22, 10, 42))
-  invoke.mockClear()
+  invoke.mockReset()
+  invoke.mockImplementation((cmd) =>
+    Promise.resolve(
+      cmd === "get_verse"
+        ? { ...detection("John 3:16", 16), id: 1, book_abbreviation: "Jn", text: "For God so" }
+        : null,
+    ),
+  )
   useBibleStore.setState({
     activeTranslationId: 1,
     translations: [
@@ -133,13 +140,6 @@ describe("Heard today rows", () => {
   })
 
   it("Show fetches the full verse and takes it live", async () => {
-    invoke.mockImplementation((cmd) =>
-      Promise.resolve(
-        cmd === "get_verse"
-          ? { ...detection("John 3:16", 16), id: 1, book_abbreviation: "Jn", text: "For God so" }
-          : null,
-      ),
-    )
     const show = row("John 3:16").querySelector("button")!
     await act(async () => show.click())
     expect(invoke).toHaveBeenCalledWith("get_verse", {

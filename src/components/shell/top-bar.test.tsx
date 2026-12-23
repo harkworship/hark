@@ -54,6 +54,8 @@ beforeEach(() => {
   desks.reset()
   island.reset()
   useUiStore.setState({ screens: null, screensMenu: false })
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useOutputStore.setState(useOutputStore.getInitialState(), true)
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 10, 18, 23, 59, 30))
   host = document.body.appendChild(document.createElement("div"))

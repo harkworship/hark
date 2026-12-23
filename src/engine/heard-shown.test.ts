@@ -66,7 +66,10 @@ describe("marking what was heard as shown", () => {
   })
 
   it("does nothing when the screen clears, or once it is stopped", () => {
+    air({ reference: "John 3:16 (KJV)", segments: [] })
+    markVerse.mockReset()
     air(null)
+    expect(markVerse).not.toHaveBeenCalled()
     stop()
     air({ reference: "John 3:16 (KJV)", segments: [] })
     expect(markVerse).not.toHaveBeenCalled()

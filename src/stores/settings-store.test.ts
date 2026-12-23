@@ -540,7 +540,7 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().aiAcceleration).toBe("auto")
   })
 
-  it("setAiAcceleration updates state and invokes set_ai_acceleration", async () => {
+  it("setAiAcceleration updates state, tells Rust and is saved", async () => {
     mockGet.mockResolvedValue(null)
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
@@ -550,13 +550,8 @@ describe("settings store", () => {
 
     expect(useSettingsStore.getState().aiAcceleration).toBe("cpu")
     expect(mockInvoke).toHaveBeenCalledWith("set_ai_acceleration", { mode: "cpu" })
-  })
-
-  it("PERSISTED_KEYS contains aiAcceleration", async () => {
-    mockGet.mockResolvedValue(null)
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    expect(mockGet).toHaveBeenCalledWith("aiAcceleration")
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("aiAcceleration", "cpu")
   })
 
   it("hydrate syncs aiAcceleration to Rust backend", async () => {
@@ -575,7 +570,7 @@ describe("settings store", () => {
     expect(useSettingsStore.getState().numberHymnal).toBe("sda")
   })
 
-  it("setNumberHymnal updates state and invokes set_number_hymnal", async () => {
+  it("setNumberHymnal updates state, tells Rust and is saved", async () => {
     mockGet.mockResolvedValue(null)
     const { hydrateSettings, useSettingsStore } = await import("./settings-store")
     await hydrateSettings()
@@ -585,25 +580,8 @@ describe("settings store", () => {
 
     expect(useSettingsStore.getState().numberHymnal).toBe("hymnal360")
     expect(mockInvoke).toHaveBeenCalledWith("set_number_hymnal", { slug: "hymnal360" })
-  })
-
-  it("PERSISTED_KEYS contains numberHymnal", async () => {
-    mockGet.mockResolvedValue(null)
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    // If "numberHymnal" were missing from PERSISTED_KEYS, hydration would never
-    // call store.get for it. Check that it did.
-    expect(mockGet).toHaveBeenCalledWith("numberHymnal")
-  })
-
-  it("hydrate syncs numberHymnal to Rust backend", async () => {
-    mockGet.mockImplementation(async (key: string) => {
-      if (key === "numberHymnal") return "sda"
-      return null
-    })
-    const { hydrateSettings } = await import("./settings-store")
-    await hydrateSettings()
-    expect(mockInvoke).toHaveBeenCalledWith("set_number_hymnal", { slug: "sda" })
+    await flushSave()
+    expect(mockSet).toHaveBeenCalledWith("numberHymnal", "hymnal360")
   })
 
   it("hydrate uses persisted numberHymnal value when syncing to backend", async () => {

@@ -5,6 +5,7 @@ import { useTranscriptStore } from "@/stores/transcript-store"
 import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { resetSermonState, sermon, startSermonLoop } from "./sermon"
+import { sermonTimer } from "./sermon-timer"
 import { transcription } from "./transcription"
 
 const { saveDialog, writeTextFile } = vi.hoisted(() => ({
@@ -57,6 +58,7 @@ let stop: () => void
 beforeEach(async () => {
   vi.useFakeTimers({ now: 1_000_000 })
   resetSermonState()
+  sermonTimer.reset()
   island.reset()
   cloud.sent = 0
   cloud.answers = ["busy"]

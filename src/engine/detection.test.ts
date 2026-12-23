@@ -103,8 +103,9 @@ beforeEach(() => {
   chapters.clear()
   forgetChapters()
   island.reset()
-  useBibleStore.setState({ selectedVerse: null })
-  useScheduleStore.setState({ items: [] })
+  useBibleStore.setState(useBibleStore.getInitialState(), true)
+  useScheduleStore.setState(useScheduleStore.getInitialState(), true)
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
   useSettingsStore.setState({
     autoTake: false,
     addHeardToSchedule: true,
@@ -112,8 +113,6 @@ beforeEach(() => {
     // Set up, so first launch isn't showing.
     setupDone: true,
   })
-  useScheduleStore.setState({ liveItem: null })
-  useBroadcastStore.setState({ program: null, programKind: null, programCountdown: null })
   // Hands-off mode remembers its last take, so each test starts well after it.
   now += 60_000
   vi.spyOn(Date, "now").mockImplementation(() => now)
@@ -1149,6 +1148,24 @@ describe("handleSongDetections", () => {
     } as unknown as ScheduleItem)
     await handleSongDetections([song({})])
     expect(island.get().notice).toBeNull()
+  })
+
+  it("drops a song whose listening stopped while its words were looked up", async () => {
+    let answer!: (s: Song | null) => void
+    songAnswer = () => new Promise((resolve) => (answer = resolve))
+    const late = handleSongDetections([song({})])
+    await transcription.stop()
+    answer({
+      id: 250,
+      title: "Amazing Grace",
+      number: 250,
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace" }],
+    } as unknown as Song)
+    await late
+
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useBroadcastStore.getState().program).toBeNull()
   })
 
   it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {

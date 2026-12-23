@@ -7,7 +7,7 @@ import { RESUME_WITHIN_MS } from "@/lib/sermon-timer"
 import { island } from "./island"
 import { notify } from "./notify"
 import { startMicWatch } from "./mic"
-import { sermon, startSermonLoop } from "./sermon"
+import { resetSermonState, sermon, startSermonLoop } from "./sermon"
 import { sermonTimer } from "./sermon-timer"
 import { startTranscriptionEvents, transcription } from "./transcription"
 
@@ -125,6 +125,8 @@ async function switchMic(id: string) {
 beforeEach(async () => {
   // Through the engine, so no run from an earlier test still wants the mic.
   await transcription.stop()
+  resetSermonState()
+  sermonTimer.reset()
   calls.length = 0
   vi.mocked(notify.error).mockClear()
   useCloudStore.setState({ phase: "signedIn", email: "a@b.c" })

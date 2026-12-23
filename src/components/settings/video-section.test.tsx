@@ -10,9 +10,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: vi.fn(() => Promise.resolve()),
 }))
 
-import { applyNdiOutput, readNdiFeeds } from "@/lib/ndi-lifecycle"
-import { NDI_FEED_OFF, useNdiFeeds, useNdiStore } from "@/stores/ndi-store"
-import { VideoSection } from "./video-section"
+let applyNdiOutput: typeof import("@/lib/ndi-lifecycle").applyNdiOutput
+let readNdiFeeds: typeof import("@/lib/ndi-lifecycle").readNdiFeeds
+let useNdiFeeds: typeof import("@/stores/ndi-store").useNdiFeeds
+let useNdiStore: typeof import("@/stores/ndi-store").useNdiStore
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -24,9 +25,14 @@ beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
 })
 
-beforeEach(() => {
+// Loaded again for each test, as after a webview reload: the NDI lifecycle
+// remembers what was asked of each feed.
+beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {})
-  useNdiFeeds.setState({ audience: NDI_FEED_OFF, stage: NDI_FEED_OFF })
+  vi.resetModules()
+  ;({ applyNdiOutput, readNdiFeeds } = await import("@/lib/ndi-lifecycle"))
+  ;({ useNdiFeeds, useNdiStore } = await import("@/stores/ndi-store"))
+  const { VideoSection } = await import("./video-section")
   root = createRoot(document.body.appendChild(document.createElement("div")))
   act(() => root.render(<VideoSection />))
 })
@@ -42,7 +48,6 @@ const button = (name: string) =>
 const status = () => document.querySelector('[role="status"]')?.textContent
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 
-// The first test needs the NDI lifecycle fresh, as after a webview reload.
 it("offers the stop again when a read after a stop that replied finds the feed still on", async () => {
   let statusFails = true
   let finishStop: () => void = () => {}

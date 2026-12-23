@@ -73,6 +73,13 @@ class SizedObserver {
   disconnect() {}
 }
 
+/** The computer's "reduce motion" setting. The motion library reads it once, then listens. */
+const lessMotion = Object.assign(new EventTarget(), { matches: false })
+function reduceMotion(on: boolean) {
+  lessMotion.matches = on
+  lessMotion.dispatchEvent(new Event("change"))
+}
+
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = SizedObserver as unknown as typeof ResizeObserver
@@ -80,12 +87,10 @@ beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.setPointerCapture ??= () => {}
   Element.prototype.releasePointerCapture ??= () => {}
-  window.matchMedia ??= ((q: string) => ({
-    matches: false,
-    media: q,
-    addEventListener() {},
-    removeEventListener() {},
-  })) as unknown as typeof window.matchMedia
+  window.matchMedia = ((q: string) =>
+    q.includes("reduce")
+      ? lessMotion
+      : Object.assign(new EventTarget(), { matches: false })) as typeof window.matchMedia
 })
 
 let root: Root
@@ -116,10 +121,13 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root.unmount())
   host.remove()
   bs().setDesignerOpen(false)
+  // jsdom starts no new frames while one is still due, so one left on this
+  // test's clock would stop every animation in the tests after it.
+  await pass(100)
   vi.useRealTimers()
 })
 
@@ -1424,18 +1432,8 @@ describe("Theme Studio", () => {
   })
 
   describe("play transition", () => {
-    const reduce = (on: boolean) => {
-      window.matchMedia = ((q: string) => ({
-        matches: on && q.includes("reduce"),
-        media: q,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      })) as unknown as typeof window.matchMedia
-    }
     afterEach(() => {
-      reduce(false)
+      reduceMotion(false)
       useSettingsStore.setState({ defaultTransition: { ...DEFAULT_SLOW, durationMs: 400 } })
     })
     const DEFAULT_SLOW = {
@@ -1482,7 +1480,7 @@ describe("Theme Studio", () => {
     it("is short and plain with reduced motion", async () => {
       useSettingsStore.setState({ defaultTransition: DEFAULT_SLOW })
       expect(playLength(d(), true)).toBeLessThan(playLength(d(), false))
-      reduce(true)
+      reduceMotion(true)
       click(get("button", "Play transition"))
       await frames()
       expect(document.querySelector("[data-testid=play-layer]")).toBeTruthy()

@@ -127,6 +127,8 @@ beforeEach(() => {
     liveSlideIndex: 0,
   })
   useBroadcastStore.setState({ preview: null, program: null })
+  // A cued deck reads its slides from the library when it is there.
+  usePresentationStore.setState(usePresentationStore.getInitialState(), true)
 })
 
 describe("schedule live flow", () => {
@@ -1128,6 +1130,22 @@ describe("updatePresentationItem", () => {
       scheduleActions.nextSlide()
       expect(useBroadcastStore.getState().programSlide?.elements.map((e) => e.id)).toEqual(["s2-t"])
       expect(aired().some((x) => x?.elements.some((e) => e.id === "s1-t"))).toBe(false)
+    })
+
+    it("brings a slide back from Blank with the builds the room had already seen", () => {
+      const click = { type: "fade", durationMs: 300, delayMs: 0, trigger: "click" } as const
+      const base = slide("s1", "one")
+      const built: Slide = { ...base, elements: [{ ...base.elements[0], animation: click }] }
+      scheduleActions.cuePresentation(deck("d1", "Deck", [built, slide("s2", "two")]), 0)
+      scheduleActions.commitLive()
+      scheduleActions.nextSlide()
+      const live = () => useBroadcastStore.getState()
+      expect(live().programBuildStep).toBe(1)
+      live().toggleBlack()
+      expect(live().programSlide).toBeNull()
+      live().toggleBlack()
+      expect(live().programSlide?.elements[0].id).toBe("s1-t")
+      expect(live().programBuildStep).toBe(1)
     })
 
     it("spends Next only on builds that show", () => {

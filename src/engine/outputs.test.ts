@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
-import { SHOWN_AS_ASKED, useOutputStore } from "@/stores/output-store"
+import { useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
 import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
 
@@ -38,13 +38,11 @@ function answer() {
 
 beforeEach(() => {
   replies.clear()
+  refusals.clear()
+  handlers.clear()
   asked.length = 0
-  useOutputStore.setState({
-    outputOpen: false,
-    stageOpen: false,
-    retainedOnAir: false,
-    shownAs: { live: SHOWN_AS_ASKED, stage: SHOWN_AS_ASKED },
-  })
+  island.reset()
+  useOutputStore.setState(useOutputStore.getInitialState(), true)
 })
 
 const projector = {
@@ -187,6 +185,8 @@ describe("showing a hidden room window", () => {
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
     replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
     await shown
+    // The show stops listening for the window's answer.
+    expect(handlers.has("live-output-applied")).toBe(false)
     // Nothing is sent after the show, so no frame lands once the room sees it.
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
   })
@@ -276,7 +276,6 @@ describe("showing a hidden room window", () => {
   })
 
   it("keeps the window hidden, and says so, when the push fails", async () => {
-    island.clearNotice(island.get().notice?.id ?? "")
     const shown = outputs.toggle("live")
     await flush()
     refusals.get("set_live_output")!("The backend didn't take the frame.")
@@ -290,7 +289,6 @@ describe("showing a hidden room window", () => {
 
 describe("a push to the room that fails", () => {
   it("keeps the window hidden even when the room answers that cut", async () => {
-    island.clearNotice(island.get().notice?.id ?? "")
     void outputs.toggle("live")
     await flush()
     // The backend refused the frame, yet an answer for this cut still comes,
@@ -306,7 +304,6 @@ describe("a push to the room that fails", () => {
   it("says the room stays hidden at once, without waiting for an answer", async () => {
     vi.useFakeTimers()
     try {
-      island.clearNotice(island.get().notice?.id ?? "")
       void outputs.toggle("live")
       await vi.advanceTimersByTimeAsync(0)
       refusals.get("set_live_output")!("The backend didn't take the frame.")
@@ -320,7 +317,6 @@ describe("a push to the room that fails", () => {
   })
 
   it("leaves the room up when Retry is pressed after it was shown another way", async () => {
-    island.clearNotice(island.get().notice?.id ?? "")
     const first = outputs.toggle("live")
     await flush()
     refusals.get("set_live_output")!("The backend didn't take the frame.")
@@ -398,13 +394,15 @@ describe("pressing Show again while a show is out", () => {
 
     // Once it ends, a press after the screen was hidden shows it again.
     useOutputStore.setState({ outputOpen: false })
-    void outputs.toggle("live")
+    const third = outputs.toggle("live")
     await flush()
     expect(asked.map((a) => a.cmd)).toEqual([
       "set_live_output",
       "show_live_output",
       "set_live_output",
     ])
+    refusals.get("set_live_output")!("The backend didn't take the frame.")
+    await third
   })
 
   it("does not mark a screen open when it was hidden while Show was running", async () => {

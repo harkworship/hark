@@ -51,8 +51,14 @@ function lastStatus() {
   return (calls.at(-1)?.[1] as { status: { on_air: boolean; live_verse: string | null } }).status
 }
 
+/** Goes up with every test, past any Preview an earlier one counted to. */
+let previewRev = 0
+
 beforeEach(() => {
   mockInvoke.mockReset().mockResolvedValue(undefined)
+  // For a moment after a Show, Hark holds a second one of the Preview it moved
+  // on to. An earlier test's Show must not hold this one's.
+  useBroadcastStore.setState({ previewRev: (previewRev += 1000) })
 })
 
 /**
@@ -1521,8 +1527,11 @@ describe("remote v2", () => {
     const { stop, send } = await running()
     useBroadcastStore.setState({ program: null, preview: verse("John 3:17") })
     await flush()
-    const outcomes = () => (lastStatus() as unknown as { outcomes?: unknown[] }).outcomes
-    expect(outcomes()).toBeUndefined()
+    // Hark keeps the last few for the whole run, so other tests' are in there too.
+    const outcomes = () =>
+      (lastStatus() as unknown as { outcomes?: { req: string }[] }).outcomes?.filter((o) =>
+        ["a1", "a2"].includes(o.req),
+      )
     send("show", JSON.stringify({ preview_rev: 1, req: "a1" }), "operator")
     await flush()
     expect(outcomes()).toEqual([

@@ -50,7 +50,19 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver
 })
 
+// The tab loads these on first use. Loading them once here keeps the tests
+// from racing the first import.
+beforeAll(async () => {
+  await Promise.all([
+    import("@/components/panels/builder/composer"),
+    import("@/components/panels/builder/builder-bar"),
+    import("@/components/panels/builder/job-card"),
+  ])
+})
+
 beforeEach(() => {
+  // The library starts with a sample deck.
+  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   const ps = usePresentationStore.getState()
   ps.openNew()
   ps.setTitle("Sunday")
@@ -64,7 +76,6 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   document.body.innerHTML = ""
-  usePresentationStore.setState({ items: [], isEditorOpen: false, draft: null })
   resetJobs()
   draft.clear()
 })
@@ -189,15 +200,6 @@ const upload = (name: string) => {
 const click = (el: Element) => act(async () => (el as HTMLElement).click())
 
 describe("PresentationsTab with the Builder", () => {
-  // The tab loads these on first use. Loading them once here keeps the tests
-  // from racing the first import.
-  beforeAll(async () => {
-    await Promise.all([
-      import("@/components/panels/builder/composer"),
-      import("@/components/panels/builder/builder-bar"),
-      import("@/components/panels/builder/job-card"),
-    ])
-  })
   beforeEach(() => localStorage.clear())
 
   it("puts the bar, then the row, above the grid", async () => {

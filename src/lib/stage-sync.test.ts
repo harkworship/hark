@@ -33,6 +33,7 @@ import { oneLineScriptureTheme } from "@/test/scripture-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { useSettingsStore } from "@/stores/settings-store"
 import {
   nextChapterVerse,
   scheduleActions,
@@ -43,7 +44,7 @@ import {
 import type { Presentation, Slide, Song, Verse } from "@/types"
 import type { VerseRenderData } from "@/types/broadcast"
 import { initStageSync, useStageStore } from "./stage-sync"
-import type { StageData } from "./stage-text"
+import { wordsOf, type StageData } from "./stage-text"
 
 const slide = (id: string): Slide => ({
   id,
@@ -98,7 +99,9 @@ function chapterReply(chapter: Verse[] | null) {
 }
 
 beforeEach(() => {
-  useBroadcastStore.getState().clearProgram()
+  useBroadcastStore.setState(useBroadcastStore.getInitialState(), true)
+  useOutputStore.setState(useOutputStore.getInitialState(), true)
+  useSettingsStore.setState(useSettingsStore.getInitialState(), true)
   usePresentationStore.setState({ items: [] })
   useScheduleStore.setState({ items: [], liveItem: null, cuedItem: null })
 })
@@ -164,6 +167,24 @@ describe("a stage display that Hark couldn't reach", () => {
   })
 })
 
+/** A hymn of two sections, each two lines. */
+const hymn: Song = {
+  id: 7,
+  number: 7,
+  title: "Test Hymn",
+  collection: "SDA Hymnal",
+  hymnalSlug: "sda",
+  sections: [
+    { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b" },
+    { position: 1, label: "Refrain", kind: "refrain", text: "ref a\nref b" },
+  ],
+}
+
+const hymnTheme = (id: string, titleSlide: boolean) => {
+  const base = BUILTIN_THEMES[1]
+  return { ...base, id, song: { ...songDesignOf(base), titleSlide } }
+}
+
 describe("stage Next", () => {
   it("drops a next deck whose slides were all hidden in the Studio", () => {
     const a = deck("a", ["a1"])
@@ -217,25 +238,12 @@ describe("stage Next", () => {
   })
 
   it("sends a new Next when a font loads and splits the live hymn", async () => {
-    const base = BUILTIN_THEMES[1]
-    const theme = { ...base, id: "song-plain", song: { ...songDesignOf(base), titleSlide: false } }
-    const before = useBroadcastStore.getState()
+    const theme = hymnTheme("song-plain", false)
     useBroadcastStore.setState({ themes: [theme], songThemeId: theme.id })
-    const song: Song = {
-      id: 7,
-      number: 7,
-      title: "Test Hymn",
-      collection: "SDA Hymnal",
-      hymnalSlug: "sda",
-      sections: [
-        { position: 0, label: "Verse 1", kind: "verse", text: "line a\nline b" },
-        { position: 1, label: "Refrain", kind: "refrain", text: "ref a\nref b" },
-      ],
-    }
     initStageSync()
     const stop = startSongFollow()
     try {
-      scheduleActions.cueSong(song, 0)
+      scheduleActions.cueSong(hymn, 0)
       scheduleActions.commitLive()
       expect(stage().next).toEqual({ label: "Refrain", text: "ref a\nref b" })
 
@@ -249,7 +257,6 @@ describe("stage Next", () => {
       stop()
       fonts.wide = false
       fonts.generation++
-      useBroadcastStore.setState({ themes: before.themes, songThemeId: before.songThemeId })
     }
   })
 
@@ -257,7 +264,6 @@ describe("stage Next", () => {
     const chapter = [verse(16, "Start"), verse(17, "alpha beta gamma delta epsilon zeta eta theta")]
     // A verse too long for one page of this theme splits in two.
     const theme = oneLineScriptureTheme("narrow", 18)
-    const before = useBroadcastStore.getState()
     useBroadcastStore.setState({ themes: [theme], scriptureThemeId: theme.id })
     invokeMock.mockImplementation(((cmd: string) =>
       Promise.resolve(cmd === "get_chapter" ? chapter : undefined)) as () => Promise<void>)
@@ -282,10 +288,84 @@ describe("stage Next", () => {
     } finally {
       invokeMock.mockImplementation(() => Promise.resolve())
       forgetChapters()
-      useBroadcastStore.setState({
-        themes: before.themes,
-        scriptureThemeId: before.scriptureThemeId,
+    }
+  })
+
+  // The live deck stays as it is in each of these, and only how the row after
+  // it splits changes.
+  describe("when the next row is split another way", () => {
+    const WORDS = "In the beginning was the Word, and the Word was with God, and the Word was God."
+    const wide = { ...BUILTIN_THEMES[0], id: "wide" }
+    const bigger = { ...wide, verseText: { ...wide.verseText, fontSize: 200 } }
+    const themes = [
+      wide,
+      oneLineScriptureTheme("narrow", 18),
+      hymnTheme("plain", false),
+      hymnTheme("titled", true),
+    ]
+    const passage = () =>
+      useScheduleStore.getState().addScripture(
+        [1, 2, 3, 4, 5, 6].map((n) => verse(n, `${WORDS} ${WORDS}`)),
+        "John 3:1-6",
+      )
+    const song = () => useScheduleStore.getState().addSong(hymn)
+    const squareScreen = () =>
+      useOutputStore.setState({
+        monitor: {
+          name: "Projector",
+          position: { x: 0, y: 0 },
+          size: { width: 1080, height: 1080 },
+        },
       })
+    const passageOnSquare = () => {
+      squareScreen()
+      passage()
+    }
+
+    beforeEach(() => {
+      useBroadcastStore.setState({ themes, scriptureThemeId: "wide", songThemeId: "plain" })
+      useScheduleStore.getState().addPresentation(deck("a", ["a1"]))
+      initStageSync()
+    })
+
+    it.each([
+      [
+        "scripture theme",
+        passage,
+        () => useBroadcastStore.setState({ scriptureThemeId: "narrow" }),
+      ],
+      ["edit to its theme", passage, () => useBroadcastStore.setState({ themes: [bigger] })],
+      ["song theme", song, () => useBroadcastStore.setState({ songThemeId: "titled" })],
+      ["screen shape", passage, squareScreen],
+      ["Word size", passage, () => useSettingsStore.setState({ wordSize: 170 })],
+      [
+        "Keep words large",
+        passageOnSquare,
+        () => useSettingsStore.setState({ keepWordsLarge: false }),
+      ],
+    ])("names the words that come up next after a change of %s", (_, add, change) => {
+      add()
+      const [first, second] = useScheduleStore.getState().items
+      scheduleActions.takeItem(first.id)
+      const before = stage().next
+      change()
+      const named = stage().next
+      expect(named).not.toEqual(before)
+      scheduleActions.takeItem(second.id)
+      expect(named?.text).toBe(wordsOf(useBroadcastStore.getState().program!))
+    })
+  })
+
+  it("keeps Next while the screen is blank, and names the row after once it is cleared", () => {
+    useScheduleStore.getState().addPresentation(deck("a", ["a1", "a2"]))
+    useScheduleStore.getState().addPresentation(deck("b", ["b1"]))
+    initStageSync()
+    for (const blank of [false, true]) {
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      if (blank) useBroadcastStore.getState().toggleBlack()
+      expect(stage().next?.label).toBe("Slide 2")
+      useBroadcastStore.getState().clearProgram()
+      expect(stage().next?.label).toBe("Slide 1")
     }
   })
 

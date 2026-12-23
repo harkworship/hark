@@ -56,6 +56,7 @@ describe("operator keys", () => {
 
   afterEach(() => {
     stop()
+    useBroadcastStore.setState({ toggleBlack: toggleBlank })
     vi.restoreAllMocks()
   })
 
@@ -1226,7 +1227,11 @@ describe("desk keys", () => {
       next = vi.spyOn(scheduleActions, "previewAdvance").mockImplementation(() => {})
       useBroadcastStore.setState({ toggleBlack: black, isDesignerOpen: false })
     })
-    afterEach(() => useSettingsStore.setState({ hotkeys: {} }))
+    afterEach(() => {
+      useSettingsStore.setState({ hotkeys: {} })
+      useBroadcastStore.setState({ toggleBlack: toggleBlank })
+      vi.restoreAllMocks()
+    })
 
     it("blanks on the new key and no longer on the old one", () => {
       setSavedKeys({ blank: "KeyH" })

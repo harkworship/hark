@@ -8,12 +8,16 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }))
 
 import { invoke } from "@tauri-apps/api/core"
-import { loadDeckFonts } from "@/lib/deck-fonts"
+
+// Loaded again for each test: it remembers the faces it has added.
+let loadDeckFonts: typeof import("@/lib/deck-fonts").loadDeckFonts
 
 const made: { family: string; source: string; desc: FontFaceDescriptors }[] = []
 const added: unknown[] = []
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules()
+  ;({ loadDeckFonts } = await import("@/lib/deck-fonts"))
   made.length = 0
   added.length = 0
   class FakeFace {
@@ -50,11 +54,12 @@ describe("deck fonts", () => {
   })
 
   it("picks up a face added later", async () => {
-    vi.mocked(invoke).mockResolvedValue([
-      { family: "Gotham", weight: 400, style: "normal", path: "/d/fonts/a.ttf" },
-      { family: "Brandon", weight: 400, style: "normal", path: "/d/fonts/c.otf" },
-    ])
+    const gotham = { family: "Gotham", weight: 400, style: "normal", path: "/d/fonts/a.ttf" }
+    const brandon = { family: "Brandon", weight: 400, style: "normal", path: "/d/fonts/c.otf" }
+    vi.mocked(invoke).mockResolvedValue([gotham])
     await loadDeckFonts()
-    expect(made.map((m) => m.family)).toEqual(["Brandon"])
+    vi.mocked(invoke).mockResolvedValue([gotham, brandon])
+    await loadDeckFonts()
+    expect(made.map((m) => m.family)).toEqual(["Gotham", "Brandon"])
   })
 })
