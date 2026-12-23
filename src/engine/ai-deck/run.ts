@@ -344,10 +344,9 @@ async function layOut(
   const fontErr = await fontsReady
   if (fontErr) throw fontErr
   if (hasVerses) setStage("layout", 0.93)
-  const pictures = spec.pictures.map((p) => [
-    p.id,
-    { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) },
-  ])
+  const pictures = spec.pictures.map(
+    (p) => [p.id, { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) }] as const,
+  )
   const built = await buildFromBriefInSteps(
     plan,
     {

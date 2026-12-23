@@ -22,11 +22,11 @@ export const themeLibrary: Part<ThemesState> = (set, get) => ({
       ...(s.scriptureThemeId === id && { scriptureThemeId: fallback }),
       ...(s.songThemeId === id && { songThemeId: fallback }),
     })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   setDefaultTheme: (kind, id) => {
     set(kind === "song" ? { songThemeId: id } : { scriptureThemeId: id })
     // The default changed, so re-render whatever is live with the new look.
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
 })

@@ -36,7 +36,7 @@ export const program: Part<ProgramState> = (set, get) => ({
       programRev: s.programRev + 1,
       ...(s.preview || s.previewMedia || s.previewSlide ? NO_BLACK_SNAPSHOT : {}),
     }))
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   setProgram: (program, media = null, slide = null, kind = null, source = null) => {
     set({
@@ -50,7 +50,7 @@ export const program: Part<ProgramState> = (set, get) => ({
       programRev: get().programRev + 1,
       ...(program || media || slide ? NO_BLACK_SNAPSHOT : {}),
     })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   setProgramMedia: (patch) => {
     const current = get().programMedia
@@ -59,7 +59,7 @@ export const program: Part<ProgramState> = (set, get) => ({
     if (patch.seekToken !== undefined) next.seekToken = ++playbackToken
     if (patch.restartToken !== undefined) next.restartToken = ++playbackToken
     set({ programMedia: next })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   clearProgram: () => {
     set({
@@ -73,7 +73,7 @@ export const program: Part<ProgramState> = (set, get) => ({
       programRev: get().programRev + 1,
       ...NO_BLACK_SNAPSHOT,
     })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   startCountdown: (countdown) => {
     set({
@@ -87,12 +87,12 @@ export const program: Part<ProgramState> = (set, get) => ({
       programRev: get().programRev + 1,
       ...NO_BLACK_SNAPSHOT,
     })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   // Stops a held countdown too. The screens stay blank.
   stopCountdown: () => {
     set((s) => ({ programCountdown: null, preBlackCountdown: null, programRev: s.programRev + 1 }))
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
   syncProgramToOutput: (cut) => {
     const s = get()
@@ -112,7 +112,7 @@ export const program: Part<ProgramState> = (set, get) => ({
     const next = nextBuildStep(s.programSlide, s.programBuildStep, delta)
     if (next === null) return false
     set({ programBuildStep: next, programRev: s.programRev + 1 })
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
     return true
   },
 })

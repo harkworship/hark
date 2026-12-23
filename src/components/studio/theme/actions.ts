@@ -692,7 +692,7 @@ export function openTheme(id: string): void {
     brandApplied: false,
   })
   // An unsaved draft may have been on the output. Put the saved theme back.
-  bs().syncProgramToOutput()
+  void bs().syncProgramToOutput()
 }
 
 /** A free name for a new theme: "New theme", then "New theme 2" and on. */

@@ -146,7 +146,7 @@ export async function removeDeck(id: string): Promise<void> {
     // deck. Push this window's Program over it, and keep the folder if the
     // outputs still show it.
     if (renderFolder(id, srcOf(await heldSlide())) !== null) {
-      useBroadcastStore.getState().syncProgramToOutput()
+      void useBroadcastStore.getState().syncProgramToOutput()
       if (renderFolder(id, srcOf(await heldSlide())) !== null) return
     }
     await invoke("delete_pptx", { id })

@@ -56,6 +56,6 @@ export const blank: Part<BlankState> = (set, get) => ({
       // Nothing to hide, but the operator still asked for a dark screen.
       set({ holdAutomatic, programRev: s.programRev + 1 })
     }
-    get().syncProgramToOutput()
+    void get().syncProgramToOutput()
   },
 })

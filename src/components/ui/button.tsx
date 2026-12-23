@@ -73,7 +73,7 @@ function Button({
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     >
-      {asChild || !Array.isArray(children) ? children : wrapText(children)}
+      {asChild || !Array.isArray(children) ? children : wrapText(children as React.ReactNode[])}
     </Comp>
   )
 }

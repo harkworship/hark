@@ -124,7 +124,7 @@ export function themeForScreen(
           ...fitted,
           verseText: { ...fitted.verseText, fontSize: fitted.verseText.fontSize * words },
         }
-  if (!kept) shaped.set(theme, (kept = new Map()))
+  if (!kept) shaped.set(theme, (kept = new Map<string, BroadcastTheme>()))
   if (kept.size >= SHAPES_KEPT) kept.delete(kept.keys().next().value!)
   kept.set(key, out)
   return out

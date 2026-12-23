@@ -28,7 +28,7 @@ export const designer: Part<DesignerState> = (set, get) => ({
       const wasLive = !!get().draftTheme
       set({ isDesignerOpen, editingThemeId: null, draftTheme: null })
       // An unsaved draft may have been on the output. Put the saved theme back.
-      if (wasLive) get().syncProgramToOutput()
+      if (wasLive) void get().syncProgramToOutput()
       return
     }
     set({ isDesignerOpen })

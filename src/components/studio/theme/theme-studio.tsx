@@ -795,7 +795,7 @@ function switchKind(to: DesignerTab) {
   }
   s.setDesignerTab(to)
   // An unsaved draft may have been on the output. Put the saved theme back.
-  bs().syncProgramToOutput()
+  void bs().syncProgramToOutput()
 }
 
 /** Asks before leaving with unsaved changes, then does what was asked. */

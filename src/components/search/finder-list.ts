@@ -292,7 +292,7 @@ export function rowActions(list: FinderRows, onVerses: (hit: SongHit) => void) {
       fresh = now()
       if (!fresh) return
     }
-    if (fresh[0]) act(fresh[0])
+    if (fresh[0]) return act(fresh[0])
   }
 
   return { open, send, add, enter }

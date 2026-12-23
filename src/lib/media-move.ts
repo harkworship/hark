@@ -16,7 +16,7 @@ function collect(value: unknown, data: Set<string>) {
 
 function replace<T>(value: T, map: Map<string, string>): T {
   if (typeof value === "string") return (map.get(value) ?? value) as T
-  if (Array.isArray(value)) return value.map((v) => replace(v, map)) as T
+  if (Array.isArray(value)) return value.map((v: unknown) => replace(v, map)) as T
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replace(v, map)])) as T
   }

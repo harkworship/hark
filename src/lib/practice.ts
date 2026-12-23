@@ -209,6 +209,7 @@ export function press(p: Practice, key: PracticeKey, now = Date.now()): Practice
       return { ...next, said: "In Hark, this opens the Bible." }
     case "openLibrary":
       return { ...next, said: "In Hark, this opens the library of songs, media and slides." }
+    default:
+      return next
   }
-  return next
 }

@@ -5,6 +5,7 @@
 import { keepSermonForReload } from "@/engine/sermon"
 import { openStore } from "@/lib/saved-store"
 import { saveLatest } from "@/lib/save-latest"
+import { isObject } from "@/lib/saved-shape"
 import { flushSermonSummary } from "@/stores/sermon-summary-persist"
 
 const KEY = "hark-crashes"
@@ -19,11 +20,14 @@ interface Crash {
   page: number
 }
 
+const isCrash = (c: unknown): c is Crash =>
+  isObject(c) && typeof c.at === "number" && typeof c.page === "number"
+
 function read(): Crash[] {
   try {
     const list: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? "[]")
     if (!Array.isArray(list)) return []
-    return list.filter((c): c is Crash => typeof c?.at === "number" && typeof c?.page === "number")
+    return list.filter(isCrash)
   } catch {
     return []
   }
