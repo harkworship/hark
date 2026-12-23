@@ -77,15 +77,14 @@ pub fn start(
         ));
     }
     let stream = match format {
-        SampleFormat::I16 => {
-            build::<i16>(&device, &stream_config, config.gain, sender, device_lost)
-        }
-        SampleFormat::U16 => {
-            build::<u16>(&device, &stream_config, config.gain, sender, device_lost)
-        }
-        SampleFormat::F32 => {
-            build::<f32>(&device, &stream_config, config.gain, sender, device_lost)
-        }
+        SampleFormat::I8 => build::<i8>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::I16 => build::<i16>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::I32 => build::<i32>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::U8 => build::<u8>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::U16 => build::<u16>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::U32 => build::<u32>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::F32 => build::<f32>(&device, &stream_config, config.gain, sender, device_lost),
+        SampleFormat::F64 => build::<f64>(&device, &stream_config, config.gain, sender, device_lost),
         _ => {
             return Err(AudioError::StreamError(format!(
                 "Unsupported sample format: {format:?}"
