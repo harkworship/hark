@@ -545,6 +545,23 @@ describe("Finder", () => {
     expect(useSongStore.getState().selectedSong).toBeNull()
   })
 
+  it("drops a typed verse whose chapter loads after the text changed", async () => {
+    const cue = vi.spyOn(scheduleActions, "cueVerse").mockImplementation(() => {})
+    let release = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "get_chapter" && args.chapter === 17) await gate
+      return answer(cmd, args)
+    })
+    await open("john 17:3")
+    await press("Enter")
+    await type("john 17:32")
+    await act(async () => release())
+    await settle()
+    expect(cue).not.toHaveBeenCalled()
+    expect(search.get().open).toBe("finder")
+  })
+
   it("drops a slow hymn Enter once Tab opens its verses", async () => {
     const cue = vi.spyOn(scheduleActions, "cueSong").mockImplementation(() => {})
     let release = () => {}
