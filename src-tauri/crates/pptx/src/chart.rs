@@ -549,17 +549,18 @@ mod tests {
             r#"<c:dPt><c:idx val="-1"/></c:dPt>"#.into(),
         ]
         .concat();
-        for tag in ["pieChart", "doughnutChart", "barChart"] {
+        let sideways = r#"<c:barDir val="bar"/>"#;
+        for (tag, way) in [("pieChart", ""), ("doughnutChart", ""), ("barChart", ""), ("barChart", sideways)] {
             let v = chart(
-                &format!("<c:{tag}>{}</c:{tag}>", ser("Share", VALS, &points)),
+                &format!("<c:{tag}>{way}{}</c:{tag}>", ser("Share", VALS, &points)),
                 "",
             );
             assert_eq!(
                 v["series"][0]["pointColors"],
                 json!(["#ff0000", null, "#00ff00"]),
-                "{tag}"
+                "{tag} {way}"
             );
-            assert!(v.get("flag").is_none(), "{tag}");
+            assert!(v.get("flag").is_none(), "{tag} {way}");
         }
         let border = format!("<a:ln>{}</a:ln>", filled("FFFFFF"));
         let look = format!("<c:spPr>{border}</c:spPr>{}", point(0, &border));
@@ -632,6 +633,15 @@ mod tests {
             v["font"],
             json!({"family": "Georgia", "size": 28.0, "color": "#222222"})
         );
+    }
+
+    #[test]
+    fn a_series_with_its_numbers_off_shows_none() {
+        let numbers = |on: u8| format!(r#"<c:dLbls><c:showVal val="{on}"/></c:dLbls>"#);
+        let (a, b) = (ser("A", VALS, ""), ser("B", VALS, &numbers(0)));
+        let v = chart(&format!("<c:barChart>{a}{b}{}</c:barChart>", numbers(1)), "");
+        assert_eq!(v["series"][0]["labels"], true);
+        assert!(v["series"][1].get("labels").is_none());
     }
 
     #[test]

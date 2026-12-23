@@ -292,6 +292,12 @@ fn settings_with_only_an_index_still_use_it() {
 }
 
 #[test]
+fn a_show_reads_what_the_frontend_sends() {
+    let args = ShowArgs::deserialize(serde_json::json!({ "monitorIndex": 1, "confirm": true })).unwrap();
+    assert_eq!((args.monitor_index, args.confirm), (Some(1), Some(true)));
+}
+
+#[test]
 fn a_show_asked_before_a_hide_does_not_show() {
     let hides = AtomicU64::new(0);
     let asked = hides.load(Ordering::SeqCst);

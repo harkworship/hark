@@ -993,6 +993,59 @@ async fn a_stop_retries_the_last_rest_call_once() {
     assert_eq!(rest_calls.load(Ordering::Relaxed), 2);
 }
 
+/// With 30 s held the oldest speech goes, and while a batch is out that is the batch's own.
+/// Its answer then frees that much less, or the speech behind it would go unheard.
+#[tokio::test]
+async fn speech_dropped_while_a_batch_is_out_takes_none_from_behind_it() {
+    const SPOKEN: usize = HELD_FRAMES + 100;
+    let websocket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let request = ws_request(&websocket);
+    let rest_addr = http.local_addr().unwrap();
+    blocked_socket(websocket);
+    let (answer, hold) = tokio::sync::oneshot::channel::<()>();
+    let batches = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sent = batches.clone();
+    tokio::spawn(async move {
+        let mut hold = Some(hold);
+        loop {
+            let (mut stream, _) = http.accept().await.unwrap();
+            let (_, body) = read_http(&mut stream).await;
+            let first = usize::from(u16::from_le_bytes([body[0], body[1]]));
+            sent.lock().unwrap().push((first, body.len() / (FRAME_SAMPLES * 2)));
+            if let Some(hold) = hold.take() {
+                hold.await.unwrap();
+            }
+            respond(&mut stream, "200 OK", rest_answer("rest speech")).await;
+        }
+    });
+
+    let (audio, capture) = mpsc::channel(64);
+    let (events, mut heard) = mpsc::channel(64);
+    let provider = tokio::spawn(async move {
+        let rest = rest_at(rest_addr, Duration::from_secs(20));
+        run(request, &rest, capture, &events, QUICK).await
+    });
+    for speech in speechy(SPOKEN) {
+        audio.send(speech).await.unwrap();
+    }
+    let dropped = |said: &[TranscriptEvent]| {
+        said.iter().any(|event| matches!(event, TranscriptEvent::Missed(message) if message == DROPPED))
+    };
+    until(&mut heard, &mut Vec::new(), dropped).await;
+    answer.send(()).unwrap();
+    drop(audio);
+    time::timeout(Duration::from_secs(10), provider).await.unwrap().unwrap().unwrap();
+
+    let batches = batches.lock().unwrap();
+    let mut next = 0;
+    for &(first, frames) in batches.iter() {
+        assert_eq!(first, next, "{batches:?}");
+        next += frames;
+    }
+    assert_eq!(next, SPOKEN);
+}
+
 /// A REST server that fails with `status` while `up` is false and answers while it is true.
 fn switched_rest(
     http: TcpListener,

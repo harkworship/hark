@@ -1041,6 +1041,44 @@ async fn a_lost_link_is_retried_and_reported() {
     link.stop().await;
 }
 
+/// However many drops a service has had, the first try after each comes soon.
+#[tokio::test]
+async fn a_link_that_worked_starts_the_waits_again() {
+    let first_only = Timing {
+        retry_after: |tries| Duration::from_secs(if tries == 0 { 0 } else { 3600 }),
+        ..TIMING
+    };
+    let (hub, _, _) = hub();
+    let (listener, base) = relay_listener().await;
+    let mut link = start_with(hub.clone(), &base, first_only).unwrap();
+    for _ in 0..3 {
+        let mut ws = tokio::time::timeout(Duration::from_secs(5), connected(&listener, &hub))
+            .await
+            .expect("a retry");
+        // The link is up once it sends its status. Then it drops.
+        assert_eq!(next_json(&mut ws).await["type"], "status");
+    }
+    link.stop().await;
+}
+
+/// Disconnect all, pressed after the hello has left with the old keys.
+#[tokio::test]
+async fn keys_changed_while_the_link_comes_up_are_sent() {
+    let (hub, _, _) = hub();
+    let (listener, base) = relay_listener().await;
+    let mut link = start_relay(hub.clone(), &base).unwrap();
+    let mut ws = accept(&listener).await;
+    let hello = next_json(&mut ws).await;
+    let new = sha256_hex(&hub.disconnect_all());
+    assert_ne!(hello["key_hash"], new);
+    say(&mut ws, json!({ "type": "ready" })).await;
+
+    let key = next_until(&mut ws, |m| m["type"] == "key").await;
+    assert_eq!(key["key_hash"], new);
+    assert_eq!(key["preacher_key_hash"], sha256_hex(&hub.key_for(Role::Preacher)));
+    link.stop().await;
+}
+
 #[tokio::test]
 async fn a_host_id_the_relay_has_ended_is_replaced() {
     let timing = Timing {

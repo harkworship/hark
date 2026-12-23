@@ -318,6 +318,26 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_can_not_be_saved_at_exit_costs_no_other_file() {
+        let dir = folder("exit");
+        // They are written in the order of their names, so one comes on each side of it.
+        let [first, stuck, last] = ["a.json", "b/schedule.json", "c.json"].map(|name| dir.join(name));
+        let (app, main) = hark();
+        for file in [&first, &stuck, &last] {
+            let id = open(&main, file);
+            set(&main, &id, &json!(["Psalm 23"]));
+        }
+        // A file sits where its folder should be.
+        std::fs::write(dir.join("b"), b"").unwrap();
+
+        save_all(app.handle());
+
+        assert!(!stuck.exists());
+        assert_eq!([items(&first), items(&last)], [json!(["Psalm 23"]), json!(["Psalm 23"])]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_file_that_was_closed_can_not_be_saved() {
         let dir = folder("closed");
         let file = dir.join("schedule.json");
