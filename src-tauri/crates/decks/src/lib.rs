@@ -10,6 +10,7 @@ mod fsx;
 mod import;
 mod library;
 mod media;
+mod pixels;
 mod refs;
 mod store;
 mod sweep;

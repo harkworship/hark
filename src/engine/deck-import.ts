@@ -21,7 +21,7 @@ interface Imported {
   deck: Presentation
   /** How it came in, which is the message's second line when all is well. */
   how: string
-  /** What the converter had to leave out. */
+  /** What had to stay out. */
   leftOut?: string
 }
 
@@ -113,7 +113,7 @@ export async function importDecks(files: DeckFile[]): Promise<void> {
       imported.push(
         isKind(file, "pptx")
           ? await openPptx(file)
-          : { deck: await openHarkpres(file), how: HARKPRES },
+          : { ...(await openHarkpres(file)), how: HARKPRES },
       )
     } catch (err) {
       console.error("[decks] import failed", err)

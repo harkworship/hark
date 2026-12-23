@@ -48,7 +48,7 @@ pub fn add_font(root: &Path, family: &str, weight: u16, style: &str, data: &[u8]
         return Ok(false);
     }
     let ext = if data.starts_with(b"OTTO") { "otf" } else { "ttf" };
-    let (file, _) = put_stream(&fonts_dir(root), &mut &data[..], ext, MAX_FACE_BYTES, &is_font_head)?;
+    let file = put_stream(&fonts_dir(root), &mut &data[..], ext, MAX_FACE_BYTES, &is_font_head)?.name;
     index.push(FontEntry {
         family: family.to_owned(),
         weight,

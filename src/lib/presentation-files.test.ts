@@ -53,7 +53,7 @@ function sampleDeck(): Presentation {
 
 /** The backend's answer for a file whose deck is `deck`. */
 function opened(deck: unknown) {
-  return { deck: JSON.stringify(deck), fonts: [], newFonts: 0 }
+  return { deck: JSON.stringify(deck), fonts: [], newFonts: 0, leftOut: 0 }
 }
 
 const BYTES = new Uint8Array([1, 2])
@@ -70,7 +70,7 @@ describe("importing a deck", () => {
   it("adopts a deck with a fresh id and strips the non-portable source", async () => {
     const deck = sampleDeck()
     vi.mocked(invoke).mockResolvedValue(opened(deck))
-    const parsed = await openHarkpres(DROPPED)
+    const { deck: parsed } = await openHarkpres(DROPPED)
 
     expect(invoke).toHaveBeenCalledWith("harkpres_import_bytes", BYTES)
     expect(parsed.id).not.toBe(deck.id)
@@ -83,7 +83,7 @@ describe("importing a deck", () => {
   it("brings an older deck up to date the way loading one does", async () => {
     const old = { ...sampleDeck(), master: undefined, version: undefined }
     vi.mocked(invoke).mockResolvedValue(opened(old))
-    const parsed = await openHarkpres(DROPPED)
+    const { deck: parsed } = await openHarkpres(DROPPED)
     expect(parsed.version).toBe(PRESENTATION_VERSION)
     expect(parsed.master.textDefaults).toBeDefined()
     expect(parsed.master.shapeDefaults).toBeDefined()
@@ -105,7 +105,7 @@ describe("importing a deck", () => {
       vi.mocked(invoke).mockResolvedValue(opened(bad))
       await expect(openHarkpres(DROPPED)).rejects.toThrow(/isn't a Hark deck/)
     }
-    vi.mocked(invoke).mockResolvedValue({ deck: "{nope", fonts: [], newFonts: 0 })
+    vi.mocked(invoke).mockResolvedValue({ deck: "{nope", fonts: [], newFonts: 0, leftOut: 0 })
     await expect(openHarkpres(DROPPED)).rejects.toThrow(/isn't a Hark deck/)
   })
 
@@ -120,7 +120,7 @@ describe("importing a deck", () => {
     }
     vi.mocked(invoke).mockImplementation((async (cmd: string) =>
       cmd === "media_from_data_urls" ? ["deck-media/0123456789abcdef.png"] : opened(deck)) as never)
-    const parsed = await openHarkpres(DROPPED)
+    const { deck: parsed } = await openHarkpres(DROPPED)
     expect(invoke).toHaveBeenCalledWith("media_from_data_urls", { urls: [url] })
     expect(parsed.slides[0].background.image?.src).toBe("deck-media/0123456789abcdef.png")
   })
@@ -131,13 +131,13 @@ describe("importing a deck", () => {
     deck.slides[0].background.image = { src: url, fit: "cover" }
     vi.mocked(invoke).mockImplementation((async (cmd: string) =>
       cmd === "media_from_data_urls" ? [null] : opened(deck)) as never)
-    const parsed = await openHarkpres(DROPPED)
+    const { deck: parsed } = await openHarkpres(DROPPED)
     expect(parsed.slides[0].background.image?.src).toBe(url)
   })
 
   it("opens a picked file by its path, and passes the backend's words on", async () => {
     vi.mocked(invoke).mockResolvedValue(opened(sampleDeck()))
-    expect((await openHarkpres("/a/one.harkpres")).title).toBe("Shared Deck")
+    expect((await openHarkpres("/a/one.harkpres")).deck.title).toBe("Shared Deck")
     expect(invoke).toHaveBeenCalledWith("harkpres_import", { path: "/a/one.harkpres" })
 
     const newer = "This deck was made with a newer Hark. Update Hark to open it."

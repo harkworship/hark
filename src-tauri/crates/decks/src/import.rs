@@ -39,6 +39,8 @@ pub struct Imported {
     pub fonts: Vec<String>,
     /// How many font faces were new to this computer's deck fonts.
     pub new_fonts: usize,
+    /// How many pictures stayed out because they hold more pixels than Hark draws.
+    pub left_out: usize,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +206,7 @@ pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Resul
             deck,
             fonts: Vec::new(),
             new_fonts: 0,
+            left_out: 0,
         });
     }
 
@@ -230,6 +233,7 @@ pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Resul
     let mut total = deck_bytes.len() as u64;
     let mut media_names: HashMap<String, String> = HashMap::new();
     let mut font_names: HashMap<String, String> = HashMap::new();
+    let mut left_out = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| match e {
             ZipError::Io(e) => DeckError::read(e),
@@ -261,11 +265,13 @@ pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Resul
         if known.contains_key(&name) {
             continue;
         }
-        let (stored, bytes) = put_stream(&dir, &mut entry, &ext, declared, &head_ok)?;
-        total += bytes;
+        let stored = put_stream(&dir, &mut entry, &ext, declared, &head_ok)?;
+        total += stored.bytes;
+        left_out += usize::from(!stored.kept);
         match kind {
-            Kind::Media => media_names.insert(name, format!("{MEDIA_FOLDER}/{stored}")),
-            Kind::Font => font_names.insert(name, stored),
+            // One that wasn't kept is named too, like any picture that has gone.
+            Kind::Media => media_names.insert(name, format!("{MEDIA_FOLDER}/{}", stored.name)),
+            Kind::Font => font_names.insert(name, stored.name),
         };
     }
 
@@ -277,5 +283,6 @@ pub(crate) fn import_reader<R: Read + Seek>(root: &Path, mut reader: R) -> Resul
         deck: deck.to_string(),
         fonts: families,
         new_fonts,
+        left_out,
     })
 }

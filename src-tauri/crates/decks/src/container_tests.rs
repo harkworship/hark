@@ -299,6 +299,44 @@ fn odd_entry_names_are_ignored_and_nothing_is_written_for_them() {
     assert_eq!(fs::read(root.path().join(only)).unwrap(), b"fine");
 }
 
+/// The start of a bitmap of `width` by `height` pixels. No pixels follow it.
+fn bitmap(width: i32, height: i32) -> Vec<u8> {
+    let mut file = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
+    file.extend(width.to_le_bytes());
+    file.extend(height.to_le_bytes());
+    file.extend([1, 0, 24, 0]);
+    file.resize(54, 0);
+    file
+}
+
+#[test]
+fn a_picture_with_too_many_pixels_is_left_out_and_the_rest_of_the_deck_comes_in() {
+    let root = tempfile::tempdir().unwrap();
+    let (big, fine) = ("media/00000000000000aa.bmp", "media/00000000000000bb.bmp");
+    let picture = |src: &str| json!({ "type": "image", "src": src });
+    let slides = json!([{ "elements": [picture(big), picture(fine)] }, { "elements": [picture(big)] }]);
+    let mut entries = basics(3);
+    entries[2].1 = json!({ "id": "d", "title": "t", "slides": slides }).to_string().into_bytes();
+    entries.push((big, bitmap(8_001, 8_000), true));
+    entries.push((fine, bitmap(8_000, 8_000), true));
+
+    let got = import_bytes(root.path(), &build_zip(&entries)).unwrap();
+
+    assert_eq!(got.left_out, 1);
+    let deck: Value = serde_json::from_str(&got.deck).unwrap();
+    let src = |slide: usize, at: usize| deck["slides"][slide]["elements"][at]["src"].as_str().unwrap();
+    assert_eq!(fs::read(root.path().join(src(0, 1))).unwrap(), bitmap(8_000, 8_000));
+    // Named like any picture that has gone, so an export of this deck says it is missing.
+    assert!(crate::is_media_ref(src(0, 0)) && src(0, 0) == src(1, 0), "{}", src(0, 0));
+    assert_eq!(files_under(root.path()), BTreeSet::from([src(0, 1).to_owned()]));
+
+    // One this computer already has stays in use.
+    let had = put_media(root.path(), &bitmap(8_001, 8_000), "bmp").unwrap();
+    let again = import_bytes(root.path(), &build_zip(&entries)).unwrap();
+    assert_eq!(again.left_out, 0);
+    assert!(again.deck.contains(&had));
+}
+
 #[test]
 fn an_entry_bigger_than_it_claims_stops_the_import() {
     let root = tempfile::tempdir().unwrap();

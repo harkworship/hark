@@ -48,6 +48,14 @@ const deckNamed = (title: string) => ({
   updatedAt: 1,
 })
 
+/** What the backend says about a `.harkpres` file. "huge 2" has two pictures too big to show. */
+const shared = (title: string) => ({
+  deck: JSON.stringify(deckNamed(title)),
+  fonts: [],
+  newFonts: 0,
+  leftOut: Number(/huge (\d)/.exec(title)?.[1] ?? 0),
+})
+
 interface Asked {
   path?: string
   file?: { name: string }
@@ -59,13 +67,13 @@ function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => 
     if (cmd === "harkpres_import_bytes") {
       const words = new TextDecoder().decode(args as Uint8Array)
       if (words.includes("bad")) throw NEWER
-      return { deck: JSON.stringify(deckNamed(words)), fonts: [], newFonts: 0 }
+      return shared(words)
     }
     const asked = (args ?? {}) as Asked
     const name = asked.file?.name ?? nameIn(asked.path ?? "")
     if (cmd === "harkpres_import") {
       if (name.includes("bad")) throw NEWER
-      return { deck: JSON.stringify(deckNamed(name)), fonts: [], newFonts: 0 }
+      return shared(name)
     }
     if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
       if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
@@ -153,6 +161,22 @@ describe.each(ways)("importing decks that were %s", (_, bring) => {
     expect(titles()).toHaveLength(2)
     expect(notify.error).toHaveBeenCalledExactlyOnceWith("Imported 2 of 3 presentations", {
       detail: `bad.harkpres: ${NEWER}`,
+    })
+  })
+
+  it("says when pictures in a Hark deck were too big to show", async () => {
+    await bring(["huge 1.harkpres"])
+    expect(titles()).toHaveLength(1)
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(notify.warn).toHaveBeenCalledExactlyOnceWith("Imported 1 presentation", {
+      detail:
+        "1 picture was too big to show, so it was left out. Check the deck before the service.",
+    })
+
+    await bring(["huge 2.harkpres"])
+    expect(notify.warn).toHaveBeenLastCalledWith("Imported 1 presentation", {
+      detail:
+        "2 pictures were too big to show, so they were left out. Check the deck before the service.",
     })
   })
 
