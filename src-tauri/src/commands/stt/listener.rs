@@ -67,7 +67,7 @@ impl Tally {
             if self.sent.is_multiple_of(25) {
                 let (sent, dropped, size) = (self.sent, self.dropped, tx.max_capacity());
                 let depth = size - tx.capacity();
-                log::info!("[QUEUE] {queue} sent={sent} dropped={dropped} depth={depth}/{size}");
+                log::debug!("[QUEUE] {queue} sent={sent} dropped={dropped} depth={depth}/{size}");
             }
         } else {
             self.dropped += 1;

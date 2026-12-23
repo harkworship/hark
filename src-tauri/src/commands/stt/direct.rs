@@ -140,7 +140,7 @@ pub(super) fn emit_direct(
     }
     drop(app_state);
     emit_if_live(app, live, "verse_detections", &results);
-    log::info!(
+    log::debug!(
         "[DET-DIRECT] Detection took {:?} for {:?}",
         t0.elapsed(),
         truncate_safe(transcript, 50)

@@ -1,6 +1,7 @@
 mod commands;
 mod events;
 mod library;
+mod logs;
 mod meaning_model;
 #[cfg(target_os = "linux")]
 mod media_http;
@@ -37,13 +38,7 @@ pub fn run() {
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
     // The log plugin goes first so later plugins' setup can log.
-    let builder = tauri::Builder::default().plugin(
-        tauri_plugin_log::Builder::new()
-            .level(tauri_plugin_log::log::LevelFilter::Info)
-            // ONNX Runtime logs about 170 lines per verse embedding at info.
-            .level_for("ort", tauri_plugin_log::log::LevelFilter::Warn)
-            .build(),
-    );
+    let builder = tauri::Builder::default().plugin(logs::plugin());
     // Quit saves first, like closing the window (see quit.rs).
     #[cfg(target_os = "macos")]
     let builder = builder.menu(quit::menu);

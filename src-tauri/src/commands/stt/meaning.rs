@@ -77,7 +77,7 @@ pub(super) fn run_semantic_detection(
     use hark_detection::{hybrid, DetectionMerger};
 
     let t0 = std::time::Instant::now();
-    log::info!(
+    log::debug!(
         "[DET-SEMANTIC] Running on: {:?}",
         truncate_safe(transcript, 80)
     );
@@ -273,13 +273,9 @@ pub(super) fn run_early_quotes(
     }
     let results = verse_results(app, &merged);
     for r in &results {
-        log::info!(
-            "[DET-EARLY] Found: {} ({:.0}%) from {:?}",
-            r.verse_ref,
-            r.confidence * 100.0,
-            truncate_safe(text, 80)
-        );
+        log::info!("[DET-EARLY] Found: {} ({:.0}%)", r.verse_ref, r.confidence * 100.0);
     }
+    log::debug!("[DET-EARLY] Found in {:?}", truncate_safe(text, 80));
     emit_if_live(app, live, "verse_detections", &results);
     log::info!("[DET-EARLY] Total: {:?}", t0.elapsed());
 }

@@ -678,10 +678,8 @@ impl Decoder<'_> {
         let (text, words, confidence) = extract_segments(self.state, self.eot, start_ms);
         #[expect(clippy::cast_precision_loss, reason = "sample count fits in f64")]
         let seconds = samples.len() as f64 / 16_000.0;
-        log::info!(
-            "[Whisper] Transcribed {seconds:.1}s audio in {:.1?}: \"{text}\"",
-            start.elapsed()
-        );
+        log::info!("[Whisper] Transcribed {seconds:.1}s audio in {:.1?}", start.elapsed());
+        log::debug!("[Whisper] Heard {text:?}");
         deliver(Some((text, words, confidence)), speech_final, self.events);
     }
 }
