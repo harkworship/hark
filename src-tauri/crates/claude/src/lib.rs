@@ -179,27 +179,38 @@ fn upload_time(bytes: usize) -> Duration {
     Duration::from_secs((bytes / 65_536) as u64)
 }
 
-/// Shared HTTP client for default timeouts so TLS and HTTP/2 connections stay
-/// pooled across consecutive builds and retries.
-fn shared_client(connect: Duration) -> Result<reqwest::Client, DesignError> {
-    static DEFAULT_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    let default_connect = Timeouts::default().connect;
-    if connect == default_connect {
-        return DEFAULT_CLIENT
-            .get_or_init(|| {
-                reqwest::Client::builder()
-                    .connect_timeout(default_connect)
-                    .pool_idle_timeout(Duration::from_secs(90))
-                    .build()
-                    .ok()
-            })
-            .clone()
-            .ok_or(DesignError::Offline);
+/// The client in `kept`, made now if there is none yet. One that couldn't be made is not
+/// kept, so the next build tries again.
+fn kept_client(
+    kept: &OnceLock<reqwest::Client>,
+    make: impl FnOnce() -> reqwest::Result<reqwest::Client>,
+) -> Result<reqwest::Client, DesignError> {
+    if let Some(client) = kept.get() {
+        return Ok(client.clone());
     }
-    reqwest::Client::builder()
-        .connect_timeout(connect)
-        .build()
-        .map_err(|_| DesignError::Offline)
+    let client = make().map_err(|e| {
+        log::error!("couldn't start a secure connection: {e}");
+        DesignError::Failed
+    })?;
+    Ok(kept.get_or_init(|| client).clone())
+}
+
+/// One client for every job, so its TLS and HTTP/2 connections stay pooled across
+/// consecutive builds and retries.
+fn shared_client(connect: Duration) -> Result<reqwest::Client, DesignError> {
+    static DEFAULT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let own = OnceLock::new();
+    let kept = if connect == Timeouts::default().connect {
+        &DEFAULT_CLIENT
+    } else {
+        &own
+    };
+    kept_client(kept, || {
+        reqwest::Client::builder()
+            .connect_timeout(connect)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build()
+    })
 }
 
 /// The URL is a parameter so a test can point it at a local stub.

@@ -471,3 +471,17 @@ async fn live_notes() {
         secs
     );
 }
+
+#[test]
+fn a_client_that_could_not_be_made_is_tried_again() {
+    let kept = OnceLock::new();
+    // A header that can't be sent fails the client as TLS would.
+    let broken = kept_client(&kept, || {
+        reqwest::Client::builder().user_agent("\n").build()
+    });
+    // The network was never tried, so it isn't blamed.
+    assert_eq!(broken.err(), Some(DesignError::Failed));
+    assert!(kept_client(&kept, || reqwest::Client::builder().build()).is_ok());
+    // The one that worked is kept.
+    assert!(kept_client(&kept, || unreachable!("made twice")).is_ok());
+}
