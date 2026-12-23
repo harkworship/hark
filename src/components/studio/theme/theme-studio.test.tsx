@@ -501,6 +501,44 @@ describe("Theme Studio", () => {
       expect(island.get().notice?.title).toBe("Your video is ready")
     })
 
+    it("gives way to a photo chosen after it, even when the video is ready first", async () => {
+      let choose!: (file: string) => void
+      vi.mocked(pickThemeBackgroundImage).mockReturnValueOnce(
+        new Promise((resolve) => (choose = resolve)),
+      )
+      // The video lands while the photo's file window is still open.
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+      await act(async () => choose(PHOTO))
+      expect(d().background.type).toBe("image")
+      expect(d().background.image?.url).toBe(PHOTO)
+      expect(island.get().notice).toBeNull()
+    })
+
+    it("stays behind a photo that was ready before it", async () => {
+      picked.image = PHOTO
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.type).toBe("image")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
+    it("does not count a photo window that was closed", async () => {
+      picked.image = null
+      await pickWhile(async () => act(async () => get("button", "Photo").click()))
+      expect(d().background.video?.path).toBe("/library/loop.mp4")
+    })
+
+    it("stays off the theme once the editor was closed, even when it is open again", async () => {
+      await pickWhile(() => {
+        click(get("button", "Back"))
+        act(() => bs().setDesignerOpen(true))
+        expect(d().id).toBe(BUILTIN_THEMES[0].id)
+      })
+      expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+      expect(themeUi.get().uploads[0].src).toBe("/library/loop.mp4")
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
     it("still lands when only the darkness changed", async () => {
       await pickWhile(() => act(() => setAdjust({ darken: 40 })))
       expect(d().background.type).toBe("video")
