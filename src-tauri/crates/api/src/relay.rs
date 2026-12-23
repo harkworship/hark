@@ -40,14 +40,20 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 /// can be told from the newest. The first run is 1.
 static RUNS: AtomicU64 = AtomicU64::new(1);
 
-/// How often the link pings and how long it waits to hear anything back.
+/// How often the link pings, how long it waits to hear anything back, and how long
+/// it waits before each new try.
 #[derive(Clone, Copy)]
 struct Timing {
     ping_every: Duration,
     silent_after: Duration,
+    retry_after: fn(usize) -> Duration,
 }
 
-const TIMING: Timing = Timing { ping_every: PING_EVERY, silent_after: SILENT_AFTER };
+const TIMING: Timing = Timing { ping_every: PING_EVERY, silent_after: SILENT_AFTER, retry_after: backoff };
+
+/// The close codes of a relay that will never take this host id again: it ended the id
+/// after Hark was away for a day, or another token has it.
+const ID_IS_OVER: [u16; 2] = [4005, 4001];
 
 const BACKOFF_SECS: [u64; 5] = [1, 2, 5, 10, 30];
 /// Longest client address kept for the pairing limits.
@@ -216,13 +222,22 @@ impl CodeAsk {
     }
 }
 
-/// What one run of the link connects to. Fixed when the link starts, so a
-/// link still winding down can't pick up the next run's identity.
+/// What one run of the link connects to. Its own copy, so a link still
+/// winding down can't pick up the next run's identity.
 struct Target {
     base: String,
     url: String,
     host: String,
     token: String,
+}
+
+impl Target {
+    /// The relay at `base`, under a host id and token it has never seen.
+    fn new(hub: &Hub, base: &str) -> Result<Target, CommandError> {
+        let (host, token) = hub.rotate_relay_identity();
+        let url = host_url(base, &host)?;
+        Ok(Target { base: base.to_string(), url, host, token })
+    }
 }
 
 /// The answer to a control request from the relay. The role comes from the
@@ -335,9 +350,7 @@ fn start_with(hub: Arc<Hub>, base: &str, timing: Timing) -> Result<RelayHandle, 
     }
     // The relay closes a host id for good when Hark says bye, so each start
     // gets a new id and token.
-    let (host, token) = hub.rotate_relay_identity();
-    let url = host_url(base, &host)?;
-    let target = Target { base: base.to_string(), url, host, token };
+    let target = Target::new(&hub, base)?;
     let (asks, asks_rx) = mpsc::unbounded_channel();
     let gate = Gate::new();
     let (stop, stop_rx) = watch::channel(false);
@@ -351,6 +364,8 @@ fn start_with(hub: Arc<Hub>, base: &str, timing: Timing) -> Result<RelayHandle, 
 enum End {
     Stopped,
     Lost { ready: bool, error: &'static str },
+    /// The relay won't take this host id again, so trying it again is no use.
+    IdOver,
 }
 
 const UNREACHABLE: &str = "Hark couldn't reach the relay. Check the internet connection.";
@@ -362,7 +377,7 @@ const DROPPED: &str = "The relay closed the link. Hark will try again.";
 async fn run(
     hub: Arc<Hub>,
     run_id: u64,
-    target: Target,
+    mut target: Target,
     gate: Gate,
     stop: watch::Receiver<bool>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
@@ -382,21 +397,29 @@ async fn run(
         }
         let end = session(&hub, run_id, &target, &gate, &mut halt, &mut asks, timing).await;
         hub.set_relay_clients(ClientCounts::default());
-        match end {
+        let id_over = matches!(end, End::IdOver);
+        let (ready, error) = match end {
             End::Stopped => break,
-            End::Lost { ready, error } => {
-                if ready {
-                    tries = 0;
-                }
-                failed = true;
-                hub.set_relay_state(run_id, RelayState::Failed { error: error.into() });
-                let wait = backoff(tries);
-                tries += 1;
-                let wait = wait + Duration::from_millis(fastrand::u64(0..=u64::try_from(wait.as_millis()).unwrap_or(0) / 5));
-                tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
-                    () = halt.wait() => break,
-                }
+            End::Lost { ready, error } => (ready, error),
+            End::IdOver => (false, DROPPED),
+        };
+        if ready {
+            tries = 0;
+        }
+        failed = true;
+        hub.set_relay_state(run_id, RelayState::Failed { error: error.into() });
+        let wait = (timing.retry_after)(tries);
+        tries += 1;
+        let wait = wait + Duration::from_millis(fastrand::u64(0..=u64::try_from(wait.as_millis()).unwrap_or(0) / 5));
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = halt.wait() => break,
+        }
+        // The address and QR code follow when the link is up again.
+        if id_over && !halt.is_set() {
+            log::info!("The relay has ended this host id, so the link takes a new one");
+            if let Ok(renewed) = Target::new(&hub, &target.base) {
+                target = renewed;
             }
         }
     }
@@ -572,6 +595,9 @@ where
                             if let Some(message) = parse_in(text.as_str()) {
                                 self.answer(message).await?;
                             }
+                        }
+                        Some(Ok(Message::Close(Some(why)))) if ID_IS_OVER.contains(&u16::from(why.code)) => {
+                            return Err(End::IdOver);
                         }
                         Some(Ok(Message::Close(_))) | None => return Err(self.dropped()),
                         Some(Err(e)) => {
