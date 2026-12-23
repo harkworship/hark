@@ -226,6 +226,7 @@ export const themeUi = {
     const s = useThemeUi.getState()
     useThemeUi.setState({ panel: s.panel === panel ? null : panel })
   },
+  closePanel: () => useThemeUi.setState({ panel: null }),
 }
 
 /** The slide on show. */
