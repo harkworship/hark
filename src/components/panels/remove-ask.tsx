@@ -11,7 +11,7 @@ export interface Removal {
   back?: (gone: boolean) => void
 }
 
-/** The question before a deck or a file leaves the library. `removal` is null while none is asked about. */
+/** The question before a deck, a file or a hymnal leaves the library. `removal` is null while none is asked about. */
 export function RemoveAsk({ removal, onClose }: { removal: Removal | null; onClose: () => void }) {
   // `removal` is null again by the time the question has closed.
   const back = useRef<Removal["back"]>(undefined)
@@ -37,7 +37,10 @@ export function RemoveAsk({ removal, onClose }: { removal: Removal | null; onClo
         Keep it
       </Button>
       <Button
-        onClick={() => {
+        onClick={(e) => {
+          // The question can open under the pointer. The second press of a
+          // double click on the bin is not an answer.
+          if (e.detail > 1) return
           gone.current = true
           removal?.remove()
           onClose()

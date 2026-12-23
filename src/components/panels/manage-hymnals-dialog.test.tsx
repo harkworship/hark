@@ -213,18 +213,47 @@ describe("turning hymnals off and on", () => {
     expect(invoke).toHaveBeenCalledWith("list_songs", expect.objectContaining({ hymnal: "sda" }))
   })
 
+  const bin = (name: string) =>
+    row(name).querySelector<HTMLButtonElement>('[title="Delete hymnal"]')!
+  const question = () => document.querySelector<HTMLElement>('[role="alertdialog"]')
+  const answer = (text: string) =>
+    act(async () =>
+      [...question()!.querySelectorAll("button")].find((b) => b.textContent === text)!.click(),
+    )
+
+  it("asks before deleting a hymnal, so a double click on the bin deletes nothing", async () => {
+    await act(async () => bin("My Songs").click())
+    // The second press lands on whatever is there by then, which can be the
+    // question's own Remove.
+    const second = () => new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 })
+    await act(async () => void row("My Songs").querySelectorAll("button")[1]!.click())
+    await act(async () => {
+      const remove = [...question()!.querySelectorAll("button")].at(-1)!
+      remove.dispatchEvent(second())
+    })
+    await settle()
+    expect(invoke).not.toHaveBeenCalledWith("delete_hymnal", expect.anything())
+    expect(question()!.textContent).toContain("Remove My Songs from the library?")
+    expect(question()!.textContent).toContain("3 songs")
+    expect(document.activeElement!.textContent).toBe("Keep it")
+
+    await answer("Keep it")
+    await settle()
+    expect(question()).toBeNull()
+    expect(document.activeElement).toBe(bin("My Songs"))
+    expect(invoke).not.toHaveBeenCalledWith("delete_hymnal", expect.anything())
+  })
+
   it("deleting a hymnal that is off forgets it was off", async () => {
     await flip("My Songs")
-    const bin = row("My Songs").querySelector<HTMLButtonElement>('[title="Delete hymnal"]')!
-    await act(async () => bin.click())
-    const confirm = [...row("My Songs").querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Confirm"),
-    )!
-    await act(async () => confirm.click())
+    await act(async () => bin("My Songs").click())
+    await answer("Remove")
     await settle()
 
     expect(invoke).toHaveBeenCalledWith("delete_hymnal", { slug: "mine" })
     expect(useSettingsStore.getState().hymnalsOff).toEqual([])
+    // The bin goes with its row, so focus waits on the dialog.
+    expect(document.activeElement!.getAttribute("role")).toBe("dialog")
   })
 
   const esc = () =>
@@ -248,6 +277,15 @@ describe("turning hymnals off and on", () => {
 
     await esc()
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  it("Esc answers no to the question and keeps the dialog open", async () => {
+    await act(async () => bin("My Songs").click())
+    await esc()
+    await settle()
+    expect(question()).toBeNull()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(invoke).not.toHaveBeenCalledWith("delete_hymnal", expect.anything())
   })
 
   it("Esc leaves the name asked for before an import and keeps the dialog open", async () => {
