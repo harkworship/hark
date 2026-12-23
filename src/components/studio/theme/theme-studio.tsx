@@ -785,7 +785,6 @@ function Stage({ kind }: { kind: ThemeMode }) {
  */
 function switchKind(to: DesignerTab) {
   leaveLook()
-  dropPicks()
   const s = bs()
   if (to === "presentation" || to === "summary") {
     s.discardDraft()
@@ -900,7 +899,6 @@ export function ThemeStudio({
   )
   const leave = () => {
     leaveLook()
-    dropPicks()
     bs().setDesignerOpen(false)
     // The draft is gone, so photos only it used can go.
     const { themes } = bs()

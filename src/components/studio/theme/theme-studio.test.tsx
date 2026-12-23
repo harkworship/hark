@@ -563,6 +563,18 @@ describe("Theme Studio", () => {
       },
     )
 
+    it("stays off a theme that was left and opened again, even when it is on air", async () => {
+      act(() => bs().setProgram({ reference: "John 3:16", segments: [{ text: "For God" }] }))
+      await pickWhile(() => {
+        act(() => openTheme(BUILTIN_THEMES[1].id))
+        act(() => openTheme(BUILTIN_THEMES[0].id))
+        vi.mocked(invoke).mockClear()
+      })
+      expect(vi.mocked(invoke).mock.calls.map(([cmd]) => cmd)).not.toContain("set_live_output")
+      expect(d().background).toEqual(BUILTIN_THEMES[0].background)
+      expect(island.get().notice?.title).toBe("Your video is ready")
+    })
+
     it("still lands when only the darkness changed", async () => {
       await pickWhile(() => act(() => setAdjust({ darken: 40 })))
       expect(d().background.type).toBe("video")

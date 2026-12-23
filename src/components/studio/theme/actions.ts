@@ -315,9 +315,9 @@ function followPicks(from: string | null, to: string | null) {
 }
 
 /**
- * The editor closed or went on to another kind of theme, so what was picked in
- * it no longer lands by itself. The same theme can still be the draft, unseen,
- * and on air.
+ * The theme was left: for another one, for another kind of theme, or because
+ * the editor closed. What was picked in it no longer lands by itself, even
+ * when the same theme opens again. It can be on air, where each edit shows.
  */
 export function dropPicks(): void {
   for (const pick of picks) pick.theme = "closed"
@@ -676,6 +676,7 @@ export function askToLeave(go: () => void): void {
  * history starts again, since its steps belong to the theme left behind.
  */
 export function openTheme(id: string): void {
+  dropPicks()
   leaveLook()
   unhoverLook()
   stopPlay()
