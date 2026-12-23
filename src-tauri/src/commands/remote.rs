@@ -443,7 +443,7 @@ pub struct RemoteAddress {
 /// Find the local network address and, while the HTTP server runs, build each
 /// role's phone link with its port and key, and its QR code. Control pads need
 /// only the address, so it comes back with the phone server off too.
-#[tauri::command]
+#[tauri::command(async)]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri command extractors require pass-by-value")]
 pub fn get_remote_address(state: State<'_, Mutex<HttpRuntime>>) -> RemoteAddress {
     let (port, hub) = {

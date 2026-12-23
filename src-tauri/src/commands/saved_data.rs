@@ -14,7 +14,7 @@ use tauri_plugin_store::StoreExt;
 /// file that does not parse is copied next to itself with a `.corrupt` name,
 /// and the error tells the frontend not to open the store, so nothing saves
 /// over it. A missing or empty file is fine: the store starts empty as normal.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn check_saved_file(app: AppHandle, name: String) -> Result<(), String> {
     check_file(&store_path(&app, &name)?, now_ms())
 }
@@ -31,7 +31,7 @@ fn store_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 /// frontend can use, before the frontend writes over it. The copy goes to
 /// `<file>.corrupt`, as for a file that does not parse. A missing file needs
 /// no copy.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_saved_copy(app: AppHandle, name: String) -> Result<(), String> {
     copy_file(&store_path(&app, &name)?, now_ms())
 }

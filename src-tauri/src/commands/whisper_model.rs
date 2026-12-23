@@ -401,7 +401,7 @@ pub fn cancel_whisper_download(jobs: State<'_, ModelJobs>) {
 
 /// Removes a downloaded model and any half-finished download. A model that
 /// came with Hark stays.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_whisper_model(
     app: AppHandle,
     jobs: State<'_, ModelJobs>,

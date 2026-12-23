@@ -36,6 +36,10 @@ struct Shared {
     allowed: Allowed,
 }
 
+/// How much of a clip is read at a time. The usual 4 KB costs a trip to the
+/// disk threads for every piece.
+const READ_BYTES: usize = 64 * 1024;
+
 /// `WebKitGTK` reads this to cap its download buffer by time. 0 caps it by size
 /// only.
 const BUFFER_TIME_VAR: &str = "WPE_SHELL_MEDIA_DISK_CACHE_SIZE_NSEC";
@@ -204,7 +208,7 @@ async fn respond(shared: &Shared, req: Request) -> Response<Body> {
                 return status(StatusCode::INTERNAL_SERVER_ERROR);
             }
         }
-        Body::from_stream(ReaderStream::new(file.take(end - start)))
+        Body::from_stream(ReaderStream::with_capacity(file.take(end - start), READ_BYTES))
     };
     res.body(body)
         .unwrap_or_else(|_| status(StatusCode::INTERNAL_SERVER_ERROR))
