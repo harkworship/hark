@@ -47,6 +47,6 @@ search/, desks/   models with a store of their own
 stores/, lib/, types/
 ```
 
-`engine/island.ts`, `engine/notify.ts` and `engine/tauri.ts` are the exception. Any file may tell the operator something or listen to the backend.
+`engine/island.ts` with its parts in `engine/island/`, `engine/notify.ts` and `engine/tauri.ts` are the exception. Any file may tell the operator something or listen to the backend.
 
 When a helper needs something above it, move the helper up or pass the thing in. Don't add an exception.

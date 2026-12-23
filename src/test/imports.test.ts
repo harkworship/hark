@@ -16,7 +16,14 @@ const STEPS: readonly (readonly string[])[] = [
 ]
 
 /** Parts of the engine every folder may use: the island, its notices and the way to the backend. */
-const FOR_EVERYONE = ["engine/island.ts", "engine/notify.ts", "engine/tauri.ts"]
+const FOR_EVERYONE = [
+  "engine/island.ts",
+  "engine/island/heard.ts",
+  "engine/island/notices.ts",
+  "engine/island/state.ts",
+  "engine/notify.ts",
+  "engine/tauri.ts",
+]
 
 const source = import.meta.glob<string>("/src/**/*.{ts,tsx}", {
   query: "?raw",
