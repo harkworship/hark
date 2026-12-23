@@ -4,8 +4,8 @@ import { applyMode } from "@/lib/mode"
 
 applyMode()
 
-// A file dropped outside a drop target would open in the window and replace
-// Hark. Boot can wait on the backend, so the guard starts before it, once.
+// A file or link dropped outside a drop target would open in the window and
+// replace Hark. Boot can wait on the backend, so the guard starts before it, once.
 startFileDropGuard()
 
 // Dev builds expose key stores on window for automated drives over CDP. The
