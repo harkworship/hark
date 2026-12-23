@@ -104,6 +104,8 @@ function HymnalSearch({
   // field when the tab shows again.
   const onQueryChange = (value: string) => {
     setQuery(value)
+    // Typing asks for the list, so an open song gives way to it.
+    useSongStore.getState().setSelectedSong(null)
     songActions.searchTyped(value)
   }
 

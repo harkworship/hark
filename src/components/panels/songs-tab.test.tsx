@@ -3,6 +3,8 @@ import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+const found = vi.hoisted(() => ({ rows: [] as unknown[] }))
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string) => {
     if (cmd === "list_hymnals")
@@ -16,7 +18,8 @@ vi.mock("@tauri-apps/api/core", () => ({
           songCount: 2,
         },
       ])
-    if (cmd === "list_songs" || cmd === "search_songs") return Promise.resolve([])
+    if (cmd === "search_songs") return Promise.resolve(found.rows)
+    if (cmd === "list_songs") return Promise.resolve([])
     return Promise.resolve(null)
   },
 }))
@@ -26,6 +29,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   emit: () => Promise.resolve(),
 }))
 
+import { type } from "@/components/panels/builder/test-helpers"
 import { startKeymap } from "@/engine/keymap"
 import { startSongs } from "@/engine/songs"
 import { songActions } from "@/search/songs"
@@ -269,6 +273,26 @@ describe("songs tab", () => {
     await act(async () => toggle("EN").click())
     expect(stanza().textContent).toContain("line a")
     expect(stanza().className).not.toContain("border-live")
+  })
+
+  it("leaves the open song and shows what it found when the operator types", async () => {
+    vi.useFakeTimers()
+    found.rows = [
+      { id: 8, number: 8, title: "Found Hymn", collection: "SDA Hymnal", hymnalSlug: "sda" },
+    ]
+    try {
+      await act(async () => root.render(<SongsTab />))
+      const field = document.querySelector("input")!
+      field.focus()
+      type(field, "found")
+      expect(useSongStore.getState().selectedSong).toBeNull()
+      await act(() => vi.advanceTimersByTimeAsync(200))
+      expect(document.body.textContent).toContain("Found Hymn")
+      expect(document.activeElement).toBe(field)
+    } finally {
+      found.rows = []
+      vi.useRealTimers()
+    }
   })
 
   it("names the Back button and says which language is on", async () => {
