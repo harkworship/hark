@@ -46,6 +46,9 @@ export default defineConfig({
     // 5 second default fails good tests when several agents share the machine.
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // A new order every run, so a test that leans on the one before it fails.
+    // Each run prints its seed, and `--sequence.seed=N` runs that order again.
+    sequence: { shuffle: { tests: true } },
     // Node 25 and newer have a `localStorage` of their own, always empty here,
     // which hides the one jsdom gives each test.
     execArgv: ["--no-experimental-webstorage"],
