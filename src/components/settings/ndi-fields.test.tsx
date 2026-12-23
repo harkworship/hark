@@ -70,6 +70,47 @@ async function switchFor(id: "audience" | "stage"): Promise<() => HTMLButtonElem
   return () => document.querySelector(`[role="switch"][aria-labelledby="${name}"]`)!
 }
 
+/** What a screen reader says after a control's name. */
+const why = (control: Element) => {
+  const id = control.getAttribute("aria-describedby")
+  return id === null ? null : document.getElementById(id)?.textContent
+}
+
+it.each(["audience", "stage"] as const)(
+  "says why the %s settings can't be changed in Screens, on every one of them",
+  async (id) => {
+    invoke.mockResolvedValue(null)
+    act(() => root.render(<Screens />))
+    await switchFor(id)
+    const reasons = () =>
+      ["name", "size", "rate", "background"].map((field) =>
+        why(document.getElementById(`ndi-${id}-${field}`)!),
+      )
+    const all = (words: string | null) => [words, words, words, words]
+    const feed = (enabled: boolean, now: Partial<typeof NDI_FEED_OFF>) =>
+      act(() => {
+        useNdiStore.getState().setOutput(id, { enabled })
+        useNdiFeeds.setState({ [id]: { ...NDI_FEED_OFF, ...now } })
+      })
+    expect(reasons()).toEqual(all(null))
+
+    feed(true, { on: true })
+    expect(reasons()).toEqual(all("Turn the feed off to change these settings."))
+    feed(false, { on: true, busy: true })
+    expect(reasons()).toEqual(all("These settings stay locked until the feed has stopped."))
+    // The stop failed, so the switch is off while the feed runs on.
+    feed(false, { on: true, error: "NDI runtime busy", failed: "stop" })
+    expect(reasons()).toEqual(
+      all("The feed is still running. Turn it on, then off, to stop it again."),
+    )
+    feed(false, { unknown: true })
+    expect(reasons()).toEqual(all("These settings stay locked until Hark knows the feed is off."))
+
+    feed(false, {})
+    expect(reasons()).toEqual(all(null))
+  },
+)
+
 it("keeps a feed's settings locked in Screens while a feed whose stop failed is still on", async () => {
   let feedRunning = false
   invoke.mockImplementation((cmd: string) => {
@@ -131,9 +172,9 @@ it("keeps Screens and Video locked after On then Off until the stop replies", as
   expect(size().disabled).toBe(true)
   // The stop has not failed, so there is nothing to try again yet.
   expect(document.body.textContent).not.toContain("Try stopping again")
-  expect(document.body.textContent).toContain(
-    "These settings stay locked until the feed has stopped.",
-  )
+  for (const field of [sourceName(), size()]) {
+    expect(why(field)).toBe("These settings stay locked until the feed has stopped.")
+  }
   expect(document.body.textContent).not.toContain("turn the feed off in Screens")
 
   expect(lastFeedCall()).toBe("stop_ndi")
@@ -174,9 +215,9 @@ it("locks Screens and Video from On through Off, before the start replies and un
   expect(lastFeedCall()).toBe("start_ndi")
   expect(sourceName().disabled).toBe(true)
   expect(size().disabled).toBe(true)
-  expect(document.body.textContent).toContain(
-    "These settings stay locked until the feed has stopped.",
-  )
+  for (const field of [sourceName(), size()]) {
+    expect(why(field)).toBe("These settings stay locked until the feed has stopped.")
+  }
 
   finishStart()
   await settle()

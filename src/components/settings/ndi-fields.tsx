@@ -80,6 +80,25 @@ export function NdiTrouble({ id, className }: { id: NdiOutputId; className?: str
   )
 }
 
+const lockedId = (id: NdiOutputId) => `ndi-${id}-locked`
+
+/** Why the name and picture fields can't be changed now. Nothing when they can. */
+export function NdiLocked({ id }: { id: NdiOutputId }) {
+  const { cfg, feed, locked } = useNdiOutput(id)
+  if (!locked) return null
+  return (
+    <p id={lockedId(id)} className="text-compact text-text-2">
+      {feed.unknown
+        ? "These settings stay locked until Hark knows the feed is off."
+        : cfg.enabled
+          ? "Turn the feed off to change these settings."
+          : feed.busy
+            ? "These settings stay locked until the feed has stopped."
+            : "The feed is still running. Turn it on, then off, to stop it again."}
+    </p>
+  )
+}
+
 /** The source name field. */
 export function NdiNameField({
   id,
@@ -97,6 +116,7 @@ export function NdiNameField({
         id={`ndi-${id}-name`}
         value={cfg.sourceName}
         disabled={locked}
+        aria-describedby={locked ? lockedId(id) : undefined}
         onChange={(e) => setOutput(id, { sourceName: e.target.value })}
       />
     </Field>
@@ -106,6 +126,7 @@ export function NdiNameField({
 /** Picture size, frame rate and background. */
 export function NdiPictureFields({ id }: { id: NdiOutputId }) {
   const { cfg, setOutput, locked } = useNdiOutput(id)
+  const describedBy = locked ? lockedId(id) : undefined
   return (
     <>
       <Field id={`ndi-${id}-size`} label="Picture size">
@@ -114,6 +135,7 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
           value={cfg.resolution}
           options={NDI_SIZES}
           disabled={locked}
+          describedBy={describedBy}
           onChange={(resolution) => setOutput(id, { resolution })}
         />
       </Field>
@@ -123,6 +145,7 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
           value={cfg.frameRate}
           options={RATES}
           disabled={locked}
+          describedBy={describedBy}
           onChange={(frameRate) => setOutput(id, { frameRate })}
         />
       </Field>
@@ -132,6 +155,7 @@ export function NdiPictureFields({ id }: { id: NdiOutputId }) {
           value={cfg.alphaMode}
           options={NDI_BACKGROUNDS}
           disabled={locked}
+          describedBy={describedBy}
           onChange={(alphaMode) => setOutput(id, { alphaMode })}
         />
       </Field>
