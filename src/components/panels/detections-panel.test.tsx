@@ -60,7 +60,8 @@ beforeAll(() => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
   vi.setSystemTime(new Date(2026, 10, 22, 10, 42))
-  invoke.mockReset().mockImplementation((cmd) =>
+  invoke.mockReset()
+  invoke.mockImplementation((cmd) =>
     Promise.resolve(
       cmd === "get_verse"
         ? { ...detection("John 3:16", 16), id: 1, book_abbreviation: "Jn", text: "For God so" }
