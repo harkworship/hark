@@ -1,5 +1,12 @@
 /** The slide grid's picking, keys and dragging. */
-import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
+import {
+  useCallback,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { gridCommand } from "../keys"
@@ -8,6 +15,12 @@ import { dropIndex, gapAt, rangeIds, shiftIndex } from "./slide-order"
 import { studioUi, useStudioUi } from "./studio-ui"
 
 const ps = () => usePresentationStore.getState()
+
+const setSel = (ids: string[]) => studioUi.set({ slideSel: ids })
+
+/** The picked slides that are still in the deck. */
+const stillIn = (slides: Slide[], sel: string[]) =>
+  sel.filter((id) => slides.some((s) => s.id === id))
 
 /** The picked slides, the focused one, and the clicks and keys that act on them. */
 export function useGridPicks(slides: Slide[], cols: number) {
@@ -21,9 +34,8 @@ export function useGridPicks(slides: Slide[], cols: number) {
     focusId && slides.some((s) => s.id === focusId)
       ? focusId
       : (sel[0] ?? activeSlideId ?? slides[0]?.id)
-  const picked = sel.filter((id) => slides.some((s) => s.id === id))
+  const picked = stillIn(slides, sel)
 
-  const setSel = (ids: string[]) => studioUi.set({ slideSel: ids })
   const focus = (id: string) => {
     setFocusId(id)
     requestAnimationFrame(() =>
@@ -31,7 +43,10 @@ export function useGridPicks(slides: Slide[], cols: number) {
     )
   }
 
-  const onPick = (e: MouseEvent, id: string) => {
+  // Reads the stores when clicked, so it stays the same and no tile redraws for it.
+  const onPick = useCallback((e: MouseEvent, id: string) => {
+    const slides = ps().draft?.slides ?? []
+    const picked = stillIn(slides, studioUi.get().slideSel)
     setFocusId(id)
     if (e.shiftKey) {
       setSel(rangeIds(slides, anchor.current, id))
@@ -42,7 +57,7 @@ export function useGridPicks(slides: Slide[], cols: number) {
       setSel([id])
       anchor.current = id
     }
-  }
+  }, [])
 
   /** Tells a screen reader where the slides went. */
   const sayMoved = (ids: string[]) => {

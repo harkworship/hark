@@ -3,6 +3,7 @@ import { FilmIcon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { VideoThumb } from "@/components/ui/video-thumb"
 import { useMedia } from "@/hooks/use-media"
+import { cn, SKIP_OUT_OF_VIEW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
 import { Helper } from "../../shell"
 import { ps } from "../toolbars/panels-behind"
@@ -47,7 +48,10 @@ export function MediaGrid({
           type="button"
           onClick={() => onPick(m)}
           aria-label={label(m)}
-          className="relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus"
+          className={cn(
+            "relative aspect-video overflow-hidden rounded-sm bg-ink outline-none focus-visible:shadow-focus",
+            SKIP_OUT_OF_VIEW,
+          )}
         >
           {m.kind === "image" ? (
             <img

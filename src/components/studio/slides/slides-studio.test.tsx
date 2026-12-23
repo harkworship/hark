@@ -1252,6 +1252,23 @@ describe("SlidesStudio", () => {
       expect(third.querySelector("[data-current-mark]")).toBeNull()
     })
 
+    it("redraws only the tiles whose marks change when one is picked", () => {
+      openGrid()
+      click(get("option", /^Slide 1,/))
+      // Each tile reads its slide's items for its title every time it draws.
+      const drawn: number[] = []
+      ps().draft!.slides.forEach((s, i) => {
+        const { elements } = s
+        Object.defineProperty(s, "elements", {
+          get: () => (drawn.push(i + 1), elements),
+          configurable: true,
+          enumerable: true,
+        })
+      })
+      click(get("option", /^Slide 3,/))
+      expect([...new Set(drawn)]).toEqual([1, 3])
+    })
+
     it("Esc goes back to the slide being edited, not the selected tile", async () => {
       const [first, second] = order()
       const tile = openGrid()
