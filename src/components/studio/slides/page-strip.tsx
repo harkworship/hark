@@ -21,7 +21,7 @@ import type { Slide, SlideMaster } from "@/types/presentation"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { StudioMenu, Tip, type MenuSpec } from "../shell"
 import { TRANSITION_PRESETS, slideMenu, slideMenuTitle } from "./menus"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import { dropIndex, gapAt, shiftIndex } from "./slide-order"
 import { ZOOM_STEPS, stepZoom, studioUi, useStudioUi } from "./studio-ui"
 

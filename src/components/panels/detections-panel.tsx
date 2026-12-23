@@ -4,7 +4,7 @@ import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { StudioContextMenu, type MenuSpec } from "@/components/studio/shell"
+import { StudioContextMenu, type MenuSpec } from "@/components/ui/menu"
 import { ArrowUpRightIcon, ListPlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import {

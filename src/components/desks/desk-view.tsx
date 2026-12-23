@@ -35,7 +35,7 @@ import { activeDesk, desks, shownLayout, useDesks } from "@/desks/store"
 import { focusHoldsKeys, keepFocus } from "@/engine/key-focus"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { cn } from "@/lib/utils"
-import { StudioConfirm } from "@/components/studio/theme-kind"
+import { StudioConfirm } from "@/components/ui/confirm"
 import { Said } from "./said"
 
 // One element per piece for the life of the window. React skips an element it

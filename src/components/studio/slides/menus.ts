@@ -35,7 +35,7 @@ import { KEY } from "../keys"
 import type { AlignMode } from "../geometry"
 import { act, selectedElements } from "./actions"
 import { studioUi } from "./studio-ui"
-import { slideTitle } from "./ops"
+import { slideTitle } from "@/lib/slide-title"
 import type { TransitionType } from "@/types/transition"
 import { TYPE_OPTIONS } from "@/lib/transition"
 
