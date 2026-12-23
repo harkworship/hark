@@ -30,9 +30,9 @@ export function useNdiCapture(
     const capturer = new NdiCanvasCapturer()
     let open = true
     let latest = 0
-    const failed = (e: unknown) => {
+    const failed = (what: "ndi" | "ndi-deaf", e: unknown) => {
       if (!open) return
-      tellOperator({ screen: outputId === NDI_OUTPUT_IDS.stage ? "stage" : "live", what: "ndi" }, e)
+      tellOperator({ screen: outputId === NDI_OUTPUT_IDS.stage ? "stage" : "live", what }, e)
     }
     const reconcile = async (tries = 2): Promise<void> => {
       if (!open) return
@@ -45,7 +45,7 @@ export function useNdiCapture(
         if (mine !== latest) return
         if (tries > 1) return reconcile(tries - 1)
         // Not knowing is no reason to cut a feed that is running.
-        return failed(e)
+        return failed("ndi", e)
       }
       // Asked again since: only the newest answer counts.
       if (!open || mine !== latest) return
@@ -67,7 +67,7 @@ export function useNdiCapture(
     }
     const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
     // Without the listener a feed that already runs still gets its picture.
-    unlisten.catch(failed).finally(() => void reconcile())
+    unlisten.catch((e: unknown) => failed("ndi-deaf", e)).finally(() => void reconcile())
     return () => {
       open = false
       capturer.stop()

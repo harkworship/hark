@@ -58,6 +58,22 @@ describe("followState", () => {
     expect(apply).not.toHaveBeenCalled()
   })
 
+  it("reports content that can't be put up, on the first read and on a change", async () => {
+    const failed = vi.fn()
+    const broken = () => {
+      throw new Error("bad theme")
+    }
+    reportListenFailures(failed, () => followState<string>("changed", "get", broken))
+    await settle()
+    answer("snapshot")
+    await settle()
+    const first = [new Error("Could not show changed: Error: bad theme")]
+    expect(failed.mock.calls).toEqual([first])
+
+    fire("next")
+    expect(failed.mock.calls).toEqual([first, first])
+  })
+
   it("reads once more when the first read fails, and says nothing if that works", async () => {
     const failed = vi.fn()
     const apply = vi.fn()

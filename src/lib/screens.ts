@@ -132,14 +132,15 @@ export interface MediaEnded {
 
 /**
  * Sent by a screen window that couldn't hear or read what it should show
- * (`content`), or whether NDI wants its picture (`ndi`). The room must never
- * see an error, so the main window tells the operator.
+ * (`content`), or whether NDI wants its picture (`ndi`), or that can't hear NDI
+ * being turned on or off at all (`ndi-deaf`). The room must never see an error,
+ * so the main window tells the operator.
  */
 export const SCREEN_TROUBLE = "screen-trouble"
 
 export interface ScreenTrouble {
   screen: Screen
-  what: "content" | "ndi"
+  what: "content" | "ndi" | "ndi-deaf"
 }
 
 /** Called from inside a fullscreen window, to have the main window say what went wrong. */
@@ -160,7 +161,8 @@ export function hideSelf(screen: Screen) {
  * Follow backend state from a screen window: listen for changes first, then
  * fetch the current value. The fetch only applies if no change arrived in the
  * meantime, so a slow snapshot never overwrites newer content. A fetch that
- * fails is tried once more before it is reported.
+ * fails is tried once more before it is reported. So is a value that `apply`
+ * can't put up.
  */
 export function followState<T>(
   event: string,
@@ -170,9 +172,16 @@ export function followState<T>(
   let heard = false
   let disposed = false
   const failed = failureReporter()
+  const put = (value: T | null, changed: boolean) => {
+    try {
+      apply(value, changed)
+    } catch (e) {
+      failed(`show ${event}`, e)
+    }
+  }
   const unlisten = listen<T>(event, (e) => {
     heard = true
-    apply(e.payload ?? null, true)
+    put(e.payload ?? null, true)
   })
   const read = async (tries: number) => {
     let value: T | null
@@ -184,7 +193,7 @@ export function followState<T>(
       if (tries > 1) return read(tries - 1)
       return failed(`read ${command}`, e)
     }
-    if (!heard && !disposed) apply(value ?? null, false)
+    if (!heard && !disposed) put(value ?? null, false)
   }
   unlisten.then(
     () => read(2),

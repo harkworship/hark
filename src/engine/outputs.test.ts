@@ -469,7 +469,7 @@ describe("pressing Show again while a show is out", () => {
 })
 
 describe("a screen window that can't keep up", () => {
-  const trouble = (screen: "live" | "stage", what: "content" | "ndi") =>
+  const trouble = (screen: "live" | "stage", what: "content" | "ndi" | "ndi-deaf") =>
     handlers.get("screen-trouble")!({ payload: { screen, what } })
   const said = () => island.get().errors.map((e) => e.title)
   let stop: () => void
@@ -509,5 +509,31 @@ describe("a screen window that can't keep up", () => {
     expect(said()).toEqual([])
     trouble("live", "ndi")
     expect(said()).toEqual(["NDI may not be getting the picture"])
+    expect(island.get().errors[0].detail).toBe("Turn NDI off and on again under Screens.")
+  })
+
+  it("says a window can't hear NDI each time that feed is turned on", () => {
+    const feed = (now: Partial<typeof NDI_FEED_OFF>) =>
+      useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, ...now } })
+    trouble("live", "ndi-deaf")
+    expect(said()).toEqual([])
+
+    feed({ busy: true })
+    expect(said()).toEqual(["NDI may not be getting the picture"])
+    // Off and on again can't mend this one.
+    expect(island.get().errors[0].detail).toBe("Close Hark and open it again.")
+    island.reset()
+    feed({ on: true })
+    expect(said()).toEqual([])
+
+    feed({})
+    feed({ on: true })
+    expect(said()).toEqual(["NDI may not be getting the picture"])
+  })
+
+  it("says a window can't hear NDI at once when that feed is already on", () => {
+    useNdiFeeds.setState({ stage: { ...NDI_FEED_OFF, on: true } })
+    trouble("stage", "ndi-deaf")
+    expect(said()).toEqual(["Stage NDI may not be getting the picture"])
   })
 })
