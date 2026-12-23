@@ -5,6 +5,7 @@
 
 import type { KeyboardEvent as ReactKeyboardEvent } from "react"
 import { actionFor } from "@/lib/hotkeys-live"
+import { isTab } from "@/lib/keys"
 
 /** Widgets that handle their own keys: menus, lists, tabs, sliders and open dialogs. */
 export const OWNS_KEYS =
@@ -213,7 +214,7 @@ function onPointerEnd(): void {
 }
 
 function onKeyUp(e: KeyboardEvent): void {
-  if (e.key === "Tab") tabPending = false
+  if (isTab(e)) tabPending = false
 }
 
 /**
@@ -224,7 +225,7 @@ export function noteKey(e: KeyboardEvent): Element | null {
   pressed = null
   const last = keyPressed
   keyPressed = null
-  if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) tabPending = true
+  if (isTab(e) && !e.altKey && !e.ctrlKey && !e.metaKey) tabPending = true
   return last
 }
 

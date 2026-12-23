@@ -3,7 +3,7 @@ import { ArrowUpRightIcon, CornerDownLeftIcon, SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { MOD } from "@/lib/keys"
+import { isTab, MOD } from "@/lib/keys"
 import { pressed, useKeyLabel } from "@/lib/hotkeys-live"
 import { retryBooks } from "@/search/data"
 import { countLabel } from "@/search/rows"
@@ -144,7 +144,7 @@ function FinderField({ list, actions }: { list: FinderRows; actions: RowActions 
             } else if (e.key === "Enter") {
               e.preventDefault()
               void enter(e.metaKey || e.ctrlKey)
-            } else if (e.key === "Tab" && !e.shiftKey && opens(row)) {
+            } else if (isTab(e) && !e.shiftKey && opens(row)) {
               e.preventDefault()
               open(row!)
             } else if (pressed("findSong", e.nativeEvent)) {
