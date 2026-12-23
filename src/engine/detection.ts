@@ -142,6 +142,9 @@ function onAir() {
   return programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex) ? liveItem : null
 }
 
+/** Where a verse is, without its words. */
+type Place = Pick<Verse, "translation_id" | "book_number" | "chapter" | "verse">
+
 /**
  * The room can already see what a card would offer, so offering it would be
  * noise. One verse counts only on the slide on Program: a passage spans
@@ -149,10 +152,10 @@ function onAir() {
  * of a passage count anywhere in the passage on air, and a chapter counts
  * when a passage from it is on air. Another translation is always offered.
  */
-function onAirAlready(verses: Verse[], chapterOnly: boolean): boolean {
+function onAirAlready(verses: Place[], chapterOnly: boolean): boolean {
   const live = onAir()
   if (live?.kind !== "scripture") return false
-  const same = (a: Verse, b: Verse) =>
+  const same = (a: Place, b: Place) =>
     a.translation_id === b.translation_id &&
     a.book_number === b.book_number &&
     a.chapter === b.chapter &&
@@ -256,6 +259,13 @@ async function loadHeard(group: DetectionResult[]): Promise<Heard | null | undef
   }
 }
 
+/** What was heard in one chapter is what the room sees now, in the Bible picked now. */
+function hitsOnAir(group: DetectionResult[]): boolean {
+  const translation_id = useBibleStore.getState().activeTranslationId
+  const places = group.flatMap((d) => spanOf(d).map((verse) => ({ ...d, translation_id, verse })))
+  return onAirAlready(places, !!group[0]?.is_chapter_only)
+}
+
 /** Hark is sure of what it heard, but its words can't be read, so no card comes up. */
 function sayUnread(name: string, where: "Bible" | "song") {
   notify.warn(`Heard ${name}, but couldn't open it`, {
@@ -295,7 +305,7 @@ export async function handleDetections(detections: DetectionResult[]): Promise<v
   const newest = batch === heard
 
   const unread = groups.find(
-    (g, i) => passages[i] === undefined && !g.some((d) => isMaybe(d.confidence)),
+    (g, i) => passages[i] === undefined && !g.some((d) => isMaybe(d.confidence)) && !hitsOnAir(g),
   )
   if (unread && newest) sayUnread(unread[0]!.verse_ref, "Bible")
 
