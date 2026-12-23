@@ -661,6 +661,17 @@ describe("SlidesStudio", () => {
         expect(disk.writes).toBe(writes + 1)
       })
 
+      it("keeps saying Saving when a slow write lands after a newer change", async () => {
+        nudge()
+        const release = hold()
+        await wait(700)
+        key(canvas(), "ArrowRight")
+        await release()
+        expect(saveLabel()).toBe("Saving")
+        await wait(700)
+        expect(saveLabel()).toBe("All changes saved")
+      })
+
       it("saves a new deck as it opens, and says Saving until it is on disk", async () => {
         act(() => usePresentationStore.setState({ isEditorOpen: false, draft: null }))
         const release = hold()
@@ -1362,6 +1373,30 @@ describe("SlidesStudio", () => {
       expect(order()).toEqual([ids[1], ids[0], ids[2]])
       expect(get("status", "Moved to position 2")).toBeTruthy()
       expect(nameOf(document.activeElement!)).toMatch(/^Slide 2,/)
+    })
+
+    it("moves and deletes only the slide with focus when it isn't one of those picked", () => {
+      const ids = order()
+      const first = openGrid()
+      key(first, "a", { ctrlKey: true })
+      key(first, " ")
+      key(first, "ArrowRight", { ctrlKey: true })
+      expect(order()).toEqual([ids[1], ids[0], ids[2]])
+      key(first, "Delete")
+      expect(order()).toEqual([ids[1], ids[2]])
+    })
+
+    it("duplicates and deletes every slide picked", () => {
+      const ids = order()
+      const first = openGrid()
+      key(first, "ArrowRight", { shiftKey: true })
+      key(first, "d", { ctrlKey: true })
+      expect(order()).toHaveLength(5)
+      key(first, "Delete")
+      const left = order()
+      expect(left).toHaveLength(3)
+      expect(left).not.toContain(ids[0])
+      expect(left).not.toContain(ids[1])
     })
   })
 
