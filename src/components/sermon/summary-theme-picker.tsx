@@ -3,7 +3,7 @@
  * Preview chip and the Summary piece menu. A theme that reads badly on a
  * long point carries an amber dot and says so, and can still be picked.
  */
-import { useMemo, useState } from "react"
+import { useMemo, useState, type KeyboardEvent } from "react"
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,6 +28,22 @@ function hardOnLong(theme: PresentationTheme): boolean {
   return !!r && !r.ok
 }
 
+const STEP: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
+
+/**
+ * Arrow keys move along the list and leave the pick to Enter, Space or a click,
+ * since a pick closes the list.
+ */
+function moveAlong(e: KeyboardEvent<HTMLElement>) {
+  const d = STEP[e.key]
+  if (!d) return
+  e.preventDefault()
+  e.stopPropagation()
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')]
+  const at = rows.indexOf(e.target as HTMLElement)
+  rows[(at + d + rows.length) % rows.length]?.focus()
+}
+
 export function SummaryThemeList({
   value,
   onPick,
@@ -41,14 +57,24 @@ export function SummaryThemeList({
     () => summaryThemes(all).map((t) => ({ theme: t, hard: hardOnLong(t) })),
     [all],
   )
+  /** The one row Tab lands on: the last with focus, the one in use at first. */
+  const [stop, setStop] = useState(value)
+  const tabTo = themes.some((t) => t.theme.id === stop) ? stop : themes[0]?.theme.id
   return (
-    <div role="radiogroup" aria-label="Summary theme" className="flex flex-col gap-0.5">
+    <div
+      role="radiogroup"
+      aria-label="Summary theme"
+      onKeyDown={moveAlong}
+      className="flex flex-col gap-0.5"
+    >
       {themes.map(({ theme, hard }) => (
         <button
           key={theme.id}
           type="button"
           role="radio"
           aria-checked={theme.id === value}
+          tabIndex={theme.id === tabTo ? 0 : -1}
+          onFocus={() => setStop(theme.id)}
           onClick={() => onPick(theme.id)}
           className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-compact text-text outline-none hover:bg-control-hover focus-visible:shadow-focus"
         >
