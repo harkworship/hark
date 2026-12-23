@@ -3,5 +3,5 @@
   "identifier": "screens",
   "description": "the room's screen and the stage display only follow the main window",
   "windows": ["live-output", "stage-display"],
-  "permissions": ["core:default"]
+  "permissions": ["core:event:default"]
 }
