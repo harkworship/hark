@@ -11,7 +11,7 @@ import { defaultMaster, usePresentationStore } from "@/stores/presentation-store
 import type { Presentation } from "@/types"
 import { SLIDE_H, SLIDE_W } from "@/types/presentation"
 import { afterDeckCleanup } from "./deck-folders"
-import { renderedSlides, type RenderedDeck } from "./deck-render"
+import { renderedSlides, renderedSource, type RenderedDeck } from "./deck-render"
 import { notify } from "./notify"
 
 /** A picked file's path, or a dropped file, which has none. */
@@ -47,7 +47,7 @@ function deckFromRender(r: RenderedDeck, title: string): Presentation {
     size: { w: SLIDE_W, h: SLIDE_H },
     master: defaultMaster(),
     slides: renderedSlides(r.slidePaths, r.id, now),
-    source: { kind: "pptx", path: r.sourcePath, slidePaths: r.slidePaths, renderedAt: now },
+    source: renderedSource(r, now),
     createdAt: now,
     updatedAt: now,
   }

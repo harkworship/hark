@@ -13,6 +13,7 @@ export type {
 } from "./song"
 export type { MediaItem, MediaFrame, ImportedMediaFile } from "./media"
 export type {
+  PptxSource,
   Presentation,
   Slide,
   SlideMaster,

@@ -70,7 +70,14 @@ function backend({ powerPoint = () => false }: { powerPoint?: (name: string) => 
     if (cmd === "render_pptx" || cmd === "render_pptx_bytes") {
       if (!powerPoint(name)) throw "POWERPOINT_UNAVAILABLE"
       if (name.includes("bad")) throw "PowerPoint couldn't open it."
-      return { id: `r-${name}`, sourcePath: "/s.pptx", slidePaths: ["/1.png"], width: 1, height: 1 }
+      return {
+        id: `r-${name}`,
+        sourcePath: "/s.pptx",
+        slidePaths: ["/1.png"],
+        slideIds: [],
+        width: 1,
+        height: 1,
+      }
     }
     if (cmd === "import_pptx" || cmd === "import_pptx_bytes") {
       if (name.includes("bad")) throw NOT_POWERPOINT

@@ -118,7 +118,14 @@ function seedDeck(slidePaths = paths): Presentation {
   usePresentationStore.setState({ items: [deck] })
   invokeMock.mockImplementation(async (cmd: string) =>
     cmd === "rerender_pptx"
-      ? { id: "deck", sourcePath: "/deck.pptx", slidePaths: paths, width: 1, height: 1 }
+      ? {
+          id: "deck",
+          sourcePath: "/deck.pptx",
+          slidePaths: paths,
+          slideIds: [],
+          width: 1,
+          height: 1,
+        }
       : undefined,
   )
   return deck
@@ -136,6 +143,7 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
             id: "deck",
             sourcePath: "/deck.pptx",
             slidePaths: next.slice(0, n),
+            slideIds: [],
             width: 1,
             height: 1,
           }
@@ -252,6 +260,142 @@ describe("a deck PowerPoint saved again while the room shows it", () => {
   })
 })
 
+describe("a deck whose slides moved in PowerPoint while the room shows one", () => {
+  /** PowerPoint's own ids for the slides A to D. A slide keeps its id for life. */
+  const [A, B, C, D, NEW] = [256, 257, 258, 259, 300]
+  const pictures = (folder: string, slideIds: number[]) =>
+    slideIds.map((id) => `/${folder}/${id}.png`)
+  const render = (folder: string, slideIds: number[]) =>
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "rerender_pptx"
+        ? {
+            id: "deck",
+            sourcePath: "/deck.pptx",
+            slidePaths: pictures(folder, slideIds),
+            slideIds,
+            width: 1,
+            height: 1,
+          }
+        : undefined,
+    )
+  /** PowerPoint saves the deck with these slides, and Hark draws it again. */
+  const save = async (folder: string, slideIds: number[]) => {
+    render(folder, slideIds)
+    await refreshRenderedDeck("deck")
+  }
+  /** Which slide of which render a picture is, such as `r2/257`. */
+  const shown = (slide: Slide | null) => /(r\d*)\/(\d+)\.png/.exec(srcOf(slide))?.[0]
+  const inRoom = () => shown(useBroadcastStore.getState().programSlide)
+  /** The picture on the tile marked as on screen, or null when none is. */
+  const redTile = () => {
+    const { liveItem, liveSlideIndex } = useScheduleStore.getState()
+    if (!programShows(useBroadcastStore.getState(), liveItem, liveSlideIndex)) return null
+    return shown(slidesForItem(liveItem!)[liveSlideIndex]?.slide ?? null)
+  }
+
+  /** A to D imported and on screen at `live`, with `cued` in Preview. */
+  async function onAir(live: number, cued?: number) {
+    clearStage()
+    useScheduleStore.setState({ items: [] })
+    usePresentationStore.setState({ items: [] })
+    render("r1", [A, B, C, D])
+    const drawn = await invokeMock("rerender_pptx")
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "render_pptx" ? drawn : undefined,
+    )
+    await importDecks(["/talks/Deck.pptx"])
+    useScheduleStore.getState().addPresentation(usePresentationStore.getState().items[0])
+    const row = useScheduleStore.getState().items[0]
+    scheduleActions.takeItem(row.id)
+    if (live > 0) scheduleActions.selectSlide(live)
+    if (cued !== undefined) {
+      scheduleActions.selectItem(row.id)
+      scheduleActions.previewSlide(cued)
+    }
+  }
+
+  it("goes on to the slide after the one in the room when an earlier one is taken out", async () => {
+    await onAir(1)
+    await save("r2", [B, C, D])
+
+    expect(inRoom()).toBe("r1/257.png")
+    expect(redTile()).toBe("r2/257.png")
+    scheduleActions.nextSlide()
+    expect(inRoom()).toBe("r2/258.png")
+  })
+
+  it("doesn't show the slide in the room again when one is added before it", async () => {
+    await onAir(1)
+    await save("r2", [A, NEW, B, C, D])
+
+    expect(redTile()).toBe("r2/257.png")
+    scheduleActions.nextSlide()
+    expect(inRoom()).toBe("r2/258.png")
+  })
+
+  it("follows the slide in the room when it is dragged to another place", async () => {
+    await onAir(1)
+    await save("r2", [A, C, D, B])
+
+    expect(redTile()).toBe("r2/257.png")
+    scheduleActions.prevSlide()
+    expect(inRoom()).toBe("r2/259.png")
+  })
+
+  it("goes on from its place when the slide in the room is the one taken out", async () => {
+    await onAir(1)
+    await save("r2", [A, C, D])
+
+    expect(inRoom()).toBe("r1/257.png")
+    expect(redTile()).toBeNull()
+    scheduleActions.nextSlide()
+    expect(inRoom()).toBe("r2/258.png")
+  })
+
+  it("keeps the slide the operator put in Preview, wherever it moved to", async () => {
+    await onAir(0, 2)
+    await save("r2", [A, C, D])
+
+    expect(shown(useBroadcastStore.getState().previewSlide)).toBe("r2/258.png")
+    scheduleActions.commitLive()
+    expect(inRoom()).toBe("r2/258.png")
+  })
+
+  it("keeps each slide's name over several saves, and never gives one to another slide", async () => {
+    await onAir(3)
+    await save("r2", [A, NEW, C, D])
+    await save("r3", [NEW, B, D, C])
+
+    const deck = usePresentationStore.getState().items[0]
+    expect(new Set(deck.slides.map((x) => x.id)).size).toBe(4)
+    expect(redTile()).toBe("r3/259.png")
+    scheduleActions.nextSlide()
+    expect(inRoom()).toBe("r3/258.png")
+  })
+
+  it("goes by place when the ids can't be read, and by id again after that", async () => {
+    await onAir(1)
+    invokeMock.mockImplementation(async (cmd: string) =>
+      cmd === "rerender_pptx"
+        ? {
+            id: "deck",
+            sourcePath: "/deck.pptx",
+            slidePaths: pictures("r2", [A, B, C, D]),
+            slideIds: [],
+            width: 1,
+            height: 1,
+          }
+        : undefined,
+    )
+    await refreshRenderedDeck("deck")
+    expect(redTile()).toBe("r2/257.png")
+
+    await save("r3", [A, B, C, D])
+    await save("r4", [B, C, D])
+    expect(redTile()).toBe("r4/257.png")
+  })
+})
+
 describe("refreshRenderedDeck when PowerPoint fails to render", () => {
   // `rerender_pptx` rejects when the export fails or writes no slides. The
   // last good render stays on disk.
@@ -357,6 +501,7 @@ const reply = (slidePaths: string[]) => ({
   id: "deck",
   sourcePath: "/data/pptx/deck/source.pptx",
   slidePaths,
+  slideIds: [],
   width: 1,
   height: 1,
 })

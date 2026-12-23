@@ -19,7 +19,7 @@ pub(crate) const MAX_ELEMENTS: usize = 5_000;
 pub(crate) const MAX_PIXELS: u64 = 64_000_000;
 /// One XML part, or one media file, bigger than this is refused.
 const MAX_ENTRY: u64 = 1024 * 1024 * 1024;
-const MAX_XML: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_XML: u64 = 64 * 1024 * 1024;
 
 /// A .pptx read in place, so the file isn't copied to open it.
 pub(crate) struct Package<'b> {

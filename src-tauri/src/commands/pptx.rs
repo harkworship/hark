@@ -44,6 +44,9 @@ pub struct RenderedDeck {
     id: String,
     source_path: String,
     slide_paths: Vec<String>,
+    /// PowerPoint's own id for each slide, so a slide that moves can be followed.
+    /// Empty when the file doesn't tell them all.
+    slide_ids: Vec<u32>,
     width: u32,
     height: u32,
     slide_count: usize,
@@ -195,10 +198,13 @@ where
         .map(|i| out_dir.join(format!("slide{i:03}.png")).to_string_lossy().into_owned())
         .collect();
 
+    let slide_ids = std::fs::File::open(&source).map_or_else(|_| Vec::new(), hark_pptx::slide_ids);
+
     Ok(RenderedDeck {
         id: id.to_string(),
         source_path: source.to_string_lossy().into_owned(),
         slide_paths,
+        slide_ids: if slide_ids.len() == count { slide_ids } else { Vec::new() },
         width,
         height,
         slide_count: count,

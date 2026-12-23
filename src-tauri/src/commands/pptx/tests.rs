@@ -86,6 +86,20 @@ fn renders_into_a_new_folder_and_returns_its_paths() {
 }
 
 #[test]
+fn a_render_tells_which_slide_is_which_only_when_it_knows_them_all() {
+    let dir = deck();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(dir.join("source.pptx")).unwrap());
+    zip.start_file("ppt/presentation.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    let list = r#"<p:presentation xmlns:p="p"><p:sldIdLst><p:sldId id="300"/><p:sldId id="257"/></p:sldIdLst></p:presentation>"#;
+    std::io::Write::write_all(&mut zip, list.as_bytes()).unwrap();
+    zip.finish().unwrap();
+
+    let ids = |slides| render_dir("d", &dir, Some(&[]), writes(slides)).unwrap().slide_ids;
+    assert_eq!(ids(2), [300, 257]);
+    assert!(ids(3).is_empty(), "PowerPoint drew another number of slides than the file lists");
+}
+
+#[test]
 fn a_failed_render_keeps_the_old_one_and_removes_its_folder() {
     let dir = deck();
     let old = render_dir("d", &dir, Some(&[]), writes(2)).unwrap();

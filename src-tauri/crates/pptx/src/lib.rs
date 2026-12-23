@@ -38,6 +38,7 @@ mod parity;
 mod tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::{Read, Seek};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,7 +55,7 @@ use crate::finish::Finisher;
 use crate::pkg::{Package, Rels, MAX_SLIDES};
 use crate::slide::SlideOut;
 use crate::table::TableStyles;
-use crate::xml::XmlNode;
+use crate::xml::{parse_xml, XmlNode};
 
 const CONVERTER: &str = "hark-pptx 1.0";
 /// Keep in step with `PRESENTATION_VERSION` in `src/types/presentation.ts`.
@@ -82,6 +83,9 @@ pub struct ConvertOptions<'a> {
     pub media_prefix: &'a str,
 }
 
+/// Where PowerPoint keeps the part below.
+const PRESENTATION: &str = "ppt/presentation.xml";
+
 /// The part that lists the slides, the slide size and the embedded fonts.
 struct MainPart {
     xml: XmlNode,
@@ -93,7 +97,7 @@ impl MainPart {
         let root = Rels::load(pkg, "");
         let path = root
             .first_of("/officeDocument")
-            .map_or("ppt/presentation.xml", |p| p);
+            .map_or(PRESENTATION, |p| p);
         Some(MainPart {
             xml: pkg.read_xml(path)?,
             rels: Rels::load(pkg, path),
@@ -110,6 +114,22 @@ pub fn embedded_fonts(bytes: &[u8]) -> Vec<EmbeddedFace> {
     MainPart::open(&pkg).map_or_else(Vec::new, |main| {
         fonts::embedded_faces(&pkg, &main.xml, &main.rels)
     })
+}
+
+/// PowerPoint's own id for each slide, in order. A slide keeps its id when it moves, so
+/// two saves of a deck can be compared. Empty when the file doesn't tell them all. Only the
+/// part that lists the slides is read, so a deck full of video costs no more than a small one.
+pub fn slide_ids(deck: impl Read + Seek) -> Vec<u32> {
+    let read = || -> Option<Vec<u32>> {
+        let mut xml = Vec::new();
+        let mut zip = zip::ZipArchive::new(deck).ok()?;
+        let part = zip.by_name(PRESENTATION).ok()?;
+        part.take(pkg::MAX_XML).read_to_end(&mut xml).ok()?;
+        let list = parse_xml(&xml).ok()?;
+        let slides = list.child("p:sldIdLst")?.children_named("p:sldId");
+        slides.map(|s| s.attr("id")?.parse().ok()).collect()
+    };
+    read().unwrap_or_default()
 }
 
 /// Converts the bytes of a .pptx into a deck.

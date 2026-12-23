@@ -518,6 +518,11 @@ export interface PptxSource {
   path: string
   /** On-disk paths of the rendered slide PNGs, in order. */
   slidePaths: string[]
+  /**
+   * PowerPoint's own id for each slide, in order. A slide keeps its id when it
+   * moves. Missing or empty when Hark couldn't read them.
+   */
+  slideIds?: number[]
   renderedAt: number
 }
 

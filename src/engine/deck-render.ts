@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { NO_BLACK_SNAPSHOT, useBroadcastStore } from "@/stores/broadcast-store"
 import { saveLibraryNow, savedSlidePaths, usePresentationStore } from "@/stores/presentation-store"
 import { saveScheduleNow, useScheduleStore, writtenScheduleItems } from "@/stores/schedule-store"
-import type { Presentation, ScheduleItem, Slide } from "@/types"
+import type { Presentation, PptxSource, ScheduleItem, Slide } from "@/types"
 import { afterDeckCleanup } from "./deck-folders"
 import { notify } from "./notify"
 
@@ -12,6 +12,8 @@ export interface RenderedDeck {
   id: string
   sourcePath: string
   slidePaths: string[]
+  /** PowerPoint's own id for each slide, in the same order. Empty when the file didn't tell. */
+  slideIds: number[]
   width: number
   height: number
   slideCount: number
@@ -21,10 +23,16 @@ export interface RenderedDeck {
  * Slides for a rendered deck. Each is a full-bleed image of the real slide.
  * Decks rendered before render folders existed reuse their PNG paths, so the
  * URL carries the render version (`?v=`) to bust the webview's image cache.
+ * `names` are the slides' ids in Hark, for a deck that had some before.
  */
-export function renderedSlides(paths: string[], deckId: string, version: number): Slide[] {
+export function renderedSlides(
+  paths: string[],
+  deckId: string,
+  version: number,
+  names: string[] = [],
+): Slide[] {
   return paths.map((p, i) => ({
-    id: `${deckId}-${i}`,
+    id: names[i] ?? `${deckId}-${i}`,
     background: {
       type: "image",
       color: "#000000",
@@ -35,11 +43,29 @@ export function renderedSlides(paths: string[], deckId: string, version: number)
   }))
 }
 
+/**
+ * What Hark calls each slide of a deck PowerPoint saved again. A slide keeps
+ * its name wherever PowerPoint moved it, so the room, Preview and Next stay
+ * with that slide. PowerPoint's ids tell which slide is which. Without them,
+ * as in a deck imported before Hark kept them, a slide goes by its place.
+ */
+function namesAfterSave(deck: Presentation, source: PptxSource, r: RenderedDeck): string[] {
+  const before = source.slideIds ?? []
+  const byId = before.length > 0 && r.slideIds.length > 0
+  const keys = byId ? r.slideIds : r.slidePaths.map((_, i) => i)
+  const names = new Map(deck.slides.map((s, i) => [byId ? before[i] : i, s.id]))
+  return keys.map((key) => {
+    const name = names.get(key)
+    names.delete(key)
+    return name ?? `${deck.id}-${crypto.randomUUID()}`
+  })
+}
+
 function isDeck(item: ScheduleItem | null, deckId: string): boolean {
   return item?.kind === "presentation" && item.presentationId === deckId
 }
 
-/** Rendered slide ids are `${deckId}-${index}`, and every copy keeps them. */
+/** Rendered slide ids start with the deck's id, and every copy keeps them. */
 function ofDeck(slide: Slide | null, deckId: string): slide is Slide {
   return slide !== null && slide.id.startsWith(`${deckId}-`)
 }
@@ -187,10 +213,16 @@ export function refreshRenderedDeck(id: string): Promise<void> {
   return run
 }
 
-/** The library's PowerPoint deck `id`, as it is now. */
-function pptxDeck(id: string): Presentation | null {
+/** The library's PowerPoint deck `id` and where it came from, as they are now. */
+function pptxDeck(id: string): { deck: Presentation; source: PptxSource } | null {
   const deck = usePresentationStore.getState().items.find((p) => p.id === id)
-  return deck?.source?.kind === "pptx" ? deck : null
+  return deck?.source?.kind === "pptx" ? { deck, source: deck.source } : null
+}
+
+/** Where a deck that was just drawn came from, to save with it. */
+export function renderedSource(r: RenderedDeck, now: number): PptxSource {
+  const { sourcePath: path, slidePaths, slideIds } = r
+  return { kind: "pptx", path, slidePaths, slideIds, renderedAt: now }
 }
 
 async function rerenderDeck(id: string): Promise<void> {
@@ -204,23 +236,24 @@ async function rerenderDeck(id: string): Promise<void> {
     if (r.slidePaths.length === 0) throw new Error("PowerPoint exported no slides")
   } catch (err) {
     console.error("[pptx] re-render failed", err)
-    const deck = pptxDeck(id)
+    const kept = pptxDeck(id)
     // A deck deleted while it rendered needs no warning.
-    if (!deck) return
-    notify.warn(`Couldn't re-render ${deck.title} from PowerPoint`, {
+    if (!kept) return
+    notify.warn(`Couldn't re-render ${kept.deck.title} from PowerPoint`, {
       detail: `Showing the last good render. Save it again or press its refresh button to try. ${String(err)}`,
     })
     return
   }
   // The deck may have been renamed or deleted while it rendered. A deleted
   // deck stays deleted, so drop the reply.
-  const deck = pptxDeck(id)
-  if (!deck) return
+  const kept = pptxDeck(id)
+  if (!kept) return
+  const { deck, source } = kept
   const now = Date.now()
   const updated: Presentation = {
     ...deck,
-    slides: renderedSlides(r.slidePaths, r.id, now),
-    source: { kind: "pptx", path: r.sourcePath, slidePaths: r.slidePaths, renderedAt: now },
+    slides: renderedSlides(r.slidePaths, r.id, now, namesAfterSave(deck, source, r)),
+    source: renderedSource(r, now),
     updatedAt: now,
   }
   // `startDeckFollow` moves the schedule, the strip and Preview to the new

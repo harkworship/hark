@@ -6,7 +6,7 @@ use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 use crate::pkg::MAX_ELEMENTS;
-use crate::{convert, ConvertError, ConvertOptions};
+use crate::{convert, slide_ids, ConvertError, ConvertOptions};
 
 pub(crate) fn zip_of(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut buf = Vec::new();
@@ -1440,4 +1440,25 @@ fn a_video_that_cannot_be_read_is_not_called_a_picture() {
     let said = issues.to_string();
     assert!(said.contains("video"), "{said}");
     assert!(!said.contains("picture"), "{said}");
+}
+
+#[test]
+fn a_deck_tells_powerpoints_own_id_of_each_slide() {
+    let page = || (slide("", ""), vec![]);
+    let deck = deck_with(&[page(), page(), page()], &[], "");
+    assert_eq!(slide_ids(Cursor::new(deck)), [256, 257, 258]);
+
+    let moved = r#"<x:presentation xmlns:x="http://schemas.openxmlformats.org/presentationml/2006/main">
+        <x:sldIdLst><x:sldId id="258"/><x:sldId id="256"/></x:sldIdLst></x:presentation>"#;
+    let deck = deck_with(&[], &[("ppt/presentation.xml", moved.into())], "");
+    assert_eq!(slide_ids(Cursor::new(deck)), [258, 256]);
+}
+
+#[test]
+fn a_deck_that_hides_one_slides_id_tells_none() {
+    let list = r#"<p:presentation xmlns:p="p"><p:sldIdLst><p:sldId id="256"/><p:sldId/></p:sldIdLst></p:presentation>"#;
+    let deck = deck_with(&[], &[("ppt/presentation.xml", list.into())], "");
+    assert!(slide_ids(Cursor::new(deck)).is_empty());
+    assert!(slide_ids(Cursor::new(tiny_zip())).is_empty());
+    assert!(slide_ids(Cursor::new(b"not a deck")).is_empty());
 }

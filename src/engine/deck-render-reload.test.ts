@@ -114,6 +114,7 @@ function renderTo(folder: string | null) {
       id: "deck",
       sourcePath: "/data/pptx/deck/source.pptx",
       slidePaths: frames(folder),
+      slideIds: [],
       width: 1,
       height: 1,
     }
