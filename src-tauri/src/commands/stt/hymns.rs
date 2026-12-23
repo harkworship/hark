@@ -11,15 +11,9 @@ use crate::state::{lock_or_recover, AppState};
 /// Find and resolve spoken hymn or song references ("hymn 250", "let's sing
 /// Amazing Grace") and emit `song_detections`.
 ///
-/// Spotting is pure and has its own mutex, as in [`super::direct::run_direct_detection`]. The
-/// `AppState` lock is held only to query the DB. The verse path can emit a
-/// result without verse text when `AppState` is busy, but the song path can't
-/// do anything without the DB. So this takes a blocking lock instead of
-/// try-and-skip. With try-and-skip, a spoken hymn number was lost whenever
-/// the semantic worker held `AppState` at that moment, and we saw that happen
-/// live. The worst case is a wait of a few ms, and it can't deadlock: the
-/// `AppState` lock is let go before the `SongCooldown` one is taken, and that
-/// one before the emit. The cooldown belongs to one session: a lookup from a
+/// Spotting is pure and has its own mutex, as in [`super::direct::run_direct_detection`].
+/// Each lock is let go before the next is taken, and `AppState` is held only to
+/// take the DB out of it. The cooldown belongs to one session: a lookup from a
 /// session that has stopped and been replaced returns without touching it.
 pub(super) fn run_song_detection(app: &AppHandle, live: &Live, transcript: &str) {
     use crate::commands::song_detection::SessionSpotter;
@@ -97,9 +91,7 @@ pub(super) fn emit_songs(
     }
 
     // 2. Resolve against the hymnal DB. AppState is held only to clone the
-    //    handle and the hymnal slug, so a hymnal import never holds it up. The
-    //    cooldown lock is blocking, which is fine inside spawn_blocking. See the
-    //    doc comment above for why try-and-skip isn't used here.
+    //    handle and the hymnal slug, so a hymnal import never holds it up.
     let crate::commands::song_detection::Resolved {
         results,
         missing,
