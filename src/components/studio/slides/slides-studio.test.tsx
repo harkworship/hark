@@ -1342,6 +1342,16 @@ describe("SlidesStudio", () => {
       ])
     })
 
+    it("says a deck keeps one slide when Del would take them all", () => {
+      act(() => island.reset())
+      const ids = order()
+      const first = openGrid()
+      key(first, "a", { ctrlKey: true })
+      key(first, "Delete")
+      expect(order()).toEqual(ids)
+      expect(island.get().notice?.title).toBe("A deck keeps at least one slide")
+    })
+
     it("reorders with Ctrl and the arrows and says where the slide went", async () => {
       const ids = order()
       const first = openGrid()

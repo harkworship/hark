@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from "react"
+import { notify } from "@/engine/notify"
 import { usePresentationStore } from "@/stores/presentation-store"
 import type { Slide } from "@/types/presentation"
 import { gridCommand } from "../keys"
@@ -109,7 +110,10 @@ export function useGridPicks(slides: Slide[], cols: number) {
         return
       case "delete": {
         const ids = picked.includes(id) ? picked : [id]
-        if (ids.length >= slides.length) return
+        if (ids.length >= slides.length) {
+          notify.info("A deck keeps at least one slide", { id: "keep-a-slide" })
+          return
+        }
         ps().deleteSlides(ids)
         setSel([])
         const left = usePresentationStore.getState().draft?.slides ?? []
