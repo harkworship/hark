@@ -248,10 +248,28 @@ describe("a frame that doesn't reach the room screen", () => {
     invokeMock.mockReturnValue(new Promise(() => {}))
     store.clearProgram()
     again()
+    for (const [, sent] of invokeMock.mock.calls)
+      expect(sent).toEqual({ payload: expect.objectContaining({ verse: null }) })
+  })
+
+  it("still sends what is on now on Try again after showing the hidden window failed too", async () => {
+    const { store, island, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    await settled()
+    expect(await store.syncProgramToOutput(7)).toBe(false)
+
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+    island.get().errors[0].action!.run()
+    await settled()
     expect(invokeMock).toHaveBeenCalledExactlyOnceWith(
       "set_live_output",
-      expect.objectContaining({ payload: expect.objectContaining({ verse: null }) }),
+      expect.objectContaining({
+        payload: expect.objectContaining({ verse: john, cut: undefined }),
+      }),
     )
+    expect(said()).toEqual([])
   })
 
   it("leaves a push made to show a hidden window to the message that has for it", async () => {
