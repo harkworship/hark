@@ -51,8 +51,14 @@ function lastStatus() {
   return (calls.at(-1)?.[1] as { status: { on_air: boolean; live_verse: string | null } }).status
 }
 
+/** Goes up with every test, past any Preview an earlier one counted to. */
+let previewRev = 0
+
 beforeEach(() => {
   mockInvoke.mockReset().mockResolvedValue(undefined)
+  // For a moment after a Show, Hark holds a second one of the Preview it moved
+  // on to. An earlier test's Show must not hold this one's.
+  useBroadcastStore.setState({ previewRev: (previewRev += 1000) })
 })
 
 /**
