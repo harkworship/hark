@@ -45,70 +45,63 @@ A `.harkpres` 3 file is a zip archive:
 
 ```
 mimetype            stored, first entry, contents "application/vnd.hark.presentation"
-deck.json           deflate
+manifest.json       deflate, the format version and what the file holds
+deck.json           deflate, the deck
 media/<hash>.<ext>  stored (already compressed)
-fonts/<hash>.ttf    deflate
+fonts/<hash>.<ext>  deflate, .ttf, .otf or .ttc
 ```
 
 - `mimetype` comes first and is stored uncompressed, so its text sits at byte 38 and a reader can identify the file without unzipping anything (the same trick EPUB and ODF use).
 - Media are stored, not deflated, because JPEG, WebP, MP4 and the other media types are already compressed and deflating them again only costs time.
 - `<hash>` is the first 16 hex characters of the SHA-256 of the file's bytes. Two identical files share a name and are stored once.
-- No other entries are allowed. A reader ignores unknown entries and never extracts them.
+- Hark writes no other entries. A reader ignores the ones it doesn't know and never extracts them.
 
-How to tell versions apart: a file that starts with `PK` is version 3, and a file that starts with `{` is the version 2 JSON. Hark keeps reading version 2 and only writes version 3.
+How to tell versions apart: a file whose first character is `{` is the version 2 JSON, and anything else is opened as a version 3 zip. Hark keeps reading version 2 and only writes version 3.
 
-### deck.json
+### manifest.json
 
-The format is compact JSON in UTF-8. It is written with:
-
-- no whitespace;
-- coordinates and sizes rounded to 0.1 px, angles to 0.1°, and opacity to 0.001;
-- no field that equals its default (defaults are listed in the schema);
-- no `id`s on slides or elements beyond what the deck needs. Ids are 8-character base36 strings, unique within the deck. They are not UUIDs.
-
-All positions are in the 1920×1080 design space that Hark already uses.
+A reader looks here first, before it reads the deck.
 
 ```ts
-interface DeckFile {
+interface Manifest {
   format: "harkpres"
   version: 3
   /** Lowest reader version that can show this deck correctly. */
   minReader: 3
-  title: string
-  size: { w: 1920; h: 1080 }
-  master: SlideMaster
-  slides: Slide[]
+  /** The Hark that wrote the file, e.g. "0.9.2". */
+  app: string
   /** Fonts packed in fonts/. */
-  fonts?: FontRef[]
-  /** Where the deck came from, so it can be converted again. */
-  origin?: {
-    kind: "pptx"
-    sourceName: string
-    sourceHash: string   // SHA-256 of the .pptx, 16 hex
-    converter: string    // e.g. "hark-pptx 1.0"
-    convertedAt: number
-  }
+  fonts: FontRef[]
+  media: { file: string; kind: "image" | "video" | "audio"; bytes: number }[]
 }
 ```
 
+`media` is there for people and tools. Hark itself goes by the entries in the zip.
+
 Version rules:
 
-- A reader opens a file if `minReader` is no higher than its own version. It keeps fields it doesn't know about and writes them back unchanged.
+- A reader opens a file if `minReader` is no higher than its own version. It keeps deck fields it doesn't know about and writes them back unchanged. A kind of slide element it doesn't know makes the whole deck unreadable to it, so a new kind raises the versions.
 - A reader refuses a file whose `minReader` is higher than its own version, with the message "This deck was made with a newer Hark. Update Hark to open it."
 - `minReader` only goes up when old readers would show the deck wrongly, not merely with less detail.
 
+### deck.json
+
+This is the `Presentation` in `src/types/presentation.ts` as compact JSON in UTF-8, the same object the app keeps on disk, with two differences: pictures, videos and sounds are named `media/<hash>.<ext>`, and `source` is left out, because it points at files on one computer. Its own `version` is the version of the deck inside (2), not of the file, and a reader refuses a deck with a higher one in the same words as above.
+
+All positions are in the 1920×1080 design space that Hark already uses. The converter rounds positions and sizes to 0.1 px, writes 8-character base36 ids and leaves out most fields that are off. Decks made in the Studio keep the numbers they were given and have UUIDs. A reader takes both. It gives the deck itself a new id when it opens the file.
+
 ### Changes from version 2
 
-The existing types in `src/types/presentation.ts` stay. Version 3 adds the following.
+The existing types in `src/types/presentation.ts` stay. Version 3 adds the following. Three fields are planned and not in the code yet: `readable`, `focus` and `origin.continues` on a slide. They belong to the readable pass (Part 4).
 
 Media references:
 
 ```ts
-/** "media/<hash>.<ext>". Inside the app this resolves to the shared media folder. */
+/** "media/<hash>.<ext>" in the file, "deck-media/<hash>.<ext>" in the app. */
 type MediaRef = string
 ```
 
-`ImageElement.src`, `SlideBackground.image.src` and `video.src` all become a `MediaRef`. Data URLs are converted on import and never written again. `video.path` and its local file paths are gone, because video files now travel in `media/`.
+Every picture, video and sound in the file is a `MediaRef`, whichever field names it: `src` on a picture, `path` (and `src`) on a video or sound, `image` on a picture bullet. A local path is turned into one on export, because video files now travel in `media/`. Data URLs become files on export and import and are never written again. A file that is gone, or that isn't in Hark's own media folders, stays out, and the operator is told how many.
 
 Shared element fields:
 
@@ -189,7 +182,7 @@ interface TableElement extends SlideElementBase {
   type: "table"
   cols: number[]   // column widths, px
   rows: number[]   // minimum row heights, px
-  cells: TableCell[][]
+  cells: (TableCell | null)[][] // null where a span covers the cell
   /** Row and column banding from the table style, already resolved into each cell's own fill. Kept only so the Studio can restyle the table. */
   style?: { firstRow?: boolean; bandRows?: boolean; firstCol?: boolean }
 }
@@ -197,7 +190,7 @@ interface TableCell {
   text: Omit<TextElement, keyof SlideElementBase | "type">
   fill?: string
   borders?: { t?: Line; r?: Line; b?: Line; l?: Line }
-  span?: { cols?: number; rows?: number } // the covered cells are null
+  span?: { cols?: number; rows?: number }
 }
 type Line = { color: string; width: number; dash?: ShapeElement["dash"] }
 ```
@@ -232,7 +225,10 @@ Audio, and file previews:
 ```ts
 interface AudioElement extends SlideElementBase {
   type: "audio"
-  src: MediaRef
+  /** The sound file. */
+  path?: MediaRef
+  /** A direct URL, for a sound that has no path. */
+  src?: string
   autoplay?: boolean
   loop?: boolean
   /** The speaker icon shows on screen only if true. Default false. */
@@ -294,34 +290,44 @@ Fonts:
 interface FontRef {
   family: string
   weight: number
-  style: "normal" | "italic"
+  style: "normal" | "italic" | "oblique"
   file: string // "fonts/<hash>.ttf"
 }
 ```
 
-A font is only packed if its OS/2 `fsType` allows embedding (installable or editable), and only the glyphs the deck uses are kept. A font marked preview-and-print only goes in the file too, but Hark won't allow edits to text that uses it. A font marked restricted is never packed.
+Export packs whole font files, never cut down to the letters used, so the deck can still be edited on the other computer. For each family the deck names:
+
+- Fonts Hark ships and the generic CSS names stay out, because every Hark has them.
+- A face goes in only if its OS/2 `fsType` allows it: neither restricted (0x0002) nor preview-and-print (0x0004).
+- A family whose files add up to more than 30 MB stays out.
+- The operator is told which families stayed out and why: the licence, the size, or Hark couldn't find the font.
 
 ### Size limits for readers
 
-A reader refuses a file that goes over any of these, before reading the rest:
+A reader refuses a file that goes over any of these (`src-tauri/crates/decks/src/import.rs`):
 
 | Limit | Value |
 |---|---|
-| Compressed file | 2 GB |
-| Unpacked total | 4 GB, and no more than 100 times the compressed size |
+| Entries in the zip | 10,000 |
+| `mimetype` | 256 bytes |
+| `manifest.json` | 4 MB |
 | `deck.json` | 64 MB |
-| Slides | 2,000 |
-| Elements per slide | 5,000 |
-| Image pixels | 64 megapixels each |
-| Entry names | Must match the container layout exactly. No `..`, no absolute paths, no links. |
+| `deck.json`, media and fonts together, unpacked | 8 GB |
+| A version 2 JSON file | 512 MB |
+
+It also refuses an entry that unpacks to more than its header says, and a font entry that doesn't start like a font.
+
+Entry names never become paths. A reader only takes `media/` and `fonts/` entries named `<16 hex>.<ext>` with a type Hark knows, ignores every other name, and files each one under the hash of the bytes it read. If two entries have the same name, the first one counts.
+
+There is no limit yet on slides, elements per slide or picture pixels. The converter has its own limits for a `.pptx` (see [Pipeline](#pipeline)).
 
 ## Part 2: How decks are kept in the app
 
 ```
 <app_local_data>/decks/index.json          one line of metadata per deck
 <app_local_data>/decks/<id>/deck.json      the deck, same schema as the file
-<app_local_data>/media/<hash>.<ext>        shared by every deck
-<app_local_data>/fonts/<hash>.ttf          shared by every deck
+<app_local_data>/deck-media/<hash>.<ext>   shared by every deck
+<app_local_data>/fonts/<hash>.<ext>        shared by every deck
 <app_cache>/thumbs/<id>/<slideId>-<rev>.webp
 ```
 
@@ -343,11 +349,11 @@ The conversion happens in two stages. Rust does everything that doesn't need tex
 
 ```
 Rust (one command, off the main thread)
-  1  open the zip and apply the reader limits
+  1  open the zip and apply the converter's limits
   2  read presentation.xml, the theme, masters and layouts
   3  convert the slides in parallel (rayon)
-  4  re-encode media in parallel and write them to media/
-  5  unpack embedded fonts, subset them and write them to fonts/
+  4  re-encode media in parallel and write them to deck-media/
+  5  unpack embedded fonts and write them to fonts/
   6  write decks/<id>/deck.json and a draft report
 Webview
   7  load the deck's fonts and measure text
@@ -355,6 +361,8 @@ Webview
   9  run the readable pass
   10 save, finish the report, show the deck
 ```
+
+The limits in step 1 are in `src-tauri/crates/pptx/src/pkg.rs`. A file may be up to 2 GB and unpack to 4 GB, in no more than 50,000 parts. One that unpacks to over 64 MB may not be more than 100 times its packed size. One part may be 1 GB, or 64 MB if it is XML. A deck may have 2,000 slides, a slide 5,000 elements and a picture 64 megapixels.
 
 Hark reads the `.pptx` where it is and never copies or keeps it. Only its name and hash stay with the deck, in `origin`. Once step 6 finishes, the converted deck is all there is.
 
@@ -447,7 +455,7 @@ Everything here uses the `image` crate. There's no C dependency.
 
 ### Fonts
 
-- Embedded fonts (`p:embeddedFontLst`, `.fntdata` parts) are de-obfuscated using the method in ECMA-376 Part 2. They then go through the `fsType` rules above, are subset with the `subsetter` crate to the characters the deck uses, and are written to `fonts/`.
+- Embedded fonts (`p:embeddedFontLst`, `.fntdata` parts) are de-obfuscated using the method in ECMA-376 Part 2. They are then written whole to `fonts/`. A font marked restricted is left out. So is one the file kept only some letters of, because deck fonts are shared and it would drop letters in every other deck.
 - A font that isn't embedded and isn't installed falls back to a metric-compatible substitute when there is one: Calibri to Carlito, Cambria to Caladea, Arial to Liberation Sans, Times New Roman to Liberation Serif. Hark bundles those four families. Any other missing font falls back to the theme's minor font, and is Flagged.
 - The report names every font that was substituted.
 
