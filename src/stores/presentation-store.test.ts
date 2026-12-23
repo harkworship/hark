@@ -349,14 +349,14 @@ describe("a themes file that failed to load", () => {
     const save = vi.fn()
     const { load } = await import("@tauri-apps/plugin-store")
     vi.mocked(load).mockResolvedValue({
-      get: vi.fn(async (k: string) => (k === "customThemes" ? [{ nope: true }] : undefined)),
+      get: vi.fn(async (k: string) => (k === "customThemes" ? { nope: true } : undefined)),
       set,
       save,
     } as never)
     const { hydratePresentationThemes, flushPresentationThemes, usePresentationStore } =
       await import("./presentation-store")
 
-    await expect(hydratePresentationThemes()).rejects.toThrow("not a valid theme")
+    await expect(hydratePresentationThemes()).rejects.toThrow("not a list")
     // A theme saved in the Studio is in memory only. The file still holds the operator's own.
     const s = usePresentationStore.getState()
     s.openThemeDesigner()
@@ -504,14 +504,17 @@ describe("summary themes in the store", () => {
     expect(usePresentationStore.getState().themes.find((x) => x.id === "sum")?.kind).toBe("summary")
   })
 
-  it("skips a theme of an unknown kind, says so, and keeps it in the file", async () => {
-    const future = await mine("future", { kind: "poster" })
+  it.each([
+    ["with a shape Hark knows", {}],
+    ["with parts Hark can't read", { master: { layers: [] } }],
+  ])("skips a theme of an unknown kind %s, says so, and keeps it in the file", async (_, extra) => {
+    const future = await mine("future", { kind: "poster", ...extra })
     const set = await stored([await mine("sum", { kind: "summary" }), future])
     const { notify } = await import("@/engine/notify")
     const info = vi.spyOn(notify, "info")
     const { hydratePresentationThemes, flushPresentationThemes, usePresentationStore } =
       await import("./presentation-store")
-    await hydratePresentationThemes()
+    expect(await hydratePresentationThemes()).toBe(0)
     const ids = usePresentationStore.getState().themes.map((t) => t.id)
     expect(ids).toContain("sum")
     expect(ids).not.toContain("future")
@@ -520,10 +523,8 @@ describe("summary themes in the store", () => {
     usePresentationStore.getState().openThemeDesigner("builtin-sum-notes", "summary")
     usePresentationStore.getState().saveThemeDesigner()
     expect(await flushPresentationThemes()).toBe(true)
-    const written = set.mock.calls.filter((c) => c[0] === "customThemes").at(-1)![1] as {
-      id: string
-    }[]
-    expect(written.map((t) => t.id)).toContain("future")
+    const written = set.mock.calls.filter((c) => c[0] === "customThemes").at(-1)![1]
+    expect(written).toContainEqual(future)
   })
 
   it("editing a built-in summary theme saves a Notes copy, then Notes copy 2", async () => {

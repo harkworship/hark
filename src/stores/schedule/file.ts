@@ -5,14 +5,14 @@
  */
 import type { Store } from "@tauri-apps/plugin-store"
 import type { ScheduleItem } from "@/types"
-import { openStore, saveOrReport } from "@/lib/saved-store"
+import { openStore, saveOrReport, soundItems } from "@/lib/saved-store"
 import { withMasterDefaults, withSavedVolume } from "@/lib/saved-shape"
 import { writeBeforeLibrary } from "@/stores/presentation-store"
 import { migrateScheduleItems, isScheduleItem } from "./saved-items"
 import { useScheduleStore } from "./store"
 
 let tauriStore: Store | null = null
-let hydrationPromise: Promise<void> | null = null
+let hydrationPromise: Promise<number> | null = null
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 /** The schedule's last write. It resolves true once that write reached the disk. */
 let pendingSave: Promise<boolean> = Promise.resolve(true)
@@ -42,20 +42,25 @@ async function getScheduleStore(): Promise<Store> {
   return tauriStore
 }
 
-export function hydrateSchedule(): Promise<void> {
+/** Load the schedule. Resolves with how many damaged items were left out. */
+export function hydrateSchedule(): Promise<number> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
+    let leftOut = 0
     const store = await getScheduleStore()
     const saved = await store.get("items")
     if (saved !== undefined && saved !== null) {
       // Invalid data rejects before anything is published or saved, so the
       // schedule is reported at startup and its file stays as it was.
       if (!Array.isArray(saved)) throw new Error("The saved schedule is not a list")
-      const items = migrateScheduleItems(saved)
-      if (!items.every(isScheduleItem)) {
-        const bad = items.findIndex((item) => !isScheduleItem(item))
-        throw new Error(`Schedule item ${bad + 1} is not a valid item`)
-      }
+      const read = await soundItems<ScheduleItem>(
+        "schedule.json",
+        "schedule items",
+        migrateScheduleItems(saved),
+        isScheduleItem,
+      )
+      const items = read.sound
+      leftOut = read.leftOut
       savedItems = items
       if (items.length > 0)
         useScheduleStore.setState({
@@ -86,6 +91,9 @@ export function hydrateSchedule(): Promise<void> {
           (r) => r.kind === "presentation" && !decks.some((p) => p.id === r.presentationId),
         ),
     )
+    // Written without the damaged items, so the next start doesn't count them again.
+    if (leftOut > 0) void saveScheduleNow()
+    return leftOut
   })()
   return hydrationPromise
 }

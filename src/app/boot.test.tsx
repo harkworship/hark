@@ -12,7 +12,7 @@ const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, e
       }),
       load: vi.fn((): Promise<{ failed: string[]; unopenedDecks: number }> => {
         order.push("load")
-        return Promise.resolve({ failed: [], unopenedDecks: 0 })
+        return Promise.resolve({ failed: [], unopenedDecks: 0, leftOut: [] })
       }),
       saveOnClose: vi.fn(() => Promise.resolve()),
       translations: vi.fn(() => Promise.resolve()),
@@ -59,16 +59,20 @@ beforeEach(() => {
   vi.clearAllMocks()
   load.mockImplementation(() => {
     order.push("load")
-    return Promise.resolve({ failed: [], unopenedDecks: 0 })
+    return Promise.resolve({ failed: [], unopenedDecks: 0, leftOut: [] })
   })
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
-/** The next load reports these parts as not loaded, and this many decks that didn't open. */
-function loads(failed: string[], unopenedDecks = 0) {
+/** The next load reports these parts as not loaded, decks that didn't open, and items left out. */
+function loads(
+  failed: string[],
+  unopenedDecks = 0,
+  leftOut: { part: string; count: number }[] = [],
+) {
   load.mockImplementationOnce(() => {
     order.push("load")
-    return Promise.resolve({ failed, unopenedDecks })
+    return Promise.resolve({ failed, unopenedDecks, leftOut })
   })
 }
 
@@ -262,6 +266,27 @@ describe("boot", () => {
       expect(saveOnClose).toHaveBeenCalledTimes(1)
     },
   )
+
+  it.each([
+    [
+      [{ part: "schedule", count: 1 }],
+      "1 saved item couldn't be opened",
+      "Left out: 1 from the schedule. Add it again if you need to. A copy of the old file is kept.",
+    ],
+    [
+      [
+        { part: "schedule", count: 1 },
+        { part: "media library", count: 2 },
+      ],
+      "3 saved items couldn't be opened",
+      "Left out: 1 from the schedule, 2 from the media library. Add them again if you need to. A copy of the old file is kept.",
+    ],
+  ])("counts the items left out of the lists that loaded, once", async (leftOut, title, detail) => {
+    loads([], 0, leftOut)
+    await boot(root)
+
+    expect(error.mock.calls).toEqual([[title, { detail }]])
+  })
 
   it("says which engine part did not start", async () => {
     await boot(root)

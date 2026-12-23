@@ -13,6 +13,26 @@ export async function openStore(name: string): Promise<Store> {
   return load(name, { autoSave: false, defaults: {} })
 }
 
+/**
+ * The items of a saved list that pass `check`, and how many didn't. One bad
+ * item doesn't cost the operator the rest of the list. The list is written
+ * without it from then on, so a copy of the file is kept first. Rejects when
+ * that copy can't be made or `items` is not a list, and startup then leaves
+ * the file alone.
+ */
+export async function soundItems<T>(
+  name: string,
+  what: string,
+  items: unknown,
+  check: (x: unknown) => boolean,
+): Promise<{ sound: T[]; leftOut: number }> {
+  if (!Array.isArray(items)) throw new Error(`The saved ${what} are not a list`)
+  const sound = items.filter((x: unknown): x is T => check(x))
+  const leftOut = items.length - sound.length
+  if (leftOut > 0) await invoke("keep_saved_copy", { name })
+  return { sound, leftOut }
+}
+
 /** The files whose last save failed. Their messages go once a save works. */
 const unsaved = new Set<string>()
 

@@ -1,7 +1,7 @@
 /** The scripture and song themes on disk: broadcast-themes.json. */
 import type { Store } from "@tauri-apps/plugin-store"
-import { openStore, saveOrReport } from "@/lib/saved-store"
-import { firstBad, isBroadcastTheme } from "@/lib/saved-shape"
+import { openStore, saveOrReport, soundItems } from "@/lib/saved-store"
+import { isBroadcastTheme } from "@/lib/saved-shape"
 import type { BroadcastTheme } from "@/types"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import { normalizeLegacyTransition } from "@/lib/transition"
@@ -11,7 +11,7 @@ import { useBroadcastStore } from "./store"
 import type { BroadcastState } from "./state"
 
 let tauriStore: Store | null = null
-let hydrationPromise: Promise<void> | null = null
+let hydrationPromise: Promise<number> | null = null
 
 async function getThemeStore(): Promise<Store> {
   if (!tauriStore) {
@@ -20,18 +20,17 @@ async function getThemeStore(): Promise<Store> {
   return tauriStore
 }
 
-export function hydrateBroadcastThemes(): Promise<void> {
+/** Load the themes. Resolves with how many damaged ones were left out. */
+export function hydrateBroadcastThemes(): Promise<number> {
   if (hydrationPromise) return hydrationPromise
   hydrationPromise = (async () => {
     const store = await getThemeStore()
-    const rawThemes = await store.get("customThemes")
-    if (rawThemes !== undefined && rawThemes !== null) {
-      // A bad theme rejects before anything is published or saved, so startup
-      // reports the themes and their file stays as it was.
-      const bad = firstBad(rawThemes, "themes", isBroadcastTheme)
-      if (bad !== -1) throw new Error(`Theme ${bad + 1} is not a valid theme`)
-    }
-    const customThemes = rawThemes as BroadcastTheme[] | undefined
+    const { sound: customThemes, leftOut } = await soundItems<BroadcastTheme>(
+      "broadcast-themes.json",
+      "themes",
+      (await store.get("customThemes")) ?? [],
+      isBroadcastTheme,
+    )
     const scriptureId = await store.get("scriptureThemeId")
     const songId = await store.get("songThemeId")
     // Older saves had one active theme. It seeds both per-type defaults.
@@ -41,7 +40,7 @@ export function hydrateBroadcastThemes(): Promise<void> {
     const format = (await store.get("themeFormat")) as number | undefined
 
     const patch: Partial<BroadcastState> = {}
-    if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
+    if (customThemes.length > 0) {
       // Older saves stored the transition as `{type:"scale", duration}`.
       // Coerce it into the current TransitionSpec shape.
       const migrated = customThemes.map((t) => {
@@ -79,6 +78,9 @@ export function hydrateBroadcastThemes(): Promise<void> {
         pendingSave = pendingSave.then(() => persistBroadcastThemes(useBroadcastStore.getState()))
       }, SAVE_DEBOUNCE_MS)
     })
+    // Written without the damaged themes, so the next start doesn't count them again.
+    if (leftOut > 0) pendingSave = persistBroadcastThemes(useBroadcastStore.getState())
+    return leftOut
   })()
   return hydrationPromise
 }
