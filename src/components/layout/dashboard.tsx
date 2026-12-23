@@ -1,8 +1,12 @@
 import { DeskView } from "@/components/desks/desk-view"
+import { Overlay } from "@/components/overlay"
 import { FirstLaunch } from "@/components/shell/first-launch-gate"
 import { TopBar } from "@/components/shell/top-bar"
 import { Tour } from "@/components/shell/tour"
 import { useSetupCovers } from "@/engine/setup-covers"
+import { tour, useTour } from "@/engine/tour"
+
+const useTouring = () => useTour((s) => s.steps !== null)
 
 /**
  * The main window: the top bar, which never moves, over the desk you are on.
@@ -19,7 +23,9 @@ export function Dashboard() {
         <DeskView />
       </div>
       <FirstLaunch />
-      <Tour />
+      <Overlay name="Tour" useOpen={useTouring} close={() => tour.end()}>
+        <Tour />
+      </Overlay>
     </div>
   )
 }
