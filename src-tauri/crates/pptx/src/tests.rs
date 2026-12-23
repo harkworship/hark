@@ -847,6 +847,125 @@ fn an_object_that_leaves_nothing_on_the_slide_is_reported_as_left_out() {
     }
 }
 
+/// How many elements the first slide has, and the codes of its issues.
+fn shown_and_codes(bytes: &[u8]) -> (usize, Vec<String>) {
+    let deck = run(bytes).unwrap();
+    let shown = deck["slides"][0]["elements"].as_array().unwrap().len();
+    (shown, codes(&deck, 0))
+}
+
+fn codes(deck: &Value, slide: usize) -> Vec<String> {
+    let issues = deck["report"]["slides"][slide]["issues"].as_array().unwrap();
+    let codes = issues.iter().map(|i| i["code"].as_str().unwrap().to_string());
+    // The decks here use fonts they don't carry, which isn't what's asked about.
+    codes.filter(|c| c != "font-missing").collect()
+}
+
+#[test]
+fn a_group_a_frame_and_a_table_that_cannot_be_placed_are_reported_as_left_out() {
+    let table = object_frame("drawingml/2006/table", "<a:tbl><a:tblPr/></a:tbl>");
+    let place = r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></p:xfrm>"#;
+    let nowhere = object_frame("drawingml/2006/table", "").replace(place, "<p:xfrm/>");
+    assert!(nowhere.contains("<p:xfrm/>"));
+    let group = format!("<p:grpSp><p:grpSpPr><a:xfrm/></p:grpSpPr>{TITLE}</p:grpSp>");
+    for (what, body) in [("table", table), ("frame", nowhere), ("group", group)] {
+        let got = shown_and_codes(&deck_with(&[(slide(&body, ""), vec![])], &[], ""));
+        assert_eq!(got, (0, vec!["object-dropped".to_string()]), "{what}");
+    }
+}
+
+/// A fill with a picture found through `attr`, such as `r:embed="rId2"`.
+fn picture_fill(attr: &str) -> String {
+    format!("<a:blipFill><a:blip {attr}/><a:stretch/></a:blipFill>")
+}
+
+/// The ways a file can fail to bring a picture: with no such part, with no such
+/// relationship, and with a picture that was only ever linked to.
+const LOST: [&str; 3] = [r#"r:embed="rId2""#, r#"r:embed="rId9""#, r#"r:link="rId3""#];
+const LOST_RELS: [Rel; 2] = [
+    ("rId2", "image", "../media/gone.png"),
+    ("rId3", "image\" TargetMode=\"External", "file:///C:/photo.png"),
+];
+
+#[test]
+fn a_background_or_shape_that_lost_its_picture_is_reported() {
+    for attr in LOST {
+        let fill = picture_fill(attr);
+        let background = slide("", "").replace(
+            "<p:cSld>",
+            &format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>"),
+        );
+        let got = shown_and_codes(&deck_with(&[(background, LOST_RELS.to_vec())], &[], ""));
+        assert_eq!(got, (0, vec!["image-missing".to_string()]), "a background with {attr}");
+
+        let shape = TITLE.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
+        let deck = deck_with(&[(slide(&shape, ""), LOST_RELS.to_vec())], &[], "");
+        let got = shown_and_codes(&deck);
+        assert_eq!(got, (1, vec!["image-missing".to_string()]), "a shape with {attr}");
+        let el = run(&deck).unwrap()["slides"][0]["elements"][0].clone();
+        assert!(el.to_string().contains("Hello"), "its words stay: {el}");
+    }
+}
+
+#[test]
+fn what_every_slide_shares_is_reported_once() {
+    let chart = object_frame("drawingml/2006/chart", r#"<c:chart xmlns:c="c" r:id="rId9"/>"#);
+    let master = MASTER
+        .replace(r#"xmlns:a="a">"#, r#"xmlns:a="a" xmlns:r="r">"#)
+        .replace(
+            "<p:cSld>",
+            &format!("<p:cSld><p:bg><p:bgPr>{}</p:bgPr></p:bg>", picture_fill(LOST[0])),
+        )
+        .replace("</p:spTree>", &format!("{chart}{}</p:spTree>", pic_xml(7, "rId2", 0)));
+    let own = format!("{TITLE}{}", pic_xml(8, "rId2", 2_000_000));
+    let slides: Vec<_> =
+        (0..3).map(|_| (slide(&own, ""), vec![("rId2", "image", "../media/gone.png")])).collect();
+    let deck = deck_with(
+        &slides,
+        &[
+            ("ppt/slideMasters/slideMaster1.xml", master.into_bytes()),
+            (
+                "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                rels(&[
+                    ("rId1", "theme", "../theme/theme1.xml"),
+                    ("rId2", "image", "../media/gone.png"),
+                ]),
+            ),
+        ],
+        "",
+    );
+    let deck = run(&deck).unwrap();
+    // The master's chart, picture and background, then the slide's own picture.
+    let mut first = codes(&deck, 0);
+    first.sort();
+    assert_eq!(first, ["image-missing", "image-missing", "image-missing", "object-dropped"]);
+    for later in 1..3 {
+        assert_eq!(codes(&deck, later), ["image-missing"], "slide {later}'s own picture");
+    }
+}
+
+#[test]
+fn a_diagram_whose_drawing_cannot_be_used_is_shown_as_its_words() {
+    let data = r#"<dgm:dataModel xmlns:dgm="d" xmlns:a="a" xmlns:dsp="s"><dgm:ptLst><dgm:pt><dgm:t>
+        <a:p><a:r><a:t>Give</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst>
+        <dgm:extLst><dsp:dataModelExt relId="rId6"/></dgm:extLst></dgm:dataModel>"#;
+    let deck = deck_with(
+        &[(
+            slide(&diagram_frame("rId5"), ""),
+            vec![
+                ("rId5", "diagramData", "../diagrams/data1.xml"),
+                ("rId6", "diagramDrawing", "../diagrams/drawing1.xml"),
+            ],
+        )],
+        &[
+            ("ppt/diagrams/data1.xml", data.as_bytes().to_vec()),
+            ("ppt/diagrams/drawing1.xml", br#"<dsp:drawing xmlns:dsp="s"/>"#.to_vec()),
+        ],
+        "",
+    );
+    assert_eq!(shown_and_codes(&deck), (1, vec!["smartart-no-drawing".to_string()]));
+}
+
 #[test]
 fn a_picture_box_with_no_place_of_its_own_goes_where_the_layout_puts_it() {
     let layout = r#"<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>

@@ -140,7 +140,9 @@ impl Walker<'_> {
                 .map_or(Paint::None, Paint::Solid),
             "a:blipFill" => {
                 let blip = node.child("a:blip");
-                blip.and_then(blip_embed).map_or(Paint::None, |e| Paint::Blip {
+                // A picture that is only linked to isn't in the file, and is reported as lost.
+                let picture = blip.and_then(|b| blip_embed(b).or_else(|| b.attr("r:link")));
+                picture.map_or(Paint::None, |e| Paint::Blip {
                     embed: e.to_string(),
                     crop: crate::pic::src_rect(node).and_then(|(c, _)| c),
                     alpha: blip

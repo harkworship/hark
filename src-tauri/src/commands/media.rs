@@ -142,7 +142,9 @@ fn store(
     write: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> std::io::Result<PathBuf> {
     let base = base_dest(dir, stem, ext);
-    if base.exists() && held(&base).unwrap_or(false) {
+    // Comparing a long video takes a while, and the operator can remove the
+    // one in the library meanwhile. So it has to be there afterwards too.
+    if base.exists() && held(&base).unwrap_or(false) && base.exists() {
         return Ok(base);
     }
     let dest = unique_dest(dir, stem, ext);
@@ -369,6 +371,28 @@ mod tests {
             "the stick was pulled out"
         );
         assert_eq!(names(&dir), [""; 0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_file_removed_while_it_is_compared_is_copied_again() {
+        let dir = temp_dir();
+        let from = dir.join("from.mp4");
+        std::fs::write(&from, b"video").unwrap();
+        std::fs::write(base_dest(&dir, "clip", "mp4"), b"video").unwrap();
+        let stored = store(
+            &dir,
+            "clip",
+            "mp4",
+            |held| {
+                let same = files_identical(&from, held);
+                std::fs::remove_file(held)?;
+                same
+            },
+            |part| std::fs::copy(&from, part).map(|_| ()),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(stored).unwrap(), b"video");
         std::fs::remove_dir_all(&dir).ok();
     }
 

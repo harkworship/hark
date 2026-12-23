@@ -19,7 +19,9 @@ impl Walker<'_> {
         cx: &Cx,
         out: &mut Vec<Obj>,
     ) -> Option<Obj> {
-        let xf = gf.child("p:xfrm").and_then(read_xfrm)?;
+        let Some(xf) = gf.child("p:xfrm").and_then(read_xfrm) else {
+            return self.leave_out("An object with no place on the slide was left out.");
+        };
         let frame = place(&cx.m, &xf, self.deck.k);
         let data = gf.descendant("a:graphicData");
         let uri = data.and_then(|d| d.attr("uri")).unwrap_or("");
@@ -30,12 +32,6 @@ impl Walker<'_> {
             "diagram" => self.diagram(gf, &frame, &xf, cx, out),
             _ => self.leave_out("An object Hark can't open was left out."),
         }
-    }
-
-    /// Nothing for this frame, and a line in the report so the operator hears of it.
-    fn leave_out(&mut self, why: &str) -> Option<Obj> {
-        self.issue("object-dropped", None, why);
-        None
     }
 
     /// A table, which is as big as its rows and columns whatever its frame says.
@@ -106,10 +102,10 @@ impl Walker<'_> {
             .as_ref()
             .and_then(|m| m.descendant("dsp:dataModelExt"))
             .and_then(|e| e.attr("relId"))
-            .and_then(|id| self.part(id));
-        if let Some(mut drawing) = drawing {
-            rename_dsp(&mut drawing);
-            self.diagram_shapes(&drawing, xf, cx, out);
+            .and_then(|id| self.part(id))
+            .map(rename_dsp);
+        if let Some(shapes) = drawing.as_ref().and_then(|d| d.descendant("p:spTree")) {
+            self.diagram_shapes(shapes, xf, cx, out);
             return None;
         }
         let Some(text) = model.as_ref().and_then(as_list) else {
@@ -137,10 +133,7 @@ impl Walker<'_> {
         Some(o)
     }
 
-    fn diagram_shapes(&mut self, drawing: &XmlNode, xf: &Xfrm, cx: &Cx, out: &mut Vec<Obj>) {
-        let Some(tree) = drawing.descendant("p:spTree") else {
-            return;
-        };
+    fn diagram_shapes(&mut self, tree: &XmlNode, xf: &Xfrm, cx: &Cx, out: &mut Vec<Obj>) {
         let group = cx.group.clone().unwrap_or_else(|| self.ids.next());
         let inner = Cx {
             m: cx.m.then(&Affine::translate(xf.x, xf.y)),
@@ -178,13 +171,12 @@ fn xfrm_node(xf: &Xfrm) -> XmlNode {
 }
 
 /// A diagram's drawing uses its own names for the shapes a slide has.
-fn rename_dsp(n: &mut XmlNode) {
+fn rename_dsp(mut n: XmlNode) -> XmlNode {
     if let Some(rest) = n.name.strip_prefix("dsp:") {
         n.name = format!("p:{rest}");
     }
-    for c in &mut n.children {
-        rename_dsp(c);
-    }
+    n.children = n.children.into_iter().map(rename_dsp).collect();
+    n
 }
 
 /// A diagram's words as a bulleted text box. `None` when it has none.

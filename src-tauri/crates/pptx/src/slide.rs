@@ -23,15 +23,21 @@ mod placeholders;
 mod playback;
 mod tree;
 
+pub(crate) use background::LOST_BACKGROUND;
+
 pub(crate) struct SlideOut {
     pub slide: Obj,
     pub issues: Vec<Issue>,
     pub fonts: BTreeSet<UsedFont>,
+    /// The ids of the layout's and master's objects, and which one each is.
+    pub shared: HashMap<String, String>,
+    /// The layout or master the background is from. `None` when it's the slide's own.
+    pub background_from: Option<String>,
 }
 
 /// A part of the file and what it links to. Empty when the file doesn't have it.
 #[derive(Default)]
-struct Part {
+pub(crate) struct Part {
     path: String,
     xml: XmlNode,
     rels: Rels,
@@ -140,8 +146,22 @@ impl<'a> Walker<'a> {
 
     fn shapes_of(&mut self, part: &'a Part, cx: &Cx, out: &mut Vec<Obj>) {
         self.rels = &part.rels;
+        let (issues, objects) = (self.issues.len(), out.len());
         if let Some(tree) = part.shapes() {
             self.walk_tree(tree, cx, out);
+        }
+        if cx.decor {
+            // Every slide with this layout or master walks it the same way, so the
+            // places in it tell one object, and one issue, from the next.
+            for (n, i) in self.issues.iter_mut().skip(issues).enumerate() {
+                i.shared = Some(format!("{} issue {n}", part.path));
+            }
+            for (n, o) in out.iter().skip(objects).enumerate() {
+                if let Some(id) = o.get("id").and_then(Value::as_str) {
+                    self.shared
+                        .insert(id.to_string(), format!("{} object {n}", part.path));
+                }
+            }
         }
     }
 }
@@ -238,14 +258,14 @@ pub(crate) fn convert_slide(
     // The slide takes the first id, before anything on it.
     let slide_id = w.ids.next();
     let mut elements = w.objects(&family);
-    let background = w.bg_value(
-        &[
-            (&slide.xml, &slide.rels),
-            (&layout.xml, &layout.rels),
-            (&master.xml, &master.rels),
-        ],
-        &theme.rels,
-    );
+    let before = w.issues.len();
+    let (background, from) = w.bg_value([slide, layout, master], &theme.rels);
+    let background_from = from
+        .filter(|part| part.path != slide.path)
+        .map(|part| format!("{} background", part.path));
+    for i in w.issues.iter_mut().skip(before) {
+        i.shared.clone_from(&background_from);
+    }
     w.apply_timing(&slide.xml, &mut elements);
     for (z, el) in elements.iter_mut().enumerate() {
         put(el, "zIndex", z);
@@ -283,5 +303,7 @@ pub(crate) fn convert_slide(
         slide: out,
         issues: w.issues,
         fonts: w.fonts,
+        shared: w.shared,
+        background_from,
     })
 }
