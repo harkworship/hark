@@ -66,6 +66,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   ),
 }))
 
+import { invoke } from "@tauri-apps/api/core"
 import {
   flushPresentations,
   hydratePresentations,
@@ -116,6 +117,17 @@ beforeEach(() => {
 })
 
 describe("saveOnClose", () => {
+  // Quit from the macOS menu ends Hark after a few seconds unless the page answers.
+  // The operator may be reading "Quit without saving?" for longer than that.
+  it("answers Quit at once, before it saves or asks", async () => {
+    vi.mocked(invoke).mockClear()
+    let answered = false
+    await closeWindow(() => {
+      answered = vi.mocked(invoke).mock.calls[0]?.[0] === "close_heard"
+    })
+    expect(answered).toBe(true)
+  })
+
   it("writes the sermon summary draft too", async () => {
     flushSermon.mockClear()
     expect((await closeWindow()).destroyed).toBe(true)

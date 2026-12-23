@@ -65,6 +65,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(commands::saved_data::SaveOrder::default())
+        .manage(quit::Quitting::default())
         .manage(commands::claude::DesignJobs::default())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(hark_detection::DetectionPipeline::new()))
@@ -99,6 +100,7 @@ fn commands_for_the_windows() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sy
         commands::saved_data::keep_saved_copy,
         commands::saved_data::set_saved_value,
         commands::saved_data::saved_order,
+        quit::close_heard,
         commands::window_mode::remember_window_mode,
         commands::bible::library_fault,
         commands::bible::list_translations,
