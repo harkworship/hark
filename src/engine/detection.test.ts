@@ -504,6 +504,18 @@ describe("a verse whose words can't be read", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("says nothing about a verse or passage the room can already see", async () => {
+    useBibleStore.setState({ activeTranslationId: 1 })
+    const verses = [verse(16), verse(17)]
+    putOnAir({ ...BASE, id: "s1", kind: "scripture", reference: "John 3:16-17", verses })
+    await handleDetections([{ ...detection(16), verse_end: 17 }])
+    expect(island.get().notice).toBeNull()
+
+    // The next one isn't up, so it is worth looking for.
+    await handleDetections([detection(18)])
+    expect(island.get().notice).toMatchObject({ title: "Heard John 3:18, but couldn't open it" })
+  })
+
   it("says nothing when a newer verse has been heard since", async () => {
     const older = handleDetections([detection(16)])
     versesFail = null

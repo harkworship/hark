@@ -27,12 +27,16 @@ async function loadSystemFonts(): Promise<string[]> {
         for (const l of listeners) l()
         return f
       })
-      .catch(() => [])
+      .catch((e) => {
+        console.error("[fonts] the installed fonts were not listed", e)
+        inflight = null
+        return []
+      })
   }
   return inflight
 }
 
-/** The first reader starts the load. A failed load leaves the list empty. */
+/** The first reader starts the load. After a failed one the next reader tries again. */
 function subscribe(listener: () => void) {
   listeners.add(listener)
   void loadSystemFonts()
