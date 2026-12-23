@@ -9,13 +9,13 @@ import { initDeckFonts } from "@/lib/deck-fonts"
 import { followState, hideSelf, tellOperator, type Screen } from "@/lib/screens"
 
 /** What brings a screen something new to draw, and the command that reads it. */
-const CONTENT: Record<Screen, [event: string, command: string][]> = {
+const CONTENT = {
   live: [["live-output-changed", "get_live_output"]],
   stage: [
     ["live-output-changed", "get_live_output"],
     ["stage-data-changed", "get_stage_data"],
   ],
-}
+} as const satisfies Record<Screen, readonly (readonly [event: string, command: string])[]>
 
 /**
  * Root for the fullscreen windows. They pull content from the backend, so

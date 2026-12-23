@@ -86,7 +86,7 @@ type Send = <T>(command: "render_pptx" | "import_pptx") => Promise<T>
 async function senderOf(file: DeckFile): Promise<Send> {
   if (typeof file === "string") return (command) => invoke(command, { path: file })
   const bytes = await fileBytes(file)
-  return (command) => sendFile(`${command}_bytes`, file.name, bytes)
+  return (command) => sendFile(`${command}_bytes` as const, file.name, bytes)
 }
 
 /** Draw a `.pptx` with PowerPoint. */

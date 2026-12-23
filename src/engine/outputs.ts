@@ -232,7 +232,8 @@ function follow(screen: Screen, display: Display) {
   const from = useOutputStore.getState().shownOn[screen]
   if (!from || !isOpen(screen) || sameDisplay(from, display)) return
   apply(screen, true, display)
-  void invoke(commands[screen].follow, { from, to: display }).catch(() => {})
+  const place = ({ name, position, size }: Display) => ({ name, position, size })
+  void invoke(commands[screen].follow, { from: place(from), to: place(display) }).catch(() => {})
 }
 
 /**
