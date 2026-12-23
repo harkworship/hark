@@ -105,17 +105,20 @@ fn a_picture_over_the_limit_is_a_failure_not_a_send() {
 #[test]
 fn stopping_the_hub_drops_the_picture_and_the_operator_count_follows_the_phones() {
     let (hub, _, _) = hub();
-    let operators = hub.watch_operators();
+    let mut operators = hub.watch_operators();
+    // The picture loop sleeps until it's told of a change, so each one has to wake it.
+    let mut told = || operators.has_changed().unwrap().then(|| *operators.borrow_and_update());
     let one = hub.open_stream(Role::Operator);
+    assert_eq!(told(), Some(1));
     let preacher = hub.open_stream(Role::Preacher);
-    assert_eq!(*operators.borrow(), 1, "a preacher is not an operator");
+    assert_eq!(told(), None, "a preacher is not an operator");
     hub.set_relay_clients(ClientCounts { preacher: 0, operator: 2 });
-    assert_eq!(*operators.borrow(), 3);
+    assert_eq!(told(), Some(3));
     drop(one);
-    assert_eq!(*operators.borrow(), 2);
+    assert_eq!(told(), Some(2));
     hub.set_picture(PictureUpdate::Frame(vec![1], 0));
     hub.shut_down();
-    assert_eq!(*operators.borrow(), 0);
+    assert_eq!(told(), Some(0));
     assert!(hub.picture().is_none());
     drop(preacher);
 }

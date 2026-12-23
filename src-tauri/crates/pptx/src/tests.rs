@@ -1004,6 +1004,23 @@ const LOST_RELS: [Rel; 2] = [
 ];
 
 #[test]
+fn a_slide_keeps_the_colour_or_blend_behind_it() {
+    let blend = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="101820"/></a:gs><a:gs pos="100000"><a:srgbClr val="FEE715"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>"#;
+    for (fill, kind, colour) in [
+        (r#"<a:solidFill><a:srgbClr val="204060"/></a:solidFill>"#, "solid", "#204060"),
+        // The first colour of a blend tells Hark whether words on it should be light or dark.
+        (blend, "gradient", "#101820"),
+        ("<a:noFill/>", "none", "#ffffff"),
+    ] {
+        let behind = format!("<p:cSld><p:bg><p:bgPr>{fill}</p:bgPr></p:bg>");
+        let xml = slide(TITLE, "").replace("<p:cSld>", &behind);
+        let background = run(&deck_with(&[(xml, vec![])], &[], "")).unwrap()["slides"][0]["background"].clone();
+        assert_eq!((&background["type"], &background["color"]), (&json!(kind), &json!(colour)), "{fill}");
+        assert_eq!(background.get("gradient").is_some(), kind == "gradient", "{background}");
+    }
+}
+
+#[test]
 fn a_background_or_shape_that_lost_its_picture_is_reported() {
     for attr in LOST {
         let fill = picture_fill(attr);

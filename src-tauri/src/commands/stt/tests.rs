@@ -177,6 +177,23 @@ fn the_page_hears_words_and_what_happens_to_the_speech_with_the_session_they_cam
 }
 
 #[test]
+fn a_song_named_with_no_cue_is_heard_once_the_library_has_opened() {
+    let hark = Hark::new();
+    let songs = hark.listen("song_detections");
+    let (live, _audio) = listening(&hark, 41);
+    // Only the library's own titles make this a song. Listening can start before it is open.
+    let named = || vec![said("The organ carries Amazing Grace.")];
+    hear(&hark, &live, true, false, named());
+    assert_eq!(songs.so_far(), Vec::<Value>::new());
+
+    let (db, _bundled, _user) = hark_bible::testing::fixture();
+    lock_or_recover(&hark.app.state::<Mutex<AppState>>()).bible_db = Some(Arc::new(db));
+    hear(&hark, &live, true, false, named());
+    let heard = songs.next();
+    assert_eq!((&heard["session"], &heard["data"][0]["title"]), (&json!(41), &json!("Amazing Grace")), "{heard}");
+}
+
+#[test]
 fn the_last_words_after_a_stop_are_only_written_down() {
     let hark = Hark::new();
     let _library = open_library(&hark);

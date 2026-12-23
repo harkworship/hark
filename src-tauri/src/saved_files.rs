@@ -231,6 +231,20 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_leaves_the_file_as_long_is_still_saved() {
+        let dir = folder("as-long");
+        let file = dir.join("schedule.json");
+        let (_app, main) = hark();
+        let id = open(&main, &file);
+        for item in ["Psalm 23", "Psalm 24"] {
+            set(&main, &id, &json!([item]));
+            ask(&main, "save", json!({ "rid": id })).unwrap();
+            assert_eq!(items(&file), json!([item]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_save_that_waited_its_turn_writes_the_newest_values() {
         let dir = folder("turn");
         let file = dir.join("schedule.json");

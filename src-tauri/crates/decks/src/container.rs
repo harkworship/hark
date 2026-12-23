@@ -131,4 +131,16 @@ mod tests {
         assert!(read_fonts_index(dir.path()).is_err());
         assert!(app_fonts(dir.path()).is_empty());
     }
+
+    #[test]
+    fn a_font_is_offered_only_while_its_file_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let fonts = fonts_dir(dir.path());
+        fs::create_dir_all(&fonts).unwrap();
+        let face = |file: &str| FontEntry { family: "Sans".into(), weight: 400, style: "normal".into(), file: file.into() };
+        write_fonts_index(dir.path(), &[face("gone.ttf"), face("here.ttf")]).unwrap();
+        fs::write(fonts.join("here.ttf"), "font").unwrap();
+        let offered: Vec<PathBuf> = app_fonts(dir.path()).into_iter().map(|(_, path)| path).collect();
+        assert_eq!(offered, [fonts.join("here.ttf")]);
+    }
 }

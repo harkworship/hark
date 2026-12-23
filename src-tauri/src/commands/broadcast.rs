@@ -43,18 +43,24 @@ pub struct NdiStatusResponse {
     pub see_through: bool,
 }
 
+impl From<NdiSessionInfo> for NdiStatusResponse {
+    fn from(info: NdiSessionInfo) -> Self {
+        Self {
+            active: true,
+            width: info.width,
+            height: info.height,
+            fps: info.fps,
+            see_through: info.alpha_mode != NdiAlphaMode::NoneOpaque,
+        }
+    }
+}
+
 #[tauri::command(async)]
 pub fn get_ndi_status(
     output_id: String,
     runtime: State<'_, Mutex<NdiRuntime>>,
 ) -> Option<NdiStatusResponse> {
-    with_ndi(&runtime, |ndi| ndi.current_info(&output_id)).map(|info| NdiStatusResponse {
-        active: true,
-        width: info.width,
-        height: info.height,
-        fps: info.fps,
-        see_through: info.alpha_mode != NdiAlphaMode::NoneOpaque,
-    })
+    with_ndi(&runtime, |ndi| ndi.current_info(&output_id)).map(Into::into)
 }
 
 /// Push one RGBA frame to an NDI output. The pixels arrive as a raw IPC body,
@@ -112,6 +118,7 @@ mod tests {
     use tauri::http::HeaderMap;
     use tauri::ipc::InvokeBody;
 
+    use super::*;
     use crate::test_app::{send, Hark};
 
     /// Send a two by two picture to the main feed with these named values.
@@ -135,6 +142,29 @@ mod tests {
         }
         let whole = [("outputId", "main"), ("width", "2"), ("height", "2")];
         assert_eq!(push(&hark, &whole, InvokeBody::Raw(vec![0; 16])), "NDI session is not active");
+    }
+
+    #[test]
+    fn a_running_feed_says_its_size_and_whether_it_is_see_through() {
+        for (alpha_mode, see_through) in [
+            (NdiAlphaMode::NoneOpaque, false),
+            (NdiAlphaMode::StraightAlpha, true),
+            (NdiAlphaMode::PremultipliedAlpha, true),
+        ] {
+            let running = NdiSessionInfo {
+                source_name: "Hark".into(),
+                resolution: hark_broadcast::ndi::NdiResolution::R1080p,
+                frame_rate: hark_broadcast::ndi::NdiFrameRate::Fps30,
+                alpha_mode,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+            };
+            assert_eq!(
+                json!(NdiStatusResponse::from(running)),
+                json!({ "active": true, "width": 1920, "height": 1080, "fps": 30.0, "seeThrough": see_through })
+            );
+        }
     }
 
     #[test]

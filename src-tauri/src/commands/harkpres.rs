@@ -135,6 +135,23 @@ mod tests {
 
     const FACE: &[u8] = include_bytes!("../../crates/decks/tests/fixtures/HarkTestSans.ttf");
 
+    /// Reads the fonts of the computer the tests run on, so it says nothing on one with none.
+    #[test]
+    fn a_font_of_this_computer_is_found_however_the_deck_writes_its_name() {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let in_a_file = |f: &&fontdb::FaceInfo| !matches!(f.source, fontdb::Source::Binary(_));
+        let Some(face) = db.faces().find(in_a_file) else { return };
+        let name = face.families[0].0.trim();
+        let faces = system_faces();
+        let files = |name: &str| faces(name).into_iter().map(|f| (f.path, f.index)).collect::<Vec<_>>();
+        let found = files(name);
+        assert!(!found.is_empty(), "{name}");
+        assert_eq!(files(&name.to_ascii_uppercase()), found, "{name}");
+        assert_eq!(files(&name.to_ascii_lowercase()), found, "{name}");
+        assert!(files("No Such Font").is_empty());
+    }
+
     fn drop_in(hark: &Hark, file: InvokeBody) -> Result<Value, Value> {
         send(&hark.main, "harkpres_import_bytes", file, HeaderMap::default())
     }

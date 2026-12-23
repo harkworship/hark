@@ -355,6 +355,8 @@ mod tests {
             "Sister Ama will open with Amazing Grace.",
             "Choir, please close with Amazing Grace.",
             "Church, please start with Amazing Grace.",
+            "Church, now please start with Amazing Grace.",
+            "Church, kindly now just start with Amazing Grace.",
             "And so we close with Amazing Grace.",
             "Can we close with Amazing Grace?",
             "The service will close with Amazing Grace.",

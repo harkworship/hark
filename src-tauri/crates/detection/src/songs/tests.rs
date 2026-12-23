@@ -3146,6 +3146,15 @@ fn titles_do_not_glue_across_an_aside_fragment() {
 }
 
 #[test]
+fn a_title_that_may_be_replaced_stays_a_card_through_every_aside() {
+    // Once doubted, a plain "um" after it doesn't make the title sure again.
+    for asides in ["possibly, || um, || amen", "um, || possibly, || amen", "possibly, || um, || uh, || amen"] {
+        let text = format!("Let us sing Amazing Grace, {asides}");
+        assert!(!spotted(&text).contains(&"title Amazing Grace".into()), "{text}: {:?}", spotted(&text));
+    }
+}
+
+#[test]
 fn a_title_held_behind_an_aside_is_released_when_nothing_follows() {
     let got = cued(&["Let us sing Amazing Grace, um,", "let us stand"]);
     assert_eq!(got.last(), Some(&("Amazing Grace".to_string(), true)));

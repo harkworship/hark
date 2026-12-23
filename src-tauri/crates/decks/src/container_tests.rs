@@ -337,21 +337,28 @@ fn a_picture_with_too_many_pixels_is_left_out_and_the_rest_of_the_deck_comes_in(
     assert!(again.deck.contains(&had));
 }
 
-#[test]
-fn an_entry_bigger_than_it_claims_stops_the_import() {
-    let root = tempfile::tempdir().unwrap();
-    let name = "media/0123456789abcdef.png";
-    let mut entries = basics(3);
-    entries.push((name, vec![0u8; 200_000], true));
-    let mut bytes = build_zip(&entries);
-    // Make both the local header and the central directory claim 100 bytes.
+/// Make the file's own account of the entry `name` claim `size` bytes.
+fn claim(bytes: &mut [u8], name: &str, size: u32) {
     let marker = name.as_bytes();
     let hits: Vec<usize> = bytes.windows(marker.len()).enumerate().filter(|(_, w)| *w == marker).map(|(i, _)| i).collect();
-    assert_eq!(hits.len(), 2);
-    bytes[hits[0] - 30 + 22..hits[0] - 30 + 26].copy_from_slice(&100u32.to_le_bytes());
-    bytes[hits[1] - 46 + 24..hits[1] - 46 + 28].copy_from_slice(&100u32.to_le_bytes());
-    assert!(import_bytes(root.path(), &bytes).is_err());
-    assert!(files_under(root.path()).is_empty(), "no partial file is left behind");
+    assert_eq!(hits.len(), 2, "the local header and the central directory");
+    bytes[hits[0] - 30 + 22..hits[0] - 30 + 26].copy_from_slice(&size.to_le_bytes());
+    bytes[hits[1] - 46 + 24..hits[1] - 46 + 28].copy_from_slice(&size.to_le_bytes());
+}
+
+#[test]
+fn an_entry_bigger_than_it_claims_stops_the_import() {
+    let picture = "media/0123456789abcdef.png";
+    for (name, claimed) in [(picture, 100), ("manifest.json", 10), ("deck.json", 10)] {
+        let root = tempfile::tempdir().unwrap();
+        let mut entries = basics(3);
+        entries.push((picture, vec![0u8; 200_000], true));
+        let mut bytes = build_zip(&entries);
+        claim(&mut bytes, name, claimed);
+        let why = import_bytes(root.path(), &bytes).unwrap_err();
+        assert!(matches!(why, DeckError::BadFile(_)), "{name}: {why}");
+        assert!(files_under(root.path()).is_empty(), "{name}: no partial file is left behind");
+    }
 }
 
 /// A deck on a USB stick that is pulled out after `reads` more reads.
