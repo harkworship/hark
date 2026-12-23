@@ -34,8 +34,17 @@ import { saveEarlier } from "./earlier"
  * up, if auto-save is on and the folder is there. Returns false when it does
  * not apply, so the Save offer shows instead. A failed write shows its own
  * card and returns true.
+ *
+ * One save runs at a time. On a slow drive the draft can still be going out
+ * when the whole summary comes, and that must land last, over the same file.
  */
-async function autoSave(e: Ended, draft: boolean, chosen?: string): Promise<boolean> {
+function autoSave(e: Ended, chosen?: string): Promise<boolean> {
+  const done = sermonState.saving.then(() => saveIntoFolder(e, chosen))
+  sermonState.saving = done.catch(() => {})
+  return done
+}
+
+async function saveIntoFolder(e: Ended, chosen?: string): Promise<boolean> {
   const { autoSaveSummaries, summaryFolder } = useSettingsStore.getState()
   const folder = chosen ?? summaryFolder
   if (!folder || (chosen === undefined && !autoSaveSummaries)) return false
@@ -52,6 +61,7 @@ async function autoSave(e: Ended, draft: boolean, chosen?: string): Promise<bool
   if (sermonState.ended.get(e.generation) !== e) return true
   const paragraphs = pointsOf(e)
   if (paragraphs.length === 0) return true
+  const draft = !covers(e)
   try {
     const path = await writeIntoFolder({
       folder,
@@ -78,11 +88,12 @@ async function autoSave(e: Ended, draft: boolean, chosen?: string): Promise<bool
         onDismiss: () => closeResume(e),
       },
     )
-  } catch {
+  } catch (err) {
+    const why = String(err)
     notify.error("Summary was not saved", {
       id: notSavedId(e.generation),
-      detail: `Hark can't write to ${folderInWords(folder)}. Pick another folder and it saves there.`,
-      action: { label: "Choose folder", run: () => void chooseFolder(e, draft) },
+      detail: `${why}${why.endsWith(".") ? "" : "."} Or pick another folder, and it saves there.`,
+      action: { label: "Choose folder", run: () => void chooseFolder(e) },
       ms: OFFER_MS,
       onDismiss: () => closeResume(e),
     })
@@ -91,7 +102,7 @@ async function autoSave(e: Ended, draft: boolean, chosen?: string): Promise<bool
 }
 
 /** Pick another folder for summaries, keep it in Settings and save there. */
-async function chooseFolder(e: Ended, draft: boolean): Promise<void> {
+async function chooseFolder(e: Ended): Promise<void> {
   let picked: string | null = null
   try {
     const answer = await open({
@@ -104,11 +115,11 @@ async function chooseFolder(e: Ended, draft: boolean): Promise<void> {
     console.error("[sermon] folder pick failed", err)
   }
   if (!picked) {
-    showOffer(e, draft)
+    showOffer(e, !covers(e))
     return
   }
   useSettingsStore.getState().setSummaryFolder(picked)
-  await autoSave(e, draft, picked)
+  await autoSave(e, picked)
 }
 
 /**
@@ -213,14 +224,13 @@ export function offer(e: Ended) {
     !useSermonSummaryStore.getState().earlier.some((x) => x.id === earlierId(e.generation))
   )
     return
-  const draft = !covers(e)
   const { autoSaveSummaries, summaryFolder } = useSettingsStore.getState()
   if (e.points || !autoSaveSummaries || !summaryFolder) {
-    showOffer(e, draft)
+    showOffer(e, !covers(e))
     return
   }
-  void autoSave(e, draft).then((done) => {
-    if (!done) showOffer(e, draft)
+  void autoSave(e).then((done) => {
+    if (!done) showOffer(e, !covers(e))
   })
 }
 

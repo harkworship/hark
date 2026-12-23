@@ -24,15 +24,25 @@ const FAMILY = [
 
 /** What the library answers with. A string is the reason it couldn't be read. */
 let sibling: Song | null | string
+/** Whether the list of hymnals can be read. */
+let listRead: boolean
 
 beforeEach(() => {
   island.reset()
   sibling = TWI
+  listRead = true
   useScheduleStore.setState({ items: [] })
-  useSongStore.setState({ hymnals: FAMILY, selectedSong: null, familySibling: null })
+  useSongStore.setState({
+    hymnals: FAMILY,
+    selectedSong: null,
+    familySibling: null,
+    displayMode: "both",
+  })
   mockInvoke.mockReset()
   mockInvoke.mockImplementation((cmd: string) => {
     if (cmd === "get_song") return Promise.resolve(GRACE)
+    if (cmd === "list_hymnals")
+      return listRead ? Promise.resolve(FAMILY) : Promise.reject("database is locked")
     if (cmd === "get_family_sibling")
       return typeof sibling === "string" ? Promise.reject(sibling) : Promise.resolve(sibling)
     return Promise.resolve(null)
@@ -43,7 +53,7 @@ afterEach(() => island.reset())
 
 const ONE_LANGUAGE = {
   tone: "warn",
-  title: "Couldn't open Hymn 108 in its other language",
+  title: "Couldn't open Hymn 108 in another language",
 }
 
 describe("a hymn that has another language", () => {
@@ -65,6 +75,28 @@ describe("a hymn that has another language", () => {
     await addSong(HIT)
     expect(useScheduleStore.getState().items).toHaveLength(1)
     expect(island.get().notice).toMatchObject(ONE_LANGUAGE)
+  })
+
+  it("says so when the hymnals can't be read, so there may be another language", async () => {
+    useSongStore.setState({ hymnals: [] })
+    listRead = false
+    expect(await sendSong(HIT)).toBe(true)
+    expect(island.get().notice).toMatchObject(ONE_LANGUAGE)
+
+    island.reset()
+    listRead = true
+    expect(await sendSong(HIT)).toBe(true)
+    expect(useSongStore.getState().familySibling).toEqual(TWI)
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says nothing when hymns are set to show in one language anyway", async () => {
+    useSongStore.setState({ displayMode: "primary" })
+    sibling = "database is locked"
+    expect(await sendSong(HIT)).toBe(true)
+    expect(island.get().notice).toBeNull()
+    await addSong(HIT)
+    expect(island.get().notice).toMatchObject({ tone: "success", title: "Added to the schedule" })
   })
 
   it("says nothing when the operator has moved on", async () => {

@@ -111,6 +111,45 @@ describe("importing media", () => {
     }
   })
 
+  it("keeps naming the import still running when another one finishes first", async () => {
+    vi.useFakeTimers()
+    try {
+      const copied: ((files: unknown[]) => void)[] = []
+      invoke.mockImplementation(() => new Promise((done) => copied.push(done)))
+      const working = () => island.get().notice?.title ?? null
+
+      const long = media.importPaths(["/usb/baptism.mp4"])
+      const short = media.importPaths(["/usb/a.png"])
+      await pass(700)
+      copied[1]([{ kind: "image", path: "/library/a.png", name: "a" }])
+      await act(() => short)
+      expect(working()).toBe("Importing baptism.mp4…")
+      copied[0]([{ kind: "video", path: "/library/baptism.mp4", name: "baptism" }])
+      await act(() => long)
+      expect(working()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("doesn't bring back a file deleted while the rest were still being copied", async () => {
+    await act(() => media.importPaths(["/usb/old.png"]))
+    const copied: ((files: unknown[]) => void)[] = []
+    invoke.mockImplementation((cmd) =>
+      cmd === "import_media"
+        ? new Promise((done) => copied.push(done))
+        : Promise.resolve(undefined),
+    )
+    // Old is in the library already, so the backend answers with the copy it has.
+    const importing = media.importPaths(["/usb/old.png", "/usb/new.mp4"])
+    copied[0]([{ kind: "image", path: "/library/old.png", name: "old.png" }])
+    await vi.waitFor(() => expect(copied).toHaveLength(2))
+    act(() => media.remove(useMediaStore.getState().items[0].id))
+    copied[1]([{ kind: "video", path: "/library/new.mp4", name: "new.mp4" }])
+    await act(() => importing)
+    expect(names()).toEqual(["new.mp4"])
+  })
+
   it("does the same for files dropped on the library", async () => {
     invoke.mockImplementation((_cmd, args) => {
       const { files } = args as unknown as { files: { name: string }[] }

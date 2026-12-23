@@ -41,11 +41,15 @@ function toMediaItem(file: ImportedMediaFile): MediaItem {
 /** An import quicker than this says nothing: a message that flashes past only distracts. */
 const SAY_AFTER_MS = 600
 
+/** Numbers each import. Two can run at once, and each has its own message. */
+let imports = 0
+
 /** Name the file being copied while a slow import, such as a long video, runs. */
 function slowImport() {
+  const id = `media-copy-${++imports}`
   let title = ""
   let busy: { done: () => void } | undefined
-  const say = () => (busy = notify.busy(title, { id: "media-copy" }))
+  const say = () => (busy = notify.busy(title, { id }))
   const timer = setTimeout(say, SAY_AFTER_MS)
   return {
     now(name: string) {
@@ -74,7 +78,11 @@ async function addEach<T>(
   for (const file of files) {
     slow.now(nameOf(file))
     try {
-      added.push(...(await copy(file)).map(toMediaItem))
+      const copied = await copy(file)
+      // One the library has already is left alone now, not at the end. By then
+      // the operator may have deleted it, and it would come back with no file.
+      const have = new Set(useMediaStore.getState().items.map((i) => i.path))
+      added.push(...copied.filter((f) => !have.has(f.path)).map(toMediaItem))
     } catch (err) {
       console.error("[media] import failed", err)
       failed.push({ name: nameOf(file), why: errorText(err) })
