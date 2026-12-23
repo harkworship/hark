@@ -13,7 +13,7 @@ import {
   type Tracked,
 } from "@/lib/summary-points"
 import { sameValue } from "@/lib/same-value"
-import { shownText } from "@/lib/stage-text"
+import { mainWords } from "@/lib/stage-text"
 import { summaryToPresentation } from "@/lib/summary-presentation"
 import { pickSummaryTheme } from "@/lib/summary-theme"
 import { useBroadcastStore } from "@/stores/broadcast-store"
@@ -69,11 +69,8 @@ const lost = new Map<string, { reason: "merged" | "dropped"; into: string | null
  * The words of a point's slide. Only the point box counts when the theme has
  * one, so a new title or number alone doesn't call the wording older.
  */
-const textOf = (slide: Slide | null | undefined): string => {
-  const all = shownText(slide?.elements ?? [])
-  const points = all.filter((e) => e.role === "summaryPoint")
-  return (points.length > 0 ? points : all).map((e) => e.text).join("\n")
-}
+const textOf = (slide: Slide | null | undefined): string =>
+  mainWords(slide?.elements ?? []).join("\n")
 
 /** Words with the cut-off ellipsis and line breaks of a split slide taken out, to compare with the point. */
 const wordsOf = (text: string): string => text.replace(/…/g, " ").replace(/\s+/g, " ").trim()

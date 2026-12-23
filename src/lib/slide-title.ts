@@ -1,4 +1,4 @@
-import { shownText } from "@/lib/stage-text"
+import { slideWords } from "@/lib/stage-text"
 import type { SlideElement } from "@/types/presentation"
 
 /** Kit text boxes that together make one series title, read as one caption. */
@@ -6,13 +6,13 @@ const LOCKUP_NAMES = new Set(["Series title", "Series title connector"])
 
 /** The caption for a slide in the strip and grid: its first line of text. */
 export function slideTitle(elements: SlideElement[]): string {
-  const texts = shownText(elements)
-    .filter((e) => e.text.trim().length > 0)
-    .sort((a, b) => a.y - b.y || b.fontSize - a.fontSize)
-  const lockup = texts.filter((e) => e.name && LOCKUP_NAMES.has(e.name))
+  const texts = slideWords(elements).sort((a, b) => a.el.y - b.el.y || b.fontSize - a.fontSize)
+  const lockup = texts.filter((w) => w.el.name && LOCKUP_NAMES.has(w.el.name))
   if (lockup.length > 1) {
-    const ordered = [...lockup].sort((a, b) => (Math.abs(a.y - b.y) < 30 ? a.x - b.x : a.y - b.y))
-    const raw = ordered.map((e) => e.text.trim()).join(" ")
+    const ordered = [...lockup].sort(({ el: a }, { el: b }) =>
+      Math.abs(a.y - b.y) < 30 ? a.x - b.x : a.y - b.y,
+    )
+    const raw = ordered.map((w) => w.text.trim()).join(" ")
     const titled = raw.replace(/^[a-z]/, (c) => c.toUpperCase())
     return titled.length > 24 ? `${titled.slice(0, 23)}…` : titled
   }

@@ -431,6 +431,22 @@ describe("stage Next", () => {
       expect(snapshot().next).toBeNull()
     })
 
+    it("gives the next slide's words to the stage and the phone, a filled box's too", () => {
+      const d = deck("a", ["a1", "a2"])
+      const pill = {
+        id: "p",
+        type: "shape",
+        text: { text: "Please stand" },
+      } as unknown as Slide["elements"][0]
+      d.slides[1] = { ...d.slides[1], elements: [textBox("Hymn 108"), pill] }
+      usePresentationStore.getState().upsert(d)
+      useScheduleStore.getState().addPresentation(d)
+      initStageSync()
+      scheduleActions.takeItem(useScheduleStore.getState().items[0].id)
+      expect(stage().next).toEqual({ label: "Slide 2", text: "Hymn 108   Please stand" })
+      expect(snapshot().next?.text).toBe("Hymn 108   Please stand")
+    })
+
     it("names what Preview holds under a countdown, even after the last item", () => {
       const [a, b] = plan("a", "b")
       scheduleActions.takeItem(b)

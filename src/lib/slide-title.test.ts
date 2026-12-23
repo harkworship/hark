@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
 import { textEl } from "@/components/studio/slides/templates"
+import type { SlideElement } from "@/types/presentation"
 import { slideTitle } from "./slide-title"
 
 it("titles a slide by its biggest text", () => {
@@ -31,4 +32,21 @@ it("titles a slide by its biggest text", () => {
     },
   ]
   expect(slideTitle(lockup)).toBe("The Lantern on the Path")
+})
+
+it("titles a slide whose words are all in filled shapes or a table", () => {
+  const body = (text: string, fontSize: number) => ({ text, fontSize })
+  const shape = (text: string, fontSize: number, y: number) =>
+    ({ type: "shape", x: 0, y, text: body(text, fontSize) }) as SlideElement
+  const table = {
+    type: "table",
+    x: 0,
+    y: 300,
+    cells: [[{ text: body("9:00", 32) }, null], [{ text: body("Prayer", 32) }]],
+  } as SlideElement
+  expect(slideTitle([shape("Aside", 28, 0), shape("Harvest Sunday", 90, 400)])).toBe(
+    "Harvest Sunday",
+  )
+  expect(slideTitle([table])).toBe("9:00")
+  expect(slideTitle([table, shape("Order of service", 64, 0)])).toBe("Order of service")
 })

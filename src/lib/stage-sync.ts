@@ -19,7 +19,7 @@ import { useOutputStore } from "@/stores/output-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { onChapterLoaded } from "@/lib/chapters"
 import { onFontsLoaded } from "@/lib/measure-canvas"
-import { wordsOf, type StageData } from "@/lib/stage-text"
+import { mainWords, oneLine, wordsOf, type StageData } from "@/lib/stage-text"
 import type { ScheduleItem, ScheduleSlide } from "@/types"
 
 /**
@@ -92,8 +92,9 @@ export function computeNextTarget(): NextTarget | null {
 export function comingUp(): Pick<StageData, "next" | "planOver"> {
   const next = computeNextTarget()
   if (next) {
-    const { label, render } = next.slide
-    return { next: { label, text: wordsOf(render) }, planOver: false }
+    const { label, render, slide } = next.slide
+    const text = slide ? oneLine(mainWords(slide.elements)) : wordsOf(render)
+    return { next: { label, text }, planOver: false }
   }
   // Nothing follows an item on screen that is in the schedule, unless the
   // chapter Next would read on through is still loading.

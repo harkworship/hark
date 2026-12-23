@@ -1,5 +1,5 @@
 import { formatRemaining } from "@/lib/countdown"
-import type { MediaItem, Slide, SlideElement, TextElement } from "@/types"
+import type { MediaItem, Slide, SlideElement } from "@/types"
 import type { BroadcastTheme, CountdownState, VerseRenderData } from "@/types/broadcast"
 
 /**
@@ -52,19 +52,43 @@ export function wordsOf(render: Pick<VerseRenderData, "segments" | "secondary">)
   return words.trim() || !render.secondary ? words : textOf(render.secondary.segments)
 }
 
-/** The text boxes a slide shows. The room never draws one hidden in the Studio. */
-export const shownText = (elements: SlideElement[]): TextElement[] =>
-  elements.filter((e): e is TextElement => e.type === "text" && !e.hidden)
+/** Words a slide shows in one place, with the element that draws them. */
+interface SlideWords {
+  text: string
+  fontSize: number
+  el: SlideElement
+}
+
+/** The words one element draws: a text box, a filled shape, each cell of a table or a chart's title. */
+function drawnBy(el: SlideElement): Omit<SlideWords, "el">[] {
+  if (el.type === "text") return [el]
+  if (el.type === "shape") return el.text ? [el.text] : []
+  if (el.type === "table") return el.cells.flat().flatMap((cell) => (cell ? [cell.text] : []))
+  if (el.type === "chart") return el.title ? [{ text: el.title, fontSize: el.font.size }] : []
+  return []
+}
+
+/** All the words a slide shows, in its own order. The room never draws an element hidden in the Studio. */
+export const slideWords = (elements: SlideElement[]): SlideWords[] =>
+  elements
+    .filter((el) => !el.hidden)
+    .flatMap((el) => drawnBy(el).map(({ text, fontSize }) => ({ text, fontSize, el })))
+    .filter((w) => w.text.trim() !== "")
+
+/** Only the point of a sermon summary slide, without its title and number, or else every word on it. */
+export function mainWords(elements: SlideElement[]): string[] {
+  const all = slideWords(elements)
+  const points = all.filter((w) => w.el.role === "summaryPoint")
+  return (points.length > 0 ? points : all).map((w) => w.text)
+}
+
+/** Words from different places on a slide, on one line. */
+export const oneLine = (words: string[]): string => words.join("   ")
 
 /** Reduce the live payload to what the presenter needs to read. */
 export function currentOf(p: LivePayload | null, now: number): StageCurrent {
   if (!p?.theme) return { label: "", text: "" }
-  if (p.slide) {
-    const all = shownText(p.slide.elements)
-    const points = all.filter((e) => e.role === "summaryPoint")
-    const texts = (points.length > 0 ? points : all).map((e) => e.text).filter(Boolean)
-    return { label: "Slide", text: texts.join("   ") }
-  }
+  if (p.slide) return { label: "Slide", text: oneLine(mainWords(p.slide.elements)) }
   if (p.media) return { label: "Media", text: p.media.name }
   if (p.countdown) {
     return {
