@@ -217,7 +217,7 @@ export function TranscriptPanel() {
                   : {
                       title: "Not listening",
                       detail:
-                        "Choose Start transcribing in More, and what the speaker says appears here.",
+                        "Press the dots at the top of Transcript and choose Start transcribing.",
                     })}
             />
           )}
