@@ -127,7 +127,7 @@ describe("a row dragged in the schedule", () => {
     ["up", 2, 0, [3, 1, 2]],
   ])("lands on the row it was dropped on, %s", (_, from, to, order) => {
     for (const id of [1, 2, 3]) schedule().addSong(hymn(id))
-    schedule().reorderItems(from, to)
+    schedule().moveItem(schedule().items[from].id, to)
     expect(schedule().items.map((i) => (i as SongScheduleItem).songId)).toEqual(order)
   })
 })

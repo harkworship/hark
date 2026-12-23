@@ -124,10 +124,11 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     if (cued) useBroadcastStore.getState().setPreview(null)
   },
 
-  reorderItems: (fromIndex, toIndex) =>
+  moveItem: (id, toIndex) =>
     set((state) => {
-      const items = [...state.items]
-      const [moved] = items.splice(fromIndex, 1)
+      const moved = state.items.find((i) => i.id === id)
+      if (!moved) return state
+      const items = state.items.filter((i) => i !== moved)
       items.splice(toIndex, 0, moved)
       return { items }
     }),

@@ -1,9 +1,10 @@
 /** One picture or video in the library, as a tile or as a row. */
-import { useState, type DragEvent } from "react"
+import { useState } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { unlessOnControl } from "@/lib/double-click"
+import { startDrag } from "@/lib/dragged"
 import { playable } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
@@ -21,14 +22,6 @@ interface ItemProps {
   onRename: (name: string) => void
   onRemove: () => void
   onBroken: () => void
-}
-
-/** Sets the dataTransfer payload so a tile can be dropped on the schedule. */
-function mediaDragStart(media: MediaItem) {
-  return (e: DragEvent) => {
-    e.dataTransfer.setData("application/json", JSON.stringify({ kind: "media", media }))
-    e.dataTransfer.effectAllowed = "copy"
-  }
 }
 
 /** Image or muted video thumbnail. Videos get a film badge. */
@@ -161,7 +154,7 @@ export function MediaTile({
   return (
     <div
       draggable
-      onDragStart={mediaDragStart(media)}
+      onDragStart={(e) => startDrag(e, { kind: "media", media })}
       onClick={onPresent}
       onDoubleClick={unlessOnControl(onTake)}
       data-live={isLive || undefined}
@@ -224,7 +217,7 @@ export function MediaRow({
   return (
     <div
       draggable
-      onDragStart={mediaDragStart(media)}
+      onDragStart={(e) => startDrag(e, { kind: "media", media })}
       onClick={onPresent}
       onDoubleClick={unlessOnControl(onTake)}
       data-live={isLive || undefined}

@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { CardName } from "@/components/ui/rename-field"
 import { unlessOnControl } from "@/lib/double-click"
+import { startDrag } from "@/lib/dragged"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -477,16 +478,6 @@ interface ItemProps {
   onRemove: () => void
 }
 
-function dragStart(p: Presentation) {
-  return (e: React.DragEvent) => {
-    e.dataTransfer.setData(
-      "application/json",
-      JSON.stringify({ kind: "presentation", presentationId: p.id }),
-    )
-    e.dataTransfer.effectAllowed = "copy"
-  }
-}
-
 const Thumb = memo(function Thumb({ presentation }: { presentation: Presentation }) {
   const first = presentation.slides[0]
   // ScaledSlideView is memoized, so a stable flattened slide keeps it from repainting.
@@ -644,7 +635,7 @@ function PresentationCard({
       draggable
       tabIndex={0}
       aria-current={selected || undefined}
-      onDragStart={dragStart(presentation)}
+      onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
       onKeyDown={selectOnEnter(onSelect)}
@@ -717,7 +708,7 @@ function PresentationRow({
       draggable
       tabIndex={0}
       aria-current={selected || undefined}
-      onDragStart={dragStart(presentation)}
+      onDragStart={(e) => startDrag(e, { kind: "presentation", id: presentation.id })}
       onClick={onSelect}
       onDoubleClick={unlessOnControl(onTake)}
       onKeyDown={selectOnEnter(onSelect)}

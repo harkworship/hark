@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
@@ -6,6 +5,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { unlessOnControl } from "@/lib/double-click"
+import { dragged, startDrag } from "@/lib/dragged"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import {
@@ -99,9 +99,6 @@ function ScheduleRow({
   isLive,
   isNext,
   isHighlighted,
-  onDragStart,
-  onDragOver,
-  onDrop,
 }: {
   item: ScheduleItem
   index: number
@@ -109,9 +106,6 @@ function ScheduleRow({
   isLive: boolean
   isNext: boolean
   isHighlighted: boolean
-  onDragStart: (i: number) => void
-  onDragOver: (e: React.DragEvent) => void
-  onDrop: (i: number) => void
 }) {
   const Icon =
     item.kind === "song"
@@ -145,9 +139,11 @@ function ScheduleRow({
       data-schedule-idx={index}
       data-live={isLive || undefined}
       draggable
-      onDragStart={() => onDragStart(index)}
-      onDragOver={onDragOver}
-      onDrop={() => onDrop(index)}
+      onDragStart={(e) => startDrag(e, { kind: "row", id: item.id })}
+      onDrop={(e) => {
+        const what = dragged(e)
+        if (what?.kind === "row") useScheduleStore.getState().moveItem(what.id, index)
+      }}
       onClick={() =>
         summary && item.kind === "presentation"
           ? summaryDeck.cueDeck(item.presentationId)
@@ -286,6 +282,21 @@ async function addDroppedSong(hymnal: string, id: number) {
   notify.error("Couldn't add that song", { id: "song-load", detail: why })
 }
 
+/** Something from the Library let go over the schedule. A row is placed by the row it lands on. */
+function addDropped(e: React.DragEvent) {
+  const what = dragged(e)
+  if (!what) return
+  e.preventDefault()
+  const { addMedia, addPresentation } = useScheduleStore.getState()
+  if (what.kind === "media") addMedia(what.media)
+  // The library list only has a summary, so the full song is fetched.
+  if (what.kind === "song") void addDroppedSong(what.hymnal, what.id)
+  if (what.kind === "presentation") {
+    const deck = usePresentationStore.getState().items.find((i) => i.id === what.id)
+    if (deck) addPresentation(deck)
+  }
+}
+
 export function SchedulePanel() {
   const items = useScheduleStore((s) => s.items)
   const canAddSummary = useCanAddSummary()
@@ -306,44 +317,6 @@ export function SchedulePanel() {
   const previewHolds = useBroadcastStore(
     (s) => s.preview !== null || s.previewMedia !== null || s.previewSlide !== null,
   )
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
-
-  const handleDrop = (toIndex: number) => {
-    if (dragIndex !== null && dragIndex !== toIndex) {
-      useScheduleStore.getState().reorderItems(dragIndex, toIndex)
-    }
-    setDragIndex(null)
-  }
-
-  // Accept a verse dragged in from the Book or Context results.
-  const handleExternalDrop = (e: React.DragEvent) => {
-    const raw = e.dataTransfer.getData("application/json")
-    if (!raw) return
-    e.preventDefault()
-    try {
-      const p = JSON.parse(raw)
-      if (p.kind === "scripture" && p.verse) {
-        useScheduleStore
-          .getState()
-          .addScripture(
-            [p.verse],
-            p.reference ?? `${p.verse.book_name} ${p.verse.chapter}:${p.verse.verse}`,
-            { source: "manual" },
-          )
-      } else if (p.kind === "media" && p.media) {
-        useScheduleStore.getState().addMedia(p.media)
-      } else if (p.kind === "song" && p.id != null) {
-        // The library list only has a summary, so fetch the full song. get_song
-        // needs a hymnal slug, and payloads without one default to "sda".
-        void addDroppedSong(p.hymnal ?? "sda", p.id)
-      } else if (p.kind === "presentation" && p.presentationId) {
-        const pres = usePresentationStore.getState().items.find((i) => i.id === p.presentationId)
-        if (pres) useScheduleStore.getState().addPresentation(pres)
-      }
-    } catch {
-      /* ignore malformed payloads */
-    }
-  }
 
   return (
     <div data-slot="schedule-panel" className={cn(PIECE_SHELL, BAND_SLIM_COLUMN)}>
@@ -380,7 +353,7 @@ export function SchedulePanel() {
         ref={followSchedule}
         className="min-h-0 flex-1 overflow-y-auto piece-band:piece-tiny:block!"
         onDragOver={(e) => e.preventDefault()}
-        onDrop={handleExternalDrop}
+        onDrop={addDropped}
       >
         <div className={cn("flex flex-col gap-0.5", items.length === 0 && "h-full")}>
           {items.length === 0 && (
@@ -410,9 +383,6 @@ export function SchedulePanel() {
               isLive={liveRowOnAir && item === liveRow}
               isNext={previewHolds && item.id === cuedId && !(liveRowOnAir && item === liveRow)}
               isHighlighted={item.id === highlightedId}
-              onDragStart={setDragIndex}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
             />
           ))}
         </div>

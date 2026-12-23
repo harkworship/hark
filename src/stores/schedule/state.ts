@@ -68,7 +68,8 @@ export interface ScheduleState {
     opts?: { source?: ScheduleSource; at?: number },
   ) => void
   removeItem: (id: string) => void
-  reorderItems: (fromIndex: number, toIndex: number) => void
+  /** Puts a row where the row at `toIndex` is now. One already gone moves nothing. */
+  moveItem: (id: string, toIndex: number) => void
   clearSchedule: () => void
   flashItem: (id: string) => void
   setActiveItem: (id: string | null) => void

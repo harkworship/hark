@@ -373,3 +373,70 @@ describe("a song dropped from the library", () => {
     }
   })
 })
+
+describe("a row dragged up or down the schedule", () => {
+  let root: Root
+  const named = (id: string): ScheduleItem =>
+    ({ id, kind: "media", source: "manual", media: { ...media, id: `m-${id}` } }) as ScheduleItem
+  const order = () => useScheduleStore.getState().items.map((i) => i.id)
+  const row = (id: string) =>
+    document.querySelector(`[data-schedule-idx="${order().indexOf(id)}"]`) as HTMLElement
+
+  /** What a drag carries, filled when it starts, as the browser does. */
+  function carried() {
+    const held = new Map<string, string>()
+    return {
+      types: held.keys(),
+      setData: (type: string, data: string) => void held.set(type, data),
+      getData: (type: string) => held.get(type) ?? "",
+    }
+  }
+  function send(el: Element, name: "dragstart" | "drop", dataTransfer: object) {
+    const e = new Event(name, { bubbles: true, cancelable: true })
+    Object.assign(e, { dataTransfer })
+    act(() => void el.dispatchEvent(e))
+  }
+
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    document.body.innerHTML = ""
+    const items = ["a", "b", "c", "d"].map(named)
+    useScheduleStore.setState({ items, liveItem: null, cuedItem: null })
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SchedulePanel />))
+  })
+
+  afterEach(() => act(() => root.unmount()))
+
+  it("lands on the row it was dropped on", () => {
+    const drag = carried()
+    send(row("a"), "dragstart", drag)
+    send(row("c"), "drop", drag)
+    expect(order()).toEqual(["b", "c", "a", "d"])
+  })
+
+  it("is still the one that moves when a row above it went meanwhile", () => {
+    const drag = carried()
+    send(row("b"), "dragstart", drag)
+    act(() => useScheduleStore.getState().removeItem("a"))
+    send(row("d"), "drop", drag)
+    expect(order()).toEqual(["c", "d", "b"])
+  })
+
+  it("moves nothing when it was itself removed meanwhile", () => {
+    const drag = carried()
+    send(row("b"), "dragstart", drag)
+    act(() => useScheduleStore.getState().removeItem("b"))
+    send(row("a"), "drop", drag)
+    expect(order()).toEqual(["a", "c", "d"])
+  })
+
+  it("is forgotten when let go outside, so the next thing dropped only adds itself", () => {
+    send(row("a"), "dragstart", carried())
+    const picture = carried()
+    picture.setData("application/json", JSON.stringify({ kind: "media", media }))
+    send(row("c"), "drop", picture)
+    expect(order().slice(0, 4)).toEqual(["a", "b", "c", "d"])
+    expect(order()).toHaveLength(5)
+  })
+})

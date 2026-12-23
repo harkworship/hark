@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { startDrag } from "@/lib/dragged"
 import { cn } from "@/lib/utils"
 import type { HymnalInfo, Song, SongSummary } from "@/types"
 import type { ScheduleSlide } from "@/types/schedule"
@@ -465,17 +466,7 @@ function SongRow({ song, showHymnal }: { song: SongSummary; showHymnal: boolean 
   return (
     <button
       draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData(
-          "application/json",
-          JSON.stringify({
-            kind: "song",
-            hymnal: song.hymnalSlug,
-            id: song.id,
-          }),
-        )
-        e.dataTransfer.effectAllowed = "copy"
-      }}
+      onDragStart={(e) => startDrag(e, { kind: "song", hymnal: song.hymnalSlug, id: song.id })}
       onClick={() => void openSong(song.hymnalSlug, song.id)}
       className="flex items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:bg-control-hover"
     >
