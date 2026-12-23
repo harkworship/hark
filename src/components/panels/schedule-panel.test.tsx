@@ -291,7 +291,7 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     return e
   }
 
-  it("still adds a dragged-in item, and a file dropped there does not leave Hark", async () => {
+  it("still adds a dragged-in item, and a file or link dropped there does not leave Hark", async () => {
     await act(async () => root.render(<SchedulePanel />))
     const panel = document.querySelector('[data-slot="schedule-panel"]')!
     const list = panel.querySelector(".overflow-y-auto")!
@@ -300,15 +300,16 @@ describe("drops on the schedule panel with the file drop guard on", () => {
     expect(added.defaultPrevented).toBe(true)
     expect(useScheduleStore.getState().items).toHaveLength(1)
 
-    const file = dropOn(list, ["Files"])
-    expect(file.defaultPrevented).toBe(true)
-    expect(useScheduleStore.getState().items).toHaveLength(1)
+    for (const type of ["Files", "text/uri-list"]) {
+      expect(dropOn(list, [type]).defaultPrevented).toBe(true)
+      expect(useScheduleStore.getState().items).toHaveLength(1)
+    }
   })
 
-  it("prevents a file dropped on the header, which takes no drops", async () => {
+  it("prevents a file or link dropped on the header, which takes no drops", async () => {
     await act(async () => root.render(<SchedulePanel />))
     const header = document.querySelector('[data-slot="schedule-panel"] button')!
     expect(dropOn(header, ["Files"]).defaultPrevented).toBe(true)
-    expect(dropOn(header, ["text/plain"]).defaultPrevented).toBe(false)
+    expect(dropOn(header, ["text/uri-list"]).defaultPrevented).toBe(true)
   })
 })
