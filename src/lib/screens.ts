@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
+import { emit, listen } from "@tauri-apps/api/event"
 import { failureReporter } from "@/engine/tauri"
 
 /** The two fullscreen windows: the audience output and the stage display. */
@@ -131,6 +131,24 @@ export interface MediaEnded {
 }
 
 /**
+ * Sent by a screen window that couldn't hear or read what it should show
+ * (`content`), or whether NDI wants its picture (`ndi`). The room must never
+ * see an error, so the main window tells the operator.
+ */
+export const SCREEN_TROUBLE = "screen-trouble"
+
+export interface ScreenTrouble {
+  screen: Screen
+  what: "content" | "ndi"
+}
+
+/** Called from inside a fullscreen window, to have the main window say what went wrong. */
+export function tellOperator(trouble: ScreenTrouble, error: unknown) {
+  console.error(`[screens] ${trouble.screen} ${trouble.what}`, error)
+  void emit<ScreenTrouble>(SCREEN_TROUBLE, trouble).catch(() => {})
+}
+
+/**
  * Called from inside a fullscreen window. The backend hides it and then tells
  * the main window, so a failed hide never shows the screen as closed.
  */
@@ -141,7 +159,8 @@ export function hideSelf(screen: Screen) {
 /**
  * Follow backend state from a screen window: listen for changes first, then
  * fetch the current value. The fetch only applies if no change arrived in the
- * meantime, so a slow snapshot never overwrites newer content.
+ * meantime, so a slow snapshot never overwrites newer content. A fetch that
+ * fails is tried once more before it is reported.
  */
 export function followState<T>(
   event: string,
@@ -155,17 +174,23 @@ export function followState<T>(
     heard = true
     apply(e.payload ?? null, true)
   })
-  const report = (what: string) => (e: unknown) => {
-    if (!disposed) failed(what, e)
+  const read = async (tries: number) => {
+    let value: T | null
+    try {
+      value = await invoke<T | null>(command)
+    } catch (e) {
+      // A change that came in meanwhile brought everything, so nothing is missing.
+      if (heard || disposed) return
+      if (tries > 1) return read(tries - 1)
+      return failed(`read ${command}`, e)
+    }
+    if (!heard && !disposed) apply(value ?? null, false)
   }
   unlisten.then(
-    () =>
-      invoke<T | null>(command)
-        .then((value) => {
-          if (!heard && !disposed) apply(value ?? null, false)
-        })
-        .catch(report(`read ${command}`)),
-    report(`listen for ${event}`),
+    () => read(2),
+    (e) => {
+      if (!disposed) failed(`listen for ${event}`, e)
+    },
   )
   return () => {
     disposed = true

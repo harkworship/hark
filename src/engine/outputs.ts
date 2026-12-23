@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { availableMonitors } from "@tauri-apps/api/window"
 import { isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
+import { useNdiFeeds } from "@/stores/ndi-store"
 import {
   roomShowsRetained,
   secondaryDisplay,
@@ -14,9 +15,11 @@ import {
   followState,
   FRAME_APPLIED,
   HIDDEN,
+  SCREEN_TROUBLE,
   type Display,
   type Placement,
   type Screen,
+  type ScreenTrouble,
 } from "@/lib/screens"
 import { notify } from "./notify"
 import { displayLabel } from "@/lib/display-labels"
@@ -363,12 +366,35 @@ export const outputs = {
   toggle,
 }
 
+/** Say what a screen window reported about itself, since the room must not see it. */
+function sayTrouble({ screen, what }: ScreenTrouble) {
+  const live = screen === "live"
+  if (what === "content") {
+    notify.error(live ? "The room screen may be behind" : "The stage screen may be behind", {
+      id: `behind-${screen}`,
+      detail: `Check what ${live ? "the room sees" : "it shows"}. If it's wrong, press Show again, or close Hark and open it again.`,
+    })
+    return
+  }
+  // With no feed running or starting, nothing is missing.
+  const feed = useNdiFeeds.getState()[live ? "audience" : "stage"]
+  if (!feed.on && !feed.busy && !feed.unknown) return
+  notify.error(
+    live ? "NDI may not be getting the picture" : "Stage NDI may not be getting the picture",
+    {
+      id: `ndi-picture-${screen}`,
+      detail: "Turn NDI off and on again under Screens.",
+    },
+  )
+}
+
 export function startOutputEvents(): () => void {
   // Listen first, so a screen hidden while the first refresh is out is heard.
   const off = on<Screen>(HIDDEN, (screen) => {
     hides[screen]++
     setOpen(screen, false)
   })
+  const offTrouble = on<ScreenTrouble>(SCREEN_TROUBLE, sayTrouble)
   refresh()
   // The backend keeps the live frame across a reload of this window, so the
   // room can show something while Program here is still empty.
@@ -384,6 +410,7 @@ export function startOutputEvents(): () => void {
   })
   return () => {
     off()
+    offTrouble()
     unfollow()
   }
 }

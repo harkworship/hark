@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { followState, hideSelf } from "@/lib/screens"
+import { all, reportListenFailures } from "@/engine/tauri"
+import { followState, hideSelf, tellOperator } from "@/lib/screens"
 import { StageLayout } from "./stage-layout"
 import { wrapText } from "@/lib/verse-renderer"
 import { useNdiCapture } from "@/hooks/use-ndi-capture"
@@ -111,16 +112,22 @@ export function StageDisplayView() {
 
   // The live payload gives the current item. Stage data gives the next item and message.
   useEffect(() => {
-    const unfollowLive = followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
-      payloadRef.current = p
-      setPayload(p)
-      drawStage()
-    })
-    const unfollowStage = followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
-      stageDataRef.current = d
-      setStageData(d)
-      drawStage()
-    })
+    const unfollow = reportListenFailures(
+      (e) => tellOperator({ screen: "stage", what: "content" }, e),
+      () =>
+        all([
+          followState<LivePayload>("live-output-changed", "get_live_output", (p) => {
+            payloadRef.current = p
+            setPayload(p)
+            drawStage()
+          }),
+          followState<StageData>("stage-data-changed", "get_stage_data", (d) => {
+            stageDataRef.current = d
+            setStageData(d)
+            drawStage()
+          }),
+        ]),
+    )
 
     // Esc hides the stage display, for when it covers the operator's screen.
     const onKey = (e: KeyboardEvent) => {
@@ -129,8 +136,7 @@ export function StageDisplayView() {
     window.addEventListener("keydown", onKey)
 
     return () => {
-      unfollowLive()
-      unfollowStage()
+      unfollow()
       window.removeEventListener("keydown", onKey)
     }
   }, [drawStage])

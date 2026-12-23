@@ -51,9 +51,40 @@ describe("followState", () => {
     await settle()
     refuse("no answer")
     await settle()
+    refuse("still no answer")
+    await settle()
 
-    expect(failed).toHaveBeenCalledWith(new Error("Could not read get: no answer"))
+    expect(failed.mock.calls).toEqual([[new Error("Could not read get: still no answer")]])
     expect(apply).not.toHaveBeenCalled()
+  })
+
+  it("reads once more when the first read fails, and says nothing if that works", async () => {
+    const failed = vi.fn()
+    const apply = vi.fn()
+    reportListenFailures(failed, () => followState<string>("changed", "get", apply))
+    await settle()
+    refuse("no answer")
+    await settle()
+    answer("snapshot")
+    await settle()
+
+    expect(order).toEqual(["listen", "fetch", "fetch"])
+    expect(apply.mock.calls).toEqual([["snapshot", false]])
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it("says nothing about a failed read once a change has brought everything", async () => {
+    const failed = vi.fn()
+    const apply = vi.fn()
+    reportListenFailures(failed, () => followState<string>("changed", "get", apply))
+    await settle()
+    fire("newer")
+    refuse("no answer")
+    await settle()
+
+    expect(order).toEqual(["listen", "fetch"])
+    expect(apply.mock.calls).toEqual([["newer", true]])
+    expect(failed).not.toHaveBeenCalled()
   })
 
   it("listens before it fetches and applies the snapshot when nothing changed", async () => {
