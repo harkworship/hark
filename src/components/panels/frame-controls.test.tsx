@@ -62,6 +62,25 @@ describe("frame controls", () => {
     expect(apply).toHaveBeenLastCalledWith({ frame: expect.objectContaining({ zoom: 1, x: 0.5 }) })
   })
 
+  it("zooms on Ctrl and scroll or a pinch, and leaves a plain scroll to the page", async () => {
+    await render(photo)
+    const pad = host.querySelector<HTMLElement>('[role="group"]')!
+    const wheel = (init: WheelEventInit) => {
+      const e = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init })
+      act(() => void pad.dispatchEvent(e))
+      return e
+    }
+    expect(wheel({ deltaY: -100 }).defaultPrevented).toBe(false)
+    expect(apply).not.toHaveBeenCalled()
+    // Ctrl and scroll would zoom the whole window if it were let through.
+    expect(wheel({ deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(apply).toHaveBeenLastCalledWith({ frame: expect.objectContaining({ zoom: 1.25 }) })
+    // A pinch sends many small moves, which add up to one step.
+    apply.mockClear()
+    for (let i = 0; i < 10; i++) wheel({ deltaY: -5, ctrlKey: true })
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
   it("mirrors, and offers Reset only once something is changed", async () => {
     await render(photo)
     expect(host.textContent).not.toContain("Reset")

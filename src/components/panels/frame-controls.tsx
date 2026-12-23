@@ -1,4 +1,4 @@
-import { useRef } from "react"
+import { useEffect, useEffectEvent, useRef } from "react"
 import {
   ContrastIcon,
   FlipHorizontal2Icon,
@@ -18,6 +18,7 @@ import {
   zoomLabel,
   mediaStyle,
 } from "@/lib/media-frame"
+import { MOD } from "@/lib/keys"
 import { playable } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
@@ -25,6 +26,8 @@ import { isNonWide } from "@/lib/screen-geometry"
 import type { MediaFrame, MediaItem } from "@/types"
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
+/** How far to scroll for one step of zoom, in pixels. A pinch sends many small moves. */
+const WHEEL_STEP = 40
 const RANGE = "h-1 min-w-0 flex-1 cursor-pointer accent-action"
 
 interface FrameProps {
@@ -76,8 +79,8 @@ export function ZoomButtons({ media, apply, className }: FrameProps & { classNam
 /**
  * Framing for the image or video on screen: zoom, which part shows, mirror,
  * brightness and contrast. The picture on the left marks what the room sees.
- * Drag the mark to move it, scroll on it to zoom, or use the arrow keys and
- * plus and minus.
+ * Drag the mark to move it, hold Ctrl and scroll to zoom, or use the arrow
+ * keys and plus and minus.
  */
 export function FrameControls({ media, apply }: FrameProps) {
   const f = frameOf(media)
@@ -216,6 +219,24 @@ function FramePad({
     }
   }
 
+  // A plain scroll belongs to the box around the pad. A pinch on a touchpad
+  // arrives as a scroll with Ctrl held.
+  const travel = useRef(0)
+  const onWheel = useEffectEvent((e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return
+    e.preventDefault()
+    travel.current += e.deltaY
+    if (Math.abs(travel.current) < WHEEL_STEP) return
+    onChange({ zoom: stepZoom(frame.zoom, travel.current < 0 ? 1 : -1) })
+    travel.current = 0
+  })
+  useEffect(() => {
+    const pad = padRef.current
+    // React listens for the wheel passively, which could not stop the window zooming.
+    pad?.addEventListener("wheel", onWheel, { passive: false })
+    return () => pad?.removeEventListener("wheel", onWheel)
+  }, [])
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const step = e.shiftKey ? 0.2 : 0.05
     const keys: Record<string, Partial<MediaFrame>> = {
@@ -241,12 +262,8 @@ function FramePad({
       role="group"
       tabIndex={0}
       aria-label={`Framing, ${zoomLabel(frame.zoom)}. Arrow keys move, plus and minus zoom, 0 resets.`}
-      title="Drag the box to choose what shows. Scroll to zoom."
+      title={`Drag the box to choose what shows. Hold ${MOD.trim()} and scroll to zoom.`}
       onKeyDown={onKeyDown}
-      onWheel={(e) => {
-        if (e.deltaY === 0) return
-        onChange({ zoom: stepZoom(frame.zoom, e.deltaY < 0 ? 1 : -1) })
-      }}
       onPointerDown={(e) => {
         if (frame.zoom <= 1) return
         const r = e.currentTarget.getBoundingClientRect()
