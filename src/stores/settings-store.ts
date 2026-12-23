@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Store } from "@tauri-apps/plugin-store"
 import { openStore, saveOrReport } from "@/lib/saved-store"
+import { flag, number, oneOf, text } from "@/lib/saved-value"
 import { invoke } from "@tauri-apps/api/core"
 import { DEFAULT_TRANSITION } from "@/types/transition"
 import type { TransitionSpec } from "@/types/transition"
@@ -215,14 +216,6 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setSummaryFolder: (summaryFolder) => set({ summaryFolder }),
   setSummaryThemeId: (summaryThemeId) => set({ summaryThemeId }),
 }))
-
-const text = (v: unknown) => (typeof v === "string" ? v : undefined)
-const flag = (v: unknown) => (typeof v === "boolean" ? v : undefined)
-const number = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
-const oneOf =
-  <T extends string>(...choices: T[]) =>
-  (v: unknown) =>
-    choices.find((c) => c === v)
 
 /** Mic boost runs from nothing to twice as loud, and 1 leaves the mic as it is. */
 function savedGain(v: unknown): number | undefined {
