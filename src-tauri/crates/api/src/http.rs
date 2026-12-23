@@ -31,6 +31,20 @@ const KEY_HEADER: &str = "x-hark-key";
 const ROLE_HEADER: &str = "x-hark-role";
 /// Pair and control bodies are a few dozen bytes.
 const BODY_LIMIT: usize = 16 * 1024;
+/// Sent with the phone page. The relay sends the same ones with its copy
+/// (`relay/src/index.ts`), so change them in both. The page is one file that
+/// talks only to the server it came from.
+const PAGE_HEADERS: [(HeaderName, &str); 4] = [
+    (header::CACHE_CONTROL, "no-store"),
+    (header::REFERRER_POLICY, "no-referrer"),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+         img-src 'self' data: blob:; font-src data:; connect-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ),
+];
 /// How often an idle event stream sends a comment, so proxies keep it open.
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(15);
 
@@ -228,7 +242,7 @@ struct HealthResponse {
 /// The phone remote, a single page that pairs and then calls `/api/v1/*`.
 /// The settings QR code points here.
 async fn remote_page_handler() -> impl IntoResponse {
-    axum::response::Html(include_str!("remote.html"))
+    (PAGE_HEADERS, axum::response::Html(include_str!("remote.html")))
 }
 
 async fn health_handler() -> impl IntoResponse {
