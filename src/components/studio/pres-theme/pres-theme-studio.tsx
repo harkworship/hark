@@ -19,7 +19,7 @@ import {
   type DesignerTab,
 } from "../theme-kind"
 import { answerLeave } from "../theme-session"
-import { Stage } from "../slides/slides-studio"
+import { Stage } from "../slides/stage"
 import { endEditOnFocus, studioKey } from "../slides/studio-keys"
 import { HardToReadChip } from "./summary-bar"
 import { StudioLibrary } from "../slides/library"
