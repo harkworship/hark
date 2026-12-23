@@ -364,6 +364,12 @@ function forget(id: string) {
   return state.errors.filter((n) => n.id !== id)
 }
 
+/** The short notice came down. Show the next one waiting. */
+function showWaiting() {
+  const next = waiting.shift()
+  if (next) island.notify(next)
+}
+
 function spoken(n: { title: string; detail?: string }): string {
   return n.detail ? `${n.title}. ${n.detail}` : n.title
 }
@@ -509,6 +515,12 @@ export const island = {
     const next: Notice = { ...notice, id }
     waiting = waiting.filter((n) => n.id !== id)
     const place = busy.findIndex((n) => n.id === id)
+    // An error or work under way doesn't take the short notice's place, so a
+    // waiting one does. It goes first, so the new notice's words are read last.
+    if (timed?.id === id && (next.tone === "error" || next.tone === "busy")) {
+      forget(id)
+      showWaiting()
+    }
     let errors = forget(id)
     if (next.tone === "error") {
       // The same error again, a speech provider retrying say, moves up instead of piling on.
@@ -573,8 +585,7 @@ export const island = {
     const mine = saidBy?.id === id && saidBy.words === state.said
     if (saidBy?.id === id) saidBy = null
     showNotice({ errors: forget(id), ...(mine && { said: "" }) })
-    const next = wasTimed ? waiting.shift() : undefined
-    if (next) island.notify(next)
+    if (wasTimed) showWaiting()
   },
 
   /** Dismiss every error at once. */

@@ -533,6 +533,29 @@ describe("notices", () => {
     expect(island.get().notice).toMatchObject({ tone: "busy", title: "Importing" })
   })
 
+  it.each(["error", "busy"] as const)(
+    "brings a waiting Undo back when the short notice over it turns into: %s",
+    (tone) => {
+      const undo = { label: "Undo", run: () => {} }
+      island.notify({ tone: "info", title: "Removed Easter", ms: 20_000, action: undo })
+      vi.advanceTimersByTime(1000)
+      island.notify({ id: "photo", tone: "info", title: "Adding the photo" })
+      vi.advanceTimersByTime(1000)
+      island.notify({ id: "photo", tone, title: "The photo" })
+      expect(island.get().notice).toMatchObject({ title: "Removed Easter", action: undo })
+      expect(island.get()[tone === "error" ? "alarm" : "said"]).toBe("The photo")
+
+      // It has the time it had left, and doesn't come back again after that.
+      vi.advanceTimersByTime(18_999)
+      expect(island.get().notice?.title).toBe("Removed Easter")
+      vi.advanceTimersByTime(1)
+      expect(island.get().notice?.title).toBe(tone === "busy" ? "The photo" : undefined)
+      island.notify({ tone: "success", title: "Saved" })
+      vi.advanceTimersByTime(4000)
+      expect(island.get().notice?.title).toBe(tone === "busy" ? "The photo" : undefined)
+    },
+  )
+
   it("does not bring back a notice that asked not to requeue, but does bring back an Undo", () => {
     const run = () => {}
     island.notify({
