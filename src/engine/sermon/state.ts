@@ -135,6 +135,8 @@ export const sermonState = {
   saved: new Map<number, string>(),
   /** The file name each generation's summary was given, so resuming writes the same file. */
   files: new Map<number, string>(),
+  /** The save into the summary folder that is running. The next one waits for it. */
+  saving: Promise.resolve() as Promise<unknown>,
   /** The sermon the "5 minutes left" card was shown for. */
   warnedLow: null as number | null,
   /** The sermon the three-hour card was shown for. */

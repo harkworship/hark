@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { BroadcastTheme } from "@/types/broadcast"
 
 const invokeMock = vi.fn()
@@ -185,6 +185,63 @@ describe("broadcast store preview/program", () => {
         payload: expect.objectContaining({ theme: expect.objectContaining({ id: song.id }) }),
       }),
     )
+  })
+})
+
+describe("a frame that doesn't reach the room screen", () => {
+  beforeEach(() => {
+    vi.resetModules()
+  })
+  afterEach(() => {
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+  })
+
+  const stores = async () => {
+    const { useBroadcastStore } = await import("./broadcast-store")
+    const { island } = await import("@/engine/island")
+    const said = () => island.get().errors.map((e) => e.title)
+    return { store: useBroadcastStore.getState(), island, said }
+  }
+  const settled = () => new Promise<void>((done) => setTimeout(done))
+  const john = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
+
+  it("says so once, and sends the same frame again on Try again", async () => {
+    const { store, island, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    store.setProgram(john)
+    store.toggleBlack()
+    await settled()
+    expect(said()).toEqual(["The room screen didn't update"])
+
+    invokeMock.mockReset()
+    invokeMock.mockResolvedValue(undefined)
+    island.get().errors[0].action!.run()
+    await settled()
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith(
+      "set_live_output",
+      expect.objectContaining({ payload: expect.objectContaining({ verse: null }) }),
+    )
+    expect(said()).toEqual([])
+  })
+
+  it("goes by the newest frame, whichever answers last", async () => {
+    const { store, said } = await stores()
+    let failFirst: (why: string) => void = () => {}
+    invokeMock.mockReturnValueOnce(new Promise((_, fail) => (failFirst = fail)))
+    invokeMock.mockResolvedValue(undefined)
+    store.setProgram(john)
+    store.clearProgram()
+    failFirst("the output is gone")
+    await settled()
+    expect(said()).toEqual([])
+  })
+
+  it("leaves a push made to show a hidden window to the message that has for it", async () => {
+    const { store, said } = await stores()
+    invokeMock.mockRejectedValue("the output is gone")
+    expect(await store.syncProgramToOutput(7)).toBe(false)
+    expect(said()).toEqual([])
   })
 })
 

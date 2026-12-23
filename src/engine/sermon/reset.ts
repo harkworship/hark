@@ -19,6 +19,7 @@ export function resetSermonState(): void {
   sermonState.ended.clear()
   sermonState.saved.clear()
   sermonState.files.clear()
+  sermonState.saving = Promise.resolve()
   sermonState.warnedLow = null
   sermonState.longAsked = null
   setResume(null)

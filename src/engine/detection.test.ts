@@ -30,6 +30,8 @@ import { startKeymap } from "./keymap"
 import { transcription } from "./transcription"
 
 const pending = new Map<number, (v: Verse | null) => void>()
+/** The reason get_verse can't read any verse, when a test sets it. */
+let versesFail: string | null = null
 /** What get_song answers with instead of the song, when a test sets it. */
 let songAnswer: (() => Promise<Song | null>) | null = null
 /** Chapters get_chapter answers with, by `book:chapter`. */
@@ -39,7 +41,9 @@ const handlers = new Map<string, (e: { payload: unknown }) => void>()
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args: { verse: number; bookNumber: number; chapter: number }) =>
     cmd === "get_verse"
-      ? new Promise((resolve) => pending.set(args.verse, resolve))
+      ? versesFail
+        ? Promise.reject(versesFail)
+        : new Promise((resolve) => pending.set(args.verse, resolve))
       : cmd === "get_chapter"
         ? Promise.resolve(chapters.get(`${args.bookNumber}:${args.chapter}`) ?? [])
         : cmd === "get_song"
@@ -94,6 +98,7 @@ function verse(n: number): Verse {
 
 beforeEach(() => {
   pending.clear()
+  versesFail = null
   songAnswer = null
   chapters.clear()
   forgetChapters()
@@ -470,6 +475,44 @@ describe("handleDetections", () => {
 
     expect(take).not.toHaveBeenCalled()
     expect(heardTitles()).toEqual(["John 3:16"])
+  })
+})
+
+describe("a verse whose words can't be read", () => {
+  beforeEach(() => {
+    versesFail = "database is locked"
+  })
+
+  it("says it was heard, rather than nothing at all", async () => {
+    await handleDetections([detection(16)])
+    expect(heardTitles()).toEqual([])
+    expect(island.get().notice).toMatchObject({
+      tone: "warn",
+      title: "Heard John 3:16, but couldn't open it",
+    })
+  })
+
+  it("still offers it when the detector sent its words", async () => {
+    await handleDetections([{ ...detection(16), verse_text: "For God so loved" }])
+    expect(heardTitles()).toEqual(["John 3:16"])
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says nothing about one it was unsure of, or only suggests", async () => {
+    await handleDetections([{ ...detection(16), confidence: 0.5 }])
+    await handleDetections([detection(17, "vector")])
+    expect(island.get().notice).toBeNull()
+  })
+
+  it("says nothing when a newer verse has been heard since", async () => {
+    const older = handleDetections([detection(16)])
+    versesFail = null
+    const newer = handleDetections([detection(17)])
+    await older
+    expect(island.get().notice).toBeNull()
+    pending.get(17)?.(verse(17))
+    await newer
+    expect(heardTitles()).toEqual(["John 3:17"])
   })
 })
 
@@ -1075,6 +1118,25 @@ describe("handleSongDetections", () => {
         title: "Heard Hymn 250, but couldn't open it",
       })
     }
+  })
+
+  it("says nothing about a hymn it was unsure of, or one that is on screen already", async () => {
+    songAnswer = () => Promise.reject(new Error("db locked"))
+    await handleSongDetections([song({ confidence: 0.5, autoQueued: false })])
+    expect(island.get().notice).toBeNull()
+
+    putOnAir({
+      ...BASE,
+      id: "h1",
+      kind: "song",
+      songId: 250,
+      hymnalSlug: "sda",
+      title: "Amazing Grace",
+      number: 250,
+      sections: [],
+    } as unknown as ScheduleItem)
+    await handleSongDetections([song({})])
+    expect(island.get().notice).toBeNull()
   })
 
   it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {
