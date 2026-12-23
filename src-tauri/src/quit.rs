@@ -23,9 +23,10 @@ use tauri::{AppHandle, Manager, Runtime, State};
 /// The id of Hark's own Quit item.
 pub const QUIT_ID: &str = "hark-quit";
 
-/// The page waits up to 2 s for its saves when the window closes
-/// (`CLOSE_WAIT_MS` in src/desks/persist.ts). Quit ends the app this long after
-/// asking, so a page that never answers can not keep Hark open.
+/// Quit ends the app this long after asking, so a page that never answers can
+/// not keep Hark open. The page answers (`close_heard`) before it saves. If that
+/// answer is lost, its 2 s wait on the desks still fits (`CLOSE_WAIT_MS` in
+/// src/components/studio/save-on-close.ts).
 pub const QUIT_WAIT: Duration = Duration::from_secs(5);
 
 /// The last Quit the page hasn't answered yet, by number. 0 once it has.
@@ -131,12 +132,12 @@ mod tests {
     }
 
     #[test]
-    fn quit_waits_longer_than_the_page_waits_for_its_saves() {
-        let store = include_str!("../../src/desks/persist.ts");
-        let ms: u64 = store
+    fn quit_waits_longer_than_the_page_waits_for_the_desks() {
+        let page = include_str!("../../src/components/studio/save-on-close.ts");
+        let ms: u64 = page
             .lines()
             .find_map(|l| l.strip_prefix("const CLOSE_WAIT_MS = "))
-            .expect("CLOSE_WAIT_MS in src/desks/persist.ts")
+            .expect("CLOSE_WAIT_MS in src/components/studio/save-on-close.ts")
             .trim()
             .parse()
             .unwrap();
