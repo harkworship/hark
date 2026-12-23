@@ -6,11 +6,11 @@ import App from "@/app/App"
 import { CrashCard } from "@/components/crash-card"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { bibleActions } from "@/search/bible"
 import { startEngine } from "@/engine"
 import { notify } from "@/engine/notify"
 import { transcription } from "@/engine/transcription"
 import { announceKeyChanges } from "@/lib/key-notice"
+import { readBibleNames, retryBibleNames } from "@/app/bible-names"
 import { announceLibraryFault } from "@/app/library-notice"
 import { loadSavedData } from "@/app/startup"
 import { saveOnClose } from "@/components/studio/save-on-close"
@@ -130,12 +130,17 @@ function afterDrawn(go: () => void) {
  */
 export function boot(root: Root): Promise<void> {
   return stopOldSession()
-    .then(() => loadSavedData())
-    .catch((e: unknown) => {
-      console.error("[startup] saved data did not finish loading", e)
-      return null
-    })
-    .then((loaded) => {
+    .then(() =>
+      Promise.all([
+        loadSavedData().catch((e: unknown) => {
+          console.error("[startup] saved data did not finish loading", e)
+          return null
+        }),
+        // Before the first paint, so no verse is seen without its Bible's name.
+        readBibleNames(),
+      ]),
+    )
+    .then(([loaded, named]) => {
       // Only the main window holds the Studio, so only it waits to save on close.
       // The save leaves out a part that didn't load by itself.
       void saveOnClose(getCurrentWindow()).catch(console.error)
@@ -155,8 +160,6 @@ export function boot(root: Root): Promise<void> {
         ),
       )
       hideBootScreen()
-      // The finder and the Bible picker name translations by abbreviation.
-      bibleActions.loadTranslations().catch(console.error)
       if (!loaded) {
         notify.error("Hark did not finish loading saved data")
       } else if (loaded.failed.length > 0) {
@@ -177,7 +180,9 @@ export function boot(root: Root): Promise<void> {
           detail: `Left out: ${leftOut.map((l) => `${l.count} from the ${l.part}`).join(", ")}. Add ${items === 1 ? "it" : "them"} again if you need to. A copy of the old file is kept.`,
         })
       }
-      void announceLibraryFault()
+      void announceLibraryFault().then((opened) => {
+        if (opened && !named) return retryBibleNames()
+      })
       announceKeyChanges(takeKeyNotice(), useSettingsStore.getState().hotkeys)
       startEngine((part, e) => {
         console.error(`[engine] ${part} did not start`, e)

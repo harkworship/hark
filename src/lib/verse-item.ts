@@ -8,12 +8,6 @@ export function toVerseRenderData(verse: Verse, translation: string): VerseRende
   }
 }
 
-/** Resolve the active translation abbreviation (defaults to KJV). */
-export function currentTranslationAbbrev(): string {
-  const s = useBibleStore.getState()
-  return s.translations.find((t) => t.id === s.activeTranslationId)?.abbreviation ?? "KJV"
-}
-
 /** The abbreviation of a translation on this computer, or undefined if it isn't here. */
 export function knownTranslationAbbrev(id: number | undefined): string | undefined {
   return useBibleStore.getState().translations.find((t) => t.id === id)?.abbreviation
@@ -23,13 +17,10 @@ export function knownTranslationAbbrev(id: number | undefined): string | undefin
  * The abbreviation of the translation some verse text is in. The picker may
  * have moved on since the text was loaded, so the label follows the text.
  * `saved` is the abbreviation kept with the text, for a Bible removed since.
- * A removed Bible with nothing saved gets no label rather than a wrong one.
- * Before the list loads, an unknown id falls back to the active translation.
+ * Text saved without a translation takes the active one's. A Bible that isn't
+ * in the list, or a list that isn't here, gives no label rather than a wrong one.
  */
 export function translationAbbrev(id: number | undefined, saved?: string): string {
-  const found = knownTranslationAbbrev(id)
-  if (found) return found
-  if (saved) return saved
-  const loaded = useBibleStore.getState().translations.length > 0
-  return loaded && id !== undefined ? "" : currentTranslationAbbrev()
+  if (id !== undefined) return knownTranslationAbbrev(id) || saved || ""
+  return saved || knownTranslationAbbrev(useBibleStore.getState().activeTranslationId) || ""
 }

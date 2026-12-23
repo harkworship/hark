@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useSettingsDialogStore } from "@/lib/settings-dialog"
+import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
 import { NO_CODES, NO_HOLD, SERVERS_OFF, useRemoteStore } from "@/stores/remote-store"
@@ -21,7 +22,7 @@ import { NOT_RUNNING } from "./not-running"
 import { forgetChapters } from "@/lib/chapters"
 import { currentHeardId, snapshot } from "./remote-snapshot"
 import { setProgramEnded, setProgress } from "./program-progress"
-import type { MediaItem, Presentation, TextElement } from "@/types"
+import type { MediaItem, Presentation, TextElement, Translation } from "@/types"
 
 const mockInvoke = vi.fn()
 
@@ -1642,7 +1643,10 @@ describe("remote v2", () => {
   it("names the next verse once its chapter loads, not the last slide", async () => {
     const { stop } = await running()
     const [b0, s0] = [useBroadcastStore.getState(), useScheduleStore.getState()]
+    const { translations } = useBibleStore.getState()
+    useBibleStore.setState({ translations: [{ id: 1, abbreviation: "KJV" } as Translation] })
     onTestFinished(() => {
+      useBibleStore.setState({ translations })
       useBroadcastStore.setState(b0, true)
       useScheduleStore.setState(s0, true)
       forgetChapters()

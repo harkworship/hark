@@ -24,13 +24,15 @@ const WORDS: Record<LibraryFault, { title: string; detail: string }> = {
 /**
  * Tell the operator at start if the library did not open, before they look
  * for a verse and find none. A backend that can't say is only logged: the
- * first lookup reports its own error.
+ * first lookup reports its own error. Says whether the built-in Bibles opened.
  */
-export async function announceLibraryFault(): Promise<void> {
+export async function announceLibraryFault(): Promise<boolean> {
   try {
     const fault = await invoke<LibraryFault | null>("library_fault")
     if (fault) notify.error(WORDS[fault].title, { detail: WORDS[fault].detail })
+    return !fault || fault === "additionsUnread"
   } catch (e) {
     console.error("[startup] could not ask about the library", e)
+    return true
   }
 }

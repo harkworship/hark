@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, error, render } =
+const { order, stopAll, load, saveOnClose, names, retry, opened, engine, error, render } =
   vi.hoisted(() => {
     const order: string[] = []
     return {
@@ -15,8 +15,9 @@ const { order, stopAll, load, saveOnClose, translations, libraryFault, engine, e
         return Promise.resolve({ failed: [], unopenedDecks: 0, leftOut: [] })
       }),
       saveOnClose: vi.fn(() => Promise.resolve()),
-      translations: vi.fn(() => Promise.resolve()),
-      libraryFault: vi.fn(() => Promise.resolve()),
+      names: vi.fn(() => Promise.resolve(true)),
+      retry: vi.fn(() => Promise.resolve()),
+      opened: vi.fn(() => Promise.resolve(true)),
       engine: vi.fn((failed: (part: string, e: unknown) => void) => {
         order.push("engine")
         void failed
@@ -36,14 +37,14 @@ vi.mock("@/components/error-boundary", () => ({
 vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: unknown }) => children,
 }))
-vi.mock("@/search/bible", () => ({ bibleActions: { loadTranslations: translations } }))
 vi.mock("@/engine", () => ({ startEngine: engine }))
 vi.mock("@/engine/notify", () => ({ notify: { error } }))
 vi.mock("@/engine/transcription", () => ({ transcription: { stopAll } }))
 vi.mock("@/components/studio/save-on-close", () => ({ saveOnClose }))
 vi.mock("@/app/startup", () => ({ loadSavedData: load }))
 vi.mock("@/lib/key-notice", () => ({ announceKeyChanges: vi.fn() }))
-vi.mock("@/app/library-notice", () => ({ announceLibraryFault: libraryFault }))
+vi.mock("@/app/library-notice", () => ({ announceLibraryFault: opened }))
+vi.mock("@/app/bible-names", () => ({ readBibleNames: names, retryBibleNames: retry }))
 vi.mock("@/stores/settings-store", () => ({
   takeKeyNotice: () => null,
   useSettingsStore: { getState: () => ({ hotkeys: {} }) },
@@ -82,9 +83,35 @@ describe("boot", () => {
 
     expect(order).toEqual(["stopAll", "load", "render", "engine"])
     expect(saveOnClose).toHaveBeenCalledTimes(1)
-    expect(translations).toHaveBeenCalledTimes(1)
-    expect(libraryFault).toHaveBeenCalledTimes(1)
+    expect(names).toHaveBeenCalledTimes(1)
+    expect(opened).toHaveBeenCalledTimes(1)
+    expect(retry).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+  })
+
+  it("has the Bibles' names before the first paint, so no verse changes its label", async () => {
+    let came!: (named: boolean) => void
+    names.mockReturnValueOnce(new Promise((r) => (came = r)))
+    const booted = boot(root)
+    await vi.waitFor(() => expect(order).toContain("load"))
+    await Promise.resolve()
+    expect(render).not.toHaveBeenCalled()
+    came(true)
+    await booted
+    expect(render).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["tries for the names again when the first read failed", true, 1],
+    ["leaves the names when the library didn't open, which has its own message", false, 0],
+  ])("%s", async (_, library, times) => {
+    names.mockResolvedValueOnce(false)
+    opened.mockResolvedValueOnce(library)
+    await boot(root)
+    await Promise.resolve()
+
+    expect(order).toEqual(["stopAll", "load", "render", "engine"])
+    expect(retry).toHaveBeenCalledTimes(times)
   })
 
   describe("startup loader", () => {
