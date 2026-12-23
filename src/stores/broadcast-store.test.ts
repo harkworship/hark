@@ -143,6 +143,17 @@ describe("broadcast store preview/program", () => {
     expect(isHeld(useBroadcastStore.getState())).toBe(false)
   })
 
+  it("a countdown with no time left takes nothing off the screen", async () => {
+    const { useBroadcastStore } = await import("./broadcast-store")
+    const verse = { reference: "John 3:16", segments: [{ text: "For God so loved" }] }
+    useBroadcastStore.getState().setProgram(verse)
+    useBroadcastStore
+      .getState()
+      .startCountdown({ endsAtEpochMs: Date.now(), message: "", onZero: "black" })
+    expect(useBroadcastStore.getState().program).toEqual(verse)
+    expect(useBroadcastStore.getState().programCountdown).toBeNull()
+  })
+
   it("toggleBlack() does not bring back a go-black countdown that ran out while blank", async () => {
     vi.useFakeTimers()
     try {

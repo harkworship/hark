@@ -20,6 +20,9 @@ const ON_ZERO: { value: CountdownState["onZero"]; label: string; hint: string }[
   { value: "message", label: "Show message", hint: "Show the end message" },
 ]
 
+/** A day. A timer longer than about 24 days would end at once and black the room. */
+const MAX_MINUTES = 24 * 60
+
 /**
  * Start Countdown dialog. It computes the end time once and puts a countdown
  * that ticks on its own on the live output. An optional looping video can play
@@ -34,7 +37,9 @@ export function CountdownDialog({
   onOpenChange: (open: boolean) => void
   onCloseAutoFocus?: (e: Event) => void
 }) {
-  const [minutes, setMinutes] = useState(5)
+  // As typed, so the field can be empty on the way to another number.
+  const [minutes, setMinutes] = useState("5")
+  const length = Math.round(Number(minutes) * 60) * 1000
   const [message, setMessage] = useState("Service begins in")
   const [onZero, setOnZero] = useState<CountdownState["onZero"]>("black")
   const [endMessage, setEndMessage] = useState("Welcome!")
@@ -59,9 +64,8 @@ export function CountdownDialog({
   }
 
   const start = () => {
-    const ms = Math.max(0, Math.round(minutes * 60_000))
     useBroadcastStore.getState().startCountdown({
-      endsAtEpochMs: Date.now() + ms,
+      endsAtEpochMs: Date.now() + length,
       message: message.trim(),
       onZero,
       endMessage: endMessage.trim() || undefined,
@@ -86,9 +90,14 @@ export function CountdownDialog({
             <Input
               type="number"
               min={0}
+              max={MAX_MINUTES}
               step={0.5}
               value={minutes}
-              onChange={(e) => setMinutes(Math.max(0, Number(e.target.value)))}
+              onChange={(e) =>
+                setMinutes(
+                  Number(e.target.value) > MAX_MINUTES ? String(MAX_MINUTES) : e.target.value,
+                )
+              }
               className="w-24"
             />
           </div>
@@ -163,7 +172,7 @@ export function CountdownDialog({
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button size="sm" onClick={start} disabled={adding}>
+          <Button size="sm" onClick={start} disabled={adding || length <= 0}>
             Go live
           </Button>
         </DialogFooter>
