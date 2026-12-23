@@ -187,6 +187,8 @@ describe("showing a hidden room window", () => {
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
     replies.get("show_live_output")!({ chosen: true, display: laptop, index: 0, on: laptop })
     await shown
+    // The show stops listening for the window's answer.
+    expect(handlers.has("live-output-applied")).toBe(false)
     // Nothing is sent after the show, so no frame lands once the room sees it.
     expect(asked.map((a) => a.cmd)).toEqual(["set_live_output", "show_live_output"])
   })

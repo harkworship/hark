@@ -53,6 +53,18 @@ describe("Studio slide actions with undo and redo", () => {
     expect(ids()).toEqual(["s0", "s3", "s1", "s2", "s4"])
   })
 
+  it("drops what was undone once a new edit is made", async () => {
+    const { get, ids } = await openDeck()
+    get().moveSlides(["s1"], 3)
+    get().undo()
+    expect(get().future).toHaveLength(1)
+    get().setSlidesHidden(["s2"], true)
+    expect(get().future).toEqual([])
+    get().redo()
+    expect(ids()).toEqual(["s0", "s1", "s2", "s3", "s4"])
+    expect(get().draft!.slides[2].hidden).toBe(true)
+  })
+
   it("moveSlides to the same place takes no undo step", async () => {
     const { get } = await openDeck()
     get().moveSlides(["s1"], 1)

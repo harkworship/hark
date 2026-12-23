@@ -2528,6 +2528,17 @@ describe("SlidesStudio", () => {
         expect(runs()).toEqual([[{ text: "x" }]])
       })
 
+      it("drops the typing it took back once something else is typed", () => {
+        const box = openBox([{ runs: [{ text: "x" }] }])
+        selectFrom([textNodes(box)[0], 0])
+        typeIn(box, "Gra")
+        key(box, "z", { ctrlKey: true })
+        expect(runs()).toEqual([[{ text: "x" }]])
+        typeIn(box, "Ho")
+        key(box, "z", { ctrlKey: true, shiftKey: true })
+        expect(runs()).toEqual([[{ text: "Hox" }]])
+      })
+
       it("answers the browser's own undo and redo, as from the Edit menu", () => {
         const box = openBox([{ runs: [{ text: "Grace" }] }])
         selectWord(box, "Grace")

@@ -1151,6 +1151,24 @@ describe("handleSongDetections", () => {
     expect(island.get().notice).toBeNull()
   })
 
+  it("drops a song whose listening stopped while its words were looked up", async () => {
+    let answer!: (s: Song | null) => void
+    songAnswer = () => new Promise((resolve) => (answer = resolve))
+    const late = handleSongDetections([song({})])
+    await transcription.stop()
+    answer({
+      id: 250,
+      title: "Amazing Grace",
+      number: 250,
+      sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "Amazing grace" }],
+    } as unknown as Song)
+    await late
+
+    expect(island.get().heard).toEqual([])
+    expect(useScheduleStore.getState().items).toEqual([])
+    expect(useBroadcastStore.getState().program).toBeNull()
+  })
+
   it("keeps a song heard in setup's Try it off the island and out of the saved schedule", async () => {
     useSettingsStore.setState({ setupDone: false })
     await handleSongDetections([song({})])

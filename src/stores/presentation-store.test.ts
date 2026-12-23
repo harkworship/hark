@@ -103,9 +103,9 @@ async function fakeDecks(opened: { decks: unknown[]; skipped?: string[]; moved?:
       const call = args as WriteCall
       writes.push(call)
       return {
-        failed: call.saves
-          .filter((x) => failIds.includes(x.id))
-          .map((x) => ({ id: x.id, error: "disk full" })),
+        failed: [...call.saves.map((x) => x.id), ...call.deletes]
+          .filter((id) => failIds.includes(id))
+          .map((id) => ({ id, error: "disk full" })),
         indexError: null,
       }
     }
@@ -177,6 +177,20 @@ describe("saving the deck library", () => {
     // Written once, so a second flush has nothing left to do.
     expect(await flushPresentations()).toBe(true)
     expect(disk.writes).toHaveLength(1)
+  })
+
+  it("tries a delete that failed again on the next save", async () => {
+    const disk = await fakeDecks({ decks: [deckOf("a"), deckOf("b")] })
+    const { hydratePresentations, flushPresentations, usePresentationStore } =
+      await import("./presentation-store")
+    await hydratePresentations()
+
+    disk.failWith(["b"])
+    usePresentationStore.setState((st) => ({ items: st.items.filter((p) => p.id !== "b") }))
+    expect(await flushPresentations()).toBe(false)
+    disk.failWith([])
+    expect(await flushPresentations()).toBe(true)
+    expect(disk.writes.map((w) => w.deletes)).toEqual([["b"], ["b"]])
   })
 
   it("sends a delete for a deck that is gone, and a reorder without rewriting decks", async () => {
