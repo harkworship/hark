@@ -2,6 +2,7 @@
 //! inheritance chain (text styles, master, layout, slide).
 
 use crate::color::{ColorCx, Rgba};
+use crate::pkg::{Picture, Rels};
 use crate::xml::XmlNode;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,7 +17,7 @@ pub(crate) enum Bu {
     None,
     Char(String),
     Auto(String, u32),
-    Blip(String),
+    Blip(Picture),
 }
 
 #[derive(Clone, Default, Debug)]
@@ -163,8 +164,9 @@ impl StyleEnv<'_> {
         }
     }
 
-    /// Paragraph properties from `a:pPr` or `a:lvlNpPr`, including its `a:defRPr`.
-    pub(crate) fn ppr(&self, n: &XmlNode) -> Lvl {
+    /// Paragraph properties from `a:pPr` or `a:lvlNpPr`, including its `a:defRPr`. `rels` are
+    /// those of the part it's written in, which find a bullet's picture.
+    pub(crate) fn ppr(&self, n: &XmlNode, rels: &Rels) -> Lvl {
         let mut l = Lvl::default();
         if let Some(v) = n.attr("algn") {
             l.algn = Some(v.to_string());
@@ -200,7 +202,7 @@ impl StyleEnv<'_> {
                 }
                 "a:buBlip" => {
                     if let Some(id) = c.descendant("a:blip").and_then(|b| b.attr("r:embed")) {
-                        l.bu = Some(Bu::Blip(id.to_string()));
+                        l.bu = Some(Bu::Blip(rels.picture(id)));
                     }
                 }
                 "a:buClr" => {
@@ -223,17 +225,18 @@ impl StyleEnv<'_> {
         l
     }
 
-    /// Fold `a:lstStyle`-like nodes (level by level) over `chain`.
-    pub(crate) fn apply_list(&self, chain: &mut [Lvl; 9], list: &XmlNode) {
+    /// Fold `a:lstStyle`-like nodes (level by level) over `chain`. `rels` are those of the
+    /// part the list is written in.
+    pub(crate) fn apply_list(&self, chain: &mut [Lvl; 9], list: &XmlNode, rels: &Rels) {
         if let Some(def) = list.child("a:defPPr") {
-            let d = self.ppr(def);
+            let d = self.ppr(def, rels);
             for lvl in chain.iter_mut() {
                 lvl.over(&d);
             }
         }
         for (i, lvl) in chain.iter_mut().enumerate() {
             if let Some(n) = list.child(&format!("a:lvl{}pPr", i + 1)) {
-                lvl.over(&self.ppr(n));
+                lvl.over(&self.ppr(n, rels));
             }
         }
     }
@@ -267,8 +270,8 @@ mod tests {
             br#"<a:lstStyle><a:lvl1pPr><a:defRPr sz="3200"/></a:lvl1pPr><a:lvl2pPr algn="ctr"/></a:lstStyle>"#,
         )
         .unwrap();
-        env.apply_list(&mut chain, &master);
-        env.apply_list(&mut chain, &layout);
+        env.apply_list(&mut chain, &master, &Rels::default());
+        env.apply_list(&mut chain, &layout, &Rels::default());
         assert_eq!(chain[0].sz, Some(32.0));
         assert_eq!(chain[0].color.as_deref(), Some("#000000"));
         assert_eq!(chain[0].bu, Some(Bu::Char("x".into())));
@@ -302,12 +305,15 @@ mod tests {
         let c = cx();
         let env = StyleEnv { color: &c, k: 1.0 };
         let n = parse_xml(br#"<a:pPr><a:buClr><a:srgbClr val="FF0000"/></a:buClr><a:buSzPct val="80000"/><a:buFont typeface="Wingdings"/><a:buAutoNum type="alphaLcParen" startAt="3"/></a:pPr>"#).unwrap();
-        let l = env.ppr(&n);
+        let l = env.ppr(&n, &Rels::default());
         assert_eq!(l.bu, Some(Bu::Auto("alphaLcParen".into(), 3)));
         assert_eq!(l.bu_clr.as_deref(), Some("#ff0000"));
         assert_eq!(l.bu_sz, Some(0.8));
         assert_eq!(l.bu_font.as_deref(), Some("Wingdings"));
-        let none = env.ppr(&parse_xml(br"<a:pPr><a:buNone/></a:pPr>").unwrap());
+        let none = env.ppr(
+            &parse_xml(br"<a:pPr><a:buNone/></a:pPr>").unwrap(),
+            &Rels::default(),
+        );
         assert_eq!(none.bu, Some(Bu::None));
     }
 }

@@ -333,7 +333,7 @@ impl Walker<'_> {
     }
 
     /// The cell's own fill, or the table style's.
-    fn cell_fill(&mut self, tc_pr: Option<&XmlNode>, parts: &[&XmlNode]) -> Option<String> {
+    fn cell_fill(&self, tc_pr: Option<&XmlNode>, parts: &[&XmlNode]) -> Option<String> {
         let own = tc_pr.and_then(|t| {
             t.children.iter().find(|c| {
                 matches!(
@@ -343,16 +343,10 @@ impl Walker<'_> {
             })
         });
         match own {
-            Some(f) => match self.paint_from(f, None) {
+            Some(f) => match self.paint_from(f, None, self.rels()) {
                 Paint::Solid(c) => Some(c.hex()),
                 Paint::Grad { first, .. } => Some(first.hex()),
-                Paint::Blip { .. } => {
-                    self.leave_out(
-                        "Hark can't show a picture behind a table cell, so it was left out.",
-                    );
-                    None
-                }
-                Paint::None => None,
+                Paint::Blip { .. } | Paint::None => None,
             },
             None => self.style_fill(parts).filter(|s| !s.is_empty()),
         }
@@ -444,6 +438,16 @@ impl Walker<'_> {
             .map(|n| n.text.trim())
             .filter(|s| !s.is_empty());
         let style = self.deck.tables.get(style_id);
+        // Said once for the table, however many of its cells have one.
+        let pictured = |n: Option<&XmlNode>| n.is_some_and(|n| n.child("a:blipFill").is_some());
+        if pictured(pr)
+            || trs
+                .iter()
+                .flat_map(|tr| tr.children_named("a:tc").take(grid.cols))
+                .any(|tc| !is_covered(tc) && pictured(tc.child("a:tcPr")))
+        {
+            self.leave_out("Hark can't show a picture behind a table, so it was left out.");
+        }
         let cells: Vec<Value> = trs
             .iter()
             .enumerate()

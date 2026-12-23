@@ -1060,3 +1060,384 @@ fn a_slide_hash_changes_when_its_picture_changes() {
     assert_eq!(hash_with(png()), hash_with(png()));
     assert_ne!(hash_with(png()), hash_with(buf.into_inner()));
 }
+
+
+/// A deck whose files each name their own picture `rId2`: the slide's is red, the
+/// layout's green, the master's blue, the theme's yellow and a diagram drawing's white.
+/// What a part names has to be looked for among that part's own pictures.
+const OWN_PICTURES: [(&str, [u8; 3]); 5] = [
+    ("slide", [255, 0, 0]),
+    ("layout", [0, 255, 0]),
+    ("master", [0, 0, 255]),
+    ("theme", [255, 255, 0]),
+    ("drawing", [255, 255, 255]),
+];
+
+fn png_of(rgb: [u8; 3]) -> Vec<u8> {
+    let img = image::RgbImage::from_pixel(8, 8, image::Rgb(rgb));
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// Converts `slides` in a deck where every part has its own `rId2`, with these files
+/// changed. With `held` false the pictures are named and never brought along.
+fn with_own_pictures(slides: &[String], held: bool, changed: &[(&str, String)]) -> Vec<u8> {
+    let own = |part: &str| format!("../media/{part}.png");
+    let (of_slide, of_layout) = (own("slide"), own("layout"));
+    let (of_master, of_theme) = (own("master"), own("theme"));
+    let of_drawing = own("drawing");
+    let slides: Vec<(String, Vec<Rel>)> = slides
+        .iter()
+        .map(|xml| {
+            let rels = vec![
+                ("rId2", "image", of_slide.as_str()),
+                ("rId5", "diagramData", "../diagrams/data1.xml"),
+                ("rId6", "diagramDrawing", "../diagrams/drawing1.xml"),
+            ];
+            (xml.clone(), rels)
+        })
+        .collect();
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(),
+            rels(&[
+                ("rId1", "slideMaster", "../slideMasters/slideMaster1.xml"),
+                ("rId2", "image", &of_layout),
+            ]),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".into(),
+            rels(&[("rId1", "theme", "../theme/theme1.xml"), ("rId2", "image", &of_master)]),
+        ),
+        ("ppt/theme/_rels/theme1.xml.rels".into(), rels(&[("rId2", "image", &of_theme)])),
+        ("ppt/diagrams/_rels/drawing1.xml.rels".into(), rels(&[("rId2", "image", &of_drawing)])),
+    ];
+    if held {
+        for (part, rgb) in OWN_PICTURES {
+            files.push((format!("ppt/media/{part}.png"), png_of(rgb)));
+        }
+    }
+    files.extend(changed.iter().map(|(name, xml)| ((*name).to_string(), xml.clone().into_bytes())));
+    let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+    deck_with(&slides, &refs, "")
+}
+
+/// Which part's picture a stored file holds, going by its colour.
+fn whose_picture(bytes: &[u8], src: &Value) -> &'static str {
+    let src = src.as_str().unwrap_or("nothing");
+    let dir = std::env::temp_dir().join(format!("hark-pptx-test-{}", crate::media::hash16(bytes)));
+    let Ok(img) = image::open(dir.join(src)) else {
+        return "nothing";
+    };
+    let got = img.to_rgb8().get_pixel(4, 4).0;
+    let near = |a: u8, b: u8| a.abs_diff(b) < 40;
+    let found = OWN_PICTURES.iter().find(|(_, rgb)| (0..3).all(|i| near(rgb[i], got[i])));
+    found.map_or("another", |(part, _)| part)
+}
+
+const DIAGRAM_WORDS: &str = r#"<dgm:dataModel xmlns:dgm="d" xmlns:a="a" xmlns:dsp="s"><dgm:ptLst><dgm:pt><dgm:t>
+    <a:p><a:r><a:t>Give</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst>
+    <dgm:extLst><dsp:dataModelExt relId="rId6"/></dgm:extLst></dgm:dataModel>"#;
+
+/// A diagram's drawing, with these shapes in it.
+fn drawing(shapes: &str) -> String {
+    format!(
+        r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:p="p" xmlns:a="a" xmlns:r="r"><dsp:spTree>
+        <dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/></dsp:nvGrpSpPr><dsp:grpSpPr/>{shapes}</dsp:spTree></dsp:drawing>"#
+    )
+}
+
+fn filled_box(prefix: &str, fill: &str) -> String {
+    format!(
+        r#"<{prefix}:sp><{prefix}:nvSpPr><{prefix}:cNvPr id="3" name="Box"/><{prefix}:cNvSpPr/></{prefix}:nvSpPr>
+        <{prefix}:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/>{fill}</{prefix}:spPr></{prefix}:sp>"#
+    )
+}
+
+#[test]
+fn a_picture_in_a_diagram_is_the_diagrams_own() {
+    let shapes = filled_box("dsp", &picture_fill(r#"r:embed="rId2""#));
+    let bytes = with_own_pictures(
+        &[slide(&diagram_frame("rId5"), "")],
+        true,
+        &[
+            ("ppt/diagrams/data1.xml", DIAGRAM_WORDS.into()),
+            ("ppt/diagrams/drawing1.xml", drawing(&shapes)),
+        ],
+    );
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    assert_eq!(whose_picture(&bytes, &el["imageFill"]["src"]), "drawing", "{el}");
+    // The slide's own things after a diagram still use the slide's own pictures.
+    let after = format!("{}{}", diagram_frame("rId5"), pic_xml(9, "rId2", 2_000_000));
+    let bytes = with_own_pictures(
+        &[slide(&after, "")],
+        true,
+        &[
+            ("ppt/diagrams/data1.xml", DIAGRAM_WORDS.into()),
+            ("ppt/diagrams/drawing1.xml", drawing(&shapes)),
+        ],
+    );
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][1];
+    assert_eq!(whose_picture(&bytes, &el["src"]), "slide", "{el}");
+}
+
+#[test]
+fn a_diagram_whose_drawing_is_empty_is_shown_as_its_words() {
+    let bytes = with_own_pictures(
+        &[slide(&diagram_frame("rId5"), "")],
+        true,
+        &[
+            ("ppt/diagrams/data1.xml", DIAGRAM_WORDS.into()),
+            ("ppt/diagrams/drawing1.xml", drawing("")),
+        ],
+    );
+    assert_eq!(shown_and_codes(&bytes), (1, vec!["smartart-no-drawing".to_string()]));
+}
+
+/// A placeholder for a sentence, with this fill, in a layout or master.
+fn body_box(fill: &str) -> String {
+    format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="7" name="Body"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>{fill}</p:spPr></p:sp>"#
+    )
+}
+
+fn layout_with(shapes: &str) -> String {
+    LAYOUT
+        .replace(r#"xmlns:a="a">"#, r#"xmlns:a="a" xmlns:r="r">"#)
+        .replace("</p:spTree>", &format!("{shapes}</p:spTree>"))
+}
+
+fn master_with(shapes: &str) -> String {
+    MASTER
+        .replace(r#"xmlns:a="a">"#, r#"xmlns:a="a" xmlns:r="r">"#)
+        .replace("</p:spTree>", &format!("{shapes}</p:spTree>"))
+}
+
+const BODY: &str = r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="B"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvSpPr><p:spPr/>
+  <p:txBody><a:bodyPr/><a:p><a:r><a:t>Sing</a:t></a:r></a:p></p:txBody></p:sp>"#;
+
+/// The files that give a placeholder a picture from the layout, the master and the theme.
+fn filled_by(part: &str) -> (String, Vec<(&'static str, String)>) {
+    let fill = picture_fill(r#"r:embed="rId2""#);
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let master = "ppt/slideMasters/slideMaster1.xml";
+    match part {
+        "layout" => (slide(BODY, ""), vec![(layout, layout_with(&body_box(&fill)))]),
+        "master" => (
+            slide(BODY, ""),
+            vec![(layout, layout_with(&body_box(""))), (master, master_with(&body_box(&fill)))],
+        ),
+        _ => {
+            let styled = filled_box("p", "").replace(
+                "</p:sp>",
+                r#"<p:style><a:lnRef idx="0"/><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></p:style></p:sp>"#,
+            );
+            let formats = format!(
+                "<a:fmtScheme><a:fillStyleLst>{fill}</a:fillStyleLst></a:fmtScheme></a:themeElements>"
+            );
+            let theme = THEME
+                .replace(r#"xmlns:a="a">"#, r#"xmlns:a="a" xmlns:r="r">"#)
+                .replace("</a:themeElements>", &formats);
+            (slide(&styled, ""), vec![("ppt/theme/theme1.xml", theme)])
+        }
+    }
+}
+
+#[test]
+fn a_picture_fill_comes_from_the_file_that_sets_it() {
+    for part in ["layout", "master", "theme"] {
+        let (xml, files) = filled_by(part);
+        let bytes = with_own_pictures(&[xml], true, &files);
+        let deck = run(&bytes).unwrap();
+        let el = &deck["slides"][0]["elements"][0];
+        assert_eq!(whose_picture(&bytes, &el["imageFill"]["src"]), part, "{el}");
+        assert_eq!(codes(&deck, 0), [""; 0], "{part}");
+    }
+}
+
+#[test]
+fn a_lost_picture_the_slides_share_is_reported_once() {
+    for part in ["layout", "master", "theme"] {
+        let (xml, files) = filled_by(part);
+        let bytes = with_own_pictures(&[xml.clone(), xml], false, &files);
+        let deck = run(&bytes).unwrap();
+        assert_eq!(codes(&deck, 0), ["image-missing"], "{part}");
+        assert_eq!(codes(&deck, 1), [""; 0], "{part}");
+    }
+}
+
+/// A master whose lists are marked with a picture.
+fn master_with_picture_bullets() -> String {
+    master_with("").replace(
+        "<p:bodyStyle><a:lvl1pPr>",
+        r#"<p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buBlip><a:blip r:embed="rId2"/></a:buBlip>"#,
+    )
+}
+
+fn three_points() -> String {
+    let point = "<a:p><a:r><a:t>Sing</a:t></a:r></a:p>";
+    BODY.replace(point, &point.repeat(3))
+        .replace("<p:spPr/>", r#"<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm></p:spPr>"#)
+}
+
+#[test]
+fn a_picture_bullet_comes_from_the_file_that_sets_it() {
+    let master = ("ppt/slideMasters/slideMaster1.xml", master_with_picture_bullets());
+    let bytes = with_own_pictures(&[slide(&three_points(), "")], true, &[master]);
+    let deck = run(&bytes).unwrap();
+    let el = &deck["slides"][0]["elements"][0];
+    let bullet = &el["paragraphs"][0]["bullet"];
+    assert_eq!(whose_picture(&bytes, &bullet["image"]), "master", "{el}");
+}
+
+#[test]
+fn a_lost_picture_bullet_is_reported_once() {
+    let master = ("ppt/slideMasters/slideMaster1.xml", master_with_picture_bullets());
+    let own = three_points()
+        .replace("<a:p>", r#"<a:p><a:pPr><a:buBlip><a:blip r:embed="rId2"/></a:buBlip></a:pPr>"#);
+    for (what, body, files) in [
+        ("the master's bullet", three_points(), vec![master]),
+        ("the slide's own bullet", own, vec![]),
+    ] {
+        let deck = run(&with_own_pictures(&[slide(&body, "")], false, &files)).unwrap();
+        assert_eq!(codes(&deck, 0), ["image-missing"], "{what}");
+        assert_eq!(deck["slides"][0]["elements"].as_array().unwrap().len(), 1, "{what}");
+    }
+}
+
+#[test]
+fn a_slide_zoom_or_a_3d_model_is_shown_as_its_picture() {
+    let zoom = newer_chart(
+        r#"<a:graphicData uri="http://schemas.microsoft.com/office/powerpoint/2016/slidezoom"><pslz:sldZm xmlns:pslz="z"/></a:graphicData>"#,
+    );
+    let model = newer_chart(
+        r#"<a:graphicData uri="http://schemas.microsoft.com/office/drawing/2017/model3d"><am3d:model3d xmlns:am3d="m"/></a:graphicData>"#,
+    );
+    for body in [&zoom, &model] {
+        let bytes = with_own_pictures(&[slide(body, "")], true, &[]);
+        let deck = run(&bytes).unwrap();
+        let el = &deck["slides"][0]["elements"][0];
+        assert_eq!((&el["type"], &el["what"]), (&"preview".into(), &"other".into()), "{el}");
+        assert_eq!(whose_picture(&bytes, &el["src"]), "slide", "{el}");
+    }
+    // Saved with no picture, there's nothing to show and that's said.
+    let bare = format!("{}</mc:AlternateContent>", &zoom[..zoom.find("<mc:Fallback>").unwrap()]);
+    let got = shown_and_codes(&with_own_pictures(&[slide(&bare, "")], true, &[]));
+    assert_eq!(got, (0, vec!["object-dropped".to_string()]));
+}
+
+#[test]
+fn pictures_behind_a_table_are_reported_once() {
+    let fill = picture_fill(r#"r:embed="rId2""#);
+    let cell = |fill: &str| {
+        format!("<a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr>{fill}</a:tcPr></a:tc>")
+    };
+    let table = |pr: &str, cells: &str| {
+        let columns = r#"<a:gridCol w="600000"/>"#.repeat(2);
+        object_frame(
+            "drawingml/2006/table",
+            &format!(
+                r#"<a:tbl><a:tblPr>{pr}</a:tblPr><a:tblGrid>{columns}</a:tblGrid><a:tr h="600000">{cells}</a:tr></a:tbl>"#
+            ),
+        )
+    };
+    for (what, body, said) in [
+        ("two cells", table("", &cell(&fill).repeat(2)), 1),
+        ("the whole table", table(&fill, &cell("").repeat(2)), 1),
+        ("both", table(&fill, &cell(&fill).repeat(2)), 1),
+        ("neither", table("", &cell("").repeat(2)), 0),
+    ] {
+        let (shown, codes) = shown_and_codes(&with_own_pictures(&[slide(&body, "")], true, &[]));
+        assert_eq!((shown, codes.len()), (1, said), "{what}: {codes:?}");
+    }
+}
+
+#[test]
+fn a_linked_video_with_no_picture_is_reported_once() {
+    let video = |rid: &str| {
+        pic_xml(4, rid, 0).replace("<p:nvPr/>", r#"<p:nvPr><a:videoFile r:link="rId3"/></p:nvPr>"#)
+    };
+    let linked = ("rId3", "video\" TargetMode=\"External", "file:///C:/clip.mp4");
+    let deck = |rid: &str| {
+        let rels = vec![linked, ("rId2", "image", "../media/a.png")];
+        let bytes =
+            deck_with(&[(slide(&video(rid), ""), rels)], &[("ppt/media/a.png", png())], "");
+        run(&bytes).unwrap()
+    };
+    let kept = deck("rId2");
+    assert_eq!(codes(&kept, 0), ["linked-media"]);
+    assert_eq!(kept["slides"][0]["elements"].as_array().unwrap().len(), 1);
+    let gone = deck("rId9");
+    assert_eq!(codes(&gone, 0), ["linked-media"]);
+    assert_eq!(gone["slides"][0]["elements"].as_array().unwrap().len(), 0);
+    // Nothing of it was kept, so the note can't say its picture was.
+    let said = gone["report"]["slides"][0]["issues"].to_string();
+    assert!(!said.contains("picture is kept"), "{said}");
+}
+
+#[test]
+fn a_picture_with_no_place_goes_where_the_master_puts_it_or_is_reported() {
+    let body = r#"<p:pic><p:nvPicPr><p:cNvPr id="5" name="P"/><p:cNvPicPr/><p:nvPr><p:ph type="body" idx="4"/></p:nvPr></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr/></p:pic>"#;
+    let nowhere = body_box("").replace(
+        r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm>"#,
+        "",
+    );
+    assert!(!nowhere.contains("xfrm"));
+    let layout = ("ppt/slideLayouts/slideLayout1.xml", layout_with(&nowhere));
+    let placed = body_box("").replace(r#"x="0" y="0""#, r#"x="2540000" y="635000""#);
+    let master = ("ppt/slideMasters/slideMaster1.xml", master_with(&placed));
+
+    let bytes = with_own_pictures(&[slide(body, "")], true, &[layout.clone(), master]);
+    let el = run(&bytes).unwrap()["slides"][0]["elements"][0].clone();
+    assert_eq!((&el["x"], &el["y"]), (&400.into(), &100.into()), "{el}");
+
+    let bytes = with_own_pictures(&[slide(body, "")], true, &[layout]);
+    assert_eq!(shown_and_codes(&bytes), (0, vec!["object-dropped".to_string()]));
+}
+
+#[test]
+fn a_picture_cut_short_by_an_earlier_import_is_written_again() {
+    let bytes = deck_with(
+        &[(slide(&pic_xml(3, "rId2", 0), ""), vec![("rId2", "image", "../media/a.png")])],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let stored = |deck: &Value| {
+        let src = deck["slides"][0]["elements"][0]["src"].as_str().unwrap().to_string();
+        let dir = format!("hark-pptx-test-{}", crate::media::hash16(&bytes));
+        std::env::temp_dir().join(dir).join(src)
+    };
+    let file = stored(&run(&bytes).unwrap());
+    let whole = std::fs::read(&file).unwrap();
+    // The computer lost power while the picture was being written.
+    std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(stored(&run(&bytes).unwrap()), file);
+    assert_eq!(std::fs::read(&file).unwrap(), whole);
+}
+
+#[test]
+fn a_video_that_cannot_be_read_is_not_called_a_picture() {
+    // The deck names the clip and doesn't hold it.
+    let body = r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="V"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rId3"/></p:nvPr></p:nvPicPr>
+        <p:blipFill><a:blip r:embed="rId2"/><a:stretch/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm></p:spPr></p:pic>"#;
+    let bytes = deck_with(
+        &[(
+            slide(body, ""),
+            vec![("rId2", "image", "../media/a.png"), ("rId3", "video", "../media/clip.mp4")],
+        )],
+        &[("ppt/media/a.png", png())],
+        "",
+    );
+    let deck = run(&bytes).unwrap();
+    let issues = &deck["report"]["slides"][0]["issues"];
+    assert_eq!(codes(&deck, 0), ["image-missing"], "{issues}");
+    let said = issues.to_string();
+    assert!(said.contains("video"), "{said}");
+    assert!(!said.contains("picture"), "{said}");
+}
