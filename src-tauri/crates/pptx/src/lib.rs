@@ -37,7 +37,7 @@ mod parity;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -149,6 +149,7 @@ pub fn convert(bytes: &[u8], opts: &ConvertOptions) -> Result<Value, ConvertErro
         generics: fonts::embedded_generics(&main.xml),
         sections: sections(&main.xml),
         missing_fonts: fonts.missing,
+        told: HashSet::new(),
     };
     let mut slides = Vec::new();
     let mut report_slides = Vec::new();

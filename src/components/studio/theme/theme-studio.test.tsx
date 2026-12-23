@@ -38,6 +38,7 @@ import { filterCss } from "@/lib/element-look"
 import { themeUi, useThemeUi } from "./studio-ui"
 import { SAMPLES } from "./samples"
 import { STOCK_LOOKS } from "./looks"
+import { pickThemeBackgroundImage, pickThemeBackgroundVideo } from "@/lib/theme-designer-files"
 import { HOVER_DELAY_MS, isDirty, openTheme, playLength, readCache, undo } from "./actions"
 import { stageImages, tileImages } from "./photo-caches"
 import { pass } from "@/test/clock"
@@ -401,6 +402,39 @@ describe("Theme Studio", () => {
     // And the glow is really drawn: without it the render differs.
     const plain = outputRender({ ...d(), textEffect: null }, stage)
     expect(diff(pixels(out), pixels(plain))).toBeGreaterThan(0)
+  })
+
+  describe("a pick that arrives after another theme was opened", () => {
+    const press = async (button: string, pick: typeof pickThemeBackgroundVideo, file: string) => {
+      let arrive!: (file: string) => void
+      vi.mocked(pick).mockReturnValueOnce(new Promise((resolve) => (arrive = resolve)))
+      await act(async () => get("button", button).click())
+      act(() => openTheme(BUILTIN_THEMES[1].id))
+      await act(async () => arrive(file))
+    }
+
+    it.each([
+      ["Video", pickThemeBackgroundVideo, "/library/loop.mp4", "Your video is ready"],
+      ["Photo", pickThemeBackgroundImage, PHOTO, "Your photo is ready"],
+    ])("%s stays off it, is kept, and says so", async (button, pick, file, says) => {
+      act(() => island.reset())
+      click(get("button", "Background"))
+      await press(button, pick, file)
+      expect(d().background).toEqual(BUILTIN_THEMES[1].background)
+      expect(isDirty()).toBe(false)
+      expect(themeUi.get().uploads[0].src).toBe(file)
+      expect(island.get().notice?.title).toBe(says)
+      act(() => island.reset())
+    })
+
+    it("a logo stays off it", async () => {
+      act(() => island.reset())
+      click(get("button", "Text"))
+      await press("Add the logo", pickThemeBackgroundImage, PHOTO)
+      expect(isDirty()).toBe(false)
+      expect(island.get().notice?.title).toBe("The logo wasn't added")
+      act(() => island.reset())
+    })
   })
 
   it("uploads a background photo and darkens it", async () => {

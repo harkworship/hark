@@ -42,15 +42,41 @@ impl From<ZipError> for DeckError {
 /// It ends a sentence such as "Hark couldn't save it: ". A fault with no plain
 /// words here keeps the system's own.
 pub fn disk_reason(e: &io::Error) -> String {
-    use io::ErrorKind::{FileTooLarge, NotFound, PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
+    use io::ErrorKind::{
+        FileTooLarge, NotFound, PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, ResourceBusy, StorageFull,
+    };
     match e.kind() {
         StorageFull | QuotaExceeded => "the disk is full. Free some space, then try again.".into(),
         FileTooLarge => "that drive can't hold a file this big. Use another drive.".into(),
         ReadOnlyFilesystem => "that drive is read-only. Use another drive.".into(),
-        PermissionDenied => "this computer doesn't let Hark use that file or folder.".into(),
-        NotFound => "the file or folder isn't there any more.".into(),
+        PermissionDenied => "this computer doesn't let Hark use that file or folder. Check its permissions, or ask whoever looks after this computer.".into(),
+        NotFound => "the file or folder isn't there any more. If it was on a stick or another drive, plug that back in.".into(),
+        _ if drive_gone(e) => "that drive stopped answering. Check that it's plugged in, then try again.".into(),
+        ResourceBusy => IN_USE.into(),
+        _ if open_elsewhere(e) => IN_USE.into(),
         _ => e.to_string(),
     }
+}
+
+const IN_USE: &str = "another program is using that file. Close it there, then try again.";
+
+/// The drive was pulled out, or it failed. Rust has no kind for this, only the
+/// system's own number.
+fn drive_gone(e: &io::Error) -> bool {
+    // Not ready, no longer there (55, 433), changed under the open file, no disk in
+    // it, a failed read or write, and not connected.
+    #[cfg(windows)]
+    const FAULTS: &[i32] = &[21, 55, 433, 1006, 1112, 1117, 1167];
+    // EIO, ENXIO and ENODEV, the same on Linux and macOS.
+    #[cfg(not(windows))]
+    const FAULTS: &[i32] = &[5, 6, 19];
+    e.raw_os_error().is_some_and(|n| FAULTS.contains(&n))
+}
+
+/// Another program has the file, or a part of it, to itself. Only Windows does this,
+/// and Rust has no kind for it either.
+pub fn open_elsewhere(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
 }
 
 pub type Result<T, E = DeckError> = std::result::Result<T, E>;
@@ -89,11 +115,53 @@ mod tests {
     #[test]
     fn a_file_that_has_gone_is_said_in_plain_words() {
         let e = std::fs::read("no such folder/talk.harkpres").unwrap_err();
-        assert_eq!(disk_reason(&e), "the file or folder isn't there any more.");
+        assert_eq!(
+            disk_reason(&e),
+            "the file or folder isn't there any more. If it was on a stick or another drive, plug that back in."
+        );
+    }
+
+    #[test]
+    fn a_file_hark_may_not_use_says_what_to_do() {
+        assert_eq!(
+            disk_reason(&ErrorKind::PermissionDenied.into()),
+            "this computer doesn't let Hark use that file or folder. Check its permissions, or ask whoever looks after this computer."
+        );
+    }
+
+    #[test]
+    fn a_drive_that_was_pulled_out_is_said_in_plain_words() {
+        // Pulled out while reading or writing, then gone when the next file was asked for.
+        #[cfg(windows)]
+        let codes = [21, 433, 1117, 1167];
+        #[cfg(not(windows))]
+        let codes = [5, 6, 19];
+        for code in codes {
+            assert_eq!(
+                disk_reason(&io::Error::from_raw_os_error(code)),
+                "that drive stopped answering. Check that it's plugged in, then try again.",
+                "fault {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_another_program_has_open_is_said_in_plain_words() {
+        #[cfg(windows)]
+        let busy = [32, 33].map(io::Error::from_raw_os_error);
+        #[cfg(not(windows))]
+        let busy = [io::Error::from(ErrorKind::ResourceBusy)];
+        for e in busy {
+            assert_eq!(
+                disk_reason(&e),
+                "another program is using that file. Close it there, then try again.",
+                "{e}"
+            );
+        }
     }
 
     #[test]
     fn a_fault_with_no_plain_words_keeps_the_systems() {
-        assert_eq!(disk_reason(&io::Error::other("the stick was pulled out")), "the stick was pulled out");
+        assert_eq!(disk_reason(&io::Error::other("the archive is odd")), "the archive is odd");
     }
 }

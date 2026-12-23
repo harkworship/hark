@@ -25,7 +25,6 @@ import type { BroadcastTheme } from "@/types/broadcast"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { isChorusSlide } from "@/lib/song-style"
-import { pickThemeBackgroundImage } from "@/lib/theme-designer-files"
 import { useBroadcastStore } from "@/stores"
 import {
   BarDivider,
@@ -50,6 +49,7 @@ import {
   keepLook,
   leaveLook,
   logoOf,
+  pickLogo,
   pickPhoto,
   removeLabel,
   removeOverlay,
@@ -576,7 +576,7 @@ function LogoBar() {
         label="Replace logo"
         icon={RefreshCwIcon}
         onClick={async () => {
-          const src = await pickThemeBackgroundImage()
+          const src = await pickLogo()
           if (src) edit((t) => withLogo(t, src))
         }}
       >
