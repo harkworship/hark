@@ -38,7 +38,7 @@ export function DisplayField({
   screen: "main" | "stage"
   displays: Displays
 }) {
-  const { monitors, unread, lookAgain, pick } = displays
+  const { monitors, looking, unread, lookAgain, pick } = displays
   const { at, missing } = displays[screen]
   const fit = screen === "main" ? screenFitNote(at?.size) : null
   return (
@@ -47,6 +47,7 @@ export function DisplayField({
       <DisplayPicker
         screen={screen === "main" ? "Main screen" : "Stage screen"}
         monitors={monitors}
+        looking={looking}
         unread={unread}
         value={at ? displayKey(at) : ""}
         missing={missing}
