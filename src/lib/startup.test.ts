@@ -498,6 +498,26 @@ describe("loadSavedData", () => {
     }
   })
 
+  it("deletes a file removed from the media library earlier, unless a part did not load", async () => {
+    saved["media-library.json"] = { items: [], leftovers: ["/old.mp4"] }
+    mockInvoke.mockImplementation((cmd: string, args: { paths: string[] }) =>
+      cmd === "unused_media" ? Promise.resolve(args.paths) : backend(cmd),
+    )
+    try {
+      await start()
+      await vi.waitFor(() =>
+        expect(mockInvoke).toHaveBeenCalledWith("delete_media", { path: "/old.mp4" }),
+      )
+
+      mockInvoke.mockClear()
+      broken.add("schedule.json")
+      await start()
+      expect(mockInvoke).not.toHaveBeenCalledWith("unused_media", expect.anything())
+    } finally {
+      delete saved["media-library.json"]
+    }
+  })
+
   describe("removing PowerPoint deck folders at boot", () => {
     const pptx = (id: string) =>
       deck({ id, source: { kind: "pptx", path: "/a.pptx", slidePaths: [], renderedAt: 1 } })

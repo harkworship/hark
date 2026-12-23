@@ -1,4 +1,4 @@
-//! Removing deck pictures, and font files, that nothing names any more.
+//! Removing deck pictures, font files and media that nothing names any more.
 
 use std::collections::HashSet;
 use std::fs;
@@ -28,9 +28,8 @@ fn json_files_in(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// Every JSON file that can name a media file: the `.json` files in `root`
 /// and in each of `extra_dirs` (the store plugin keeps schedules and themes
-/// in another folder on Windows), the index and each deck. `shown` is text
-/// the app holds in memory, such as what the outputs show.
-fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Option<HashSet<String>> {
+/// in another folder on Windows), the index and each deck.
+fn naming_files(root: &Path, extra_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     json_files_in(root, &mut files);
     for d in extra_dirs {
@@ -46,16 +45,62 @@ fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Opti
             }
         }
     }
+    files
+}
+
+/// Every deck picture the saved files name, or `shown`: text the app holds in
+/// memory, such as what the outputs show.
+fn named_anywhere(root: &Path, extra_dirs: &[PathBuf], shown: &[String]) -> Option<HashSet<String>> {
     let mut named = HashSet::new();
     for text in shown {
         named.extend(named_refs(text));
     }
-    for f in files {
+    for f in naming_files(root, extra_dirs) {
         // A file that can't be read might name anything, so delete nothing.
         let text = fs::read_to_string(&f).ok()?;
         named.extend(named_refs(&text));
     }
     Some(named)
+}
+
+/// The media library's own list. It names every file that was removed from it.
+const LIBRARY: &str = "media-library.json";
+
+/// How a file's name can stand in saved text: inside a path, or inside the
+/// address the interface makes of one.
+fn spellings(path: &str) -> [String; 2] {
+    let name = Path::new(path).file_name().unwrap_or(path.as_ref()).to_string_lossy();
+    let in_path = serde_json::Value::from(&*name).to_string();
+    let in_address = name
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+                char::from(b).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    [in_path.trim_matches('"').to_string(), in_address]
+}
+
+/// Which of `paths`, files removed from the media library, no other saved file
+/// names and `shown` doesn't name either. If any file can't be read, that is
+/// none of them.
+pub fn unused_media(root: &Path, extra_dirs: &[PathBuf], shown: &[String], paths: Vec<String>) -> Vec<String> {
+    let mut unused: Vec<_> = paths.into_iter().map(|p| (spellings(&p), p)).collect();
+    let mut drop_named = |text: &str| unused.retain(|(names, _)| !names.iter().any(|n| text.contains(n)));
+    for text in shown {
+        drop_named(text);
+    }
+    for f in naming_files(root, extra_dirs) {
+        if f.file_name().is_some_and(|n| n == LIBRARY) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&f) else { return Vec::new() };
+        drop_named(&text);
+    }
+    unused.into_iter().map(|(_, path)| path).collect()
 }
 
 fn is_stored_name(name: &str) -> bool {
@@ -196,6 +241,27 @@ mod tests {
         fs::write(fonts.join("index.json"), "not json").unwrap();
         sweep_at(dir.path(), &[], &[], DAY, later());
         assert!(fonts.join("3333333333333333.ttf").exists());
+    }
+
+    #[test]
+    fn a_removed_file_is_unused_only_when_nothing_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let roaming = tempfile::tempdir().unwrap();
+        let paths = ["theme bg.mp4", "Kwabɛna \"2\".jpg", "on deck.mp4", "row.mp4", "shown.mp4", "gone.mp4"]
+            .map(|n| root.path().join("media").join(n).to_string_lossy().into_owned());
+        let text = |i: usize| serde_json::json!({ "path": paths[i] }).to_string();
+        fs::create_dir_all(root.path().join("decks/d1")).unwrap();
+        fs::write(root.path().join("decks/d1/deck.json"), text(2)).unwrap();
+        fs::write(root.path().join("a.json"), text(1)).unwrap();
+        fs::write(root.path().join("b.json"), r#"{"src":"asset://localhost/%2Fdata%2Fmedia%2Ftheme%20bg.mp4"}"#).unwrap();
+        fs::write(roaming.path().join("schedule.json"), text(3)).unwrap();
+        fs::write(roaming.path().join(LIBRARY), serde_json::json!({ "leftovers": paths }).to_string()).unwrap();
+
+        let unused = || unused_media(root.path(), &[roaming.path().to_owned()], &[text(4)], paths.to_vec());
+        assert_eq!(unused(), [paths[5].clone()]);
+
+        fs::write(root.path().join("bad.json"), [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(unused(), Vec::<String>::new());
     }
 
     #[test]
