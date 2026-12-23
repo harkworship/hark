@@ -36,10 +36,10 @@ const EASE_ENTER = "cubic-bezier(0, 0, 0, 1)"
 
 /**
  * The top bar and the island (portaled out of the bar, so named here), then
- * each piece, rise a few pixels into place. Only the
- * elements on screen at handover animate, each to its own end: a piece that
- * mounts again partway through just appears, instead of restarting from
- * invisible. Less motion: a fade with no movement.
+ * each piece, rise a few pixels into place. Only the elements on screen at
+ * handover animate, each to its own end: a piece that mounts again partway
+ * through just appears, instead of restarting from invisible. Less motion: a
+ * fade with no movement.
  */
 function riseIn() {
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
@@ -69,11 +69,12 @@ function riseIn() {
 
 /**
  * Hand over from the startup loader in index.html to the app. Once the app
- * has been drawn under the loader, the logo eases out on the plain canvas, then the screen goes and the app rises in. The
- * canvas never fades over the pieces, which turned them grey. If the app is
- * ready before the logo has shown (300 ms), the logo has nothing to leave and
- * the pieces come in at once. A timer, not transitionend, because reduced
- * motion skips the transition.
+ * has been drawn under the loader, the logo eases out on the plain canvas,
+ * then the screen goes and the app rises in. The canvas never fades over the
+ * pieces, which turned them grey. If the app is ready before the logo has
+ * shown (300 ms), the logo has nothing to leave and the pieces come in at
+ * once. A timer, not transitionend, because reduced motion skips the
+ * transition.
  */
 function hideBootScreen() {
   const screen = document.getElementById("boot")

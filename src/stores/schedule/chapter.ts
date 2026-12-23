@@ -206,13 +206,14 @@ function chapterDestination(
 
 /**
  * Whether `item` is still the live one and nothing has changed the screen
- * since this was asked, such as Black, Clear, another Take or a newer Show. A step that
- * waits for its chapter must not undo those.
+ * since this was asked, such as Black, Clear, another Take or a newer Show. A
+ * step that waits for its chapter must not undo those.
  */
 function stillLive(item: ScheduleItem): () => boolean {
   const ticket = screenTicket()
   return () => useScheduleStore.getState().liveItem === item && ticket()
 }
+
 /** Whether `item` is still the cued one and Preview has not changed since. */
 function stillCued(item: ScheduleItem): () => boolean {
   const rev = currentPreviewRevision()

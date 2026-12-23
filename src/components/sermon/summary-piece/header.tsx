@@ -39,7 +39,9 @@ export function SummaryHeader({
   const updating = sermon.status === "updating"
   const signedOut = isSignedOut(sermon)
   return (
-    // Too narrow for the status beside the name, it goes under it. The smallest square drops it so the button under it stays in view, unless it says why the summary stopped.
+    // Too narrow for the status beside the name, it goes under it. The smallest
+    // square drops it so the button under it stays in view, unless it says why
+    // the summary stopped.
     <div
       className={cn(
         "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-3 [@container(height<320px)]:py-2",

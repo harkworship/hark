@@ -18,7 +18,8 @@ export function withEditableElements(
   activeSlideId: string | null,
   change: (els: SlideElement[]) => SlideElement[],
 ): Presentation {
-  // Every Studio edit comes through here, so this is where a resized path shape gets its outline redrawn.
+  // Every Studio edit comes through here, so this is where a resized path shape
+  // gets its outline redrawn.
   const fn = (els: SlideElement[]) => {
     const next = change(els)
     if (!next.some((e) => e.type === "shape" && e.shape === "path")) return next

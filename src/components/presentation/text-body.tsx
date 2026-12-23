@@ -199,7 +199,8 @@ export function TextContent({ el, build }: { el: TextBody; build?: ParagraphBuil
             fontSize: p.fontSize,
             textAlign: align,
             lineHeight: cssLineHeight(p.lineHeight),
-            // Padding, not margin: PowerPoint adds the space after one paragraph to the space before the next.
+            // Padding, not margin: PowerPoint adds the space after one paragraph
+            // to the space before the next.
             paddingTop: pi > 0 ? p.spaceBefore : undefined,
             paddingBottom: p.spaceAfter,
           }
