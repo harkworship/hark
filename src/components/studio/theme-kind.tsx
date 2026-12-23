@@ -57,12 +57,15 @@ export function StudioConfirm({
   title,
   body,
   onCancel,
+  onCloseAutoFocus,
   children,
 }: {
   open: boolean
   title: string
   body: string
   onCancel: () => void
+  /** Runs once it has closed, for a caller that knows better where focus goes. */
+  onCloseAutoFocus?: (e: Event) => void
   children: ReactNode
 }) {
   return (
@@ -79,6 +82,7 @@ export function StudioConfirm({
             e.preventDefault()
             pick.focus()
           }}
+          onCloseAutoFocus={onCloseAutoFocus}
           className="fixed top-1/2 left-1/2 z-[60] w-[420px] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-card bg-surface p-6 text-text shadow-lifted outline-none"
         >
           <DialogPrimitive.Title className="font-display text-[22px] font-semibold wrap-anywhere">

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type DragEvent } from "react"
 import { exists } from "@tauri-apps/plugin-fs"
 import { EmptyObject, EmptyState } from "@/components/ui/empty-state"
-import { ImagePlusIcon } from "lucide-react"
+import { EyeIcon, ImagePlusIcon, ListPlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { useMedia } from "@/hooks/use-media"
@@ -12,11 +12,12 @@ import { useMediaStore } from "@/stores/media-store"
 import { useReachesRoom } from "@/stores/reaches-room"
 import type { MediaItem } from "@/types"
 import { inUse } from "@/engine/in-use"
-import { keepFocus } from "@/engine/key-focus"
+import { keepFocus, stepOff, wayBack } from "@/engine/key-focus"
 import { MediaBar } from "./media-bar"
-import { MediaRow, MediaTile, type Broken } from "./media-items"
+import { MediaRow, MediaTile, type Broken, type MediaActs } from "./media-items"
 import { useMediaLook, type MediaFilter, type MediaSort, type MediaView } from "./media-look"
 import { RemoveAsk, type Removal } from "./remove-ask"
+import { RowList } from "./row-list"
 
 // Grid columns for each icon view. "tiles" and "list" render as rows.
 const GRID_COLS: Record<"large" | "medium" | "small" | "tiles", string> = {
@@ -93,46 +94,94 @@ function MediaList({
   const liveId = useBroadcastStore((s) => s.programMedia?.id)
   const roomOff = !useReachesRoom()
   const [removal, setRemoval] = useState<Removal | null>(null)
+  /** The item whose name is a field. */
+  const [editing, setEditing] = useState<string | null>(null)
+  const editBack = useRef<ReturnType<typeof wayBack>>(undefined)
 
-  /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
-  const askRemove = (media: MediaItem) => {
-    const body = inUse((i) => i.kind === "media" && i.media.id === media.id)
-    if (body) setRemoval({ name: media.name, body, remove: () => remove(media.id) })
-    else remove(media.id)
-  }
-
-  const itemProps = (media: MediaItem) => ({
-    media,
-    isLive: liveId === media.id,
-    roomOff,
-    broken: broken.get(media.id),
-    onPresent: () => present(media),
-    onTake: () => {
+  // Made once, so the items that didn't change aren't drawn again.
+  const [acts] = useState<MediaActs>(() => ({
+    cue: present,
+    show: (media) => {
       present(media)
       scheduleActions.commitLive()
     },
-    onAdd: () => addMedia(media),
-    onRename: (name: string) => useMediaStore.getState().renameItem(media.id, name),
-    onRemove: () => askRemove(media),
-    onBroken: () => markBroken(media),
-  })
+    add: addMedia,
+    edit: (media, row) => {
+      editBack.current = wayBack(row)
+      setEditing(media.id)
+    },
+    rename: (media, name) => useMediaStore.getState().renameItem(media.id, name),
+    endEdit: (byKey) => {
+      if (byKey) editBack.current?.(false)
+      setEditing(null)
+    },
+    /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
+    remove: (media, row) => {
+      const body = inUse((i) => i.kind === "media" && i.media.id === media.id)
+      if (body) {
+        const back = wayBack(row)
+        return setRemoval({ name: media.name, body, remove: () => remove(media.id), back })
+      }
+      stepOff(row)
+      remove(media.id)
+    },
+    fail: markBroken,
+  }))
+
+  const menu = (id: string, row: HTMLElement) => {
+    const media = shown.find((m) => m.id === id)
+    if (!media) return null
+    const rename = { label: "Rename", icon: PencilIcon, onSelect: () => acts.edit(media, row) }
+    return {
+      title: media.name,
+      spec: [
+        { label: "Send to Preview", icon: EyeIcon, onSelect: () => acts.cue(media) },
+        { label: "Add to schedule", icon: ListPlusIcon, onSelect: () => acts.add(media) },
+        // Small icons show no name to change.
+        ...(view === "small" ? [] : [rename]),
+        "separator" as const,
+        {
+          label: "Remove from library",
+          icon: Trash2Icon,
+          onSelect: () => acts.remove(media, row),
+        },
+      ],
+    }
+  }
 
   const rows = view === "list" || view === "tiles"
   return (
     <div className="min-h-0 grow basis-12 overflow-y-auto p-2">
-      {rows ? (
-        <div className={cn("grid gap-1.5", view === "tiles" ? GRID_COLS.tiles : "grid-cols-1")}>
-          {shown.map((media) => (
-            <MediaRow key={media.id} big={view === "tiles"} {...itemProps(media)} />
-          ))}
-        </div>
-      ) : (
-        <div className={cn("grid gap-2", GRID_COLS[view])}>
-          {shown.map((media) => (
-            <MediaTile key={media.id} dense={view === "small"} {...itemProps(media)} />
-          ))}
-        </div>
-      )}
+      <RowList
+        ids={shown.map((m) => m.id)}
+        grid={view !== "list"}
+        menu={menu}
+        className={cn(
+          "grid",
+          rows ? "gap-1.5" : "gap-2",
+          view === "list" ? "grid-cols-1" : GRID_COLS[view],
+        )}
+      >
+        {(stop) =>
+          shown.map((media) => {
+            const isLive = liveId === media.id
+            const item = {
+              media,
+              acts,
+              isLive,
+              roomOff: isLive && roomOff,
+              broken: broken.get(media.id),
+              editing: editing === media.id,
+              tabStop: stop === media.id,
+            }
+            return rows ? (
+              <MediaRow key={media.id} big={view === "tiles"} {...item} />
+            ) : (
+              <MediaTile key={media.id} dense={view === "small"} {...item} />
+            )
+          })
+        }
+      </RowList>
       <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
     </div>
   )

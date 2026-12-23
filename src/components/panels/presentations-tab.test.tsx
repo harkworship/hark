@@ -163,6 +163,32 @@ describe("removing a deck", () => {
     expect(decks()).toEqual([])
   })
 
+  it("gives the keys back to the card on a no, and to the one beside it on a yes", async () => {
+    const stopKeys = startKeymap()
+    const [sunday] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: [sunday!, { ...sunday!, id: "p2", title: "Easter" }] })
+    await act(async () => root.render(<PresentationsTab />))
+    const cards = () => [...host.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    const [first, second] = cards()
+    const remove = first!.querySelector<HTMLElement>('[aria-label="Remove from library"]')!
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Keep it")
+    await settle()
+    expect(document.activeElement).toBe(first)
+    tabTo(remove)
+    await act(async () => remove.click())
+    await answer("Remove")
+    await settle()
+    expect(cards()).toEqual([second])
+    expect(document.activeElement).toBe(second)
+    // The next Space picks the card. It is not Take.
+    await act(async () => void press(second!, " "))
+    expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
+    expect(useBroadcastStore.getState().programSlide).toBeNull()
+    stopKeys()
+  })
+
   it.each([
     ["hark", "stays up until you show something else", "Its row in the schedule stays"],
     ["pptx", "so the screen goes empty", "It leaves the schedule too"],

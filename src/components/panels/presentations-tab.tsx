@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { inUse } from "@/engine/in-use"
-import { pressesRow } from "@/engine/key-focus"
+import { pressesRow, wayBack } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
 import { flattenForDisplay } from "@/lib/flatten-slide"
@@ -213,10 +213,12 @@ export function PresentationsTab() {
       (i) => i.kind === "presentation" && i.presentationId === p.id,
       p.source?.kind === "pptx",
     )
+    const card = document.activeElement?.closest<HTMLElement>("[draggable]")
     setRemoval({
       name: p.title,
       body: `${used} You can't undo this.`.trimStart(),
       remove: () => void remove(p.id),
+      back: card ? wayBack(card) : undefined,
     })
   }
 

@@ -19,6 +19,9 @@ import { useBibleStore, type BibleState } from "@/stores/bible-store"
 import type { MediaItem, ScheduleItem } from "@/types"
 import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
+import { startKeymap } from "@/engine/keymap"
+import { clickInto, press, tabTo } from "@/test/keys"
+import { menuItem, mountEnv, settle } from "./builder/test-helpers"
 import { SchedulePanel } from "./schedule-panel"
 
 const media: MediaItem = {
@@ -463,5 +466,160 @@ describe("a row dragged up or down the schedule", () => {
     send(row("c"), "drop", picture)
     expect(order().slice(0, 4)).toEqual(["a", "b", "c", "d"])
     expect(order()).toHaveLength(5)
+  })
+})
+
+describe("the schedule from the keyboard", () => {
+  let root: Root
+  let stopKeys: () => void
+  const hymn = {
+    id: "hymn",
+    kind: "song",
+    source: "manual",
+    number: 108,
+    title: "Amazing Grace",
+    sections: ["a", "b", "c"].map((text, i) => ({ position: i + 1, kind: "verse", text })),
+  }
+  const picture = (id: string) => ({
+    id,
+    kind: "media",
+    source: "manual",
+    media: { ...media, id: `m-${id}`, name: id },
+  })
+  const rows = [hymn, picture("one"), picture("two"), picture("three")]
+  const row = (id: string) => document.querySelector<HTMLElement>(`[data-row="${id}"]`)!
+  const focused = () => (document.activeElement as HTMLElement).dataset.row
+  const inTabOrder = () => [...document.querySelectorAll('[data-row][tabindex="0"]')]
+  const cued = () => useScheduleStore.getState().cuedItem?.id
+  /** What the room sees. A step or a Take puts something else there. */
+  const onScreen = () => {
+    const s = useBroadcastStore.getState()
+    return JSON.stringify([s.program, s.programMedia, useScheduleStore.getState().liveSlideIndex])
+  }
+  const key = (name: string) => act(async () => void press(document.activeElement!, name))
+
+  beforeEach(async () => {
+    mountEnv()
+    document.body.innerHTML = ""
+    stopKeys = startKeymap()
+    useOutputStore.setState({ outputOpen: true })
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({
+      items: rows as unknown as ScheduleItem[],
+      liveItem: null,
+      highlightedId: null,
+    })
+    // On its second verse, so the page's arrows have a way to go both ways.
+    scheduleActions.takeItem("hymn")
+    scheduleActions.nextSlide()
+    scheduleActions.selectItem("one")
+    root = createRoot(document.body.appendChild(document.createElement("div")))
+    await act(async () => root.render(<SchedulePanel />))
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    stopKeys()
+  })
+
+  it("is one Tab stop, on the selected row, and the arrows move from there", async () => {
+    const room = onScreen()
+    expect(inTabOrder()).toEqual([row("one")])
+    act(() => tabTo(row("one")))
+    await key("ArrowDown")
+    expect(focused()).toBe("two")
+    expect(inTabOrder()).toEqual([row("two")])
+    // Its Remove is the next Tab, and no other row's is.
+    const removes = [...document.querySelectorAll<HTMLElement>('button[aria-label^="Remove"]')]
+    expect(removes.filter((b) => b.tabIndex === 0)).toEqual([row("two").querySelector("button")])
+    await key("End")
+    expect(focused()).toBe("three")
+    await key("ArrowDown")
+    expect(focused()).toBe("three")
+    await key("Home")
+    expect(focused()).toBe("hymn")
+    await key("ArrowUp")
+    expect(focused()).toBe("hymn")
+    // Moving cues nothing and shows nothing.
+    expect(cued()).toBe("one")
+    expect(onScreen()).toBe(room)
+  })
+
+  it.each([
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ])("%s puts the row in Preview, and nothing on screen", async (_name, pressed) => {
+    const room = onScreen()
+    act(() => tabTo(row("one")))
+    await key("ArrowDown")
+    await key(pressed)
+    expect(cued()).toBe("two")
+    expect(onScreen()).toBe(room)
+    expect(focused()).toBe("two")
+  })
+
+  it("leaves the page its keys after a click on a row", async () => {
+    await act(async () => clickInto(row("two")))
+    const room = onScreen()
+    await key("ArrowDown")
+    expect(focused()).toBe("two")
+    expect(onScreen()).not.toBe(room)
+    await key(" ")
+    expect(useBroadcastStore.getState().programMedia?.name).toBe("two")
+  })
+
+  it("opens the row's menu, and Remove leaves focus on the row after it", async () => {
+    act(() => tabTo(row("one")))
+    await key("ArrowDown")
+    act(() => void row("two").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+    expect(document.querySelector('[role="menu"]')!.textContent).toContain("two")
+    await act(async () => menuItem("Remove from schedule")!.click())
+    await settle()
+    expect(useScheduleStore.getState().items.map((i) => i.id)).toEqual(["hymn", "one", "three"])
+    expect(focused()).toBe("three")
+    const room = onScreen()
+    await key(" ")
+    expect(cued()).toBe("three")
+    expect(onScreen()).toBe(room)
+  })
+
+  it("gives the keys back to the row when its menu closes on Send to Preview", async () => {
+    act(() => tabTo(row("one")))
+    await key("End")
+    act(() => void row("three").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })))
+    await act(async () => menuItem("Send to Preview")!.click())
+    await settle()
+    expect(cued()).toBe("three")
+    expect(focused()).toBe("three")
+    const room = onScreen()
+    await key("Enter")
+    expect(onScreen()).toBe(room)
+  })
+
+  it("keeps focus in the list when Remove on the row is pressed", async () => {
+    act(() => tabTo(row("three").querySelector("button")!))
+    await act(async () => row("three").querySelector("button")!.click())
+    expect(focused()).toBe("two")
+  })
+
+  it("draws only the rows that changed when another is picked or reached", async () => {
+    const drawn = new Set<string>()
+    const watched = rows.slice(1).map((r) => ({
+      ...r,
+      get media() {
+        drawn.add(r.id)
+        return (r as ReturnType<typeof picture>).media
+      },
+    }))
+    const items = [hymn, ...watched, picture("four")] as unknown as ScheduleItem[]
+    await act(async () => useScheduleStore.setState({ items }))
+    drawn.clear()
+    await act(async () => scheduleActions.selectItem("two"))
+    expect(drawn).toEqual(new Set(["one", "two"]))
+    drawn.clear()
+    act(() => tabTo(row("two")))
+    await key("End")
+    expect(focused()).toBe("four")
+    expect(drawn).toEqual(new Set(["two"]))
   })
 })

@@ -1,31 +1,63 @@
 /** One picture or video in the library, as a tile or as a row. */
-import { useState } from "react"
+import { memo, type DragEvent, type KeyboardEvent, type MouseEvent } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ROOM_OFF_WHY, RoomOffTag } from "@/components/ui/monitor"
 import { CardName } from "@/components/ui/rename-field"
+import { pressesRow } from "@/engine/key-focus"
 import { unlessOnControl } from "@/lib/double-click"
 import { startDrag } from "@/lib/dragged"
 import { playable, stillProps } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
+import { ROW_HELP } from "./row-list"
 
 /** Why a tile shows no picture: the file is gone, or it is there and won't play. */
 export type Broken = "missing" | "unplayable"
 
+/** What can be done to an item. One object for the whole list, so an item only redraws for itself. */
+export interface MediaActs {
+  cue: (media: MediaItem) => void
+  show: (media: MediaItem) => void
+  add: (media: MediaItem) => void
+  /** Turn the name into a field. */
+  edit: (media: MediaItem, row: HTMLElement) => void
+  rename: (media: MediaItem, name: string) => void
+  endEdit: (byKey: boolean) => void
+  remove: (media: MediaItem, row: HTMLElement) => void
+  /** Its file didn't load. */
+  fail: (media: MediaItem) => void
+}
+
 interface ItemProps {
   media: MediaItem
+  acts: MediaActs
   isLive: boolean
-  /** No screen is on, so what is live is amber and not red. */
+  /** Live, while no screen is on, so it is amber and not red. */
   roomOff: boolean
   broken: Broken | undefined
-  onPresent: () => void
-  onTake: () => void
-  onAdd: () => void
-  onRename: (name: string) => void
-  onRemove: () => void
-  onBroken: () => void
+  /** Its name is a field now. */
+  editing: boolean
+  /** The one item Tab goes to. */
+  tabStop: boolean
 }
+
+/** What a tile and a row have in common: how the item is dragged, clicked and reached. */
+const itemProps = ({ media, acts, isLive, roomOff, tabStop }: ItemProps) => ({
+  "data-row": media.id,
+  "data-live": (isLive && !roomOff) || undefined,
+  role: "group",
+  "aria-label": media.name,
+  "aria-description": ROW_HELP,
+  tabIndex: tabStop ? 0 : -1,
+  draggable: true,
+  onDragStart: (e: DragEvent) => startDrag(e, { kind: "media", media }),
+  onClick: () => acts.cue(media),
+  onDoubleClick: unlessOnControl(() => acts.show(media)),
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+    if (pressesRow(e)) acts.cue(media)
+  },
+})
 
 /** Image or muted video thumbnail. Videos get a film badge. */
 function MediaThumb({
@@ -105,16 +137,26 @@ function LiveMark({
 }
 
 function ActionButtons({
-  onAdd,
-  onRename,
-  onRemove,
+  media,
+  acts,
+  tabStop,
+  noName,
   className,
 }: {
-  onAdd: () => void
-  onRename?: () => void
-  onRemove: () => void
+  media: MediaItem
+  acts: MediaActs
+  tabStop: boolean
+  /** The item shows no name, so there is nothing to rename. */
+  noName?: boolean
   className?: string
 }) {
+  const on = (act: (media: MediaItem, row: HTMLElement) => void) => ({
+    tabIndex: tabStop ? undefined : -1,
+    onClick: (e: MouseEvent<HTMLElement>) => {
+      e.stopPropagation()
+      act(media, e.currentTarget.closest<HTMLElement>("[data-row]")!)
+    },
+  })
   return (
     <>
       <Button
@@ -122,23 +164,17 @@ function ActionButtons({
         size="icon-xs"
         className={cn("size-5 shrink-0", className)}
         title="Add to schedule"
-        onClick={(e) => {
-          e.stopPropagation()
-          onAdd()
-        }}
+        {...on(acts.add)}
       >
         <ListPlusIcon className="size-3" />
       </Button>
-      {onRename && (
+      {!noName && (
         <Button
           variant="ghost"
           size="icon-xs"
           className={cn("size-5 shrink-0", className)}
           title="Rename"
-          onClick={(e) => {
-            e.stopPropagation()
-            onRename()
-          }}
+          {...on(acts.edit)}
         >
           <PencilIcon className="size-3" />
         </Button>
@@ -148,10 +184,7 @@ function ActionButtons({
         size="icon-xs"
         className={cn("size-5 shrink-0", className)}
         title="Remove from library"
-        onClick={(e) => {
-          e.stopPropagation()
-          onRemove()
-        }}
+        {...on(acts.remove)}
       >
         <Trash2Icon className="size-3" />
       </Button>
@@ -160,29 +193,16 @@ function ActionButtons({
 }
 
 /** Tile for the large, medium and small icon views. `dense` hides the name for small icons. */
-export function MediaTile({
-  media,
-  isLive,
-  roomOff,
-  broken,
-  onPresent,
-  onTake,
-  onAdd,
-  onRename,
-  onRemove,
-  onBroken,
+export const MediaTile = memo(function MediaTile({
   dense,
+  ...props
 }: ItemProps & { dense?: boolean }) {
-  const [editing, setEditing] = useState(false)
+  const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
   return (
     <div
-      draggable
-      onDragStart={(e) => startDrag(e, { kind: "media", media })}
-      onClick={onPresent}
-      onDoubleClick={unlessOnControl(onTake)}
-      data-live={(isLive && !roomOff) || undefined}
+      {...itemProps(props)}
       className={cn(
-        "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
+        "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors outline-none focus-visible:shadow-focus",
         !isLive
           ? "border-hairline hover:border-action/50"
           : roomOff
@@ -190,7 +210,7 @@ export function MediaTile({
             : "border-live",
       )}
     >
-      <MediaThumb media={media} broken={broken} onBroken={onBroken} />
+      <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} />
       {isLive && (
         <div className="absolute top-1.5 right-1.5 flex">
           <LiveMark roomOff={roomOff} dotOnly={dense} className="size-2" />
@@ -200,8 +220,10 @@ export function MediaTile({
       {dense ? (
         <div className={cn("absolute right-1 bottom-1 flex gap-0.5", REVEAL_IN_ROW)}>
           <ActionButtons
-            onAdd={onAdd}
-            onRemove={onRemove}
+            media={media}
+            acts={acts}
+            tabStop={tabStop}
+            noName
             className="bg-black/60 text-white hover:bg-black/80"
           />
         </div>
@@ -210,46 +232,30 @@ export function MediaTile({
           <CardName
             name={media.name}
             editing={editing}
-            onRename={onRename}
-            onDone={() => setEditing(false)}
+            onRename={(name) => acts.rename(media, name)}
+            onDone={acts.endEdit}
             className="flex-1 truncate text-2xs text-white/90"
           />
           <ActionButtons
-            onAdd={onAdd}
-            onRename={() => setEditing(true)}
-            onRemove={onRemove}
+            media={media}
+            acts={acts}
+            tabStop={tabStop}
             className={cn("text-white/80 hover:bg-white/20 hover:text-white", REVEAL_IN_ROW)}
           />
         </div>
       )}
     </div>
   )
-}
+})
 
 /** Row for the list and tiles views. Tiles use a larger thumbnail beside the name. */
-export function MediaRow({
-  media,
-  isLive,
-  roomOff,
-  broken,
-  onPresent,
-  onTake,
-  onAdd,
-  onRename,
-  onRemove,
-  onBroken,
-  big,
-}: ItemProps & { big?: boolean }) {
-  const [editing, setEditing] = useState(false)
+export const MediaRow = memo(function MediaRow({ big, ...props }: ItemProps & { big?: boolean }) {
+  const { media, acts, isLive, roomOff, broken, editing, tabStop } = props
   return (
     <div
-      draggable
-      onDragStart={(e) => startDrag(e, { kind: "media", media })}
-      onClick={onPresent}
-      onDoubleClick={unlessOnControl(onTake)}
-      data-live={(isLive && !roomOff) || undefined}
+      {...itemProps(props)}
       className={cn(
-        "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
+        "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors outline-none focus-visible:shadow-focus",
         !isLive
           ? "border-hairline hover:bg-control-hover"
           : roomOff
@@ -263,14 +269,14 @@ export function MediaRow({
           big ? "h-14 w-24" : "h-9 w-16",
         )}
       >
-        <MediaThumb media={media} broken={broken} onBroken={onBroken} />
+        <MediaThumb media={media} broken={broken} onBroken={() => acts.fail(media)} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
         <CardName
           name={media.name}
           editing={editing}
-          onRename={onRename}
-          onDone={() => setEditing(false)}
+          onRename={(name) => acts.rename(media, name)}
+          onDone={acts.endEdit}
           className="truncate text-xs text-text"
         />
         <span className="text-2xs tracking-wider text-text-3 uppercase">{media.kind}</span>
@@ -278,12 +284,12 @@ export function MediaRow({
       {isLive && <LiveMark roomOff={roomOff} className="size-1.5" />}
       <div className={cn("flex shrink-0 items-center gap-0.5", REVEAL_IN_ROW)}>
         <ActionButtons
-          onAdd={onAdd}
-          onRename={() => setEditing(true)}
-          onRemove={onRemove}
+          media={media}
+          acts={acts}
+          tabStop={tabStop}
           className="text-text-3 hover:text-text"
         />
       </div>
     </div>
   )
-}
+})

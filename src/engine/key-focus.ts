@@ -254,6 +254,37 @@ export function pressesRow(e: ReactKeyboardEvent<HTMLElement>): boolean {
   return !e.repeat
 }
 
+/** Whether the keyboard is on `row`: it has focus in there, or had it when a menu or dialog opened. */
+function keyboardOn(row: HTMLElement): boolean {
+  if (row.contains(document.activeElement)) return focusHoldsKeys()
+  return [...keyboardHomes].some((home) => row.contains(home))
+}
+
+const rowBeside = (row: HTMLElement) => row.nextElementSibling ?? row.previousElementSibling
+
+/**
+ * Call before `row` is removed. If the keyboard is on it, focus moves to the
+ * row after it, or before it, rather than drop to the page where Space is Take.
+ */
+export function stepOff(row: HTMLElement): void {
+  const next = rowBeside(row)
+  if (next instanceof HTMLElement && keyboardOn(row)) keepFocus(next, true)
+}
+
+/**
+ * The same for a row a question is asked about before it goes. Call it before
+ * the question opens, and what it returns once the question has closed. It
+ * puts focus back on the row, or beside it when it has `gone`.
+ */
+export function wayBack(row: HTMLElement): (gone: boolean) => void {
+  const held = keyboardOn(row)
+  const beside = rowBeside(row)
+  return (gone) => {
+    const to = gone ? beside : row
+    if (held && to instanceof HTMLElement) keepFocus(to, true)
+  }
+}
+
 /** The tabbed control went away and its one eaten key is spent, so the next Space Takes. */
 export function forgetTabbed(): void {
   tabbedTo = null

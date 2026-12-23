@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Loader } from "@/components/ui/loader"
 import { ROOM_OFF_WHY } from "@/components/ui/monitor"
 import { RenameField } from "@/components/ui/rename-field"
+import { isField } from "@/engine/key-focus"
 import { useReachesRoom } from "@/stores/reaches-room"
 
 // Tooltips
@@ -746,6 +747,8 @@ export function StudioContextMenu({
           data-studio-keep-text
           className={CONTEXT_CONTENT}
           collisionPadding={12}
+          // A field an entry opened, as Rename does, keeps the focus.
+          onCloseAutoFocus={(e) => isField(document.activeElement) && e.preventDefault()}
         >
           {title && (
             <ContextMenu.Label className="px-3 pt-1.5 pb-1 text-compact text-text-3">
