@@ -232,6 +232,8 @@ function OpenSong({ song }: { song: Song }) {
         <Button
           variant="ghost"
           size="icon-xs"
+          aria-label="Back to the songs"
+          className="relative after:absolute after:-inset-1.5"
           onClick={() => useSongStore.getState().setSelectedSong(null)}
         >
           <ArrowLeftIcon className="size-3.5" />
@@ -330,7 +332,11 @@ function LanguageToggle({ song, sibling }: { song: Song; sibling: Song }) {
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-hairline p-0.5">
+          <div
+            role="group"
+            aria-label="Display language"
+            className="flex shrink-0 items-center gap-0.5 rounded-md border border-hairline p-0.5"
+          >
             {(
               [
                 { mode: "primary", label: langOf(hymnals, song.hymnalSlug, "Primary") },
@@ -343,6 +349,7 @@ function LanguageToggle({ song, sibling }: { song: Song; sibling: Song }) {
             ).map(({ mode, label }) => (
               <Button
                 key={mode}
+                aria-pressed={displayMode === mode}
                 variant={displayMode === mode ? "secondary" : "ghost"}
                 size="sm"
                 className="h-6 px-2 text-2xs font-medium"

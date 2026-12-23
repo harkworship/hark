@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { MediaItem } from "@/types"
 import { stickyPatch } from "@/lib/media-patch"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { ZoomButtons } from "./frame-controls"
 import { MediaControls, PlayPauseButton, Scrubber } from "./media-controls"
 
@@ -51,7 +51,8 @@ export function LiveMediaBar({
     <div
       data-slot="live-media-bar"
       data-stage={stage}
-      className={cn("@container/bar min-w-0 shrink-0", className)}
+      // Clipped, so the reach of its buttons can't give the box around it a scrollbar.
+      className={cn("@container/bar min-w-0 shrink-0 overflow-y-clip", className)}
     >
       <div className="flex h-8 min-w-0 items-center gap-2">
         <span
@@ -88,7 +89,7 @@ export function LiveMediaBar({
               size="icon-xs"
               title="Restart from beginning"
               onClick={() => apply({ restartToken: (media.restartToken ?? 0) + 1, paused: false })}
-              className={`${WIDE} shrink-0`}
+              className={cn(TALL_HIT, WIDE, "shrink-0")}
             >
               <RotateCcwIcon className="size-3.5" />
             </Button>
@@ -101,7 +102,7 @@ export function LiveMediaBar({
                 size="icon-xs"
                 title={media.mute ? "Muted" : "Audio on"}
                 onClick={() => apply({ mute: !media.mute })}
-                className={`${WIDE} shrink-0`}
+                className={cn(TALL_HIT, WIDE, "shrink-0")}
               >
                 {media.mute ? (
                   <VolumeXIcon className="size-3.5" />
@@ -118,7 +119,12 @@ export function LiveMediaBar({
         {allControls && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="outline" size="icon-xs" title="All controls" className="shrink-0">
+              <Button
+                variant="outline"
+                size="icon-xs"
+                title="All controls"
+                className={cn(TALL_HIT, "shrink-0")}
+              >
                 <SlidersHorizontalIcon className="size-3.5" />
               </Button>
             </PopoverTrigger>

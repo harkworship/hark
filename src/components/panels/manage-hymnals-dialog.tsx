@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useId, useRef, useState } from "react"
 import { notify } from "@/engine/notify"
 import { pickFile, pickFolder } from "@/engine/pick"
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
@@ -17,7 +17,7 @@ import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { songActions } from "@/search/songs"
 import { numberHymnalOn } from "@/lib/hymnal-visibility"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import type { HymnalInfo } from "@/types"
 import {
   deleteHymnal,
@@ -69,6 +69,7 @@ function RenameField({
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <Input
         autoFocus
+        aria-label="Hymnal name"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -91,6 +92,7 @@ function RenameField({
         variant="ghost"
         size="icon-xs"
         title="Confirm rename"
+        className={TALL_HIT}
         onClick={() => {
           cancelledRef.current = false
           commit(value)
@@ -102,6 +104,7 @@ function RenameField({
         variant="ghost"
         size="icon-xs"
         title="Cancel"
+        className={TALL_HIT}
         onClick={() => {
           cancelledRef.current = true
           onCancel()
@@ -127,6 +130,7 @@ function NamePrompt({
   onCancel: () => void
 }) {
   const [value, setValue] = useState(defaultValue)
+  const id = useId()
 
   const confirm = () => {
     const trimmed = value.trim()
@@ -135,8 +139,11 @@ function NamePrompt({
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-control/30 p-3">
-      <label className="text-xs font-medium text-text-3">{label}</label>
+      <label htmlFor={id} className="text-xs font-medium text-text-3">
+        {label}
+      </label>
       <Input
+        id={id}
         autoFocus
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -242,6 +249,7 @@ function HymnalRow({
               variant="ghost"
               size="icon-xs"
               title="Rename"
+              className={TALL_HIT}
               disabled={busy}
               onClick={() => {
                 setConfirmDelete(false)
@@ -255,7 +263,7 @@ function HymnalRow({
               <Button
                 variant="destructive"
                 size="xs"
-                className="h-6 gap-1 text-2xs"
+                className={cn(TALL_HIT, "h-6 gap-1 text-2xs")}
                 disabled={busy}
                 onClick={() => {
                   setConfirmDelete(false)
@@ -270,6 +278,7 @@ function HymnalRow({
                 variant="ghost"
                 size="icon-xs"
                 title="Delete hymnal"
+                className={TALL_HIT}
                 disabled={busy}
                 onClick={() => {
                   setConfirmDelete(true)

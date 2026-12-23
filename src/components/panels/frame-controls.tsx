@@ -19,7 +19,7 @@ import {
   mediaStyle,
 } from "@/lib/media-frame"
 import { playable } from "@/lib/playable"
-import { cn } from "@/lib/utils"
+import { cn, TALL_HIT } from "@/lib/utils"
 import { useOutputStore } from "@/stores/output-store"
 import { isNonWide } from "@/lib/screen-geometry"
 import type { MediaFrame, MediaItem } from "@/types"
@@ -48,6 +48,7 @@ export function ZoomButtons({ media, apply, className }: FrameProps & { classNam
         size="icon-xs"
         title="Zoom out"
         disabled={zoom <= MIN_ZOOM}
+        className={TALL_HIT}
         onClick={() => apply(framePatch(media, { zoom: stepZoom(zoom, -1) }))}
       >
         <ZoomOutIcon className="size-3.5" />
@@ -65,6 +66,7 @@ export function ZoomButtons({ media, apply, className }: FrameProps & { classNam
         size="icon-xs"
         title="Zoom in"
         disabled={zoom >= MAX_ZOOM}
+        className={TALL_HIT}
         onClick={() => apply(framePatch(media, { zoom: stepZoom(zoom, 1) }))}
       >
         <ZoomInIcon className="size-3.5" />

@@ -505,7 +505,8 @@ function CardAction({
       variant="ghost"
       size="icon-xs"
       className={cn(
-        "size-5 shrink-0 focus-visible:opacity-100",
+        // Pressed over 36 px of height, in the space around it.
+        "relative size-5 shrink-0 after:absolute after:-inset-x-0.5 after:-inset-y-2 focus-visible:opacity-100",
         REVEAL_IN_ROW,
         selected && "text-sel-text hover:bg-sel-text/10 hover:text-sel-text",
         className,
