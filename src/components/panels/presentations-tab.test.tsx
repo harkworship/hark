@@ -391,15 +391,32 @@ describe("PresentationsTab selecting", () => {
   })
 
   it("stages Preview on Enter and keeps the key from the page, so it never takes", async () => {
+    const stopKeys = startKeymap()
     useBroadcastStore.setState({ previewSlide: null, programSlide: null })
     await act(async () => root.render(<PresentationsTab />))
     const card = host.querySelector<HTMLElement>('[draggable="true"][tabindex="0"]')!
-    card.focus()
-    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-    await act(async () => void card.dispatchEvent(enter))
-    expect(enter.defaultPrevented).toBe(true)
+    act(() => tabTo(card))
+    await act(async () => void press(card, "Enter"))
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
+    stopKeys()
+  })
+
+  it("leaves Enter to Show after a click, for the slide the arrows stepped to", async () => {
+    const stopKeys = startKeymap()
+    const [deck] = usePresentationStore.getState().items
+    const slides = ["s1", "s2", "s3"].map((id) => ({ ...deck!.slides[0]!, id }))
+    usePresentationStore.setState({ items: [{ ...deck!, slides }] })
+    useBroadcastStore.setState({ previewSlide: null, programSlide: null })
+    await act(async () => root.render(<PresentationsTab />))
+    const card = host.querySelector<HTMLElement>('[draggable="true"]')!
+    await act(async () => clickInto(card))
+    for (const key of ["ArrowRight", "ArrowRight"]) await act(async () => void press(card, key))
+    expect(useScheduleStore.getState().cuedIndex).toBe(2)
+    await act(async () => void press(card, "Enter"))
+    expect(useBroadcastStore.getState().programSlide).toBeTruthy()
+    expect(useScheduleStore.getState().liveSlideIndex).toBe(2)
+    stopKeys()
   })
 
   it("does the same for Space on a card Tab reached, and leaves Space to the page after a click", async () => {

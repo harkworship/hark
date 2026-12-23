@@ -613,15 +613,9 @@ function Actions({
   )
 }
 
-/**
- * Enter and Space do what a click does, from the keyboard. They stop there, so
- * the page's Take never also runs and sends the deck on screen. After a click
- * Space is still Take, as it is after a click on a button.
- */
+/** Enter and Space do what a click does, on a deck reached with the keyboard. */
 const selectOnKey = (onSelect: () => void) => (e: React.KeyboardEvent<HTMLElement>) => {
-  if (e.target !== e.currentTarget || (e.key !== "Enter" && !pressesRow(e))) return
-  e.preventDefault()
-  onSelect()
+  if (pressesRow(e)) onSelect()
 }
 
 /** Card for the large, medium and small views. `dense` hides the title bar. */
