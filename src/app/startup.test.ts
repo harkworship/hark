@@ -279,7 +279,13 @@ describe("loadSavedData", () => {
     },
     "schedule.json": {
       key: "items",
-      item: { id: "good", kind: "song", title: "A", hymnalSlug: "sda", sections: [] },
+      item: {
+        id: "good",
+        kind: "song",
+        title: "A",
+        hymnalSlug: "sda",
+        sections: [{ position: 0, label: "Verse 1", kind: "verse", text: "a" }],
+      },
     },
   }
 
@@ -291,9 +297,11 @@ describe("loadSavedData", () => {
     ...patch,
   })
 
-  // Each parses as JSON but holds an item a panel would crash on.
+  // Each parses as JSON but holds an item a panel would crash on or show blank.
   it.each([
     ["media-library.json", { id: "m1", kind: "image", path: "/a.png" }, "media library"],
+    // With no file there is nothing to show.
+    ["media-library.json", { id: "m1", kind: "image", name: "a", path: "" }, "media library"],
     [
       "broadcast-themes.json",
       { id: "t1", name: "Mine", background: {} },
@@ -339,6 +347,12 @@ describe("loadSavedData", () => {
       "presentation themes",
     ],
     ["schedule.json", null, "schedule"],
+    // Its row would be blank and Show would give an empty background.
+    [
+      "schedule.json",
+      { id: "i1", kind: "scripture", reference: "John 3:16", verses: [] },
+      "schedule",
+    ],
     // A deck inside a schedule item is drawn by the same thumbnail.
     ["schedule.json", { ...deck({ master: {} }), id: "i1", kind: "presentation" }, "schedule"],
     [

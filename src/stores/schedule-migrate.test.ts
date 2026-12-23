@@ -4,6 +4,7 @@ import type { ScriptureScheduleItem, SongScheduleItem } from "@/types"
 
 const verse = (v: number) => ({
   book_number: 43,
+  book_name: "John",
   chapter: 3,
   verse: v,
   text: `verse ${v}`,
@@ -159,6 +160,9 @@ describe("migrateScheduleItems hymnal back-fill", () => {
 describe("isScheduleItem", () => {
   const base = { id: "x", source: "manual", confidence: 1, addedAt: 0 }
   const picture = { id: "p", kind: "image", src: "asset://bg.png", name: "bg.png" }
+  const passage = { ...base, kind: "scripture", verses: [verse(1)], reference: "John 3:1" }
+  const section = { position: 0, label: "Verse 1", kind: "verse", text: "a" }
+  const song = { ...base, kind: "song", title: "A", sections: [section] }
   const background = { type: "solid", color: "#000000" }
   const deck = {
     slides: [{ id: "s", background, elements: [] }],
@@ -166,12 +170,55 @@ describe("isScheduleItem", () => {
   }
 
   it("accepts each kind with the fields the panel reads", () => {
-    expect(isScheduleItem({ ...base, kind: "scripture", verses: [verse(1)] })).toBe(true)
-    expect(isScheduleItem({ ...base, kind: "song", title: "A", sections: [{ text: "a" }] })).toBe(
-      true,
-    )
+    expect(isScheduleItem(passage)).toBe(true)
+    expect(isScheduleItem(song)).toBe(true)
     expect(isScheduleItem({ ...base, kind: "media", media: picture })).toBe(true)
     expect(isScheduleItem({ ...base, kind: "presentation", title: "P", ...deck })).toBe(true)
+  })
+
+  it("rejects a passage with no words to show or nothing to call it", () => {
+    expect(isScheduleItem({ ...passage, verses: [] })).toBe(false)
+    expect(isScheduleItem({ ...passage, reference: undefined })).toBe(false)
+    expect(isScheduleItem({ ...passage, reference: " " })).toBe(false)
+    // Each page is named after its verses: "undefined 3:1" on the screen.
+    const nameless = { ...verse(1), book_name: undefined }
+    expect(isScheduleItem({ ...passage, verses: [nameless] })).toBe(false)
+  })
+
+  it("rejects a song with no words to show or nothing to call it", () => {
+    expect(isScheduleItem({ ...song, sections: [] })).toBe(false)
+    expect(isScheduleItem({ ...song, title: "" })).toBe(false)
+    // The label is in the line under the words.
+    expect(isScheduleItem({ ...song, sections: [{ ...section, label: undefined }] })).toBe(false)
+  })
+
+  it("checks the second language of a song", () => {
+    const both = { ...song, displayMode: "both" }
+    expect(isScheduleItem({ ...both, pairedSections: [section] })).toBe(true)
+    expect(isScheduleItem({ ...both, pairedSections: [null] })).toBe(true)
+    expect(isScheduleItem({ ...both, pairedSections: [{ label: "Verse 1" }] })).toBe(false)
+    expect(isScheduleItem({ ...both, pairedSections: "a" })).toBe(false)
+  })
+
+  it("rejects a picture or video with no file", () => {
+    expect(isScheduleItem({ ...base, kind: "media", media: { ...picture, src: "" } })).toBe(false)
+  })
+
+  it("keeps the rows an older Hark could have saved", () => {
+    // From before passages, hymnals and the kept translation.
+    const old = migrateScheduleItems([
+      { ...base, kind: "scripture", verse: verse(16), reference: "John 3:16" },
+      { ...base, kind: "song", songId: 42, number: 42, title: "A", sections: [section] },
+    ])
+    expect(old.map(isScheduleItem)).toEqual([true, true])
+    // A heard verse could be added before its words were read.
+    expect(isScheduleItem({ ...passage, verses: [{ ...verse(1), text: "" }] })).toBe(true)
+    // A file called " .png" has no name to give its row, and still shows.
+    expect(isScheduleItem({ ...base, kind: "media", media: { ...picture, name: " " } })).toBe(true)
+    // A deck whose slides are all hidden is saved without them, and its name could be cleared.
+    const row = { ...base, kind: "presentation", title: "P", ...deck }
+    expect(isScheduleItem({ ...row, slides: [] })).toBe(true)
+    expect(isScheduleItem({ ...row, title: "" })).toBe(true)
   })
 
   it.each(["id", "kind", "src", "name"])("rejects a picture or video without its %s", (field) => {
@@ -223,6 +270,6 @@ describe("isScheduleItem", () => {
     expect(isScheduleItem({ ...base, kind: "media" })).toBe(false)
     expect(isScheduleItem({ ...base, kind: "presentation", title: "P", slides: [] })).toBe(false)
     expect(isScheduleItem({ ...base, kind: "unknown" })).toBe(false)
-    expect(isScheduleItem({ kind: "song", title: "A", sections: [] })).toBe(false)
+    expect(isScheduleItem({ ...song, id: undefined })).toBe(false)
   })
 })

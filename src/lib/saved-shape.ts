@@ -8,6 +8,9 @@
 export const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null
 
+/** A string with something in it besides spaces. */
+export const isFilled = (x: unknown): boolean => typeof x === "string" && x.trim() !== ""
+
 export const arrayOf = (x: unknown, check: (y: unknown) => boolean): boolean =>
   Array.isArray(x) && x.every(check)
 
@@ -180,7 +183,7 @@ export const isSavedMedia = (x: unknown): boolean =>
   isObject(x) &&
   typeof x.id === "string" &&
   typeof x.name === "string" &&
-  typeof x.path === "string" &&
+  isFilled(x.path) &&
   (x.kind === "image" || x.kind === "video")
 
 /** A scripture or song theme with the parts the renderer reads without a fallback. */
