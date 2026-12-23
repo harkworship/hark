@@ -96,8 +96,10 @@ thiserror.workspace = true
 
 [dev-dependencies]
 hark-bible = { path = "crates/bible", features = ["testing"] }
-# A paused clock for the picture loop's tests.
+# A paused clock, for the picture loop's tests and the saved files'.
 tokio = { version = "1", features = ["test-util"] }
+# A window to ask from, with no screen, for the saved files' tests.
+tauri = { version = "2.10.3", features = ["test"] }
 
 [features]
 default = ["whisper"]

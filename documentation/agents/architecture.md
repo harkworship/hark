@@ -24,7 +24,7 @@ The output windows are separate entries (`output.html`, `stage.html`, through `s
 ## Where code lives
 
 - `src/engine/` is runtime behaviour: backend events, detection policy, the sermon loop, keys, remote and outputs.
-- `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model.
+- `src/stores/` holds Zustand state and actions. `src/desks/` is the desk model and store. `src/search/` is the search model. Open a saved file with `autoSave: false`. Hark writes it whole (`src-tauri/src/saved_files.rs`), where the store plugin would empty it first.
 - `src/components/` is the UI. `ui/` holds the shared controls, `shell/` the top bar, island and first launch, `panels/` the pieces, `broadcast/` the output rendering and Screens window, `studio/` and `presentation/` the editors, `settings/` the Settings pages.
 - `src/lib/` holds pure helpers and small hooks. Logic that can be a function of its inputs belongs here, with a test beside it. `src/lib/ai-deck/` runs Hark Builder jobs and `src/lib/kits/` holds the designer kits it builds from ([spec](../ai-decks-spec.md)).
 - `src-tauri/` is the Rust app and crates. `data/` has the scripts that build `hark.db` and the models. `documentation/` has the docs.

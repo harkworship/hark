@@ -73,7 +73,7 @@ pub fn saved_order(order_state: State<'_, SaveOrder>, name: String, key: String)
 }
 
 /// Set one key in a store the frontend has open, unless a value with a
-/// higher `order` was already written to it.
+/// higher `order` was already written to it. The file is written a moment later.
 ///
 /// The store plugin runs each set as its own async command, so two sets can
 /// land in either order, and a set sent just before a reload can land after
@@ -98,7 +98,10 @@ pub fn set_saved_value(
         return Err(format!("Not a save order: {order}"));
     }
     let store = app.get_store(&name).ok_or_else(|| format!("{name} is not open"))?;
-    Ok(order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value)))
+    let held = order_state.write_if_newer(&name, &key, order, || store.set(key.clone(), value));
+    // The page may be gone before it can ask for a save.
+    crate::saved_files::save_soon(&app, &name);
+    Ok(held)
 }
 
 fn copy_file(path: &Path, now: u128) -> Result<(), String> {
@@ -142,9 +145,10 @@ fn check_file(path: &Path, now: u128) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("Could not read {}: {e}", path.display())),
     };
-    // A write cut off by a crash or a full disk can leave nothing. There is
-    // nothing in it to keep, so it counts as missing and the store starts empty.
+    // A write cut off by a crash or a full disk left nothing, in a Hark from before
+    // `saved_files.rs`. There is nothing in it to keep, so it counts as missing and the store starts empty.
     if bytes.iter().all(u8::is_ascii_whitespace) {
+        log::warn!("[saved-data] {} was empty, so it starts again", path.display());
         return Ok(());
     }
     // The plugin reads a store as one JSON object of keys to values.

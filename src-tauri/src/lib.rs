@@ -6,6 +6,7 @@ mod meaning_model;
 mod media_http;
 mod memstats;
 mod quit;
+mod saved_files;
 mod state;
 
 use std::sync::Mutex;
@@ -60,7 +61,7 @@ pub fn run() {
                 show_main(&webview.window());
             }
         })
-        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(saved_files::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(commands::saved_data::SaveOrder::default())
