@@ -533,9 +533,11 @@ export const island = {
         return id
       }
       // A notice with a button that a newer one replaces comes back, with the
-      // time it had left, so its Save or Undo is not lost. It was read out
-      // already, so it comes back quiet.
-      if (up?.action && up.requeue !== false && (timedEnds === 0 || timedEnds - Date.now() > 0)) {
+      // time it had left, so its Save or Undo is not lost. So does a warning
+      // that good news covered: "Saved" must not be why nobody saw it. It was
+      // read out already, so it comes back quiet.
+      const keep = up?.action || (up?.tone === "warn" && next.tone !== "warn")
+      if (up && keep && up.requeue !== false && (timedEnds === 0 || timedEnds > Date.now())) {
         waiting.unshift({ ...up, ms: timedEnds === 0 ? 0 : timedEnds - Date.now(), quiet: true })
       }
       clearTimeout(noticeTimer)

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react"
-import { open } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
+import { pickFile, pickFolder } from "@/engine/pick"
 import { CheckIcon, PencilIcon, Trash2Icon, XIcon } from "lucide-react"
 import {
   Dialog,
@@ -310,30 +310,19 @@ function ImportActionsBar({
   onImportTxtFolder: (path: string, name: string) => Promise<void>
 }) {
   const pickOpenLyrics = async () => {
-    const selected = await open({
-      filters: [{ name: "OpenLyrics archive", extensions: ["zip"] }],
-    })
-    if (!selected) return
-    const filePath = Array.isArray(selected) ? selected[0] : selected
+    const filePath = await pickFile([{ name: "OpenLyrics archive", extensions: ["zip"] }])
     if (!filePath) return
     const defaultName = stemToTitle(pathStem(filePath))
     onPendingChange({ kind: "openlyrics", path: filePath, defaultName })
   }
 
   const pickJson = async () => {
-    const selected = await open({
-      filters: [{ name: "Hark Hymnal JSON", extensions: ["json"] }],
-    })
-    if (!selected) return
-    const filePath = Array.isArray(selected) ? selected[0] : selected
-    if (!filePath) return
-    await onImportJson(filePath)
+    const filePath = await pickFile([{ name: "Hark Hymnal JSON", extensions: ["json"] }])
+    if (filePath) await onImportJson(filePath)
   }
 
   const pickTxtFolder = async () => {
-    const selected = await open({ directory: true })
-    if (!selected) return
-    const folderPath = Array.isArray(selected) ? selected[0] : selected
+    const folderPath = await pickFolder()
     if (!folderPath) return
     const defaultName = stemToTitle(pathStem(folderPath))
     onPendingChange({ kind: "txt-folder", path: folderPath, defaultName })

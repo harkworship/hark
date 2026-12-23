@@ -4,6 +4,7 @@ import { startDeckFollow, startPassageFollow, startSongFollow } from "@/stores/s
 import { startCloud } from "./cloud"
 import { startCountdownWatch } from "./countdown"
 import { startDetectionEvents } from "./detection"
+import { startHeardShown } from "./heard-shown"
 import { startKeymap } from "./keymap"
 import { startMicWatch } from "./mic"
 import { startOutputEvents } from "./outputs"
@@ -15,6 +16,7 @@ import { startSongs } from "./songs"
 import { startSummaryDeck } from "./summary-deck"
 import { all, on, reportListenFailures } from "./tauri"
 import { startTranscriptionEvents } from "./transcription"
+import { startUnhandledWatch } from "./unhandled"
 
 export { notify } from "./notify"
 export { outputs } from "./outputs"
@@ -26,11 +28,14 @@ let stop: (() => void) | null = null
 
 /** Each engine part, by the name used when it fails to start. */
 const parts: Record<string, () => () => void> = {
+  // First, so a failure while the rest start is not silent.
+  "failure watch": startUnhandledWatch,
   songs: startSongs,
   desks: startDeskSaving,
   transcription: startTranscriptionEvents,
   mic: startMicWatch,
   detection: startDetectionEvents,
+  "heard list": startHeardShown,
   cloud: startCloud,
   sermon: startSermonLoop,
   // The summary deck in the schedule follows each rewrite and edit of its points.

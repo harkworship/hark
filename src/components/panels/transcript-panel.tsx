@@ -1,3 +1,4 @@
+import { memo } from "react"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -104,15 +105,37 @@ function LivePartialLine() {
   )
 }
 
+/** One finished line. A new one never draws the others again, however long the sermon. */
+const Line = memo(function Line({ text }: { text: string }) {
+  return (
+    <p className={LINE}>
+      {splitVerseRefs(text).map((part, i) =>
+        part.ref ? (
+          <span key={i} data-ref className="text-hear">
+            {part.text}
+          </span>
+        ) : (
+          part.text
+        ),
+      )}
+    </p>
+  )
+})
+
+/** Everything said so far, apart from the rest of the piece, which a new line leaves alone. */
+function Lines() {
+  const segments = useTranscriptStore((s) => s.segments)
+  return segments.map((seg) => <Line key={seg.id} text={seg.text} />)
+}
+
 export function TranscriptPanel() {
   const sermon = useSermonSummary()
   const wordsHeard = useWordsHeard()
   // The Sermon summary piece shows the points in full, so this short version
   // only shows on a desk without it.
   const summaryOnDesk = useDesks((s) => shownLayout(s).summary !== undefined)
-  const { segments, isTranscribing, isStarting, startTranscription, stopTranscription } =
-    useTranscription()
-  const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
+  const { isTranscribing, isStarting, startTranscription, stopTranscription } = useTranscription()
+  const empty = useTranscriptStore((s) => s.segments.length === 0 && s.currentPartial === "")
   const setupDone = useSettingsStore((s) => s.setupDone)
   const setupHidden = useSetup((s) => s.hidden)
   const setupPending = !setupDone && !setupHidden
@@ -154,13 +177,8 @@ export function TranscriptPanel() {
         ref={followTranscript}
         className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] piece-band:piece-tiny:block!"
       >
-        <div
-          className={cn(
-            "flex flex-col gap-3 px-0.5",
-            segments.length === 0 && !hasPartial && "h-full",
-          )}
-        >
-          {segments.length === 0 && !hasPartial && (
+        <div className={cn("flex flex-col gap-3 px-0.5", empty && "h-full")}>
+          {empty && (
             <EmptyState
               compact
               object="sound"
@@ -177,19 +195,7 @@ export function TranscriptPanel() {
             />
           )}
 
-          {segments.map((seg) => (
-            <p key={seg.id} className={LINE}>
-              {splitVerseRefs(seg.text).map((part, i) =>
-                part.ref ? (
-                  <span key={i} data-ref className="text-hear">
-                    {part.text}
-                  </span>
-                ) : (
-                  part.text
-                ),
-              )}
-            </p>
-          ))}
+          <Lines />
 
           <LivePartialLine />
         </div>

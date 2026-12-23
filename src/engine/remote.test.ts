@@ -835,6 +835,23 @@ describe("remote control switches", () => {
     stop()
   })
 
+  it("says why a theme or a confidence it can't use changed nothing", async () => {
+    answer()
+    const stop = startRemote()
+    useSettingsStore.setState({ remoteControl: true, confidenceThreshold: 0.9 })
+    await flush()
+    const theme = useBroadcastStore.getState().scriptureThemeId
+    command("theme", '{"name":"No such theme"}', "http", runs)
+    command("confidence", '{"value":"high"}', "http", runs)
+    expect(useRemoteStore.getState().log.slice(0, 2)).toMatchObject([
+      { command: "confidence", outcome: "refused", reason: "That isn't a number" },
+      { command: "theme", outcome: "refused", reason: "No scripture theme with that name" },
+    ])
+    expect(useBroadcastStore.getState().scriptureThemeId).toBe(theme)
+    expect(useSettingsStore.getState().confidenceThreshold).toBe(0.9)
+    stop()
+  })
+
   it("ignores a Show the phone sent before its switch went off", async () => {
     answer()
     useScheduleStore.setState({ cuedItem: null })

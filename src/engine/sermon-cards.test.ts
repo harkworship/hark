@@ -255,6 +255,19 @@ describe("saving into the summary folder", () => {
     expect(island.get().errors).toEqual([])
   })
 
+  it("says so when the folder picker doesn't open, and still offers to save", async () => {
+    cloud.writeFails = "Hark couldn't save it: the disk is full. Free some space, then try again."
+    await endSermon()
+    vi.mocked(open).mockRejectedValueOnce("no portal")
+    island.get().errors[0]!.action!.run()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(island.get().errors[0]).toMatchObject({
+      title: "Hark couldn't open the folder picker",
+      detail: "no portal",
+    })
+    expect(notice()?.action?.label).toBe("Save")
+  })
+
   it("finishes a slow save of the draft before it saves the whole summary over it", async () => {
     cloud.hold = true
     cloud.holdWrite = true

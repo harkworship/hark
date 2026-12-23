@@ -40,6 +40,32 @@ describe("NdiCanvasCapturer", () => {
     vi.restoreAllMocks()
   })
 
+  it("keeps the feed going on a plain timer when the worker can't load", async () => {
+    const workers: { onerror: (() => void) | null; terminate: () => void }[] = []
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onerror: (() => void) | null = null
+        terminate = vi.fn()
+        postMessage = vi.fn()
+        constructor() {
+          workers.push(this)
+        }
+      },
+    )
+    const c = new NdiCanvasCapturer()
+    c.start(() => source, opts)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(invoke).not.toHaveBeenCalled()
+    workers[0]!.onerror!()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(invoke).toHaveBeenCalledTimes(25)
+    c.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(invoke).toHaveBeenCalledTimes(25)
+    expect(workers[0]!.onerror).toBeNull()
+  })
+
   it("sends frames at the session rate without requestAnimationFrame", async () => {
     const raf = vi.fn()
     vi.stubGlobal("requestAnimationFrame", raf)

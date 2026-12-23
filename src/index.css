@@ -381,6 +381,11 @@
   --font-serif: "Source Serif 4 Variable", Georgia, serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
 
+  /* The pulse of a live or heard dot, which can run for a whole service. It
+     moves in 175 ms steps, because WebKitGTK repaints the window for every
+     frame of a smooth one (see the loader's note). */
+  --animate-pulse: pulse 2.1s steps(6) infinite;
+
   --color-canvas: var(--mono-canvas);
   --color-on-canvas: var(--mono-text-on-canvas);
   --color-on-canvas-muted: var(--mono-text-on-canvas-muted);

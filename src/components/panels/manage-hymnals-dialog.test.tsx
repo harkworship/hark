@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const result = { slug: "new", name: "New", imported: 10, skipped: 2, errors: [] as string[] }
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, open } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn() }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => {}),
   emit: () => Promise.resolve(),
 }))
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: () => Promise.resolve("/hymns.json") }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open }))
 
 import { island } from "@/engine/island"
 import { ManageHymnalsDialog } from "./manage-hymnals-dialog"
@@ -25,6 +25,7 @@ describe("hymnal import notice", () => {
 
   beforeEach(async () => {
     invoke.mockReset()
+    open.mockReset().mockResolvedValue("/hymns.json")
     invoke.mockImplementation((cmd: string) =>
       Promise.resolve(cmd === "import_hark_hymnal" ? result : cmd === "list_hymnals" ? [] : null),
     )
@@ -40,13 +41,27 @@ describe("hymnal import notice", () => {
     act(() => root.unmount())
   })
 
-  async function importJson() {
+  async function press(label: string) {
     const button = [...document.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Hark JSON"),
+      b.textContent?.includes(label),
     )!
     await act(async () => button.click())
     await settle()
   }
+  const importJson = () => press("Hark JSON")
+
+  it.each([
+    ["Hark JSON", "file"],
+    ["OpenLyrics", "file"],
+    ["Text folder", "folder"],
+  ])("says so when the picker behind %s doesn't open", async (label, what) => {
+    open.mockRejectedValue("no portal")
+    await press(label)
+    expect(island.get().errors).toMatchObject([
+      { title: `Hark couldn't open the ${what} picker`, detail: "no portal" },
+    ])
+    expect(invoke.mock.calls.filter(([cmd]) => String(cmd).startsWith("import"))).toEqual([])
+  })
 
   it("posts one warning that counts the errors and quotes the first", async () => {
     result.errors = ["Row 4: no title", "Row 9: no lyrics"]

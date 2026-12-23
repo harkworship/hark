@@ -2,7 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog"
 import { readFile } from "@tauri-apps/plugin-fs"
 import { invoke } from "@tauri-apps/api/core"
 import { notify } from "@/engine/notify"
-import { errorText } from "@/lib/presentation-files"
+import { errorText } from "@/lib/error-text"
 import type { ImportedMediaFile } from "@/types"
 
 const VIDEO_EXTS = ["mp4", "webm", "mov", "mkv", "m4v"]

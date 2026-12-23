@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { open, save } from "@tauri-apps/plugin-dialog"
+import { save } from "@tauri-apps/plugin-dialog"
 import { notify } from "@/engine/notify"
 import type { Presentation } from "@/types"
 import { PRESENTATION_VERSION } from "@/types/presentation"
@@ -51,11 +51,6 @@ function adoptDeck(parsed: Presentation): Presentation {
   const rest = { ...parsed }
   delete rest.source
   return { ...rest, id: crypto.randomUUID(), createdAt: now, updatedAt: now }
-}
-
-/** The words for an error from this file, without a type name in front. */
-export function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
 }
 
 /**
@@ -181,11 +176,4 @@ export async function importHarkpresPaths(paths: string[]): Promise<Presentation
     }
     return decks
   })
-}
-
-/** Open one or more `.harkpres` files and return them as fresh library decks. */
-export async function importHarkpresFromDisk(): Promise<Presentation[]> {
-  const selected = await open({ multiple: true, filters: [HARKPRES_FILTER] })
-  if (!selected) return []
-  return importHarkpresPaths(Array.isArray(selected) ? selected : [selected])
 }

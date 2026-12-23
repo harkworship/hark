@@ -1,7 +1,9 @@
 /** One picture or video in the library, as a tile or as a row. */
-import { useRef, useState, type DragEvent } from "react"
+import { useState, type DragEvent } from "react"
 import { FilmIcon, ListPlusIcon, Trash2Icon, PencilIcon, AlertTriangleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CardName } from "@/components/ui/rename-field"
+import { unlessOnControl } from "@/lib/double-click"
 import { playable } from "@/lib/playable"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import type { MediaItem } from "@/types"
@@ -19,60 +21,6 @@ interface ItemProps {
   onRename: (name: string) => void
   onRemove: () => void
   onBroken: () => void
-}
-
-/**
- * The item name. While `editing` it becomes a text field that commits on Enter
- * or blur and cancels on Escape. The parent's rename button sets `editing`, and
- * `onDone` clears it.
- */
-function NameField({
-  name,
-  editing,
-  onCommit,
-  onDone,
-  className,
-}: {
-  name: string
-  editing: boolean
-  onCommit: (name: string) => void
-  onDone: () => void
-  className?: string
-}) {
-  const cancelledRef = useRef(false)
-
-  if (!editing) return <span className={className}>{name}</span>
-
-  const commit = (value: string) => {
-    if (!cancelledRef.current) onCommit(value)
-    onDone()
-  }
-  return (
-    <input
-      autoFocus
-      defaultValue={name}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === "Enter") {
-          cancelledRef.current = false
-          e.currentTarget.blur()
-        } else if (e.key === "Escape") {
-          cancelledRef.current = true
-          e.currentTarget.blur()
-        }
-      }}
-      onBlur={(e) => commit(e.currentTarget.value)}
-      onFocus={(e) => {
-        cancelledRef.current = false
-        e.currentTarget.select()
-      }}
-      className={cn(
-        "min-w-0 flex-1 rounded border border-action/60 bg-surface px-1 py-0.5 text-text outline-none focus-visible:shadow-focus",
-        className,
-      )}
-    />
-  )
 }
 
 /** Sets the dataTransfer payload so a tile can be dropped on the schedule. */
@@ -215,7 +163,7 @@ export function MediaTile({
       draggable
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
-      onDoubleClick={onTake}
+      onDoubleClick={unlessOnControl(onTake)}
       data-live={isLive || undefined}
       className={cn(
         "group relative aspect-video cursor-pointer overflow-hidden rounded-md border bg-black transition-colors",
@@ -240,10 +188,10 @@ export function MediaTile({
         </div>
       ) : (
         <div className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1">
-          <NameField
+          <CardName
             name={media.name}
             editing={editing}
-            onCommit={onRename}
+            onRename={onRename}
             onDone={() => setEditing(false)}
             className="flex-1 truncate text-2xs text-white/90"
           />
@@ -278,7 +226,7 @@ export function MediaRow({
       draggable
       onDragStart={mediaDragStart(media)}
       onClick={onPresent}
-      onDoubleClick={onTake}
+      onDoubleClick={unlessOnControl(onTake)}
       data-live={isLive || undefined}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-md border p-1.5 transition-colors",
@@ -294,10 +242,10 @@ export function MediaRow({
         <MediaThumb media={media} broken={broken} onBroken={onBroken} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <NameField
+        <CardName
           name={media.name}
           editing={editing}
-          onCommit={onRename}
+          onRename={onRename}
           onDone={() => setEditing(false)}
           className="truncate text-xs text-text"
         />

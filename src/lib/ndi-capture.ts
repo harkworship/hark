@@ -26,20 +26,27 @@ interface FrameClock {
  * hidden. Falls back to a plain timer (tests, or a worker that fails to load).
  */
 function startClock(fps: number, onTick: () => void): FrameClock {
-  if (typeof Worker !== "undefined") {
-    try {
-      const worker = new Worker(new URL("./ndi-ticker.worker.ts", import.meta.url), {
-        type: "module",
-      })
-      worker.onmessage = onTick
-      worker.postMessage({ fps })
-      return { stop: () => worker.terminate() }
-    } catch {
-      /* fall through to the timer */
+  let timer: ReturnType<typeof setInterval> | undefined
+  const plain = () => (timer = setInterval(onTick, 1000 / fps))
+  let worker: Worker | undefined
+  try {
+    worker = new Worker(new URL("./ndi-ticker.worker.ts", import.meta.url), { type: "module" })
+    worker.onmessage = onTick
+    // A worker that can't load reports it here, after the constructor returned.
+    worker.onerror = () => {
+      if (timer === undefined) plain()
     }
+    worker.postMessage({ fps })
+  } catch {
+    plain()
   }
-  const id = setInterval(onTick, 1000 / fps)
-  return { stop: () => clearInterval(id) }
+  return {
+    stop: () => {
+      if (worker) worker.onerror = null
+      worker?.terminate()
+      clearInterval(timer)
+    },
+  }
 }
 
 /**

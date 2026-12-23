@@ -45,6 +45,18 @@ describe("schedule row", () => {
 
   afterEach(() => act(() => root.unmount()))
 
+  it("shows an item on a double-click, but not on one that lands on Remove", async () => {
+    useBroadcastStore.getState().clearProgram()
+    await act(async () => root.render(<SchedulePanel />))
+    const row = document.querySelector('[data-schedule-idx="0"]')!
+    const twice = (el: Element) =>
+      act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    await twice(row.querySelector('button[aria-label^="Remove"]')!)
+    expect(useBroadcastStore.getState().program).toBeNull()
+    await twice(row)
+    expect(useBroadcastStore.getState().program).not.toBeNull()
+  })
+
   it("keeps the On air tag when the item on air is heard", async () => {
     await act(async () => root.render(<SchedulePanel />))
     const row = document.querySelector('[data-schedule-idx="0"]')!

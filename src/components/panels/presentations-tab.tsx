@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react"
 import {
   ListPlusIcon,
   Trash2Icon,
@@ -17,6 +17,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { CardName } from "@/components/ui/rename-field"
+import { unlessOnControl } from "@/lib/double-click"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -475,59 +477,6 @@ interface ItemProps {
   onRemove: () => void
 }
 
-/**
- * Deck title. While `editing` it becomes a text field that commits on Enter or
- * blur and cancels on Escape. The parent owns `editing`.
- */
-function DeckName({
-  title,
-  editing,
-  onCommit,
-  onDone,
-  className,
-}: {
-  title: string
-  editing: boolean
-  onCommit: (title: string) => void
-  onDone: () => void
-  className?: string
-}) {
-  const cancelledRef = useRef(false)
-
-  if (!editing) return <span className={className}>{title}</span>
-
-  const commit = (value: string) => {
-    if (!cancelledRef.current) onCommit(value)
-    onDone()
-  }
-  return (
-    <input
-      autoFocus
-      defaultValue={title}
-      onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === "Enter") {
-          cancelledRef.current = false
-          e.currentTarget.blur()
-        } else if (e.key === "Escape") {
-          cancelledRef.current = true
-          e.currentTarget.blur()
-        }
-      }}
-      onBlur={(e) => commit(e.currentTarget.value)}
-      onFocus={(e) => {
-        cancelledRef.current = false
-        e.currentTarget.select()
-      }}
-      className={cn(
-        "min-w-0 flex-1 rounded border border-action/60 bg-surface px-1 py-0.5 text-xs text-text outline-none focus-visible:shadow-focus",
-        className,
-      )}
-    />
-  )
-}
-
 function dragStart(p: Presentation) {
   return (e: React.DragEvent) => {
     e.dataTransfer.setData(
@@ -697,7 +646,7 @@ function PresentationCard({
       aria-current={selected || undefined}
       onDragStart={dragStart(presentation)}
       onClick={onSelect}
-      onDoubleClick={onTake}
+      onDoubleClick={unlessOnControl(onTake)}
       onKeyDown={selectOnEnter(onSelect)}
       className={cn(
         "group cursor-pointer rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
@@ -715,10 +664,10 @@ function PresentationCard({
       {!dense && (
         <div className="flex flex-col px-1 pt-1.5 pb-0.5">
           <div className="flex items-center gap-1">
-            <DeckName
-              title={presentation.title}
+            <CardName
+              name={presentation.title}
               editing={editing}
-              onCommit={onRename}
+              onRename={onRename}
               onDone={() => setEditing(false)}
               className={cn(
                 "flex-1 truncate text-compact font-semibold",
@@ -770,7 +719,7 @@ function PresentationRow({
       aria-current={selected || undefined}
       onDragStart={dragStart(presentation)}
       onClick={onSelect}
-      onDoubleClick={onTake}
+      onDoubleClick={unlessOnControl(onTake)}
       onKeyDown={selectOnEnter(onSelect)}
       className={cn(
         "group flex cursor-pointer items-center gap-2.5 rounded-lg p-1.5 transition-colors outline-none focus-visible:shadow-focus",
@@ -786,10 +735,10 @@ function PresentationRow({
         <Thumb presentation={presentation} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <DeckName
-          title={presentation.title}
+        <CardName
+          name={presentation.title}
           editing={editing}
-          onCommit={onRename}
+          onRename={onRename}
           onDone={() => setEditing(false)}
           className={cn(
             "truncate text-compact font-semibold",

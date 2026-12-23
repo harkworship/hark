@@ -313,6 +313,57 @@ export function cancelJob() {
   }
 }
 
+/** Lay the plan out as a deck, with its verses looked up. Null when the operator cancelled. */
+async function layOut(
+  plan: BuilderPlan,
+  spec: JobSpec,
+  deps: Deps,
+  now: number,
+  stopped: () => boolean,
+): Promise<Presentation | null> {
+  const hasVerses = plan.slides.some((s) => s.role === "scripture" && s.reference)
+  const hasRefs = hasVerses || plan.slides.some((s) => s.role === "title" && s.reference)
+  // The plan is back, so the stage moves on now. Cancel reads it to know
+  // there is nothing left to stop at the service.
+  setStage(hasVerses ? "verses" : "layout", 0.88)
+  const { buildFromBriefInSteps } = await import("./build-kit")
+  const fontsReady = deps.kitFonts(plan.kit).then(
+    () => null,
+    (err: unknown) => err,
+  )
+  let found: VerseResult = { verses: {}, missing: [] }
+  if (hasRefs) {
+    found = await deps.verses(plan).catch(() => ({
+      verses: {},
+      missing: hasVerses
+        ? ["Hark couldn't open the Bible. Scripture slides show only references."]
+        : [],
+    }))
+  }
+  if (stopped()) return null
+  const fontErr = await fontsReady
+  if (fontErr) throw fontErr
+  if (hasVerses) setStage("layout", 0.93)
+  const pictures = spec.pictures.map((p) => [
+    p.id,
+    { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) },
+  ])
+  const built = await buildFromBriefInSteps(
+    plan,
+    {
+      now,
+      newId: deps.newId,
+      verses: found.verses,
+      refs: found.refs ?? {},
+      pictures: Object.fromEntries(pictures),
+    },
+    undefined,
+    stopped,
+  )
+  put({ missing: found.missing })
+  return built
+}
+
 async function run(
   spec: JobSpec,
   deps: Deps,
@@ -345,67 +396,15 @@ async function run(
     if (stopped()) return clearJob()
 
     const now = deps.now()
-    let deck: Presentation
-    {
-      const reply = parse(text)
-      const plan = cleanBuilderPlan(reply, {
-        pictures: spec.pictures.map((p) => p.id),
-        slides: spec.slides,
-        kit: spec.kit,
-      })
-      const hasVerses = plan.slides.some((s) => s.role === "scripture" && s.reference)
-      const hasRefs = hasVerses || plan.slides.some((s) => s.role === "title" && s.reference)
-      // The plan is back, so the stage moves on now. Cancel reads it to know
-      // there is nothing left to stop at the service.
-      setStage(hasVerses ? "verses" : "layout", 0.88)
-      const { buildFromBriefInSteps } = await import("./build-kit")
-      const fontsReady = deps.kitFonts(plan.kit).then(
-        () => null,
-        (err: unknown) => err,
-      )
-      let verses: VerseResult["verses"] = {}
-      let refs: VerseResult["refs"] = {}
-      let missing: string[] = []
-      if (hasRefs) {
-        const found = await deps.verses(plan).catch(() => ({
-          verses: {},
-          refs: {},
-          missing: hasVerses
-            ? ["Hark couldn't open the Bible. Scripture slides show only references."]
-            : [],
-        }))
-        verses = found.verses
-        refs = found.refs ?? {}
-        missing = found.missing
-      }
-      if (stopped()) return clearJob()
-      const fontErr = await fontsReady
-      if (fontErr) throw fontErr
-      if (hasVerses) setStage("layout", 0.93)
-      const built = await buildFromBriefInSteps(
-        plan,
-        {
-          now,
-          newId: deps.newId,
-          verses,
-          refs,
-          pictures: Object.fromEntries(
-            spec.pictures.map((p) => [
-              p.id,
-              { src: p.src, ...(p.w && p.h ? { natural: { w: p.w, h: p.h } } : {}) },
-            ]),
-          ),
-        },
-        undefined,
-        stopped,
-      )
-      put({ missing })
-      // Cancel after the plan came back still leaves no deck.
-      if (!built || stopped()) return clearJob()
-      deck = built
-      rememberKit(plan.kit)
-    }
-
+    const plan = cleanBuilderPlan(parse(text), {
+      pictures: spec.pictures.map((p) => p.id),
+      slides: spec.slides,
+      kit: spec.kit,
+    })
+    const deck = await layOut(plan, spec, deps, now, stopped)
+    // Cancel after the plan came back still leaves no deck.
+    if (!deck || stopped()) return clearJob()
+    rememberKit(plan.kit)
     if (!deck.slides.length) throw new PlanError("The deck has no slides.")
     deps.save(deck)
     put({ title: deck.title })

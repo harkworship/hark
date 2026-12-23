@@ -100,6 +100,46 @@ describe("PresentationsTab deck card", () => {
   })
 })
 
+describe("a double-click on a deck", () => {
+  const twice = (el: Element) =>
+    act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+  const onScreen = () => useBroadcastStore.getState().program
+
+  beforeEach(() => useBroadcastStore.getState().clearProgram())
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    localStorage.clear()
+  })
+
+  it("shows it", async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await twice(host.querySelector('[draggable="true"]')!)
+    expect(onScreen()).not.toBeNull()
+  })
+
+  it.each(["large", "list"])(
+    "shows nothing when it was on a button in the %s view",
+    async (view) => {
+      localStorage.setItem("hark.presView", view)
+      await act(async () => root.render(<PresentationsTab />))
+      await twice(button("Add to schedule"))
+      await twice(button("Rename").querySelector("svg")!)
+      expect(onScreen()).toBeNull()
+    },
+  )
+
+  it.each(["large", "list"])(
+    "picks a word of the name being typed in the %s view",
+    async (view) => {
+      localStorage.setItem("hark.presView", view)
+      await act(async () => root.render(<PresentationsTab />))
+      await act(async () => button("Rename").click())
+      await twice(host.querySelector('input[aria-label="Name"]')!)
+      expect(onScreen()).toBeNull()
+    },
+  )
+})
+
 describe("PresentationsTab saved view", () => {
   beforeEach(() => localStorage.clear())
 

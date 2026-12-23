@@ -18,6 +18,13 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => {}),
 }))
 
+/** Every line the panel works out the verse references of, which is each one it draws. */
+const drawn = vi.hoisted(() => vi.fn<(text: string) => void>())
+vi.mock("@/lib/verse-refs", async (load) => {
+  const real = await load<typeof import("@/lib/verse-refs")>()
+  return { ...real, splitVerseRefs: (text: string) => (drawn(text), real.splitVerseRefs(text)) }
+})
+
 import { useTranscriptStore } from "@/stores/transcript-store"
 import type { TranscriptSegment } from "@/types"
 import { TranscriptPanel } from "./transcript-panel"
@@ -51,6 +58,25 @@ async function choose(label: string) {
   )!
   await act(async () => item.click())
 }
+
+describe("transcript lines", () => {
+  it("draws only the new line when one arrives, however many there are", async () => {
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    const line = (n: number) =>
+      ({ id: `s${n}`, text: `John 3:${n}`, timestamp: n }) as unknown as TranscriptSegment
+    useTranscriptStore.setState({ segments: Array.from({ length: 200 }, (_, i) => line(i + 1)) })
+    await act(async () => root.render(<TranscriptPanel />))
+    expect(document.querySelectorAll("[data-ref]")).toHaveLength(200)
+
+    drawn.mockClear()
+    await act(async () => useTranscriptStore.getState().addSegment(line(201)))
+    expect(document.querySelectorAll("[data-ref]")).toHaveLength(201)
+    expect(drawn.mock.calls).toEqual([["John 3:201"]])
+
+    act(() => root.unmount())
+    useTranscriptStore.setState({ segments: [] })
+  })
+})
 
 describe("transcript panel start and stop", () => {
   let root: Root

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { open } from "@tauri-apps/plugin-dialog"
+import { pickFolder } from "@/engine/pick"
 import {
   ArrowUpRightIcon,
   FolderIcon,
@@ -33,7 +33,6 @@ import {
   type CloudAccount,
   type CloudRole,
 } from "@/stores/cloud-store"
-import { notify } from "@/engine/notify"
 import { useSettingsStore } from "@/stores/settings-store"
 import { SummaryThemePicker } from "@/components/sermon/summary-theme-picker"
 import { Card, Field, SectionTitle, SwitchRow } from "./parts"
@@ -476,20 +475,9 @@ function SummarySwitches({ signedOut }: { signedOut: boolean }) {
   const missing = folder !== "" && there === false
 
   const choose = async () => {
-    try {
-      const picked = await open({
-        directory: true,
-        multiple: false,
-        defaultPath: folder || undefined,
-      })
-      if (typeof picked === "string" && picked) {
-        setFolder(picked)
-        return true
-      }
-    } catch (e) {
-      notify.error("Hark couldn't open the folder picker", { detail: String(e) })
-    }
-    return false
+    const picked = await pickFolder(folder)
+    if (picked) setFolder(picked)
+    return !!picked
   }
 
   const summariesDim = signedOut

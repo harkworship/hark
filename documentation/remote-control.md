@@ -60,7 +60,7 @@ Every OSC address starts with `/hark/`. Over HTTP, send the body to `POST /api/v
 | hide | `/hark/hide` | `{"command":"hide"}` | Clears the room screen. |
 | blank | `/hark/blank` or `/hark/blank 1` | `{"command":"blank"}` or `{"command":"blank","value":true}` | With no value, toggles Blank. `true` blanks and `false` brings the same item back. |
 | on_air | `/hark/on_air true` | `{"command":"on_air","value":true}` | `true` works like show and `false` works like hide. |
-| theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. Unknown names are ignored. |
+| theme | `/hark/theme "Classic Dark"` | `{"command":"theme","value":"Classic Dark"}` | Sets the scripture theme by name. Case doesn't matter. An unknown name changes nothing, and the remote log says so. |
 | confidence | `/hark/confidence 0.8` | `{"command":"confidence","value":0.8}` | Sets how sure Hark must be before it offers a heard verse. Hark keeps it between 0.8 and 1. |
 | cue_item | | `{"command":"cue_item","value":"<id>"}` | Puts a schedule item in Preview. The ids are in the status `schedule`. |
 | preview_heard | | `{"command":"preview_heard","value":"<id>"}` | Puts the heard card in Preview. |
