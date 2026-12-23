@@ -59,7 +59,8 @@ export function RemoveDownload({
         <Button data-autofocus variant="ghost" onClick={() => answer(false)}>
           Keep it
         </Button>
-        <Button onClick={() => answer(true)}>Remove</Button>
+        {/* The second press of a double click on the bin is not an answer. */}
+        <Button onClick={(e) => e.detail < 2 && answer(true)}>Remove</Button>
       </StudioConfirm>
     </>
   )

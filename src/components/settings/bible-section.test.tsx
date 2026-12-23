@@ -134,6 +134,10 @@ describe("Settings Bible version", () => {
     expect(removed()).toEqual([])
 
     await act(async () => button("Remove ESV")!.click())
+    // A double click on the bin can land its second press on the question.
+    const second = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 })
+    await act(async () => void answer("Remove").dispatchEvent(second))
+    expect(removed()).toEqual([])
     await act(async () => answer("Remove").click())
     await settle()
     expect(removed()).toEqual([["remove_bible", { translationId: 3 }]])
