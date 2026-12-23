@@ -22,6 +22,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import type { MediaItem } from "@/types"
 import { MediaTab } from "./media-tab"
 
@@ -91,9 +92,49 @@ describe("a media tile that won't show", () => {
   })
 })
 
+const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.title === name)!
+
+describe("removing a file", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const remove = async () => {
+    await act(async () => root.render(<MediaTab />))
+    await act(async () => button("Remove from library").click())
+  }
+  const files = () => useMediaStore.getState().items.map((m) => m.name)
+
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it("goes at once when nothing uses it", async () => {
+    await remove()
+    expect(question()).toBeNull()
+    expect(files()).toEqual([])
+  })
+
+  it("asks first when it is in the schedule", async () => {
+    useScheduleStore.getState().addMedia(clip)
+    await remove()
+    expect(files()).toEqual(["Welcome loop"])
+    expect(question()!.textContent).toContain("Welcome loop")
+    expect(question()!.textContent).toContain("Its row in the schedule stays")
+    expect(question()!.textContent).not.toContain("on screen")
+    const yes = [...question()!.querySelectorAll("button")].find((b) => b.textContent === "Remove")!
+    await act(async () => yes.click())
+    expect(files()).toEqual([])
+  })
+
+  it("asks first when it is on screen", async () => {
+    scheduleActions.cueMedia(clip)
+    scheduleActions.commitLive()
+    await remove()
+    expect(files()).toEqual(["Welcome loop"])
+    expect(question()!.textContent).toContain("It is on screen now")
+  })
+})
+
 describe("a double-click on a media tile", () => {
-  const button = (name: string) =>
-    [...host.querySelectorAll("button")].find((b) => b.title === name)!
   const twice = (el: Element) =>
     act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
   const onScreen = () => useBroadcastStore.getState().program

@@ -29,6 +29,7 @@ import { resetJobs, useJobStore } from "@/engine/ai-deck/run"
 import { startKeymap } from "@/engine/keymap"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { usePresentationStore } from "@/stores/presentation-store"
+import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { clickInto, press, tabTo } from "@/test/keys"
 import { menuItem, openMenu, settle } from "./builder/test-helpers"
 import { PresentationsTab } from "./presentations-tab"
@@ -99,6 +100,59 @@ describe("PresentationsTab deck card", () => {
 
     await act(async () => edit.click())
     expect(usePresentationStore.getState().isEditorOpen).toBe(true)
+  })
+})
+
+describe("removing a deck", () => {
+  const question = () => document.querySelector('[role="alertdialog"]')
+  const answer = (label: string) =>
+    act(async () =>
+      [...question()!.querySelectorAll("button")].find((b) => b.textContent === label)!.click(),
+    )
+  const ask = async () => {
+    await act(async () => root.render(<PresentationsTab />))
+    await act(async () => button("Remove from library").click())
+  }
+  const decks = () => usePresentationStore.getState().items.map((d) => d.title)
+
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    useBroadcastStore.getState().setPreview(null)
+    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
+  })
+
+  it("asks first, by name, and keeps the deck on a no", async () => {
+    await ask()
+    expect(decks()).toEqual(["Sunday"])
+    expect(question()!.textContent).toContain("Sunday")
+    expect(document.activeElement!.textContent).toBe("Keep it")
+    await answer("Keep it")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual(["Sunday"])
+  })
+
+  it("removes it on a yes", async () => {
+    await ask()
+    expect(question()!.textContent).not.toMatch(/on screen|schedule/)
+    await answer("Remove")
+    expect(question()).toBeNull()
+    expect(decks()).toEqual([])
+  })
+
+  it.each([
+    ["hark", "stays up until you show something else", "Its row in the schedule stays"],
+    ["pptx", "so the screen goes empty", "It leaves the schedule too"],
+  ] as const)("says what the room and the schedule lose with a %s deck", async (kind, air, row) => {
+    const deck = usePresentationStore.getState().items[0]!
+    if (kind === "pptx") {
+      const source = { kind, path: "/decks/a.pptx", slidePaths: [], renderedAt: 1 }
+      usePresentationStore.setState({ items: [{ ...deck, source }] })
+    }
+    useScheduleStore.getState().addPresentation(usePresentationStore.getState().items[0]!)
+    scheduleActions.takeItem(useScheduleStore.getState().items[0]!.id)
+    await ask()
+    expect(question()!.textContent).toContain(air)
+    expect(question()!.textContent).toContain(row)
   })
 })
 

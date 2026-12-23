@@ -9,10 +9,12 @@ import { useScheduleStore, scheduleActions } from "@/stores"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import type { MediaItem } from "@/types"
+import { inUse } from "@/engine/in-use"
 import { keepFocus } from "@/engine/key-focus"
 import { MediaBar } from "./media-bar"
 import { MediaRow, MediaTile, type Broken } from "./media-items"
 import { useMediaLook, type MediaFilter, type MediaSort, type MediaView } from "./media-look"
+import { RemoveAsk, type Removal } from "./remove-ask"
 
 // Grid columns for each icon view. "tiles" and "list" render as rows.
 const GRID_COLS: Record<"large" | "medium" | "small" | "tiles", string> = {
@@ -87,6 +89,14 @@ function MediaList({
 }: { shown: MediaItem[]; view: MediaView } & ReturnType<typeof useBrokenMedia>) {
   const { present, remove } = useMedia()
   const liveMedia = useBroadcastStore((s) => s.programMedia)
+  const [removal, setRemoval] = useState<Removal | null>(null)
+
+  /** A file nothing uses goes at once. One on screen or in the schedule is asked about. */
+  const askRemove = (media: MediaItem) => {
+    const body = inUse((i) => i.kind === "media" && i.media.id === media.id)
+    if (body) setRemoval({ name: media.name, body, remove: () => remove(media.id) })
+    else remove(media.id)
+  }
 
   const itemProps = (media: MediaItem) => ({
     media,
@@ -99,7 +109,7 @@ function MediaList({
     },
     onAdd: () => useScheduleStore.getState().addMedia(media),
     onRename: (name: string) => useMediaStore.getState().renameItem(media.id, name),
-    onRemove: () => remove(media.id),
+    onRemove: () => askRemove(media),
     onBroken: () => markBroken(media),
   })
 
@@ -119,6 +129,7 @@ function MediaList({
           ))}
         </div>
       )}
+      <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
     </div>
   )
 }

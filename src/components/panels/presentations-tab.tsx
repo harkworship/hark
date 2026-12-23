@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
+import { inUse } from "@/engine/in-use"
 import { pressesRow } from "@/engine/key-focus"
 import { notify } from "@/engine/notify"
 import { ScaledSlideView } from "@/components/presentation/slide-view"
@@ -38,6 +39,7 @@ import { usePresentations } from "@/hooks/use-presentations"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore, scheduleActions } from "@/stores"
 import type { Presentation } from "@/types"
+import { RemoveAsk, type Removal } from "./remove-ask"
 
 // The Hark Builder's parts load the first time the Slides tab shows them, so
 // the main window doesn't carry them for operators who never open it.
@@ -122,6 +124,7 @@ export function PresentationsTab() {
   const [drop, setDrop] = useState<DropState | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [seenDone, setSeenDone] = useState<string | null>(null)
+  const [removal, setRemoval] = useState<Removal | null>(null)
   const [view, setViewState] = useState<PresView>(() => {
     const saved = localStorage.getItem(VIEW_STORAGE_KEY) as PresView | null
     return saved && VIEWS.some((v) => v.value === saved) ? saved : "medium"
@@ -204,6 +207,18 @@ export function PresentationsTab() {
     }
   }
 
+  const askRemove = (p: Presentation) => {
+    const used = inUse(
+      (i) => i.kind === "presentation" && i.presentationId === p.id,
+      p.source?.kind === "pptx",
+    )
+    setRemoval({
+      name: p.title,
+      body: `${used} You can't undo this.`.trimStart(),
+      remove: () => void remove(p.id),
+    })
+  }
+
   const itemProps = (p: Presentation) => ({
     presentation: p,
     selected: p.id === selectedId,
@@ -224,7 +239,7 @@ export function PresentationsTab() {
     isPptx: p.source?.kind === "pptx",
     onExport: () => exportDeck(p),
     onRename: (title: string) => usePresentationStore.getState().renameDeck(p.id, title),
-    onRemove: () => remove(p.id),
+    onRemove: () => askRemove(p),
   })
 
   const jobShowing = phase === "running" || phase === "failed"
@@ -314,6 +329,7 @@ export function PresentationsTab() {
           )}
         </>
       )}
+      <RemoveAsk removal={removal} onClose={() => setRemoval(null)} />
     </div>
   )
 }

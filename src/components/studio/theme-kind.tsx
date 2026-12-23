@@ -81,7 +81,7 @@ export function StudioConfirm({
           }}
           className="fixed top-1/2 left-1/2 z-[60] w-[420px] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-card bg-surface p-6 text-text shadow-lifted outline-none"
         >
-          <DialogPrimitive.Title className="font-display text-[22px] font-semibold">
+          <DialogPrimitive.Title className="font-display text-[22px] font-semibold wrap-anywhere">
             {title}
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="mt-2 text-[14px] text-text-2">
