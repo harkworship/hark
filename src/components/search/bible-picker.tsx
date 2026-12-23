@@ -1,4 +1,4 @@
-import { Suspense } from "react"
+import { Suspense, useRef } from "react"
 import {
   ArrowUpRightIcon,
   ChevronRightIcon,
@@ -115,9 +115,22 @@ async function chooseTranslation(id: number) {
 function PickerBody() {
   const p = usePicker()
   const { reference, step, pending } = p
+  const field = useRef<HTMLInputElement>(null)
   const moves = pickerMoves(p)
   const commit = pickerCommit(p)
   const status = pickerStatus(p)
+
+  // The button that goes back leaves with its step. The keys go on in the field.
+  function toBooks() {
+    if (pending || step.kind === "books") return
+    field.current?.focus()
+    moves.backToBooks(step.book)
+  }
+  function toChapters() {
+    if (pending || step.kind !== "verses") return
+    field.current?.focus()
+    moves.backToChapters(step.book, step.chapter)
+  }
 
   return (
     <>
@@ -125,6 +138,7 @@ function PickerBody() {
         <div className="flex items-center gap-3">
           <SearchIcon aria-hidden className="size-5 shrink-0 text-text-2" />
           <input
+            ref={field}
             autoFocus
             role="combobox"
             aria-label="Reference"
@@ -144,7 +158,7 @@ function PickerBody() {
             onKeyDown={(e) => onPickerKey(e, p, moves, commit)}
             className="min-w-0 flex-1 bg-transparent font-display text-[30px] leading-tight font-semibold text-text outline-none placeholder:text-text-3"
           />
-          <Steps at={step.kind} />
+          <Steps at={step.kind} pending={pending} onBooks={toBooks} onChapters={toChapters} />
         </div>
         <p role="status" className="sr-only">
           {pending ? status.loadingChapter : status.empty}
@@ -160,7 +174,13 @@ function PickerBody() {
         )}
         inert={pending}
       >
-        <PickerGrid p={p} moves={moves} pickName={status.pickName} />
+        <PickerGrid
+          p={p}
+          moves={moves}
+          pickName={status.pickName}
+          onBooks={toBooks}
+          onChapters={toChapters}
+        />
       </div>
 
       <PickerFooter
@@ -174,20 +194,49 @@ function PickerBody() {
   )
 }
 
-/** Book, chapter, verse, with the step the picker is on marked. */
-function Steps({ at }: { at: PickerStep["kind"] }) {
-  const last = at === "books" ? 0 : at === "chapters" ? 1 : 2
+const STEPS = [
+  { kind: "books", name: "Book" },
+  { kind: "chapters", name: "Chapter" },
+  { kind: "verses", name: "Verse" },
+] as const
+
+/** Book, chapter, verse, with the step the picker is on marked. A step already passed goes back to it. */
+function Steps({
+  at,
+  pending,
+  onBooks,
+  onChapters,
+}: {
+  at: PickerStep["kind"]
+  pending: boolean
+  onBooks: () => void
+  onChapters: () => void
+}) {
+  const current = STEPS.findIndex((s) => s.kind === at)
   return (
     <ol aria-label="Step" className="flex shrink-0 items-center gap-1 text-compact text-text-3">
-      {["Book", "Chapter", "Verse"].map((name, i) => (
-        <li key={name} className="flex items-center gap-1">
+      {STEPS.map(({ kind, name }, i) => (
+        <li key={kind} className="flex items-center gap-1">
           {i > 0 && <ChevronRightIcon aria-hidden className="size-3.5" />}
-          <span
-            aria-current={i === last ? "step" : undefined}
-            className={cn(i === last ? "font-semibold text-text" : i < last && "text-text-2")}
-          >
-            {name}
-          </span>
+          {i < current ? (
+            <button
+              type="button"
+              title={`Back to the ${kind}`}
+              aria-disabled={pending}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={kind === "books" ? onBooks : onChapters}
+              className="-mx-1.5 h-9 cursor-pointer rounded-sm px-1.5 text-text-2 underline-offset-4 transition-opacity outline-none hover:text-text hover:underline focus-visible:shadow-focus aria-disabled:cursor-default aria-disabled:opacity-70 aria-disabled:delay-150"
+            >
+              {name}
+            </button>
+          ) : (
+            <span
+              aria-current={i === current ? "step" : undefined}
+              className={cn(i === current && "font-semibold text-text")}
+            >
+              {name}
+            </span>
+          )}
         </li>
       ))}
     </ol>
@@ -199,10 +248,14 @@ function PickerGrid({
   p,
   moves,
   pickName,
+  onBooks,
+  onChapters,
 }: {
   p: Picker
   moves: ReturnType<typeof pickerMoves>
   pickName: string | null
+  onBooks: () => void
+  onChapters: () => void
 }) {
   const { books, tiles, ot, nt, at, step, shown, verses, picked } = p
   const { translationId, abbreviation, booksFailed, versesFailed } = p
@@ -225,7 +278,7 @@ function PickerGrid({
           at={at}
           translationId={translationId}
           abbreviation={abbreviation}
-          onBack={() => moves.backToBooks(step.book)}
+          onBack={onBooks}
           onOpen={(c) => moves.openChapter(step.book, c)}
         />
       )}
@@ -238,7 +291,7 @@ function PickerGrid({
           abbreviation={abbreviation}
           failed={versesFailed ? couldntRead(abbreviation) : null}
           onRetry={() => retryChapter(translationId, step.book.book_number, step.chapter)}
-          onBack={() => moves.backToChapters(step.book, step.chapter)}
+          onBack={onChapters}
           onPick={moves.pickVerse}
         />
       )}

@@ -13,6 +13,7 @@ import {
   RotateCcwIcon,
   TriangleAlertIcon,
   TvIcon,
+  Undo2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LevelMeter } from "@/components/ui/level-meter"
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils"
 import { feedCarries, isHeld, isOnAir, useBroadcastStore } from "@/stores/broadcast-store"
 import { useNdiFeeds } from "@/stores/ndi-store"
 import { roomShowsRetained, useOutputStore } from "@/stores/output-store"
+import { useRemoteStore } from "@/stores/remote-store"
 import { useScheduleStore } from "@/stores/schedule-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { useUiStore } from "@/stores/ui-store"
@@ -37,13 +39,28 @@ import { Notices } from "./notices"
 
 /**
  * The widest the status row gets. The top bar keeps a slot this wide, so its
- * sides never run under the island. From 1280 to 1365 px it narrows so the
- * name, the date and the desk button (about 290 px) fit on the left. From
- * 1440 to 1535 px it gives up 80 px, so the labelled buttons on the right
- * (about 366 px) still fit beside it.
+ * sides never run under the island. Below 1280 px each side is four circles
+ * wide (184 px) with 8 px beside the slot, which leaves 608 px at the 1024 px
+ * minimum. The phone's Remote button makes the right side five circles, so the
+ * slot gives up 24 px and moves 20 px left (see BESIDE_REMOTE). From 1280 to
+ * 1365 px it narrows so the name, the date and the desk button (about 290 px)
+ * fit on the left. From 1440 px the buttons on the right have their labels, and
+ * the slot leaves them and the gap the 378 px that "Show screens" needs. 752 px
+ * keeps the Service clock up beside "Room screen off" and a verse.
+ * max-[N] stops just below N, so each step starts at the N before it.
  */
 const ROW_WIDTH =
-  "w-[min(720px,calc(100vw-480px))] min-[1280px]:max-[1365px]:w-[calc(100vw-640px)] min-[1440px]:max-[1535px]:w-160"
+  "w-[min(752px,calc(100vw-416px))] max-[1279px]:data-remote:w-[calc(100vw-440px)] min-[1279px]:max-[1365px]:w-[calc(100vw-624px)] min-[1439px]:w-[min(752px,calc(100vw-788px))]"
+
+/** The slot's middle, left of the window's while Remote takes room on the right. */
+const BESIDE_REMOTE = "max-[1279px]:data-remote:left-[calc(50%-20px)]"
+
+/** Whether the top bar shows its Remote button. It goes while a desk is edited. */
+function useRemoteShown() {
+  const running = useRemoteStore((s) => s.servers.running)
+  const editing = useDesks((s) => s.edit !== null)
+  return (running && !editing) || undefined
+}
 
 /**
  * The island: one dark pill at the top of the window that says what Hark hears
@@ -57,6 +74,7 @@ const ROW_WIDTH =
  * first in tab and reading order, as it is first on screen.
  */
 export function Island() {
+  const remote = useRemoteShown()
   const [host, setHost] = useState<HTMLElement | null>(null)
   // The island's own node at the start of the body. It is made when the slot
   // mounts, not during render, and goes when the slot does.
@@ -73,7 +91,7 @@ export function Island() {
   }, [])
   return (
     <>
-      <div ref={slot} aria-hidden className={cn("h-13", ROW_WIDTH)} />
+      <div ref={slot} aria-hidden data-remote={remote} className={cn("h-13", ROW_WIDTH)} />
       {host && createPortal(<IslandBody />, host)}
     </>
   )
@@ -105,6 +123,7 @@ function IslandBody() {
   // The setup screens cover the window, island included. Hidden, it can't be
   // clicked or tabbed to behind them, and it comes back when they go.
   const covered = useSetupCovers()
+  const remote = useRemoteShown()
 
   // The status row stays put. The dark card behind it widens and grows down
   // over the panels when something opens, without moving anything else.
@@ -122,10 +141,12 @@ function IslandBody() {
         ref={pauseUnderDialogs}
         aria-label="Status"
         data-slot="island"
+        data-remote={remote}
         className={cn(
           // Centred in the 72 px top bar, which starts 8 px down.
           "fixed top-4.5 left-1/2 z-40 flex h-13 -translate-x-1/2 justify-center text-text",
           ROW_WIDTH,
+          BESIDE_REMOTE,
           covered && "invisible",
         )}
       >
@@ -139,7 +160,9 @@ function IslandBody() {
         <div
           ref={keepFocusHome}
           tabIndex={-1}
-          className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-2xl"
+          // The padding is here and not on the row: a row's scrollWidth leaves out
+          // what runs into its own padding, so fitRow would miss it.
+          className="relative isolate flex h-13 max-w-full min-w-0 justify-center rounded-2xl px-4"
         >
           <StatusRow />
           <div
@@ -261,9 +284,9 @@ function StatusRow() {
   return (
     <div
       ref={fitRow}
-      className="group/row flex h-13 max-w-full min-w-0 shrink-0 items-center gap-3 px-4"
+      className="group/row flex h-13 max-w-full min-w-0 shrink-0 items-center gap-3 data-snug:gap-2"
     >
-      <span className="flex shrink-0 items-center justify-end gap-3 border-r border-hairline pr-3">
+      <span className="flex shrink-0 items-center justify-end gap-3 border-r border-hairline pr-3 group-data-[snug]/row:gap-2 group-data-[snug]/row:pr-2">
         <Hearing />
         <SermonButton />
         <SummaryChip />
@@ -272,7 +295,7 @@ function StatusRow() {
       <span className="flex shrink-0 items-center group-data-[shrink]/row:min-w-0 group-data-[shrink]/row:shrink [&>*]:min-w-0">
         <AirOrLost />
       </span>
-      <span className="flex shrink-0 items-center gap-3 empty:hidden">
+      <span className="flex shrink-0 items-center gap-3 group-data-[snug]/row:gap-2 empty:hidden">
         <UndoEdit />
         <ServiceClock />
         <ProblemToggle />
@@ -281,19 +304,35 @@ function StatusRow() {
   )
 }
 
-const LADDER = ["noword", "short", "noclock", "shrink"] as const
+const LADDER = [
+  "noword",
+  "short",
+  "noversion",
+  "brief",
+  "snug",
+  "cut",
+  "tight",
+  "noclock",
+  "shrink",
+] as const
 
 /**
  * Narrow rooms give way in a fixed order: the Listening word, the chip's long
- * label, the Service clock, then the On air name. Sermon and its timer never
+ * label, the Bible version, the longer wording, some of the spacing with
+ * Sermon's icon and the dot, the end of a long name with Undo's word,
+ * Listen's mic with "is held", the Service clock, then Listen (its mic comes
+ * back) and as much of the name as it takes. Sermon and its timer never
  * shrink. The row sets one flag at a time until it fits, and starts over
- * whenever its slot or its contents change. Ticking text is ignored.
+ * whenever its slot or its contents change. Ticking text counts only when it
+ * changes the width, as 9:59 turning 10:00 does.
  */
 function fitRow(row: HTMLElement | null) {
   if (!row || typeof ResizeObserver === "undefined") return
-  const slot = row.parentElement
+  // The pill hugs the row, so only the slot around it tells of new room.
+  const slot = row.closest('[data-slot="island"]')
   let frame = 0
   const fit = () => {
+    if (frame) cancelAnimationFrame(frame)
     frame = 0
     for (const flag of LADDER) delete row.dataset[flag]
     for (const flag of LADDER) {
@@ -304,8 +343,13 @@ function fitRow(row: HTMLElement | null) {
   const queue = () => {
     if (!frame) frame = requestAnimationFrame(fit)
   }
+  // A resized window is fitted before it is drawn, so the pill never shows a
+  // row that is too wide. The parts wait a frame: fitting resizes them, and
+  // doing that while they report would set off another round.
+  const room = new ResizeObserver(fit)
+  if (slot) room.observe(slot)
   const watch = new ResizeObserver(queue)
-  if (slot) watch.observe(slot)
+  for (const part of row.children) watch.observe(part)
   const mutations = new MutationObserver((list) => {
     const real = list.some((m) => {
       const node = m.target instanceof Element ? m.target : m.target.parentElement
@@ -316,11 +360,19 @@ function fitRow(row: HTMLElement | null) {
   mutations.observe(row, { childList: true, subtree: true, characterData: true })
   queue()
   return () => {
+    room.disconnect()
     watch.disconnect()
     mutations.disconnect()
     if (frame) cancelAnimationFrame(frame)
   }
 }
+
+/** With no room left at all, Start listening is its mic alone, so what is on air keeps its name. */
+const LISTEN_CIRCLE =
+  "group-data-[shrink]/row:size-8 group-data-[shrink]/row:p-0 group-[[data-tight]:not([data-shrink])]/row:has-[>svg:first-child]:pl-3.5 group-data-[shrink]/row:has-[>svg:first-child]:pl-0"
+
+/** Just before that, the mic goes and the word stays, which keeps the clock up. */
+const LISTEN_MIC = "group-[[data-tight]:not([data-shrink])]/row:hidden"
 
 /** Mic meter and whether Hark is listening, or the mic problem when there is one. */
 function Hearing() {
@@ -393,15 +445,30 @@ function Hearing() {
               className="min-w-0 truncate text-sm font-semibold text-warning"
               title="Listening may still be on"
             >
-              Listening may still be on
+              <span className="group-data-[brief]/row:hidden">Listening may still be on</span>
+              <span className="hidden group-data-[brief]/row:inline">Mic may be on</span>
             </span>
           )}
           <Button
             size="sm"
+            title={stopFailed ? undefined : "Start listening"}
+            className={cn(!stopFailed && LISTEN_CIRCLE)}
             onClick={() => void (stopFailed ? transcription.stop() : transcription.start())}
           >
-            {stopFailed ? <MicOffIcon /> : <MicIcon />}
-            {stopFailed ? "Try stopping again" : "Start listening"}
+            {stopFailed ? <MicOffIcon /> : <MicIcon className={LISTEN_MIC} />}
+            {stopFailed ? (
+              <>
+                <span className="group-data-[brief]/row:hidden">Try stopping again</span>
+                <span className="hidden group-data-[brief]/row:inline">Stop again</span>
+              </>
+            ) : (
+              <>
+                <span className="group-data-[brief]/row:hidden">Start listening</span>
+                <span className="hidden group-data-[brief]/row:inline group-data-[shrink]/row:sr-only">
+                  Listen
+                </span>
+              </>
+            )}
           </Button>
         </>
       )}
@@ -409,13 +476,19 @@ function Hearing() {
   )
 }
 
-/** Which desk is being edited. Listening, on air and the clock stay put. */
+/**
+ * Which desk is being edited. Listening, on air and the clock stay put. Short
+ * of room it goes unseen: the desk button, Add piece and Done still say it.
+ */
 function Editing() {
   const name = useDesks((s) => (s.edit ? activeDesk(s).name : null))
   if (name === null) return null
   return (
-    <span className="truncate text-sm font-semibold text-action" title={`Editing ${name}`}>
-      Editing {name}
+    <span
+      className="truncate text-sm font-semibold text-action group-data-[cut]/row:sr-only"
+      title={`Editing ${name}`}
+    >
+      Editing<span className="group-data-[brief]/row:hidden"> {name}</span>
     </span>
   )
 }
@@ -431,12 +504,15 @@ function UndoEdit() {
       variant="secondary"
       size="sm"
       aria-disabled={!canUndo}
-      className={ARIA_OFF}
+      className={cn(ARIA_OFF, "group-data-[cut]/row:size-8 group-data-[cut]/row:p-0")}
+      title="Undo"
       onClick={() => {
         if (canUndo) desks.undo()
       }}
     >
-      Undo
+      {/* The icon comes second: Button makes room for one that comes first. */}
+      <span className="group-data-[cut]/row:sr-only">Undo</span>
+      <Undo2Icon className="hidden group-data-[cut]/row:block" />
     </Button>
   )
 }
@@ -499,6 +575,41 @@ function LostPill({
   )
 }
 
+/** "I Timothy 5:9-10 (KJV)" as the book, the chapter and verses, and the version. */
+const VERSE_NAME = /^(.+?)( \d+:\d[\d:,\s–-]*)( \([^)]+\))?$/
+
+/**
+ * What is on air, by name. Short of room, a verse gives up its version, then
+ * the end of its book name. The chapter and verse stay, since they are what
+ * tells it from the next one. A long name is cut to keep the Service clock up,
+ * and gets its room back when the clock has to go anyway.
+ */
+function AirName({ name, className }: { name: string; className?: string }) {
+  const verse = VERSE_NAME.exec(name)
+  if (!verse)
+    return (
+      <span
+        className={cn(
+          "max-w-48 truncate group-[[data-cut]:not([data-noclock])]/row:max-w-31",
+          className,
+        )}
+        title={name}
+      >
+        {name}
+      </span>
+    )
+  const [, book, verses, version] = verse
+  return (
+    <span className={cn("flex max-w-64 min-w-0 whitespace-pre", className)} title={name}>
+      <span className="min-w-0 overflow-hidden text-ellipsis group-[[data-cut]:not([data-noclock])]/row:max-w-14">
+        {book}
+      </span>
+      <span className="shrink-0">{verses}</span>
+      {version && <span className="shrink-0 group-data-[noversion]/row:hidden">{version}</span>}
+    </span>
+  )
+}
+
 /**
  * On air with what, off air, or blank with something held to come back.
  * After this window reloads, Program is empty while the room screen can still
@@ -552,15 +663,17 @@ function AirPill() {
   }
   if (air === "held") {
     return (
-      <span className="flex h-9 items-center gap-2 rounded-full border border-chalk px-3.5 text-sm font-semibold whitespace-nowrap">
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-text-3" />
-        <span className="text-text-3">Screens blank</span>
+      <span className="flex h-9 min-w-0 items-center gap-2 rounded-full border border-chalk px-3.5 text-sm font-semibold whitespace-nowrap group-data-[snug]/row:px-2.5">
+        <span
+          aria-hidden
+          className="size-2 shrink-0 rounded-full bg-text-3 group-data-[snug]/row:hidden"
+        />
+        <span className="hidden text-text-3 group-data-[brief]/row:inline">Blank</span>
+        <span className="text-text-3 group-data-[brief]/row:hidden">Screens blank</span>
         {what && (
           <span className="flex min-w-0">
-            <span className="max-w-40 truncate" title={what}>
-              {what}
-            </span>
-            &nbsp;is held
+            <AirName name={what} />
+            <span className="group-data-[tight]/row:sr-only">&nbsp;is held</span>
           </span>
         )}
       </span>
@@ -575,15 +688,15 @@ function AirPill() {
         role="group"
         aria-label={`Room screen off. ${what ? `${what} is taken. ` : ""}${why}`}
         title={why}
-        className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap"
+        className="flex h-9 min-w-0 items-center gap-2 rounded-full border-2 border-warning px-3.5 text-sm font-semibold whitespace-nowrap group-data-[snug]/row:px-2.5"
       >
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
-        Room screen off
-        {what && (
-          <span className="max-w-48 truncate font-medium text-text-2" title={what}>
-            {what}
-          </span>
-        )}
+        <span
+          aria-hidden
+          className="size-2 shrink-0 rounded-full bg-warning group-data-[snug]/row:hidden"
+        />
+        <span className="hidden group-data-[brief]/row:inline">Screen off</span>
+        <span className="group-data-[brief]/row:hidden">Room screen off</span>
+        {what && <AirName name={what} className="font-medium text-text-2" />}
       </span>
     )
   }
@@ -604,11 +717,7 @@ function AirPill() {
           {summary}
         </span>
       ) : (
-        what && (
-          <span className="max-w-48 truncate font-medium" title={what}>
-            {what}
-          </span>
-        )
+        what && <AirName name={what} className="font-medium" />
       )}
     </span>
   )
@@ -633,7 +742,7 @@ function ServiceClock() {
   }
 
   return (
-    <span className="flex shrink-0 flex-col items-center border-l border-hairline pl-3 leading-tight group-data-[noclock]/row:hidden">
+    <span className="flex shrink-0 flex-col items-center border-l border-hairline pl-3 leading-tight group-data-[noclock]/row:hidden group-data-[snug]/row:pl-2">
       <span className="text-xs text-text-2">Service</span>
       <span ref={bind} data-tick="" className="text-sm font-semibold tabular-nums" />
     </span>

@@ -225,6 +225,47 @@ describe("Bible picker", () => {
     expect(tileText(true)).toEqual(["3"])
   })
 
+  it("goes back from the steps beside the field, and types on from there", async () => {
+    await open("John 3:16")
+    const steps = () => [
+      ...document.querySelectorAll<HTMLButtonElement>('ol[aria-label="Step"] button'),
+    ]
+    expect(steps().map((b) => b.textContent)).toEqual(["Book", "Chapter"])
+    steps()[1]!.focus()
+    await act(async () => steps()[1]!.click())
+    await settle()
+    expect(field().value).toBe("John ")
+    expect(tileText(true)).toEqual(["3"])
+    expect(document.activeElement).toBe(field())
+    expect(steps().map((b) => b.textContent)).toEqual(["Book"])
+    await act(async () => steps()[0]!.click())
+    await settle()
+    expect(field().value).toBe("")
+    expect(tileText(true)).toEqual(["John"])
+    expect(steps()).toEqual([])
+  })
+
+  it("leaves the keys where they are when a step is pressed while a chapter loads", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    invoke.mockImplementation(async (cmd: string, args: Record<string, unknown> = {}) => {
+      if (cmd === "get_chapter" && args.chapter === 4) await gate
+      return answer(cmd, args)
+    })
+    await open("John 3")
+    await type("John 4")
+    const step = document.querySelector<HTMLButtonElement>('ol[aria-label="Step"] button')!
+    expect(step.getAttribute("aria-disabled")).toBe("true")
+    step.focus()
+    await act(async () => step.click())
+    expect(document.activeElement).toBe(step)
+    expect(field().value).toBe("John 4")
+    await act(async () => release())
+    await settle()
+    await act(async () => step.click())
+    expect(field().value).toBe("")
+  })
+
   it("says so when the chapter is past the end of the book", async () => {
     await open("John 30")
     expect(document.body.textContent).toContain("John has 21 chapters in KJV")

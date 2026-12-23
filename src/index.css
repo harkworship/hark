@@ -275,6 +275,24 @@
 @custom-variant cramped (@media (max-height: 620px));
 /* Below the smallest window the screens are laid out for. They scroll here. */
 @custom-variant squeezed (@media (max-height: 599px));
+/* The top bar's right side has no room for its button labels beside the island.
+   With Remote there too, all of them need an 1856px window, and while a desk is
+   edited Blank screen, Add piece and Done need about 1584px. */
+@custom-variant bar-tight {
+  @media (width < 1439px) {
+    @slot;
+  }
+  @media (width < 1855px) {
+    &:is([data-slot="bar-side"]:has([data-remote]) *) {
+      @slot;
+    }
+  }
+  @media (width < 1583px) {
+    &:is([data-slot="bar-side"]:has([data-add-piece]) *) {
+      @slot;
+    }
+  }
+}
 /* A dialog or alert dialog is open. Radix puts its content straight on the body. */
 @custom-variant modal-open (&:is(body:has(> [role$="dialog"][data-state="open"]) *));
 

@@ -580,11 +580,14 @@ describe("TopBar", () => {
   })
 
   it("hides the button labels below 1440 px, where they would run under the island", () => {
-    // At 1440 the island's slot is 640 px, which leaves each side 368 px, room
-    // for the labelled buttons (about 366 px). Below that they turn into
+    // At 1440 the island's slot is 656 px, which leaves each side 360 px, room
+    // for the labelled buttons (about 350 px). Below that they turn into
     // circles of 40 px.
     const label = [...host.querySelectorAll("span")].find((s) => s.textContent === "Screens")!
-    expect(label.className).toContain("max-[1439px]:sr-only")
+    expect(label.className).toContain("bar-tight:sr-only")
+    // The leading icon's own padding goes too, or it sits off centre in the circle.
+    const button = label.closest("button")!
+    expect(button.className).toContain("bar-tight:has-[>svg:first-child]:pl-0")
   })
 })
 
