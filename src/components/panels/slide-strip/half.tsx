@@ -80,7 +80,7 @@ export function Half({
                   : "bg-live",
           )}
         />
-        <h3 className="min-w-0 shrink truncate font-display text-xl leading-[1.1] font-medium text-text">
+        <h3 className="min-w-0 shrink truncate font-display text-xl leading-tight font-medium text-text">
           {view.title}
         </h3>
         <span
@@ -320,7 +320,7 @@ const PartRow = memo(function PartRow({
         </span>
         <span
           className={cn(
-            "min-w-0 flex-1 truncate",
+            "min-w-0 flex-1 truncate leading-5",
             current ? "text-text" : past ? "text-text-3" : "text-text-2",
           )}
         >

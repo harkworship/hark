@@ -140,7 +140,7 @@ function HeardRow({
             reference keeps the width. A strip has no height for that. */}
         <div className="flex min-h-10 flex-wrap items-center gap-2 piece-strip:flex-nowrap">
           <span
-            className="min-w-0 grow basis-16 truncate font-display text-xl leading-[1.1] font-medium text-text @max-[160px]/heard-card:text-base"
+            className="min-w-0 grow basis-16 truncate font-display text-xl leading-tight font-medium text-text @max-[160px]/heard-card:text-base"
             title={`${reference} · ${how}`}
           >
             {reference}
