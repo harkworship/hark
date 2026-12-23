@@ -89,6 +89,9 @@ fn node_from(e: &BytesStart) -> Result<XmlNode, String> {
     let name = e.name().as_ref().to_string();
     let mut attrs = Vec::new();
     for a in e.attributes() {
+        if attrs.len() == MAX_ATTRS {
+            return Err("too many attributes".into());
+        }
         let a = a.map_err(|err| err.to_string())?;
         let key = a.key.as_ref().to_string();
         let val = a
@@ -132,7 +135,10 @@ fn canonical_prefix(uri: &str) -> Option<&'static str> {
 
 /// Files from other tools sometimes use `ns0:` and the like. Names are rewritten to the usual
 /// prefixes by namespace so the rest of the converter can match on `p:sp` and `a:t`.
-fn remap_names(node: &mut XmlNode, decl: &mut Vec<(String, String)>) -> usize {
+fn remap_names(
+    node: &mut XmlNode,
+    decl: &mut Vec<(String, String)>,
+) -> Result<usize, &'static str> {
     let mark = decl.len();
     for (k, v) in &node.attrs {
         if let Some(p) = k.strip_prefix("xmlns:") {
@@ -145,6 +151,9 @@ fn remap_names(node: &mut XmlNode, decl: &mut Vec<(String, String)>) -> usize {
             // The default namespace, kept under an empty prefix.
             decl.push((String::new(), canonical_prefix(v).unwrap_or("").to_string()));
         }
+    }
+    if decl.len() > MAX_ATTRS {
+        return Err("too many namespaces");
     }
     let lookup = |decl: &[(String, String)], name: &str| -> Option<String> {
         let Some((pre, rest)) = name.split_once(':') else {
@@ -168,12 +177,15 @@ fn remap_names(node: &mut XmlNode, decl: &mut Vec<(String, String)>) -> usize {
             }
         }
     }
-    mark
+    Ok(mark)
 }
 
 /// Elements and attributes one part may hold. A busy slide has a few thousand. A part made
 /// to do harm fits millions in a small file, and each takes far more memory than its text.
 const MAX_NODES: usize = 1_000_000;
+/// Attributes one element may hold, and namespaces that may be open at once. Real files
+/// have a few dozen. Each one is compared with all the others, so a long list takes hours.
+const MAX_ATTRS: usize = 1_000;
 
 pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
     let mut reader = Reader::from_reader(bytes);
@@ -206,13 +218,13 @@ pub(crate) fn parse_xml(bytes: &[u8]) -> Result<XmlNode, String> {
                 }
                 let mut n = node_from(&e)?;
                 take(&n)?;
-                marks.push(remap_names(&mut n, &mut decl));
+                marks.push(remap_names(&mut n, &mut decl)?);
                 stack.push(n);
             }
             Event::Empty(e) => {
                 let mut node = node_from(&e)?;
                 take(&node)?;
-                let mark = remap_names(&mut node, &mut decl);
+                let mark = remap_names(&mut node, &mut decl)?;
                 decl.truncate(mark);
                 if let Some(top) = stack.last_mut() {
                     top.children.push(node);
@@ -289,6 +301,21 @@ mod tests {
         assert_eq!(parse_xml(with("<b/>", 100_000).as_bytes()).unwrap().children[..].len(), 100_000);
         assert!(parse_xml(with("<b/>", MAX_NODES).as_bytes()).is_err());
         assert!(parse_xml(with(r#"<b c="" d="" e=""/>"#, MAX_NODES / 4).as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_part_that_would_take_hours_to_read_is_refused() {
+        let many = |make: fn(usize) -> String, times: usize| (0..times).map(make).collect::<String>();
+        let attrs = |times| format!("<a{}/>", many(|n| format!(" a{n}=\"\""), times));
+        assert_eq!(parse_xml(attrs(MAX_ATTRS).as_bytes()).unwrap().attrs.len(), MAX_ATTRS);
+        assert!(parse_xml(attrs(MAX_ATTRS + 1).as_bytes()).is_err());
+
+        let spaces = |deep| {
+            let open = |n| format!("<a{}>", many(|n| format!(" xmlns:n{n}=\"urn:n\""), n));
+            format!("{}{}", open(400).repeat(deep), "</a>".repeat(deep))
+        };
+        assert!(parse_xml(spaces(2).as_bytes()).is_ok());
+        assert!(parse_xml(spaces(3).as_bytes()).is_err());
     }
 
     #[test]
