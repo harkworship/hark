@@ -37,9 +37,11 @@ export function useNdiCapture(
     let session = ""
     let told = false
     let stopAsking = () => {}
+    const screen = outputId === NDI_OUTPUT_IDS.stage ? "stage" : "live"
+    const onStuck = (e: unknown) => tellOperator({ screen, what: "ndi" }, e)
+    /** Say it once until all is well again. */
     const tell = (e: unknown) => {
-      const screen = outputId === NDI_OUTPUT_IDS.stage ? "stage" : "live"
-      if (!told) tellOperator({ screen, what: "ndi" }, e)
+      if (!told) onStuck(e)
       told = true
     }
     const reconcile = async (tries = 2): Promise<void> => {
@@ -50,7 +52,7 @@ export function useNdiCapture(
         status = await getNdiStatus(outputId)
       } catch (e) {
         // A newer check is out, and it is the one that counts.
-        if (mine !== latest) return
+        if (!open || mine !== latest) return
         if (tries > 1) return reconcile(tries - 1)
         // Not knowing is no reason to cut a feed that is running.
         return tell(e)
@@ -59,6 +61,7 @@ export function useNdiCapture(
       if (!open || mine !== latest) return
       if (!status?.active) {
         capturer.stop()
+        told = false
         return
       }
       const { width, height, fps } = status
@@ -69,15 +72,17 @@ export function useNdiCapture(
         redraw()
       }
       const wanted = `${width}x${height}@${fps}`
-      if (!starts && wanted === session) return
       try {
-        capturer.start(() => canvas.current, {
-          outputId,
-          width,
-          height,
-          fps,
-          version: () => version.current,
-        })
+        if (starts || wanted !== session) {
+          capturer.start(() => canvas.current, {
+            outputId,
+            width,
+            height,
+            fps,
+            version: () => version.current,
+            onStuck,
+          })
+        }
         session = wanted
         told = false
       } catch (e) {
