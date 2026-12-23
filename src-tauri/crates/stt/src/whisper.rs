@@ -23,8 +23,6 @@ use chunks::{Chunks, VOICE_RMS};
 use queue::{loading_gap, DecodeChunk, DecodeQueue, WorkQueue};
 pub use slot::{SlotGuard, WorkerSlot};
 
-/// A new session that waits for the old worker's slot tells that worker to stop
-/// decoding, since the speech said now matters more than the tail of the last session.
 /// Less than this much dropped speech is not worth a notice.
 const SKIPPED_NOTICE_SAMPLES: usize = 16_000 / 2;
 

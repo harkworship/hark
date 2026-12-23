@@ -126,8 +126,6 @@ pub struct AppState {
     /// Mic boost. Capture reads it on every callback, so `set_mic_gain` applies
     /// to a running transcription or mic check without restarting it.
     pub mic_gain: hark_audio::Gain,
-    #[expect(dead_code, reason = "reserved for future Deepgram key injection")]
-    pub deepgram_api_key: Option<String>,
     /// AI inference device preference. "auto" tries the GPU and falls back to
     /// the CPU, and "cpu" uses only the CPU. It mirrors the frontend setting.
     /// The embedder also reads the persisted store at boot, before hydration.
@@ -148,7 +146,6 @@ impl AppState {
             stt_session: 0,
             stt_stopped_through: 0,
             mic_gain: hark_audio::Gain::default(),
-            deepgram_api_key: None,
             ai_acceleration: "auto".to_string(),
         }
     }
