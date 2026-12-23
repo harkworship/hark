@@ -47,10 +47,10 @@ fn log_report(report: &Value) {
 }
 
 /// What the operator should check after an import, when slides or objects
-/// were left out. Guesses that keep the slide looking right, like a changed
+/// were left out or a picture is only partly drawn. Guesses that keep the slide looking right, like a changed
 /// transition, stay in the log.
 fn import_note(report: &Value) -> Option<String> {
-    let (mut blank, mut left_out) = (0usize, 0usize);
+    let (mut blank, mut left_out, mut partial) = (0usize, 0usize, false);
     for slide in report["slides"].as_array().into_iter().flatten() {
         for issue in slide["issues"].as_array().into_iter().flatten() {
             match issue["code"].as_str() {
@@ -58,6 +58,7 @@ fn import_note(report: &Value) -> Option<String> {
                 Some("too-many-elements" | "object-dropped" | "image-missing" | "linked-media") => {
                     left_out += 1;
                 }
+                Some("picture-partial") => partial = true,
                 _ => {}
             }
         }
@@ -69,6 +70,11 @@ fn import_note(report: &Value) -> Option<String> {
     }
     if left_out > 0 {
         parts.push(format!("{} left out.", plural(left_out, "picture or object was", "pictures or objects were")));
+    }
+    // One drawing on a layout is named on every slide that shows it, so a
+    // count would say more than there are.
+    if partial {
+        parts.push("Some pictures may look different.".into());
     }
     (!parts.is_empty()).then(|| format!("{} Check the deck before the service.", parts.join(" ")))
 }
@@ -237,6 +243,8 @@ mod tests {
         );
         let guesses = serde_json::json!({"slides": [{"issues": [{"code": "wordart"}, {"code": "font-missing"}]}]});
         assert_eq!(import_note(&guesses), None);
+        let partial = serde_json::json!({"slides": [{"issues": [{"code": "picture-partial"}, {"code": "picture-partial"}]}]});
+        assert_eq!(import_note(&partial).as_deref(), Some("Some pictures may look different. Check the deck before the service."));
     }
 
     #[test]

@@ -342,7 +342,8 @@ impl Hub {
     }
 
     /// Start a new identity for the relay and return it. Called each time the
-    /// relay starts, so an earlier `bye` can't lock this run out.
+    /// relay starts, so an earlier `bye` can't lock this run out, and when the
+    /// relay says the one in use is over.
     pub(crate) fn rotate_relay_identity(&self) -> (String, String) {
         let mut id = self.relay_id.lock().unwrap_or_else(PoisonError::into_inner);
         *id = (uuid::Uuid::new_v4().simple().to_string(), new_key());

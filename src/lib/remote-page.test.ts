@@ -479,6 +479,15 @@ describe("phone page: commands", () => {
     expect(text()).not.toMatch(/up next|nothing after/i)
   })
 
+  it("speaks of a last slide only when the item on screen has slides", async () => {
+    await ready({ ...SNAP, next: null, live: { ...SNAP.live, slide_index: 7, slide_count: 8 } })
+    expect(text()).toContain("This is the last slide of this item.")
+    streams[0].write(status({ ...SNAP, next: null, live: { ...SNAP.live, kind: "countdown" } }))
+    await flush()
+    expect(text()).toContain("Nothing more in this item.")
+    expect(text()).not.toContain("last slide")
+  })
+
   it("gives the preacher no Blank button unless the booth allows it", async () => {
     await ready()
     expect(root().querySelector('[data-a="blank"]')).toBeNull()
