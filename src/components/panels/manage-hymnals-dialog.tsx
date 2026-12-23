@@ -11,7 +11,8 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { fieldClass, Input } from "@/components/ui/input"
+import { RenameField } from "@/components/ui/rename-field"
 import { Switch } from "@/components/ui/switch"
 import { useSongStore } from "@/stores/song-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -44,60 +45,31 @@ function pathStem(filePath: string): string {
   return base.replace(/\.[^.]*$/, "")
 }
 
-function RenameField({
+/** The field for a hymnal's new name, with buttons for what Enter and Esc do in it. */
+function HymnalName({
   name,
-  onCommit,
-  onCancel,
+  onRename,
+  onDone,
 }: {
   name: string
-  onCommit: (name: string) => void
-  onCancel: () => void
+  onRename: (name: string) => void
+  onDone: () => void
 }) {
-  const [value, setValue] = useState(name)
-  const cancelledRef = useRef(false)
-
-  const commit = useCallback(
-    (val: string) => {
-      if (cancelledRef.current) return
-      const trimmed = val.trim()
-      if (trimmed && trimmed !== name) onCommit(trimmed)
-      else onCancel()
-    },
-    [name, onCommit, onCancel],
-  )
-
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Input
-        autoFocus
-        aria-label="Hymnal name"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          e.stopPropagation()
-          if (e.key === "Enter") {
-            cancelledRef.current = false
-            commit(value)
-          } else if (e.key === "Escape") {
-            cancelledRef.current = true
-            onCancel()
-          }
-        }}
-        onFocus={(e) => {
-          cancelledRef.current = false
-          e.currentTarget.select()
-        }}
-        className="h-6 min-w-0 flex-1 text-xs"
+      <RenameField
+        name={name}
+        onRename={onRename}
+        onDone={onDone}
+        className={cn(fieldClass, "h-6 flex-1 text-xs")}
       />
       <Button
         variant="ghost"
         size="icon-xs"
         title="Confirm rename"
         className={TALL_HIT}
-        onClick={() => {
-          cancelledRef.current = false
-          commit(value)
-        }}
+        // Leaving the field is what saves.
+        onClick={(e) => e.currentTarget.focus()}
       >
         <CheckIcon className="size-3" />
       </Button>
@@ -106,10 +78,9 @@ function RenameField({
         size="icon-xs"
         title="Cancel"
         className={TALL_HIT}
-        onClick={() => {
-          cancelledRef.current = true
-          onCancel()
-        }}
+        // The press must not take focus from the field, or that would save.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onDone}
       >
         <XIcon className="size-3" />
       </Button>
@@ -199,13 +170,10 @@ function HymnalRow({
       className="flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2"
     >
       {renaming ? (
-        <RenameField
+        <HymnalName
           name={hymnal.name}
-          onCommit={(name) => {
-            onRenaming(false)
-            void onRename(hymnal.slug, name)
-          }}
-          onCancel={() => onRenaming(false)}
+          onRename={(name) => void onRename(hymnal.slug, name)}
+          onDone={() => onRenaming(false)}
         />
       ) : (
         <div className={cn("flex min-w-0 flex-1 flex-col", off && "opacity-50")}>

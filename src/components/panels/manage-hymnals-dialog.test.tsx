@@ -279,6 +279,52 @@ describe("turning hymnals off and on", () => {
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
   })
 
+  describe("a new name for a hymnal", () => {
+    const titled = (title: string) =>
+      row("My Songs").querySelector<HTMLButtonElement>(`[title="${title}"]`)!
+    /** Press a button as a pointer does: focus leaves the field first, unless the button keeps it. */
+    const press = async (title: string) => {
+      const button = titled(title)
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+      await act(async () => void button.dispatchEvent(down))
+      if (!down.defaultPrevented) await act(async () => button.focus())
+      if (button.isConnected) await act(async () => button.click())
+    }
+    const typeName = async (name: string) => {
+      await act(async () => titled("Rename").click())
+      const field = row("My Songs").querySelector("input")!
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+      await act(async () => {
+        set.call(field, name)
+        field.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      return field
+    }
+
+    it("is saved by Confirm", async () => {
+      await typeName("Youth songs")
+      await press("Confirm rename")
+      expect(row("My Songs").querySelector("input")).toBeNull()
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === "rename_hymnal")).toEqual([
+        ["rename_hymnal", { slug: "mine", name: "Youth songs" }],
+      ])
+    })
+
+    it("is dropped by Cancel", async () => {
+      await typeName("Youth songs")
+      await press("Cancel")
+      expect(row("My Songs").querySelector("input")).toBeNull()
+      expect(invoke).not.toHaveBeenCalledWith("rename_hymnal", expect.anything())
+    })
+
+    it("is saved when the operator clicks somewhere else, as a deck's is", async () => {
+      const field = await typeName("Youth songs")
+      await act(async () => field.blur())
+      expect(row("My Songs").querySelector("input")).toBeNull()
+      expect(invoke).toHaveBeenCalledWith("rename_hymnal", { slug: "mine", name: "Youth songs" })
+    })
+  })
+
   it("Esc answers no to the question and keeps the dialog open", async () => {
     await act(async () => bin("My Songs").click())
     await esc()
