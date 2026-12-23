@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The one Whisper worker slot. A worker holds it until its model is dropped, so a new
 /// session can wait for it and two models (turbo is about 1 GB) are never loaded at once.
@@ -39,7 +40,7 @@ impl WorkerSlot {
     }
 
     /// Say a session is waiting. The worker that holds the slot then stops decoding its
-    /// queue after the chunk it is on.
+    /// queue after the chunk it is on, and that chunk too if it takes long.
     pub fn wait(self: &Arc<Self>) -> Waiting {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         Waiting(self.clone())
@@ -49,5 +50,27 @@ impl WorkerSlot {
 impl SlotGuard {
     pub(super) fn successor_waiting(&self) -> bool {
         self.0.waiting.load(Ordering::SeqCst) > 0
+    }
+
+    /// What whisper.cpp asks between the steps of a decode. It answers yes, and sets
+    /// `cut_short`, once another session has waited `grace`.
+    pub(super) fn outwaited(
+        &self,
+        grace: Duration,
+        cut_short: Arc<AtomicBool>,
+    ) -> impl FnMut() -> bool + 'static {
+        let slot = self.0.clone();
+        let mut since = None;
+        move || {
+            if slot.waiting.load(Ordering::SeqCst) == 0 {
+                since = None;
+                return false;
+            }
+            let over = since.get_or_insert_with(Instant::now).elapsed() >= grace;
+            if over {
+                cut_short.store(true, Ordering::SeqCst);
+            }
+            over
+        }
     }
 }

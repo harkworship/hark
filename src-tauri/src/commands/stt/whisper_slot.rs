@@ -7,10 +7,11 @@ use std::time::Duration;
 use super::session::STOPPED_WHILE_STARTING;
 
 /// The Whisper worker slot. A stop clears `stt_active` at once, but the worker then
-/// decodes its last chunk, and it holds the model (about 1 GB for turbo) until it ends. A
+/// decodes what is queued, and it holds the model (about 1 GB for turbo) until it ends. A
 /// new session waits for the slot, with the mic already open, so two models are never
 /// loaded together and the speech said meanwhile is kept (the channel holds 10 s). The
-/// old worker sees the wait and drops what it still has queued.
+/// old worker sees the wait, drops what it still has queued and gives the chunk it is on
+/// 5 s to finish.
 pub(super) static WHISPER_SLOT: std::sync::OnceLock<Arc<hark_stt::WorkerSlot>> =
     std::sync::OnceLock::new();
 

@@ -7,7 +7,7 @@ mod slot;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hark_audio::meter::compute_level;
 use hark_audio::{AudioFrame, Vad, VadConfig, VadTransition, FRAME_MS, FRAME_SAMPLES};
@@ -22,6 +22,10 @@ use crate::types::{TranscriptEvent, Word};
 use chunks::{Chunks, VOICE_RMS};
 use queue::{loading_gap, DecodeChunk, DecodeQueue, WorkQueue};
 pub use slot::{SlotGuard, WorkerSlot};
+
+/// How long a decode under way may go on once a new session waits. The mic channel holds 10 s
+/// of the new session's speech, so nothing new is lost, and most computers finish the chunk.
+const DECODE_GRACE: Duration = Duration::from_secs(5);
 
 /// Less than this much dropped speech is not worth a notice.
 const SKIPPED_NOTICE_SAMPLES: usize = 16_000 / 2;
@@ -176,13 +180,10 @@ impl WhisperProvider {
         )?;
         ready.store(true, Ordering::Release);
 
-        let mut decoder = Decoder {
-            provider: &self,
-            state: &mut state,
-            eot: context.token_eot(),
-            audio_ctx: context.n_audio_ctx().min(512),
-            events,
-        };
+        let mut decoder = Decoder::new(&self, &context, &mut state, queued, events);
+        if let Some(slot) = slot {
+            decoder.cut_short_for(slot, DECODE_GRACE);
+        }
         // `next_chunk` ends only once the queue is closed and empty, so chunks still
         // queued when listening stops are decoded, unless a new session is waiting.
         while let Some(chunk) = next_chunk(queued, slot) {
@@ -359,18 +360,28 @@ async fn collect(
 }
 
 struct Decoder<'a> {
-    provider: &'a WhisperProvider,
     state: &'a mut WhisperState,
+    /// Built once and copied for each chunk: whisper-rs never frees the language or the
+    /// callback a set of params is given.
+    params: FullParams<'a, 'a>,
     eot: i32,
-    audio_ctx: i32,
+    /// Set when a decode was ended for a waiting session.
+    cut_short: Arc<AtomicBool>,
+    queued: &'a WorkQueue,
     events: &'a mpsc::Sender<TranscriptEvent>,
 }
 
-impl Decoder<'_> {
-    fn decode(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
+impl<'a> Decoder<'a> {
+    fn new(
+        provider: &'a WhisperProvider,
+        context: &WhisperContext,
+        state: &'a mut WhisperState,
+        queued: &'a WorkQueue,
+        events: &'a mpsc::Sender<TranscriptEvent>,
+    ) -> Self {
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_language(Some(self.provider.language.as_deref().unwrap_or("en")));
-        params.set_n_threads(self.provider.n_threads);
+        params.set_language(Some(provider.language.as_deref().unwrap_or("en")));
+        params.set_n_threads(provider.n_threads);
         params.set_print_progress(false);
         params.set_print_special(false);
         params.set_print_realtime(false);
@@ -382,11 +393,37 @@ impl Decoder<'_> {
         // tiny.en, did not change the JFK words, and the tail alone made it mishear.
         // 512 encoder steps give a 5.2 s chunk over 5 s of headroom without encoding a 30 s window.
         // On turbo q8 it read the same words as full context and ran about 3.5x faster.
-        params.set_audio_ctx(self.audio_ctx);
+        params.set_audio_ctx(context.n_audio_ctx().min(512));
+        Self {
+            state,
+            params,
+            eot: context.token_eot(),
+            cut_short: Arc::default(),
+            queued,
+            events,
+        }
+    }
 
+    /// Ends the decode under way once another session has waited `grace` for the slot. One
+    /// chunk can take over 20 s on an old laptop, longer than a start waits.
+    fn cut_short_for(&mut self, slot: &SlotGuard, grace: Duration) {
+        // whisper-rs calls what it stored as if it were an `F`, and what it stores is a boxed
+        // closure, so `F` has to be one too.
+        type Asked = Box<dyn FnMut() -> bool>;
+        let asked: Asked = Box::new(slot.outwaited(grace, self.cut_short.clone()));
+        self.params.set_abort_callback_safe::<_, Asked>(asked);
+    }
+
+    fn decode(&mut self, samples: &[f32], start_ms: u64, speech_final: bool) {
         begin(self.events);
         let start = Instant::now();
-        let result = self.state.full(params, samples);
+        let result = self.state.full(self.params.clone(), samples);
+        if self.cut_short.swap(false, Ordering::SeqCst) {
+            // `drive` tells this with the rest the restart cost.
+            self.queued.skipped.fetch_add(samples.len(), Ordering::SeqCst);
+            deliver(None, speech_final, self.events);
+            return;
+        }
         if let Err(error) = result {
             log::error!("[Whisper] Inference error: {error}");
             let _ = self.events.blocking_send(TranscriptEvent::Error(
