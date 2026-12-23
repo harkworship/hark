@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NDI_FEED_OFF, useNdiFeeds } from "@/stores/ndi-store"
 import { SHOWN_AS_ASKED, useOutputStore } from "@/stores/output-store"
 import { island } from "./island"
 import { APPLY_WAIT_MS, outputs, PENDING_WAIT_MS, startOutputEvents } from "./outputs"
@@ -464,5 +465,49 @@ describe("pressing Show again while a show is out", () => {
     stop()
 
     expect(useOutputStore.getState().stageOpen).toBe(true)
+  })
+})
+
+describe("a screen window that can't keep up", () => {
+  const trouble = (screen: "live" | "stage", what: "content" | "ndi") =>
+    handlers.get("screen-trouble")!({ payload: { screen, what } })
+  const said = () => island.get().errors.map((e) => e.title)
+  let stop: () => void
+
+  beforeEach(() => {
+    island.reset()
+    useNdiFeeds.setState({ audience: NDI_FEED_OFF, stage: NDI_FEED_OFF })
+    stop = startOutputEvents()
+    return () => {
+      stop()
+      island.reset()
+    }
+  })
+
+  it("tells the operator which screen may be behind, and what to do", () => {
+    trouble("live", "content")
+    expect(said()).toEqual(["The room screen may be behind"])
+    expect(island.get().errors[0].detail).toBe(
+      "Check what the room sees. If it's wrong, press Show again, or close Hark and open it again.",
+    )
+    island.reset()
+    trouble("stage", "content")
+    expect(said()).toEqual(["The stage screen may be behind"])
+  })
+
+  it("says it once however often it comes in", () => {
+    trouble("live", "content")
+    trouble("live", "content")
+    expect(said()).toHaveLength(1)
+  })
+
+  it("speaks up about NDI only for a feed that is in use", () => {
+    trouble("live", "ndi")
+    expect(said()).toEqual([])
+    useNdiFeeds.setState({ audience: { ...NDI_FEED_OFF, on: true } })
+    trouble("stage", "ndi")
+    expect(said()).toEqual([])
+    trouble("live", "ndi")
+    expect(said()).toEqual(["NDI may not be getting the picture"])
   })
 })

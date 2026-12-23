@@ -1,7 +1,8 @@
 import { useEffect, type RefObject } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { NdiCanvasCapturer } from "@/lib/ndi-capture"
-import { getNdiStatus, NDI_CONFIG_EVENT } from "@/lib/ndi-status"
+import { getNdiStatus, NDI_CONFIG_EVENT, NDI_OUTPUT_IDS } from "@/lib/ndi-status"
+import { tellOperator } from "@/lib/screens"
 
 interface NdiSource {
   /** The hidden canvas NDI reads. */
@@ -16,9 +17,10 @@ interface NdiSource {
 
 /**
  * Stream a screen window's hidden canvas to its NDI output while that session
- * is live. The Rust `NdiRuntime` decides that, so this checks on mount and on
- * every `ndi-config-changed`. Frames keep going when nothing is on screen, so
- * receivers see the clear canvas instead of holding the last picture.
+ * is live. The Rust `NdiRuntime` decides that, so this listens for
+ * `ndi-config-changed`, then checks once and again on every change. Frames
+ * keep going when nothing is on screen, so receivers see the clear canvas
+ * instead of holding the last picture.
  */
 export function useNdiCapture(
   outputId: string,
@@ -28,15 +30,22 @@ export function useNdiCapture(
     const capturer = new NdiCanvasCapturer()
     let open = true
     let latest = 0
-    const reconcile = async () => {
+    const failed = (e: unknown) => {
+      if (!open) return
+      tellOperator({ screen: outputId === NDI_OUTPUT_IDS.stage ? "stage" : "live", what: "ndi" }, e)
+    }
+    const reconcile = async (tries = 2): Promise<void> => {
+      if (!open) return
       const mine = ++latest
       let status
       try {
         status = await getNdiStatus(outputId)
       } catch (e) {
+        // A newer check is out, and it is the one that counts.
+        if (mine !== latest) return
+        if (tries > 1) return reconcile(tries - 1)
         // Not knowing is no reason to cut a feed that is running.
-        console.error(`[ndi] could not check ${outputId}`, e)
-        return
+        return failed(e)
       }
       // Asked again since: only the newest answer counts.
       if (!open || mine !== latest) return
@@ -56,12 +65,13 @@ export function useNdiCapture(
         version: () => version.current,
       })
     }
-    void reconcile()
     const unlisten = listen(NDI_CONFIG_EVENT, () => void reconcile())
+    // Without the listener a feed that already runs still gets its picture.
+    unlisten.catch(failed).finally(() => void reconcile())
     return () => {
       open = false
       capturer.stop()
-      void unlisten.then((off) => off())
+      void unlisten.then((off) => off()).catch(() => {})
     }
   }, [outputId, canvas, version, seeThrough, redraw])
 }

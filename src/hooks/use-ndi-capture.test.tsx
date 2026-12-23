@@ -18,10 +18,16 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: () => new Promise((answer, fail) => asks.push({ answer, fail })),
 }))
 let configChanged: () => void = () => {}
+const events = vi.hoisted(() => ({
+  emit: vi.fn(() => Promise.resolve()),
+  /** Holds back the answer to `listen`, or refuses it. */
+  listening: null as Promise<() => void> | null,
+}))
 vi.mock("@tauri-apps/api/event", () => ({
+  emit: events.emit,
   listen: (_event: string, handler: () => void) => {
     configChanged = handler
-    return Promise.resolve(() => {})
+    return events.listening ?? Promise.resolve(() => {})
   },
 }))
 
@@ -42,6 +48,7 @@ let root: Root
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   asks.length = 0
+  events.listening = null
   vi.clearAllMocks()
   root = createRoot(document.createElement("div"))
   await act(async () => root.render(<Screen />))
@@ -73,13 +80,55 @@ it("goes by the newest answer when an older one comes in after it", async () => 
   expect(capture.stop).not.toHaveBeenCalled()
 })
 
-it("keeps a running feed when a check fails", async () => {
-  const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+it("keeps a running feed when a check fails twice, and tells the main window once", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
   await act(async () => asks[0].answer(ON))
   configChanged()
   await act(async () => asks[1].fail("no answer"))
+  expect(events.emit).not.toHaveBeenCalled()
+  await act(async () => asks[2].fail("still no answer"))
+  expect(asks).toHaveLength(3)
   expect(capture.stop).not.toHaveBeenCalled()
-  expect(logged).toHaveBeenCalled()
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi" }]])
+})
+
+it("starts the feed when a failed check works the second time", async () => {
+  await act(async () => asks[0].fail("no answer"))
+  await act(async () => asks[1].answer(ON))
+  expect(capture.start).toHaveBeenCalledTimes(1)
+  expect(events.emit).not.toHaveBeenCalled()
+})
+
+it("leaves a failed check alone once a newer one is out", async () => {
+  configChanged()
+  await act(async () => asks[0].fail("no answer"))
+  expect(asks).toHaveLength(2)
+  await act(async () => asks[1].answer(ON))
+  expect(capture.start).toHaveBeenCalledTimes(1)
+})
+
+it("checks only once it is listening, so no change falls in between", async () => {
+  act(() => root.unmount())
+  asks.length = 0
+  let ready: (off: () => void) => void = () => {}
+  events.listening = new Promise((r) => (ready = r))
+  root = createRoot(document.createElement("div"))
+  await act(async () => root.render(<Screen />))
+  expect(asks).toHaveLength(0)
+  await act(async () => ready(() => {}))
+  expect(asks).toHaveLength(1)
+})
+
+it("still checks when it can't listen, and tells the main window", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {})
+  act(() => root.unmount())
+  asks.length = 0
+  events.listening = Promise.reject("no event bus")
+  root = createRoot(document.createElement("div"))
+  await act(async () => root.render(<Screen />))
+  await act(async () => asks[0].answer(ON))
+  expect(capture.start).toHaveBeenCalledTimes(1)
+  expect(events.emit.mock.calls).toEqual([["screen-trouble", { screen: "live", what: "ndi" }]])
 })
 
 it("starts nothing once the window has closed", async () => {

@@ -25,10 +25,12 @@ import { MotionGlobalConfig } from "motion"
 import { BUILTIN_THEMES } from "@/lib/builtin-themes"
 import type { MediaItem } from "@/types/media"
 import type { Slide } from "@/types"
-import { emit } from "@tauri-apps/api/event"
+import { invoke } from "@tauri-apps/api/core"
+import { emit, listen } from "@tauri-apps/api/event"
 import { MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
+import { StageDisplayView } from "./stage-display-view"
 
 const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
 
@@ -450,5 +452,49 @@ describe("live output media", () => {
     v.dispatchEvent(new Event("timeupdate"))
     expect(v.currentTime).toBe(5)
     expect(ended()).toEqual([[MEDIA_ENDED, { id: "v1", take: 5, rev: 0 }]])
+  })
+})
+
+describe("a screen window that can't get what it should show", () => {
+  const troubles = () =>
+    emitted
+      .filter((e) => e.event === "screen-trouble")
+      .map((e) => e.payload)
+      .filter((p) => (p as { what: string }).what === "content")
+
+  beforeEach(() => {
+    act(() => root.unmount())
+    emitted.length = 0
+    vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.mocked(invoke).mockImplementation(() => Promise.resolve(null))
+  })
+
+  const views = [
+    ["live", <LiveOutputView />],
+    ["stage", <StageDisplayView />],
+  ] as const
+
+  it.each(views)(
+    "has the main window say so for the %s screen, and shows nothing",
+    async (screen, view) => {
+      vi.mocked(invoke).mockImplementation(() => Promise.reject("no answer"))
+      root = createRoot(host)
+      await act(async () => root.render(view))
+      expect(troubles()[0]).toEqual({ screen, what: "content" })
+      expect(host.textContent).not.toMatch(/no answer|error/i)
+    },
+  )
+
+  it.each(views)("does the same when the %s screen can't listen", async (screen, view) => {
+    const works = vi.mocked(listen).getMockImplementation()!
+    vi.mocked(listen).mockImplementation((event, handler) =>
+      event === "live-output-changed" ? Promise.reject("no event bus") : works(event, handler),
+    )
+    root = createRoot(host)
+    await act(async () => root.render(view))
+    vi.mocked(listen).mockImplementation(works)
+    expect(troubles()).toEqual([{ screen, what: "content" }])
   })
 })

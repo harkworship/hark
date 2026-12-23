@@ -26,8 +26,10 @@ import {
   MEDIA_ENDED,
   MEDIA_STARTED,
   type MediaEnded,
+  tellOperator,
   type MediaStarted,
 } from "@/lib/screens"
+import { reportListenFailures } from "@/engine/tauri"
 import { slideLayers } from "@/components/broadcast/slide-layers"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
@@ -169,7 +171,11 @@ export function LiveOutputView() {
   )
 
   useEffect(
-    () => followState<LivePayload>("live-output-changed", "get_live_output", apply),
+    () =>
+      reportListenFailures(
+        (e) => tellOperator({ screen: "live", what: "content" }, e),
+        () => followState<LivePayload>("live-output-changed", "get_live_output", apply),
+      ),
     [apply],
   )
 
