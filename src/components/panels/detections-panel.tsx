@@ -25,6 +25,7 @@ import {
   showHeardVerse,
   type HeardEntry,
 } from "@/engine/heard-today"
+import { unlessOnControl } from "@/lib/double-click"
 import { cn } from "@/lib/utils"
 import type { DetectionResult, SongDetectionResult, VerseRenderData } from "@/types"
 
@@ -162,7 +163,7 @@ function HeardRow({
         aria-description={`${how}. Shift F10 opens its menu.`}
         tabIndex={0}
         className="@container/heard-card flex shrink-0 flex-col gap-1.5 rounded-md bg-inset p-3 outline-none focus-visible:shadow-focus piece-strip:w-64 piece-strip:max-w-full piece-strip:justify-center piece-strip:py-1.5 piece-thin:py-0 [@container_piece_(56px<height<=72px)]:py-0.5"
-        onDoubleClick={onShow}
+        onDoubleClick={unlessOnControl(onShow)}
       >
         {/* One side column wide, Show goes under the reference so the
             reference keeps the width. A strip has no height for that. */}

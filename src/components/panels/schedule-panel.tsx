@@ -5,6 +5,7 @@ import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { unlessOnControl } from "@/lib/double-click"
 import { cn, REVEAL_IN_ROW } from "@/lib/utils"
 import { notify } from "@/engine/notify"
 import {
@@ -152,13 +153,13 @@ function ScheduleRow({
           ? summaryDeck.cueDeck(item.presentationId)
           : scheduleActions.selectItem(item.id)
       }
-      onDoubleClick={() => {
+      onDoubleClick={unlessOnControl(() => {
         // A summary row takes the point a click cued, never point 1 again.
         if (summary && item.kind === "presentation") {
           summaryDeck.cueDeck(item.presentationId)
           scheduleActions.commitLive()
         } else scheduleActions.takeItem(item.id)
-      }}
+      })}
       className={cn(
         // Figma "Schedule row": 52 tall, 6/12 padding, 12 gap, radius 14. The
         // selected and heard strokes are inset rings, so the row stays 52.

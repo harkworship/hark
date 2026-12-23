@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { unlessOnControl } from "@/lib/double-click"
 import { MOD } from "@/lib/keys"
 import { pressed, useKeyLabel } from "@/lib/hotkeys-live"
 import { cn } from "@/lib/utils"
@@ -464,7 +465,7 @@ function FinderRow({
       // Keep focus in the field, so typing carries on.
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPoint}
-      onDoubleClick={onSend}
+      onDoubleClick={unlessOnControl(onSend)}
       className={cn(
         "flex min-h-15 cursor-default items-center gap-3.5 rounded-2xl px-3 py-2",
         on ? "bg-sel text-sel-text ring-1 ring-sel-edge" : "hover:bg-control",
@@ -492,7 +493,6 @@ function FinderRow({
           aria-hidden
           className={cn(onSel, "flex items-center gap-1.5")}
           onClick={onAdd}
-          onDoubleClick={(e) => e.stopPropagation()}
         >
           <PlusIcon aria-hidden className="size-4" />
           {again ? "Add again" : "Add"}
@@ -505,7 +505,6 @@ function FinderRow({
           aria-hidden
           className={cn(onSel, "flex items-center gap-1 pr-2")}
           onClick={onOpen}
-          onDoubleClick={(e) => e.stopPropagation()}
         >
           {row.kind === "song" ? "Verses" : "Open"}
           <ChevronRightIcon aria-hidden className="size-4" />

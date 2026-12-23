@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Loader } from "@/components/ui/loader"
+import { RenameField } from "@/components/ui/rename-field"
 
 // Tooltips
 
@@ -267,26 +268,11 @@ function NameField({ name, onRename }: { name: string; onRename: (name: string) 
     )
   }
   return (
-    <input
-      // The field only exists while renaming, so it takes focus as it appears.
-      autoFocus
-      defaultValue={name}
-      aria-label="Name"
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => {
-        const v = e.currentTarget.value.trim()
-        if (v && v !== name) onRename(v)
-        setEditing(false)
-      }}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === "Enter") e.currentTarget.blur()
-        if (e.key === "Escape") {
-          e.currentTarget.value = name
-          e.currentTarget.blur()
-        }
-      }}
-      className="h-7 w-64 rounded-sm bg-chalk px-2 font-display text-[22px] font-semibold text-ink outline-none focus-visible:shadow-focus"
+    <RenameField
+      name={name}
+      onRename={onRename}
+      onDone={() => setEditing(false)}
+      className="h-7 w-64 rounded-sm bg-chalk px-2 font-display text-[22px] font-semibold text-ink"
     />
   )
 }

@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(() => Promise.resolve({ get: vi.fn(), set: vi.fn(), save: vi.fn() })),
 }))
 
+import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useMediaStore } from "@/stores/media-store"
 import type { MediaItem } from "@/types"
 import { MediaTab } from "./media-tab"
@@ -88,4 +89,36 @@ describe("a media tile that won't show", () => {
     expect(host.textContent).toContain("Can't play this file")
     expect(host.textContent).not.toContain("File missing")
   })
+})
+
+describe("a double-click on a media tile", () => {
+  const button = (name: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.title === name)!
+  const twice = (el: Element) =>
+    act(async () => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+  const onScreen = () => useBroadcastStore.getState().program
+
+  beforeEach(() => useBroadcastStore.getState().clearProgram())
+  afterEach(() => {
+    useBroadcastStore.getState().clearProgram()
+    localStorage.clear()
+  })
+
+  it("shows it", async () => {
+    await act(async () => root.render(<MediaTab />))
+    await twice(host.querySelector('[draggable="true"]')!)
+    expect(onScreen()).not.toBeNull()
+  })
+
+  it.each(["large", "list"])(
+    "shows nothing on a button or in the name, in the %s view",
+    async (view) => {
+      localStorage.setItem("hark.mediaView", view)
+      await act(async () => root.render(<MediaTab />))
+      await twice(button("Add to schedule"))
+      await act(async () => button("Rename").click())
+      await twice(host.querySelector("input:not([type=file])")!)
+      expect(onScreen()).toBeNull()
+    },
+  )
 })
