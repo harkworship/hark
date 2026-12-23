@@ -313,9 +313,10 @@ fn disconnect_all_changes_both_keys_retires_both_codes_and_zeroes_the_count() {
 }
 
 #[test]
-fn shutting_down_clears_the_code_and_the_count_once() {
+fn shutting_down_clears_both_codes_and_the_count_once() {
     let (hub, _, notices) = hub();
     hub.new_code(Role::Operator).unwrap();
+    hub.new_code(Role::Preacher).unwrap();
     let _guard = hub.open_stream(Role::Preacher);
     notices.lock().unwrap().clear();
     hub.shut_down();
@@ -323,7 +324,11 @@ fn shutting_down_clears_the_code_and_the_count_once() {
     assert!(hub.is_stopped());
     assert_eq!(
         *notices.lock().unwrap(),
-        [Notice::Code(Role::Operator, None), Notice::Clients(ClientCounts::default())]
+        [
+            Notice::Code(Role::Preacher, None),
+            Notice::Code(Role::Operator, None),
+            Notice::Clients(ClientCounts::default())
+        ]
     );
 }
 
@@ -360,6 +365,10 @@ fn notices_become_the_contracts_events() {
     assert_eq!(
         Notice::Paired(Via::Lan, Role::Operator).event(),
         ("remote:paired", json!({ "source": "lan", "role": "operator" }))
+    );
+    assert_eq!(
+        Notice::Paired(Via::Relay, Role::Preacher).event(),
+        ("remote:paired", json!({ "source": "relay", "role": "preacher" }))
     );
 }
 

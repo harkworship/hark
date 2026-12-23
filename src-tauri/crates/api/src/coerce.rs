@@ -147,119 +147,74 @@ mod tests {
     use super::*;
     use rosc::OscType;
 
-    // --- coerce_bool tests ---
-
+    /// Pads disagree on types, so each of these is a value some pad sends.
     #[test]
-    fn coerce_bool_from_true() {
-        assert!(coerce_bool(&OscType::Bool(true)).unwrap());
+    fn a_switch_reads_every_way_a_pad_says_on_or_off() {
+        let text = |s: &str| OscType::String(s.into());
+        for on in [
+            OscType::Bool(true),
+            OscType::Int(1),
+            OscType::Float(1.0),
+            OscType::Float(0.7),
+            OscType::Float(0.5),
+            text("true"),
+            text("1"),
+            text("on"),
+            text("ON"),
+        ] {
+            assert!(coerce_bool(&on).unwrap(), "{on:?}");
+        }
+        for off in [
+            OscType::Bool(false),
+            OscType::Int(0),
+            OscType::Float(0.0),
+            OscType::Float(0.49),
+            text("false"),
+            text("0"),
+            text("off"),
+        ] {
+            assert!(!coerce_bool(&off).unwrap(), "{off:?}");
+        }
+        for neither in [OscType::Int(42), OscType::Int(-1), text("maybe"), OscType::Nil] {
+            assert!(coerce_bool(&neither).is_err(), "{neither:?}");
+        }
     }
 
     #[test]
-    fn coerce_bool_from_false() {
-        assert!(!coerce_bool(&OscType::Bool(false)).unwrap());
+    fn a_fader_reads_as_a_part_of_one_whatever_its_type() {
+        for (sent, read) in [
+            (OscType::Float(0.75), 0.75),
+            (OscType::Float(1.5), 1.0),
+            (OscType::Float(-0.5), 0.0),
+            (OscType::Double(0.8), 0.8),
+            (OscType::Double(7.0), 1.0),
+            // A whole number over 1 is a percentage.
+            (OscType::Int(75), 0.75),
+            (OscType::Int(2), 0.02),
+            (OscType::Int(1), 1.0),
+            (OscType::Int(0), 0.0),
+            (OscType::Int(-5), 0.0),
+            (OscType::Int(250), 1.0),
+            (OscType::Long(75), 0.75),
+            (OscType::Long(1), 1.0),
+            (OscType::Long(0), 0.0),
+        ] {
+            let got = coerce_f32_normalized(&sent).unwrap();
+            assert!((got - read).abs() < 0.001, "{sent:?} read as {got}");
+        }
+        assert!(coerce_f32_normalized(&OscType::String("0.5".into())).is_err());
     }
 
     #[test]
-    fn coerce_bool_from_int_1() {
-        assert!(coerce_bool(&OscType::Int(1)).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_int_0() {
-        assert!(!coerce_bool(&OscType::Int(0)).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_int_42_errors() {
-        assert!(coerce_bool(&OscType::Int(42)).is_err());
-    }
-
-    #[test]
-    fn coerce_bool_from_float_1_0() {
-        assert!(coerce_bool(&OscType::Float(1.0)).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_float_0_0() {
-        assert!(!coerce_bool(&OscType::Float(0.0)).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_float_0_7() {
-        assert!(coerce_bool(&OscType::Float(0.7)).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_string_true() {
-        assert!(coerce_bool(&OscType::String("true".into())).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_string_false() {
-        assert!(!coerce_bool(&OscType::String("false".into())).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_string_on() {
-        assert!(coerce_bool(&OscType::String("on".into())).unwrap());
-    }
-
-    #[test]
-    fn coerce_bool_from_string_off() {
-        assert!(!coerce_bool(&OscType::String("off".into())).unwrap());
-    }
-
-    // --- coerce_f32_normalized tests ---
-
-    #[test]
-    fn coerce_f32_from_float() {
-        assert_eq!(coerce_f32_normalized(&OscType::Float(0.75)).unwrap(), 0.75);
-    }
-
-    #[test]
-    fn coerce_f32_from_int_percent() {
-        assert_eq!(coerce_f32_normalized(&OscType::Int(75)).unwrap(), 0.75);
-    }
-
-    #[test]
-    fn coerce_f32_from_int_0() {
-        assert_eq!(coerce_f32_normalized(&OscType::Int(0)).unwrap(), 0.0);
-    }
-
-    #[test]
-    fn coerce_f32_from_int_1_literal() {
-        assert_eq!(coerce_f32_normalized(&OscType::Int(1)).unwrap(), 1.0);
-    }
-
-    #[test]
-    fn coerce_f32_from_double() {
-        let result = coerce_f32_normalized(&OscType::Double(0.8)).unwrap();
-        assert!((result - 0.8).abs() < 0.001);
-    }
-
-    #[test]
-    fn coerce_f32_clamps_high() {
-        assert_eq!(coerce_f32_normalized(&OscType::Float(1.5)).unwrap(), 1.0);
-    }
-
-    #[test]
-    fn coerce_f32_clamps_low() {
-        assert_eq!(coerce_f32_normalized(&OscType::Float(-0.5)).unwrap(), 0.0);
-    }
-
-    // --- coerce_string tests ---
-
-    #[test]
-    fn coerce_string_from_string() {
-        assert_eq!(
-            coerce_string(&OscType::String("Dark".into())).unwrap(),
-            "Dark"
-        );
-    }
-
-    #[test]
-    fn coerce_string_from_int() {
-        assert_eq!(coerce_string(&OscType::Int(2)).unwrap(), "2");
+    fn a_theme_may_be_named_by_a_number() {
+        for (sent, read) in [
+            (OscType::String("Dark".into()), "Dark"),
+            (OscType::Int(2), "2"),
+            (OscType::Float(1.5), "1.5"),
+        ] {
+            assert_eq!(coerce_string(&sent).unwrap(), read);
+        }
+        assert!(coerce_string(&OscType::Bool(true)).is_err());
     }
 
     // --- parse_osc tests ---

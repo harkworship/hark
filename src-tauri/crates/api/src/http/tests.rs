@@ -307,6 +307,8 @@ async fn the_preacher_key_is_a_preacher_and_cannot_claim_to_be_an_operator() {
         ("POST", "/api/v1/control", Some(r#"{"command":"show"}"#)),
         ("GET", "/api/v1/status", None),
         ("GET", "/api/v1/events", None),
+        ("GET", "/api/v1/picture", None),
+        ("GET", "/api/v1/search?kind=songs&q=a", None),
     ] {
         let refused = request(port, method, path, body, &claim).await;
         assert!(refused.starts_with("HTTP/1.1 403 "), "{path}: {refused}");
