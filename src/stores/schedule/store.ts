@@ -112,13 +112,12 @@ export const useScheduleStore = create<ScheduleState>((set, get) => ({
     }),
 
   removeItem: (id) => {
-    // A verse stepped from the row goes with it.
+    // What is on screen stays up and steps on, as after Clear schedule. Only
+    // Preview goes with its row, and so does a verse stepped from the row.
     const cued = cameFrom(get().cuedItem, id)
     set((state) => ({
       items: state.items.filter((i) => i.id !== id),
       activeItemId: state.activeItemId === id ? null : state.activeItemId,
-      liveItem: state.liveItem?.id === id ? null : state.liveItem,
-      liveGap: state.liveItem?.id === id ? null : state.liveGap,
       cuedItem: cued ? null : state.cuedItem,
     }))
     // Preview empties with its cue, so Take cannot air a row that was removed.

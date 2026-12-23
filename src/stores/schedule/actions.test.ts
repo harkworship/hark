@@ -274,6 +274,22 @@ describe("clearing the schedule", () => {
   })
 })
 
+describe("removing the row that is on screen", () => {
+  it("leaves its words up, and Next still goes on through it", () => {
+    schedule().addSong(hymn(1))
+    const [row] = schedule().items
+    scheduleActions.takeItem(row.id)
+    expect(words("program")).toBe("hymn 1 verse 1")
+    schedule().removeItem(row.id)
+    expect(schedule().items).toEqual([])
+    expect(words("program")).toBe("hymn 1 verse 1")
+    scheduleActions.nextSlide()
+    expect(words("program")).toBe("hymn 1 verse 2")
+    scheduleActions.prevSlide()
+    expect(words("program")).toBe("hymn 1 verse 1")
+  })
+})
+
 describe("adding a picture that is in the schedule already", () => {
   it("keeps the one row", () => {
     const picture = { id: "m1", name: "Welcome", kind: "image" } as unknown as MediaItem
