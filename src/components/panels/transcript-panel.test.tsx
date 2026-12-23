@@ -64,14 +64,14 @@ describe("transcript lines", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")))
     const line = (n: number) =>
       ({ id: `s${n}`, text: `John 3:${n}`, timestamp: n }) as unknown as TranscriptSegment
-    useTranscriptStore.setState({ segments: Array.from({ length: 200 }, (_, i) => line(i + 1)) })
+    useTranscriptStore.setState({ segments: Array.from({ length: 100 }, (_, i) => line(i + 1)) })
     await act(async () => root.render(<TranscriptPanel />))
-    expect(document.querySelectorAll("[data-ref]")).toHaveLength(200)
+    expect(document.querySelectorAll("[data-ref]")).toHaveLength(100)
 
     drawn.mockClear()
-    await act(async () => useTranscriptStore.getState().addSegment(line(201)))
-    expect(document.querySelectorAll("[data-ref]")).toHaveLength(201)
-    expect(drawn.mock.calls).toEqual([["John 3:201"]])
+    await act(async () => useTranscriptStore.getState().addSegment(line(101)))
+    expect(document.querySelectorAll("[data-ref]")).toHaveLength(101)
+    expect(drawn.mock.calls).toEqual([["John 3:101"]])
 
     act(() => root.unmount())
     useTranscriptStore.setState({ segments: [] })
@@ -223,6 +223,48 @@ describe("transcript scroll", () => {
     resized()
     await frame()
     expect(box().scrollTop).toBe(300)
+  })
+
+  it("draws only the newest lines of a long sermon, and earlier ones as the operator reads back", async () => {
+    const ROW = 20
+    const lines = () => [...box().querySelectorAll("p:not([hidden])")].map((p) => p.textContent)
+    // As tall as the lines in it.
+    Object.defineProperty(box(), "scrollHeight", { get: () => lines().length * ROW })
+    const said = Array.from({ length: 1000 }, (_, i) => segment(`line ${i}`))
+    act(() => useTranscriptStore.setState({ segments: said }))
+    await frame()
+    expect([lines().length, lines()[0]]).toEqual([200, "line 800"])
+
+    // A new line takes the oldest one's place.
+    await say("line 1000")
+    await frame()
+    expect([lines().length, lines()[0]]).toEqual([200, "line 801"])
+
+    // Reading back, none go away under the operator's eyes.
+    act(() => scrollTo(1500))
+    await say("line 1001")
+    expect([lines().length, lines()[0]]).toEqual([201, "line 801"])
+
+    // Near the top the ones before come in, and what is on screen stays put.
+    const top = () => lines()[box().scrollTop / ROW]
+    act(() => scrollTo(100))
+    expect([lines().length, lines()[0], top()]).toEqual([401, "line 601", "line 806"])
+
+    act(() => scrollTo(box().scrollHeight - 200))
+    expect([lines().length, lines()[0]]).toEqual([200, "line 802"])
+  })
+
+  it("shows the words said after a clear while the operator was reading back", async () => {
+    act(() =>
+      useTranscriptStore.setState({
+        segments: Array.from({ length: 500 }, (_, i) => segment(`line ${i}`)),
+      }),
+    )
+    await frame()
+    act(() => scrollTo(300))
+    act(() => useTranscriptStore.getState().clearTranscript())
+    await say("a new sermon")
+    expect(box().textContent).toContain("a new sermon")
   })
 
   it("is where the operator left it when the piece comes back", async () => {

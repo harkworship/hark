@@ -1,4 +1,6 @@
 import { memo } from "react"
+import { flushSync } from "react-dom"
+import { create } from "zustand"
 import { PanelHeader, TITLE_GIVES_WAY } from "@/components/ui/panel-header"
 import { BAND_SLIM_COLUMN, PIECE_SHELL } from "@/components/ui/piece"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
@@ -29,6 +31,24 @@ const LINE = "text-base leading-[1.45] tracking-[-0.005em] text-text wrap-break-
 /** How close to the end still counts as reading the newest words. */
 const END_SLACK_PX = 24
 
+/** Lines drawn at a time, a good ten minutes of talking. */
+const PAGE = 200
+
+/**
+ * The first line drawn while the operator reads back, or null to draw only the
+ * newest. A long sermon would otherwise leave thousands of lines in the window.
+ */
+const useReadingBack = create<{ first: number | null }>(() => ({ first: null }))
+
+const newestPage = () => Math.max(0, useTranscriptStore.getState().segments.length - PAGE)
+
+/** Draw the lines before these too, and hold the ones being read where they are. */
+function drawEarlier(box: HTMLElement, first: number) {
+  const below = box.scrollHeight - box.scrollTop
+  flushSync(() => useReadingBack.setState({ first: Math.max(0, first - PAGE) }))
+  box.scrollTop = box.scrollHeight - below
+}
+
 /** Where each transcript box was left. The box is kept while its piece is off the desk. */
 const spots = new WeakMap<HTMLElement, { top: number; atEnd: boolean }>()
 
@@ -43,6 +63,7 @@ function followTranscript(box: HTMLDivElement | null) {
   if (!spot) {
     spot = { top: 0, atEnd: true }
     spots.set(box, spot)
+    useReadingBack.setState({ first: null })
   }
   const kept = spot
   let frame = 0
@@ -60,6 +81,9 @@ function followTranscript(box: HTMLDivElement | null) {
     // a follow scroll and its event, which leaves even a follow short of the end.
     if (box.scrollTop < kept.top) kept.atEnd = nearEnd
     else if (nearEnd) kept.atEnd = true
+    const first = kept.atEnd ? null : (useReadingBack.getState().first ?? newestPage())
+    useReadingBack.setState({ first })
+    if (first && box.scrollTop < box.clientHeight) drawEarlier(box, first)
     kept.top = box.scrollTop
   }
   place()
@@ -122,10 +146,13 @@ const Line = memo(function Line({ text }: { text: string }) {
   )
 })
 
-/** Everything said so far, apart from the rest of the piece, which a new line leaves alone. */
+/** What was said, apart from the rest of the piece, which a new line leaves alone. */
 function Lines() {
   const segments = useTranscriptStore((s) => s.segments)
-  return segments.map((seg) => <Line key={seg.id} text={seg.text} />)
+  const readingFrom = useReadingBack((s) => s.first)
+  const newest = Math.max(0, segments.length - PAGE)
+  const shown = segments.slice(Math.min(readingFrom ?? newest, newest))
+  return shown.map((seg) => <Line key={seg.id} text={seg.text} />)
 }
 
 export function TranscriptPanel() {
@@ -175,7 +202,7 @@ export function TranscriptPanel() {
           header rather than leave the piece. */}
       <div
         ref={followTranscript}
-        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] piece-band:piece-tiny:block!"
+        className="[container-type:size] min-h-0 flex-1 overflow-y-auto [container-name:room] [overflow-anchor:none] piece-band:piece-tiny:block!"
       >
         <div className={cn("flex flex-col gap-3 px-0.5", empty && "h-full")}>
           {empty && (
