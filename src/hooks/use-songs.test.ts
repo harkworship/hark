@@ -198,7 +198,7 @@ describe("opening a song", () => {
     await openSong("sda", 1)
     await vi.waitFor(() =>
       expect(mockWarn).toHaveBeenCalledWith(
-        "Couldn't open Hymn 1 in its other language",
+        "Couldn't open Hymn 1 in another language",
         expect.objectContaining({ detail: expect.stringContaining("one language") }),
       ),
     )
