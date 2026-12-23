@@ -23,6 +23,7 @@ import { search } from "@/search/store"
 import { useBibleStore } from "@/stores/bible-store"
 import { scheduleActions, useScheduleStore } from "@/stores/schedule-store"
 import { BiblePicker } from "./bible-picker"
+import { SearchPiece } from "./search-piece"
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean
@@ -35,6 +36,11 @@ let stopEvents: () => void
 beforeAll(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   Element.prototype.scrollIntoView = () => {}
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
 })
 
 beforeEach(async () => {
@@ -1304,5 +1310,38 @@ describe("Bible picker", () => {
       expect(search.get().open).toBe("picker")
       expect(useScheduleStore.getState().items).toHaveLength(0)
     })
+  })
+})
+
+describe("opening the picker from the Search piece's More menu", () => {
+  async function chooseFromMore() {
+    const more = host.querySelector<HTMLElement>('[aria-label="Search options"]')!
+    await act(async () => {
+      more.focus()
+      more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.textContent === "Choose a Bible verse",
+    )!
+    await act(async () => item.click())
+    await settle()
+  }
+
+  it("puts the cursor in the Reference field every time, so typing is never lost", async () => {
+    act(() =>
+      root.render(
+        <>
+          <SearchPiece />
+          <BiblePicker />
+        </>,
+      ),
+    )
+    for (const time of ["first", "second", "third"]) {
+      await chooseFromMore()
+      expect(field(), time).toBeTruthy()
+      expect(document.activeElement, time).toBe(field())
+      await act(async () => search.close())
+      await settle()
+    }
   })
 })
