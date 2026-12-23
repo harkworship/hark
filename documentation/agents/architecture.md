@@ -21,7 +21,7 @@ The Rust side is a Tauri app (`src-tauri/src`) over a workspace of crates:
 
 On the frontend, `src/main.tsx` boots through `src/app/boot.tsx`. Stores hydrate, then `startEngine` (`src/engine/index.ts`) starts each part in its `parts` table: transcription, mic, detection, sermon, keys, remote, outputs, desks, songs, countdown, program video and the rest. A part that fails to start is reported and the rest still run. Components read Zustand stores (`src/stores/`) and call actions. They don't own behaviour.
 
-The output windows are separate entries (`output.html`, `stage.html`, through `src/screen-root.tsx`) and stay in sync with the main window through events. Every operator message goes through `notify` (`src/engine/notify.ts`) to the island.
+The output windows are separate entries (`output.html`, `stage.html`, through `src/screen-root.tsx`) and stay in sync with the main window through events. They load none of its stores or engine, which `src/test/imports.test.ts` checks. Every operator message goes through `notify` (`src/engine/notify.ts`) to the island.
 
 ## Where code lives
 

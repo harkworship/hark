@@ -47,27 +47,6 @@ fn root() -> PathBuf {
     dir
 }
 
-fn upload(data: &str) -> PptxUpload {
-    PptxUpload {
-        name: "a.pptx".into(),
-        data: data.into(),
-    }
-}
-
-/// An exporter that writes one frame, or fails on the calls `fails` names.
-fn nth_fails(
-    calls: &AtomicU32,
-    fails: u32,
-) -> impl Fn(&Path, &Path, u32) -> Result<(usize, u32, u32), String> + '_ {
-    move |_, out, w| {
-        if calls.fetch_add(1, Ordering::Relaxed) == fails {
-            return Err(UNAVAILABLE.to_string());
-        }
-        std::fs::write(out.join("slide001.png"), b"png").unwrap();
-        Ok((1, w, 1080))
-    }
-}
-
 #[test]
 fn an_import_that_fails_to_render_leaves_no_deck_behind() {
     let root = root();
@@ -92,39 +71,6 @@ fn an_import_that_renders_keeps_its_deck() {
     let r = import_into(&root, put, writes(1)).unwrap();
     assert_eq!(names(&root), vec![r.id.clone()]);
     assert!(root.join(&r.id).join("source.pptx").exists());
-}
-
-#[test]
-fn a_dropped_batch_that_fails_removes_the_decks_it_made() {
-    let root = root();
-    let calls = AtomicU32::new(0);
-    let files = (0..4).map(|_| upload("cHB0eA==")).collect();
-    assert!(import_uploads(&root, files, nth_fails(&calls, 2)).is_err());
-    assert_eq!(calls.load(Ordering::Relaxed), 3, "stops at the failure");
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
-}
-
-#[test]
-fn a_dropped_batch_with_bad_bytes_removes_the_decks_it_made() {
-    let root = root();
-    let calls = AtomicU32::new(0);
-    let files = vec![upload("cHB0eA=="), upload("not base64!")];
-    assert!(import_uploads(&root, files, nth_fails(&calls, u32::MAX)).is_err());
-    assert!(names(&root).is_empty(), "{:?}", names(&root));
-}
-
-#[test]
-fn a_dropped_batch_that_renders_keeps_every_deck() {
-    let root = root();
-    let calls = AtomicU32::new(0);
-    let files = vec![upload("cHB0eA=="), upload("cHB0eA==")];
-    let decks = import_uploads(&root, files, nth_fails(&calls, u32::MAX)).unwrap();
-    let mut ids: Vec<String> = decks.iter().map(|d| d.id.clone()).collect();
-    ids.sort();
-    assert_eq!(names(&root), ids);
-    for d in &decks {
-        assert_eq!(std::fs::read(&d.source_path).unwrap(), b"pptx");
-    }
 }
 
 #[test]

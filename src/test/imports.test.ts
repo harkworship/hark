@@ -96,3 +96,14 @@ it("has no files that import each other in a circle", () => {
   for (const file of graph.keys()) walk(file, [])
   expect(circles).toEqual([])
 })
+
+it.each(["output.tsx", "stage.tsx"])("keeps the stores and the engine out of %s", (screen) => {
+  const loaded = new Set([screen])
+  // A set gives the files added while it is walked too, so this reaches them all.
+  for (const file of loaded) for (const to of graph.get(file)!) loaded.add(to)
+  expect(loaded).toContain("lib/screens.ts")
+  const control = [...loaded].filter(
+    (file) => /^(stores|engine)\//.test(file) && !FOR_EVERYONE.includes(file),
+  )
+  expect(control).toEqual([])
+})

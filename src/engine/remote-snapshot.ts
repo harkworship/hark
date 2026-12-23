@@ -1,4 +1,5 @@
-import { computeNextTarget, useStageStore, wordsOf } from "@/lib/stage-sync"
+import { computeNextTarget, useStageStore } from "@/lib/stage-sync"
+import { wordsOf } from "@/lib/stage-text"
 import {
   currentProgramRevision,
   isHeld,
