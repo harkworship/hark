@@ -1,8 +1,6 @@
 import {
   createContext,
-  lazy,
   memo,
-  Suspense,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -28,11 +26,12 @@ import { frameRadius, imageCropStyle, imageFilter, vignetteBackground } from "@/
 import { loopProps, playable, stillProps } from "@/lib/playable"
 import { cn } from "@/lib/utils"
 import { fileUrl, mediaUrl } from "@/lib/media-ref"
+import { loadLater } from "@/components/load-later"
 import { ShapeView } from "./shape-view"
 import { TableView } from "./table-view"
 import { TextBlock, type ParagraphBuild } from "./text-body"
 
-const ChartView = lazy(() => import("./chart-view").then((m) => ({ default: m.ChartView })))
+const ChartView = loadLater(() => import("./chart-view").then((m) => m.ChartView))
 
 function boxStyle(el: SlideElement): CSSProperties {
   return {
@@ -154,13 +153,7 @@ export const ElementContent = memo(function ElementContent({
 
   if (el.type === "shape") return <ShapeView el={el} />
   if (el.type === "table") return <TableView el={el} />
-  if (el.type === "chart") {
-    return (
-      <Suspense fallback={null}>
-        <ChartView el={el} />
-      </Suspense>
-    )
-  }
+  if (el.type === "chart") return <ChartView el={el} />
   if (el.type === "audio") return <AudioView el={el} />
   if (el.type === "preview") {
     return (
@@ -398,15 +391,15 @@ export function SlideBackgroundVideo({
   )
 }
 
+/** Which layers of a slide to render. Lets the background animate ahead of the elements. */
+export type SlideLayer = "all" | "background" | "foreground"
+
 /**
  * Renders a slide at its native 1920×1080 size. Wrap it in `ScaledSlideView` to
  * fit a container. The editor, monitors, slide strip and live output all use
  * it, so what you author is what airs. It only repaints when the slide object
  * changes, so pass a stable slide such as a memoized `flattenForDisplay`.
  */
-/** Which layers of a slide to render. Lets the background animate ahead of the elements. */
-export type SlideLayer = "all" | "background" | "foreground"
-
 export const SlideView = memo(function SlideView({
   slide,
   videos,

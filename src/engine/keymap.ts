@@ -14,6 +14,16 @@ import { island } from "./island"
 import { forgetTabbed, isField, keyGoesTo, noteKey, OWNS_KEYS, watchKeyFocus } from "./key-focus"
 import { sermon } from "./sermon"
 
+/** Open dialogs and popovers. */
+const DIALOGS = '[role="dialog"],[role="alertdialog"]'
+
+/**
+ * A modal dialog is open. Only modal ones draw an overlay. Its menus portal
+ * out of it, so a key from one of those has no dialog among its ancestors.
+ */
+const MODAL_OPEN =
+  '[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
+
 /**
  * Operator keys, bound once on the main window. These are the defaults. All
  * but Take and the desk digits can be changed in Settings > Shortcuts, and
@@ -61,16 +71,6 @@ import { sermon } from "./sermon"
  * operator has put it, so typing a B never blanks the screens. Shift does not
  * matter to a key that has no modifier, so ↓ with Shift held still steps.
  */
-/** Open dialogs and popovers. */
-const DIALOGS = '[role="dialog"],[role="alertdialog"]'
-
-/**
- * A modal dialog is open. Only modal ones draw an overlay. Its menus portal
- * out of it, so a key from one of those has no dialog among its ancestors.
- */
-const MODAL_OPEN =
-  '[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
-
 function onKeyDown(e: KeyboardEvent): void {
   const last = noteKey(e)
   // A focused widget (a menu trigger, say) already acted on this key.
