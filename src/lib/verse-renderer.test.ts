@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import type { ThemeOverlay } from "@/types/broadcast"
 import { adaptThemeToScreen } from "./screen-geometry"
 import { BUILTIN_THEMES } from "./builtin-themes"
 import { SONG_MIN_PT, songDesignOf } from "./song-style"
@@ -130,6 +131,83 @@ describe("theme gradient background", () => {
   })
 })
 
+describe("theme overlays", () => {
+  /** A context that lists what is drawn, and how many saves are still open. */
+  function listingContext() {
+    const drawn: string[] = []
+    const open = { saves: 0 }
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, {
+      get(target, key) {
+        if (key in target) return target[key]
+        if (key === "measureText") return (text: string) => ({ width: text.length * 10 })
+        return (...args: unknown[]) => {
+          if (key === "save") open.saves++
+          if (key === "restore") open.saves--
+          if (key === "fillText") drawn.push("words")
+          if (key === "ellipse") drawn.push(`circle at ${String(args[0])}`)
+          if (key === "drawImage") drawn.push(`picture ${args.slice(1).join(" ")}`)
+        }
+      },
+      set(target, key, value) {
+        target[key] = value
+        return true
+      },
+    })
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, drawn, open }
+  }
+
+  const shape = (layer: "behind" | "front", x: number, zIndex: number): ThemeOverlay => ({
+    id: `${layer}-${x}`,
+    type: "shape",
+    shape: "ellipse",
+    layer,
+    x,
+    y: 0,
+    w: 0,
+    h: 0,
+    zIndex,
+    rotation: 0,
+    opacity: 1,
+    fill: "#ffffff",
+    stroke: "#ffffff",
+    strokeWidth: 0,
+    radius: 0,
+  })
+  const verse = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+
+  it("go behind the words and in front of them, lowest first, and leave the canvas as it was", () => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    theme.overlays = [shape("front", 30, 2), shape("front", 20, 1), shape("behind", 10, 3)]
+    const { ctx, drawn, open } = listingContext()
+    expect(renderVerse(ctx, theme, verse)).not.toBeNull()
+    expect(drawn.filter((d, i) => d !== drawn[i - 1])).toEqual([
+      "circle at 10",
+      "words",
+      "circle at 20",
+      "circle at 30",
+    ])
+    expect(open.saves).toBe(0)
+  })
+
+  it.each([
+    ["cover", "a tall", 100, 200, "0 -50 100 200"],
+    ["cover", "a wide", 200, 100, "-50 0 200 100"],
+    ["contain", "a tall", 100, 200, "25 0 50 100"],
+    ["contain", "a wide", 200, 100, "0 25 100 50"],
+    ["stretch", "a wide", 200, 100, "0 0 100 100"],
+  ] as const)("%s puts %s picture in the middle of its box", (fit, _, width, height, where) => {
+    const theme = structuredClone(BUILTIN_THEMES[0])
+    const box = { ...shape("front", 0, 1), w: 100, h: 100 }
+    theme.overlays = [{ ...box, type: "image", src: "logo", fit } as ThemeOverlay]
+    const picture = { complete: true, naturalWidth: width, naturalHeight: height }
+    const { ctx, drawn } = listingContext()
+    renderVerse(ctx, theme, null, {
+      imageCache: new Map([["logo", picture as HTMLImageElement]]),
+    })
+    expect(drawn).toEqual([`picture ${where}`])
+  })
+})
+
 describe("part of a long verse", () => {
   /** A context where a character is half the font size wide. */
   function measuringContext() {
@@ -184,6 +262,23 @@ describe("part of a long verse", () => {
     const inline = at("inline")
     expect(inline.words.y + inline.words.height).toBe(inline.ref.y)
   })
+
+  it.each(["above", "below", "inline"] as const)(
+    "centres the verse and a reference %s it as one block",
+    (position) => {
+      const verse = { reference: "John 3:16", segments: [{ text: "For God so loved the world" }] }
+      const t = {
+        ...theme,
+        reference: { ...theme.reference, position, verticalAlign: undefined },
+        verseText: { ...theme.verseText, verticalAlign: "middle" as const },
+      }
+      const m = computeVerseLayoutMetrics(measuringContext(), t, verse)
+      const [ref, words, box] = [m.referenceRect!, m.verseRect!, m.textRect]
+      const top = Math.min(ref.y, words.y) - box.y
+      const bottom = box.y + box.height - Math.max(ref.y + ref.height, words.y + words.height)
+      expect(top).toBeCloseTo(bottom)
+    },
+  )
 
   it("still shrinks when it doesn't fit at that size", () => {
     const words = Array.from({ length: 400 }, () => "word").join(" ")
