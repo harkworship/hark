@@ -16,6 +16,9 @@ export function gradientCss(g: SlideGradient): string {
   return `linear-gradient(${g.angle ?? 0}deg, ${stops})`
 }
 
+/** A picture's address for CSS. Quoted, since a folder's name can hold brackets. */
+const cssUrl = (src: string) => `url("${src.replace(/["\\]/g, "\\$&")}")`
+
 /** CSS for a slide background (solid / gradient / image / none). */
 export function slideBackgroundStyle(bg: SlideBackground): CSSProperties {
   switch (bg.type) {
@@ -28,7 +31,7 @@ export function slideBackgroundStyle(bg: SlideBackground): CSSProperties {
     case "image":
       return bg.image
         ? {
-            backgroundImage: `url(${mediaUrl(bg.image.src)})`,
+            backgroundImage: cssUrl(mediaUrl(bg.image.src)),
             backgroundSize: bg.image.fit === "stretch" ? "100% 100%" : bg.image.fit,
             backgroundPosition: "center",
             backgroundRepeat: "no-repeat",

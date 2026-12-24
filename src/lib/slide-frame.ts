@@ -5,6 +5,15 @@
  */
 import type { Slide, SlideBackground } from "@/types/presentation"
 
+/**
+ * What tells one picture from another: its address, or for one held in the
+ * deck itself, its length and both ends. Slides PowerPoint drew differ only at
+ * the end of theirs.
+ */
+function pictureSig(src: string): string {
+  return src.length <= 512 ? src : `${src.length}:${src.slice(0, 32)}:${src.slice(-64)}`
+}
+
 /** A cheap, stable signature of a slide background so a shared master bg keeps the same key. */
 function slideBackgroundSig(bg: SlideBackground): string {
   switch (bg.type) {
@@ -13,7 +22,7 @@ function slideBackgroundSig(bg: SlideBackground): string {
     case "gradient":
       return `grad:${JSON.stringify(bg.gradient)}`
     case "image":
-      return `img:${bg.image?.src?.length ?? 0}:${bg.image?.src?.slice(0, 32) ?? ""}`
+      return `img:${pictureSig(bg.image?.src ?? "")}`
     case "video":
       return `vid:${bg.video?.path ?? bg.video?.src ?? ""}`
     default:

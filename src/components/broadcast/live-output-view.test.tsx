@@ -37,8 +37,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { emit, listen } from "@tauri-apps/api/event"
 import { ASK_MS, MEDIA_ENDED, MEDIA_STARTED } from "@/lib/screens"
 import { clipsLoaded, setMediaState } from "@/test/media-element"
-import { until } from "@/test/clock"
+import { pass, until } from "@/test/clock"
 import { LiveOutputView } from "./live-output-view"
+import { PICTURE_WAIT_MS } from "./slide-picture"
 import { StageDisplayView } from "./stage-display-view"
 
 const images = () => [...document.querySelectorAll("img")].map((i) => i.getAttribute("src")!)
@@ -546,6 +547,126 @@ it("says the service is starting when a countdown with no end message runs out",
 
   await push({ countdown: { ...countdown, endsAtEpochMs: Date.now() - 1000 } })
   expect(host.textContent).toBe("Starting now")
+})
+
+describe("a slide with a picture behind it", () => {
+  /** The pictures the window has asked for, newest last. */
+  let asked: HTMLImageElement[]
+  const drawn = (name: string) => ({
+    slide: {
+      id: name,
+      background: { type: "image", image: { src: `${name}.png`, fit: "contain" } },
+      elements: [],
+    } as unknown as Slide,
+    backgroundKey: `slidebg:${name}`,
+    foregroundKey: `slidefg:${name}`,
+  })
+  /** The slides up, and the one still going out. */
+  const up = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-frame-layer="foreground"]')].map((el) =>
+      el.dataset.frameKey!.replace("slidefg:", ""),
+    )
+  const finish = (how: "load" | "error", img = asked.at(-1)!) =>
+    act(async () => img.dispatchEvent(new Event(how)))
+  const missing = () =>
+    emitted.filter((e) => e.event === "screen-trouble").map((e) => e.payload as { what: string })
+
+  beforeEach(() => {
+    asked = []
+    vi.useFakeTimers()
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.stubGlobal("Image", function () {
+      const img = document.createElement("img")
+      asked.push(img)
+      return img
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it("keeps the slide before it up until its picture is ready, so the room sees no black", async () => {
+    push(drawn("one"))
+    await finish("load")
+    expect(up()).toEqual(["one"])
+
+    push(drawn("two"))
+    expect(asked.map((img) => img.getAttribute("src"))).toEqual(["one.png", "two.png"])
+    expect(up()).toEqual(["one"])
+    await finish("load")
+    expect(up()).toContain("two")
+  })
+
+  it("takes a slow picture's slide to the room anyway after a moment", async () => {
+    push(drawn("one"))
+    await pass(PICTURE_WAIT_MS - 1)
+    expect(up()).toEqual([])
+    await pass(1)
+    expect(up()).toEqual(["one"])
+    // Its next build has waited long enough already.
+    push({ ...drawn("one"), foregroundKey: "slidefg:one again" })
+    expect(up()).toContain("one again")
+  })
+
+  it("shows the next build of a slide whose picture is up at once", async () => {
+    push(drawn("one"))
+    await finish("load")
+    push({ ...drawn("one"), foregroundKey: "slidefg:one again" })
+    expect(up()).toContain("one again")
+    expect(asked).toHaveLength(1)
+  })
+
+  it("lets Blank and anything newer win over a slide still waiting", async () => {
+    push({ media: image("clip"), backgroundKey: "clip" })
+    push(drawn("one"))
+    push({ backgroundKey: "__black__", foregroundKey: null })
+    await finish("load")
+    await pass(PICTURE_WAIT_MS)
+    expect(up()).toEqual([])
+
+    push(drawn("two"))
+    push(drawn("three"))
+    await finish("load", asked[1])
+    expect(up()).toEqual([])
+    await finish("load", asked[2])
+    expect(up()).toEqual(["three"])
+  })
+
+  it("never waits when the window is about to be shown", () => {
+    push({ ...drawn("one"), cut: 3 })
+    expect(up()).toEqual(["one"])
+    expect(emitted.map((e) => e.payload)).toEqual([3])
+  })
+
+  it("has the main window say when the picture won't load, once for each slide", async () => {
+    push(drawn("one"))
+    await finish("error")
+    // The words still go up.
+    expect(up()).toEqual(["one"])
+    expect(missing()).toEqual([{ screen: "live", what: "media" }])
+
+    // Its next build is not news. The next slide on the same picture is, as
+    // the main window has let the first notice go by then.
+    push({ ...drawn("one"), buildStep: 1 })
+    await act(async () => {})
+    expect(missing()).toHaveLength(1)
+    push({ ...drawn("one"), foregroundKey: "slidefg:two" })
+    await finish("error")
+    expect(missing()).toHaveLength(2)
+  })
+
+  it("says nothing about a picture that fails once its slide has gone", async () => {
+    push(drawn("one"))
+    push({ backgroundKey: "__black__", foregroundKey: null })
+    await finish("error")
+    expect(missing()).toEqual([])
+
+    // Shown again, it is tried again.
+    push(drawn("one"))
+    await finish("error")
+    expect(missing()).toEqual([{ screen: "live", what: "media" }])
+  })
 })
 
 describe("a screen window that can't get what it should show", () => {

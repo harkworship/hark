@@ -33,6 +33,7 @@ import {
 } from "@/lib/screens"
 import { reportListenFailures } from "@/engine/tauri"
 import { slideLayers } from "@/components/broadcast/slide-layers"
+import { slidePictures } from "@/components/broadcast/slide-picture"
 import { CountdownView } from "@/components/broadcast/countdown-view"
 import { IdentifyBadge } from "@/components/broadcast/identify-badge"
 import { LayeredTransition, BlackFrame } from "@/components/broadcast/transition-compositor"
@@ -124,6 +125,9 @@ export function LiveOutputView() {
   /** See-through NDI: the verse goes out keyed, with no theme background. */
   const seeThroughRef = useRef(false)
   const [ndi] = useState(() => ndiDrawing("live"))
+  const [withPicture] = useState(() =>
+    slidePictures((src) => tellOperator({ screen: "live", what: "media" }, src)),
+  )
 
   // Paint the current verse into the hidden NDI canvas, or clear it when no
   // verse is live. Clear goes out black on an opaque feed and fully keyed out
@@ -176,6 +180,7 @@ export function LiveOutputView() {
     (p: LivePayload | null) => {
       payloadRef.current = p
       const cut = p?.cut
+      const keys = `${p?.backgroundKey}|${p?.foregroundKey}`
       if (cut !== undefined) {
         // A cut to the frame already up alone keeps it mounted, so a video on
         // air plays on rather than restart from its in-point. With anything
@@ -186,8 +191,9 @@ export function LiveOutputView() {
           if (!keep) setCuts((n) => n + 1)
         })
         void emit(FRAME_APPLIED, cut).catch(() => {})
+        withPicture(p?.slide, keys, () => {})
       } else {
-        setPayload(p)
+        withPicture(p?.slide, keys, () => setPayload(p))
       }
       ndi.run(() => {
         if (p?.theme) {
@@ -198,7 +204,7 @@ export function LiveOutputView() {
         drawNdi(p)
       })
     },
-    [checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame],
+    [checkThemeImage, drawNdi, ndi, redrawNdi, themeImageCame, withPicture],
   )
 
   useEffect(
