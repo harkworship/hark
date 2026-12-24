@@ -18,6 +18,8 @@ const buttonVariants = cva(
           "bg-action text-on-action hover:bg-action-hover active:bg-action-pressed disabled:border-field-edge disabled:bg-transparent disabled:text-off disabled:opacity-100",
         secondary:
           "border-control-line bg-control text-text hover:bg-control-hover active:bg-control-pressed aria-expanded:bg-control-hover",
+        // A switch that is on, or the one picked out of a few.
+        selected: "border-sel-edge bg-sel text-sel-text",
         live: "bg-live text-on-live hover:bg-live-hover active:bg-live-pressed",
         outline:
           "border-field-edge text-text hover:bg-control-hover active:bg-control-hover aria-expanded:bg-control-hover",

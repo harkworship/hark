@@ -361,7 +361,7 @@ function LanguageToggle({ song, sibling }: { song: Song; sibling: Song }) {
               <Button
                 key={mode}
                 aria-pressed={displayMode === mode}
-                variant={displayMode === mode ? "secondary" : "ghost"}
+                variant={displayMode === mode ? "selected" : "ghost"}
                 size="sm"
                 className="h-6 px-2 text-2xs font-medium"
                 onClick={() => {

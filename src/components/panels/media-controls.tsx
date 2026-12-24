@@ -91,7 +91,7 @@ export function MediaControls({
         {isVideo && (
           <>
             <Button
-              variant={media.loop ? "secondary" : "outline"}
+              variant={media.loop ? "selected" : "outline"}
               size="icon-xs"
               aria-label="Loop"
               aria-pressed={media.loop}
@@ -236,7 +236,7 @@ export function MuteButton({
   const Icon = media.mute ? VolumeXIcon : Volume2Icon
   return (
     <Button
-      variant="outline"
+      variant={media.mute ? "selected" : "outline"}
       size="icon-xs"
       aria-label="Mute"
       aria-pressed={media.mute}

@@ -120,7 +120,7 @@ export function FrameControls({ media, apply }: FrameProps) {
         />
         <div className="flex items-center gap-1.5">
           <Button
-            variant={f.flip ? "secondary" : "outline"}
+            variant={f.flip ? "selected" : "outline"}
             size="xs"
             aria-pressed={f.flip}
             title="Mirror left to right"
