@@ -772,6 +772,21 @@ async fn a_command_in_flight_when_disconnect_all_runs_is_refused_as_wrong_key() 
 }
 
 #[tokio::test]
+async fn a_phone_let_in_just_before_disconnect_all_gets_no_events() {
+    let result = start(Arc::new(MockSink::new()), new_shared_status()).await;
+    let hub = result.handle.hub();
+    let let_in = || Authed {
+        key: Arc::clone(hub.watch_key().borrow().get(Role::Operator)),
+        key_role: Role::Operator,
+        role: Some(Role::Operator),
+    };
+    let phone = let_in();
+    assert_eq!(events_handler(AxumState(Arc::clone(&hub)), let_in()).await.status(), StatusCode::OK);
+    hub.disconnect_all();
+    assert_eq!(events_handler(AxumState(hub), phone).await.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn port_conflict_returns_error() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

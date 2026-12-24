@@ -10,6 +10,7 @@ use tokio_tungstenite::WebSocketStream;
 
 #[test]
 fn the_relay_base_comes_from_the_environment_or_the_built_in_address() {
+    assert!(relay_base().starts_with("http"), "{}", relay_base());
     assert_eq!(base_from(None), "https://remote-hark.jtechinnovations.tech");
     assert_eq!(
         base_from(Some("  ")),
@@ -788,6 +789,20 @@ async fn pictures_go_to_the_relay_only_while_an_operator_phone_is_on_it() {
     )
     .await;
     assert_eq!(picture_in(&next_any(&mut ws).await), (4, vec![4]));
+
+    // One that leaves and comes back to the same picture gets it again.
+    for operator in [0, 1] {
+        say(&mut ws, json!({ "type": "clients", "preacher": 0, "operator": operator })).await;
+        until("the count", || hub.clients().operator == operator).await;
+    }
+    assert_eq!(picture_in(&next_any(&mut ws).await), (4, vec![4]));
+
+    // A second one joining does not send it twice.
+    say(&mut ws, json!({ "type": "clients", "preacher": 0, "operator": 2 })).await;
+    until("the second operator", || hub.clients().operator == 2).await;
+    hub.status.send_modify(|s| s.blanked = false);
+    let next = next_any(&mut ws).await;
+    assert!(matches!(&next, Message::Text(text) if text.contains("\"status\"")), "{next:?}");
     link.stop().await;
 }
 

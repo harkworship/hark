@@ -336,6 +336,16 @@ fn shutting_down_clears_both_codes_and_the_count_once() {
 }
 
 #[test]
+fn a_code_past_its_time_is_not_offered_any_more() {
+    let (hub, _, _) = hub();
+    for (expires_at, offered) in [(u64::MAX, true), (5, false)] {
+        let info = CodeInfo { code: "000123".into(), expires_at };
+        hub.code.send_modify(|codes| *codes.get_mut(Role::Operator) = Some(info));
+        assert_eq!(hub.code(Role::Operator).is_some(), offered, "{expires_at}");
+    }
+}
+
+#[test]
 fn notices_become_the_contracts_events() {
     let counts = Notice::Clients(ClientCounts { preacher: 1, operator: 2 });
     assert_eq!(counts.event(), ("remote:clients", json!({ "preacher": 1, "operator": 2 })));
