@@ -82,6 +82,9 @@ afterEach(() => {
   document.body.innerHTML = ""
   resetJobs()
   draft.clear()
+  useBroadcastStore.getState().clearProgram()
+  useBroadcastStore.getState().setPreview(null)
+  useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
 })
 
 const button = (name: string) =>
@@ -149,12 +152,6 @@ describe("removing a deck", () => {
     await act(async () => button("Remove from library").click())
   }
   const decks = () => usePresentationStore.getState().items.map((d) => d.title)
-
-  afterEach(() => {
-    useBroadcastStore.getState().clearProgram()
-    useBroadcastStore.getState().setPreview(null)
-    useScheduleStore.setState({ items: [], cuedItem: null, liveItem: null })
-  })
 
   it("asks first, by name, and keeps the deck on a no", async () => {
     await ask()
