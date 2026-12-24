@@ -3,7 +3,7 @@
  * bar, the library rail and drawer, the stage with its floating toolbar and
  * page strip, and a side panel for deep settings.
  */
-import { useCallback, useState } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import {
   ImageIcon,
@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils"
 import { DialogNotices, FLOATING_NOTICES } from "@/components/shell/notices"
 import { usePresentationStore } from "@/stores/presentation-store"
 import { useLiveOnAir, useScheduleStore } from "@/stores/schedule-store"
+import { giveKeysBack } from "../focus"
 import { StudioRail, StudioTopBar, type RailTab } from "../shell"
 import { saveAndClose, startStudio } from "./session"
 import { Stage } from "./stage"
@@ -96,6 +97,13 @@ export function SlidesStudio() {
   const previewing = useStudioUi((s) => !!s.templatePreview)
   const [playing, setPlaying] = useState(false)
 
+  // The canvas takes focus before the dialog looks at who had it, so the dialog
+  // can't give it back when it closes.
+  const openedFrom = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    if (isOpen) openedFrom.current = document.activeElement
+  }, [isOpen])
+
   const contentRef = useCallback((node: HTMLDivElement | null) => {
     if (!node) return
     return startStudio()
@@ -124,6 +132,10 @@ export function SlidesStudio() {
           className="fixed inset-0 z-50 flex flex-col bg-canvas text-text outline-none"
           // The canvas takes focus once it is measured. See attachPage in canvas.tsx.
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            giveKeysBack(openedFrom.current)
+          }}
           onFocusCapture={endEditOnFocus}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onKeyDown={onStudioKey}

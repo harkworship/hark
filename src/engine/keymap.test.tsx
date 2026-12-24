@@ -838,6 +838,33 @@ describe("operator keys", () => {
     expect(next).toHaveBeenCalledTimes(1)
   })
 
+  it.each(["dialog-overlay", "sheet-overlay"])(
+    "leaves the desk alone behind an open dialog, even with focus on the page (%s)",
+    (slot) => {
+      const step = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
+      const openLibrary = vi.spyOn(library, "open").mockImplementation(() => {})
+      const backdrop = document.body.appendChild(document.createElement("div"))
+      backdrop.dataset.slot = slot
+      backdrop.dataset.state = "open"
+      const keys = () => {
+        press(document.body, { code: "Space", key: " " })
+        press(document.body, { code: "Enter", key: "Enter" })
+        press(document.body, { code: "KeyB", key: "b" })
+        press(document.body, { code: "ArrowDown", key: "ArrowDown" })
+        press(document.body, { code: "ArrowRight", key: "ArrowRight" })
+        press(document.body, { code: "KeyL", key: "l", ctrlKey: true })
+      }
+      keys()
+      for (const did of [take, black, step, next, openLibrary]) expect(did).not.toHaveBeenCalled()
+
+      // It is fading out, so the desk is the operator's again.
+      backdrop.dataset.state = "closed"
+      keys()
+      expect(take).toHaveBeenCalledTimes(2)
+      for (const did of [black, step, next, openLibrary]) expect(did).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it("steps Preview on ← and →, the screen on ↑ and ↓, and the schedule on PageUp and PageDown", () => {
     const live = vi.spyOn(scheduleActions, "liveAdvance").mockImplementation(() => {})
     const nextItem = vi.spyOn(scheduleActions, "nextItem").mockImplementation(() => {})

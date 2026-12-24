@@ -3849,6 +3849,41 @@ describe("SlidesStudio", () => {
     expect(saved?.title).toBe("Harvest Sunday")
   })
 
+  describe("closing", () => {
+    /** Close the Studio, then open it again from `opener` as its own button would. */
+    async function openFrom(opener: HTMLElement) {
+      act(() => ps().closeEditor())
+      opener.focus()
+      act(() => openDeck())
+      await vi.waitFor(() => expect(document.activeElement).toBe(pageOf()))
+    }
+    const pageOf = () => document.querySelector("[data-studio-canvas]")
+    let opener: HTMLButtonElement
+    beforeEach(() => {
+      opener = document.body.appendChild(document.createElement("button"))
+    })
+    afterEach(() => opener.remove())
+
+    it("gives the keys back to what opened it", async () => {
+      await openFrom(opener)
+      act(() => ps().closeEditor())
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    })
+
+    it("gives the keys to the dialog it was opened from when its button has gone", async () => {
+      const library = document.body.appendChild(document.createElement("div"))
+      library.dataset.slot = "dialog-content"
+      library.dataset.state = "open"
+      library.tabIndex = -1
+      library.append(opener)
+      await openFrom(opener)
+      opener.remove()
+      act(() => ps().closeEditor())
+      await vi.waitFor(() => expect(document.activeElement).toBe(library))
+      library.remove()
+    })
+  })
+
   describe("adding a photo from Uploads", () => {
     // Photos load their size before they are added. Each load waits here
     // until the test finishes it.

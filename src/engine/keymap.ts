@@ -18,11 +18,11 @@ import { sermon } from "./sermon"
 const DIALOGS = '[role="dialog"],[role="alertdialog"]'
 
 /**
- * A modal dialog is open. Only modal ones draw an overlay. Its menus portal
- * out of it, so a key from one of those has no dialog among its ancestors.
+ * A modal dialog is open. Only modal ones draw an overlay. A key can come from
+ * outside it: its menus portal out, and focus can drop to the page.
  */
 const MODAL_OPEN =
-  '[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
+  '[aria-modal="true"],[data-slot="dialog-overlay"][data-state="open"],[data-slot="sheet-overlay"][data-state="open"]'
 
 /**
  * Operator keys, bound once on the main window. These are the defaults. All
@@ -53,9 +53,8 @@ const MODAL_OPEN =
  *
  * Fields, menus, lists, tabs, sliders, dialogs, the editor and the theme
  * designer keep their own keys, except that ⌥1 to ⌥9 still go to a desk from
- * a field or a menu while no modal dialog is open. While a modal card shows,
- * such as the tour or the crash card, none of these keys run, wherever focus
- * is. Space and Enter on a button reached with Tab press the button and never
+ * a field or a menu. While a modal dialog or card shows, such as the Library,
+ * the tour or the crash card, none of these keys run, wherever focus is. Space and Enter on a button reached with Tab press the button and never
  * Take, but a key bound on them with Shift, such as Shift+Enter for Show,
  * always runs its action. A button that only has focus because
  * it was clicked does not keep the keys, so Space after a click still Takes.
@@ -75,7 +74,7 @@ function onKeyDown(e: KeyboardEvent): void {
   const last = noteKey(e)
   // A focused widget (a menu trigger, say) already acted on this key.
   if (e.defaultPrevented) return
-  if (document.querySelector('[aria-modal="true"]')) return
+  if (document.querySelector(MODAL_OPEN)) return
   const el = e.target instanceof Element ? e.target : null
   const action = actionFor(e)
   // The finder, the Bible and the Library open from a text field too, when
@@ -84,7 +83,7 @@ function onKeyDown(e: KeyboardEvent): void {
     (action === "findSong" || action === "openBible" || action === "openLibrary") &&
     (e.metaKey || e.ctrlKey)
   ) {
-    if (el?.closest('[role="dialog"],[role="alertdialog"]')) return
+    if (el?.closest(DIALOGS)) return
     if (usePresentationStore.getState().isEditorOpen) return
     if (useBroadcastStore.getState().isDesignerOpen) return
     e.preventDefault()
@@ -99,11 +98,11 @@ function onKeyDown(e: KeyboardEvent): void {
   // Desk keys match on key codes, since ⌥E types ´ and ⌥1 types ¡ on a Mac.
   const alt = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey
   // ⌥1 to ⌥9 work from a text field too: going to a desk matters more to an
-  // operator than typing ¡ or ™ there. Not from an open dialog, or while a
-  // modal one is open. A field whose piece is not on the new desk loses focus,
-  // so Space and B reach Take and Black.
+  // operator than typing ¡ or ™ there. Not from an open popover. A field whose
+  // piece is not on the new desk loses focus, so Space and B reach Take and
+  // Black.
   const digit = alt ? /^Digit([1-9])$/.exec(e.code) : null
-  if (digit && !el?.closest(DIALOGS) && !document.querySelector(MODAL_OPEN)) {
+  if (digit && !el?.closest(DIALOGS)) {
     e.preventDefault()
     if (e.repeat) return
     desks.switchToIndex(Number(digit[1]) - 1)

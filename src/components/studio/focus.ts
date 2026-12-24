@@ -15,3 +15,16 @@ export function refocusWhenLost(place: () => void): void {
     if (focusLost()) place()
   })
 }
+
+/**
+ * A studio has closed: give the keys back to what had them when it opened. If
+ * that has gone, they go to the dialog the studio was opened from, such as the
+ * Library, and never to the page behind it.
+ */
+export function giveKeysBack(to: Element | null): void {
+  if (to instanceof HTMLElement && to.isConnected) to.focus({ preventScroll: true })
+  if (!focusLost()) return
+  const open = '[data-slot="dialog-content"][data-state="open"]'
+  const dialog = [...document.querySelectorAll<HTMLElement>(open)].at(-1)
+  dialog?.focus({ preventScroll: true })
+}
