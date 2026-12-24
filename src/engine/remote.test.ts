@@ -22,7 +22,7 @@ import { NOT_RUNNING } from "./not-running"
 import { forgetChapters } from "@/lib/chapters"
 import { currentHeardId, snapshot } from "./remote-snapshot"
 import { setProgramEnded, setProgress } from "./program-progress"
-import type { MediaItem, Presentation, TextElement, Translation } from "@/types"
+import type { MediaItem, Presentation, ScheduleItem, TextElement, Translation } from "@/types"
 
 const mockInvoke = vi.fn()
 
