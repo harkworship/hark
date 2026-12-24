@@ -1,11 +1,42 @@
 /** The frame around the selected items, with its resize and rotate handles. */
 import type { PointerEvent as ReactPointerEvent, Ref } from "react"
 import { LockIcon, RotateCwIcon } from "lucide-react"
-import { HANDLE_AT, HANDLES, type Handle, type RotBox } from "../geometry"
+import { aabb, HANDLE_AT, HANDLES, intersects, rotate, type Handle, type RotBox } from "../geometry"
+
+/** Screen pixels from the frame to the middle of the rotate handle, and half the handle's size. */
+const TURN_GAP = 28
+const TURN_HALF = 14
+
+/**
+ * The side the rotate handle goes on: the first one near the page with no
+ * words under the handle, which would take the clicks meant for them.
+ */
+function turnSide(frame: RotBox, words: RotBox[], page: { w: number; h: number }, k: number) {
+  const gap = TURN_GAP / k
+  const half = TURN_HALF / k
+  const free = (["s", "n", "e", "w"] as const).find((side) => {
+    const [fx, fy] = HANDLE_AT[side]
+    const [dx, dy] = rotate(
+      (fx - 0.5) * (frame.w + gap * 2),
+      (fy - 0.5) * (frame.h + gap * 2),
+      frame.rotation ?? 0,
+    )
+    const x = frame.x + frame.w / 2 + dx - half
+    const y = frame.y + frame.h / 2 + dy - half
+    const handle = { x, y, w: half * 2, h: half * 2 }
+    return (
+      intersects(handle, { x: -gap, y: -gap, w: page.w + gap * 2, h: page.h + gap * 2 }) &&
+      !words.some((box) => intersects(handle, aabb(box)))
+    )
+  })
+  return free ?? "s"
+}
 
 export function SelectionFrame({
   ref,
   frame,
+  words,
+  page,
   k,
   locked,
   resizable,
@@ -14,6 +45,9 @@ export function SelectionFrame({
 }: {
   ref: Ref<HTMLDivElement>
   frame: RotBox & { multi: boolean }
+  /** Where the slide's other text boxes are. */
+  words: RotBox[]
+  page: { w: number; h: number }
   k: number
   locked: boolean
   resizable: boolean
@@ -24,6 +58,7 @@ export function SelectionFrame({
   const h = frame.h * k
   // Small boxes keep only the corners, so the handles don't pile up.
   const edges = w > 56 && h > 56
+  const [turnX, turnY] = HANDLE_AT[resizable ? turnSide(frame, words, page, k) : "s"]
   return (
     <div
       ref={ref}
@@ -75,8 +110,12 @@ export function SelectionFrame({
           data-studio-handle
           onPointerDown={onRotate}
           title="Rotate"
-          className="pointer-events-auto absolute left-1/2 flex size-7 -translate-x-1/2 cursor-grab items-center justify-center rounded-full border border-ink bg-chalk text-ink shadow-lifted"
-          style={{ top: `calc(100% + 14px)`, touchAction: "none" }}
+          className="pointer-events-auto absolute flex size-7 cursor-grab items-center justify-center rounded-full border border-ink bg-chalk text-ink shadow-lifted"
+          style={{
+            left: `calc(${turnX * 100}% + ${(turnX * 2 - 1) * TURN_GAP - TURN_HALF}px)`,
+            top: `calc(${turnY * 100}% + ${(turnY * 2 - 1) * TURN_GAP - TURN_HALF}px)`,
+            touchAction: "none",
+          }}
         >
           <RotateCwIcon className="size-3.5" aria-hidden />
         </div>

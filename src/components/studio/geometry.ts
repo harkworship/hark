@@ -36,7 +36,7 @@ export const HANDLE_AT: Record<Handle, [number, number]> = {
 
 const RAD = Math.PI / 180
 
-function rotate(px: number, py: number, deg: number): [number, number] {
+export function rotate(px: number, py: number, deg: number): [number, number] {
   if (!deg) return [px, py]
   const c = Math.cos(deg * RAD)
   const s = Math.sin(deg * RAD)

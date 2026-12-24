@@ -386,6 +386,8 @@ export function SlidesCanvas() {
                   <SelectionFrame
                     ref={frameRef}
                     frame={frame}
+                    words={elements.filter((x) => x.type === "text" && x !== single).map(boxOf)}
+                    page={slideSize}
                     k={k}
                     locked={
                       !!single?.locked || (selected.length > 0 && selected.every((x) => x.locked))

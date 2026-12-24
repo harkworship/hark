@@ -53,7 +53,9 @@ import { fontStack } from "@/lib/font-stack"
 import { FIXTURE_ELEMENTS } from "@/lib/__fixtures__/render-deck"
 import { effectiveParagraphs } from "@/lib/rich-text"
 import { saveOnClose } from "../save-on-close"
+import { intersects } from "../geometry"
 import { liveText } from "./actions"
+import { boxOf } from "./canvas-gestures"
 import { ELEMENTS } from "./templates"
 import { toggleHiddenEls, toggleLockEls } from "./ops"
 import { slideLayers } from "@/components/broadcast/slide-layers"
@@ -676,6 +678,43 @@ describe("SlidesStudio", () => {
           expect(ps().past).toHaveLength(1)
           key(c, "z", { ctrlKey: true })
           expect(shape().rotation).toBe(0)
+        })
+
+        /** What part of the slide lies under the handle that turns the picked item. */
+        const underTurn = () => {
+          const { left, top } = document.querySelector<HTMLElement>(
+            "[data-studio-handle][title=Rotate]",
+          )!.style
+          const b = els().find((e) => ps().selectedIds.includes(e.id))!
+          const from = (css: string, start: number, size: number) => {
+            const [, share, sign, px] = /([\d.]+)% ([+-]) (-?[\d.]+)px/.exec(css)!
+            return start + (Number(share) / 100) * size + slide(Number(sign + "1") * Number(px))
+          }
+          return { x: from(left, b.x, b.w), y: from(top, b.y, b.h), w: slide(28), h: slide(28) }
+        }
+
+        it("keeps the handle that turns a box off the words of the others", () => {
+          click(get("button", "Try Title on this slide"), { shiftKey: true })
+          const [title, line] = els()
+          const pick = (el = title) => act(() => ps().setSelection([el!.id]))
+          pick(title)
+          expect(intersects(underTurn(), line!)).toBe(false)
+          expect(underTurn().y).toBeLessThan(title!.y)
+          pick(line)
+          expect(underTurn().y).toBeGreaterThan(line!.y + line!.h)
+
+          // With words above and below the box, it goes beside it.
+          act(() => ps().addText())
+          act(() => ps().updateElement(els()[2]!.id, { ...boxOf(title!), y: line!.y + line!.h }))
+          pick(line)
+          expect(underTurn().x).toBeGreaterThan(line!.x + line!.w)
+        })
+
+        it("keeps the handle that turns a box in reach when its foot is off the slide", () => {
+          const { rect } = openMixed()
+          act(() => ps().updateElement(rect, { x: 800, y: 900, w: 300, h: 400 }))
+          act(() => ps().setSelection([rect]))
+          expect(underTurn().y).toBeLessThan(900)
         })
 
         /** What the label under a held item says, or null while it is hidden. */
