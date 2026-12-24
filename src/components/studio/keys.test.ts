@@ -65,6 +65,11 @@ describe("canvasCommand", () => {
     expect(ctrl("н", { code: "KeyY" })).toEqual({ kind: "redo" })
     expect(ctrl("]")).toEqual({ kind: "forward" })
     expect(ctrl("[")).toEqual({ kind: "backward" })
+    expect(ctrl("ъ", { code: "BracketRight" })).toEqual({ kind: "forward" })
+    expect(ctrl("ü", { code: "BracketLeft" })).toEqual({ kind: "backward" })
+    // German, Italian and Spanish ones have + there, and Ctrl with + zooms.
+    expect(ctrl("+", { code: "BracketRight" })).toBeNull()
+    expect(ctrl("=", { code: "BracketRight" })).toBeNull()
     expect(canvasCommand({ key: "c", metaKey: true })).toEqual({ kind: "copy" })
   })
 

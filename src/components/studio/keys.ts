@@ -75,6 +75,8 @@ export function canvasCommand(e: KeyLike): CanvasCommand | null {
   if (is("a") && !shift) return { kind: "selectAll" }
   if (is("g")) return shift ? { kind: "ungroup" } : { kind: "group" }
   if (is("l") && shift) return { kind: "lock" }
+  // By place too, for keyboards with a letter there. A German one has + there, which zooms.
+  if (e.key === "+" || e.key === "=") return null
   if (e.key === "]" || e.code === "BracketRight") return { kind: "forward" }
   if (e.key === "[" || e.code === "BracketLeft") return { kind: "backward" }
   return null
