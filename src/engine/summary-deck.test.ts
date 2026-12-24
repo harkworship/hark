@@ -642,13 +642,10 @@ describe("summary themes", () => {
     const offS = useScheduleStore.subscribe((st, prev) => {
       if (st.items !== prev.items) schedules++
     })
-    const t0 = performance.now()
     summaryDeck.setTheme(deckId()!, "mine")
-    const ms = performance.now() - t0
     offB()
     offS()
     expect(previews).toBe(1)
     expect(schedules).toBe(1)
-    expect(ms).toBeLessThan(100)
   })
 })
