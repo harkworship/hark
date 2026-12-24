@@ -224,6 +224,27 @@ describe("a double-click on a media tile", () => {
   )
 })
 
+describe("the views of the media library", () => {
+  afterEach(() => localStorage.clear())
+
+  // A row says what kind of file it is beside a small picture. A tile is the picture.
+  it.each([
+    ["large", "tiles"],
+    ["medium", "tiles"],
+    ["small", "tiles"],
+    ["tiles", "rows"],
+    ["list", "rows"],
+  ])("draws the %s view as %s", async (view, drawn) => {
+    localStorage.setItem("hark.mediaView", view)
+    await act(async () => root.render(<MediaTab />))
+    const file = host.querySelector('[draggable="true"]')!
+    expect(file.classList.contains("aspect-video")).toBe(drawn === "tiles")
+    expect([...file.querySelectorAll("span")].some((s) => s.textContent === "video")).toBe(
+      drawn === "rows",
+    )
+  })
+})
+
 describe("the media library from the keyboard", () => {
   let stopKeys: () => void
   const drawn = new Set<string>()

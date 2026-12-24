@@ -56,9 +56,20 @@ describe("frame controls", () => {
     })
     const pad = host.querySelector<HTMLElement>('[role="group"]')!
     expect(host.querySelector('[data-slot="frame-window"]')).not.toBeNull()
-    act(() => pad.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })))
-    expect(apply).toHaveBeenLastCalledWith({ frame: expect.objectContaining({ x: 0.45, zoom: 2 }) })
-    act(() => pad.dispatchEvent(new KeyboardEvent("keydown", { key: "0", bubbles: true })))
+    const press = (key: string) =>
+      act(() => void pad.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })))
+    for (const [key, to] of [
+      ["ArrowLeft", { x: 0.45, y: 0.5 }],
+      ["ArrowRight", { x: 0.55, y: 0.5 }],
+      ["ArrowUp", { x: 0.5, y: 0.45 }],
+      ["ArrowDown", { x: 0.5, y: 0.55 }],
+    ] as const) {
+      press(key)
+      expect(apply, key).toHaveBeenLastCalledWith({
+        frame: expect.objectContaining({ ...to, zoom: 2 }),
+      })
+    }
+    press("0")
     expect(apply).toHaveBeenLastCalledWith({ frame: expect.objectContaining({ zoom: 1, x: 0.5 }) })
   })
 

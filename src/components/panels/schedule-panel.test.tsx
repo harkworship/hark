@@ -14,9 +14,11 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { useOutputStore } from "@/stores/output-store"
+import { usePresentationStore } from "@/stores/presentation-store"
 import { useScheduleStore, scheduleActions } from "@/stores/schedule-store"
 import { useBibleStore, type BibleState } from "@/stores/bible-store"
 import type { MediaItem, ScheduleItem } from "@/types"
+import type { Presentation } from "@/types/presentation"
 import { startFileDropGuard } from "@/engine/file-drop"
 import { island } from "@/engine/island"
 import { startKeymap } from "@/engine/keymap"
@@ -177,6 +179,10 @@ describe("schedule row content", () => {
     expect(lines(1)).toEqual(["Amazing Grace", "Hymn 108 · 2 verses"])
     expect(lines(2)).toEqual(["Welcome", "Video · 0:45"])
     expect(lines(3)).toEqual(["Welcome", "Image"])
+    const icons = rows.map((_, i) => row(i).querySelector("svg")!.getAttribute("class"))
+    for (const [i, name] of ["book-open", "music", "film", "image"].entries()) {
+      expect(icons[i]).toContain(`lucide-${name}`)
+    }
     // The hymn number stays in the Remove label.
     expect(row(1).querySelector('button[aria-label="Remove 108. Amazing Grace"]')).not.toBeNull()
   })
@@ -431,6 +437,7 @@ describe("drops on the schedule panel with the file drop guard on", () => {
   afterEach(() => {
     stop()
     act(() => root.unmount())
+    usePresentationStore.setState(usePresentationStore.getInitialState())
   })
 
   function dropOn(el: Element, types: string[], json = "", clientY = 0) {
@@ -459,6 +466,16 @@ describe("drops on the schedule panel with the file drop guard on", () => {
       expect(dropOn(list, [type]).defaultPrevented).toBe(true)
       expect(useScheduleStore.getState().items).toHaveLength(1)
     }
+  })
+
+  it("adds the deck that was dragged in, not another one", async () => {
+    const slides = [{ id: "s1", elements: [], background: { type: "color", color: "#000" } }]
+    const decks = ["easter", "harvest"].map((id) => ({ id, title: id, slides }))
+    usePresentationStore.setState({ items: decks as unknown as Presentation[] })
+    await act(async () => root.render(<SchedulePanel />))
+    const list = document.querySelector('[data-slot="schedule-panel"] .overflow-y-auto')!
+    dropOn(list, ["application/json"], JSON.stringify({ kind: "presentation", id: "harvest" }))
+    expect(useScheduleStore.getState().items).toMatchObject([{ presentationId: "harvest" }])
   })
 
   it("puts a row last when it is let go under them all, and nowhere else but on a row", async () => {

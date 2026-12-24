@@ -206,6 +206,19 @@ describe("BuilderBar", () => {
     expect(useDraft.getState().slides).toBeNull()
   })
 
+  it("ticks the picked style in the Style menu, and no other", async () => {
+    await act(async () => root.render(<BuilderBar />))
+    const ticked = () =>
+      [...document.querySelectorAll('[role="menuitemradio"][aria-checked="true"]')].map(
+        (el) => el.textContent,
+      )
+    openMenu(btn("Style: Auto"))
+    expect(ticked()).toEqual(["Auto"])
+    await act(async () => menuItem("Collage")!.click())
+    openMenu(btn("Style: Collage"))
+    expect(ticked()).toEqual(["Collage"])
+  })
+
   it("shows removable chips only when something is attached", async () => {
     await act(async () => root.render(<BuilderBar />))
     await act(async () => {

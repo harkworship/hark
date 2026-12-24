@@ -256,6 +256,22 @@ describe("a double-click on a deck", () => {
 
 describe("PresentationsTab saved view", () => {
   beforeEach(() => localStorage.clear())
+  afterEach(() => localStorage.clear())
+
+  // A card's picture is as wide as the card. A row's is small, beside the name.
+  it.each([
+    ["large", "cards"],
+    ["medium", "cards"],
+    ["small", "cards"],
+    ["tiles", "rows"],
+    ["list", "rows"],
+  ])("draws the %s view as %s, with the first slide in the picture", async (view, drawn) => {
+    localStorage.setItem("hark.presView", view)
+    await act(async () => root.render(<PresentationsTab />))
+    const deck = host.querySelector('[draggable="true"]')!
+    expect(deck.querySelector(".aspect-video") !== null).toBe(drawn === "cards")
+    expect(deck.textContent).not.toContain("Empty")
+  })
 
   const pill = (name: string) =>
     [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.title === name)!
@@ -385,6 +401,17 @@ describe("PresentationsTab selecting", () => {
     )
     expect(useBroadcastStore.getState().previewSlide).toBeTruthy()
     expect(useBroadcastStore.getState().programSlide).toBeNull()
+  })
+
+  it("fills the picked card and no other", async () => {
+    const [sunday] = usePresentationStore.getState().items
+    usePresentationStore.setState({ items: [sunday!, { ...sunday!, id: "p2", title: "Easter" }] })
+    await act(async () => root.render(<PresentationsTab />))
+    const cards = [...host.querySelectorAll<HTMLElement>('[draggable="true"]')]
+    const filled = () => cards.map((c) => c.classList.contains("bg-sel"))
+    expect(filled()).toEqual([false, false])
+    await click(cards[1]!)
+    expect(filled()).toEqual([false, true])
   })
 
   it("stages Preview on Enter and keeps the key from the page, so it never takes", async () => {

@@ -53,7 +53,10 @@ describe("Preview piece", () => {
     root = createRoot(document.body.appendChild(document.createElement("div")))
   })
 
-  afterEach(() => act(() => root.unmount()))
+  afterEach(() => {
+    act(() => root.unmount())
+    vi.restoreAllMocks()
+  })
 
   const header = () => document.querySelector<HTMLElement>('[data-slot="panel-header"]')!
   const controls = () => document.querySelector<HTMLElement>('[data-slot="preview-controls"]')!
@@ -138,6 +141,26 @@ describe("Preview piece", () => {
     const frame = monitor.firstElementChild!
     expect(frame.className).toContain("w-[min(100cqw,100cqh*16/9)]")
     expect(frame.className).not.toMatch(/(^|\s)w-full(\s|$)/)
+  })
+
+  it("starts a trimmed video at its in-point, the picture the room will see first", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue()
+    scheduleActions.cueMedia({
+      id: "clip",
+      kind: "video",
+      name: "Clip",
+      src: "/clip.mp4",
+      path: "/clip.mp4",
+      fit: "contain",
+      loop: false,
+      mute: false,
+      inPoint: 12,
+    })
+    await act(async () => root.render(<PreviewPanel />))
+    const video = document.querySelector("video")!
+    Object.defineProperty(video, "readyState", { value: 1 })
+    act(() => void video.dispatchEvent(new Event("loadedmetadata")))
+    expect(video.currentTime).toBe(12)
   })
 
   it("shows no tag while Preview is empty", async () => {

@@ -197,6 +197,9 @@ describe("slide strip", () => {
     expect(headerText("screen", "slide-place")).toBe("Verse 1 of 3")
     expect(half("preview")!.querySelector("[data-dot]")!.getAttribute("data-dot")).toBe("preview")
     expect(half("screen")!.querySelector("[data-dot]")!.getAttribute("data-dot")).toBe("screen")
+    // The smallest piece has room for one side, and keeps what the room sees.
+    expect(half("preview")!.className).toContain("piece-mini:hidden")
+    expect(half("screen")!.className).not.toContain("piece-mini:hidden")
 
     expect(states("preview")).toEqual(["default", "in-preview", "default"])
     expect(states("screen")).toEqual(["on-screen", "default", "default"])
@@ -463,6 +466,18 @@ describe("slide strip", () => {
     await act(async () => scheduleActions.selectItem(next.id))
     expect(half("preview")!.className).toContain("split-animate-in")
     expect(half("preview")!.className).toContain("motion-reduce:animate-none")
+    expect(half("screen")!.className).not.toContain("split-animate-in")
+  })
+
+  it("slides neither side in when both come in at once", async () => {
+    const hymn = song("h1", "Holy")
+    useScheduleStore.setState({ items: [hymn, song("h2", "Amazing Grace")] })
+    await act(async () => root.render(<SlideStrip />))
+    expect(half("screen")).toBeNull()
+
+    // Shown straight from its row, and Preview moves on to the next one.
+    await act(async () => scheduleActions.takeItem(hymn.id))
+    expect(half("preview")!.className).not.toContain("split-animate-in")
     expect(half("screen")!.className).not.toContain("split-animate-in")
   })
 

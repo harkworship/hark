@@ -230,6 +230,8 @@ describe("turning hymnals off and on", () => {
 
     expect(toggle("Popular Hymns").getAttribute("aria-checked")).toBe("false")
     expect(row("Popular Hymns").textContent).toContain("Off")
+    expect(row("Popular Hymns").querySelector(".opacity-50")!.textContent).toContain("Popular")
+    expect(row("SDA Hymnal").querySelector(".opacity-50")).toBeNull()
     expect(useSettingsStore.getState().hymnalsOff).toEqual(["popular"])
     expect(invoke).toHaveBeenCalledWith("set_hymnals_off", { slugs: ["popular"] })
   })
